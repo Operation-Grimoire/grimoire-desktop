@@ -15,8 +15,10 @@ data class DesktopReaderSettings(
     val showChapterPercent: Boolean = true,
     val showBookPercent: Boolean = true,
     val grimoireEasterEgg: Boolean = true,
-    val markAsReadStrategy: MarkAsReadStrategy = MarkAsReadStrategy.PERCENT,
-    val markAsReadThreshold: Int = 85,
+    val markAsReadStrategy: MarkAsReadStrategy = MarkAsReadStrategy.PARAGRAPHS_FROM_END,
+    val markAsReadThreshold: Int = 95,
+    val markAsReadParagraphsFromEnd: Int = 3,
+    val hideInlineImages: Boolean = false,
 ) {
     /** Clamps to the ranges the settings sheet offers. */
     fun normalized() = copy(
@@ -24,6 +26,7 @@ data class DesktopReaderSettings(
         lineHeightTimes10 = lineHeightTimes10.coerceIn(10, 30),
         paragraphSpacing = paragraphSpacing.coerceIn(0, 32),
         markAsReadThreshold = markAsReadThreshold.coerceIn(50, 100),
+        markAsReadParagraphsFromEnd = markAsReadParagraphsFromEnd.coerceIn(0, 20),
     )
 }
 
@@ -34,6 +37,8 @@ internal fun DesktopReaderSettings.encode(): String = JSONObject()
     .put("grimoireEasterEgg", grimoireEasterEgg)
     .put("markAsReadStrategy", markAsReadStrategy.name)
     .put("markAsReadThreshold", markAsReadThreshold)
+    .put("markAsReadParagraphsFromEnd", markAsReadParagraphsFromEnd)
+    .put("hideInlineImages", hideInlineImages)
     .toString()
 
 /** Missing, unknown or malformed values fall back to their defaults one by one. */
@@ -54,6 +59,51 @@ internal fun decodeReaderSettings(raw: String?): DesktopReaderSettings {
         grimoireEasterEgg = json.optBoolean("grimoireEasterEgg", defaults.grimoireEasterEgg),
         markAsReadStrategy = enum("markAsReadStrategy", MarkAsReadStrategy.entries, defaults.markAsReadStrategy)!!,
         markAsReadThreshold = json.optInt("markAsReadThreshold", defaults.markAsReadThreshold),
+        markAsReadParagraphsFromEnd = json.optInt("markAsReadParagraphsFromEnd", defaults.markAsReadParagraphsFromEnd),
+        hideInlineImages = json.optBoolean("hideInlineImages", defaults.hideInlineImages),
+    ).normalized()
+}
+
+internal data class BackupPreference(val key: String, val type: String, val value: String)
+
+// Android's short type codes mirror its DataStore types. Only these reader keys cross platforms.
+internal fun DesktopReaderSettings.toBackupPreferences(): List<BackupPreference> = listOf(
+    BackupPreference("reader_font_size", "i", fontSize.toString()),
+    BackupPreference("reader_line_height_x10", "i", lineHeightTimes10.toString()),
+    BackupPreference("reader_paragraph_spacing", "i", paragraphSpacing.toString()),
+    BackupPreference("reader_font", "s", font.name),
+    BackupPreference("reader_color_theme", "s", colorTheme?.name.orEmpty()),
+    BackupPreference("reader_show_chapter_progress_percent", "b", showChapterPercent.toString()),
+    BackupPreference("reader_show_novel_progress_percent", "b", showBookPercent.toString()),
+    BackupPreference("reader_grimoire_easter_egg_enabled", "b", grimoireEasterEgg.toString()),
+    BackupPreference("reader_mark_as_read_strategy", "s", markAsReadStrategy.name),
+    BackupPreference("reader_mark_as_read_threshold", "i", markAsReadThreshold.toString()),
+    BackupPreference("reader_mark_as_read_paragraphs_from_end", "i", markAsReadParagraphsFromEnd.toString()),
+    BackupPreference("reader_hide_inline_images", "b", hideInlineImages.toString()),
+)
+
+private val portableReaderTypes = DesktopReaderSettings().toBackupPreferences().associate { it.key to it.type }
+
+internal fun isPortableReaderPreference(pref: BackupPreference): Boolean = portableReaderTypes[pref.key] == pref.type
+
+internal fun DesktopReaderSettings.withBackupPreferences(preferences: List<BackupPreference>): DesktopReaderSettings {
+    val values = preferences.filter(::isPortableReaderPreference).associate { it.key to it.value }
+    fun int(key: String, fallback: Int) = values[key]?.toIntOrNull() ?: fallback
+    fun bool(key: String, fallback: Boolean) = values[key]?.toBooleanStrictOrNull() ?: fallback
+    val theme = values["reader_color_theme"]
+    return copy(
+        fontSize = int("reader_font_size", fontSize),
+        lineHeightTimes10 = int("reader_line_height_x10", lineHeightTimes10),
+        paragraphSpacing = int("reader_paragraph_spacing", paragraphSpacing),
+        font = ReaderFont.entries.firstOrNull { it.name == values["reader_font"] } ?: font,
+        colorTheme = if (theme == "") null else ReaderColorTheme.entries.firstOrNull { it.name == theme } ?: colorTheme,
+        showChapterPercent = bool("reader_show_chapter_progress_percent", showChapterPercent),
+        showBookPercent = bool("reader_show_novel_progress_percent", showBookPercent),
+        grimoireEasterEgg = bool("reader_grimoire_easter_egg_enabled", grimoireEasterEgg),
+        markAsReadStrategy = MarkAsReadStrategy.entries.firstOrNull { it.name == values["reader_mark_as_read_strategy"] } ?: markAsReadStrategy,
+        markAsReadThreshold = int("reader_mark_as_read_threshold", markAsReadThreshold),
+        markAsReadParagraphsFromEnd = int("reader_mark_as_read_paragraphs_from_end", markAsReadParagraphsFromEnd),
+        hideInlineImages = bool("reader_hide_inline_images", hideInlineImages),
     ).normalized()
 }
 

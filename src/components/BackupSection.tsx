@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { ArchiveRestore, CircleAlert, DatabaseBackup, FolderOpen, Loader2, ShieldCheck } from "lucide-react";
 import type { AutoBackupSettings, ReaderState } from "../api/types";
@@ -28,7 +27,7 @@ function defaultName(): string {
 
 /** Android-compatible backup file: create one, or restore one from either app. */
 export function BackupSection({ state }: { state: ReaderState }) {
-  const [pendingRestore, setPendingRestore] = useState<string | null>(null);
+  const preview = state.backupPreview;
 
   const createBackup = async () => {
     const path = await save({ defaultPath: defaultName(), filters: BACKUP_FILTERS });
@@ -37,7 +36,7 @@ export function BackupSection({ state }: { state: ReaderState }) {
 
   const chooseRestore = async () => {
     const path = await open({ multiple: false, directory: false, filters: BACKUP_FILTERS });
-    if (typeof path === "string") setPendingRestore(path);
+    if (typeof path === "string") void rpc("prepareRestore", { path });
   };
 
   return (
@@ -46,7 +45,7 @@ export function BackupSection({ state }: { state: ReaderState }) {
         Backup &amp; restore
       </h2>
       <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-        Library, categories, ratings, overrides and read chapters. Backups work with Grimoire on Android too.
+        Library, categories, ratings, overrides, reading progress and reader settings. Backup files include hidden shelves.
       </p>
 
       <div className="mt-3 flex flex-wrap gap-2">
@@ -81,18 +80,19 @@ export function BackupSection({ state }: { state: ReaderState }) {
 
       <AutomaticBackups state={state} />
 
-      {pendingRestore && (
+      {preview && (
         <ConfirmDialog
           title="Restore this backup?"
-          message="Novels, categories and read chapters from the backup are added to this library. Nothing here is removed or marked unread."
+          message={[
+            `${preview.fileName} has ${preview.novels} ${preview.novels === 1 ? "novel" : "novels"} to merge.`,
+            preview.hiddenShelves > 0 && `${preview.hiddenShelves} hidden ${preview.hiddenShelves === 1 ? "shelf stays" : "shelves stay"} locked.`,
+            preview.readerPreferences > 0 && `${preview.readerPreferences} supported reader settings will be applied.`,
+            preview.localBooks > 0 && `${preview.localBooks} local ${preview.localBooks === 1 ? "book needs its" : "books need their"} original file.`,
+          ].filter(Boolean).join(" ")}
           confirmLabel="Restore"
           tone="accent"
-          onCancel={() => setPendingRestore(null)}
-          onConfirm={() => {
-            const path = pendingRestore;
-            setPendingRestore(null);
-            rpc("restoreBackup", { path });
-          }}
+          onCancel={() => void rpc("cancelRestore")}
+          onConfirm={() => void rpc("confirmRestore")}
         />
       )}
     </section>

@@ -18,6 +18,13 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
     .apply { book.position?.let { put("position", JSONObject().put("chapterUrl", it.chapterUrl)
         .put("paragraph", it.paragraph).put("offset", it.offset)) } }
     .apply { book.resumeChapterUrl?.let { put("resumeChapterUrl", it) } }
+    .apply {
+        if (book.portableProgress.isNotEmpty()) put("portableProgress", JSONObject().apply {
+            book.portableProgress.forEach { (url, progress) ->
+                put(url, JSONObject().put("fraction", progress.fraction).put("index", progress.index).put("offset", progress.offset))
+            }
+        })
+    }
     .apply { book.categoryId?.let { put("categoryId", it) } }
     .put("lastReadAt", book.lastReadAt)
     .put("lastUpdated", book.lastUpdated)
@@ -94,5 +101,13 @@ internal fun decodeBook(root: JSONObject): SavedBook {
         alerts = root.optJSONObject("alerts")?.let {
             NewChapterAlerts(it.optBoolean("notify"), it.optBoolean("notifyLocked"), it.optBoolean("autoDownload"))
         } ?: NewChapterAlerts(),
+        portableProgress = root.optJSONObject("portableProgress")?.let { entries ->
+            entries.keySet().associateWith { url ->
+                val progress = entries.getJSONObject(url)
+                PortableChapterProgress(progress.getDouble("fraction"),
+                    progress.optInt("index", -1).takeIf { it >= 0 },
+                    progress.optInt("offset", -1).takeIf { it >= 0 })
+            }
+        }.orEmpty(),
     )
 }

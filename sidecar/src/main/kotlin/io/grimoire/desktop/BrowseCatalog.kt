@@ -9,6 +9,14 @@ import io.grimoire.api.source.feature.SearchSource
 
 enum class BrowseMode(val label: String) { POPULAR("Popular"), LATEST("Latest"), SEARCH("Search") }
 
+data class SourceSearchResult(val source: BrowseSource, val novels: List<Novel>, val error: String? = null)
+
+data class GlobalSearch(
+    val query: String = "",
+    val results: List<SourceSearchResult> = emptyList(),
+    val pending: Int = 0,
+)
+
 /** The catalog listings a source offers, in display order. */
 internal fun browseModes(source: Source): List<BrowseMode> = listOfNotNull(
     BrowseMode.POPULAR.takeIf { source is PopularSource },

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { save } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
   Bookmark,
@@ -9,6 +10,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileDown,
   Folder,
   Lock,
   MoreHorizontal,
@@ -125,7 +127,8 @@ export function BookDetailView({
   // Sources often repeat genres, sometimes with different casing.
   const genres = uniqueGenres(book.novel.genres);
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
-  const sourceName = sourceInfo?.name ?? "Source uninstalled";
+  const isLocal = book.sourceId === "0";
+  const sourceName = isLocal ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB") : sourceInfo?.name ?? "Source uninstalled";
   const cover = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
   const resumeChapter = orderedChapters.find((c) => c.url === book.resumeChapterUrl && !c.locked);
   const startChapter =
@@ -209,6 +212,18 @@ export function BookDetailView({
         }
         right={
           <div className="flex items-center gap-1.5">
+            {book.downloadedCount > 0 && (
+              <button type="button" title="Export saved chapters as EPUB" aria-label="Export saved chapters as EPUB"
+                disabled={state.busy}
+                onClick={async () => {
+                  const title = book.novel.title.replace(/[<>:"/\\|?*]/g, "").trim().slice(0, 100) || "Grimoire book";
+                  const path = await save({ defaultPath: `${title}.epub`, filters: [{ name: "EPUB", extensions: ["epub"] }] });
+                  if (path) await rpc("exportEpub", { path });
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] disabled:opacity-40">
+                <FileDown className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
               type="button"
               title="Edit metadata & cover"
@@ -217,7 +232,7 @@ export function BookDetailView({
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
-            <button
+            {!isLocal && <button
               type="button"
               title={
                 state.offline
@@ -231,7 +246,7 @@ export function BookDetailView({
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${state.busy ? "animate-spin" : ""}`} />
-            </button>
+            </button>}
           </div>
         }
       />
@@ -246,6 +261,7 @@ export function BookDetailView({
         }}
       >
         <div className="mx-auto max-w-[920px] px-7 py-6">
+          {state.exportNotice && <p role="status" className="mb-4 text-sm text-[var(--text-secondary)]">{state.exportNotice}</p>}
           {/* Editorial hero */}
           <div className="flex flex-col gap-6 sm:flex-row">
             <div className="relative h-[228px] w-[152px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-md">
@@ -323,7 +339,7 @@ export function BookDetailView({
                   {book.favorite ? "In library" : "Add to library"}
                 </button>
 
-                {book.favorite && <NewChapterAlertsButton book={book} />}
+                {book.favorite && !isLocal && <NewChapterAlertsButton book={book} />}
 
                 {/* Category pill */}
                 {state.categories.length > 0 && (
@@ -574,7 +590,7 @@ export function BookDetailView({
                       <EyeOff className="h-3.5 w-3.5" />
                       Mark all unread
                     </button>
-                    {allDownloadedUrls.length > 0 && (
+                    {!isLocal && allDownloadedUrls.length > 0 && (
                       <>
                         <div className="my-1 border-t border-[var(--border-hairline)]" />
                         <button
@@ -676,7 +692,8 @@ export function BookDetailView({
                         {ch.downloaded ? (
                           <button
                             type="button"
-                            title="Saved offline (click to delete download)"
+                            title={isLocal ? "Saved offline" : "Saved offline (click to delete download)"}
+                            disabled={isLocal}
                             onClick={() => rpc("deleteDownloads", { chapterUrls: [ch.url] })}
                             className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                           >
@@ -744,7 +761,7 @@ export function BookDetailView({
             </button>
           )}
 
-          {chapterMenu.chapter.downloaded ? (
+          {!isLocal && (chapterMenu.chapter.downloaded ? (
             <button
               type="button"
               onClick={() => {
@@ -771,7 +788,7 @@ export function BookDetailView({
               <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
               Download chapter
             </button>
-          )}
+          ))}
         </div>
       )}
 

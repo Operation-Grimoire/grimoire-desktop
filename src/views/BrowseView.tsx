@@ -53,10 +53,12 @@ export function BrowseView({
             <div className="relative flex items-center">
               <select
                 aria-label="Select source"
-                value={state.browseSource ?? ""}
-                onChange={(e) => rpc("selectSource", { sourceId: e.target.value })}
+                value={state.globalSearch ? "all" : state.browseSource ?? ""}
+                onChange={(e) => e.target.value === "all"
+                  ? rpc("showGlobalSearch") : rpc("selectSource", { sourceId: e.target.value })}
                 className="h-8 appearance-none rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3.5 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
               >
+                <option value="all">All sources</option>
                 {state.sources.map((s) => (
                   <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
                     {s.name} ({s.lang.toUpperCase()})
@@ -69,7 +71,9 @@ export function BrowseView({
         }
       />
 
-      {state.sourceName == null ? (
+      {state.globalSearch && !state.offline ? (
+        <GlobalSearchPanel search={state.globalSearch} coverBaseUrl={coverBaseUrl} busy={state.busy} />
+      ) : state.sourceName == null ? (
         <div className="flex-1 overflow-y-auto animate-view-enter">
           <EmptyState
             icon={Puzzle}
@@ -238,6 +242,54 @@ export function BrowseView({
           onClose={() => setFiltersOpen(false)}
         />
       )}
+    </div>
+  );
+}
+
+function GlobalSearchPanel({
+  search, coverBaseUrl, busy,
+}: {
+  search: NonNullable<ReaderState["globalSearch"]>;
+  coverBaseUrl: string | null;
+  busy: boolean;
+}) {
+  const [query, setQuery] = useState(search.query);
+  const results = search.results.filter((result) => result.novels.length > 0 || result.error);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (query.trim()) void rpc("searchAllSources", { query: query.trim() });
+        }}>
+        <SearchPill value={query} onChange={setQuery} placeholder="Search installed sources…" className="w-full max-w-lg" />
+        <button type="submit" disabled={!query.trim() || busy}
+          className="rounded-full bg-[var(--accent)] px-4 text-sm text-[var(--accent-fg)] disabled:opacity-50">
+          Search
+        </button>
+      </form>
+      <div className="flex-1 overflow-y-auto px-6 py-4">
+        {search.pending > 0 && <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">
+          Searching {search.pending} {search.pending === 1 ? "source" : "sources"}…
+        </p>}
+        {search.query && search.pending === 0 && results.length === 0 && (
+          <EmptyState icon={Search} title="No results" subtitle={search.results.length ? "Try a different title." : "Install a source that supports search."} />
+        )}
+        {results.map((result) => (
+          <section key={result.sourceId} className="mb-5">
+            <h2 className="mb-2 text-sm font-semibold">{result.name}</h2>
+            {result.error && <p className="mb-2 text-sm text-[var(--text-secondary)]">{result.error}</p>}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-4 gap-y-5">
+              {result.novels.map((novel) => (
+                <CoverCard key={novel.url} title={novel.title} imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
+                  onClick={() => {
+                    if (!busy) void rpc("openSearchResult", { sourceId: result.sourceId, novelUrl: novel.url });
+                  }} />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
     </div>
   );
 }

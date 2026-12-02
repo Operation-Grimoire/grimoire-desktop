@@ -42,6 +42,7 @@ data class SavedBook(
     /** Restored from a backup that lists only chapters with reading state; the next refresh completes it. */
     val chaptersIncomplete: Boolean = false,
     val alerts: NewChapterAlerts = NewChapterAlerts(),
+    val portableProgress: Map<String, PortableChapterProgress> = emptyMap(),
 ) {
     /** Effective novel metadata with user overrides winning over source fields. */
     fun effectiveNovel(): Novel = novel.copy(
@@ -67,6 +68,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     private val owner = UUID.randomUUID().toString()
     private val pendingPositions = linkedMapOf<NovelKey, ReadPosition>()
     private val pendingPositionOwners = mutableMapOf<NovelKey, Any?>()
+    private val pendingPortableProgress = mutableMapOf<NovelKey, PortableChapterProgress>()
     private var positionBooks = emptyMap<NovelKey, SavedBook>()
     private var closed = false
 
@@ -132,6 +134,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** Writes metadata and the chapter list; callers hold a transaction. */
     private fun storeBook(key: NovelKey, old: SavedBook?, novel: Novel, chapters: List<Chapter>, lastUpdated: Long,
         chaptersIncomplete: Boolean = false) {
+        val urls = chapters.mapTo(HashSet(chapters.size)) { it.url }
         val metadata = SavedBook(
             key = key,
             novel = novel,
@@ -149,10 +152,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             overrides = old?.overrides ?: NovelOverrides(),
             chaptersIncomplete = chaptersIncomplete,
             alerts = old?.alerts ?: NewChapterAlerts(),
+            portableProgress = old?.portableProgress.orEmpty().filterKeys { it in urls },
         )
         db.execute("INSERT INTO books VALUES(?,?,?) ON CONFLICT(source_id,novel_url) DO UPDATE SET metadata=excluded.metadata",
             key.sourceId, key.url, encodeBook(metadata).apply { remove("downloaded") }.toString())
-        val urls = chapters.mapTo(HashSet(chapters.size)) { it.url }
         db.query("SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=?", key.sourceId, key.url) { it.getString(1) }
             .filter { it !in urls }.forEach { url ->
                 db.execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", key.sourceId, key.url, url)
@@ -272,8 +275,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write { ids.forEach { db.execute("DELETE FROM library_updates WHERE id=?", it) } }
     }
 
-    @Synchronized internal fun clearLibraryUpdates() {
-        write { db.execute("DELETE FROM library_updates") }
+    @Synchronized internal fun clearLibraryUpdates(keepHidden: Boolean = false) {
+        write {
+            if (keepHidden) db.execute("""DELETE FROM library_updates WHERE NOT EXISTS (
+                SELECT 1 FROM books JOIN categories ON categories.id=json_extract(metadata,'$.categoryId')
+                WHERE categories.is_hidden=1 AND books.source_id=library_updates.source_id
+                AND books.novel_url=library_updates.novel_url)""")
+            else db.execute("DELETE FROM library_updates")
+        }
     }
 
     @Synchronized internal fun libraryUpdateSettings(): LibraryUpdateSettings {
@@ -332,17 +341,85 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** Every stored novel, in or out of the library. */
     @Synchronized internal fun allBooks(): List<SavedBook> = refresh()
 
+    @Synchronized internal fun importLocalBook(imported: ImportedBook, now: Long): SavedBook {
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
+        write(invalidatesPositionEligibility = true) {
+            val old = book(key)
+            if (old != null) {
+                if (!old.favorite) db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
+                    encodeBook(old.copy(favorite = true, addedAt = now)).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+                return@write
+            }
+            val chapters = imported.chapterList()
+            val book = SavedBook(key, imported.novel, chapters, favorite = true, addedAt = now, lastReadAt = now)
+            db.execute("INSERT INTO books VALUES(?,?,?)", key.sourceId, key.url,
+                encodeBook(book).apply { remove("downloaded") }.toString())
+            chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
+                val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
+                val payload = encodeChapterContent(pages)
+                db.execute("""INSERT INTO contents
+                    (source_id,novel_url,chapter_url,has_content,content,content_version,digest,revision,word_count)
+                    VALUES(?,?,?,1,?,?,?,?,?)""", key.sourceId, key.url, chapter.url, payload.content,
+                    payload.version, downloadDigest(payload), UUID.randomUUID().toString(), chapterWordCount(pages))
+            }
+        }
+        return checkNotNull(book(key))
+    }
+
     /** Returns the id of the category with [name], creating it when missing. */
     @Synchronized internal fun ensureCategory(name: String, hidden: Boolean): Long {
+        return write { ensureCategoryInTransaction(name, hidden) }
+    }
+
+    private fun ensureCategoryInTransaction(name: String, hidden: Boolean): Long {
         val clean = name.trim()
         require(clean.isNotEmpty()) { "Category name cannot be empty" }
-        categories().firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let { return it.id }
-        write {
-            val nextOrder = db.query("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories") { it.getInt(1) }.single()
-            db.execute("INSERT INTO categories(name,sort_order,is_default,is_hidden) VALUES(?,?,0,?)",
-                clean, nextOrder, if (hidden) 1 else 0)
+        categories().firstOrNull { it.name.equals(clean, ignoreCase = true) }?.let {
+            if (hidden && !it.isHidden) db.execute("UPDATE categories SET is_hidden=1 WHERE id=?", it.id)
+            return it.id
         }
+        val nextOrder = db.query("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories") { it.getInt(1) }.single()
+        db.execute("INSERT INTO categories(name,sort_order,is_default,is_hidden) VALUES(?,?,0,?)",
+            clean, nextOrder, if (hidden) 1 else 0)
         return categories().first { it.name == clean }.id
+    }
+
+    @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long): RestoredLibrary {
+        return write(invalidatesPositionEligibility = true) {
+            val defaultNames = contents.categories.filter { it.isDefault && !it.isHidden }.mapTo(HashSet()) { it.name }
+            val categoryIds = HashMap<String, Long>()
+            fun categoryFor(name: String?, hidden: Boolean = false): Long? {
+                if (name.isNullOrBlank() || name in defaultNames) return null
+                val normalized = name.trim().lowercase(java.util.Locale.ROOT)
+                if (hidden) return ensureCategoryInTransaction(name, true).also { categoryIds[normalized] = it }
+                return categoryIds.getOrPut(normalized) { ensureCategoryInTransaction(name, false) }
+            }
+            contents.categories.sortedBy { it.order }.forEach { categoryFor(it.name, it.isHidden) }
+            var added = 0
+            var marked = 0
+            val restored = contents.novels.filter { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID || book(it.key) != null }
+            for (entry in restored) {
+                val old = book(entry.key)
+                if (old == null) added++
+                val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
+                for (url in entry.readChapters - stored.readChapters) {
+                    val key = ChapterKey(entry.key, url)
+                    val record = stateRecord(key)
+                        ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, ReadingCompletionState(key, ReadStatus.UNKNOWN, null))
+                    val binding = ReadingStateBinding(key, owner, record.incarnation, record.intentRevision)
+                    val input = ReadingCompletionInput.MarkRead(key, entry.lastReadAt.takeIf { it > 0 } ?: now)
+                    val command = ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0)
+                    val transition = decideReadingState(command, record, null, true, false)
+                    putStateRecord(checkNotNull(transition.record) { "Could not restore chapter read state" })
+                    marked++
+                }
+            }
+            if (contents.readerPreferences.isNotEmpty()) {
+                val settings = readerSettings().withBackupPreferences(contents.readerPreferences)
+                setSetting("reader", settings.encode())
+            }
+            RestoredLibrary(restored.mapTo(HashSet()) { it.key }, added, marked, contents.novels.size - restored.size)
+        }
     }
 
     /**
@@ -351,45 +428,67 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
      * Read state is applied separately through the reading-state protocol.
      */
     @Synchronized internal fun importBackupNovel(entry: BackupNovel, categoryId: Long?, now: Long): SavedBook {
-        val key = entry.key
         write(invalidatesPositionEligibility = true) {
-            val old = book(key)
-            val novel = if (old == null) entry.novel else mergeNovelMetadata(old.novel, entry.novel).copy(url = key.url)
-            val known = old?.chapters?.mapTo(HashSet()) { it.url }.orEmpty()
-            val chapters = old?.chapters.orEmpty() + entry.chapters.filter { it.url !in known }
-            val favorite = entry.favorite || old?.favorite == true
-            val merged = SavedBook(
-                key = key,
-                novel = novel,
-                chapters = chapters,
-                favorite = favorite,
-                position = old?.position,
-                resumeChapterUrl = old?.resumeChapterUrl,
-                categoryId = categoryId ?: old?.categoryId,
-                lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
-                lastUpdated = maxOf(entry.lastUpdated, old?.lastUpdated ?: 0L),
-                addedAt = old?.addedAt?.takeIf { it > 0 } ?: if (favorite) now else 0L,
-                userRating = entry.userRating ?: old?.userRating,
-                readerTextAlign = entry.readerTextAlign.takeIf { it != ReaderTextAlign.AUTO }
-                    ?: old?.readerTextAlign ?: ReaderTextAlign.AUTO,
-                chapterSortOrder = entry.chapterSortOrder,
-                overrides = NovelOverrides(
-                    title = entry.overrides.title ?: old?.overrides?.title,
-                    author = entry.overrides.author ?: old?.overrides?.author,
-                    description = entry.overrides.description ?: old?.overrides?.description,
-                    status = entry.overrides.status ?: old?.overrides?.status,
-                    genres = entry.overrides.genres ?: old?.overrides?.genres,
-                    customCoverUrl = entry.overrides.customCoverUrl ?: old?.overrides?.customCoverUrl,
-                ),
-                // A novel this computer already fetched keeps its full list.
-                chaptersIncomplete = old == null || old.chapters.isEmpty() || old.chaptersIncomplete,
-                // Android's restore merge: a setting on either side stays on.
-                alerts = entry.alerts or (old?.alerts ?: NewChapterAlerts()),
-            )
-            db.execute("INSERT INTO books VALUES(?,?,?) ON CONFLICT(source_id,novel_url) DO UPDATE SET metadata=excluded.metadata",
-                key.sourceId, key.url, encodeBook(merged).apply { remove("downloaded") }.toString())
+            mergeBackupNovel(entry, categoryId, now, book(entry.key))
         }
-        return book(key)!!
+        return book(entry.key)!!
+    }
+
+    private fun mergeBackupNovel(entry: BackupNovel, categoryId: Long?, now: Long, old: SavedBook?): SavedBook {
+        val key = entry.key
+        val novel = if (old == null) entry.novel else mergeNovelMetadata(old.novel, entry.novel).copy(url = key.url)
+        val known = old?.chapters?.mapTo(HashSet()) { it.url }.orEmpty()
+        val chapters = old?.chapters.orEmpty() + entry.chapters.filter { it.url !in known }
+        val favorite = entry.favorite || old?.favorite == true
+        val progress = old?.portableProgress.orEmpty().toMutableMap()
+        entry.progress.forEach { (url, incoming) ->
+            val local = progress[url]
+            if (local == null) progress[url] = incoming
+            else if (incoming.index != null && (incoming.fraction > local.fraction || local.index == null)) {
+                progress[url] = incoming.copy(fraction = maxOf(incoming.fraction, local.fraction))
+            } else if (incoming.fraction > local.fraction) {
+                progress[url] = local.copy(fraction = incoming.fraction)
+            }
+        }
+        val incomingResume = entry.resumeChapterUrl ?: readingOrder(chapters).lastOrNull {
+            !it.locked && it.url in entry.progress && it.url !in entry.readChapters
+        }?.url
+        val existingHidden = old?.categoryId?.let(::categoryIsHidden) == true
+        val targetCategory = if (existingHidden && categoryId?.let(::categoryIsHidden) != true) old?.categoryId
+            else categoryId ?: old?.categoryId
+        val merged = SavedBook(
+            key = key,
+            novel = novel,
+            chapters = chapters,
+            favorite = favorite,
+            position = old?.position,
+            resumeChapterUrl = old?.resumeChapterUrl ?: old?.position?.chapterUrl ?: incomingResume,
+            categoryId = targetCategory,
+            lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
+            lastUpdated = maxOf(entry.lastUpdated, old?.lastUpdated ?: 0L),
+            addedAt = old?.addedAt?.takeIf { it > 0 } ?: if (favorite) now else 0L,
+            userRating = entry.userRating ?: old?.userRating,
+            readerTextAlign = entry.readerTextAlign.takeIf { it != ReaderTextAlign.AUTO }
+                ?: old?.readerTextAlign ?: ReaderTextAlign.AUTO,
+            chapterSortOrder = entry.chapterSortOrder,
+            overrides = NovelOverrides(
+                title = entry.overrides.title ?: old?.overrides?.title,
+                author = entry.overrides.author ?: old?.overrides?.author,
+                description = entry.overrides.description ?: old?.overrides?.description,
+                status = entry.overrides.status ?: old?.overrides?.status,
+                genres = entry.overrides.genres ?: old?.overrides?.genres,
+                customCoverUrl = entry.overrides.customCoverUrl ?: old?.overrides?.customCoverUrl,
+            ),
+            // A novel this computer already fetched keeps its full list.
+            chaptersIncomplete = old == null || old.chapters.isEmpty() || old.chaptersIncomplete,
+            // Android's restore merge: a setting on either side stays on.
+            alerts = entry.alerts or (old?.alerts ?: NewChapterAlerts()),
+            readChapters = old?.readChapters.orEmpty(),
+            portableProgress = progress,
+        )
+        db.execute("INSERT INTO books VALUES(?,?,?) ON CONFLICT(source_id,novel_url) DO UPDATE SET metadata=excluded.metadata",
+            key.sourceId, key.url, encodeBook(merged).apply { remove("downloaded") }.toString())
+        return merged
     }
 
     @Synchronized fun favorite(key: NovelKey, value: Boolean): SavedBook = updateMembership(key, value) ?: error("Novel is no longer stored")
@@ -506,6 +605,33 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return db.query("SELECT id,name,sort_order,is_default,is_hidden FROM categories ORDER BY sort_order ASC, id ASC") { r ->
             DesktopCategory(r.getLong(1), r.getString(2), r.getInt(3), r.getInt(4) == 1, r.getInt(5) == 1)
         }
+    }
+
+    private fun categoryIsHidden(id: Long): Boolean =
+        db.query("SELECT is_hidden FROM categories WHERE id=?", id) { it.getInt(1) == 1 }.singleOrNull() == true
+
+    @Synchronized internal fun hiddenCategoryIds(): Set<Long> =
+        if (closed) emptySet() else db.query("SELECT id FROM categories WHERE is_hidden=1") { it.getLong(1) }.toHashSet()
+
+    @Synchronized internal fun hiddenBookKeys(): Set<NovelKey> {
+        if (closed) return emptySet()
+        return db.query("""SELECT source_id,novel_url FROM books
+            JOIN categories ON categories.id=json_extract(metadata,'$.categoryId') WHERE categories.is_hidden=1""") {
+            NovelKey(it.getLong(1), it.getString(2))
+        }.toHashSet()
+    }
+
+    @Synchronized internal fun isHiddenBook(key: NovelKey): Boolean {
+        if (closed) return false
+        return db.query("""SELECT 1 FROM books JOIN categories ON categories.id=json_extract(metadata,'$.categoryId')
+            WHERE categories.is_hidden=1 AND source_id=? AND novel_url=?""", key.sourceId, key.url) { true }.isNotEmpty()
+    }
+
+    @Synchronized internal fun hiddenShelfPin(): String? = setting("hidden_shelf_pin")
+
+    @Synchronized internal fun createHiddenShelfPin(hash: String) = write {
+        check(hiddenShelfPin() == null) { "A hidden shelf PIN already exists" }
+        setSetting("hidden_shelf_pin", hash)
     }
 
     @Synchronized fun createCategory(name: String): List<DesktopCategory> {
@@ -732,6 +858,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     /** Cancellation and deletion use the same serialization boundary as commit. */
     @Synchronized internal fun deleteDownload(key: ChapterKey) = write {
+        check(key.novel.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Imported book chapters must stay available offline" }
         db.execute("""UPDATE contents SET has_content=0,content=NULL,content_version=NULL,digest=NULL,
             receipt_attempt=NULL,active_attempt=NULL,active_owner=NULL,base_revision=NULL,revision=?
             WHERE source_id=? AND novel_url=? AND chapter_url=?""", UUID.randomUUID().toString(), key.novel.sourceId, key.novel.url, key.url)
@@ -744,31 +871,38 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     /** No SQL or filesystem I/O on the scroll callback. */
-    @Synchronized fun position(key: ChapterKey, paragraph: Int, offset: Int, owner: Any? = null) {
+    @Synchronized fun position(key: ChapterKey, paragraph: Int, offset: Int, owner: Any? = null, portable: PortableChapterProgress? = null) {
         check(!closed) { "Desktop library is closed" }
         require(paragraph >= 0 && offset >= 0)
         val book = positionBooks[key.novel] ?: return
         require(book.chapters.any { it.url == key.url && !it.locked })
         pendingPositions[key.novel] = ReadPosition(key.url, paragraph, offset)
         pendingPositionOwners[key.novel] = owner
+        if (portable != null) pendingPortableProgress[key.novel] = portable else pendingPortableProgress.remove(key.novel)
     }
 
     /** A retired flush cannot discard a newer view's legacy resume selection, even for the same chapter. */
     @Synchronized internal fun discardPendingPosition(key: ChapterKey, owner: Any) {
         if (pendingPositionOwners[key.novel] === owner && pendingPositions[key.novel]?.chapterUrl == key.url) {
             pendingPositions.remove(key.novel); pendingPositionOwners.remove(key.novel)
+            pendingPortableProgress.remove(key.novel)
         }
     }
 
     @Synchronized fun flush() {
         write {
             refresh().forEach { book ->
-                if (book.key in pendingPositions) db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(book).apply { remove("downloaded") }.toString(), book.key.sourceId, book.key.url)
+                val position = pendingPositions[book.key] ?: return@forEach
+                val progress = pendingPortableProgress[book.key]
+                val updated = if (progress == null) book else book.copy(
+                    portableProgress = book.portableProgress + (position.chapterUrl to progress))
+                db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
+                    encodeBook(updated).apply { remove("downloaded") }.toString(), book.key.sourceId, book.key.url)
             }
         }
         pendingPositions.clear()
         pendingPositionOwners.clear()
+        pendingPortableProgress.clear()
         refresh()
     }
 

@@ -4,7 +4,10 @@ import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
+import io.grimoire.api.model.novel.NovelPage
+import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.anchor.LegacyReaderViewport
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -39,11 +42,39 @@ internal data class BackupNovel(
     val chapterSortOrder: ChapterSort,
     val overrides: NovelOverrides,
     val alerts: NewChapterAlerts = NewChapterAlerts(),
+    val progress: Map<String, PortableChapterProgress> = emptyMap(),
+    val resumeChapterUrl: String? = null,
 )
+
+/** Android's item index includes its chapter heading. Keep it separate from Desktop's block ordinal. */
+data class PortableChapterProgress(val fraction: Double, val index: Int?, val offset: Int?)
+
+internal fun isAndroidReaderPage(page: NovelPage): Boolean =
+    (page.content as? PageContent.Text)?.text?.isNotBlank() ?: true
+
+internal fun PortableChapterProgress.toDesktopViewport(pages: List<NovelPage>): LegacyReaderViewport? {
+    val body = pages.indices.filter { isAndroidReaderPage(pages[it]) }
+    if (body.isEmpty()) return null
+    // Android's heading is item zero and its pixel offset uses a different layout.
+    val item = index?.let { it - 1 } ?: (fraction * (body.size - 1)).toInt()
+    return LegacyReaderViewport(body[item.coerceIn(body.indices)], 0)
+}
 
 internal data class BackupCategory(val name: String, val order: Int, val isDefault: Boolean, val isHidden: Boolean)
 
 internal data class BackupRepository(val name: String, val indexUrl: String, val enabled: Boolean)
+
+internal const val ANDROID_LOCAL_SOURCE_ID = 0L
+
+internal data class RestoredLibrary(val keys: Set<NovelKey>, val added: Int, val marked: Int, val localBooks: Int)
+
+data class BackupPreview(
+    val fileName: String,
+    val novels: Int,
+    val hiddenShelves: Int,
+    val localBooks: Int,
+    val readerPreferences: Int,
+)
 
 internal data class BackupContents(
     val version: Int,
@@ -51,6 +82,7 @@ internal data class BackupContents(
     val novels: List<BackupNovel>,
     val categories: List<BackupCategory>,
     val repositories: List<BackupRepository>,
+    val readerPreferences: List<BackupPreference> = emptyList(),
 )
 
 internal fun readBackup(path: Path): BackupContents {
@@ -77,6 +109,10 @@ internal fun readBackup(path: Path): BackupContents {
         repositories = root.objects("repos").map {
             BackupRepository(it.optString("name"), it.getString("indexUrl"), it.optBoolean("enabled", true))
         },
+        readerPreferences = root.objects("preferences").mapNotNull {
+            val value = it.opt("value") as? String ?: return@mapNotNull null
+            BackupPreference(it.optString("key"), it.optString("type"), value)
+        }.filter { isPortableReaderPreference(it) },
     )
 }
 
@@ -103,6 +139,15 @@ private fun decodeBackupNovel(n: JSONObject): BackupNovel {
         novel = novel,
         chapters = chapters,
         readChapters = read,
+        progress = n.objects("chapters").mapNotNull { c ->
+            val fraction = c.optDouble("readProgress", 0.0).takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: 0.0
+            val index = c.optInt("readAnchorItemIndex", -1).takeIf { it >= 0 }
+            val offset = c.optInt("readAnchorItemOffset", -1).takeIf { it >= 0 }
+            if (fraction > 0 || (index != null && offset != null && (index != 0 || offset != 0))) {
+                c.getString("url") to PortableChapterProgress(fraction, index, offset)
+            } else null
+        }.toMap(),
+        resumeChapterUrl = n.optNullableString("resumeChapterUrl"),
         favorite = n.optBoolean("favorite"),
         categoryName = n.optNullableString("categoryName"),
         lastReadAt = n.optLong("lastReadAt", 0L),
@@ -128,7 +173,7 @@ private fun decodeBackupNovel(n: JSONObject): BackupNovel {
 
 /**
  * Writes a version-2 backup Android can restore: library novels plus any novel with read
- * chapters, each with only its read chapters, as Android does. Written to a temporary file
+ * chapters or progress. Written to a temporary file
  * first so an interrupted save never leaves a truncated backup behind.
  */
 internal fun writeBackup(
@@ -138,6 +183,7 @@ internal fun writeBackup(
     repositories: List<RepositoryView>,
     appVersion: String,
     now: Long,
+    readerSettings: DesktopReaderSettings? = null,
 ) {
     val categoryNames = categories.associate { it.id to it.name }
     val root = JSONObject()
@@ -151,9 +197,11 @@ internal fun writeBackup(
         .put("repos", JSONArray(repositories.filterNot { it.builtin }.map {
             JSONObject().put("name", it.id).put("indexUrl", it.indexUrl).put("enabled", it.enabled).put("addedAt", 0)
         }))
-        .put("preferences", JSONArray())
+        .put("preferences", JSONArray(readerSettings?.toBackupPreferences().orEmpty().map {
+            JSONObject().put("key", it.key).put("type", it.type).put("value", it.value)
+        }))
         .put("nuBookmarks", JSONArray())
-        .put("novels", JSONArray(books.filter { it.favorite || it.readChapters.isNotEmpty() }.map { book ->
+        .put("novels", JSONArray(books.filter(SavedBook::hasBackupData).map { book ->
             encodeBackupNovel(book, book.categoryId?.let(categoryNames::get))
         }))
     val parent = path.toAbsolutePath().parent
@@ -168,15 +216,21 @@ internal fun writeBackup(
     }
 }
 
+internal fun SavedBook.hasBackupData(): Boolean =
+    favorite || readChapters.isNotEmpty() || portableProgress.isNotEmpty() || position != null
+
 private fun encodeBackupNovel(book: SavedBook, categoryName: String?): JSONObject {
     val n = book.novel
     val o = book.overrides
-    val kept = book.chapters.filter { it.url in book.readChapters || it.url == book.resumeChapterUrl }
+    val kept = book.chapters.filter {
+        it.url in book.readChapters || it.url in book.portableProgress ||
+            it.url == book.resumeChapterUrl || it.url == book.position?.chapterUrl
+    }
     return JSONObject()
         .put("sourceId", book.key.sourceId)
         .put("url", book.key.url)
         .put("title", n.title)
-        .put("thumbnailUrl", n.thumbnailUrl ?: JSONObject.NULL)
+        .put("thumbnailUrl", n.thumbnailUrl?.takeUnless { it.startsWith("data:") } ?: JSONObject.NULL)
         .put("author", n.author ?: JSONObject.NULL)
         .put("description", n.description ?: JSONObject.NULL)
         .put("genres", n.genres.joinToString(","))
@@ -186,6 +240,7 @@ private fun encodeBackupNovel(book: SavedBook, categoryName: String?): JSONObjec
         .put("chapterSortOrder", book.chapterSortOrder.ordinal)
         .put("categoryName", categoryName ?: JSONObject.NULL)
         .put("lastReadAt", book.lastReadAt)
+        .put("resumeChapterUrl", book.resumeChapterUrl ?: book.position?.chapterUrl)
         .put("userRating", book.userRating ?: JSONObject.NULL)
         .put("notifyOnNewChapters", book.alerts.notify)
         .put("notifyOnNewLockedChapters", book.alerts.notifyLocked)
@@ -200,13 +255,18 @@ private fun encodeBackupNovel(book: SavedBook, categoryName: String?): JSONObjec
         .put("overrideGenres", o.genres?.joinToString(",") ?: JSONObject.NULL)
         .put("chapters", JSONArray(kept.map { c ->
             val read = c.url in book.readChapters
+            val progress = book.portableProgress[c.url] ?: book.position?.takeIf { it.chapterUrl == c.url }?.let {
+                PortableChapterProgress(0.0, it.paragraph + 1, 0)
+            }
             JSONObject()
                 .put("url", c.url)
                 .put("name", c.name)
                 .put("uploadDate", c.uploadDate)
                 .put("chapterNumber", c.chapterNumber.toDouble())
                 .put("read", read)
-                .put("readProgress", if (read) 1.0 else 0.0)
+                .put("readProgress", if (read) 1.0 else progress?.fraction ?: 0.0)
+                .put("readAnchorItemIndex", progress?.index)
+                .put("readAnchorItemOffset", progress?.offset)
                 .put("locked", c.locked)
         }))
 }

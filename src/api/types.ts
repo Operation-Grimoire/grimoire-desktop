@@ -311,6 +311,8 @@ export interface DesktopReaderSettings {
   grimoireEasterEgg: boolean;
   markAsReadStrategy: MarkAsReadStrategy;
   markAsReadThreshold: number;
+  markAsReadParagraphsFromEnd: number;
+  hideInlineImages: boolean;
 }
 
 export interface ReaderState {
@@ -321,6 +323,9 @@ export interface ReaderState {
   error: string | null;
   sourceName: string | null;
   historyRecording: boolean;
+  hasHiddenShelves: boolean;
+  hiddenShelvesUnlocked: boolean;
+  hiddenShelfPinConfigured: boolean;
   browseSource: string | null;
   browseMode: BrowseMode | null;
   browseModes: BrowseMode[];
@@ -328,10 +333,24 @@ export interface ReaderState {
   browsePage: number;
   browseHasMore: boolean;
   browseFilters: BrowseFilters | null;
+  globalSearch: {
+    query: string;
+    pending: number;
+    results: { sourceId: string; name: string; error: string | null; novels: Novel[] }[];
+  } | null;
   extensionNotice: string | null;
   localExtension: string | null;
   /** Progress or result of the last backup or restore. */
   backupNotice: string | null;
+  backupPreview: {
+    fileName: string;
+    novels: number;
+    hiddenShelves: number;
+    localBooks: number;
+    readerPreferences: number;
+  } | null;
+  bookImportPreview: { title: string; author: string | null; chapterCount: number } | null;
+  exportNotice: string | null;
   positionNotice: string | null;
   sources: BrowseSource[];
   categories: DesktopCategory[];

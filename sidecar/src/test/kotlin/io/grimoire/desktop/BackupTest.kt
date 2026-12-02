@@ -41,7 +41,9 @@ class BackupTest {
          "categories":[{"name":"Default","order":0,"isDefault":true,"isHidden":false},
                        {"name":"Cultivation","order":1,"isDefault":false,"isHidden":false}],
          "repos":[{"name":"Community","indexUrl":"https://repo.example/index.json","enabled":true,"addedAt":1}],
-         "preferences":[{"key":"theme","type":"string","value":"dark"}],
+         "preferences":[{"key":"reader_font_size","type":"i","value":"25"},
+                        {"key":"reader_color_theme","type":"s","value":"SEPIA"},
+                        {"key":"source.fixture.secret","type":"s","value":"keep-out"}],
          "nuBookmarks":[],
          "novels":[
           {"sourceId":${key.sourceId},"url":"${key.url}","title":"Seven Seas","thumbnailUrl":"https://example.com/c.jpg",
@@ -53,7 +55,8 @@ class BackupTest {
              {"url":"/c/1","name":"Chapter 1","uploadDate":1000,"chapterNumber":1.0,"read":true,"readProgress":1.0},
              {"url":"/c/2","name":"Chapter 2","uploadDate":2000,"chapterNumber":2.0,"read":true,"readProgress":1.0,
               "readAnchorItemIndex":3,"readAnchorItemOffset":10,"firstReadAt":5},
-             {"url":"/c/3","name":"Chapter 3","uploadDate":3000,"chapterNumber":3.0,"read":false,"readProgress":0.4}]},
+             {"url":"/c/3","name":"Chapter 3","uploadDate":3000,"chapterNumber":3.0,"read":false,"readProgress":0.4,
+              "readAnchorItemIndex":2,"readAnchorItemOffset":45}]},
           {"sourceId":0,"url":"local://book.epub","title":"Imported","favorite":true,"chapters":[]}
          ],
          "unknownFutureField":{"x":1}}
@@ -88,6 +91,77 @@ class BackupTest {
     fun refusesNewerBackupFormat() {
         val failure = runCatching { readBackup(androidBackup(temp.newFolder().toPath(), version = 3)) }.exceptionOrNull()
         assertTrue(failure?.message.orEmpty().contains("newer Grimoire"))
+    }
+
+    @Test
+    fun restoreRoundTripsPartialProgressAndAndroidReaderSettings() {
+        val dir = temp.newFolder().toPath()
+        val contents = readBackup(androidBackup(dir))
+        val output = dir.resolve("desktop_backup.json.gz")
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            val result = lib.restoreBackup(contents, 1L)
+            assertEquals(RestoredLibrary(setOf(key), 1, 2, 1), result)
+            assertEquals(RestoredLibrary(setOf(key), 0, 0, 1), lib.restoreBackup(contents, 2L))
+        }
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            val book = lib.allBooks().single()
+            assertEquals("/c/3", book.resumeChapter()?.url)
+            assertEquals(PortableChapterProgress(0.4, 2, 45), book.portableProgress["/c/3"])
+            assertEquals(setOf("/c/1", "/c/2"), book.readChapters)
+            assertEquals(25, lib.readerSettings().fontSize)
+            assertEquals(ReaderColorTheme.SEPIA, lib.readerSettings().colorTheme)
+            writeBackup(output, listOf(book), lib.categories(), emptyList(), "test", 3L, lib.readerSettings())
+        }
+        val restored = readBackup(output)
+        assertEquals(contents.novels.first().progress, restored.novels.single().progress)
+        assertEquals("/c/3", restored.novels.single().resumeChapterUrl)
+        assertTrue(restored.readerPreferences.contains(BackupPreference("reader_font_size", "i", "25")))
+        assertTrue(restored.readerPreferences.none { it.key.startsWith("source.") })
+    }
+
+    @Test
+    fun failedRestoreRollsBackBooksCategoriesReadMarksAndSettings() {
+        val dir = temp.newFolder().toPath()
+        val contents = readBackup(androidBackup(dir))
+        var fail = false
+        LocalLibrary(dir.resolve("lib")) { boundary ->
+            if (fail && boundary == StorageCheckpoint.BEFORE_COMMIT) error("injected restore failure")
+        }.use { lib ->
+            fail = true
+            assertEquals("injected restore failure", runCatching { lib.restoreBackup(contents, 1L) }.exceptionOrNull()?.message)
+            fail = false
+            assertTrue(lib.categories().isEmpty())
+            assertTrue(lib.allBooks().isEmpty())
+            assertEquals(16, lib.readerSettings().fontSize)
+            assertNull(lib.readReadingState(ChapterKey(key, "/c/1")))
+        }
+    }
+
+    @Test
+    fun hiddenCategoriesStayHiddenWhenTheyCollideWithExistingCategories() {
+        val dir = temp.newFolder().toPath()
+        val contents = readBackup(androidBackup(dir))
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            val id = lib.ensureCategory("cultivation", hidden = false)
+            val hidden = contents.copy(categories = contents.categories.map {
+                if (it.name == "Cultivation") it.copy(isHidden = true) else it
+            })
+            lib.restoreBackup(hidden, 1L)
+            lib.restoreBackup(contents, 2L)
+            assertEquals(setOf(id), lib.hiddenCategoryIds())
+            assertEquals(setOf(key), lib.hiddenBookKeys())
+            val history = DesktopHistoryEntry(1, DesktopOpenedChapter(ChapterKey(key, "/c/3"), "Private", "Chapter 3"), 1)
+            val state = ReaderState(view = View.BOOK, book = lib.book(key), library = lib.saved(),
+                categories = lib.categories(), history = listOf(history),
+                chapterAlerts = listOf(ChapterAlert(1, key, "Private", 2, 0)))
+            val shown = state.hideShelves(lib.hiddenBookKeys(), lib.hiddenCategoryIds())
+            assertEquals(View.LIBRARY, shown.view)
+            assertNull(shown.book)
+            assertTrue(shown.library.isEmpty())
+            assertTrue(shown.history.isEmpty())
+            assertTrue(shown.categories.isEmpty())
+            assertTrue(shown.chapterAlerts.isEmpty())
+        }
     }
 
     @Test

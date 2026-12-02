@@ -27,6 +27,7 @@ export function subscribeDaemon(
 
 export function coverUrl(coverBaseUrl: string | null, rawUrl: string | null): string | null {
   if (!rawUrl) return null;
+  if (/^data:image\/(?:jpeg|png|gif|webp);base64,/.test(rawUrl)) return rawUrl;
   if (!coverBaseUrl) return rawUrl;
   return `${coverBaseUrl}/cover?url=${encodeURIComponent(rawUrl)}`;
 }
