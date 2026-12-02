@@ -114,7 +114,8 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         updates = updates.filterNot { it.key.novel in hidden },
         updateIssues = updateIssues.filterNot { it.key in hidden },
         chapterAlerts = chapterAlerts.filterNot { it.key in hidden },
-        libraryUpdate = libraryUpdate?.copy(current = null),
+        libraryUpdate = libraryUpdate?.takeUnless { it.categoryId in hiddenIds }?.copy(current = null),
+        lastLibraryUpdate = lastLibraryUpdate?.takeUnless { it.categoryId in hiddenIds },
         view = if (hideBook) View.LIBRARY else view,
         book = book.takeUnless { hideBook },
         chapter = chapter.takeUnless { hideBook },
@@ -191,6 +192,7 @@ class ReaderModel(
     // Reader settings save in order without blocking the reader; close drains them.
     @OptIn(ExperimentalCoroutinesApi::class)
     private val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private var restoringReaderSettings = false
     private val themeModeGeneration = AtomicLong(0)
     private val colorThemeGeneration = AtomicLong(0)
     private val historyRecordingGeneration = AtomicLong(0)
@@ -220,6 +222,7 @@ class ReaderModel(
     }
 
     fun lockHiddenShelves() = navigate {
+        if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
         publishView { st ->
             val next = if (st.book?.let { library.isHiddenBook(it.key) } == true) st.leaveBook(View.LIBRARY) else st
             next.copy(hiddenShelvesUnlocked = false, error = null)
@@ -509,7 +512,9 @@ class ReaderModel(
                                 } catch (fatal: VirtualMachineError) {
                                     throw fatal
                                 } catch (failure: Throwable) {
-                                    SourceSearchResult(source, emptyList(), failure.message ?: "Search failed")
+                                    System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
+                                        "Source ${source.sourceId} search failed", failure)
+                                    SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.")
                                 }
                             }
                             ensureActive()
@@ -768,7 +773,7 @@ class ReaderModel(
     /** Applies immediately; the save runs in the background and reports a failure as an error. */
     fun setReaderSettings(settings: DesktopReaderSettings) {
         synchronized(operationLock) {
-            if (closing.get()) return
+            if (closing.get() || restoringReaderSettings) return
             val value = settings.normalized()
             mutable.update { it.copy(readerSettings = value) }
             settingsScope.launch {
@@ -882,6 +887,8 @@ class ReaderModel(
                 throw cancelled
             } catch (failure: Exception) {
                 runCatching { downloads.fail(attempt, DownloadFailure.ERROR) }
+                System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
+                    "Could not save chapter ${chapter.name}", failure)
                 if (firstFailure == null) firstFailure = failure
                 failed++
                 continue
@@ -904,6 +911,7 @@ class ReaderModel(
     fun updateLibrary(categoryId: Long?) {
         synchronized(operationLock) {
             if (closing.get() || libraryUpdateJob?.isActive == true) return
+            if (!state.value.hiddenShelvesUnlocked && categoryId in library.hiddenCategoryIds()) return
             if (state.value.offline) {
                 mutable.update { it.copy(error = "Go online to update your library") }
                 return
@@ -999,10 +1007,12 @@ class ReaderModel(
             val settings = state.value.libraryUpdateSettings
             // Chosen novels may be outside the library (restored reading history).
             val hidden = library.hiddenBookKeys()
-            // A refresh that outlives an unlocked window must never expose a private title or count.
+            // Only an explicitly selected, unlocked hidden category participates in a refresh.
+            val unlockedCategory = categoryId?.takeIf { state.value.hiddenShelvesUnlocked }
             val targets = if (only != null) library.allBooks().filter { it.key in only && it.key !in hidden }
             else library.saved().filter { book ->
-                book.key.sourceId != ANDROID_LOCAL_SOURCE_ID && book.key !in hidden &&
+                book.key.sourceId != ANDROID_LOCAL_SOURCE_ID &&
+                    (book.key !in hidden || unlockedCategory != null && book.categoryId == unlockedCategory) &&
                     (categoryId == null || book.categoryId == categoryId) &&
                     !(settings.skipCompleted && book.effectiveNovel().status == NovelStatus.COMPLETED)
             }
@@ -1380,7 +1390,21 @@ class ReaderModel(
         }
     }
 
-    private fun restoreLibraryBackup(contents: BackupContents) {
+    private suspend fun restoreLibraryBackup(contents: BackupContents) {
+        val pending = synchronized(operationLock) {
+            restoringReaderSettings = true
+            settingsScope.coroutineContext.job.children.toList()
+        }
+        try {
+            pending.joinAll()
+            applyLibraryBackup(contents)
+        } finally {
+            synchronized(operationLock) { restoringReaderSettings = false }
+        }
+    }
+
+    private fun applyLibraryBackup(contents: BackupContents) {
+        if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
         mutable.update { it.copy(hiddenShelvesUnlocked = false) }
         val restored = library.restoreBackup(contents, System.currentTimeMillis())
         val missingSources = restored.keys.map { it.sourceId }

@@ -8,6 +8,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLEncoder
@@ -15,6 +16,31 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class OfflineIllustrationsTest {
     @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    fun htmlLoginResponseIsRejectedAndNeverCached() = runBlocking {
+        val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        origin.createContext("/chapter.png") { exchange ->
+            val html = "<html>Sign in first</html>".toByteArray()
+            exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+            exchange.sendResponseHeaders(200, html.size.toLong())
+            exchange.responseBody.use { it.write(html) }
+        }
+        origin.start()
+        val directory = temp.newFolder()
+        val proxy = CoverProxyServer(directory.toPath(), AtomicBoolean(true))
+        proxy.start()
+        try {
+            val url = "http://127.0.0.1:${origin.address.port}/chapter.png"
+            val failure = runCatching { proxy.cacheChapterImages(listOf(NovelPage(0, PageContent.Image(url)))) }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertNull(proxy.cachedEpubImage(url))
+            assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+        } finally {
+            proxy.stop()
+            origin.stop(0)
+        }
+    }
 
     @Test
     fun chapterImageIsAvailableOfflineAfterRestartWithoutHavingBeenViewed() = runBlocking {

@@ -385,6 +385,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long): RestoredLibrary {
+        if (pendingPositions.isNotEmpty()) flush()
         return write(invalidatesPositionEligibility = true) {
             val defaultNames = contents.categories.filter { it.isDefault && !it.isHidden }.mapTo(HashSet()) { it.name }
             val categoryIds = HashMap<String, Long>()
@@ -441,9 +442,17 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val chapters = old?.chapters.orEmpty() + entry.chapters.filter { it.url !in known }
         val favorite = entry.favorite || old?.favorite == true
         val progress = old?.portableProgress.orEmpty().toMutableMap()
+        var position = old?.position
         entry.progress.forEach { (url, incoming) ->
             val local = progress[url]
-            if (local == null) progress[url] = incoming
+            val advances = if (local == null) entry.lastReadAt > (old?.lastReadAt ?: 0L)
+                else incoming.fraction > local.fraction
+            if (url !in entry.readChapters && advances) {
+                progress[url] = incoming
+                if (position?.chapterUrl == url) position = null
+                db.execute("DELETE FROM reading_checkpoints WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                    key.sourceId, key.url, url)
+            } else if (local == null) progress[url] = incoming
             else if (incoming.index != null && (incoming.fraction > local.fraction || local.index == null)) {
                 progress[url] = incoming.copy(fraction = maxOf(incoming.fraction, local.fraction))
             } else if (incoming.fraction > local.fraction) {
@@ -468,7 +477,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             novel = novel,
             chapters = chapters,
             favorite = favorite,
-            position = old?.position,
+            position = position,
             resumeChapterUrl = resume,
             categoryId = targetCategory,
             lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),

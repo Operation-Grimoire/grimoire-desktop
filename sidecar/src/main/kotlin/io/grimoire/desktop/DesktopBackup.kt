@@ -217,7 +217,7 @@ internal fun writeBackup(
 }
 
 internal fun SavedBook.hasBackupData(): Boolean =
-    favorite || readChapters.isNotEmpty() || portableProgress.isNotEmpty() || position != null
+    favorite || readChapters.isNotEmpty() || portableProgress.isNotEmpty() || position != null || resumeChapterUrl != null
 
 private fun encodeBackupNovel(book: SavedBook, categoryName: String?): JSONObject {
     val n = book.novel

@@ -1,7 +1,9 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -30,8 +32,11 @@ class DesktopBookImportTest {
         }
         LocalLibrary(dir.resolve("library")).use { library ->
             val key = ChapterKey(book.key, book.chapters.first().url)
-            assertEquals("The lantern flickered.", (library.downloaded(key)!!.single().content as PageContent.Text).text)
-            assertTrue(runCatching { library.deleteDownload(key) }.isFailure)
+            val downloaded = library.downloaded(key)
+            assertEquals("The lantern flickered.", (downloaded!!.single().content as PageContent.Text).text)
+            val failure = assertThrows(IllegalStateException::class.java) { library.deleteDownload(key) }
+            assertEquals("Imported book chapters must stay available offline", failure.message)
+            assertEquals(downloaded, library.downloaded(key))
         }
     }
 
@@ -53,7 +58,8 @@ class DesktopBookImportTest {
                   <spine><itemref idref="one"/><itemref idref="two"/></spine>
                 </package>
             """.trimIndent())
-            entry("OPS/first.xhtml", "<h1>First</h1><p>The book opened.</p>")
+            entry("OPS/first.xhtml", """<h1>First</h1><p>The book opened.</p>
+                <ul><li>Outer <em>text</em><ul><li>Inside</li></ul>Last</li></ul>""")
             entry("OPS/ch/second.xhtml", """<h1>Second</h1><p>A cat appeared.</p>
                 <img src="../images/cat.png"/><img src="https://example.test/private.png"/>""")
             entry("OPS/images/cat.png", "fixture")
@@ -62,6 +68,8 @@ class DesktopBookImportTest {
         assertEquals("Through the Gate", book.novel.title)
         assertEquals("Jules Reader", book.novel.author)
         assertEquals(listOf("First", "Second"), book.chapters.map { it.title })
+        assertEquals(listOf("The book opened.", "Outer text", "Inside", "Last"),
+            book.chapters.first().content.filterIsInstance<PageContent.Text>().map { it.text })
         assertEquals(book.novel.thumbnailUrl, book.chapters.last().content.filterIsInstance<PageContent.Image>().single().url)
         assertTrue(book.novel.thumbnailUrl!!.startsWith("data:image/png;base64,"))
         val exported = path.resolveSibling("Exported.epub")
@@ -81,5 +89,48 @@ class DesktopBookImportTest {
         assertEquals(book.novel.thumbnailUrl, importedAgain.novel.thumbnailUrl)
         assertEquals(listOf("First", "Second"), importedAgain.chapters.map { it.title })
         assertEquals(book.chapters.map { it.content }, importedAgain.chapters.map { it.content })
+    }
+
+    @Test
+    fun epubExportIncludesCachedWebIllustration() {
+        val dir = temp.newFolder().toPath()
+        val sample = dir.resolve("Book.txt")
+        Files.writeString(sample, "A paragraph")
+        val imported = parseLocalBook(sample)
+        val chapter = imported.chapterList().single()
+        val book = SavedBook(NovelKey(55, imported.novel.url), imported.novel, listOf(chapter), downloaded = setOf(chapter.url))
+        val imageUrl = "https://example.test/illustration.png"
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val file = dir.resolve("Web book.epub")
+        writeEpub(file, book, readPages = {
+            listOf(NovelPage(0, PageContent.Text("A paragraph")), NovelPage(1, PageContent.Image(imageUrl)))
+        }, cachedImage = { url -> if (url == imageUrl) EpubImage(bytes, "image/png") else null })
+        ZipFile(file.toFile()).use { zip ->
+            val image = zip.getEntry("OEBPS/images/image0.png")
+            assertArrayEquals(bytes, zip.getInputStream(image).use { it.readBytes() })
+            val html = zip.getInputStream(zip.getEntry("OEBPS/c1.xhtml")).use { it.readBytes().toString(Charsets.UTF_8) }
+            assertTrue(html.contains("""src="images/image0.png""""))
+        }
+    }
+
+    @Test
+    fun oversizedUncompressedEpubChapterIsRejected() {
+        val file = temp.newFile("Big.epub").toPath()
+        ZipOutputStream(Files.newOutputStream(file)).use { zip ->
+            fun entry(name: String, body: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(body.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            entry("META-INF/container.xml", """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""")
+            entry("book.opf", """<package><manifest><item id="c" href="c.xhtml"/></manifest><spine><itemref idref="c"/></spine></package>""")
+            zip.putNextEntry(ZipEntry("c.xhtml"))
+            val chunk = ByteArray(1024 * 1024) { 'x'.code.toByte() }
+            repeat(33) { zip.write(chunk) }
+            zip.closeEntry()
+        }
+        assertTrue(Files.size(file) < 1024 * 1024)
+        val failure = assertThrows(IllegalArgumentException::class.java) { parseLocalBook(file) }
+        assertEquals("Unpacked book content exceeds 32 MB", failure.message)
     }
 }

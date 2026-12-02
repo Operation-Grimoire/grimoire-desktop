@@ -6,7 +6,12 @@ import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.model.novel.PageContent
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
+import org.jsoup.select.NodeFilter
+import org.jsoup.select.NodeFilter.FilterResult
+import org.jsoup.select.NodeTraversor
 import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
@@ -153,25 +158,38 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
         val title = toc[entry] ?: heading?.text()?.takeIf(String::isNotBlank)
             ?: doc.title().ifBlank { "Chapter ${index + 1}" }
         val content = mutableListOf<PageContent>()
-        val blocks = doc.body().select("p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,div,img,hr")
-        for (block in blocks) {
-            if (block === heading && block.text() == title && content.isEmpty()) continue
-            when (block.normalName()) {
-                "img" -> archivePath(entry, block.attr("src"))?.let(::image)?.let {
-                    imageBudget -= it.length
-                    require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
-                    content += PageContent.Image(it)
+        val paragraph = StringBuilder()
+        fun flushParagraph() {
+            paragraph.toString().trim().takeIf(String::isNotBlank)?.let { content += PageContent.Text(it) }
+            paragraph.clear()
+        }
+        NodeTraversor.filter(object : NodeFilter {
+            override fun head(node: Node, depth: Int): FilterResult {
+                if (node is TextNode) paragraph.append(node.wholeText)
+                if (node !is Element) return FilterResult.CONTINUE
+                if (node === heading && node.text() == title && content.isEmpty() && paragraph.isBlank()) {
+                    return FilterResult.SKIP_ENTIRELY
                 }
-                "hr" -> content += PageContent.Separator()
-                else -> {
-                    val nested = block.children().any { it.isBlock && it.normalName() != "img" && it.normalName() != "hr" }
-                    if (!nested) block.wholeText().trim().takeIf(String::isNotBlank)?.let { content += PageContent.Text(it) }
+                if (node.isBlock) flushParagraph()
+                when (node.normalName()) {
+                    "br" -> paragraph.append('\n')
+                    "img" -> archivePath(entry, node.attr("src"))?.let(::image)?.let {
+                        flushParagraph()
+                        imageBudget -= it.length
+                        require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
+                        content += PageContent.Image(it)
+                    }
+                    "hr" -> content += PageContent.Separator()
                 }
+                return FilterResult.CONTINUE
             }
-        }
-        if (content.none { it is PageContent.Text }) {
-            doc.body().wholeText().trim().takeIf(String::isNotBlank)?.let { content += PageContent.Text(it) }
-        }
+
+            override fun tail(node: Node, depth: Int): FilterResult {
+                if (node is Element && node.isBlock) flushParagraph()
+                return FilterResult.CONTINUE
+            }
+        }, doc.body())
+        flushParagraph()
         content.takeIf { list -> list.any { it is PageContent.Text } }?.let { ImportedChapter(title, it) }
     }
     ImportedBook(localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),

@@ -4,8 +4,15 @@ import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
+import io.grimoire.api.model.novel.NovelPage
+import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.anchor.ProjectedPage
+import io.grimoire.reading.anchor.ReadingProjection
+import io.grimoire.reading.anchor.LegacyReaderViewport
+import io.grimoire.reading.storage.CheckpointCommand
+import io.grimoire.reading.storage.CheckpointCommit
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
 import kotlinx.coroutines.runBlocking
@@ -143,6 +150,60 @@ class BackupTest {
     }
 
     @Test
+    fun newerAndroidProgressReplacesTheStaleCheckpointOfTheSameChapter() {
+        val dir = temp.newFolder().toPath()
+        val backup = readBackup(androidBackup(dir))
+        val entry = backup.novels.first()
+        val chapter = ChapterKey(key, "/c/3")
+        val pages = listOf(NovelPage(0, PageContent.Text("Earlier")), NovelPage(1, PageContent.Text("Later")))
+        val projection = ReadingProjection.create(chapter, pages, pages.mapIndexed(::ProjectedPage))
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            lib.remember(key, novel(), chapters(4))
+            lib.updateBookMetadata(key) { it.copy(resumeChapterUrl = chapter.url, lastReadAt = entry.lastReadAt - 1) }
+            lib.position(chapter, paragraph = 0, offset = 15, portable = PortableChapterProgress(0.1, 1, 0))
+            val observation = checkNotNull(lib.readObserved(chapter).observation)
+            val session = checkNotNull(lib.registerReadingSession(observation, checkNotNull(projection.document)) {})
+            val anchor = checkNotNull(projection.capture(0))
+            assertTrue(lib.commitReadingCheckpoint(CheckpointCommand(session, 1, anchor)) {} is CheckpointCommit.Committed)
+            assertEquals(anchor, lib.readReadingCheckpoint(chapter))
+
+            lib.restoreBackup(backup, entry.lastReadAt + 1)
+            val restored = checkNotNull(lib.book(key))
+            assertEquals(chapter.url, restored.resumeChapter()?.url)
+            assertNull(restored.position)
+            assertNull(lib.readReadingCheckpoint(chapter))
+            assertEquals(LegacyReaderViewport(1, 0), restored.portableProgress[chapter.url]?.toDesktopViewport(pages))
+        }
+    }
+
+    @Test
+    fun androidViewportSkipsBlankBlocksAndDoesNotReuseAndroidPixels() {
+        val content = listOf(PageContent.Text("Before"), PageContent.Text(" "),
+            PageContent.Image("https://example.test/illustration.png"), PageContent.Text("After"))
+        val pages = content.mapIndexed(::NovelPage)
+        assertEquals(LegacyReaderViewport(2, 0), PortableChapterProgress(0.5, 2, 100).toDesktopViewport(pages))
+        assertEquals(LegacyReaderViewport(3, 0), PortableChapterProgress(1.0, null, null).toDesktopViewport(pages))
+    }
+
+    @Test
+    fun backupIncludesAnOpenedBookBeforeScrollOrFavorite() {
+        val dir = temp.newFolder().toPath()
+        val file = dir.resolve("opened.json.gz")
+        LocalLibrary(dir.resolve("a")).use { lib ->
+            lib.remember(key, novel(), chapters(3))
+            lib.selectResumeChapter(ChapterKey(key, "/c/2"))
+            writeBackup(file, lib.allBooks(), lib.categories(), emptyList(), "test", 10L)
+        }
+        val contents = readBackup(file)
+        assertFalse(contents.novels.single().favorite)
+        assertEquals("/c/2", contents.novels.single().resumeChapterUrl)
+        LocalLibrary(dir.resolve("b")).use { lib ->
+            lib.restoreBackup(contents, 11L)
+            assertEquals("/c/2", lib.book(key)?.resumeChapter()?.url)
+        }
+    }
+
+    @Test
     fun failedRestoreRollsBackBooksCategoriesReadMarksAndSettings() {
         val dir = temp.newFolder().toPath()
         val contents = readBackup(androidBackup(dir))
@@ -174,9 +235,17 @@ class BackupTest {
             assertEquals(setOf(id), lib.hiddenCategoryIds())
             assertEquals(setOf(key), lib.hiddenBookKeys())
             val history = DesktopHistoryEntry(1, DesktopOpenedChapter(ChapterKey(key, "/c/3"), "Private", "Chapter 3"), 1)
+            val visibleKey = NovelKey(55, "/public")
+            val privateUpdate = DesktopUpdateEntry(1, ChapterKey(key, "/c/3"), "Private", "Chapter 3", 3f, 1, false, false)
+            val publicUpdate = privateUpdate.copy(id = 2, key = ChapterKey(visibleKey, "/1"), novelTitle = "Public")
+            val privateIssue = DesktopUpdateIssue(key, "Private", UpdateIssueSeverity.ERROR, "Failed", 1)
+            val publicIssue = privateIssue.copy(key = visibleKey, novelTitle = "Public")
             val state = ReaderState(view = View.BOOK, book = lib.book(key), library = lib.saved(),
                 categories = lib.categories(), history = listOf(history),
-                chapterAlerts = listOf(ChapterAlert(1, key, "Private", 2, 0)))
+                chapterAlerts = listOf(ChapterAlert(1, key, "Private", 2, 0)),
+                updates = listOf(privateUpdate, publicUpdate), updateIssues = listOf(privateIssue, publicIssue),
+                libraryUpdate = LibraryUpdateProgress(1, 8, "Private", id),
+                lastLibraryUpdate = LibraryUpdateSummary(1, 8, 3, 2, 0, categoryId = id))
             val shown = state.hideShelves(lib.hiddenBookKeys(), lib.hiddenCategoryIds())
             assertEquals(View.LIBRARY, shown.view)
             assertNull(shown.book)
@@ -184,6 +253,10 @@ class BackupTest {
             assertTrue(shown.history.isEmpty())
             assertTrue(shown.categories.isEmpty())
             assertTrue(shown.chapterAlerts.isEmpty())
+            assertEquals(listOf(publicUpdate), shown.updates)
+            assertEquals(listOf(publicIssue), shown.updateIssues)
+            assertNull(shown.libraryUpdate)
+            assertNull(shown.lastLibraryUpdate)
         }
     }
 
