@@ -450,9 +450,16 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
                 progress[url] = local.copy(fraction = incoming.fraction)
             }
         }
-        val incomingResume = entry.resumeChapterUrl ?: readingOrder(chapters).lastOrNull {
+        val incomingResume = entry.resumeChapterUrl?.takeIf { url ->
+            chapters.any { it.url == url && !it.locked }
+        } ?: readingOrder(chapters).lastOrNull {
             !it.locked && it.url in entry.progress && it.url !in entry.readChapters
         }?.url
+        val localResume = (old?.resumeChapterUrl ?: old?.position?.chapterUrl)?.takeIf { url ->
+            chapters.any { it.url == url && !it.locked }
+        }
+        val resume = if (entry.lastReadAt > (old?.lastReadAt ?: 0L)) incomingResume ?: localResume
+            else localResume ?: incomingResume
         val existingHidden = old?.categoryId?.let(::categoryIsHidden) == true
         val targetCategory = if (existingHidden && categoryId?.let(::categoryIsHidden) != true) old?.categoryId
             else categoryId ?: old?.categoryId
@@ -462,7 +469,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             chapters = chapters,
             favorite = favorite,
             position = old?.position,
-            resumeChapterUrl = old?.resumeChapterUrl ?: old?.position?.chapterUrl ?: incomingResume,
+            resumeChapterUrl = resume,
             categoryId = targetCategory,
             lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
             lastUpdated = maxOf(entry.lastUpdated, old?.lastUpdated ?: 0L),

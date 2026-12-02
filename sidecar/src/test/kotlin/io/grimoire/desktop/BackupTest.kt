@@ -120,6 +120,29 @@ class BackupTest {
     }
 
     @Test
+    fun newerAndroidProgressResumesItsChapterWithoutReplacingTheLocalPosition() {
+        val dir = temp.newFolder().toPath()
+        val backup = readBackup(androidBackup(dir))
+        val entry = backup.novels.first()
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            lib.remember(key, novel(), chapters(4))
+            lib.updateBookMetadata(key) { it.copy(resumeChapterUrl = "/c/2", lastReadAt = entry.lastReadAt - 1) }
+            lib.position(ChapterKey(key, "/c/2"), paragraph = 1, offset = 15)
+            lib.flush()
+
+            lib.restoreBackup(backup, entry.lastReadAt + 1)
+            val restored = checkNotNull(lib.book(key))
+            assertEquals("/c/3", restored.resumeChapter()?.url)
+            assertEquals(ReadPosition("/c/2", 1, 15), restored.position)
+            assertEquals(PortableChapterProgress(0.4, 2, 45), restored.portableProgress["/c/3"])
+
+            val older = entry.copy(resumeChapterUrl = "/c/4", lastReadAt = entry.lastReadAt - 2)
+            lib.restoreBackup(backup.copy(novels = listOf(older)), entry.lastReadAt + 2)
+            assertEquals("/c/3", lib.book(key)?.resumeChapter()?.url)
+        }
+    }
+
+    @Test
     fun failedRestoreRollsBackBooksCategoriesReadMarksAndSettings() {
         val dir = temp.newFolder().toPath()
         val contents = readBackup(androidBackup(dir))
