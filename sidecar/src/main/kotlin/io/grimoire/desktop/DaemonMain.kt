@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
+import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.api.network.SourceNetwork
 import io.grimoire.reading.ChapterKey
@@ -26,6 +27,9 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -65,7 +69,8 @@ fun main(args: Array<String>) {
 
     val library = LocalLibrary(data)
     val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled), listOf(OFFICIAL_REPOSITORY))
-    val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true)
+    val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
+        cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage)
     options["--extension"]?.let { model.load(Paths.get(it)) }
 
     val writeLock = Any()
@@ -82,7 +87,7 @@ fun main(args: Array<String>) {
 
     val stateJob = daemonScope.launch {
         model.state.collectLatest { state ->
-            emit(JSONObject().put("type", "state").put("state", state.toJson()))
+            emit(JSONObject().put("type", "state").put("state", model.clientState(state).toJson()))
         }
     }
 
@@ -129,6 +134,15 @@ fun main(args: Array<String>) {
 
 private fun dispatchMethod(method: String, params: JSONObject, model: ReaderModel, scope: CoroutineScope) {
     when (method) {
+        "unlockHiddenShelves" -> model.unlockHiddenShelves(params.getString("pin"), params.optBoolean("create"))
+        "lockHiddenShelves" -> model.lockHiddenShelves()
+        "prepareRestore" -> model.prepareRestore(Paths.get(params.getString("path")))
+        "confirmRestore" -> model.confirmRestore()
+        "cancelRestore" -> model.cancelRestore()
+        "prepareBookImport" -> model.prepareBookImport(Paths.get(params.getString("path")))
+        "confirmBookImport" -> model.confirmBookImport()
+        "cancelBookImport" -> model.cancelBookImport()
+        "exportEpub" -> model.exportEpub(Paths.get(params.getString("path")))
         "showLibrary" -> model.showLibrary()
         "createBackup" -> model.createBackup(Paths.get(params.getString("path")))
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
@@ -179,7 +193,10 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
         "cancelRepository" -> model.cancelRepository()
         "clearHistory" -> model.clearHistory()
         "refreshBook" -> model.refreshBook()
-        "markCurrentChapterRead" -> model.markCurrentChapterRead()
+        "markCurrentChapterRead" -> {
+            val current = model.state.value
+            if (params.matchesCurrentChapter(current)) model.markCurrentChapterRead()
+        }
 
         "markChaptersRead" -> {
             val arr = params.getJSONArray("chapterUrls")
@@ -259,6 +276,9 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
         }
 
         "selectSource" -> model.selectSource(params.sourceId())
+        "showGlobalSearch" -> model.showGlobalSearch()
+        "searchAllSources" -> model.searchAllSources(params.getString("query"))
+        "openSearchResult" -> model.openSearchResult(params.sourceId(), params.getString("novelUrl"))
         "setBrowseMode" -> model.setBrowseMode(BrowseMode.valueOf(params.getString("mode")))
         "search" -> model.search(params.getString("query"))
         "loadFilterOptions" -> model.loadFilterOptions()
@@ -287,6 +307,8 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
                 markAsReadStrategy = params.optString("markAsReadStrategy", "").takeIf { it.isNotEmpty() }
                     ?.let(MarkAsReadStrategy::valueOf) ?: current.markAsReadStrategy,
                 markAsReadThreshold = params.optInt("markAsReadThreshold", current.markAsReadThreshold),
+                markAsReadParagraphsFromEnd = params.optInt("markAsReadParagraphsFromEnd", current.markAsReadParagraphsFromEnd),
+                hideInlineImages = params.optBoolean("hideInlineImages", current.hideInlineImages),
             )
             model.setReaderSettings(updated)
         }
@@ -300,7 +322,7 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
 
         "openSaved" -> {
             val key = NovelKey(params.sourceId(), params.getString("novelUrl"))
-            val book = model.state.value.library.firstOrNull { it.key == key }
+            val book = model.clientState().library.firstOrNull { it.key == key }
                 ?: error("Book not found in library")
             val origin = if (params.optString("origin") == "UPDATES") View.UPDATES else View.LIBRARY
             model.openSaved(book, origin)
@@ -315,7 +337,7 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
 
         "readHistory" -> {
             val id = params.getLong("id")
-            val entry = model.state.value.history.firstOrNull { it.id == id }
+            val entry = model.clientState().history.firstOrNull { it.id == id }
                 ?: error("History entry not found")
             model.readHistory(entry)
         }
@@ -328,7 +350,9 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
             val paragraph = params.getInt("paragraph")
             val offset = params.optInt("offset", 0)
             val userInitiated = params.optBoolean("userInitiated", true)
-            model.position(ChapterKey(book.key, chapter.url), paragraph, offset, projection, userInitiated)
+            if (!params.matchesCurrentChapter(current)) return
+            model.position(ChapterKey(book.key, chapter.url), paragraph, offset, projection, userInitiated,
+                params.optDouble("progress").takeIf(Double::isFinite))
             scope.launch { model.flushPosition() }
         }
 
@@ -364,12 +388,22 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("error", error ?: JSONObject.NULL)
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording)
+    .put("hasHiddenShelves", hasHiddenShelves)
+    .put("hiddenShelvesUnlocked", hiddenShelvesUnlocked)
+    .put("hiddenShelfPinConfigured", hiddenShelfPinConfigured)
     .put("browseSource", browseSource?.toString() ?: JSONObject.NULL)
     .put("browseMode", browseMode?.name ?: JSONObject.NULL)
     .put("browseModes", JSONArray(browseModes.map { it.name }))
     .put("browseQuery", browseQuery)
     .put("browsePage", browsePage)
     .put("browseHasMore", browseHasMore)
+    .put("globalSearch", globalSearch?.let { search ->
+        JSONObject().put("query", search.query).put("pending", search.pending)
+            .put("results", JSONArray(search.results.map { result ->
+                JSONObject().put("sourceId", result.source.sourceId.toString()).put("name", result.source.name)
+                    .put("error", result.error ?: JSONObject.NULL).put("novels", JSONArray(result.novels.map { it.toJson() }))
+            }))
+    } ?: JSONObject.NULL)
     .put("browseFilters", browseFilters?.let { panel ->
         JSONObject()
             .put("status", panel.status.name)
@@ -382,6 +416,16 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("extensionNotice", extensionNotice ?: JSONObject.NULL)
     .put("localExtension", localExtension ?: JSONObject.NULL)
     .put("backupNotice", backupNotice ?: JSONObject.NULL)
+    .put("backupPreview", backupPreview?.let { preview ->
+        JSONObject().put("fileName", preview.fileName).put("novels", preview.novels)
+            .put("hiddenShelves", preview.hiddenShelves).put("localBooks", preview.localBooks)
+            .put("readerPreferences", preview.readerPreferences)
+    } ?: JSONObject.NULL)
+    .put("bookImportPreview", bookImportPreview?.let { preview ->
+        JSONObject().put("title", preview.title).put("author", preview.author ?: JSONObject.NULL)
+            .put("chapterCount", preview.chapterCount)
+    } ?: JSONObject.NULL)
+    .put("exportNotice", exportNotice ?: JSONObject.NULL)
     .put("positionNotice", positionNotice ?: JSONObject.NULL)
     .put("sources", JSONArray(sources.map { s ->
         JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang)
@@ -398,8 +442,13 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             is PageContent.Separator -> obj.put("kind", "separator")
         }
     }))
-    .put("restoreViewport", checkpointLoad?.restore?.viewport?.let { vp ->
-        JSONObject().put("index", vp.index).put("offset", vp.offset).put("end", vp.end)
+    .put("restoreViewport", checkpointLoad?.restore?.let { restore ->
+        val vp = restore.viewport
+        val exactOffset = book?.position?.takeIf {
+            restore.logical is io.grimoire.reading.anchor.AnchorResolution.Exact &&
+                !vp.end && it.chapterUrl == chapter?.url && it.paragraph == vp.index
+        }?.offset
+        JSONObject().put("index", vp.index).put("offset", exactOffset ?: vp.offset).put("end", vp.end)
     } ?: JSONObject.NULL)
     .put("history", JSONArray(history.map { h ->
         JSONObject()
@@ -522,7 +571,9 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
         .put("showBookPercent", readerSettings.showBookPercent)
         .put("grimoireEasterEgg", readerSettings.grimoireEasterEgg)
         .put("markAsReadStrategy", readerSettings.markAsReadStrategy.name)
-        .put("markAsReadThreshold", readerSettings.markAsReadThreshold))
+        .put("markAsReadThreshold", readerSettings.markAsReadThreshold)
+        .put("markAsReadParagraphsFromEnd", readerSettings.markAsReadParagraphsFromEnd)
+        .put("hideInlineImages", readerSettings.hideInlineImages))
 
 /** Feed rows for library novels only; read, download and lock state come from the live book. */
 private fun ReaderState.updatesJson(): JSONArray {
@@ -558,6 +609,11 @@ private fun JSONObject.sourceId(): Long = when (val value = get("sourceId")) {
     is Number -> value.toLong()
     else -> value.toString().toLong()
 }
+
+/** Retain compatibility with clients that did not send identity, while binding delayed writes from new clients. */
+private fun JSONObject.matchesCurrentChapter(state: ReaderState): Boolean =
+    !has("chapterUrl") || (optString("chapterUrl") == state.chapter?.url &&
+        optString("novelUrl") == state.book?.key?.url && sourceId() == state.book?.key?.sourceId)
 
 private fun filterStateJson(state: Any?): Any = when (state) {
     null -> JSONObject.NULL
@@ -662,7 +718,7 @@ private fun SavedBook.toJson(includeChapters: Boolean): JSONObject {
 }
 
 /** Lightweight localhost disk-cached cover proxy so covers stay available offline. */
-private class CoverProxyServer(
+internal class CoverProxyServer(
     private val cacheDir: Path,
     private val networkEnabled: AtomicBoolean,
 ) {
@@ -670,6 +726,66 @@ private class CoverProxyServer(
         .callTimeout(20, TimeUnit.SECONDS)
         .build()
     private var server: HttpServer? = null
+    private val locks = Array(32) { Any() }
+
+    private data class Image(val bytes: ByteArray, val mime: String)
+    private class ImageUnavailable(val status: Int) : java.io.IOException("Image HTTP status $status")
+
+    suspend fun cacheChapterImages(pages: List<NovelPage>) {
+        pages.mapNotNull { (it.content as? PageContent.Image)?.url }.distinct()
+            .filterNot { it.startsWith("data:image/") }.forEach { url ->
+                try { runInterruptible(Dispatchers.IO) { readImage(url) } }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    val reason = if (failure is ImageUnavailable) failure.message else failure.javaClass.simpleName
+                    System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
+                        "Could not cache a chapter illustration ($reason)")
+                }
+            }
+    }
+
+    fun cachedEpubImage(url: String): EpubImage? = try {
+        val image = readImage(url, fetch = false)
+        EpubImage(image.bytes, image.mime)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun readImage(url: String, fetch: Boolean = true): Image {
+        val hash = sha256(url)
+        return synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+            val bodyFile = cacheDir.resolve("$hash.bin")
+            val mimeFile = cacheDir.resolve("$hash.mime")
+            if (Files.isRegularFile(bodyFile)) {
+                require(Files.size(bodyFile) in 1..MAX_CACHED_IMAGE_BYTES.toLong()) { "Cached image is invalid" }
+                val mime = runCatching { Files.readString(mimeFile).trim() }.getOrNull()
+                    ?.takeIf(String::isNotEmpty) ?: "image/jpeg"
+                return@synchronized Image(Files.readAllBytes(bodyFile), mime)
+            }
+            if (!fetch || !networkEnabled.get()) throw ImageUnavailable(503)
+            if (!url.startsWith("http://") && !url.startsWith("https://")) throw ImageUnavailable(400)
+            val request = Request.Builder().url(url).header("User-Agent", "Grimoire-Desktop/0.1").build()
+            val image = client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw ImageUnavailable(response.code)
+                val body = response.body ?: throw ImageUnavailable(502)
+                val mime = body.contentType()?.toString() ?: "image/jpeg"
+                if (!mime.startsWith("image/") && mime != "application/octet-stream") throw ImageUnavailable(502)
+                val bytes = body.byteStream().readNBytes(MAX_CACHED_IMAGE_BYTES + 1)
+                if (bytes.isEmpty() || bytes.size > MAX_CACHED_IMAGE_BYTES) throw ImageUnavailable(502)
+                Image(bytes, mime)
+            }
+            val staging = Files.createTempFile(cacheDir, ".image-", ".tmp")
+            try {
+                Files.write(staging, image.bytes)
+                Files.writeString(mimeFile, image.mime)
+                try { Files.move(staging, bodyFile, ATOMIC_MOVE, REPLACE_EXISTING) }
+                catch (_: AtomicMoveNotSupportedException) { Files.move(staging, bodyFile, REPLACE_EXISTING) }
+            } finally {
+                Files.deleteIfExists(staging)
+            }
+            image
+        }
+    }
 
     fun start(): String {
         Files.createDirectories(cacheDir)
@@ -686,38 +802,15 @@ private class CoverProxyServer(
                     exchange.sendResponseHeaders(400, -1)
                     return@createContext
                 }
-                val hash = sha256(targetUrl)
-                val bodyFile = cacheDir.resolve("$hash.bin")
-                val mimeFile = cacheDir.resolve("$hash.mime")
-                val bytes: ByteArray
-                val contentType: String
-                if (Files.exists(bodyFile)) {
-                    bytes = Files.readAllBytes(bodyFile)
-                    contentType = runCatching { Files.readString(mimeFile).trim() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: "image/jpeg"
-                } else {
-                    if (!networkEnabled.get()) {
-                        exchange.sendResponseHeaders(503, -1)
-                        return@createContext
-                    }
-                    val req = Request.Builder().url(targetUrl).header("User-Agent", "Grimoire-Desktop/0.1").build()
-                    client.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) {
-                            exchange.sendResponseHeaders(resp.code, -1)
-                            return@createContext
-                        }
-                        bytes = resp.body?.bytes() ?: ByteArray(0)
-                        contentType = resp.header("Content-Type") ?: "image/jpeg"
-                    }
-                    if (bytes.isNotEmpty()) {
-                        Files.write(bodyFile, bytes)
-                        Files.writeString(mimeFile, contentType)
-                    }
-                }
-                exchange.responseHeaders.add("Content-Type", contentType)
+                val image = readImage(targetUrl)
+                exchange.responseHeaders.add("Content-Type", image.mime)
+                exchange.responseHeaders.add("X-Content-Type-Options", "nosniff")
                 exchange.responseHeaders.add("Cache-Control", "public, max-age=604800")
                 exchange.responseHeaders.add("Access-Control-Allow-Origin", "*")
-                exchange.sendResponseHeaders(200, bytes.size.toLong())
-                exchange.responseBody.use { it.write(bytes) }
+                exchange.sendResponseHeaders(200, image.bytes.size.toLong())
+                exchange.responseBody.use { it.write(image.bytes) }
+            } catch (failure: ImageUnavailable) {
+                runCatching { exchange.sendResponseHeaders(failure.status, -1) }
             } catch (_: Exception) {
                 runCatching { exchange.sendResponseHeaders(502, -1) }
             } finally {
@@ -738,3 +831,5 @@ private class CoverProxyServer(
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray(StandardCharsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 }
+
+private const val MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024

@@ -84,7 +84,7 @@ jobs:
           mkdir -p src-tauri/resources/sidecar/lib
           cp sidecar/build/install/grimoire-sidecar/lib/* src-tauri/resources/sidecar/lib/
           jlink \
-            --add-modules java.base,java.sql,java.logging,java.naming,java.xml,jdk.httpserver,jdk.crypto.ec,jdk.unsupported \
+            --add-modules java.base,java.desktop,java.sql,java.logging,java.naming,java.xml,jdk.httpserver,jdk.crypto.ec,jdk.unsupported \
             --strip-debug \
             --no-man-pages \
             --no-header-files \

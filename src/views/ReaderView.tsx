@@ -89,10 +89,12 @@ export function ReaderView({
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
+  const restoring = useRef(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showToc, setShowToc] = useState(false);
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
+  const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
 
   const effectiveTheme: ReaderColorTheme = settings.colorTheme ?? (appDark ? "DARK" : "LIGHT");
   const palette = READER_THEMES[effectiveTheme];
@@ -113,7 +115,7 @@ export function ReaderView({
   }, [ordered, currentIdx]);
 
   const saved = Boolean(chapter && ordered[currentIdx]?.downloaded);
-  const chapterKey = book && chapter ? `${book.novelUrl}:${chapter.url}` : null;
+  const chapterKey = book && chapter ? JSON.stringify([book.sourceId, book.novelUrl, chapter.url]) : null;
 
   // Per-novel text alignment with RTL language awareness matching Android ReaderTextLayout.
   const effectiveAlign: ReaderTextAlign =
@@ -150,32 +152,45 @@ export function ReaderView({
     const container = scrollRef.current;
     if (!container) return;
     const vp = state.restoreViewport;
-    requestAnimationFrame(() => {
+    restoring.current = true;
+    setRevealedImages(new Set());
+    if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
+    let unlockFrame = 0;
+    const frame = requestAnimationFrame(() => {
       if (vp?.end) {
         container.scrollTop = container.scrollHeight;
-      } else if (vp && vp.index > 0) {
+      } else if (vp && (vp.index > 0 || vp.offset > 0)) {
         const el = container.querySelector<HTMLElement>(`[data-ordinal="${vp.index}"]`);
         if (el) container.scrollTop = Math.max(0, el.offsetTop - 72 + vp.offset);
       } else {
         container.scrollTop = 0;
       }
+      const max = Math.max(1, container.scrollHeight - container.clientHeight);
+      setChapterPercent(Math.min(100, Math.round(container.scrollTop / max * 100)));
+      unlockFrame = requestAnimationFrame(() => { restoring.current = false; });
     });
-  }, [chapterKey, state.restoreViewport]);
+    return () => {
+      restoredFor.current = null;
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(unlockFrame);
+      restoring.current = false;
+    };
+  }, [chapterKey]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
-    if (!el || !chapterKey) return;
+    if (!el || !chapterKey || !book || !chapter || restoring.current) return;
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
     const pct = Math.min(100, Math.max(0, Math.round((el.scrollTop / maxScroll) * 100)));
     setChapterPercent(pct);
 
     // Check auto-mark-as-read threshold.
-    if (autoMarkedFor.current !== chapterKey && state.pages.length > 0) {
+    if (autoMarkedFor.current !== chapterKey && state.pages.length > 0 && !ordered[currentIdx]?.read) {
       let shouldMark = false;
       if (settings.markAsReadStrategy === "PERCENT") {
         shouldMark = pct >= settings.markAsReadThreshold;
       } else if (settings.markAsReadStrategy === "AT_END") {
-        shouldMark = pct >= 98;
+        shouldMark = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
       } else if (settings.markAsReadStrategy === "PARAGRAPHS_FROM_END") {
         const blocks = el.querySelectorAll<HTMLElement>("[data-ordinal]");
         const bottom = el.scrollTop + el.clientHeight;
@@ -183,11 +198,11 @@ export function ReaderView({
         blocks.forEach((b, i) => {
           if (b.offsetTop <= bottom) lastVisibleIdx = i;
         });
-        shouldMark = blocks.length - 1 - lastVisibleIdx <= 3;
+        shouldMark = blocks.length - 1 - lastVisibleIdx <= settings.markAsReadParagraphsFromEnd;
       }
       if (shouldMark) {
         autoMarkedFor.current = chapterKey;
-        rpc("markCurrentChapterRead").catch(() => {});
+        rpc("markCurrentChapterRead", { sourceId: book.sourceId, novelUrl: book.novelUrl, chapterUrl: chapter.url }).catch(() => {});
       }
     }
 
@@ -204,8 +219,11 @@ export function ReaderView({
           break;
         }
       }
-      rpc("position", { paragraph: visibleOrdinal, offset, userInitiated: true }).catch(() => {});
-    }, 400);
+      rpc("position", {
+        sourceId: book.sourceId, novelUrl: book.novelUrl, chapterUrl: chapter.url,
+        paragraph: visibleOrdinal, offset, progress: pct / 100, userInitiated: true,
+      }).catch(() => {});
+    }, 160);
   };
 
   useEffect(() => {
@@ -299,9 +317,19 @@ export function ReaderView({
             <List className="h-4 w-4" />
           </button>
 
+          <button type="button" disabled={state.busy}
+            title={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
+            aria-label={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
+            onClick={() => {
+              autoMarkedFor.current = chapterKey;
+              void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: !ordered[currentIdx]?.read });
+            }}
+            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-55">
+            <Check className={ordered[currentIdx]?.read ? "h-4 w-4 text-[var(--accent)]" : "h-4 w-4"} />
+          </button>
           <button
             type="button"
-            disabled={saved || state.busy}
+            disabled={saved || state.busy || state.offline}
             onClick={() => rpc("download")}
             title={saved ? "Saved offline" : "Save chapter offline"}
             className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-55"
@@ -524,6 +552,21 @@ export function ReaderView({
             </div>
           </div>
 
+          {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
+            <div className="mt-2">
+              <Stepper label="Paragraphs from end" value={String(settings.markAsReadParagraphsFromEnd)}
+                onDec={() => updateSettings({ markAsReadParagraphsFromEnd: Math.max(0, settings.markAsReadParagraphsFromEnd - 1) })}
+                onInc={() => updateSettings({ markAsReadParagraphsFromEnd: Math.min(20, settings.markAsReadParagraphsFromEnd + 1) })} />
+            </div>
+          )}
+          <label className="mt-3 flex cursor-pointer items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+            <input type="checkbox" checked={settings.hideInlineImages} className="accent-[var(--accent)]"
+              onChange={(e) => {
+                setRevealedImages(new Set());
+                updateSettings({ hideInlineImages: e.target.checked });
+              }} />
+            Hide chapter images
+          </label>
           <div className="mt-3 flex items-center justify-between text-[12px] text-[var(--text-secondary)]">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -595,7 +638,15 @@ export function ReaderView({
                 const src = coverUrl(coverBaseUrl, page.url);
                 return (
                   <div key={page.ordinal} data-ordinal={page.ordinal} className="my-2 flex justify-center">
-                    {src && (
+                    {settings.hideInlineImages && !revealedImages.has(page.ordinal) ? (
+                      <button type="button" className="rounded-lg border px-3 py-1.5 text-sm"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setRevealedImages((current) => new Set(current).add(page.ordinal));
+                        }}>
+                        Show image
+                      </button>
+                    ) : src && (
                       <img
                         src={src}
                         alt=""

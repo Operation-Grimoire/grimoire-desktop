@@ -4,6 +4,7 @@ import {
   ArrowUpNarrowWide,
   BookOpen,
   Download,
+  FileUp,
   FolderPlus,
   LayoutGrid,
   Library,
@@ -23,8 +24,34 @@ import { SearchPill } from "../components/SearchPill";
 import { CoverCard } from "../components/CoverCard";
 import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
+import { HiddenShelvesButton } from "../components/HiddenShelvesButton";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { open } from "@tauri-apps/plugin-dialog";
 
-type LibrarySort = "LAST_READ" | "TITLE" | "UNREAD" | "TOTAL" | "ADDED" | "RATING";
+const LIBRARY_SORTS = [
+  ["LAST_READ", "Last read"], ["LAST_UPDATED", "Last updated"], ["TITLE", "Title"],
+  ["UNREAD", "Unread"], ["TOTAL", "Chapters"], ["ADDED", "Date added"], ["RATING", "My rating"],
+] as const;
+type LibrarySort = (typeof LIBRARY_SORTS)[number][0];
+const LIBRARY_VIEW_KEY = "grimoire.library-view";
+const LIBRARY_STATUSES = ["ALL", "ONGOING", "COMPLETED", "ON_HIATUS"] as const;
+
+function readLibraryView() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LIBRARY_VIEW_KEY) ?? "{}");
+    return {
+      category: typeof saved.activeCategory === "number" ? saved.activeCategory as number : "ALL" as const,
+      sort: LIBRARY_SORTS.find(([key]) => key === saved.sortBy)?.[0] ?? "LAST_READ",
+      sortAsc: saved.sortAsc === true,
+      unreadOnly: saved.unreadOnly === true,
+      downloadedOnly: saved.downloadedOnly === true,
+      statusFilter: LIBRARY_STATUSES.find((value) => value === saved.statusFilter) ?? "ALL",
+      viewMode: saved.viewMode === "LIST" ? "LIST" as const : "GRID" as const,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export function LibraryView({
   state,
@@ -34,15 +61,17 @@ export function LibraryView({
   coverBaseUrl: string | null;
 }) {
   const [query, setQuery] = useState("");
-  const [activeCategory, setActiveCategory] = useState<number | "ALL">("ALL");
-  const [sortBy, setSortBy] = useState<LibrarySort>("LAST_READ");
-  const [sortAsc, setSortAsc] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [downloadedOnly, setDownloadedOnly] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string>("ALL");
-  const [viewMode, setViewMode] = useState<"GRID" | "LIST">("GRID");
+  const [savedView] = useState(readLibraryView);
+  const [activeCategory, setActiveCategory] = useState<number | "ALL">(savedView?.category ?? "ALL");
+  const [sortBy, setSortBy] = useState<LibrarySort>(savedView?.sort ?? "LAST_READ");
+  const [sortAsc, setSortAsc] = useState(savedView?.sortAsc ?? false);
+  const [unreadOnly, setUnreadOnly] = useState(savedView?.unreadOnly ?? false);
+  const [downloadedOnly, setDownloadedOnly] = useState(savedView?.downloadedOnly ?? false);
+  const [statusFilter, setStatusFilter] = useState<string>(savedView?.statusFilter ?? "ALL");
+  const [viewMode, setViewMode] = useState<"GRID" | "LIST">(savedView?.viewMode ?? "GRID");
   const [showFilters, setShowFilters] = useState(false);
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
+  const preview = state.bookImportPreview;
   const [newCategoryName, setNewCategoryName] = useState("");
   const [editingCatId, setEditingCatId] = useState<number | null>(null);
   const [editingCatName, setEditingCatName] = useState("");
@@ -65,13 +94,26 @@ export function LibraryView({
     }
   }, [activeCategory, state.categories]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(LIBRARY_VIEW_KEY, JSON.stringify({
+        activeCategory, sortBy, sortAsc, unreadOnly, downloadedOnly, statusFilter, viewMode,
+      }));
+    } catch {
+      // The current view remains usable with browser storage unavailable.
+    }
+  }, [activeCategory, sortBy, sortAsc, unreadOnly, downloadedOnly, statusFilter, viewMode]);
+
   const activeFilterCount =
     (unreadOnly ? 1 : 0) + (downloadedOnly ? 1 : 0) + (statusFilter !== "ALL" ? 1 : 0);
 
+  const hiddenCategories = useMemo(() => new Set(state.categories.filter((c) => c.isHidden).map((c) => c.id)), [state.categories]);
+  const allCount = state.library.filter((book) => book.categoryId == null || !hiddenCategories.has(book.categoryId)).length;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = state.library.filter((b) => {
       if (activeCategory !== "ALL" && b.categoryId !== activeCategory) return false;
+      if (activeCategory === "ALL" && b.categoryId != null && hiddenCategories.has(b.categoryId)) return false;
       if (unreadOnly && b.unreadCount <= 0) return false;
       if (downloadedOnly && b.downloadedCount <= 0) return false;
       if (statusFilter !== "ALL" && b.novel.status !== statusFilter) return false;
@@ -89,6 +131,8 @@ export function LibraryView({
           return a.novel.title.localeCompare(b.novel.title) * dir;
         case "LAST_READ":
           return ((a.lastReadAt || 0) - (b.lastReadAt || 0)) * dir || a.novel.title.localeCompare(b.novel.title);
+        case "LAST_UPDATED":
+          return (a.lastUpdated - b.lastUpdated) * dir || a.novel.title.localeCompare(b.novel.title);
         case "UNREAD":
           return (a.unreadCount - b.unreadCount) * dir || a.novel.title.localeCompare(b.novel.title);
         case "TOTAL":
@@ -99,10 +143,15 @@ export function LibraryView({
           return ((a.userRating ?? 0) - (b.userRating ?? 0)) * dir || a.novel.title.localeCompare(b.novel.title);
       }
     });
-  }, [state.library, activeCategory, unreadOnly, downloadedOnly, statusFilter, query, sortBy, sortAsc]);
+  }, [state.library, activeCategory, unreadOnly, downloadedOnly, statusFilter, query, sortBy, sortAsc, hiddenCategories]);
 
   const openBook = (book: SavedBook) =>
     rpc("openSaved", { sourceId: book.sourceId, novelUrl: book.novelUrl });
+
+  async function chooseBook() {
+    const path = await open({ multiple: false, directory: false, filters: [{ name: "Books", extensions: ["epub", "txt"] }] });
+    if (typeof path === "string") await rpc("prepareBookImport", { path });
+  }
 
   return (
     <div className="relative flex h-full flex-col">
@@ -121,8 +170,14 @@ export function LibraryView({
           </div>
         }
         right={
-          state.library.length > 0 ? (
-            <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <HiddenShelvesButton state={state} />
+            <button type="button" title="Import EPUB or TXT" aria-label="Import EPUB or TXT"
+              disabled={state.busy} onClick={() => void chooseBook()}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] hover:bg-[var(--row-hover)] disabled:opacity-50">
+              <FileUp className="h-3.5 w-3.5" />
+            </button>
+            {state.library.length > 0 && <>
               <LibraryUpdateButton
                 state={state}
                 categoryId={activeCategory === "ALL" ? null : activeCategory}
@@ -159,8 +214,8 @@ export function LibraryView({
               >
                 {viewMode === "GRID" ? <List className="h-3.5 w-3.5" /> : <LayoutGrid className="h-3.5 w-3.5" />}
               </button>
-            </div>
-          ) : null
+            </>}
+          </div>
         }
       />
 
@@ -169,7 +224,7 @@ export function LibraryView({
         <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-6 py-2">
           <CategoryTab
             label="All"
-            count={state.library.length}
+            count={allCount}
             active={activeCategory === "ALL"}
             onClick={() => setActiveCategory("ALL")}
           />
@@ -211,16 +266,7 @@ export function LibraryView({
             </button>
           </div>
           <div className="mt-2 grid grid-cols-2 gap-1.5">
-            {(
-              [
-                ["LAST_READ", "Last read"],
-                ["TITLE", "Title"],
-                ["UNREAD", "Unread"],
-                ["TOTAL", "Chapters"],
-                ["ADDED", "Date added"],
-                ["RATING", "My rating"],
-              ] as [LibrarySort, string][]
-            ).map(([key, label]) => (
+            {LIBRARY_SORTS.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -249,7 +295,7 @@ export function LibraryView({
           </div>
 
           <div className="mt-3 flex flex-wrap gap-1.5">
-            {(["ALL", "ONGOING", "COMPLETED", "ON_HIATUS"] as const).map((st) => (
+            {LIBRARY_STATUSES.map((st) => (
               <FilterChip
                 key={st}
                 label={st === "ALL" ? "Any status" : st.toLowerCase().replace("_", " ")}
@@ -275,6 +321,14 @@ export function LibraryView({
         </div>
       )}
 
+      {preview && (
+        <ConfirmDialog title="Import book"
+          message={`${preview.title}${preview.author ? ` by ${preview.author}` : ""} · ${preview.chapterCount} ${preview.chapterCount === 1 ? "chapter" : "chapters"}`}
+          confirmLabel="Add to library" tone="accent"
+          onCancel={() => void rpc("cancelBookImport")}
+          onConfirm={() => void rpc("confirmBookImport")} />
+      )}
+
       {/* Main Content */}
       <div
         className="flex-1 overflow-y-auto px-6 py-5 animate-view-enter"
@@ -284,7 +338,7 @@ export function LibraryView({
           <EmptyState
             icon={Library}
             title="Your library is empty"
-            subtitle="Books you add from Browse or save offline appear here."
+            subtitle="Browse a source or import an EPUB or TXT file."
             actionLabel="Browse sources"
             onAction={() => rpc("showBrowse")}
           />
