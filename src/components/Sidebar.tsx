@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type { ReaderState, ViewName } from "../api/types";
+import { TaskMenu } from "./TaskMenu";
 
 interface SidebarProps {
   state: ReaderState;
@@ -94,6 +95,8 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
           <span className="text-[11px] opacity-80">Go online</span>
         </button>
       )}
+
+      <TaskMenu state={state} />
 
       {/* Footer sections */}
       <div className="border-t border-[var(--border-hairline)] pt-2.5 flex flex-col gap-0.5">

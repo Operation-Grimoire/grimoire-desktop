@@ -5,6 +5,7 @@ Native desktop novel reader built with **Tauri v2 (Rust)** + **React / TypeScrip
 ## Reading and moving your library
 
 - Choose **All sources** in Browse to search the installed extensions that support search.
+- The top running task appears above Extensions with its progress. Click it to see all running tasks.
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. Book details can export saved chapters as an EPUB with available illustrations.
 - Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
 - Hidden shelves stay locked after restore and when Desktop restarts. Set a desktop PIN using the lock button in Library. Backup files include hidden shelf contents and should be kept private.

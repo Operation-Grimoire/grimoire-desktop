@@ -88,6 +88,7 @@ data class ReaderState(
     val updateIssues: List<DesktopUpdateIssue> = emptyList(),
     /** Non-null while a library refresh runs; it does not block other actions. */
     val libraryUpdate: LibraryUpdateProgress? = null,
+    val chapterDownload: ChapterDownloadProgress? = null,
     val lastLibraryUpdate: LibraryUpdateSummary? = null,
     val libraryUpdateSettings: LibraryUpdateSettings = LibraryUpdateSettings(),
     /** Novels whose single-novel retry is running from the issues list. */
@@ -104,6 +105,14 @@ data class ReaderState(
 
 data class BrowseSource(val sourceId: Long, val name: String, val lang: String)
 
+data class ChapterDownloadProgress(
+    val key: NovelKey,
+    val bookTitle: String,
+    val chapterTitle: String,
+    val done: Int,
+    val total: Int,
+)
+
 internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>): ReaderState {
     val hideBook = book?.key in hidden
     return copy(
@@ -114,6 +123,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         updates = updates.filterNot { it.key.novel in hidden },
         updateIssues = updateIssues.filterNot { it.key in hidden },
         chapterAlerts = chapterAlerts.filterNot { it.key in hidden },
+        chapterDownload = chapterDownload?.takeUnless { it.key in hidden },
         libraryUpdate = libraryUpdate?.takeUnless { it.categoryId in hiddenIds }?.copy(current = null),
         lastLibraryUpdate = lastLibraryUpdate?.takeUnless { it.categoryId in hiddenIds },
         view = if (hideBook) View.LIBRARY else view,
@@ -870,40 +880,60 @@ class ReaderModel(
         downloadInto(book, chapterUrls)
     }
 
-    private suspend fun downloadInto(book: SavedBook, chapterUrls: List<String>) {
+    private suspend fun downloadInto(
+        book: SavedBook,
+        chapterUrls: List<String>,
+        onProgress: (ChapterDownloadProgress?) -> Unit = ::publishChapterDownload,
+    ) {
         check(!state.value.offline) { "Go online to download chapters" }
         val loaded = extensionFor(book.key.sourceId) ?: error("Install this novel's extension to download chapters")
         val source = loaded.source as? PageListSource ?: error("This source cannot provide chapter pages")
-        downloadInto(book, chapterUrls, source::getPageList)
+        downloadInto(book, chapterUrls, onProgress, source::getPageList)
     }
 
-    internal suspend fun downloadInto(book: SavedBook, chapterUrls: List<String>, loadPages: suspend (Chapter) -> List<NovelPage>) {
+    internal suspend fun downloadInto(
+        book: SavedBook,
+        chapterUrls: List<String>,
+        onProgress: (ChapterDownloadProgress?) -> Unit = ::publishChapterDownload,
+        loadPages: suspend (Chapter) -> List<NovelPage>,
+    ) {
         val chaptersByUrl = book.chapters.associateBy { it.url }
+        val chapters = chapterUrls.distinct().mapNotNull(chaptersByUrl::get)
+            .filterNot { it.locked || it.url in book.downloaded }
+        if (chapters.isEmpty()) return
+        val bookTitle = book.effectiveNovel().title
         var firstFailure: Exception? = null
         var failed = 0
-        for (url in chapterUrls.distinct()) {
-            val chapter = chaptersByUrl[url] ?: continue
-            if (chapter.locked || url in book.downloaded) continue
-            val key = ChapterKey(book.key, url)
-            val attempt = downloads.claim(key) ?: continue
-            try {
-                val pages = loadPages(chapter)
-                cacheImages(pages)
-                check(downloads.commit(attempt, pages) is DownloadCommit.Committed) { "Could not save ${chapter.name}" }
-            } catch (cancelled: CancellationException) {
-                clearDownloadAttempt(attempt, chapter)
-                throw cancelled
-            } catch (failure: Exception) {
-                clearDownloadAttempt(attempt, chapter)
-                System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
-                    "Could not save chapter ${chapter.name}", failure)
-                if (firstFailure == null) firstFailure = failure
-                failed++
-                continue
+        try {
+            for ((done, chapter) in chapters.withIndex()) {
+                onProgress(ChapterDownloadProgress(book.key, bookTitle, chapter.name, done, chapters.size))
+                val key = ChapterKey(book.key, chapter.url)
+                val attempt = downloads.claim(key) ?: continue
+                try {
+                    val pages = loadPages(chapter)
+                    cacheImages(pages)
+                    check(downloads.commit(attempt, pages) is DownloadCommit.Committed) { "Could not save ${chapter.name}" }
+                } catch (cancelled: CancellationException) {
+                    clearDownloadAttempt(attempt, chapter)
+                    throw cancelled
+                } catch (failure: Exception) {
+                    clearDownloadAttempt(attempt, chapter)
+                    System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
+                        "Could not save chapter ${chapter.name}", failure)
+                    if (firstFailure == null) firstFailure = failure
+                    failed++
+                    continue
+                }
+                mutable.update { st -> st.copy(book = if (st.book?.key == book.key) library.book(book.key) ?: st.book else st.book, library = library.saved()) }
             }
-            mutable.update { st -> st.copy(book = if (st.book?.key == book.key) library.book(book.key) ?: st.book else st.book, library = library.saved()) }
+            firstFailure?.let { error("Could not save ${plural(failed, "chapter")}: ${it.message ?: it.javaClass.simpleName}") }
+        } finally {
+            onProgress(null)
         }
-        firstFailure?.let { error("Could not save ${plural(failed, "chapter")}: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    private fun publishChapterDownload(progress: ChapterDownloadProgress?) {
+        mutable.update { it.copy(chapterDownload = progress) }
     }
 
     private suspend fun clearDownloadAttempt(attempt: DownloadAttempt, chapter: Chapter): Unit = withContext(NonCancellable) {
@@ -975,17 +1005,26 @@ class ReaderModel(
         // Title and reason of each novel whose download failed.
         val failures = mutableListOf<Pair<String, String>>()
         for ((key, urls) in queue) {
-            val book = library.book(key) ?: continue
+            val book = library.book(key)
+            if (book == null) {
+                done += urls.size
+                continue
+            }
+            val title = book.effectiveNovel().title
             mutable.update { st ->
                 st.copy(libraryUpdate = st.libraryUpdate?.copy(done = done, total = total,
-                    current = book.effectiveNovel().title, downloading = true))
+                    current = title, downloading = true))
             }
             try {
-                downloadInto(book, urls)
+                downloadInto(book, urls, onProgress = { progress ->
+                    if (progress != null) mutable.update { st ->
+                        st.copy(libraryUpdate = st.libraryUpdate?.copy(done = done + progress.done))
+                    }
+                })
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                failures += book.effectiveNovel().title to (failure.message ?: failure.javaClass.simpleName)
+                failures += title to (failure.message ?: failure.javaClass.simpleName)
             }
             done += urls.size
         }
@@ -1672,6 +1711,7 @@ class ReaderModel(
         val previous = current.checkpointLoad
         val key = ChapterKey(book.key, chapter.url)
         var committed = false
+        publishChapterDownload(ChapterDownloadProgress(book.key, book.effectiveNovel().title, chapter.name, 0, 1))
         try {
             // Persist already captured source positions before our save rotates the generation.
             flushStoredPositions()
@@ -1719,6 +1759,8 @@ class ReaderModel(
                 else { checkpoints.revoke(previous); mutable.update { it.copy(positionNotice = CheckpointNotice.RELOAD.message) } }
             }
             throw failure
+        } finally {
+            publishChapterDownload(null)
         }
     }
 

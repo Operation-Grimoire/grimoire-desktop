@@ -1,0 +1,183 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { Archive, Download, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
+import type { ReaderState } from "../api/types";
+
+interface Progress {
+  done: number;
+  total: number;
+}
+
+interface RunningTask {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  detail?: string | null;
+  progress?: Progress;
+}
+
+function runningTasks(state: ReaderState): RunningTask[] {
+  const tasks: RunningTask[] = [];
+  const download = state.chapterDownload;
+  if (download) {
+    tasks.push({
+      id: "download",
+      label: "Downloading chapters",
+      icon: Download,
+      detail: `${download.bookTitle} · ${download.chapterTitle}`,
+      progress: download,
+    });
+  }
+  const update = state.libraryUpdate;
+  if (update) {
+    tasks.push({
+      id: "library-update",
+      label: update.downloading ? "Downloading new chapters" : "Updating library",
+      icon: update.downloading ? Download : RefreshCw,
+      detail: update.current,
+      progress: update.total > 0 ? update : undefined,
+    });
+  }
+  const search = state.globalSearch;
+  if (search && search.pending > 0) {
+    tasks.push({
+      id: "search",
+      label: "Searching sources",
+      icon: Search,
+      progress: { done: search.results.length, total: search.results.length + search.pending },
+    });
+  }
+  if (state.autoBackupRunning) {
+    tasks.push({ id: "backup", label: "Backing up library", icon: Archive });
+  }
+  return tasks;
+}
+
+export function TaskMenu({ state }: { state: ReaderState }) {
+  const tasks = runningTasks(state);
+  return tasks.length ? <ActiveTaskMenu tasks={tasks} /> : null;
+}
+
+function ActiveTaskMenu({ tasks }: { tasks: RunningTask[] }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const { label, icon: Icon, progress } = tasks[0];
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.focus();
+    const onPointerDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={root} className="relative mb-2.5">
+      <button
+        ref={trigger}
+        type="button"
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-haspopup="dialog"
+        aria-label={`${label}${progress ? `, ${progress.done} of ${progress.total}` : ""}, show all tasks`}
+        onClick={() => setOpen(!open)}
+        className={`flex w-full flex-col gap-2 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+          open ? "bg-[var(--row-active)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+        }`}
+      >
+        <span className="flex w-full items-center gap-1.5">
+          <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span className="min-w-0 flex-1 truncate text-left font-medium">{label}</span>
+          {progress && (
+            <span className="shrink-0 text-[11px] tabular-nums">{progress.done} / {progress.total}</span>
+          )}
+        </span>
+        <ProgressBar progress={progress} />
+      </button>
+      {open && (
+        <div
+          ref={panel}
+          id={panelId}
+          role="dialog"
+          aria-labelledby={`${panelId}-heading`}
+          tabIndex={-1}
+          className="absolute bottom-full left-0 z-40 mb-2 w-[300px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl outline-none"
+        >
+          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3 py-2">
+            <h2 id={`${panelId}-heading`} className="text-[13px] font-semibold text-[var(--text-primary)]">Tasks</h2>
+            <button
+              type="button"
+              aria-label="Close tasks"
+              onClick={() => {
+                setOpen(false);
+                trigger.current?.focus();
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <ul className="max-h-[calc(100vh-13rem)] divide-y divide-[var(--border-hairline)] overflow-y-auto">
+            {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TaskProgress({ task }: { task: RunningTask }) {
+  const progress = task.progress;
+  return (
+    <li className="space-y-1.5 px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[12px] font-medium text-[var(--text-primary)]">{task.label}</span>
+        {progress && (
+          <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-secondary)]">
+            {progress.done} / {progress.total}
+          </span>
+        )}
+      </div>
+      {task.detail && (
+        <p title={task.detail} className="truncate text-[11px] text-[var(--text-secondary)]">{task.detail}</p>
+      )}
+      <ProgressBar label={task.label} progress={progress} />
+    </li>
+  );
+}
+
+function ProgressBar({ label, progress }: { label?: string; progress?: Progress }) {
+  const percent = progress ? (progress.done / progress.total) * 100 : undefined;
+  return (
+    <span
+      role={label ? "progressbar" : undefined}
+      aria-hidden={label ? undefined : true}
+      aria-label={label}
+      aria-valuenow={label ? progress?.done : undefined}
+      aria-valuemax={label ? progress?.total : undefined}
+      className="block h-1 w-full overflow-hidden rounded-full bg-[var(--border-strong)]"
+    >
+      <span
+        className={`block h-full rounded-full bg-[var(--accent)] ${
+          percent === undefined ? "w-1/3 animate-pulse motion-reduce:animate-none" : "transition-[width] duration-200"
+        }`}
+        style={percent === undefined ? undefined : { width: `${percent}%` }}
+      />
+    </span>
+  );
+}

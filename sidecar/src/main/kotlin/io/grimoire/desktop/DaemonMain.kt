@@ -517,6 +517,13 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             .put("categoryId", p.categoryId ?: JSONObject.NULL)
             .put("downloading", p.downloading)
     } ?: JSONObject.NULL)
+    .put("chapterDownload", chapterDownload?.let { p ->
+        JSONObject()
+            .put("bookTitle", p.bookTitle)
+            .put("chapterTitle", p.chapterTitle)
+            .put("done", p.done)
+            .put("total", p.total)
+    } ?: JSONObject.NULL)
     .put("lastLibraryUpdate", lastLibraryUpdate?.let { s ->
         JSONObject()
             .put("finishedAt", s.finishedAt)
