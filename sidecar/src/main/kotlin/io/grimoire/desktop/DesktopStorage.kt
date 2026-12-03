@@ -51,17 +51,17 @@ fun desktopReaderModel(
     cachedImage: (String) -> EpubImage? = { null },
 ): ReaderModel =
     ReaderModel(library, hostApi, networkEnabled, ChapterLoader(SavedChapterRepository(DesktopSavedChapterDao(library))),
-        LibraryRepository(DesktopLibraryDao(library)), DownloadRepository(DesktopDownloadDao(library)), extensions = extensions,
-        startScheduler = startScheduler, cacheImages = cacheImages, cachedImage = cachedImage)
+        LibraryRepository(DesktopLibraryDao(library)), extensions = extensions,
+        startScheduler = startScheduler, cacheImages = cacheImages, cachedImage = cachedImage).also { it.startDownloads() }
 
-class DesktopDownloadDao(private val library: LocalLibrary) : DownloadDao {
+class DesktopDownloadDao(private val library: LocalLibrary, private val queueId: Long? = null) : DownloadDao {
     override suspend fun claim(key: ChapterKey): DownloadAttempt? = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()
-        library.claim(key) { context.ensureActive() }
+        library.claim(key, queueId) { context.ensureActive() }
     }
     override suspend fun commit(attempt: DownloadAttempt, prepared: PreparedDownload): DownloadCommit = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()
-        library.commit(attempt, prepared) { context.ensureActive() }
+        library.commit(attempt, prepared, queueId) { context.ensureActive() }
     }
     override suspend fun fail(attempt: DownloadAttempt, failure: DownloadFailure): Boolean = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()

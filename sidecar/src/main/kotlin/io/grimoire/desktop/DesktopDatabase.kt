@@ -71,6 +71,7 @@ internal class DesktopDatabase(
                 if (oldVersion < 5L) createExtensionTables(connection)
                 if (oldVersion < 6L) connection.execute(CREATE_CATEGORIES)
                 if (oldVersion < 7L) createUpdateTables(connection)
+                if (oldVersion < 8L) createDownloadQueue(connection)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -155,6 +156,7 @@ internal class DesktopDatabase(
                 createExtensionTables(db)
                 db.execute(CREATE_CATEGORIES)
                 createUpdateTables(db)
+                createDownloadQueue(db)
                 db.execute("INSERT INTO settings VALUES('id',?),('phase','imported')", UUID.randomUUID().toString())
                 books.forEach { book -> db.execute("INSERT INTO books VALUES(?,?,?)", book.key.sourceId, book.key.url,
                     encodeBook(book).apply { remove("downloaded") }.toString()) }
@@ -281,7 +283,19 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 7L
+private const val DESKTOP_SCHEMA_VERSION = 8L
+
+private fun createDownloadQueue(db: Connection) {
+    db.execute("""CREATE TABLE download_queue(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, chapter_url TEXT NOT NULL,
+        book_title TEXT NOT NULL, chapter_title TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'QUEUED' CHECK(status IN ('QUEUED','FAILED','SAVED')),
+        error TEXT, add_to_library INTEGER NOT NULL DEFAULT 0 CHECK(add_to_library IN (0,1)),
+        UNIQUE(source_id,novel_url,chapter_url),
+        FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
+    db.execute("CREATE INDEX download_queue_status_id ON download_queue(status,id)")
+}
 
 /** SQL7: new-chapter feed and the latest refresh problem per novel. */
 private fun createUpdateTables(db: Connection) {

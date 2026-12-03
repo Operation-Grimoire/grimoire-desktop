@@ -10,6 +10,7 @@ import { BookDetailView } from "./views/BookDetailView";
 import { ReaderView } from "./views/ReaderView";
 import { HistoryView } from "./views/HistoryView";
 import { UpdatesView } from "./views/UpdatesView";
+import { DownloadsView } from "./views/DownloadsView";
 import { ExtensionsView } from "./views/ExtensionsView";
 import { SettingsView } from "./views/SettingsView";
 
@@ -146,6 +147,9 @@ export default function App() {
       case "UPDATES":
         rpc("showUpdates");
         break;
+      case "DOWNLOADS":
+        rpc("showDownloads");
+        break;
       case "BROWSE":
         rpc("showBrowse");
         break;
@@ -194,6 +198,7 @@ export default function App() {
             {state.view === "UPDATES" && (
               <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
             )}
+            {state.view === "DOWNLOADS" && <DownloadsView state={state} />}
             {state.view === "BROWSE" && (
               <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
             )}
