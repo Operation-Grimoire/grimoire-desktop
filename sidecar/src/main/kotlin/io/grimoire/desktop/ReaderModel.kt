@@ -999,7 +999,10 @@ class ReaderModel(
         if (plan.download.isNotEmpty()) autoDownloads.merge(key, plan.download) { a, b -> a + b }
     }
 
-    private suspend fun downloadNewChapters(queue: Map<NovelKey, List<String>>) {
+    internal suspend fun downloadNewChapters(
+        queue: Map<NovelKey, List<String>>,
+        download: suspend (SavedBook, List<String>, (ChapterDownloadProgress?) -> Unit) -> Unit = ::downloadInto,
+    ) {
         val total = queue.values.sumOf { it.size }
         var done = 0
         // Title and reason of each novel whose download failed.
@@ -1012,15 +1015,15 @@ class ReaderModel(
             }
             val title = book.effectiveNovel().title
             mutable.update { st ->
-                st.copy(libraryUpdate = st.libraryUpdate?.copy(done = done, total = total,
-                    current = title, downloading = true))
+                st.copy(libraryUpdate = LibraryUpdateProgress(done, total, title,
+                    st.libraryUpdate?.categoryId, downloading = true))
             }
             try {
-                downloadInto(book, urls, onProgress = { progress ->
+                download(book, urls) { progress ->
                     if (progress != null) mutable.update { st ->
                         st.copy(libraryUpdate = st.libraryUpdate?.copy(done = done + progress.done))
                     }
-                })
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {

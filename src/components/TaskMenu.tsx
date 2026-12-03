@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Archive, Download, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
 import type { ReaderState } from "../api/types";
 
@@ -52,18 +52,33 @@ function runningTasks(state: ReaderState): RunningTask[] {
   return tasks;
 }
 
-export function TaskMenu({ state }: { state: ReaderState }) {
+export function TaskMenu({ state, fallbackFocus }: {
+  state: ReaderState;
+  fallbackFocus: RefObject<HTMLButtonElement | null>;
+}) {
   const tasks = runningTasks(state);
-  return tasks.length ? <ActiveTaskMenu tasks={tasks} /> : null;
+  return tasks.length ? <ActiveTaskMenu tasks={tasks} fallbackFocus={fallbackFocus} /> : null;
 }
 
-function ActiveTaskMenu({ tasks }: { tasks: RunningTask[] }) {
+function ActiveTaskMenu({ tasks, fallbackFocus }: {
+  tasks: RunningTask[];
+  fallbackFocus: RefObject<HTMLButtonElement | null>;
+}) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const { label, icon: Icon, progress } = tasks[0];
+
+  useLayoutEffect(() => {
+    const menu = root.current;
+    return () => {
+      if (menu?.contains(document.activeElement) && fallbackFocus.current?.isConnected) {
+        fallbackFocus.current.focus();
+      }
+    };
+  }, [fallbackFocus]);
 
   useEffect(() => {
     if (!open) return;
