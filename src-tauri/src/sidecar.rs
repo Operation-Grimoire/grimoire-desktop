@@ -41,7 +41,8 @@ impl SidecarManager {
         let java_bin = resolve_java_bin(resource_dir.as_ref());
 
         let mut cmd = Command::new(&java_bin);
-        cmd.arg("-cp")
+        cmd.arg("-Djava.awt.headless=true")
+            .arg("-cp")
             .arg(&classpath)
             .arg("io.grimoire.desktop.DaemonMainKt")
             .stdin(Stdio::piped())
