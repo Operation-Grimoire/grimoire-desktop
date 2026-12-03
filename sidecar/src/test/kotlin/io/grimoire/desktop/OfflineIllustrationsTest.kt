@@ -89,6 +89,38 @@ class OfflineIllustrationsTest {
     }
 
     @Test
+    fun batchClearsFailedChapterAndSavesTheNextOne() = runBlocking {
+        val key = NovelKey(55, "/story")
+        val failed = Chapter("/first", "First", 0L, 1f)
+        val later = Chapter("/second", "Second", 0L, 2f)
+        val pages = listOf(NovelPage(0, PageContent.Text("The second chapter.")))
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.remember(key, Novel(key.url, "Story", Language.EN), listOf(failed, later))
+            val model = desktopReaderModel(library, "test", AtomicBoolean(true))
+            try {
+                val book = checkNotNull(library.book(key))
+                val failure = runCatching {
+                    model.downloadInto(book, listOf(failed.url, later.url)) { chapter ->
+                        if (chapter == failed) error("Chapter pages unavailable")
+                        pages
+                    }
+                }.exceptionOrNull()
+                assertTrue(failure is IllegalStateException)
+                assertEquals("Could not save 1 chapter: Chapter pages unavailable", failure?.message)
+                assertNull(library.downloaded(ChapterKey(key, failed.url)))
+                val activeAttempt = library.extensionRead { db ->
+                    db.query("SELECT active_attempt FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                        key.sourceId, key.url, failed.url) { it.getString(1) }.single()
+                }
+                assertNull(activeAttempt)
+                assertEquals(pages, library.downloaded(ChapterKey(key, later.url)))
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun chapterImageIsAvailableOfflineAfterRestartWithoutHavingBeenViewed() = runBlocking {
         val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val online = AtomicBoolean(true)

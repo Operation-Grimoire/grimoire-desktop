@@ -874,6 +874,10 @@ class ReaderModel(
         check(!state.value.offline) { "Go online to download chapters" }
         val loaded = extensionFor(book.key.sourceId) ?: error("Install this novel's extension to download chapters")
         val source = loaded.source as? PageListSource ?: error("This source cannot provide chapter pages")
+        downloadInto(book, chapterUrls, source::getPageList)
+    }
+
+    internal suspend fun downloadInto(book: SavedBook, chapterUrls: List<String>, loadPages: suspend (Chapter) -> List<NovelPage>) {
         val chaptersByUrl = book.chapters.associateBy { it.url }
         var firstFailure: Exception? = null
         var failed = 0
@@ -883,7 +887,7 @@ class ReaderModel(
             val key = ChapterKey(book.key, url)
             val attempt = downloads.claim(key) ?: continue
             try {
-                val pages = source.getPageList(chapter)
+                val pages = loadPages(chapter)
                 cacheImages(pages)
                 check(downloads.commit(attempt, pages) is DownloadCommit.Committed) { "Could not save ${chapter.name}" }
             } catch (cancelled: CancellationException) {
