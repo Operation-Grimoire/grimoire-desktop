@@ -301,6 +301,7 @@ class BackupTest {
                 chapterAlerts = listOf(ChapterAlert(1, key, "Private", 2, 0)),
                 updates = listOf(privateUpdate, publicUpdate), updateIssues = listOf(privateIssue, publicIssue),
                 libraryUpdate = LibraryUpdateProgress(1, 8, "Private", id),
+                chapterDownload = ChapterDownloadProgress(key, "Private", "Chapter 3", 0, 1),
                 lastLibraryUpdate = LibraryUpdateSummary(1, 8, 3, 2, 0, categoryId = id))
             val shown = state.hideShelves(lib.hiddenBookKeys(), lib.hiddenCategoryIds())
             assertEquals(View.LIBRARY, shown.view)
@@ -312,7 +313,11 @@ class BackupTest {
             assertEquals(listOf(publicUpdate), shown.updates)
             assertEquals(listOf(publicIssue), shown.updateIssues)
             assertNull(shown.libraryUpdate)
+            assertNull(shown.chapterDownload)
             assertNull(shown.lastLibraryUpdate)
+            val publicDownload = ChapterDownloadProgress(visibleKey, "Public", "Chapter 1", 0, 1)
+            assertEquals(publicDownload,
+                state.copy(chapterDownload = publicDownload).hideShelves(lib.hiddenBookKeys(), lib.hiddenCategoryIds()).chapterDownload)
         }
     }
 

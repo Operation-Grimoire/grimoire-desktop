@@ -369,6 +369,7 @@ export interface ReaderState {
   updates: UpdateEntry[];
   updateIssues: UpdateIssue[];
   libraryUpdate: LibraryUpdateProgress | null;
+  chapterDownload: { bookTitle: string; chapterTitle: string; done: number; total: number } | null;
   lastLibraryUpdate: LibraryUpdateSummary | null;
   libraryUpdateSettings: LibraryUpdateSettings;
   autoBackup: AutoBackupSettings;

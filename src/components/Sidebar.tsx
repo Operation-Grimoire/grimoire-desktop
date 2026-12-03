@@ -9,7 +9,9 @@ import {
   Library,
   RefreshCw,
 } from "lucide-react";
+import { useRef, type Ref } from "react";
 import type { ReaderState, ViewName } from "../api/types";
+import { TaskMenu } from "./TaskMenu";
 
 interface SidebarProps {
   state: ReaderState;
@@ -19,6 +21,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: SidebarProps) {
+  const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const installedCount = state.extensionRows.filter(
     (r) => r.status === "INSTALLED" || r.status === "UPDATE",
@@ -95,11 +98,14 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
         </button>
       )}
 
+      <TaskMenu state={state} fallbackFocus={extensionsButton} />
+
       {/* Footer sections */}
       <div className="border-t border-[var(--border-hairline)] pt-2.5 flex flex-col gap-0.5">
         <SidebarItem
           icon={Puzzle}
           label="Extensions"
+          buttonRef={extensionsButton}
           count={installedCount}
           active={activeSection === "EXTENSIONS"}
           onClick={() => onNavigate("EXTENSIONS")}
@@ -123,6 +129,7 @@ function SidebarItem({
   onClick,
   spinning = false,
   alert = false,
+  buttonRef,
 }: {
   icon: typeof Library;
   label: string;
@@ -130,10 +137,12 @@ function SidebarItem({
   active: boolean;
   spinning?: boolean;
   alert?: boolean;
+  buttonRef?: Ref<HTMLButtonElement>;
   onClick: () => void;
 }) {
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={onClick}
       className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-75 ${

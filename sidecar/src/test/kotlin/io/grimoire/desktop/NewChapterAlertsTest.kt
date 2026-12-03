@@ -3,7 +3,10 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
+import io.grimoire.api.model.novel.NovelPage
+import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -11,6 +14,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.zip.GZIPInputStream
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
 
 class NewChapterAlertsTest {
     @get:Rule
@@ -39,6 +43,34 @@ class NewChapterAlertsTest {
             lib.favorite(key, true)
             val outcome = lib.applyRefresh(key, novel, chapters(5), requireFavorite = true, now = 1L) as RefreshOutcome.Updated
             assertEquals(listOf("/c/4", "/c/5"), outcome.found.map { it.url })
+        }
+    }
+
+    @Test
+    fun automaticDownloadsAdvanceTheLibraryTaskWithoutADuplicateDownloadTask() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val chapters = chapters(2)
+            library.remember(key, novel, chapters)
+            val urls = chapters.map { it.url }
+            val missing = NovelKey(42L, "https://example.com/removed")
+            val model = desktopReaderModel(library, "test", AtomicBoolean(true))
+            try {
+                val progress = mutableListOf<LibraryUpdateProgress?>()
+                model.downloadNewChapters(linkedMapOf(missing to listOf("/gone"), key to urls)) { book, queued, report ->
+                    model.downloadInto(book, queued, report) { chapter ->
+                        progress += model.state.value.libraryUpdate
+                        assertNull(model.state.value.chapterDownload)
+                        listOf(NovelPage(0, PageContent.Text("Text from ${chapter.name}")))
+                    }
+                }
+                assertEquals(listOf(1, 2).map { done ->
+                    LibraryUpdateProgress(done, 3, novel.title, null, downloading = true)
+                }, progress)
+                assertEquals(urls.toSet(), library.book(key)?.downloaded)
+                assertNull(model.state.value.chapterDownload)
+            } finally {
+                model.close()
+            }
         }
     }
 

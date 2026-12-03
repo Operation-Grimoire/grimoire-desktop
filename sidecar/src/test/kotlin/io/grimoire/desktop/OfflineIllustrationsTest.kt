@@ -102,12 +102,19 @@ class OfflineIllustrationsTest {
             val model = desktopReaderModel(library, "test", AtomicBoolean(true))
             try {
                 val book = checkNotNull(library.book(key))
+                val seen = mutableListOf<ChapterDownloadProgress?>()
                 val failure = runCatching {
                     model.downloadInto(book, listOf(failed.url, later.url)) { chapter ->
+                        seen += model.state.value.chapterDownload
                         if (chapter == failed) error("Chapter pages unavailable")
                         pages
                     }
                 }.exceptionOrNull()
+                assertEquals(listOf(
+                    ChapterDownloadProgress(key, "Story", failed.name, 0, 2),
+                    ChapterDownloadProgress(key, "Story", later.name, 1, 2),
+                ), seen)
+                assertNull(model.state.value.chapterDownload)
                 assertTrue(failure is IllegalStateException)
                 assertEquals("Could not save 1 chapter: Chapter pages unavailable", failure?.message)
                 assertNull(library.downloaded(ChapterKey(key, failed.url)))
@@ -147,13 +154,17 @@ class OfflineIllustrationsTest {
                 assertEquals(View.READER, withTimeout(5_000) { model.state.first { !it.busy } }.view)
 
                 model.download()
-                assertNull(withTimeout(5_000) { model.state.first { !it.busy } }.error)
+                val cancelled = withTimeout(5_000) { model.state.first { !it.busy } }
+                assertNull(cancelled.error)
+                assertNull(cancelled.chapterDownload)
                 assertNull(library.activeAttempt(chapterKey))
                 assertEquals(receipt, downloads.currentReceipt(chapterKey))
 
                 cancelSave.set(false)
                 model.download()
-                assertEquals("Chapter write failed", withTimeout(5_000) { model.state.first { !it.busy } }.error)
+                val failed = withTimeout(5_000) { model.state.first { !it.busy } }
+                assertEquals("Chapter write failed", failed.error)
+                assertNull(failed.chapterDownload)
                 assertNull(library.activeAttempt(chapterKey))
                 assertEquals(receipt, downloads.currentReceipt(chapterKey))
                 assertEquals(pages, library.downloaded(chapterKey))
