@@ -16,12 +16,14 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
         .put("url", chapter.url).put("name", chapter.name).put("locked", chapter.locked)
         .put("number", chapter.chapterNumber).put("uploadDate", chapter.uploadDate) }))
     .apply { book.position?.let { put("position", JSONObject().put("chapterUrl", it.chapterUrl)
-        .put("paragraph", it.paragraph).put("offset", it.offset)) } }
+        .put("paragraph", it.paragraph).put("offset", it.offset)
+        .apply { if (it.portableFallback) put("portableFallback", true) }) } }
     .apply { book.resumeChapterUrl?.let { put("resumeChapterUrl", it) } }
     .apply {
         if (book.portableProgress.isNotEmpty()) put("portableProgress", JSONObject().apply {
             book.portableProgress.forEach { (url, progress) ->
-                put(url, JSONObject().put("fraction", progress.fraction).put("index", progress.index).put("offset", progress.offset))
+                put(url, JSONObject().put("fraction", progress.fraction).put("index", progress.index)
+                    .put("offset", progress.offset).put("anchorFraction", progress.anchorFraction))
             }
         })
     }
@@ -66,7 +68,8 @@ internal fun decodeBook(root: JSONObject): SavedBook {
     } }
     val downloaded = root.getJSONArray("downloaded").let { array -> (0 until array.length()).map(array::getString).toSet() }
     val position = root.optJSONObject("position")?.let {
-        ReadPosition(it.getString("chapterUrl"), it.getInt("paragraph"), it.getInt("offset")).also { p ->
+        ReadPosition(it.getString("chapterUrl"), it.getInt("paragraph"), it.getInt("offset"),
+            it.optBoolean("portableFallback")).also { p ->
             require(p.paragraph >= 0 && p.offset >= 0)
         }
     }
@@ -106,7 +109,8 @@ internal fun decodeBook(root: JSONObject): SavedBook {
                 val progress = entries.getJSONObject(url)
                 PortableChapterProgress(progress.getDouble("fraction"),
                     progress.optInt("index", -1).takeIf { it >= 0 },
-                    progress.optInt("offset", -1).takeIf { it >= 0 })
+                    progress.optInt("offset", -1).takeIf { it >= 0 },
+                    progress.optDouble("anchorFraction").takeIf { it.isFinite() && it in 0.0..1.0 })
             }
         }.orEmpty(),
     )

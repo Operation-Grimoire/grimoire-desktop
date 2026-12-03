@@ -202,7 +202,11 @@ class ReaderModel(
         val hiddenIds = library.hiddenCategoryIds()
         if (hiddenIds.isEmpty()) return snapshot.copy(hasHiddenShelves = false)
         if (snapshot.hiddenShelvesUnlocked && state.value.hiddenShelvesUnlocked) return snapshot.copy(hasHiddenShelves = true)
-        return snapshot.hideShelves(library.hiddenBookKeys(), hiddenIds).copy(hiddenShelvesUnlocked = false)
+        val visible = snapshot.hideShelves(library.hiddenBookKeys(), hiddenIds)
+        // If hidden entries used any of the feed's slots, refill them from the visible rows.
+        val updates = if (visible.updates.size < snapshot.updates.size) library.libraryUpdates(includeHidden = false)
+            else visible.updates
+        return visible.copy(hiddenShelvesUnlocked = false, updates = updates)
     }
 
     private fun requireVisible(key: NovelKey) {
@@ -883,7 +887,12 @@ class ReaderModel(
                 cacheImages(pages)
                 check(downloads.commit(attempt, pages) is DownloadCommit.Committed) { "Could not save ${chapter.name}" }
             } catch (cancelled: CancellationException) {
-                withContext(NonCancellable) { runCatching { downloads.fail(attempt, DownloadFailure.ERROR) } }
+                withContext(NonCancellable) {
+                    runCatching { downloads.fail(attempt, DownloadFailure.ERROR) }.onFailure { failure ->
+                        System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
+                            "Could not clear cancelled download for chapter ${chapter.name}", failure)
+                    }
+                }
                 throw cancelled
             } catch (failure: Exception) {
                 runCatching { downloads.fail(attempt, DownloadFailure.ERROR) }
@@ -1218,7 +1227,8 @@ class ReaderModel(
         library.flush()
         val books = library.allBooks()
         writeBackup(path, books, library.categories(), extensions?.repositoryViews().orEmpty(),
-            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings())
+            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(),
+            readPages = library::downloaded)
         return books.count(SavedBook::hasBackupData)
     }
 
@@ -1297,11 +1307,7 @@ class ReaderModel(
         }
     }
 
-    /**
-     * Restores a desktop or Android backup into this library. Nothing is removed; read chapters
-     * are marked through the reading-state protocol. Restored novels whose chapter lists are
-     * partial are refreshed afterwards when online.
-     */
+    /** Parses a Desktop or Android backup and shows what will be restored for confirmation. */
     fun prepareRestore(path: Path) = operate {
         pendingRestore = null
         mutable.update { it.copy(backupPreview = null, backupNotice = "Reading ${path.fileName}…") }
@@ -1365,6 +1371,7 @@ class ReaderModel(
         mutable.update { it.copy(backupPreview = null) }
     }
 
+    /** Merges the previewed backup and schedules incomplete chapter lists for online refresh. */
     fun confirmRestore() = navigate {
         val contents = pendingRestore ?: return@navigate
         pendingRestore = null
@@ -1633,12 +1640,16 @@ class ReaderModel(
     private suspend fun publishChapter(book: SavedBook, chapter: Chapter, loaded: io.grimoire.reading.LoadedChapter) {
         val key = ChapterKey(book.key, chapter.url)
         val pages = loaded.pages
-        check(pages.any { (it.content as? PageContent.Text)?.text?.isNotBlank() == true }) { "The chapter has no readable text" }
+        check(pages.any {
+            when (val content = it.content) {
+                is PageContent.Text -> content.text.isNotBlank()
+                is PageContent.Image -> book.key.sourceId == ANDROID_LOCAL_SOURCE_ID && content.url.isNotBlank()
+                is PageContent.Separator -> false
+            }
+        }) { "The chapter has no readable content" }
         val projection = ReadingProjection.create(key, pages, pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
         val legacyBook = library.book(book.key)
-        val legacy = legacyBook?.position?.takeIf { it.chapterUrl == chapter.url }
-            ?.let { LegacyReaderViewport(it.paragraph, it.offset) }
-            ?: legacyBook?.portableProgress?.get(chapter.url)?.toDesktopViewport(pages)
+        val legacy = legacyBook?.resumeViewport(chapter.url, pages)
         val checkpoint = checkpoints.open(projection, loaded.storageObservation, legacy)
         val stored = library.selectResumeChapter(key)
         publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
@@ -1736,7 +1747,7 @@ class ReaderModel(
             if (userInitiated) checkpoints.userPosition(checkpoint)
             if (!checkpoints.canRecordPosition(checkpoint)) return
             val portable = progress?.takeIf { it.isFinite() && it in 0.0..1.0 }?.let {
-                val androidIndex = observed.originalPages.take(paragraph + 1).count(::isAndroidReaderPage)
+                val androidIndex = observed.originalPages.androidItemIndex(paragraph)
                 PortableChapterProgress(it, androidIndex, 0)
             }
             library.position(key, paragraph, offset, checkpoint, portable)

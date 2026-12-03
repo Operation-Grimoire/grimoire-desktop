@@ -12,6 +12,10 @@ import org.jsoup.parser.Parser
 import org.jsoup.select.NodeFilter
 import org.jsoup.select.NodeFilter.FilterResult
 import org.jsoup.select.NodeTraversor
+import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
@@ -19,6 +23,8 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.zip.ZipFile
+import javax.imageio.ImageIO
+import javax.imageio.stream.MemoryCacheImageInputStream
 
 data class BookImportPreview(val title: String, val author: String?, val chapterCount: Int)
 
@@ -34,6 +40,7 @@ internal data class ImportedBook(
 }
 
 private const val MAX_BOOK_BYTES = 32 * 1024 * 1024
+private const val MAX_COVER_BYTES = 96 * 1024
 private val chapterHeading = Regex(
     """^(?:Chapter[\t ]+(?:[0-9]+|[IVXLCDM]+)(?:\b.*)?|第[0-9零〇一二三四五六七八九十百千两]+[章节回卷話话].*)$""",
     RegexOption.IGNORE_CASE,
@@ -112,8 +119,7 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
         if (member.isDirectory) return null
         return zip.getInputStream(member).use { it.readLimited(remaining) }.also { remaining -= it.size }
     }
-    fun xml(entry: String) = Jsoup.parse(readEntry(entry)?.toString(Charsets.UTF_8)
-        ?: error("EPUB is missing $entry"), "", Parser.xmlParser())
+    fun xml(entry: String) = parseEpubMarkup(readEntry(entry) ?: error("EPUB is missing $entry"), Parser.xmlParser())
     val rootFile = xml("META-INF/container.xml").localElements("rootfile").firstOrNull()
         ?.attr("full-path")?.takeIf(String::isNotBlank) ?: error("EPUB has no package document")
     val book = xml(rootFile)
@@ -125,8 +131,8 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
     val toc = buildMap<String, String> {
         manifest.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { item ->
             val entry = archivePath(rootFile, item.attr("href")) ?: return@let
-            val html = readEntry(entry)?.toString(Charsets.UTF_8) ?: return@let
-            Jsoup.parse(html).select("nav a[href]").forEach { link ->
+            val html = readEntry(entry) ?: return@let
+            parseEpubMarkup(html).select("nav a[href]").forEach { link ->
                 val label = link.text().trim()
                 val page = archivePath(entry, link.attr("href"))
                 if (page != null && label.isNotEmpty()) putIfAbsent(page, label)
@@ -136,8 +142,8 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
     val coverId = metadata?.localElements("meta")?.firstOrNull { it.attr("name") == "cover" }?.attr("content")
     val cover = manifest.firstOrNull { "cover-image" in it.attr("properties").split(' ') }
         ?: items[coverId]
-    val images = mutableMapOf<String, String?>()
-    fun image(entry: String): String? = images.getOrPut(entry) {
+    val images = mutableMapOf<String, EpubImage?>()
+    fun image(entry: String): EpubImage? = images.getOrPut(entry) {
         val subtype = when (entry.substringAfterLast('.').lowercase(java.util.Locale.ROOT)) {
             "jpg", "jpeg" -> "jpeg"
             "png" -> "png"
@@ -145,14 +151,15 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
             "webp" -> "webp"
             else -> null
         } ?: return@getOrPut null
-        readEntry(entry)?.let { "data:image/$subtype;base64,${Base64.getEncoder().encodeToString(it)}" }
+        readEntry(entry)?.let { EpubImage(it, "image/$subtype") }
     }
+    val inlineImages = mutableMapOf<String, String>()
     var imageBudget = MAX_BOOK_BYTES
     val chapters = spine.mapIndexedNotNull { index, ref ->
         val item = items[ref.attr("idref")] ?: return@mapIndexedNotNull null
         val entry = archivePath(rootFile, item.attr("href")) ?: return@mapIndexedNotNull null
-        val html = readEntry(entry)?.toString(Charsets.UTF_8) ?: return@mapIndexedNotNull null
-        val doc = Jsoup.parse(html)
+        val html = readEntry(entry) ?: return@mapIndexedNotNull null
+        val doc = parseEpubMarkup(html)
         doc.select("script,style,noscript").remove()
         val heading = doc.selectFirst("h1,h2,h3")
         val title = toc[entry] ?: heading?.text()?.takeIf(String::isNotBlank)
@@ -167,17 +174,19 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
             override fun head(node: Node, depth: Int): FilterResult {
                 if (node is TextNode) paragraph.append(node.wholeText)
                 if (node !is Element) return FilterResult.CONTINUE
-                if (node === heading && node.text() == title && content.isEmpty() && paragraph.isBlank()) {
+                if (node === heading && node.text() == title && content.isEmpty() && paragraph.isBlank() &&
+                    node.selectFirst("img") == null) {
                     return FilterResult.SKIP_ENTIRELY
                 }
                 if (node.isBlock) flushParagraph()
                 when (node.normalName()) {
                     "br" -> paragraph.append('\n')
-                    "img" -> archivePath(entry, node.attr("src"))?.let(::image)?.let {
+                    "img" -> archivePath(entry, node.attr("src"))?.let { imagePath ->
+                        val art = image(imagePath) ?: return@let
                         flushParagraph()
-                        imageBudget -= it.length
+                        imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
                         require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
-                        content += PageContent.Image(it)
+                        content += PageContent.Image(inlineImages.getOrPut(imagePath) { art.inlineUrl() })
                     }
                     "hr" -> content += PageContent.Separator()
                 }
@@ -190,10 +199,52 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
             }
         }, doc.body())
         flushParagraph()
-        content.takeIf { list -> list.any { it is PageContent.Text } }?.let { ImportedChapter(title, it) }
+        content.takeIf { list -> list.any { it is PageContent.Text || it is PageContent.Image } }
+            ?.let { ImportedChapter(title, it) }
     }
     ImportedBook(localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),
-        metadataText("creator"), cover?.attr("href")?.let { archivePath(rootFile, it) }?.let(::image)), chapters)
+        metadataText("creator"), cover?.attr("href")?.let { archivePath(rootFile, it) }
+            ?.let(::image)?.let(::coverThumbnail)?.inlineUrl()), chapters)
+}
+
+private fun parseEpubMarkup(bytes: ByteArray, parser: Parser = Parser.htmlParser()) =
+    ByteArrayInputStream(bytes).use { Jsoup.parse(it, null, "", parser) }
+
+private fun EpubImage.inlineUrl(): String = "data:$mime;base64,${Base64.getEncoder().encodeToString(bytes)}"
+
+/** Keep full-resolution chapter art out of the metadata sent with every library snapshot. */
+private fun coverThumbnail(image: EpubImage): EpubImage? {
+    if (image.bytes.size <= MAX_COVER_BYTES) return image
+    return try {
+        MemoryCacheImageInputStream(ByteArrayInputStream(image.bytes)).use { input ->
+            val readers = ImageIO.getImageReaders(input)
+            if (!readers.hasNext()) return null
+            val reader = readers.next()
+            try {
+                reader.setInput(input, true, true)
+                val width = reader.getWidth(0)
+                val height = reader.getHeight(0)
+                if (width.toLong() * height > 64_000_000L) return null
+                val sample = maxOf((width + 255) / 256, (height + 383) / 384)
+                val params = reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) }
+                val source = reader.read(0, params)
+                val rgb = BufferedImage(source.width, source.height, BufferedImage.TYPE_INT_RGB)
+                val graphics = rgb.createGraphics()
+                try {
+                    graphics.drawImage(source, 0, 0, java.awt.Color.WHITE, null)
+                } finally {
+                    graphics.dispose()
+                }
+                val output = ByteArrayOutputStream()
+                if (!ImageIO.write(rgb, "jpeg", output) || output.size() > MAX_COVER_BYTES) return null
+                EpubImage(output.toByteArray(), "image/jpeg")
+            } finally {
+                reader.dispose()
+            }
+        }
+    } catch (_: IOException) {
+        null
+    }
 }
 
 private fun Element.localElements(name: String) =

@@ -21,7 +21,7 @@ internal const val UPDATE_FEED_LIMIT = 500
 
 data class DesktopAppearance(val themeMode: ThemeMode = ThemeMode.SYSTEM, val colorTheme: ColorTheme = ColorTheme.DEFAULT)
 
-data class ReadPosition(val chapterUrl: String, val paragraph: Int, val offset: Int)
+data class ReadPosition(val chapterUrl: String, val paragraph: Int, val offset: Int, val portableFallback: Boolean = false)
 data class SavedBook(
     val key: NovelKey,
     val novel: Novel,
@@ -262,10 +262,11 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     /** Newest first; [limit] keeps the pushed state small for very large feeds. */
-    @Synchronized internal fun libraryUpdates(limit: Int = UPDATE_FEED_LIMIT): List<DesktopUpdateEntry> {
+    @Synchronized internal fun libraryUpdates(limit: Int = UPDATE_FEED_LIMIT, includeHidden: Boolean = true): List<DesktopUpdateEntry> {
         database.verifyMarker()
+        val visibility = if (includeHidden) "" else "WHERE $visibleUpdate"
         return db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_name,chapter_number,found_at,locked,unlocked
-            FROM library_updates ORDER BY found_at DESC, chapter_number DESC, id DESC LIMIT ?""", limit) { r ->
+            FROM library_updates $visibility ORDER BY found_at DESC, chapter_number DESC, id DESC LIMIT ?""", limit) { r ->
             DesktopUpdateEntry(r.getLong(1), ChapterKey(NovelKey(r.getLong(2), r.getString(3)), r.getString(4)),
                 r.getString(5), r.getString(6), r.getDouble(7).toFloat(), r.getLong(8), r.getInt(9) == 1, r.getInt(10) == 1)
         }
@@ -277,13 +278,15 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     @Synchronized internal fun clearLibraryUpdates(keepHidden: Boolean = false) {
         write {
-            if (keepHidden) db.execute("""DELETE FROM library_updates WHERE NOT EXISTS (
-                SELECT 1 FROM books JOIN categories ON categories.id=json_extract(metadata,'$.categoryId')
-                WHERE categories.is_hidden=1 AND books.source_id=library_updates.source_id
-                AND books.novel_url=library_updates.novel_url)""")
+            if (keepHidden) db.execute("DELETE FROM library_updates WHERE $visibleUpdate")
             else db.execute("DELETE FROM library_updates")
         }
     }
+
+    private val visibleUpdate = """NOT EXISTS (
+        SELECT 1 FROM books JOIN categories ON categories.id=json_extract(metadata,'$.categoryId')
+        WHERE categories.is_hidden=1 AND books.source_id=library_updates.source_id
+        AND books.novel_url=library_updates.novel_url)"""
 
     @Synchronized internal fun libraryUpdateSettings(): LibraryUpdateSettings {
         database.verifyMarker()
@@ -441,24 +444,6 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val known = old?.chapters?.mapTo(HashSet()) { it.url }.orEmpty()
         val chapters = old?.chapters.orEmpty() + entry.chapters.filter { it.url !in known }
         val favorite = entry.favorite || old?.favorite == true
-        val progress = old?.portableProgress.orEmpty().toMutableMap()
-        var position = old?.position
-        entry.progress.forEach { (url, incoming) ->
-            val local = progress[url]
-            val advances = if (local == null) entry.lastReadAt > (old?.lastReadAt ?: 0L)
-                else incoming.fraction > local.fraction
-            if (url !in entry.readChapters && advances) {
-                progress[url] = incoming
-                if (position?.chapterUrl == url) position = null
-                db.execute("DELETE FROM reading_checkpoints WHERE source_id=? AND novel_url=? AND chapter_url=?",
-                    key.sourceId, key.url, url)
-            } else if (local == null) progress[url] = incoming
-            else if (incoming.index != null && (incoming.fraction > local.fraction || local.index == null)) {
-                progress[url] = incoming.copy(fraction = maxOf(incoming.fraction, local.fraction))
-            } else if (incoming.fraction > local.fraction) {
-                progress[url] = local.copy(fraction = incoming.fraction)
-            }
-        }
         val incomingResume = entry.resumeChapterUrl?.takeIf { url ->
             chapters.any { it.url == url && !it.locked }
         } ?: readingOrder(chapters).lastOrNull {
@@ -467,8 +452,35 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val localResume = (old?.resumeChapterUrl ?: old?.position?.chapterUrl)?.takeIf { url ->
             chapters.any { it.url == url && !it.locked }
         }
-        val resume = if (entry.lastReadAt > (old?.lastReadAt ?: 0L)) incomingResume ?: localResume
+        val incomingIsNewer = old == null || entry.lastReadAt > old.lastReadAt
+        val resume = if (incomingIsNewer) incomingResume ?: localResume
             else localResume ?: incomingResume
+        val progress = old?.portableProgress.orEmpty().toMutableMap()
+        var position = old?.position
+        entry.progress.forEach { (url, incoming) ->
+            val local = progress[url]
+            val legacy = position?.takeIf { it.chapterUrl == url }
+            if (url == incomingResume && incomingIsNewer && url !in entry.readChapters) {
+                progress[url] = incoming.withCompletionAtLeast(local?.fraction ?: 0.0)
+                val cleared = db.execute("DELETE FROM reading_checkpoints WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                    key.sourceId, key.url, url) > 0
+                // Keep the legacy position readable by older Desktop versions. When this build
+                // opens the chapter, it maps the Android coordinates against the actual body.
+                if (position == null || legacy != null || cleared) {
+                    val pages = old?.takeIf { url in it.downloaded && it.chapters.any { c -> c.url == url && !c.locked } }
+                        ?.let { downloaded(ChapterKey(key, url)) }
+                    val paragraph = pages?.let { incoming.toDesktopViewport(it)?.index }
+                        ?: incoming.index?.let { (it - 1).coerceAtLeast(0) }
+                    position = ReadPosition(url, paragraph ?: legacy?.paragraph ?: 0, 0, portableFallback = true)
+                }
+            } else {
+                progress[url] = when {
+                    local != null -> local.withCompletionAtLeast(incoming.fraction)
+                    legacy != null -> PortableChapterProgress(incoming.fraction, null, null)
+                    else -> incoming
+                }
+            }
+        }
         val existingHidden = old?.categoryId?.let(::categoryIsHidden) == true
         val targetCategory = if (existingHidden && categoryId?.let(::categoryIsHidden) != true) old?.categoryId
             else categoryId ?: old?.categoryId

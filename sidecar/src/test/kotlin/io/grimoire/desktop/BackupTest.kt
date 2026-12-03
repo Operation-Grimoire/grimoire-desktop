@@ -150,7 +150,7 @@ class BackupTest {
     }
 
     @Test
-    fun newerAndroidProgressReplacesTheStaleCheckpointOfTheSameChapter() {
+    fun restoreChoosesTheNewerAnchorIndependentlyOfCompletion() {
         val dir = temp.newFolder().toPath()
         val backup = readBackup(androidBackup(dir))
         val entry = backup.novels.first()
@@ -167,13 +167,43 @@ class BackupTest {
             assertTrue(lib.commitReadingCheckpoint(CheckpointCommand(session, 1, anchor)) {} is CheckpointCommit.Committed)
             assertEquals(anchor, lib.readReadingCheckpoint(chapter))
 
+            val older = entry.copy(lastReadAt = entry.lastReadAt - 2,
+                progress = mapOf(chapter.url to PortableChapterProgress(0.9, 2, 0)))
+            lib.restoreBackup(backup.copy(novels = listOf(older)), entry.lastReadAt + 1)
+            val kept = checkNotNull(lib.book(key))
+            assertEquals(anchor, lib.readReadingCheckpoint(chapter))
+            assertEquals(ReadPosition(chapter.url, 0, 15), kept.position)
+            assertEquals(PortableChapterProgress(0.9, 1, 0), kept.portableProgress[chapter.url])
+            assertEquals(LegacyReaderViewport(0, 15), kept.resumeViewport(chapter.url, pages))
+
             lib.restoreBackup(backup, entry.lastReadAt + 1)
             val restored = checkNotNull(lib.book(key))
             assertEquals(chapter.url, restored.resumeChapter()?.url)
-            assertNull(restored.position)
+            assertEquals(ReadPosition(chapter.url, 1, 0, portableFallback = true), restored.position)
             assertNull(lib.readReadingCheckpoint(chapter))
-            assertEquals(LegacyReaderViewport(1, 0), restored.portableProgress[chapter.url]?.toDesktopViewport(pages))
+            assertEquals(0.9, checkNotNull(restored.portableProgress[chapter.url]).fraction, 0.0)
+            assertEquals(LegacyReaderViewport(1, 0), restored.resumeViewport(chapter.url, pages))
         }
+    }
+
+    @Test
+    fun legacyDesktopBackupCountsOnlyVisiblePagesInAndroidAnchor() {
+        val dir = temp.newFolder().toPath()
+        val output = dir.resolve("legacy.json.gz")
+        val chapter = ChapterKey(key, "/c/1")
+        val pages = listOf("A", " ", "B", "C").mapIndexed { index, text -> NovelPage(index, PageContent.Text(text)) }
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            lib.remember(key, novel(), chapters(1))
+            lib.position(chapter, paragraph = 2, offset = 15)
+            lib.flush()
+            writeBackup(output, lib.allBooks(), lib.categories(), emptyList(), "test", 10L, readPages = { requested ->
+                assertEquals(chapter, requested)
+                pages
+            })
+        }
+        val progress = checkNotNull(readBackup(output).novels.single().progress[chapter.url])
+        assertEquals(2, progress.index)
+        assertEquals(LegacyReaderViewport(2, 0), progress.toDesktopViewport(pages))
     }
 
     @Test
@@ -183,6 +213,28 @@ class BackupTest {
         val pages = content.mapIndexed(::NovelPage)
         assertEquals(LegacyReaderViewport(2, 0), PortableChapterProgress(0.5, 2, 100).toDesktopViewport(pages))
         assertEquals(LegacyReaderViewport(3, 0), PortableChapterProgress(1.0, null, null).toDesktopViewport(pages))
+        val merged = PortableChapterProgress(0.1, null, null).withCompletionAtLeast(1.0)
+        assertEquals(1.0, merged.fraction, 0.0)
+        assertEquals(LegacyReaderViewport(0, 0), merged.toDesktopViewport(pages))
+    }
+
+    @Test
+    fun reassigningPrivateBookToDifferentPublicShelfKeepsItPrivate() {
+        val dir = temp.newFolder().toPath()
+        val contents = readBackup(androidBackup(dir))
+        val novel = contents.novels.first()
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            val privateShelf = BackupCategory("Private", 0, isDefault = false, isHidden = true)
+            val publicShelf = BackupCategory("Public", 1, isDefault = false, isHidden = false)
+            lib.restoreBackup(contents.copy(categories = listOf(privateShelf),
+                novels = listOf(novel.copy(categoryName = "Private"))), 1L)
+            val privateId = lib.categories().single().id
+            lib.restoreBackup(contents.copy(categories = listOf(publicShelf),
+                novels = listOf(novel.copy(categoryName = "Public"))), 2L)
+            assertTrue(lib.categories().any { it.name == "Public" && !it.isHidden })
+            assertEquals(privateId, lib.book(key)?.categoryId)
+            assertEquals(setOf(key), lib.hiddenBookKeys())
+        }
     }
 
     @Test

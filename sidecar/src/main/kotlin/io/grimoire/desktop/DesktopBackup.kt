@@ -6,6 +6,7 @@ import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.anchor.LegacyReaderViewport
 import org.json.JSONArray
@@ -47,17 +48,36 @@ internal data class BackupNovel(
 )
 
 /** Android's item index includes its chapter heading. Keep it separate from Desktop's block ordinal. */
-data class PortableChapterProgress(val fraction: Double, val index: Int?, val offset: Int?)
+data class PortableChapterProgress(
+    val fraction: Double,
+    val index: Int?,
+    val offset: Int?,
+    val anchorFraction: Double? = null,
+) {
+    internal fun withCompletionAtLeast(otherFraction: Double): PortableChapterProgress =
+        if (otherFraction <= fraction) this
+        else copy(fraction = otherFraction, anchorFraction = if (index == null) anchorFraction ?: fraction else null)
+}
 
-internal fun isAndroidReaderPage(page: NovelPage): Boolean =
+private fun isAndroidReaderPage(page: NovelPage): Boolean =
     (page.content as? PageContent.Text)?.text?.isNotBlank() ?: true
+
+internal fun List<NovelPage>.androidItemIndex(ordinal: Int): Int =
+    take(ordinal.coerceAtMost(size - 1) + 1).count(::isAndroidReaderPage)
 
 internal fun PortableChapterProgress.toDesktopViewport(pages: List<NovelPage>): LegacyReaderViewport? {
     val body = pages.indices.filter { isAndroidReaderPage(pages[it]) }
     if (body.isEmpty()) return null
     // Android's heading is item zero and its pixel offset uses a different layout.
-    val item = index?.let { it - 1 } ?: (fraction * (body.size - 1)).toInt()
+    val item = index?.let { it - 1 } ?: ((anchorFraction ?: fraction) * (body.size - 1)).toInt()
     return LegacyReaderViewport(body[item.coerceIn(body.indices)], 0)
+}
+
+internal fun SavedBook.resumeViewport(chapterUrl: String, pages: List<NovelPage>): LegacyReaderViewport? {
+    val legacy = position?.takeIf { it.chapterUrl == chapterUrl }
+    val portable = portableProgress[chapterUrl]
+    if (legacy?.portableFallback == false) return LegacyReaderViewport(legacy.paragraph, legacy.offset)
+    return portable?.toDesktopViewport(pages) ?: legacy?.let { LegacyReaderViewport(it.paragraph, it.offset) }
 }
 
 internal data class BackupCategory(val name: String, val order: Int, val isDefault: Boolean, val isHidden: Boolean)
@@ -184,6 +204,7 @@ internal fun writeBackup(
     appVersion: String,
     now: Long,
     readerSettings: DesktopReaderSettings? = null,
+    readPages: (ChapterKey) -> List<NovelPage>? = { null },
 ) {
     val categoryNames = categories.associate { it.id to it.name }
     val root = JSONObject()
@@ -202,7 +223,7 @@ internal fun writeBackup(
         }))
         .put("nuBookmarks", JSONArray())
         .put("novels", JSONArray(books.filter(SavedBook::hasBackupData).map { book ->
-            encodeBackupNovel(book, book.categoryId?.let(categoryNames::get))
+            encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages)
         }))
     val parent = path.toAbsolutePath().parent
     Files.createDirectories(parent)
@@ -219,7 +240,9 @@ internal fun writeBackup(
 internal fun SavedBook.hasBackupData(): Boolean =
     favorite || readChapters.isNotEmpty() || portableProgress.isNotEmpty() || position != null || resumeChapterUrl != null
 
-private fun encodeBackupNovel(book: SavedBook, categoryName: String?): JSONObject {
+private fun encodeBackupNovel(
+    book: SavedBook, categoryName: String?, readPages: (ChapterKey) -> List<NovelPage>?,
+): JSONObject {
     val n = book.novel
     val o = book.overrides
     val kept = book.chapters.filter {
@@ -255,8 +278,17 @@ private fun encodeBackupNovel(book: SavedBook, categoryName: String?): JSONObjec
         .put("overrideGenres", o.genres?.joinToString(",") ?: JSONObject.NULL)
         .put("chapters", JSONArray(kept.map { c ->
             val read = c.url in book.readChapters
-            val progress = book.portableProgress[c.url] ?: book.position?.takeIf { it.chapterUrl == c.url }?.let {
-                PortableChapterProgress(0.0, it.paragraph + 1, 0)
+            var progress = book.portableProgress[c.url]
+            if (progress?.index == null) {
+                val legacy = book.position?.takeIf { it.chapterUrl == c.url && !it.portableFallback }
+                if (legacy != null || progress?.anchorFraction != null) {
+                    val pages = if (c.locked) null else readPages(ChapterKey(book.key, c.url))
+                    val ordinal = legacy?.paragraph ?: pages?.let { progress?.toDesktopViewport(it)?.index }
+                    if (ordinal != null) {
+                        val index = pages?.androidItemIndex(ordinal) ?: (ordinal.coerceAtMost(Int.MAX_VALUE - 1) + 1)
+                        progress = PortableChapterProgress(progress?.fraction ?: 0.0, index, 0)
+                    }
+                }
             }
             JSONObject()
                 .put("url", c.url)

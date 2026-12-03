@@ -5,10 +5,12 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.atomic.AtomicBoolean
 
 class LibraryUpdateTest {
     @get:Rule
@@ -72,6 +74,39 @@ class LibraryUpdateTest {
             assertTrue(feed.single { it.key.url == "/c/3" }.unlocked)
             assertTrue(lib.updateIssues().isEmpty())
             assertEquals(4, lib.book(key)!!.chapters.size)
+        }
+    }
+
+    @Test
+    fun hiddenUpdatesDoNotConsumePublicFeedLimitAndClearingKeepsThem() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            val privateKey = NovelKey(key.sourceId, "/private")
+            val privateNovel = novel("Private").copy(url = privateKey.url)
+            lib.remember(key, novel(), chapters(1))
+            lib.favorite(key, true)
+            lib.applyRefresh(key, novel(), chapters(2), requireFavorite = true, now = 1L)
+            lib.remember(privateKey, privateNovel, chapters(1))
+            lib.favorite(privateKey, true)
+            val privateCategory = lib.ensureCategory("Private", hidden = true)
+            lib.updateBookMetadata(privateKey) { it.copy(categoryId = privateCategory) }
+            repeat(4) { batch ->
+                val chapters = chapters(1 + (batch + 1) * (UPDATE_FEED_LIMIT / 4))
+                lib.applyRefresh(privateKey, privateNovel, chapters, requireFavorite = true, now = 2L + batch)
+            }
+            val privateFeed = lib.libraryUpdates()
+            assertEquals(UPDATE_FEED_LIMIT, privateFeed.size)
+            assertTrue(privateFeed.all { it.key.novel == privateKey })
+            assertEquals(key, lib.libraryUpdates(includeHidden = false).single().key.novel)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                assertEquals(key, model.clientState().updates.single().key.novel)
+                lib.clearLibraryUpdates(keepHidden = true)
+                assertTrue(lib.libraryUpdates(includeHidden = false).isEmpty())
+                assertEquals(privateFeed, lib.libraryUpdates())
+            } finally {
+                model.close()
+            }
         }
     }
 
