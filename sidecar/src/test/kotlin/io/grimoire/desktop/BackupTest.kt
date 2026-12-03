@@ -13,6 +13,8 @@ import io.grimoire.reading.anchor.ReadingProjection
 import io.grimoire.reading.anchor.LegacyReaderViewport
 import io.grimoire.reading.storage.CheckpointCommand
 import io.grimoire.reading.storage.CheckpointCommit
+import io.grimoire.reading.storage.DownloadCommit
+import io.grimoire.reading.storage.DownloadRepository
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
 import kotlinx.coroutines.runBlocking
@@ -150,15 +152,17 @@ class BackupTest {
     }
 
     @Test
-    fun restoreChoosesTheNewerAnchorIndependentlyOfCompletion() {
+    fun restoreChoosesTheNewerAnchorIndependentlyOfCompletion() = runBlocking {
         val dir = temp.newFolder().toPath()
         val backup = readBackup(androidBackup(dir))
         val entry = backup.novels.first()
         val chapter = ChapterKey(key, "/c/3")
-        val pages = listOf(NovelPage(0, PageContent.Text("Earlier")), NovelPage(1, PageContent.Text("Later")))
+        val pages = listOf("Earlier", " ", "Later").mapIndexed { index, text -> NovelPage(index, PageContent.Text(text)) }
         val projection = ReadingProjection.create(chapter, pages, pages.mapIndexed(::ProjectedPage))
         LocalLibrary(dir.resolve("lib")).use { lib ->
             lib.remember(key, novel(), chapters(4))
+            val downloads = DownloadRepository(DesktopDownloadDao(lib))
+            assertTrue(downloads.commit(checkNotNull(downloads.claim(chapter)), pages) is DownloadCommit.Committed)
             lib.updateBookMetadata(key) { it.copy(resumeChapterUrl = chapter.url, lastReadAt = entry.lastReadAt - 1) }
             lib.position(chapter, paragraph = 0, offset = 15, portable = PortableChapterProgress(0.1, 1, 0))
             val observation = checkNotNull(lib.readObserved(chapter).observation)
@@ -179,10 +183,10 @@ class BackupTest {
             lib.restoreBackup(backup, entry.lastReadAt + 1)
             val restored = checkNotNull(lib.book(key))
             assertEquals(chapter.url, restored.resumeChapter()?.url)
-            assertEquals(ReadPosition(chapter.url, 1, 0, portableFallback = true), restored.position)
+            assertEquals(ReadPosition(chapter.url, 2, 0, portableFallback = true), restored.position)
             assertNull(lib.readReadingCheckpoint(chapter))
             assertEquals(0.9, checkNotNull(restored.portableProgress[chapter.url]).fraction, 0.0)
-            assertEquals(LegacyReaderViewport(1, 0), restored.resumeViewport(chapter.url, pages))
+            assertEquals(LegacyReaderViewport(2, 0), restored.resumeViewport(chapter.url, pages))
         }
     }
 

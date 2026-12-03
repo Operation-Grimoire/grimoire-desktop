@@ -887,15 +887,10 @@ class ReaderModel(
                 cacheImages(pages)
                 check(downloads.commit(attempt, pages) is DownloadCommit.Committed) { "Could not save ${chapter.name}" }
             } catch (cancelled: CancellationException) {
-                withContext(NonCancellable) {
-                    runCatching { downloads.fail(attempt, DownloadFailure.ERROR) }.onFailure { failure ->
-                        System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
-                            "Could not clear cancelled download for chapter ${chapter.name}", failure)
-                    }
-                }
+                clearDownloadAttempt(attempt, chapter)
                 throw cancelled
             } catch (failure: Exception) {
-                runCatching { downloads.fail(attempt, DownloadFailure.ERROR) }
+                clearDownloadAttempt(attempt, chapter)
                 System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
                     "Could not save chapter ${chapter.name}", failure)
                 if (firstFailure == null) firstFailure = failure
@@ -905,6 +900,15 @@ class ReaderModel(
             mutable.update { st -> st.copy(book = if (st.book?.key == book.key) library.book(book.key) ?: st.book else st.book, library = library.saved()) }
         }
         firstFailure?.let { error("Could not save ${plural(failed, "chapter")}: ${it.message ?: it.javaClass.simpleName}") }
+    }
+
+    private suspend fun clearDownloadAttempt(attempt: DownloadAttempt, chapter: Chapter): Unit = withContext(NonCancellable) {
+        try {
+            downloads.fail(attempt, DownloadFailure.ERROR)
+        } catch (failure: Exception) {
+            System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
+                "Could not clear download attempt for chapter ${chapter.name}", failure)
+        }
     }
 
     fun showUpdates() {
@@ -1673,14 +1677,14 @@ class ReaderModel(
                 cacheImages(current.pages)
                 check(downloads.commit(attempt, current.pages) is DownloadCommit.Committed) { "Download attempt is no longer current" }
             } catch (cancelled: CancellationException) {
-                withContext(NonCancellable) { runCatching { downloads.fail(attempt, DownloadFailure.ERROR) } }
+                clearDownloadAttempt(attempt, chapter)
                 throw cancelled
             } catch (failure: Exception) {
                 val receipt = try { downloads.currentReceipt(key) }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (readFailure: Exception) { failure.addSuppressed(readFailure); throw failure }
                 if (receipt?.attemptId != attempt.id || receipt.digest != expected) {
-                    runCatching { downloads.fail(attempt, DownloadFailure.ERROR) }
+                    clearDownloadAttempt(attempt, chapter)
                     throw failure
                 }
             }

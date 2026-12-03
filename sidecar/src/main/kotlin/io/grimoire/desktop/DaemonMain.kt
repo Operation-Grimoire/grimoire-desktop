@@ -735,8 +735,11 @@ internal class CoverProxyServer(
         pages.mapNotNull { (it.content as? PageContent.Image)?.url }.distinct()
             .filterNot { it.startsWith("data:image/") }.forEach { url ->
                 try { runInterruptible(Dispatchers.IO) { readImage(url) } }
-                catch (failure: java.io.IOException) {
-                    throw java.io.IOException("A chapter illustration could not be saved. Retry the chapter download.", failure)
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) {
+                    val reason = if (failure is ImageUnavailable) failure.message else failure.javaClass.simpleName
+                    System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING,
+                        "Could not cache a chapter illustration ($reason)")
                 }
             }
     }

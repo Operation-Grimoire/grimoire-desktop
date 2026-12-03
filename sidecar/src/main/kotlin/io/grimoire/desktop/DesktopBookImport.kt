@@ -15,7 +15,6 @@ import org.jsoup.select.NodeTraversor
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.IOException
 import java.io.InputStream
 import java.net.URI
 import java.nio.file.Files
@@ -242,7 +241,7 @@ private fun coverThumbnail(image: EpubImage): EpubImage? {
                 reader.dispose()
             }
         }
-    } catch (_: IOException) {
+    } catch (_: Exception) {
         null
     }
 }

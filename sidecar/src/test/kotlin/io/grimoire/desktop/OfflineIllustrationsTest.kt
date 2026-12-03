@@ -1,14 +1,20 @@
 package io.grimoire.desktop
 
 import com.sun.net.httpserver.HttpServer
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.storage.DownloadCommit
+import io.grimoire.reading.storage.DownloadRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLEncoder
@@ -32,10 +38,50 @@ class OfflineIllustrationsTest {
         proxy.start()
         try {
             val url = "http://127.0.0.1:${origin.address.port}/chapter.png"
-            val failure = runCatching { proxy.cacheChapterImages(listOf(NovelPage(0, PageContent.Image(url)))) }.exceptionOrNull()
-            assertTrue(failure is IOException)
+            proxy.cacheChapterImages(listOf(NovelPage(0, PageContent.Image(url))))
             assertNull(proxy.cachedEpubImage(url))
             assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+        } finally {
+            proxy.stop()
+            origin.stop(0)
+        }
+    }
+
+    @Test
+    fun missingIllustrationDoesNotPreventChapterSaveOrCachingTheNextImage() = runBlocking {
+        val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        origin.createContext("/missing.png") { exchange ->
+            exchange.sendResponseHeaders(404, -1)
+            exchange.close()
+        }
+        origin.createContext("/present.png") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "image/png")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        origin.start()
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true))
+        proxy.start()
+        try {
+            val base = "http://127.0.0.1:${origin.address.port}"
+            val missing = "$base/missing.png"
+            val present = "$base/present.png"
+            val pages = listOf(PageContent.Text("Readable offline"), PageContent.Image(missing),
+                PageContent.Image(present)).mapIndexed(::NovelPage)
+            val key = NovelKey(55, "/story")
+            val chapter = Chapter("/chapter", "Chapter", 0L, 1f)
+            val chapterKey = ChapterKey(key, chapter.url)
+            LocalLibrary(temp.newFolder().toPath()).use { library ->
+                library.remember(key, Novel(key.url, "Story", Language.EN), listOf(chapter))
+                val downloads = DownloadRepository(DesktopDownloadDao(library))
+                val attempt = checkNotNull(downloads.claim(chapterKey))
+                proxy.cacheChapterImages(pages)
+                assertTrue(downloads.commit(attempt, pages) is DownloadCommit.Committed)
+                assertEquals(pages, library.downloaded(chapterKey))
+            }
+            assertNull(proxy.cachedEpubImage(missing))
+            assertArrayEquals(bytes, proxy.cachedEpubImage(present)?.bytes)
         } finally {
             proxy.stop()
             origin.stop(0)
