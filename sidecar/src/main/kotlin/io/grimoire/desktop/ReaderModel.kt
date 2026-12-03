@@ -953,18 +953,20 @@ class ReaderModel(
         if (library.isHiddenBook(active.key.novel)) downloadWorker.interrupt(active.id)
     }
 
-    private suspend fun fetchQueuedChapter(entry: QueuedDownload): List<NovelPage> {
+    private suspend fun fetchQueuedChapter(entry: QueuedDownload): List<NovelPage>? {
         val key = entry.key
         if (!state.value.hiddenShelvesUnlocked && library.isHiddenBook(key.novel)) {
-            throw CancellationException("Hidden shelf locked")
+            return null
         }
         val current = state.value
         val pages = if (current.view == View.READER && current.book?.key == key.novel && current.chapter?.url == key.url) {
             current.pages
         } else {
-            val book = library.book(key.novel) ?: error("Novel is missing")
-            val chapter = book.chapters.firstOrNull { it.url == key.url && !it.locked } ?: error("Chapter is unavailable")
-            val source = extensionFor(key.novel.sourceId)?.source as? PageListSource ?: error("Source cannot download chapters")
+            val book = library.book(key.novel) ?: throw ChapterDownloadUnavailable("Novel is missing from the library")
+            val chapter = book.chapters.firstOrNull { it.url == key.url && !it.locked }
+                ?: throw ChapterDownloadUnavailable("Chapter is unavailable or locked")
+            val source = extensionFor(key.novel.sourceId)?.source as? PageListSource
+                ?: throw ChapterDownloadUnavailable("The extension cannot download chapters")
             source.getPageList(chapter)
         }
         cacheImages(pages)

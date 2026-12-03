@@ -6,11 +6,16 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
+import io.grimoire.api.source.sourceIdFor
+import io.grimoire.api.source.web.PageListSource
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.storage.DownloadCommit
 import io.grimoire.reading.storage.DownloadRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -18,7 +23,17 @@ import org.junit.rules.TemporaryFolder
 import java.net.InetSocketAddress
 import java.net.URI
 import java.net.URLEncoder
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import java.util.jar.Attributes
+import java.util.jar.JarEntry
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
+import javax.tools.ToolProvider
+import kotlin.coroutines.Continuation
 
 class OfflineIllustrationsTest {
     @get:Rule val temp = TemporaryFolder()
@@ -86,6 +101,140 @@ class OfflineIllustrationsTest {
             proxy.stop()
             origin.stop(0)
         }
+    }
+
+    @Test
+    fun readerSaveReleasesFailedAttemptsAndReopensAfterAnAmbiguousCommit() = runBlocking {
+        val key = NovelKey(sourceIdFor("io.grimoire.extension.queuefixture"), "/story")
+        val chapter = Chapter("/first", "First", 0L, 1f)
+        val chapterKey = ChapterKey(key, chapter.url)
+        val cancelCache = AtomicBoolean(true)
+        val failureBoundary = AtomicReference<StorageCheckpoint?>()
+        lateinit var library: LocalLibrary
+        library = LocalLibrary(temp.newFolder().toPath(), checkpoint = { boundary ->
+            // Only the chapter write makes its body visible inside this transaction.
+            if (failureBoundary.get() == boundary && library.downloaded(chapterKey) != null &&
+                failureBoundary.compareAndSet(boundary, null)) {
+                error("Injected chapter write failure")
+            }
+        })
+        library.use {
+            library.remember(key, Novel(key.url, "Story", Language.EN), listOf(chapter))
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), cacheImages = {
+                if (cancelCache.get()) throw CancellationException("The illustration load was interrupted")
+            })
+            val receipt = DownloadRepository(DesktopDownloadDao(library))
+            suspend fun failedItem(message: String): QueuedDownload {
+                val snapshot = withTimeout(5_000) {
+                    model.state.first {
+                        !it.busy && model.clientState(it).downloadQueue.items.singleOrNull()?.error == message &&
+                            library.extensionRead { db ->
+                                db.query("SELECT active_attempt FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                                    key.sourceId, key.url, chapter.url) { row -> row.getString(1) }.single() == null
+                            }
+                    }
+                }
+                assertEquals(View.READER, snapshot.view)
+                assertNull(receipt.currentReceipt(chapterKey))
+                assertNull(library.downloaded(chapterKey))
+                return model.clientState(snapshot).downloadQueue.items.single()
+            }
+            try {
+                model.load(queueFixtureManifest())
+                val loaded = withTimeout(5_000) { model.state.first { !it.busy } }
+                assertTrue(loaded.error, loaded.sources.any { it.sourceId == key.sourceId })
+                model.openSaved(checkNotNull(library.book(key)))
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+                model.read(chapter)
+                val opened = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy } }
+                val projection = checkNotNull(opened.projection)
+
+                model.download()
+                val interrupted = failedItem("The source interrupted the chapter download")
+                assertSame(opened.checkpointLoad, model.state.value.checkpointLoad)
+
+                cancelCache.set(false)
+                failureBoundary.set(StorageCheckpoint.BEFORE_COMMIT)
+                model.retryQueuedDownload(interrupted.id)
+                val failed = failedItem("Could not save this chapter locally")
+                assertSame(opened.checkpointLoad, model.state.value.checkpointLoad)
+                model.position(chapterKey, 1, 0, projection)
+                assertEquals(projection.capture(1), model.state.value.observedAnchor)
+
+                failureBoundary.set(StorageCheckpoint.AFTER_COMMIT)
+                model.retryQueuedDownload(failed.id)
+                val saved = withTimeout(5_000) {
+                    model.state.first { !it.busy && it.view == View.READER && it.checkpointLoad !== opened.checkpointLoad }
+                }
+                assertNull(failureBoundary.get())
+                assertNotNull(receipt.currentReceipt(chapterKey))
+                assertEquals(opened.pages, library.downloaded(chapterKey))
+                assertEquals(opened.pages, saved.pages)
+                assertTrue(checkNotNull(saved.book).favorite)
+                assertEquals(0, model.clientState(saved).downloadQueue.failed)
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    private fun queueFixtureManifest(): Path {
+        val directory = temp.newFolder().toPath()
+        val pkg = "io.grimoire.extension.queuefixture"
+        val className = "$pkg.QueueSource"
+        val classEntry = className.replace('.', '/') + ".class"
+        val source = directory.resolve("QueueSource.java")
+        Files.writeString(source, """
+            package $pkg;
+            import java.util.List;
+            import io.grimoire.api.model.lang.Language;
+            import io.grimoire.api.model.novel.*;
+            import io.grimoire.api.source.SourceInfo;
+            import io.grimoire.api.source.web.PageListSource;
+            import kotlin.coroutines.Continuation;
+
+            @SourceInfo(name = "Queue Fixture", lang = Language.EN, baseUrl = "https://example.test")
+            public final class QueueSource implements PageListSource {
+                public String getName() { return "Queue Fixture"; }
+                public Language getLang() { return Language.EN; }
+                public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
+                public Object getPageList(Chapter chapter, Continuation<? super List<NovelPage>> completion) {
+                    return List.of(new NovelPage(0, new PageContent.Text("First paragraph.")),
+                                   new NovelPage(1, new PageContent.Text("Second paragraph.")));
+                }
+            }
+        """.trimIndent())
+        val compilerPath = listOf(PageListSource::class.java, Continuation::class.java)
+            .joinToString(File.pathSeparator) { Path.of(it.protectionDomain.codeSource.location.toURI()).toString() }
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+            "-classpath", compilerPath, "-d", directory.toString(), source.toString()))
+        val jar = directory.resolve("source.jar")
+        val metadata = Manifest().apply {
+            mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+            mainAttributes.putValue("Grimoire-Extension-Format", "1")
+            mainAttributes.putValue("Grimoire-Source-Package", pkg)
+            mainAttributes.putValue("Grimoire-Source-Class", className)
+            mainAttributes.putValue("Grimoire-Version-Code", "1")
+            mainAttributes.putValue("Grimoire-Version-Name", "1.0")
+            mainAttributes.putValue("Grimoire-Source-Version-Code", "1")
+            mainAttributes.putValue("Grimoire-Core-Api", "1.6")
+            mainAttributes.putValue("Grimoire-Host-Libraries", "")
+        }
+        JarOutputStream(Files.newOutputStream(jar), metadata).use {
+            it.putNextEntry(JarEntry(classEntry))
+            Files.copy(directory.resolve(classEntry), it)
+            it.closeEntry()
+        }
+        return Files.writeString(directory.resolve("source.properties"), """
+            source.file=source.jar
+            source.sha256=${sha256(Files.readAllBytes(jar))}
+            source.package=$pkg
+            source.class=$className
+            source.versionCode=1
+            source.versionName=1.0
+            source.sourceVersionCode=1
+            source.coreApi=1.6
+        """.trimIndent())
     }
 
     @Test

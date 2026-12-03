@@ -7,6 +7,8 @@ import io.grimoire.reading.storage.DownloadFailure
 import io.grimoire.reading.storage.DownloadRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import java.io.IOException
+import java.net.SocketTimeoutException
 
 enum class QueuedDownloadStatus { QUEUED, FAILED, SAVED }
 
@@ -31,6 +33,7 @@ data class DownloadQueueSnapshot(
 )
 
 internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40
+internal class ChapterDownloadUnavailable(message: String) : Exception(message)
 
 /** A single drainer owns network work. Pending entries stay durable until the body commits. */
 internal class DesktopDownloadWorker(
@@ -39,7 +42,7 @@ internal class DesktopDownloadWorker(
     private val online: () -> Boolean,
     private val includeHidden: () -> Boolean,
     private val sources: () -> Set<Long>,
-    private val fetch: suspend (QueuedDownload) -> List<NovelPage>,
+    private val fetch: suspend (QueuedDownload) -> List<NovelPage>?,
     private val save: suspend (DownloadRepository, DownloadAttempt, List<NovelPage>) -> Unit,
     private val changed: () -> Unit,
     private val reportError: (String) -> Unit,
@@ -61,7 +64,13 @@ internal class DesktopDownloadWorker(
                 try {
                     while (online()) {
                         ensureActive()
-                        val entry = library.nextDownload(sources(), includeHidden()) ?: break
+                        val availableSources = sources()
+                        val allowHidden = includeHidden()
+                        val entry = library.nextDownload(availableSources, allowHidden)
+                        if (entry == null) {
+                            if (library.clearIdleDownloadProgress(availableSources, allowHidden)) changed()
+                            break
+                        }
                         draining = true
                         runOne(entry)
                     }
@@ -109,6 +118,7 @@ internal class DesktopDownloadWorker(
     private suspend fun download(entry: QueuedDownload) {
         val downloads = DownloadRepository(DesktopDownloadDao(library, entry.id))
         var attempt: DownloadAttempt? = null
+        var fetched = false
         var saved = false
         try {
             if (!online()) return
@@ -116,18 +126,27 @@ internal class DesktopDownloadWorker(
                 library.failQueuedDownload(entry.id, "Chapter is unavailable or locked")
                 return
             }
-            val pages = fetch(entry)
+            val pages = fetch(entry) ?: return
+            fetched = true
             currentCoroutineContext().ensureActive()
             save(downloads, attempt, pages)
             saved = true
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (fatal: VirtualMachineError) {
             throw fatal
         } catch (failure: Throwable) {
             currentCoroutineContext().ensureActive()
-            log("Could not save chapter ${entry.id}", failure)
-            library.failQueuedDownload(entry.id, "Could not save this chapter")
+            log("Download failed for chapter ${entry.id}", failure)
+            if (online()) {
+                val reason = when {
+                    fetched -> "Could not save this chapter locally"
+                    failure is ChapterDownloadUnavailable -> checkNotNull(failure.message)
+                    failure is TimeoutCancellationException || failure is SocketTimeoutException -> "The source timed out"
+                    failure is CancellationException -> "The source interrupted the chapter download"
+                    failure is IOException -> "Could not reach the source"
+                    else -> "The source could not load this chapter"
+                }
+                library.failQueuedDownload(entry.id, reason)
+            }
         } finally {
             if (!saved && attempt != null) withContext(NonCancellable) {
                 try { downloads.fail(attempt, DownloadFailure.ERROR) }

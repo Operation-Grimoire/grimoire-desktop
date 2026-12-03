@@ -914,7 +914,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     private fun clearCompletedQueue() {
         db.execute("""DELETE FROM download_queue WHERE status='SAVED'
-            AND NOT EXISTS (SELECT 1 FROM download_queue WHERE status<>'SAVED')""")
+            AND NOT EXISTS (SELECT 1 FROM download_queue WHERE status='QUEUED')""")
+    }
+
+    /** Reset progress when remaining entries cannot run. Keep a paused batch's progress. */
+    @Synchronized internal fun clearIdleDownloadProgress(sources: Set<Long>, includeHidden: Boolean): Boolean {
+        if (closed || downloadsPaused() || nextDownload(sources, includeHidden) != null) return false
+        if (db.query("SELECT 1 FROM download_queue WHERE status='SAVED' LIMIT 1") { it.getInt(1) }.isEmpty()) return false
+        return write { db.execute("DELETE FROM download_queue WHERE status='SAVED'") > 0 }
     }
 
     private fun downloadsPaused(): Boolean = setting("download_queue_paused") == "true"

@@ -160,6 +160,37 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun sourceTimeoutFailsOnceAndDoesNotBlockOtherDownloads() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            val unavailable = NovelKey(91L, "/unavailable")
+            library.remember(unavailable, Novel(unavailable.url, "Missing source", Language.EN), chapters)
+            library.enqueueDownloads(linkedMapOf(key to listOf("/c/1", "/c/2"), unavailable to listOf("/c/3")))
+            val attempted = CopyOnWriteArrayList<String>()
+            val next = worker(library) { entry ->
+                attempted += entry.key.url
+                if (entry.key.url == "/c/1") withTimeout(30) { awaitCancellation() }
+                pages
+            }
+            next.start()
+            try {
+                awaitUntil { library.downloaded(chapter("/c/2")) == pages && !next.draining }
+                assertEquals(listOf("/c/1", "/c/2"), attempted.toList())
+                assertNull(library.activeAttempt(chapter("/c/1")))
+                val queue = library.downloadQueue(0, null, true)
+                assertEquals(1, queue.failed)
+                assertEquals("The source timed out", queue.items.first().error)
+                assertEquals(1, queue.queued)
+                assertEquals(unavailable, queue.items.last().key.novel)
+                assertEquals(0, queue.saved)
+            } finally {
+                next.stop()?.join()
+                next.dispose()
+            }
+        }
+    }
+
+    @Test
     fun lockedShelfIsExcludedFromQueueCountsControlsAndNextChapter() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             remember(library)
