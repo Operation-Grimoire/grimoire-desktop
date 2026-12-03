@@ -1,0 +1,141 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.novel.NovelPage
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.storage.DownloadAttempt
+import io.grimoire.reading.storage.DownloadFailure
+import io.grimoire.reading.storage.DownloadRepository
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+
+enum class QueuedDownloadStatus { QUEUED, FAILED, SAVED }
+
+data class QueuedDownload(
+    val id: Long,
+    val key: ChapterKey,
+    val bookTitle: String,
+    val chapterTitle: String,
+    val status: QueuedDownloadStatus,
+    val error: String?,
+)
+
+data class DownloadQueueSnapshot(
+    val paused: Boolean = false,
+    val queued: Int = 0,
+    val failed: Int = 0,
+    val saved: Int = 0,
+    val page: Int = 0,
+    val pageCount: Int = 1,
+    val active: QueuedDownload? = null,
+    val items: List<QueuedDownload> = emptyList(),
+)
+
+internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40
+
+/** A single drainer owns network work. Pending entries stay durable until the body commits. */
+internal class DesktopDownloadWorker(
+    private val library: LocalLibrary,
+    dispatcher: CoroutineDispatcher,
+    private val online: () -> Boolean,
+    private val includeHidden: () -> Boolean,
+    private val sources: () -> Set<Long>,
+    private val fetch: suspend (QueuedDownload) -> List<NovelPage>,
+    private val save: suspend (DownloadRepository, DownloadAttempt, List<NovelPage>) -> Unit,
+    private val changed: () -> Unit,
+    private val reportError: (String) -> Unit,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val wakeups = Channel<Unit>(Channel.CONFLATED)
+    private var drain: Job? = null
+    private data class Active(val entry: QueuedDownload, val job: Job)
+    @Volatile private var active: Active? = null
+    @Volatile var draining: Boolean = false
+        private set
+    val activeEntry: QueuedDownload? get() = active?.entry
+    val activeId: Long? get() = activeEntry?.id
+
+    @Synchronized fun start() {
+        if (drain?.isActive == true) return
+        drain = scope.launch {
+            for (signal in wakeups) {
+                try {
+                    while (online()) {
+                        ensureActive()
+                        val entry = library.nextDownload(sources(), includeHidden()) ?: break
+                        draining = true
+                        runOne(entry)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    log("Download queue stopped", failure)
+                    reportError("Could not continue downloads")
+                } finally {
+                    if (draining) {
+                        draining = false
+                        changed()
+                    }
+                }
+            }
+        }
+        wake()
+    }
+
+    fun wake() { wakeups.trySend(Unit) }
+
+    fun interrupt(id: Long? = null) {
+        active?.takeIf { id == null || it.entry.id == id }?.job?.cancel()
+    }
+
+    @Synchronized fun stop(): Job? = drain?.also { it.cancel() }
+
+    fun dispose() { scope.cancel() }
+
+    private suspend fun runOne(entry: QueuedDownload) = supervisorScope {
+        val child = async(start = CoroutineStart.LAZY) { download(entry) }
+        active = Active(entry, child)
+        changed()
+        try {
+            child.await()
+        } catch (_: CancellationException) {
+            // Pausing or cancelling one entry must not tear down the queue.
+            currentCoroutineContext().ensureActive()
+        } finally {
+            active = null
+            changed()
+        }
+    }
+
+    private suspend fun download(entry: QueuedDownload) {
+        val downloads = DownloadRepository(DesktopDownloadDao(library, entry.id))
+        var attempt: DownloadAttempt? = null
+        var saved = false
+        try {
+            if (!online()) return
+            attempt = downloads.claim(entry.key) ?: run {
+                library.failQueuedDownload(entry.id, "Chapter is unavailable or locked")
+                return
+            }
+            val pages = fetch(entry)
+            currentCoroutineContext().ensureActive()
+            save(downloads, attempt, pages)
+            saved = true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fatal: VirtualMachineError) {
+            throw fatal
+        } catch (failure: Throwable) {
+            currentCoroutineContext().ensureActive()
+            log("Could not save chapter ${entry.id}", failure)
+            library.failQueuedDownload(entry.id, "Could not save this chapter")
+        } finally {
+            if (!saved && attempt != null) withContext(NonCancellable) {
+                try { downloads.fail(attempt, DownloadFailure.ERROR) }
+                catch (failure: Exception) { log("Could not release download attempt ${entry.id}", failure) }
+            }
+        }
+    }
+
+    private fun log(message: String, failure: Throwable) =
+        System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING, message, failure)
+}

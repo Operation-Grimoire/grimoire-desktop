@@ -10,10 +10,7 @@ import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.storage.DownloadCommit
 import io.grimoire.reading.storage.DownloadRepository
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -89,94 +86,6 @@ class OfflineIllustrationsTest {
             proxy.stop()
             origin.stop(0)
         }
-    }
-
-    @Test
-    fun batchClearsFailedChapterAndSavesTheNextOne() = runBlocking {
-        val key = NovelKey(55, "/story")
-        val failed = Chapter("/first", "First", 0L, 1f)
-        val later = Chapter("/second", "Second", 0L, 2f)
-        val pages = listOf(NovelPage(0, PageContent.Text("The second chapter.")))
-        LocalLibrary(temp.newFolder().toPath()).use { library ->
-            library.remember(key, Novel(key.url, "Story", Language.EN), listOf(failed, later))
-            val model = desktopReaderModel(library, "test", AtomicBoolean(true))
-            try {
-                val book = checkNotNull(library.book(key))
-                val seen = mutableListOf<ChapterDownloadProgress?>()
-                val failure = runCatching {
-                    model.downloadInto(book, listOf(failed.url, later.url)) { chapter ->
-                        seen += model.state.value.chapterDownload
-                        if (chapter == failed) error("Chapter pages unavailable")
-                        pages
-                    }
-                }.exceptionOrNull()
-                assertEquals(listOf(
-                    ChapterDownloadProgress(key, "Story", failed.name, 0, 2),
-                    ChapterDownloadProgress(key, "Story", later.name, 1, 2),
-                ), seen)
-                assertNull(model.state.value.chapterDownload)
-                assertTrue(failure is IllegalStateException)
-                assertEquals("Could not save 1 chapter: Chapter pages unavailable", failure?.message)
-                assertNull(library.downloaded(ChapterKey(key, failed.url)))
-                assertNull(library.activeAttempt(ChapterKey(key, failed.url)))
-                assertEquals(pages, library.downloaded(ChapterKey(key, later.url)))
-            } finally {
-                model.close()
-            }
-        }
-    }
-
-    @Test
-    fun readerSaveClearsItsClaimOnCancellationAndAnUncommittedWrite() = runBlocking {
-        val key = NovelKey(55, "/story")
-        val chapter = Chapter("/first", "First", 0L, 1f)
-        val chapterKey = ChapterKey(key, chapter.url)
-        val pages = listOf(NovelPage(0, PageContent.Text("Already available offline.")))
-        val cancelSave = AtomicBoolean(true)
-        val failNextCommit = AtomicBoolean(false)
-        LocalLibrary(temp.newFolder().toPath(), checkpoint = { checkpoint ->
-            if (checkpoint == StorageCheckpoint.BEFORE_COMMIT && failNextCommit.compareAndSet(true, false)) {
-                error("Chapter write failed")
-            }
-        }).use { library ->
-            library.remember(key, Novel(key.url, "Story", Language.EN), listOf(chapter))
-            val downloads = DownloadRepository(DesktopDownloadDao(library))
-            assertTrue(downloads.commit(checkNotNull(downloads.claim(chapterKey)), pages) is DownloadCommit.Committed)
-            val receipt = checkNotNull(downloads.currentReceipt(chapterKey))
-            val model = desktopReaderModel(library, "test", AtomicBoolean(false), cacheImages = {
-                if (cancelSave.get()) throw CancellationException("Save cancelled")
-                failNextCommit.set(true)
-            })
-            try {
-                model.openSaved(checkNotNull(library.book(key)))
-                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
-                model.read(chapter)
-                assertEquals(View.READER, withTimeout(5_000) { model.state.first { !it.busy } }.view)
-
-                model.download()
-                val cancelled = withTimeout(5_000) { model.state.first { !it.busy } }
-                assertNull(cancelled.error)
-                assertNull(cancelled.chapterDownload)
-                assertNull(library.activeAttempt(chapterKey))
-                assertEquals(receipt, downloads.currentReceipt(chapterKey))
-
-                cancelSave.set(false)
-                model.download()
-                val failed = withTimeout(5_000) { model.state.first { !it.busy } }
-                assertEquals("Chapter write failed", failed.error)
-                assertNull(failed.chapterDownload)
-                assertNull(library.activeAttempt(chapterKey))
-                assertEquals(receipt, downloads.currentReceipt(chapterKey))
-                assertEquals(pages, library.downloaded(chapterKey))
-            } finally {
-                model.close()
-            }
-        }
-    }
-
-    private fun LocalLibrary.activeAttempt(key: ChapterKey): String? = extensionRead { db ->
-        db.query("SELECT active_attempt FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=?",
-            key.novel.sourceId, key.novel.url, key.url) { it.getString(1) }.single()
     }
 
     @Test

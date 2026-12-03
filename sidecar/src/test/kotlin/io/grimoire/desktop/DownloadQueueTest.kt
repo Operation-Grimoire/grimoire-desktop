@@ -1,0 +1,225 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.api.model.novel.NovelPage
+import io.grimoire.api.model.novel.PageContent
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.storage.DownloadCommit
+import io.grimoire.reading.storage.DownloadRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+import java.sql.DriverManager
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+
+class DownloadQueueTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val key = NovelKey(42L, "/book")
+    private val chapters = (1..4).map { Chapter("/c/$it", "Chapter $it", chapterNumber = it.toFloat(), locked = it == 4) }
+    private val pages = listOf(NovelPage(0, PageContent.Text("Available offline.")))
+    private val sources = setOf(42L)
+
+    @Test
+    fun pausedBatchSurvivesRestartAndRetriesOnlyTheFailedChapter() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val secondStarted = CompletableDeferred<Unit>()
+        val requested = listOf("/c/1", "/c/2", "/c/3", "/c/4", "/missing", "/c/1")
+        LocalLibrary(dir).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to requested))
+            library.enqueueDownloads(mapOf(key to requested))
+            assertEquals(3, library.downloadQueue(0, null, true).queued)
+            val first = worker(library) { entry ->
+                if (entry.key.url == "/c/2") {
+                    secondStarted.complete(Unit)
+                    awaitCancellation()
+                }
+                pages
+            }
+            first.start()
+            try {
+                withTimeout(5_000) { secondStarted.await() }
+                library.setDownloadsPaused(true)
+                first.interrupt()
+                awaitUntil { first.activeId == null }
+                val paused = library.downloadQueue(0, null, true)
+                assertTrue(paused.paused)
+                assertEquals(2, paused.queued)
+                assertEquals(1, paused.saved)
+                assertNull(library.activeAttempt(chapter("/c/2")))
+            } finally {
+                first.stop()?.join()
+                first.dispose()
+            }
+        }
+
+        LocalLibrary(dir).use { library ->
+            assertTrue(library.downloadQueue(0, null, true).paused)
+            assertNull(library.nextDownload(sources, true))
+            assertEquals(pages, library.downloaded(chapter("/c/1")))
+            val failSecond = AtomicBoolean(true)
+            val attempted = CopyOnWriteArrayList<String>()
+            val next = worker(library) { entry ->
+                attempted.add(entry.key.url)
+                if (entry.key.url == "/c/2" && failSecond.getAndSet(false)) error("Source returned no chapter")
+                pages
+            }
+            next.start()
+            try {
+                library.setDownloadsPaused(false)
+                next.wake()
+                awaitUntil {
+                    val snapshot = library.downloadQueue(0, next.activeId, true)
+                    snapshot.queued == 0 && snapshot.failed == 1 && next.activeId == null
+                }
+                assertEquals(listOf("/c/2", "/c/3"), attempted.toList())
+                assertEquals(pages, library.downloaded(chapter("/c/3")))
+                val failed = library.downloadQueue(0, null, true).items.single()
+                assertEquals("/c/2", failed.key.url)
+                assertEquals(QueuedDownloadStatus.FAILED, failed.status)
+                library.retryDownload(failed.id, true)
+                next.wake()
+                awaitUntil { library.downloaded(chapter("/c/2")) == pages && next.activeId == null }
+                assertEquals(listOf("/c/2", "/c/3", "/c/2"), attempted.toList())
+                assertTrue(library.downloadQueue(0, null, true).items.isEmpty())
+            } finally {
+                next.stop()?.join()
+                next.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun pauseAndCancellationRejectLateWritesWithoutDeletingSavedChapters() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            val saved = DownloadRepository(DesktopDownloadDao(library))
+            val existing = checkNotNull(saved.claim(chapter("/c/1")))
+            assertTrue(saved.commit(existing, pages) is DownloadCommit.Committed)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2")), addToLibrary = true)
+            val entry = checkNotNull(library.nextDownload(sources, true))
+            assertEquals("/c/2", entry.key.url)
+            val queued = DownloadRepository(DesktopDownloadDao(library, entry.id))
+            val attempt = checkNotNull(queued.claim(entry.key))
+
+            library.setDownloadsPaused(true)
+            assertTrue(queued.commit(attempt, pages) is DownloadCommit.NotApplied)
+            library.setDownloadsPaused(false)
+            assertTrue(library.cancelDownload(entry.id, true))
+            assertTrue(queued.commit(attempt, pages) is DownloadCommit.NotApplied)
+            assertNull(library.downloaded(entry.key))
+            assertEquals(pages, library.downloaded(chapter("/c/1")))
+            assertFalse(checkNotNull(library.book(key)).favorite)
+
+            library.enqueueDownloads(mapOf(key to listOf("/c/2")), addToLibrary = true)
+            val retry = checkNotNull(library.nextDownload(sources, true))
+            val request = DownloadRepository(DesktopDownloadDao(library, retry.id))
+            assertTrue(request.commit(checkNotNull(request.claim(retry.key)), pages) is DownloadCommit.Committed)
+            assertTrue(checkNotNull(library.book(key)).favorite)
+        }
+    }
+
+    @Test
+    fun reopeningResumesAnUnpausedEntryWithAnInterruptedClaim() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val entry = LocalLibrary(dir).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1")))
+            val queued = checkNotNull(library.nextDownload(sources, true))
+            val downloads = DownloadRepository(DesktopDownloadDao(library, queued.id))
+            assertNotNull(downloads.claim(queued.key))
+            queued
+        }
+
+        LocalLibrary(dir).use { library ->
+            assertEquals(entry, library.nextDownload(sources, true))
+            assertNull(library.activeAttempt(entry.key))
+            val resumed = worker(library) { pages }
+            resumed.start()
+            try {
+                awaitUntil { library.downloaded(entry.key) == pages && resumed.activeId == null }
+                assertTrue(library.downloadQueue(0, null, true).items.isEmpty())
+            } finally {
+                resumed.stop()?.join()
+                resumed.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun lockedShelfIsExcludedFromQueueCountsControlsAndNextChapter() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            val shelf = library.ensureCategory("Private", hidden = true)
+            library.updateBookMetadata(key) { it.copy(categoryId = shelf) }
+            val publicKey = NovelKey(key.sourceId, "/public")
+            library.remember(publicKey, Novel(publicKey.url, "Public title", Language.EN), chapters)
+            library.enqueueDownloads(linkedMapOf(key to listOf("/c/1"), publicKey to listOf("/c/2")))
+            val privateEntry = checkNotNull(library.nextDownload(sources, true))
+            val visible = library.downloadQueue(0, privateEntry.id, false)
+            assertNull(visible.active)
+            assertEquals(1, visible.queued)
+            assertEquals(publicKey, visible.items.single().key.novel)
+            assertEquals(publicKey, library.nextDownload(sources, false)?.key?.novel)
+            assertFalse(library.cancelDownload(privateEntry.id, false))
+            library.failQueuedDownload(privateEntry.id, "Private error")
+            assertEquals(0, library.retryDownload(privateEntry.id, false))
+            assertEquals(0, library.downloadQueue(0, null, false).failed)
+            assertEquals(1, library.downloadQueue(0, null, true).failed)
+        }
+    }
+
+    @Test
+    fun versionSevenMigrationKeepsOfflineContentAndCreatesQueue() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { library ->
+            remember(library)
+            val downloads = DownloadRepository(DesktopDownloadDao(library))
+            assertTrue(downloads.commit(checkNotNull(downloads.claim(chapter("/c/1"))), pages) is DownloadCommit.Committed)
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE download_queue")
+            db.execute("PRAGMA user_version=7")
+        }
+        LocalLibrary(dir).use { library ->
+            val importedPath = dir.resolve("Imported.txt")
+            Files.writeString(importedPath, "Imported text")
+            val imported = library.importLocalBook(parseLocalBook(importedPath), 1L)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2"), imported.key to imported.chapters.map { it.url }))
+            assertEquals(pages, library.downloaded(chapter("/c/1")))
+            assertEquals(chapter("/c/2"), library.downloadQueue(0, null, true).items.single().key)
+        }
+    }
+
+    private fun chapter(url: String) = ChapterKey(key, url)
+
+    private fun remember(library: LocalLibrary) =
+        library.remember(key, Novel(key.url, "Story", Language.EN), chapters)
+
+    private fun worker(library: LocalLibrary, fetch: suspend (QueuedDownload) -> List<NovelPage>) =
+        DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources }, fetch,
+            save = { repository, attempt, body -> check(repository.commit(attempt, body) is DownloadCommit.Committed) },
+            changed = {}, reportError = { error(it) })
+
+    private suspend fun awaitUntil(check: () -> Boolean) = withTimeout(5_000) {
+        while (!check()) delay(10)
+    }
+
+    private fun LocalLibrary.activeAttempt(key: ChapterKey): String? = extensionRead { db ->
+        db.query("SELECT active_attempt FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=?",
+            key.novel.sourceId, key.novel.url, key.url) { it.getString(1) }.single()
+    }
+}

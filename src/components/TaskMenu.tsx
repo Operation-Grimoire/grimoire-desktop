@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Archive, Download, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
 import type { ReaderState } from "../api/types";
+import { DownloadQueuePanel } from "./DownloadQueuePanel";
 
 interface Progress {
   done: number;
@@ -52,17 +53,22 @@ function runningTasks(state: ReaderState): RunningTask[] {
   return tasks;
 }
 
-export function TaskMenu({ state, fallbackFocus }: {
+export function TaskMenu({ state, fallbackFocus, onOpenDownloads }: {
   state: ReaderState;
   fallbackFocus: RefObject<HTMLButtonElement | null>;
+  onOpenDownloads: () => void;
 }) {
   const tasks = runningTasks(state);
-  return tasks.length ? <ActiveTaskMenu tasks={tasks} fallbackFocus={fallbackFocus} /> : null;
+  return tasks.length ? (
+    <ActiveTaskMenu tasks={tasks} state={state} fallbackFocus={fallbackFocus} onOpenDownloads={onOpenDownloads} />
+  ) : null;
 }
 
-function ActiveTaskMenu({ tasks, fallbackFocus }: {
+function ActiveTaskMenu({ tasks, state, fallbackFocus, onOpenDownloads }: {
   tasks: RunningTask[];
+  state: ReaderState;
   fallbackFocus: RefObject<HTMLButtonElement | null>;
+  onOpenDownloads: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -147,9 +153,20 @@ function ActiveTaskMenu({ tasks, fallbackFocus }: {
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <ul className="max-h-[calc(100vh-13rem)] divide-y divide-[var(--border-hairline)] overflow-y-auto">
-            {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
-          </ul>
+          <div className="max-h-[calc(100vh-13rem)] overflow-y-auto">
+            <ul className="divide-y divide-[var(--border-hairline)]">
+              {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
+            </ul>
+            {state.downloadQueue && (state.downloadQueue.queued > 0 || state.downloadQueue.failed > 0) && (
+              <div className="space-y-2 border-t border-[var(--border-hairline)] px-3 py-2.5">
+                <DownloadQueuePanel state={state} compact />
+                <button type="button" className="text-[12px] text-[var(--accent)] hover:underline"
+                  onClick={() => { setOpen(false); onOpenDownloads(); }}>
+                  Open Downloads
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

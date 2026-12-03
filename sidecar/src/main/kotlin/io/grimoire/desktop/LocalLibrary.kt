@@ -611,11 +611,16 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun updateMembership(key: NovelKey, value: Boolean): SavedBook? {
         write {
             val current = book(key) ?: return@write
-            val addedAt = if (value && current.addedAt == 0L) System.currentTimeMillis() else current.addedAt
-            db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                encodeBook(current.copy(favorite = value, addedAt = addedAt)).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+            storeMembership(current, value)
         }
         return book(key)
+    }
+
+    private fun storeMembership(book: SavedBook, favorite: Boolean) {
+        val addedAt = if (favorite && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
+        db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
+            encodeBook(book.copy(favorite = favorite, addedAt = addedAt)).apply { remove("downloaded") }.toString(),
+            book.key.sourceId, book.key.url)
     }
 
     @Synchronized internal fun updateBookMetadata(key: NovelKey, transform: (SavedBook) -> SavedBook): SavedBook? {
@@ -835,7 +840,103 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return if (hasReadingStateChapter(key)) stateRecord(key)?.value ?: ReadingCompletionState(key, ReadStatus.UNKNOWN, null) else null
     }
 
-    @Synchronized internal fun claim(key: ChapterKey, beforeCommit: () -> Unit): DownloadAttempt? = write(beforeCommit) {
+    @Synchronized internal fun enqueueDownloads(requests: Map<NovelKey, List<String>>, addToLibrary: Boolean = false) = write {
+        for ((key, urls) in requests) {
+            if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) continue
+            val book = book(key) ?: continue
+            val byUrl = book.chapters.associateBy { it.url }
+            val title = book.effectiveNovel().title
+            for (url in urls.distinct()) {
+                val chapter = byUrl[url] ?: continue
+                if (chapter.locked || url in book.downloaded) continue
+                db.execute("""INSERT INTO download_queue(source_id,novel_url,chapter_url,book_title,chapter_title,add_to_library)
+                    VALUES(?,?,?,?,?,?) ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET
+                    status='QUEUED', error=NULL, book_title=excluded.book_title, chapter_title=excluded.chapter_title,
+                    add_to_library=MAX(download_queue.add_to_library,excluded.add_to_library)""",
+                    key.sourceId, key.url, url, title, chapter.name, if (addToLibrary) 1 else 0)
+            }
+        }
+    }
+
+    @Synchronized internal fun setDownloadsPaused(paused: Boolean) = write {
+        setSetting("download_queue_paused", paused.toString())
+    }
+
+    @Synchronized internal fun nextDownload(sources: Set<Long>, includeHidden: Boolean): QueuedDownload? {
+        if (closed || sources.isEmpty() || downloadsPaused()) return null
+        database.verifyMarker()
+        val inScope = if (includeHidden) "" else "AND $publicDownload"
+        val args = sources.toTypedArray()
+        return db.query("""SELECT $downloadColumns FROM download_queue q WHERE q.status='QUEUED'
+            AND q.source_id IN (${args.joinToString(",") { "?" }}) $inScope ORDER BY q.id LIMIT 1""",
+            *args, read = ::readQueuedDownload).singleOrNull()
+    }
+
+    @Synchronized internal fun downloadQueue(page: Int, activeId: Long?, includeHidden: Boolean): DownloadQueueSnapshot {
+        if (closed) return DownloadQueueSnapshot()
+        database.verifyMarker()
+        val where = if (includeHidden) "1=1" else publicDownload
+        val counts = db.query("SELECT q.status,COUNT(*) FROM download_queue q WHERE $where GROUP BY q.status") {
+            QueuedDownloadStatus.valueOf(it.getString(1)) to it.getInt(2)
+        }.toMap()
+        val queued = counts[QueuedDownloadStatus.QUEUED] ?: 0
+        val failed = counts[QueuedDownloadStatus.FAILED] ?: 0
+        val pages = ((queued + failed - 1) / DOWNLOAD_QUEUE_PAGE_SIZE + 1).coerceAtLeast(1)
+        val currentPage = page.coerceIn(0, pages - 1)
+        val items = db.query("""SELECT $downloadColumns FROM download_queue q WHERE $where AND q.status<>'SAVED'
+            ORDER BY (q.status='FAILED') DESC,q.id LIMIT ? OFFSET ?""",
+            DOWNLOAD_QUEUE_PAGE_SIZE, currentPage * DOWNLOAD_QUEUE_PAGE_SIZE, read = ::readQueuedDownload)
+        val active = activeId?.let { id ->
+            db.query("""SELECT $downloadColumns FROM download_queue q
+                WHERE $where AND q.status='QUEUED' AND q.id=?""", id, read = ::readQueuedDownload).singleOrNull()
+        }
+        return DownloadQueueSnapshot(downloadsPaused(), queued, failed,
+            counts[QueuedDownloadStatus.SAVED] ?: 0, currentPage, pages, active, items)
+    }
+
+    @Synchronized internal fun retryDownload(id: Long, includeHidden: Boolean) = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        db.execute("UPDATE download_queue AS q SET status='QUEUED',error=NULL WHERE $where AND id=? AND status='FAILED'", id)
+    }
+
+    @Synchronized internal fun cancelDownload(id: Long, includeHidden: Boolean): Boolean = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        val removed = db.execute("DELETE FROM download_queue AS q WHERE $where AND id=? AND status<>'SAVED'", id) == 1
+        clearCompletedQueue()
+        removed
+    }
+
+    @Synchronized internal fun failQueuedDownload(id: Long, message: String) = write {
+        if (!downloadsPaused()) {
+            db.execute("UPDATE download_queue SET status='FAILED',error=? WHERE id=? AND status='QUEUED'", message, id)
+        }
+    }
+
+    private fun clearCompletedQueue() {
+        db.execute("""DELETE FROM download_queue WHERE status='SAVED'
+            AND NOT EXISTS (SELECT 1 FROM download_queue WHERE status<>'SAVED')""")
+    }
+
+    private fun downloadsPaused(): Boolean = setting("download_queue_paused") == "true"
+
+    private val downloadColumns = "q.id,q.source_id,q.novel_url,q.chapter_url,q.book_title,q.chapter_title,q.status,q.error"
+    private val publicDownload = """NOT EXISTS (SELECT 1 FROM books b
+        JOIN categories c ON c.id=json_extract(b.metadata,'$.categoryId')
+        WHERE b.source_id=q.source_id AND b.novel_url=q.novel_url AND c.is_hidden=1)"""
+
+    private fun readQueuedDownload(row: ResultSet) =
+        QueuedDownload(row.getLong(1), ChapterKey(NovelKey(row.getLong(2), row.getString(3)), row.getString(4)),
+            row.getString(5), row.getString(6), QueuedDownloadStatus.valueOf(row.getString(7)), row.getString(8))
+
+    private fun queuedSaveMembership(id: Long, key: ChapterKey): Boolean? {
+        if (downloadsPaused()) return null
+        return db.query("""SELECT add_to_library FROM download_queue
+            WHERE id=? AND source_id=? AND novel_url=? AND chapter_url=? AND status='QUEUED'""",
+            id, key.novel.sourceId, key.novel.url, key.url) { it.getInt(1) == 1 }.singleOrNull()
+    }
+
+    @Synchronized internal fun claim(key: ChapterKey, queueId: Long? = null, beforeCommit: () -> Unit): DownloadAttempt? = write(beforeCommit) {
+        if (queueId != null && queuedSaveMembership(queueId, key) == null) return@write null
         if (eligibility(key) != null) return@write null
         val previous = content(key)
         previous?.let { if (it.hasContent) it.validBody() }
@@ -848,7 +949,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         attempt
     }
 
-    @Synchronized internal fun commit(attempt: DownloadAttempt, prepared: PreparedDownload, beforeCommit: () -> Unit): DownloadCommit = write(beforeCommit) {
+    @Synchronized internal fun commit(
+        attempt: DownloadAttempt, prepared: PreparedDownload, queueId: Long? = null, beforeCommit: () -> Unit,
+    ): DownloadCommit = write(beforeCommit) {
         require(prepared.content.version == 2 && downloadDigest(prepared.content) == prepared.digest &&
             chapterWordCount(decodeChapterContent(prepared.content)) == prepared.wordCount) { "Invalid prepared download" }
         require(decodeChapterContent(prepared.content).any { (it.content as? PageContent.Text)?.text?.isNotBlank() == true }) { "Chapter has no readable text" }
@@ -860,6 +963,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             require(current.digest == prepared.digest && current.version == prepared.content.version.toLong()) { "Download retry conflicts with the committed payload" }
             return@write DownloadCommit.Committed(current.receipt(key)!!, true)
         }
+        val addToLibrary = if (queueId == null) false else queuedSaveMembership(queueId, key)
+            ?: return@write DownloadCommit.NotApplied(DownloadRejection.STALE)
         if (current.active != attempt.id || current.owner != owner || current.base != attempt.baseRevision ||
             current.revision != attempt.baseRevision) return@write DownloadCommit.NotApplied(DownloadRejection.STALE)
         val revision = UUID.randomUUID().toString()
@@ -868,6 +973,11 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             WHERE source_id=? AND novel_url=? AND chapter_url=?""", prepared.content.content, prepared.content.version,
             prepared.digest, revision, prepared.wordCount.takeIf { it > 0 } ?: current.wordCount,
             attempt.id, key.novel.sourceId, key.novel.url, key.url)
+        if (queueId != null) {
+            if (addToLibrary) book(key.novel)?.takeUnless { it.favorite }?.let { storeMembership(it, true) }
+            db.execute("UPDATE download_queue SET status='SAVED' WHERE id=?", queueId)
+            clearCompletedQueue()
+        }
         DownloadCommit.Committed(content(key)!!.receipt(key)!!, false)
     }
 
@@ -887,6 +997,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** Cancellation and deletion use the same serialization boundary as commit. */
     @Synchronized internal fun deleteDownload(key: ChapterKey) = write {
         check(key.novel.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Imported book chapters must stay available offline" }
+        db.execute("DELETE FROM download_queue WHERE source_id=? AND novel_url=? AND chapter_url=?",
+            key.novel.sourceId, key.novel.url, key.url)
+        clearCompletedQueue()
         db.execute("""UPDATE contents SET has_content=0,content=NULL,content_version=NULL,digest=NULL,
             receipt_attempt=NULL,active_attempt=NULL,active_owner=NULL,base_revision=NULL,revision=?
             WHERE source_id=? AND novel_url=? AND chapter_url=?""", UUID.randomUUID().toString(), key.novel.sourceId, key.novel.url, key.url)

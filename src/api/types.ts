@@ -1,6 +1,7 @@
 export type ViewName =
   | "LIBRARY"
   | "UPDATES"
+  | "DOWNLOADS"
   | "BROWSE"
   | "BOOK"
   | "READER"
@@ -315,6 +316,26 @@ export interface DesktopReaderSettings {
   hideInlineImages: boolean;
 }
 
+export interface DownloadQueueItem {
+  id: string;
+  sourceId: string;
+  bookTitle: string;
+  chapterTitle: string;
+  status: "QUEUED" | "FAILED";
+  error: string | null;
+}
+
+export interface DownloadQueue {
+  paused: boolean;
+  queued: number;
+  failed: number;
+  saved: number;
+  page: number;
+  pageCount: number;
+  activeId: string | null;
+  items: DownloadQueueItem[];
+}
+
 export interface ReaderState {
   view: ViewName;
   bookOrigin: ViewName;
@@ -370,6 +391,7 @@ export interface ReaderState {
   updateIssues: UpdateIssue[];
   libraryUpdate: LibraryUpdateProgress | null;
   chapterDownload: { bookTitle: string; chapterTitle: string; done: number; total: number } | null;
+  downloadQueue?: DownloadQueue;
   lastLibraryUpdate: LibraryUpdateSummary | null;
   libraryUpdateSettings: LibraryUpdateSettings;
   autoBackup: AutoBackupSettings;

@@ -2,6 +2,7 @@ import {
   BellDot,
   BookOpen,
   Compass,
+  Download,
   History,
   Puzzle,
   Settings,
@@ -68,6 +69,14 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
           active={activeSection === "UPDATES"}
           onClick={() => onNavigate("UPDATES")}
         />
+        {state.downloadQueue && <SidebarItem
+          icon={Download}
+          label="Downloads"
+          count={state.downloadQueue?.queued}
+          alert={Boolean(state.downloadQueue?.failed)}
+          active={activeSection === "DOWNLOADS"}
+          onClick={() => onNavigate("DOWNLOADS")}
+        />}
         <SidebarItem
           icon={Compass}
           label="Browse"
@@ -98,7 +107,7 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
         </button>
       )}
 
-      <TaskMenu state={state} fallbackFocus={extensionsButton} />
+      <TaskMenu state={state} fallbackFocus={extensionsButton} onOpenDownloads={() => onNavigate("DOWNLOADS")} />
 
       {/* Footer sections */}
       <div className="border-t border-[var(--border-hairline)] pt-2.5 flex flex-col gap-0.5">
