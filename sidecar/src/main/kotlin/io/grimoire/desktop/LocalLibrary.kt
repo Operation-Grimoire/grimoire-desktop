@@ -872,7 +872,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             *args, read = ::readQueuedDownload).singleOrNull()
     }
 
-    @Synchronized internal fun downloadQueue(page: Int, activeId: Long?, includeHidden: Boolean): DownloadQueueSnapshot {
+    @Synchronized internal fun downloadQueue(
+        page: Int, activeId: Long?, includeHidden: Boolean, runnableSources: Set<Long> = emptySet(),
+    ): DownloadQueueSnapshot {
         if (closed) return DownloadQueueSnapshot()
         database.verifyMarker()
         val where = if (includeHidden) "1=1" else publicDownload
@@ -890,8 +892,15 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             db.query("""SELECT $downloadColumns FROM download_queue q
                 WHERE $where AND q.status='QUEUED' AND q.id=?""", id, read = ::readQueuedDownload).singleOrNull()
         }
+        val runnable = if (queued == 0 || runnableSources.isEmpty()) 0 else {
+            val ids = runnableSources.toTypedArray()
+            db.query("""SELECT COUNT(*) FROM download_queue q WHERE $where AND q.status='QUEUED'
+                AND q.source_id IN (${ids.joinToString(",") { "?" }})""", *ids) { it.getInt(1) }.single()
+        }
+        val activeFromUnloadedSource = active != null && active.key.novel.sourceId !in runnableSources
         return DownloadQueueSnapshot(downloadsPaused(), queued, failed,
-            counts[QueuedDownloadStatus.SAVED] ?: 0, currentPage, pages, active, items)
+            counts[QueuedDownloadStatus.SAVED] ?: 0, currentPage, pages, active, items,
+            runnable + if (activeFromUnloadedSource) 1 else 0)
     }
 
     @Synchronized internal fun retryDownload(id: Long, includeHidden: Boolean) = write {

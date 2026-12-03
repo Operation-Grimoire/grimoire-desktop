@@ -30,6 +30,7 @@ data class DownloadQueueSnapshot(
     val pageCount: Int = 1,
     val active: QueuedDownload? = null,
     val items: List<QueuedDownload> = emptyList(),
+    val runnableQueued: Int = 0,
 )
 
 internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40

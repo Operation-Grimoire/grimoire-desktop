@@ -234,12 +234,13 @@ class ReaderModel(
     internal fun clientState(snapshot: ReaderState = state.value): ReaderState {
         val hiddenIds = library.hiddenCategoryIds()
         val canSeeHidden = hiddenIds.isEmpty() || snapshot.hiddenShelvesUnlocked && state.value.hiddenShelvesUnlocked
-        val queue = library.downloadQueue(downloadPage, downloadWorker.activeId, canSeeHidden)
-        val next = if (queue.active == null && queue.queued > 0 && downloadWorker.draining && networkEnabled.get()) {
-            library.nextDownload(downloadSources(), canSeeHidden)
+        val sources = downloadSources()
+        val queue = library.downloadQueue(downloadPage, downloadWorker.activeId, canSeeHidden, sources)
+        val next = if (queue.active == null && queue.runnableQueued > 0 && downloadWorker.draining && networkEnabled.get()) {
+            library.nextDownload(sources, canSeeHidden)
         } else null
         val download = (queue.active ?: next)?.takeUnless { queue.paused || !networkEnabled.get() }?.let {
-            ChapterDownloadProgress(it.key.novel, it.bookTitle, it.chapterTitle, queue.saved, queue.saved + queue.queued + queue.failed)
+            ChapterDownloadProgress(it.key.novel, it.bookTitle, it.chapterTitle, queue.saved, queue.saved + queue.runnableQueued)
         }
         val withQueue = snapshot.copy(downloadQueue = queue, chapterDownload = download)
         if (canSeeHidden) return withQueue.copy(hasHiddenShelves = hiddenIds.isNotEmpty())

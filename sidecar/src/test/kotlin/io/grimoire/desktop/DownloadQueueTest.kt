@@ -191,6 +191,63 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun onlyRunnableChaptersContributeToProgress() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            val unavailable = NovelKey(91L, "/unavailable")
+            library.remember(unavailable, Novel(unavailable.url, "Missing source", Language.EN), chapters)
+            library.enqueueDownloads(linkedMapOf(key to listOf("/c/1", "/c/2"), unavailable to listOf("/c/3")))
+            val failed = checkNotNull(library.nextDownload(sources, true))
+            library.failQueuedDownload(failed.id, "The source timed out")
+            val active = checkNotNull(library.nextDownload(sources, true))
+            val queue = library.downloadQueue(0, active.id, true, sources)
+            assertEquals(2, queue.queued)
+            assertEquals(1, queue.failed)
+            assertEquals(1, queue.runnableQueued)
+            assertEquals("/c/2", queue.active?.key?.url)
+        }
+    }
+
+    @Test
+    fun queuePagesClampAndStayInOrderAtPageBoundaries() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val many = (1..DOWNLOAD_QUEUE_PAGE_SIZE + 1).map { Chapter("/chapter/$it", "Chapter $it") }
+            library.remember(key, Novel(key.url, "Story", Language.EN), many)
+            library.enqueueDownloads(mapOf(key to many.dropLast(1).map { it.url }))
+            val fullPage = library.downloadQueue(1, null, true)
+            assertEquals(1, fullPage.pageCount)
+            assertEquals(0, fullPage.page)
+            assertEquals(many.dropLast(1).map { it.url }, fullPage.items.map { it.key.url })
+
+            library.enqueueDownloads(mapOf(key to listOf(many.last().url)))
+            val secondPage = library.downloadQueue(1, null, true)
+            assertEquals(2, secondPage.pageCount)
+            assertEquals(1, secondPage.page)
+            assertEquals(many.last().url, secondPage.items.single().key.url)
+            assertEquals(secondPage, library.downloadQueue(Int.MAX_VALUE, null, true))
+        }
+    }
+
+    @Test
+    fun deletingAnInFlightDownloadRemovesTheRequestAndRejectsLateWrites() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2")))
+            val entry = checkNotNull(library.nextDownload(sources, true))
+            val downloads = DownloadRepository(DesktopDownloadDao(library, entry.id))
+            val attempt = checkNotNull(downloads.claim(entry.key))
+
+            library.deleteDownload(entry.key)
+
+            assertNull(library.activeAttempt(entry.key))
+            assertTrue(downloads.commit(attempt, pages) is DownloadCommit.NotApplied)
+            assertNull(library.downloaded(entry.key))
+            assertEquals("/c/2", library.nextDownload(sources, true)?.key?.url)
+            assertEquals("/c/2", library.downloadQueue(0, entry.id, true).items.single().key.url)
+        }
+    }
+
+    @Test
     fun lockedShelfIsExcludedFromQueueCountsControlsAndNextChapter() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             remember(library)
