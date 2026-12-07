@@ -349,12 +349,16 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write(invalidatesPositionEligibility = true) {
             val old = book(key)
             if (old != null) {
-                if (!old.favorite) db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(old.copy(favorite = true, addedAt = now)).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+                if (!old.favorite) {
+                    val catId = old.categoryId ?: defaultCategoryId()
+                    db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
+                        encodeBook(old.copy(favorite = true, addedAt = now, categoryId = catId)).apply { remove("downloaded") }.toString(),
+                        key.sourceId, key.url)
+                }
                 return@write
             }
             val chapters = imported.chapterList()
-            val book = SavedBook(key, imported.novel, chapters, favorite = true, addedAt = now, lastReadAt = now)
+            val book = SavedBook(key, imported.novel, chapters, favorite = true, categoryId = defaultCategoryId(), addedAt = now, lastReadAt = now)
             db.execute("INSERT INTO books VALUES(?,?,?)", key.sourceId, key.url,
                 encodeBook(book).apply { remove("downloaded") }.toString())
             chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
@@ -616,10 +620,16 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return book(key)
     }
 
+    private fun defaultCategoryId(): Long? =
+        db.query("SELECT id FROM categories WHERE is_default=1 AND is_hidden=0 ORDER BY sort_order ASC, id ASC LIMIT 1") {
+            it.getLong(1)
+        }.singleOrNull()
+
     private fun storeMembership(book: SavedBook, favorite: Boolean) {
         val addedAt = if (favorite && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
+        val categoryId = if (favorite && book.categoryId == null) defaultCategoryId() else book.categoryId
         db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-            encodeBook(book.copy(favorite = favorite, addedAt = addedAt)).apply { remove("downloaded") }.toString(),
+            encodeBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId)).apply { remove("downloaded") }.toString(),
             book.key.sourceId, book.key.url)
     }
 
@@ -697,6 +707,89 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             }
         }
         return categories()
+    }
+
+    @Synchronized fun setCategoryHidden(id: Long, hidden: Boolean): List<DesktopCategory> {
+        write {
+            if (hidden) {
+                db.execute("UPDATE categories SET is_hidden=1, is_default=0 WHERE id=?", id)
+            } else {
+                db.execute("UPDATE categories SET is_hidden=0 WHERE id=?", id)
+            }
+        }
+        return categories()
+    }
+
+    @Synchronized fun setDefaultCategory(id: Long?): List<DesktopCategory> {
+        write {
+            if (id != null) {
+                require(!categoryIsHidden(id)) { "A hidden shelf cannot be the default category" }
+            }
+            db.execute("UPDATE categories SET is_default=0")
+            if (id != null) {
+                db.execute("UPDATE categories SET is_default=1 WHERE id=? AND is_hidden=0", id)
+            }
+        }
+        return categories()
+    }
+
+    @Synchronized fun reorderCategories(orderedIds: List<Long>): List<DesktopCategory> {
+        write {
+            val all = categories()
+            val byId = all.associateBy { it.id }
+            val reordered = orderedIds.distinct().mapNotNull { byId[it] }
+            if (reordered.isEmpty()) return@write
+            val movingIds = reordered.mapTo(HashSet()) { it.id }
+            // Keep omitted (e.g. locked hidden) categories in their original slot positions.
+            val iter = reordered.iterator()
+            val merged = all.map { existing ->
+                if (existing.id in movingIds) iter.next() else existing
+            }
+            merged.forEachIndexed { index, category ->
+                db.execute("UPDATE categories SET sort_order=? WHERE id=?", index, category.id)
+            }
+        }
+        return categories()
+    }
+
+    @Synchronized fun updateBooksCategory(keys: List<NovelKey>, categoryId: Long?) {
+        if (keys.isEmpty()) return
+        write {
+            keys.distinct().forEach { key ->
+                val book = book(key) ?: return@forEach
+                db.execute(
+                    "UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
+                    encodeBook(book.copy(categoryId = categoryId)).apply { remove("downloaded") }.toString(),
+                    book.key.sourceId,
+                    book.key.url,
+                )
+            }
+        }
+    }
+
+    @Synchronized private fun rawIllustrationContents(): List<StoredChapterContent> {
+        if (closed) return emptyList()
+        database.verifyMarker()
+        return db.query(
+            "SELECT content, content_version FROM contents WHERE has_content=1 AND content IS NOT NULL AND content LIKE '%image%'",
+        ) { r ->
+            StoredChapterContent(r.getString(1), r.getInt(2))
+        }
+    }
+
+    /** Returns image URLs referenced by downloaded chapters so cache clearing never breaks offline illustrations. */
+    internal fun protectedIllustrationUrls(): Set<String> {
+        val rows = rawIllustrationContents()
+        val urls = HashSet<String>()
+        for (stored in rows) {
+            runCatching { decodeChapterContent(stored) }.getOrNull()?.forEach { page ->
+                val url = (page.content as? PageContent.Image)?.url
+                if (!url.isNullOrBlank() && !url.startsWith("data:image/")) {
+                    urls += url
+                }
+            }
+        }
+        return urls
     }
 
     @Synchronized fun downloaded(key: ChapterKey): List<NovelPage>? = readSavedContent(key)?.let(::decodeChapterContent)
@@ -920,6 +1013,25 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun cancelDownload(id: Long, includeHidden: Boolean): Boolean = write {
         val where = if (includeHidden) "1=1" else publicDownload
         val removed = db.execute("DELETE FROM download_queue AS q WHERE $where AND id=? AND status<>'SAVED'", id) == 1
+        clearCompletedQueue()
+        removed
+    }
+
+    @Synchronized internal fun retryAllFailedDownloads(includeHidden: Boolean): Int = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        db.execute("UPDATE download_queue AS q SET status='QUEUED',error=NULL WHERE $where AND status='FAILED'")
+    }
+
+    @Synchronized internal fun clearFailedDownloads(includeHidden: Boolean): Int = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        val removed = db.execute("DELETE FROM download_queue AS q WHERE $where AND status='FAILED'")
+        clearCompletedQueue()
+        removed
+    }
+
+    @Synchronized internal fun cancelAllDownloads(includeHidden: Boolean): Int = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        val removed = db.execute("DELETE FROM download_queue AS q WHERE $where AND status<>'SAVED'")
         clearCompletedQueue()
         removed
     }

@@ -7,6 +7,7 @@ import {
   Bookmark,
   Check,
   CheckCheck,
+  CheckSquare,
   Clock,
   Copy,
   Crosshair,
@@ -16,15 +17,18 @@ import {
   EyeOff,
   FileDown,
   Folder,
+  Hash,
   Loader2,
   Lock,
   MoreHorizontal,
   Pencil,
   Play,
   RefreshCw,
+  Square,
   Star,
   Trash2,
   User,
+  X,
 } from "lucide-react";
 import type { Chapter, ChapterSort, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
@@ -45,6 +49,8 @@ const CHAPTER_SORTS: { id: ChapterSort; label: string }[] = [
   { id: "DATE_ASC", label: "Upload date ↑" },
 ];
 
+type ChapterFilter = "ALL" | "UNREAD" | "DOWNLOADED" | "LOCKED";
+
 export function BookDetailView({
   state,
   coverBaseUrl,
@@ -55,6 +61,12 @@ export function BookDetailView({
   const book = state.book;
   const { showToast } = useToast();
   const [chapterQuery, setChapterQuery] = useState("");
+  const [chapterFilter, setChapterFilter] = useState<ChapterFilter>("ALL");
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedUrls, setSelectedUrls] = useState<Set<string>>(() => new Set());
+  const [lastSelectedIdx, setLastSelectedIdx] = useState<number | null>(null);
+  const [showJumpPopover, setShowJumpPopover] = useState(false);
+  const [jumpInput, setJumpInput] = useState("");
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [showAllGenres, setShowAllGenres] = useState(false);
   const [showCoverLightbox, setShowCoverLightbox] = useState(false);
@@ -80,19 +92,48 @@ export function BookDetailView({
   const [editDesc, setEditDesc] = useState("");
   const [editCover, setEditCover] = useState("");
 
+  // Reset per-book local UI state when switching to a different novel.
+  const bookIdentity = book ? `${book.sourceId}:${book.novelUrl}` : "";
   useEffect(() => {
-    const close = () => setChapterMenu(null);
+    setChapterQuery("");
+    setChapterFilter("ALL");
+    setSelectMode(false);
+    setSelectedUrls(new Set());
+    setLastSelectedIdx(null);
+    setShowJumpPopover(false);
+    setJumpInput("");
+  }, [bookIdentity]);
+
+  // Reset shift-range anchor whenever the visible chapter list order or membership changes.
+  useEffect(() => {
+    setLastSelectedIdx(null);
+  }, [chapterFilter, chapterQuery, book?.chapterSortOrder, book?.totalChapters]);
+
+  useEffect(() => {
+    const close = () => {
+      setChapterMenu(null);
+      setShowJumpPopover(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Let active modals/confirmations handle Escape first.
-      if (showEditModal || confirmDeleteUrls || confirmResetOverrides) return;
-      if (chapterMenu || showRatingPicker || showCategoryPicker || showBulkMenu) {
+      if (showEditModal || confirmDeleteUrls || confirmResetOverrides || showCoverLightbox) return;
+      if (chapterMenu || showRatingPicker || showCategoryPicker || showBulkMenu || showJumpPopover) {
         e.preventDefault();
         e.stopPropagation();
         setChapterMenu(null);
         setShowRatingPicker(false);
         setShowCategoryPicker(false);
         setShowBulkMenu(false);
+        setShowJumpPopover(false);
+        return;
+      }
+      if (selectMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectMode(false);
+        setSelectedUrls(new Set());
+        setLastSelectedIdx(null);
       }
     };
     window.addEventListener("click", close);
@@ -101,7 +142,18 @@ export function BookDetailView({
       window.removeEventListener("click", close);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [chapterMenu, showRatingPicker, showCategoryPicker, showBulkMenu, showEditModal, confirmDeleteUrls, confirmResetOverrides]);
+  }, [
+    chapterMenu,
+    showRatingPicker,
+    showCategoryPicker,
+    showBulkMenu,
+    showJumpPopover,
+    selectMode,
+    showEditModal,
+    confirmDeleteUrls,
+    confirmResetOverrides,
+    showCoverLightbox,
+  ]);
 
   const orderedChapters = useMemo(() => book?.chapters ?? [], [book?.chapters]);
   // Reading-order position by url; a per-row findIndex was quadratic on long novels.
@@ -127,9 +179,16 @@ export function BookDetailView({
       default:
         break;
     }
+    if (chapterFilter === "UNREAD") {
+      list = list.filter((c) => !c.read && !c.locked);
+    } else if (chapterFilter === "DOWNLOADED") {
+      list = list.filter((c) => Boolean(c.downloaded));
+    } else if (chapterFilter === "LOCKED") {
+      list = list.filter((c) => c.locked);
+    }
     const q = chapterQuery.trim().toLowerCase();
     return q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
-  }, [orderedChapters, book?.chapterSortOrder, chapterQuery]);
+  }, [orderedChapters, book?.chapterSortOrder, chapterFilter, chapterQuery]);
 
   // Only the rows on screen are mounted; thousands of chapters stay cheap to open and update.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -609,6 +668,100 @@ export function BookDetailView({
                 </button>
               )}
 
+              {/* Jump to chapter # popover */}
+              {book.totalChapters > 10 && (
+                <div className="relative" onClick={(e) => e.stopPropagation()}>
+                  <button
+                    type="button"
+                    title="Jump to chapter number"
+                    aria-label="Jump to chapter number"
+                    aria-expanded={showJumpPopover}
+                    onClick={() => setShowJumpPopover((v) => !v)}
+                    className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                      showJumpPopover
+                        ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <Hash className="h-3.5 w-3.5" />
+                  </button>
+                  {showJumpPopover && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const num = Number(jumpInput.trim());
+                        if (!Number.isFinite(num) || num <= 0) return;
+                        // Match exact chapter number (including decimals like 1.5); fall back to 1-based position for integers.
+                        let idx = displayedChapters.findIndex((c) => Math.abs(c.chapterNumber - num) < 1e-6);
+                        if (idx < 0 && Number.isInteger(num)) {
+                          const readingTarget = orderedChapters[num - 1];
+                          if (readingTarget) {
+                            idx = displayedChapters.findIndex((c) => c.url === readingTarget.url);
+                          }
+                        }
+                        if (idx >= 0) {
+                          virtualizer.scrollToIndex(idx, { align: "center" });
+                          setShowJumpPopover(false);
+                          setJumpInput("");
+                        } else {
+                          const hasFilter = chapterFilter !== "ALL" || chapterQuery.trim().length > 0;
+                          showToast(
+                            hasFilter
+                              ? `Chapter ${num} is hidden by your current filter`
+                              : `Chapter ${num} not found`,
+                            "info",
+                          );
+                        }
+                      }}
+                      className="absolute right-0 top-10 z-30 flex w-[210px] items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-2 shadow-2xl"
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        step="any"
+                        autoFocus
+                        aria-label="Chapter number"
+                        value={jumpInput}
+                        onChange={(e) => setJumpInput(e.target.value)}
+                        placeholder={`Ch # (1–${book.totalChapters})`}
+                        className="h-7 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="h-7 shrink-0 rounded-lg bg-[var(--accent)] px-2.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
+                      >
+                        Go
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+
+              {/* Toggle multi-select mode */}
+              <button
+                type="button"
+                title={selectMode ? "Exit chapter selection" : "Select multiple chapters"}
+                aria-label={selectMode ? "Exit chapter selection" : "Select multiple chapters"}
+                aria-pressed={selectMode}
+                onClick={() => {
+                  setSelectMode((v) => {
+                    if (v) {
+                      setSelectedUrls(new Set());
+                      setLastSelectedIdx(null);
+                    }
+                    return !v;
+                  });
+                }}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium transition-colors ${
+                  selectMode
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+                {selectMode ? "Selecting" : "Select"}
+              </button>
+
               <select
                 aria-label="Sort chapters"
                 value={book.chapterSortOrder}
@@ -710,13 +863,131 @@ export function BookDetailView({
               </div>
             </div>
 
+            {/* Chapter filter pills & multi-select helper bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] py-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    ["ALL", "All", book.totalChapters],
+                    ["UNREAD", "Unread", book.unreadCount],
+                    ["DOWNLOADED", "Downloaded", book.downloadedCount],
+                    ...(book.lockedCount > 0 ? [["LOCKED", "Locked", book.lockedCount] as const] : []),
+                  ] as readonly (readonly [ChapterFilter, string, number])[]
+                ).map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={chapterFilter === id}
+                    onClick={() => setChapterFilter(id)}
+                    className={`inline-flex h-6.5 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors ${
+                      chapterFilter === id
+                        ? "border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]/70 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span className="tabular-nums text-[10.5px] opacity-75">{count}</span>
+                  </button>
+                ))}
+              </div>
+
+              {selectMode && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                  <span className="font-medium tabular-nums text-[var(--accent)]">
+                    {selectedUrls.size} selected
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const selectable = displayedChapters.filter((c) => !c.locked).map((c) => c.url);
+                      setSelectedUrls(new Set(selectable));
+                    }}
+                    className="rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    Select all
+                  </button>
+                  {lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUrls((prev) => {
+                            const next = new Set(prev);
+                            for (let i = 0; i <= lastSelectedIdx; i++) {
+                              if (!displayedChapters[i].locked) next.add(displayedChapters[i].url);
+                            }
+                            return next;
+                          });
+                        }}
+                        className="rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        Above
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedUrls((prev) => {
+                            const next = new Set(prev);
+                            for (let i = lastSelectedIdx; i < displayedChapters.length; i++) {
+                              if (!displayedChapters[i].locked) next.add(displayedChapters[i].url);
+                            }
+                            return next;
+                          });
+                        }}
+                        className="rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+                      >
+                        Below
+                      </button>
+                    </>
+                  )}
+                  {selectedUrls.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedUrls(new Set());
+                        setLastSelectedIdx(null);
+                      }}
+                      className="rounded-md px-2 py-0.5 text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div ref={listRef} className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const ch = displayedChapters[item.index];
                 const readable = !ch.locked && (!state.offline || Boolean(ch.downloaded));
                 const isResume = ch.url === book.resumeChapterUrl;
+                const isSelected = selectMode && selectedUrls.has(ch.url);
                 const readingIdx = readingIndex.get(ch.url) ?? -1;
                 const dateStr = ch.uploadDate > 0 ? CHAPTER_DATE.format(ch.uploadDate) : null;
+
+                const toggleSelectRow = (shiftKey: boolean) => {
+                  if (ch.locked) return;
+                  if (shiftKey && lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length) {
+                    const start = Math.max(0, Math.min(lastSelectedIdx, item.index));
+                    const end = Math.min(displayedChapters.length - 1, Math.max(lastSelectedIdx, item.index));
+                    setSelectedUrls((prev) => {
+                      const next = new Set(prev);
+                      for (let i = start; i <= end; i++) {
+                        const row = displayedChapters[i];
+                        if (row && !row.locked) next.add(row.url);
+                      }
+                      return next;
+                    });
+                  } else {
+                    setSelectedUrls((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(ch.url)) next.delete(ch.url);
+                      else next.add(ch.url);
+                      return next;
+                    });
+                  }
+                  setLastSelectedIdx(item.index);
+                };
 
                 return (
                   <div
@@ -741,13 +1012,39 @@ export function BookDetailView({
                       });
                     }}
                     className={`group flex items-center gap-2.5 border-b border-[var(--border-hairline)] px-2 py-2 transition-colors ${
-                      readable ? "hover:bg-[var(--row-hover)]" : "opacity-45"
+                      isSelected
+                        ? "bg-[var(--accent-soft)]/70"
+                        : readable || selectMode
+                          ? "hover:bg-[var(--row-hover)]"
+                          : "opacity-45"
                     }`}
                   >
+                    {selectMode && (
+                      <button
+                        type="button"
+                        disabled={ch.locked}
+                        aria-label={isSelected ? `Deselect ${ch.name}` : `Select ${ch.name}`}
+                        onClick={(e) => toggleSelectRow(e.shiftKey)}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--accent)] disabled:opacity-25"
+                      >
+                        {isSelected ? (
+                          <CheckSquare className="h-4 w-4" />
+                        ) : (
+                          <Square className="h-4 w-4 text-[var(--text-muted)]" />
+                        )}
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      disabled={!readable}
-                      onClick={() => rpc("read", { chapterUrl: ch.url })}
+                      disabled={selectMode ? ch.locked : !readable}
+                      onClick={(e) => {
+                        if (selectMode) {
+                          toggleSelectRow(e.shiftKey);
+                        } else {
+                          rpc("read", { chapterUrl: ch.url });
+                        }
+                      }}
                       className="min-w-0 flex-1 text-left disabled:cursor-not-allowed"
                     >
                       <div
@@ -1063,6 +1360,95 @@ export function BookDetailView({
           onClose={() => setShowCoverLightbox(false)}
         />
       )}
+
+      {/* Floating bulk selection bar */}
+      {selectMode && selectedUrls.size > 0 && (() => {
+        const selectedChapters = orderedChapters.filter((c) => selectedUrls.has(c.url) && !c.locked);
+        const urls = selectedChapters.map((c) => c.url);
+        const downloadable = selectedChapters.filter((c) => !c.downloaded).map((c) => c.url);
+        const downloaded = selectedChapters.filter((c) => Boolean(c.downloaded)).map((c) => c.url);
+        const finishSelection = () => {
+          setSelectMode(false);
+          setSelectedUrls(new Set());
+          setLastSelectedIdx(null);
+        };
+        return (
+          <div
+            role="region"
+            aria-label="Selected chapter actions"
+            className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] shadow-2xl animate-modal-enter"
+          >
+            <span className="px-1.5 font-semibold tabular-nums text-[var(--accent)]">
+              {urls.length} selected
+            </span>
+            <div className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
+            <button
+              type="button"
+              disabled={state.busy || urls.length === 0}
+              onClick={() => {
+                void rpc("markChaptersRead", { chapterUrls: urls, read: true });
+                finishSelection();
+              }}
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+            >
+              <CheckCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Mark read
+            </button>
+            <button
+              type="button"
+              disabled={state.busy || urls.length === 0}
+              onClick={() => {
+                void rpc("markChaptersRead", { chapterUrls: urls, read: false });
+                finishSelection();
+              }}
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              Mark unread
+            </button>
+            {!isLocal && (
+              <button
+                type="button"
+                disabled={state.offline || !sourceInfo || state.busy || downloadable.length === 0}
+                onClick={() => {
+                  void rpc("downloadChapters", { chapterUrls: downloadable })
+                    .then(() => {
+                      showToast(`Queued ${downloadable.length} chapter${downloadable.length === 1 ? "" : "s"}`, "success");
+                      finishSelection();
+                    })
+                    .catch(() => {});
+                }}
+                className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Download ({downloadable.length})
+              </button>
+            )}
+            {!isLocal && downloaded.length > 0 && (
+              <button
+                type="button"
+                disabled={state.busy}
+                onClick={() => {
+                  setConfirmDeleteUrls(downloaded);
+                  finishSelection();
+                }}
+                className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-40"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Delete ({downloaded.length})
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Clear chapter selection"
+              onClick={finishSelection}
+              className="ml-1 flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      })()}
 
       {showScrollTop && (
         <button

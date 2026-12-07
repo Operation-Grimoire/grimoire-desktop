@@ -522,7 +522,9 @@ export default function App() {
             {state.view === "UPDATES" && (
               <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
             )}
-            {state.view === "DOWNLOADS" && <DownloadsView state={state} />}
+            {state.view === "DOWNLOADS" && (
+              <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
+            )}
             {state.view === "BROWSE" && (
               <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
             )}

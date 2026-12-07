@@ -213,6 +213,7 @@ internal fun writeBackup(
         .put("appVersionCode", 0)
         .put("appVersionName", "desktop-$appVersion")
         .put("categories", JSONArray(categories.map {
+            // Desktop shelves are real named categories; Android backups use isDefault=true only for the synthetic uncategorized bucket.
             JSONObject().put("name", it.name).put("order", it.sortOrder).put("isDefault", false).put("isHidden", it.isHidden)
         }))
         .put("repos", JSONArray(repositories.filterNot { it.builtin }.map {

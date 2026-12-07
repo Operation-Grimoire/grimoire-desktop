@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
+export type CardSizePreset = "COMPACT" | "COMFORTABLE" | "LARGE";
 
 export const READER_WIDTH_PX: Record<ReaderWidthPreset, { px: number; label: string }> = {
   NARROW: { px: 580, label: "Narrow" },
@@ -9,10 +10,21 @@ export const READER_WIDTH_PX: Record<ReaderWidthPreset, { px: number; label: str
   FULL: { px: 1040, label: "Full" },
 };
 
+export const CARD_SIZE_MIN_PX: Record<CardSizePreset, { px: number; label: string }> = {
+  COMPACT: { px: 122, label: "Compact" },
+  COMFORTABLE: { px: 146, label: "Default" },
+  LARGE: { px: 178, label: "Large" },
+};
+
 export interface DesktopPrefs {
   amoledBlack: boolean;
   readerWidth: ReaderWidthPreset;
   sidebarCompact: boolean;
+  cardSize: CardSizePreset;
+  showUnreadBadge: boolean;
+  showDownloadedBadge: boolean;
+  showRatingBadge: boolean;
+  pinnedSources: string[];
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -22,6 +34,11 @@ const DEFAULT_PREFS: DesktopPrefs = {
   amoledBlack: false,
   readerWidth: "STANDARD",
   sidebarCompact: false,
+  cardSize: "COMFORTABLE",
+  showUnreadBadge: true,
+  showDownloadedBadge: true,
+  showRatingBadge: true,
+  pinnedSources: [],
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -34,10 +51,23 @@ export function readDesktopPrefs(): DesktopPrefs {
       Object.prototype.hasOwnProperty.call(READER_WIDTH_PX, rec.readerWidth)
         ? (rec.readerWidth as ReaderWidthPreset)
         : DEFAULT_PREFS.readerWidth;
+    const cardSize =
+      typeof rec.cardSize === "string" &&
+      Object.prototype.hasOwnProperty.call(CARD_SIZE_MIN_PX, rec.cardSize)
+        ? (rec.cardSize as CardSizePreset)
+        : DEFAULT_PREFS.cardSize;
+    const pinnedSources = Array.isArray(rec.pinnedSources)
+      ? rec.pinnedSources.filter((s): s is string => typeof s === "string")
+      : [];
     return {
       amoledBlack: rec.amoledBlack === true,
       readerWidth,
       sidebarCompact: rec.sidebarCompact === true,
+      cardSize,
+      showUnreadBadge: rec.showUnreadBadge !== false,
+      showDownloadedBadge: rec.showDownloadedBadge !== false,
+      showRatingBadge: rec.showRatingBadge !== false,
+      pinnedSources,
     };
   } catch {
     return DEFAULT_PREFS;

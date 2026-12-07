@@ -62,6 +62,33 @@ export async function restartSidecar(): Promise<void> {
   return invoke<void>("restart_sidecar");
 }
 
+export interface StorageInfo {
+  dataDir: string;
+  databaseBytes: number;
+  coverCacheBytes: number;
+  coverCacheFiles: number;
+  extensionsBytes: number;
+  totalBytes: number;
+}
+
+export async function getStorageInfo(): Promise<StorageInfo> {
+  return invoke<StorageInfo>("get_storage_info");
+}
+
+export async function clearCoverCache(): Promise<StorageInfo> {
+  await rpc("clearCoverCache");
+  return getStorageInfo();
+}
+
+export async function openDataFolder(): Promise<void> {
+  try {
+    await invoke<void>("open_data_folder");
+  } catch (err) {
+    notifyRpcError(err);
+    throw err;
+  }
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   try {
     await invoke<void>("open_external_url", { url });

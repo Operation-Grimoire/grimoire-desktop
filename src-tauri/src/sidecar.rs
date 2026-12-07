@@ -24,6 +24,7 @@ pub struct DaemonSnapshot {
     pub ready: bool,
     pub cover_base_url: Option<String>,
     pub host_api: Option<String>,
+    pub data_dir: Option<String>,
     pub state: Option<Value>,
     pub startup_error: Option<String>,
     pub exited: bool,
@@ -193,6 +194,10 @@ impl SidecarManager {
                                 .get("hostApi")
                                 .and_then(Value::as_str)
                                 .map(str::to_string);
+                            let data_dir = msg
+                                .get("dataDir")
+                                .and_then(Value::as_str)
+                                .map(str::to_string);
                             if let Ok(mut snap) = reader_mgr.snapshot.lock() {
                                 if snap.generation != my_gen {
                                     continue;
@@ -204,13 +209,15 @@ impl SidecarManager {
                                 snap.error_details = None;
                                 snap.cover_base_url = cover_base_url.clone();
                                 snap.host_api = host_api.clone();
+                                snap.data_dir = data_dir.clone();
                             }
                             let _ = app.emit(
                                 "daemon://ready",
                                 json!({
                                     "generation": my_gen,
                                     "coverBaseUrl": cover_base_url,
-                                    "hostApi": host_api
+                                    "hostApi": host_api,
+                                    "dataDir": data_dir
                                 }),
                             );
                         }

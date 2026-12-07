@@ -6,11 +6,12 @@ interface SearchPillProps {
   onChange: (value: string) => void;
   onSubmit?: () => void;
   placeholder: string;
+  ariaLabel?: string;
   className?: string;
 }
 
 export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
-  ({ value, onChange, onSubmit, placeholder, className = "" }, ref) => {
+  ({ value, onChange, onSubmit, placeholder, ariaLabel, className = "" }, ref) => {
     return (
       <div
         className={`flex h-9 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 transition-colors focus-within:border-[var(--accent)]/60 ${className}`}
@@ -19,6 +20,7 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
         <input
           ref={ref}
           data-search-input="true"
+          aria-label={ariaLabel ?? placeholder}
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}

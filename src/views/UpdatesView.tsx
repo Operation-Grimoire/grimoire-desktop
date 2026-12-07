@@ -4,6 +4,8 @@ import {
   BellDot,
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   CircleAlert,
   Download,
   Eye,
@@ -155,9 +157,18 @@ export function UpdatesView({
               </>
             )}
             {tab === "ISSUES" && (
-              <IconButton title="Dismiss all issues" danger onClick={() => setConfirmClearIssues(true)}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </IconButton>
+              <>
+                <IconButton
+                  title="Retry all failed updates"
+                  disabled={state.offline || state.updateIssues.every((i) => i.retrying)}
+                  onClick={() => void rpc("retryAllUpdateIssues").catch(() => {})}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </IconButton>
+                <IconButton title="Dismiss all issues" danger onClick={() => setConfirmClearIssues(true)}>
+                  <Trash2 className="h-3.5 w-3.5" />
+                </IconButton>
+              </>
             )}
             <LibraryUpdateButton state={state} />
           </div>
@@ -258,6 +269,10 @@ function NovelBlock({
   const img = coverUrl(coverBaseUrl, group.thumbnailUrl);
   const unread = group.entries.filter((e) => !e.read && !e.locked).map((e) => e.id);
   const downloadable = group.entries.filter((e) => !e.downloaded && !e.locked).map((e) => e.id);
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = group.entries.length > 3;
+  const shownEntries = collapsible && !expanded ? group.entries.slice(0, 3) : group.entries;
+  const hiddenCount = group.entries.length - shownEntries.length;
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
@@ -298,9 +313,29 @@ function NovelBlock({
           aria-hidden="true"
           className="pointer-events-none absolute bottom-3 left-[31px] top-0 w-[1.5px] rounded-full bg-[var(--border-strong)]"
         />
-        {group.entries.map((entry) => (
+        {shownEntries.map((entry) => (
           <ChapterRow key={entry.id} entry={entry} busy={busy} offline={offline} />
         ))}
+        {collapsible && (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+            className="mt-0.5 flex w-full items-center gap-1.5 py-1.5 pl-[60px] pr-3.5 text-left text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--row-hover)]"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="h-3.5 w-3.5" />
+                Show fewer chapters
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3.5 w-3.5" />
+                Show {hiddenCount} more {hiddenCount === 1 ? "chapter" : "chapters"}
+              </>
+            )}
+          </button>
+        )}
       </div>
     </div>
   );

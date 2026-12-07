@@ -90,7 +90,11 @@ fun main(args: Array<String>) {
         }
     }
 
-    emit(JSONObject().put("type", "ready").put("coverBaseUrl", coverBaseUrl).put("hostApi", hostApi))
+    emit(JSONObject()
+        .put("type", "ready")
+        .put("coverBaseUrl", coverBaseUrl)
+        .put("hostApi", hostApi)
+        .put("dataDir", data.toAbsolutePath().toString()))
 
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
@@ -125,7 +129,7 @@ fun main(args: Array<String>) {
             }
 
             try {
-                dispatchMethod(method, params, model, positionFlushes)
+                dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
             } catch (failure: Exception) {
                 if (id != null) {
@@ -149,9 +153,21 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun dispatchMethod(method: String, params: JSONObject, model: ReaderModel, positionFlushes: Channel<Unit>) {
+private fun dispatchMethod(
+    method: String,
+    params: JSONObject,
+    model: ReaderModel,
+    positionFlushes: Channel<Unit>,
+    coverProxy: CoverProxyServer,
+    library: LocalLibrary,
+) {
     when (method) {
-        "unlockHiddenShelves" -> model.unlockHiddenShelves(params.getString("pin"), params.optBoolean("create"))
+        "unlockHiddenShelves" -> model.unlockHiddenShelves(
+            params.getString("pin"),
+            params.optBoolean("create"),
+            categoryId = if (params.has("categoryId") && !params.isNull("categoryId")) params.getLong("categoryId") else null,
+            categoryHidden = if (params.has("categoryHidden") && !params.isNull("categoryHidden")) params.getBoolean("categoryHidden") else null,
+        )
         "lockHiddenShelves" -> model.lockHiddenShelves()
         "prepareRestore" -> model.prepareRestore(Paths.get(params.getString("path")))
         "confirmRestore" -> model.confirmRestore()
@@ -169,6 +185,9 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
+        "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
+        "clearFailedDownloads" -> model.clearFailedDownloads()
+        "cancelAllDownloads" -> model.cancelAllDownloads()
         "updateLibrary" -> model.updateLibrary(
             if (params.has("categoryId") && !params.isNull("categoryId")) params.getLong("categoryId") else null,
         )
@@ -179,6 +198,7 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
         "removeUpdates" -> model.removeUpdates(params.longs("ids"))
         "clearUpdates" -> model.clearUpdates()
         "retryUpdateIssue" -> model.retryUpdateIssue(NovelKey(params.sourceId(), params.getString("novelUrl")))
+        "retryAllUpdateIssues" -> model.retryAllUpdateIssues()
         "dismissUpdateIssue" -> model.dismissUpdateIssue(NovelKey(params.sourceId(), params.getString("novelUrl")))
         "clearUpdateIssues" -> model.clearUpdateIssues()
         // A partial patch, merged against the latest settings inside the model.
@@ -245,6 +265,29 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
         "createCategory" -> model.createCategory(params.getString("name"))
         "renameCategory" -> model.renameCategory(params.getLong("id"), params.getString("name"))
         "deleteCategory" -> model.deleteCategory(params.getLong("id"))
+        "setCategoryHidden" -> model.setCategoryHidden(params.getLong("id"), params.getBoolean("hidden"))
+        "setDefaultCategory" -> model.setDefaultCategory(
+            if (params.has("id") && !params.isNull("id")) params.getLong("id") else null,
+        )
+        "reorderCategories" -> model.reorderCategories(params.longs("ids"))
+
+        "bulkSetBookCategory" -> {
+            val arr = params.getJSONArray("books")
+            val keys = (0 until arr.length()).map { i ->
+                val item = arr.getJSONObject(i)
+                NovelKey(item.sourceId(), item.getString("novelUrl"))
+            }
+            val catId = if (params.has("categoryId") && !params.isNull("categoryId")) params.getLong("categoryId") else null
+            model.bulkSetBookCategory(keys, catId)
+        }
+        "bulkRemoveFromLibrary" -> {
+            val arr = params.getJSONArray("books")
+            val keys = (0 until arr.length()).map { i ->
+                val item = arr.getJSONObject(i)
+                NovelKey(item.sourceId(), item.getString("novelUrl"))
+            }
+            model.bulkRemoveFromLibrary(keys)
+        }
 
         "setBookCategory" -> model.setBookCategory(
             NovelKey(params.sourceId(), params.getString("novelUrl")),
@@ -333,6 +376,10 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
             )
         }
         "clearError" -> model.clearError()
+        "clearCoverCache" -> {
+            val cutoff = java.time.Instant.now().minusSeconds(2)
+            coverProxy.clearCoverCache(library.protectedIllustrationUrls(), cutoff)
+        }
         "flushPosition" -> {
             runBlocking { model.flushPosition() }
         }
@@ -348,8 +395,24 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
             val key = NovelKey(params.sourceId(), params.getString("novelUrl"))
             val book = model.clientState().library.firstOrNull { it.key == key }
                 ?: error("Book not found in library")
-            val origin = if (params.optString("origin") == "UPDATES") View.UPDATES else View.LIBRARY
+            val origin = when (params.optString("origin")) {
+                "UPDATES" -> View.UPDATES
+                "HISTORY" -> View.HISTORY
+                else -> View.LIBRARY
+            }
             model.openSaved(book, origin)
+        }
+
+        "resumeSaved" -> {
+            val key = NovelKey(params.sourceId(), params.getString("novelUrl"))
+            model.resumeSaved(key)
+        }
+
+        "openHistoryBook" -> {
+            val id = params.getLong("id")
+            val entry = model.clientState().history.firstOrNull { it.id == id }
+                ?: error("History entry not found")
+            model.openHistoryBook(entry)
         }
 
         "read" -> {
@@ -388,6 +451,7 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
             model.installExtension(row)
         }
 
+        "updateAllExtensions" -> model.updateAllExtensions()
         "removeExtension" -> {
             val pkg = params.getString("pkg")
             val row = model.state.value.extensionRows.firstOrNull { it.pkg == pkg }
@@ -791,13 +855,18 @@ internal class CoverProxyServer(
         .build()
     private var server: HttpServer? = null
     private val locks = Array(32) { Any() }
+    private val inFlightHashes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private data class Image(val bytes: ByteArray, val mime: String)
     private class ImageUnavailable(val status: Int) : java.io.IOException("Image HTTP status $status")
 
     suspend fun cacheChapterImages(pages: List<NovelPage>) {
-        pages.mapNotNull { (it.content as? PageContent.Image)?.url }.distinct()
-            .filterNot { it.startsWith("data:image/") }.forEach { url ->
+        val urls = pages.mapNotNull { (it.content as? PageContent.Image)?.url }.distinct()
+            .filterNot { it.startsWith("data:image/") }
+        val hashes = urls.map { sha256(it) }
+        hashes.forEach { h -> inFlightHashes.merge(h, 1, Int::plus) }
+        try {
+            urls.forEach { url ->
                 try { runInterruptible(Dispatchers.IO) { readImage(url) } }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
@@ -806,6 +875,9 @@ internal class CoverProxyServer(
                         "Could not cache a chapter illustration ($reason)")
                 }
             }
+        } finally {
+            hashes.forEach { h -> inFlightHashes.compute(h) { _, count -> if (count == null || count <= 1) null else count - 1 } }
+        }
     }
 
     fun cachedEpubImage(url: String): EpubImage? = try {
@@ -813,6 +885,47 @@ internal class CoverProxyServer(
         EpubImage(image.bytes, image.mime)
     } catch (_: Exception) {
         null
+    }
+
+    /** Clears cached cover images safely under per-hash locks while preserving downloaded & in-flight chapter illustrations. */
+    fun clearCoverCache(
+        protectedUrls: Set<String> = emptySet(),
+        notModifiedAfter: java.time.Instant? = null,
+    ) {
+        if (!Files.isDirectory(cacheDir)) return
+        val protectedHashes = protectedUrls.mapTo(HashSet()) { sha256(it) }
+        val hashes = HashSet<String>()
+        Files.list(cacheDir).use { stream ->
+            stream.forEach { path ->
+                if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return@forEach
+                val name = path.fileName?.toString() ?: return@forEach
+                when {
+                    name.endsWith(".bin") -> hashes += name.removeSuffix(".bin")
+                    name.endsWith(".mime") -> hashes += name.removeSuffix(".mime")
+                }
+            }
+        }
+        var failed = 0
+        for (hash in hashes) {
+            if (hash in protectedHashes || inFlightHashes.containsKey(hash)) continue
+            synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+                if (inFlightHashes.containsKey(hash)) return@synchronized
+                try {
+                    val binFile = cacheDir.resolve("$hash.bin")
+                    val mimeFile = cacheDir.resolve("$hash.mime")
+                    if (notModifiedAfter != null) {
+                        val binRecent = Files.exists(binFile) && Files.getLastModifiedTime(binFile).toInstant().isAfter(notModifiedAfter)
+                        val mimeRecent = Files.exists(mimeFile) && Files.getLastModifiedTime(mimeFile).toInstant().isAfter(notModifiedAfter)
+                        if (binRecent || mimeRecent) return@synchronized
+                    }
+                    Files.deleteIfExists(binFile)
+                    Files.deleteIfExists(mimeFile)
+                } catch (_: Exception) {
+                    failed++
+                }
+            }
+        }
+        check(failed == 0) { "Could not remove $failed cached cover file${if (failed == 1) "" else "s"}" }
     }
 
     private fun readImage(url: String, fetch: Boolean = true): Image {

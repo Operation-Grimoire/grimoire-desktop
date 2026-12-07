@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Bookmark, Download, Lock, Star } from "lucide-react";
+import { Bookmark, Check, Download, Lock, Play, Star } from "lucide-react";
 import { CoverImage } from "./CoverImage";
 
 interface CoverCardProps {
@@ -13,7 +13,10 @@ interface CoverCardProps {
   userRating?: number | null;
   inLibrary?: boolean;
   isLocal?: boolean;
+  selectable?: boolean;
+  selected?: boolean;
   onClick: () => void;
+  onQuickPlay?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
 }
 
@@ -28,7 +31,10 @@ export function CoverCard({
   userRating,
   inLibrary = false,
   isLocal = false,
+  selectable = false,
+  selected = false,
   onClick,
+  onQuickPlay,
   onContextMenu,
 }: CoverCardProps) {
   const readableTotal =
@@ -39,83 +45,121 @@ export function CoverCard({
       : 0;
 
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      onContextMenu={onContextMenu}
-      className="group flex flex-col rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
-    >
-      <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm transition-transform duration-150 ease-out group-hover:-translate-y-0.5 group-hover:border-[var(--border-strong)] group-active:scale-[0.985]">
-        <CoverImage
-          src={imageUrl}
-          alt={title}
-          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-          iconClassName="h-8 w-8 stroke-[1.35] opacity-40"
-        />
+    <div className="group relative flex flex-col">
+      <button
+        type="button"
+        aria-pressed={selectable ? selected : undefined}
+        onClick={onClick}
+        onContextMenu={onContextMenu}
+        className="flex flex-col rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+      >
+        <div
+          className={`relative aspect-[2/3] w-full overflow-hidden rounded-xl border bg-[var(--bg-surface)] shadow-sm transition-transform duration-150 ease-out group-hover:-translate-y-0.5 group-active:scale-[0.985] ${
+            selected
+              ? "border-[var(--accent)] ring-2 ring-[var(--accent)]"
+              : "border-[var(--border-hairline)] group-hover:border-[var(--border-strong)]"
+          }`}
+        >
+          <CoverImage
+            src={imageUrl}
+            alt={title}
+            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+            iconClassName="h-8 w-8 stroke-[1.35] opacity-40"
+          />
 
-        {/* Top-left badges matching Android NovelCoverCard (unread + downloaded + inLibrary) */}
-        <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1">
-          {inLibrary && (
-            <span className="flex items-center gap-0.5 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs">
-              <Bookmark className="h-2.5 w-2.5 fill-current" />
-              In library
+          {/* Selection checkbox overlay */}
+          {selectable && (
+            <span
+              aria-hidden="true"
+              className={`absolute left-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-md border shadow-sm transition-colors ${
+                selected
+                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "border-white/50 bg-black/55 text-transparent backdrop-blur-sm"
+              }`}
+            >
+              <Check className="h-3.5 w-3.5 stroke-[2.5]" />
             </span>
           )}
-          {typeof unreadCount === "number" && unreadCount > 0 && (
-            <span className="rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs tabular-nums">
-              {unreadCount}
-            </span>
-          )}
-          {downloadedCount > 0 && (
-            <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md tabular-nums">
-              <Download className="h-2.5 w-2.5 text-[var(--accent)]" />
-              {downloadedCount}
-            </span>
-          )}
-          {isLocal && (
-            <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
-              Local
-            </span>
-          )}
-        </div>
 
-        {/* Top-right stacked badges: rating, locked count (premium gold), or total chapters */}
-        <div className="absolute right-2 top-2 flex flex-col items-end gap-1">
-          {typeof userRating === "number" ? (
-            <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-semibold text-[#f1c75b] backdrop-blur-md tabular-nums">
-              <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
-              {userRating}
-            </span>
-          ) : typeof totalChapters === "number" &&
-            totalChapters > 0 &&
-            downloadedCount === 0 &&
-            !unreadCount ? (
-            <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-              {totalChapters} ch
-            </span>
-          ) : null}
-          {lockedCount > 0 && (
-            <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-[#f1c75b] backdrop-blur-md tabular-nums">
-              <Lock className="h-2.5 w-2.5" />
-              {lockedCount}
-            </span>
+          {/* Top-left badges matching Android NovelCoverCard (unread + downloaded + inLibrary) */}
+          {!selectable && (
+            <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1">
+              {inLibrary && (
+                <span className="flex items-center gap-0.5 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs">
+                  <Bookmark className="h-2.5 w-2.5 fill-current" />
+                  In library
+                </span>
+              )}
+              {typeof unreadCount === "number" && unreadCount > 0 && (
+                <span className="rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs tabular-nums">
+                  {unreadCount}
+                </span>
+              )}
+              {downloadedCount > 0 && (
+                <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md tabular-nums">
+                  <Download className="h-2.5 w-2.5 text-[var(--accent)]" />
+                  {downloadedCount}
+                </span>
+              )}
+              {isLocal && (
+                <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
+                  Local
+                </span>
+              )}
+            </div>
           )}
-        </div>
 
-        {/* Subtle bottom reading progress hairline when started */}
-        {readPct > 0 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/45">
-            <div
-              className="h-full bg-[var(--accent)] transition-[width] duration-200"
-              style={{ width: `${readPct}%` }}
-            />
+          {/* Top-right stacked badges: rating, locked count (premium gold), or total chapters */}
+          <div className="absolute right-2 top-2 flex flex-col items-end gap-1">
+            {typeof userRating === "number" ? (
+              <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-semibold text-[#f1c75b] backdrop-blur-md tabular-nums">
+                <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
+                {userRating}
+              </span>
+            ) : typeof totalChapters === "number" &&
+              totalChapters > 0 &&
+              downloadedCount === 0 &&
+              !unreadCount ? (
+              <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
+                {totalChapters} ch
+              </span>
+            ) : null}
+            {lockedCount > 0 && (
+              <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-[#f1c75b] backdrop-blur-md tabular-nums">
+                <Lock className="h-2.5 w-2.5" />
+                {lockedCount}
+              </span>
+            )}
           </div>
-        )}
-      </div>
 
-      <span className="mt-2 line-clamp-2 text-[12.5px] font-medium leading-[1.35] text-[var(--text-primary)]/90 transition-colors group-hover:text-[var(--text-primary)]">
-        {title}
-      </span>
-    </button>
+          {/* Subtle bottom reading progress hairline when started */}
+          {readPct > 0 && (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/45">
+              <div
+                className="h-full bg-[var(--accent)] transition-[width] duration-200"
+                style={{ width: `${readPct}%` }}
+              />
+            </div>
+          )}
+        </div>
+
+        <span className="mt-2 line-clamp-2 text-[12.5px] font-medium leading-[1.35] text-[var(--text-primary)]/90 transition-colors group-hover:text-[var(--text-primary)]">
+          {title}
+        </span>
+      </button>
+
+      {/* Hover quick-resume Play button (sibling button so HTML stays valid) */}
+      {onQuickPlay && !selectable && (
+        <button
+          type="button"
+          title={`Resume ${title}`}
+          aria-label={`Resume ${title}`}
+          onClick={onQuickPlay}
+          className="absolute right-2.5 bottom-[46px] flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] opacity-0 shadow-lg transition-all duration-150 hover:scale-105 focus-visible:opacity-100 group-hover:opacity-100"
+        >
+          <Play className="h-3.5 w-3.5 fill-current pl-0.5" />
+        </button>
+      )}
+    </div>
   );
 }
