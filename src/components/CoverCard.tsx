@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Download, Star } from "lucide-react";
+import { Bookmark, Download, Lock, Star } from "lucide-react";
 import { CoverImage } from "./CoverImage";
 
 interface CoverCardProps {
@@ -7,8 +7,12 @@ interface CoverCardProps {
   imageUrl: string | null;
   unreadCount?: number;
   downloadedCount?: number;
+  lockedCount?: number;
   totalChapters?: number;
+  readCount?: number;
   userRating?: number | null;
+  inLibrary?: boolean;
+  isLocal?: boolean;
   onClick: () => void;
   onContextMenu?: (e: MouseEvent) => void;
 }
@@ -18,11 +22,22 @@ export function CoverCard({
   imageUrl,
   unreadCount,
   downloadedCount = 0,
+  lockedCount = 0,
   totalChapters,
+  readCount,
   userRating,
+  inLibrary = false,
+  isLocal = false,
   onClick,
   onContextMenu,
 }: CoverCardProps) {
+  const readableTotal =
+    typeof totalChapters === "number" ? Math.max(0, totalChapters - lockedCount) : 0;
+  const readPct =
+    typeof readCount === "number" && readableTotal > 0 && readCount > 0
+      ? Math.min(100, Math.round((readCount / readableTotal) * 100))
+      : 0;
+
   return (
     <button
       type="button"
@@ -38,8 +53,14 @@ export function CoverCard({
           iconClassName="h-8 w-8 stroke-[1.35] opacity-40"
         />
 
-        {/* Top-left badges matching Android NovelCoverCard (unread + downloaded) */}
-        <div className="absolute left-2 top-2 flex items-center gap-1">
+        {/* Top-left badges matching Android NovelCoverCard (unread + downloaded + inLibrary) */}
+        <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1">
+          {inLibrary && (
+            <span className="flex items-center gap-0.5 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs">
+              <Bookmark className="h-2.5 w-2.5 fill-current" />
+              In library
+            </span>
+          )}
           {typeof unreadCount === "number" && unreadCount > 0 && (
             <span className="rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs tabular-nums">
               {unreadCount}
@@ -51,22 +72,45 @@ export function CoverCard({
               {downloadedCount}
             </span>
           )}
+          {isLocal && (
+            <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
+              Local
+            </span>
+          )}
         </div>
 
-        {/* Top-right user rating or total chapters */}
-        {typeof userRating === "number" ? (
-          <div className="absolute right-2 top-2 flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 backdrop-blur-md tabular-nums">
-            <Star className="h-2.5 w-2.5 fill-amber-300" />
-            {userRating}
+        {/* Top-right stacked badges: rating, locked count (premium gold), or total chapters */}
+        <div className="absolute right-2 top-2 flex flex-col items-end gap-1">
+          {typeof userRating === "number" ? (
+            <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-semibold text-[#f1c75b] backdrop-blur-md tabular-nums">
+              <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
+              {userRating}
+            </span>
+          ) : typeof totalChapters === "number" &&
+            totalChapters > 0 &&
+            downloadedCount === 0 &&
+            !unreadCount ? (
+            <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
+              {totalChapters} ch
+            </span>
+          ) : null}
+          {lockedCount > 0 && (
+            <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-[#f1c75b] backdrop-blur-md tabular-nums">
+              <Lock className="h-2.5 w-2.5" />
+              {lockedCount}
+            </span>
+          )}
+        </div>
+
+        {/* Subtle bottom reading progress hairline when started */}
+        {readPct > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/45">
+            <div
+              className="h-full bg-[var(--accent)] transition-[width] duration-200"
+              style={{ width: `${readPct}%` }}
+            />
           </div>
-        ) : typeof totalChapters === "number" &&
-          totalChapters > 0 &&
-          downloadedCount === 0 &&
-          !unreadCount ? (
-          <div className="absolute right-2 top-2 rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-            {totalChapters} ch
-          </div>
-        ) : null}
+        )}
       </div>
 
       <span className="mt-2 line-clamp-2 text-[12.5px] font-medium leading-[1.35] text-[var(--text-primary)]/90 transition-colors group-hover:text-[var(--text-primary)]">

@@ -3,14 +3,20 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
+  ArrowUp,
   Bookmark,
   Check,
   CheckCheck,
+  Clock,
+  Copy,
+  Crosshair,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileDown,
   Folder,
+  Loader2,
   Lock,
   MoreHorizontal,
   Pencil,
@@ -21,7 +27,7 @@ import {
   User,
 } from "lucide-react";
 import type { Chapter, ChapterSort, ReaderState } from "../api/types";
-import { coverUrl, rpc } from "../api/client";
+import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -29,6 +35,8 @@ import { NewChapterAlertsButton } from "../components/NewChapterAlertsButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
+import { ImageLightbox } from "../components/ImageLightbox";
+import { useToast } from "../components/Toast";
 
 const CHAPTER_SORTS: { id: ChapterSort; label: string }[] = [
   { id: "NUMBER_ASC", label: "Chapter # ↑" },
@@ -45,8 +53,12 @@ export function BookDetailView({
   coverBaseUrl: string | null;
 }) {
   const book = state.book;
+  const { showToast } = useToast();
   const [chapterQuery, setChapterQuery] = useState("");
   const [expandedDesc, setExpandedDesc] = useState(false);
+  const [showAllGenres, setShowAllGenres] = useState(false);
+  const [showCoverLightbox, setShowCoverLightbox] = useState(false);
+  const [showScrollTop, setShowScrollTop] = useState(false);
   const [showRatingPicker, setShowRatingPicker] = useState(false);
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showBulkMenu, setShowBulkMenu] = useState(false);
@@ -118,6 +130,20 @@ export function BookDetailView({
     const q = chapterQuery.trim().toLowerCase();
     return q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
   }, [orderedChapters, book?.chapterSortOrder, chapterQuery]);
+
+  const queueByChapterName = useMemo(() => {
+    const map = new Map<string, { active: boolean; status: "QUEUED" | "FAILED" }>();
+    if (!book || !state.downloadQueue) return map;
+    for (const item of state.downloadQueue.items) {
+      if (item.sourceId === book.sourceId && item.bookTitle === book.novel.title) {
+        map.set(item.chapterTitle, {
+          active: state.downloadQueue.activeId === item.id,
+          status: item.status,
+        });
+      }
+    }
+    return map;
+  }, [book, state.downloadQueue]);
 
   // Only the rows on screen are mounted; thousands of chapters stay cheap to open and update.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -273,6 +299,10 @@ export function BookDetailView({
 
       <div
         ref={scrollRef}
+        onScroll={(e) => {
+          const top = e.currentTarget.scrollTop;
+          if (top > 480 !== showScrollTop) setShowScrollTop(top > 480);
+        }}
         className="relative flex-1 overflow-y-auto animate-view-enter"
         onClick={() => {
           if (showRatingPicker) setShowRatingPicker(false);
@@ -284,13 +314,19 @@ export function BookDetailView({
           {state.exportNotice && <p role="status" className="mb-4 text-sm text-[var(--text-secondary)]">{state.exportNotice}</p>}
           {/* Editorial hero */}
           <div className="flex flex-col gap-6 sm:flex-row">
-            <div className="relative h-[228px] w-[152px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-md">
+            <button
+              type="button"
+              disabled={!cover}
+              onClick={() => cover && setShowCoverLightbox(true)}
+              title={cover ? "View full cover" : undefined}
+              className="group relative h-[228px] w-[152px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-md transition-transform duration-150 enabled:cursor-zoom-in enabled:hover:scale-[1.015] disabled:cursor-default"
+            >
               <CoverImage src={cover} alt={book.novel.title} iconClassName="h-8 w-8 opacity-40" loading="eager" />
-            </div>
+            </button>
 
             <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
               <div>
-                <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
+                <h1 className="select-text text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
                   {book.novel.title}
                 </h1>
 
@@ -310,11 +346,17 @@ export function BookDetailView({
                   <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5 tabular-nums">
                     {book.readCount}/{book.totalChapters - book.lockedCount} read
                   </span>
+                  {book.lockedCount > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[var(--premium-gold)]/30 bg-[var(--premium-gold-soft)] px-2.5 py-0.5 text-[var(--premium-gold)] tabular-nums">
+                      <Lock className="h-3 w-3" />
+                      {book.lockedCount} locked
+                    </span>
+                  )}
                 </div>
 
                 {genres.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-1.5">
-                    {genres.slice(0, 12).map((genre) => (
+                    {(showAllGenres ? genres : genres.slice(0, 12)).map((genre) => (
                       <span
                         key={genre}
                         className="rounded-md bg-[var(--row-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
@@ -322,6 +364,15 @@ export function BookDetailView({
                         {genre}
                       </span>
                     ))}
+                    {genres.length > 12 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllGenres((v) => !v)}
+                        className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] transition-opacity hover:opacity-85"
+                      >
+                        {showAllGenres ? "Show less" : `+${genres.length - 12} more`}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -423,11 +474,11 @@ export function BookDetailView({
                     }}
                     className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-[12.5px] font-medium transition-colors ${
                       book.userRating != null
-                        ? "border-amber-400/35 bg-amber-500/12 text-amber-400"
+                        ? "border-[var(--premium-gold)]/40 bg-[var(--premium-gold-soft)] text-[var(--premium-gold)]"
                         : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                     }`}
                   >
-                    <Star className={`h-3.5 w-3.5 ${book.userRating != null ? "fill-amber-400" : ""}`} />
+                    <Star className={`h-3.5 w-3.5 ${book.userRating != null ? "fill-current" : ""}`} />
                     {book.userRating != null ? `${book.userRating}/10` : "Rate"}
                   </button>
                   {showRatingPicker && (
@@ -477,6 +528,35 @@ export function BookDetailView({
                     </div>
                   )}
                 </div>
+
+                {/* External source URL actions for web novels */}
+                {!isLocal && /^https?:\/\//i.test(book.novelUrl) && (
+                  <>
+                    <button
+                      type="button"
+                      title="Open in browser"
+                      aria-label="Open in browser"
+                      onClick={() => void openExternalUrl(book.novelUrl).catch(() => {})}
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Copy source URL"
+                      aria-label="Copy source URL"
+                      onClick={() => {
+                        void navigator.clipboard
+                          .writeText(book.novelUrl)
+                          .then(() => showToast("Copied novel URL", "success"))
+                          .catch(() => showToast("Could not copy URL", "error"));
+                      }}
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -485,7 +565,7 @@ export function BookDetailView({
           {book.novel.description && (
             <div className="mt-6 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-4">
               <div
-                className={`whitespace-pre-line text-[13.5px] leading-relaxed text-[var(--text-secondary)] ${
+                className={`select-text whitespace-pre-line text-[13.5px] leading-relaxed text-[var(--text-secondary)] ${
                   expandedDesc ? "" : "line-clamp-4"
                 }`}
               >
@@ -523,6 +603,25 @@ export function BookDetailView({
                 placeholder="Filter chapters…"
                 className="w-[185px] !h-8"
               />
+
+              {book.resumeChapterUrl && (
+                <button
+                  type="button"
+                  title="Jump to current chapter"
+                  aria-label="Jump to current chapter"
+                  onClick={() => {
+                    const idx = displayedChapters.findIndex((c) => c.url === book.resumeChapterUrl);
+                    if (idx >= 0) {
+                      virtualizer.scrollToIndex(idx, { align: "center" });
+                    } else {
+                      showToast("Clear the chapter filter to locate the current chapter", "info");
+                    }
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
+                >
+                  <Crosshair className="h-3.5 w-3.5" />
+                </button>
+              )}
 
               <select
                 aria-label="Sort chapters"
@@ -668,7 +767,7 @@ export function BookDetailView({
                       <div
                         className={`truncate text-[13.5px] ${
                           ch.locked
-                            ? "text-[var(--warn)]"
+                            ? "text-[var(--premium-gold)]"
                             : isResume
                               ? "font-medium text-[var(--accent)]"
                               : ch.read
@@ -685,7 +784,7 @@ export function BookDetailView({
 
                     {/* Quick per-chapter actions */}
                     {ch.locked ? (
-                      <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--warn)] mr-1" />
+                      <Lock className="mr-1 h-3.5 w-3.5 shrink-0 text-[var(--premium-gold)]" />
                     ) : (
                       <div className="flex shrink-0 items-center gap-1">
                         <button
@@ -703,27 +802,57 @@ export function BookDetailView({
                           {ch.read ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                         </button>
 
-                        {ch.downloaded ? (
-                          <button
-                            type="button"
-                            title={isLocal ? "Saved offline" : "Saved offline (click to delete download)"}
-                            disabled={isLocal}
-                            onClick={() => setConfirmDeleteUrls([ch.url])}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            title="Download chapter"
-                            disabled={state.offline || !sourceInfo || state.busy}
-                            onClick={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] opacity-0 transition-opacity group-hover:opacity-100 hover:bg-[var(--row-active)] hover:text-[var(--text-primary)] disabled:opacity-20"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        {(() => {
+                          const qItem = queueByChapterName.get(ch.name);
+                          if (ch.downloaded) {
+                            return (
+                              <button
+                                type="button"
+                                title={isLocal ? "Saved offline" : "Saved offline (click to delete download)"}
+                                disabled={isLocal}
+                                onClick={() => setConfirmDeleteUrls([ch.url])}
+                                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                            );
+                          }
+                          if (qItem?.active) {
+                            return (
+                              <span
+                                title="Downloading…"
+                                className="flex h-7 w-7 items-center justify-center text-[var(--accent)]"
+                              >
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              </span>
+                            );
+                          }
+                          if (qItem?.status === "QUEUED") {
+                            return (
+                              <span
+                                title="Queued for download"
+                                className="flex h-7 w-7 items-center justify-center text-[var(--text-muted)]"
+                              >
+                                <Clock className="h-3.5 w-3.5" />
+                              </span>
+                            );
+                          }
+                          return (
+                            <button
+                              type="button"
+                              title={qItem?.status === "FAILED" ? "Download failed — click to retry" : "Download chapter"}
+                              disabled={state.offline || !sourceInfo || state.busy}
+                              onClick={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
+                              className={`flex h-7 w-7 items-center justify-center rounded-full transition-opacity hover:bg-[var(--row-active)] disabled:opacity-20 ${
+                                qItem?.status === "FAILED"
+                                  ? "text-[var(--danger)] opacity-100"
+                                  : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]"
+                              }`}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </button>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
@@ -940,6 +1069,26 @@ export function BookDetailView({
             resetOverrides();
           }}
         />
+      )}
+
+      {showCoverLightbox && cover && (
+        <ImageLightbox
+          src={cover}
+          alt={book.novel.title}
+          onClose={() => setShowCoverLightbox(false)}
+        />
+      )}
+
+      {showScrollTop && (
+        <button
+          type="button"
+          title="Scroll to top"
+          aria-label="Scroll to top"
+          onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+          className="fixed bottom-6 right-7 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xl transition-transform hover:-translate-y-0.5 hover:border-[var(--accent)] hover:text-[var(--accent)] animate-modal-enter"
+        >
+          <ArrowUp className="h-4 w-4" />
+        </button>
       )}
     </div>
   );

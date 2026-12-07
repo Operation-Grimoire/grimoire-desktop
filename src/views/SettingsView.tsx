@@ -1,19 +1,51 @@
-import { Check, Monitor, Moon, RefreshCw, Sun, WifiOff } from "lucide-react";
-import type { ColorTheme, LibraryUpdateSettings, ReaderState, ThemeMode } from "../api/types";
+import {
+  AlignCenter,
+  AlignJustify,
+  AlignLeft,
+  AlignRight,
+  BookOpen,
+  Check,
+  Keyboard,
+  Minus,
+  Monitor,
+  Moon,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Sun,
+  WifiOff,
+} from "lucide-react";
+import type {
+  ColorTheme,
+  LibraryUpdateSettings,
+  MarkAsReadStrategy,
+  ReaderColorTheme,
+  ReaderFont,
+  ReaderState,
+  ReaderTextAlign,
+  ThemeMode,
+} from "../api/types";
 import { rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
-import { ToggleSwitch } from "./HistoryView";
+import { ToggleSwitch } from "../components/ToggleSwitch";
 import { BackupSection } from "../components/BackupSection";
 import { SettingRow } from "../components/SettingRow";
+import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 
-const PALETTES: { id: ColorTheme; label: string; dots: [string, string, string] }[] = [
-  { id: "DEFAULT", label: "Default", dots: ["#a78bfa", "#c4b5fd", "#f472b6"] },
-  { id: "GRIMOIRE", label: "Grimoire", dots: ["#5eead4", "#34d399", "#a7f3d0"] },
-  { id: "OCEAN", label: "Ocean", dots: ["#60a5fa", "#38bdf8", "#a5b4fc"] },
-  { id: "SUNSET", label: "Sunset", dots: ["#fb923c", "#f59e0b", "#fca5a5"] },
-  { id: "FOREST", label: "Forest", dots: ["#4ade80", "#86efac", "#6ee7b7"] },
-  { id: "ROSE", label: "Rose", dots: ["#f472b6", "#fda4af", "#fdba74"] },
-  { id: "MIDNIGHT", label: "Midnight", dots: ["#818cf8", "#94a3b8", "#c084fc"] },
+/** Swatches mirror Android :shared-ui Color.kt primary / secondary / surface colors. */
+const PALETTES: {
+  id: ColorTheme;
+  label: string;
+  darkDots: [string, string, string];
+  lightDots: [string, string, string];
+}[] = [
+  { id: "DEFAULT", label: "Default", darkDots: ["#d0bcff", "#ccc2dc", "#efb8c8"], lightDots: ["#6650a4", "#625b71", "#7d5260"] },
+  { id: "GRIMOIRE", label: "Grimoire", darkDots: ["#7cffb2", "#0b1610", "#a8f0c6"], lightDots: ["#006c44", "#3c6a52", "#8af8b8"] },
+  { id: "OCEAN", label: "Ocean", darkDots: ["#82cfff", "#004c6c", "#cbc1ea"], lightDots: ["#00658e", "#4f616e", "#c4e7ff"] },
+  { id: "SUNSET", label: "Sunset", darkDots: ["#ffb59a", "#872800", "#d9c68b"], lightDots: ["#b1400d", "#77574a", "#ffdbcd"] },
+  { id: "FOREST", label: "Forest", darkDots: ["#8fd587", "#075213", "#a1ced3"], lightDots: ["#276a2a", "#53634f", "#aaf2a1"] },
+  { id: "ROSE", label: "Rose", darkDots: ["#ffb1c5", "#8c0846", "#efbd94"], lightDots: ["#b3265d", "#74565f", "#ffd9e2"] },
+  { id: "MIDNIGHT", label: "Midnight", darkDots: ["#bbc3ff", "#2333a1", "#ebb8cd"], lightDots: ["#3c4aba", "#5c5d72", "#dee0ff"] },
 ];
 
 const INTERVALS: { hours: number; label: string }[] = [
@@ -32,8 +64,26 @@ const THEME_MODES: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
   { id: "DARK", label: "Dark", icon: Moon },
 ];
 
-export function SettingsView({ state }: { state: ReaderState }) {
+const READER_THEME_SWATCHES: { id: ReaderColorTheme; label: string; bg: string; fg: string }[] = [
+  { id: "LIGHT", label: "Light", bg: "#ffffff", fg: "#1a1a1f" },
+  { id: "SEPIA", label: "Sepia", bg: "#fbf0d9", fg: "#4a3728" },
+  { id: "DARK", label: "Dark", bg: "#16161d", fg: "#d8dae6" },
+  { id: "BLACK", label: "Black", bg: "#000000", fg: "#cccccc" },
+];
+
+export function SettingsView({
+  state,
+  resolvedDark,
+  hostApi,
+  onOpenShortcuts,
+}: {
+  state: ReaderState;
+  resolvedDark: boolean;
+  hostApi: string | null;
+  onOpenShortcuts: () => void;
+}) {
   const { appearance } = state;
+  const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
 
   return (
     <div className="flex h-full flex-col">
@@ -46,7 +96,7 @@ export function SettingsView({ state }: { state: ReaderState }) {
       />
 
       <div className="flex-1 overflow-y-auto animate-view-enter">
-        <div className="mx-auto max-w-[680px] px-6 py-6 flex flex-col gap-8">
+        <div className="mx-auto flex max-w-[680px] flex-col gap-8 px-6 py-6">
           {/* Appearance */}
           <section>
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
@@ -62,7 +112,7 @@ export function SettingsView({ state }: { state: ReaderState }) {
                     <button
                       key={id}
                       type="button"
-                      onClick={() => rpc("setThemeMode", { themeMode: id })}
+                      onClick={() => void rpc("setThemeMode", { themeMode: id }).catch(() => {})}
                       className={`flex h-8 items-center gap-2 rounded-lg px-4 text-[13px] font-medium transition-colors duration-75 ${
                         active
                           ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
@@ -77,41 +127,56 @@ export function SettingsView({ state }: { state: ReaderState }) {
               </div>
             </div>
 
+            <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+              <SettingRow
+                title="Pure black dark mode"
+                subtitle="Use true #000000 canvas and sidebar surfaces while in dark mode."
+              >
+                <ToggleSwitch
+                  label="Pure black dark mode"
+                  checked={desktopPrefs.amoledBlack}
+                  onChange={(amoledBlack) => updateDesktopPrefs({ amoledBlack })}
+                />
+              </SettingRow>
+            </div>
+
             <div className="mt-6">
               <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
                 Color palette
               </div>
               <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                Pick the accent palette used across the app.
+                Pick the palette and surface tint used across Grimoire.
               </p>
 
               <div className="mt-3 grid grid-cols-4 gap-2.5 sm:grid-cols-7">
                 {PALETTES.map((p) => {
                   const active = appearance.colorTheme === p.id;
+                  const dots = resolvedDark ? p.darkDots : p.lightDots;
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => rpc("setColorTheme", { colorTheme: p.id })}
-                      className={`flex flex-col items-center gap-2 rounded-xl border px-2 py-3 transition-all duration-100 ${
+                      aria-pressed={active}
+                      onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
+                      className={`relative flex flex-col items-center gap-2 rounded-xl border px-2 py-3 transition-all duration-100 ${
                         active
                           ? "border-[var(--accent)] bg-[var(--accent-soft)]"
                           : "border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 hover:border-[var(--border-strong)]"
                       }`}
                     >
-                      <div className="relative flex items-center -space-x-1.5">
-                        {p.dots.map((hex, idx) => (
+                      {active && (
+                        <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                        </span>
+                      )}
+                      <div className="flex items-center -space-x-1.5 pt-0.5">
+                        {dots.map((hex, idx) => (
                           <span
                             key={idx}
                             className="h-4 w-4 rounded-full ring-1 ring-black/25"
                             style={{ backgroundColor: hex }}
                           />
                         ))}
-                        {active && (
-                          <span className="absolute inset-0 flex items-center justify-center">
-                            <Check className="h-3 w-3 stroke-[3] text-black/80" />
-                          </span>
-                        )}
                       </div>
                       <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
                         {p.label}
@@ -122,6 +187,9 @@ export function SettingsView({ state }: { state: ReaderState }) {
               </div>
             </div>
           </section>
+
+          {/* Reader defaults */}
+          <ReaderDefaultsSection state={state} />
 
           {/* Library updates */}
           <LibraryUpdatesSection state={state} />
@@ -149,8 +217,40 @@ export function SettingsView({ state }: { state: ReaderState }) {
               <ToggleSwitch
                 label="Offline mode"
                 checked={state.offline}
-                onChange={(offline) => rpc("offline", { offline })}
+                onChange={(offline) => void rpc("offline", { offline }).catch(() => {})}
               />
+            </div>
+          </section>
+
+          {/* About & shortcuts */}
+          <section className="border-t border-[var(--border-hairline)] pt-6 pb-4">
+            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+              About
+            </h2>
+            <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                    <BookOpen className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                      Grimoire Desktop
+                    </div>
+                    <div className="select-text text-[12px] text-[var(--text-secondary)] tabular-nums">
+                      Version 0.1.0{hostApi ? ` · Extensions API ${hostApi}` : ""}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenShortcuts}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                >
+                  <Keyboard className="h-3.5 w-3.5" />
+                  Shortcuts
+                </button>
+              </div>
             </div>
           </section>
         </div>
@@ -159,9 +259,263 @@ export function SettingsView({ state }: { state: ReaderState }) {
   );
 }
 
+function ReaderDefaultsSection({ state }: { state: ReaderState }) {
+  const settings = state.readerSettings;
+  const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
+  const patch = (change: Record<string, unknown>) =>
+    void rpc("setReaderSettings", change).catch(() => {});
+
+  return (
+    <section className="border-t border-[var(--border-hairline)] pt-6">
+      <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+        Reader defaults
+      </h2>
+      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
+        Synced in Android-compatible backups where supported.
+      </p>
+
+      <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+        <SettingRow title="Reader theme" subtitle="Auto follows the app light or dark theme.">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => patch({ colorTheme: "" })}
+              className={`h-7 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 text-[11.5px] font-medium ${
+                settings.colorTheme === null ? "ring-2 ring-[var(--accent)]" : ""
+              }`}
+            >
+              Auto
+            </button>
+            {READER_THEME_SWATCHES.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => patch({ colorTheme: t.id })}
+                style={{ backgroundColor: t.bg, color: t.fg }}
+                className={`h-7 rounded-lg border border-black/15 px-2.5 text-[11.5px] font-medium ${
+                  settings.colorTheme === t.id ? "ring-2 ring-[var(--accent)]" : ""
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </SettingRow>
+
+        <SettingRow title="Typeface" subtitle="Font family used for chapter prose.">
+          <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5">
+            {(
+              [
+                ["DEFAULT", "Sans"],
+                ["SERIF", "Serif"],
+                ["MONOSPACE", "Mono"],
+              ] as [ReaderFont, string][]
+            ).map(([f, label]) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => patch({ font: f })}
+                className={`h-7 rounded-md px-3 text-[12px] font-medium transition-colors ${
+                  settings.font === f
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </SettingRow>
+
+        <SettingRow title="Reading width" subtitle="Maximum line measure on wide monitors.">
+          <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5">
+            {(Object.keys(READER_WIDTH_PX) as ReaderWidthPreset[]).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => updateDesktopPrefs({ readerWidth: preset })}
+                className={`h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors ${
+                  desktopPrefs.readerWidth === preset
+                    ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {READER_WIDTH_PX[preset].label}
+              </button>
+            ))}
+          </div>
+        </SettingRow>
+
+        <SettingRow title="Default alignment" subtitle="Used unless a novel has its own alignment.">
+          <div className="inline-flex items-center gap-1">
+            {(
+              [
+                ["AUTO", "Auto", null],
+                ["LEFT", "Left", AlignLeft],
+                ["CENTER", "Center", AlignCenter],
+                ["RIGHT", "Right", AlignRight],
+                ["JUSTIFY", "Justify", AlignJustify],
+              ] as const
+            ).map(([a, label, Icon]) => (
+              <button
+                key={a}
+                type="button"
+                title={label}
+                aria-label={label}
+                onClick={() => patch({ textAlign: a as ReaderTextAlign })}
+                className={`flex h-7 items-center justify-center rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
+                  settings.textAlign === a
+                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {Icon ? <Icon className="h-3.5 w-3.5" /> : label}
+              </button>
+            ))}
+          </div>
+        </SettingRow>
+
+        <SettingRow title="Font size" subtitle="Default reading text size (12–32px).">
+          <InlineStepper
+            label="Font size"
+            value={`${settings.fontSize}px`}
+            onDec={() => patch({ fontSize: Math.max(12, settings.fontSize - 1) })}
+            onInc={() => patch({ fontSize: Math.min(32, settings.fontSize + 1) })}
+          />
+        </SettingRow>
+
+        <SettingRow title="Line height" subtitle="Vertical rhythm between lines (1.0–3.0).">
+          <InlineStepper
+            label="Line height"
+            value={(settings.lineHeightTimes10 / 10).toFixed(1)}
+            onDec={() => patch({ lineHeightTimes10: Math.max(10, settings.lineHeightTimes10 - 1) })}
+            onInc={() => patch({ lineHeightTimes10: Math.min(30, settings.lineHeightTimes10 + 1) })}
+          />
+        </SettingRow>
+
+        <SettingRow title="Paragraph gap" subtitle="Space between paragraphs (0–32px).">
+          <InlineStepper
+            label="Paragraph gap"
+            value={`${settings.paragraphSpacing}px`}
+            onDec={() => patch({ paragraphSpacing: Math.max(0, settings.paragraphSpacing - 2) })}
+            onInc={() => patch({ paragraphSpacing: Math.min(32, settings.paragraphSpacing + 2) })}
+          />
+        </SettingRow>
+
+        <SettingRow
+          title="Auto mark as read"
+          subtitle="When scrolling automatically marks the current chapter read."
+        >
+          <select
+            aria-label="Auto mark as read strategy"
+            value={settings.markAsReadStrategy}
+            onChange={(e) => patch({ markAsReadStrategy: e.target.value as MarkAsReadStrategy })}
+            className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
+          >
+            <option value="PARAGRAPHS_FROM_END">Near end (paragraphs)</option>
+            <option value="PERCENT">Percent scrolled</option>
+            <option value="AT_END">At very end</option>
+          </select>
+        </SettingRow>
+
+        {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
+          <SettingRow
+            title="Paragraphs from end"
+            subtitle="Marks read once within this many paragraphs of the bottom."
+          >
+            <InlineStepper
+              label="Paragraphs from end"
+              value={String(settings.markAsReadParagraphsFromEnd)}
+              onDec={() =>
+                patch({ markAsReadParagraphsFromEnd: Math.max(0, settings.markAsReadParagraphsFromEnd - 1) })
+              }
+              onInc={() =>
+                patch({ markAsReadParagraphsFromEnd: Math.min(20, settings.markAsReadParagraphsFromEnd + 1) })
+              }
+            />
+          </SettingRow>
+        )}
+
+        {settings.markAsReadStrategy === "PERCENT" && (
+          <SettingRow title="Read threshold" subtitle="Scroll percentage required to mark read.">
+            <InlineStepper
+              label="Read threshold"
+              value={`${settings.markAsReadThreshold}%`}
+              onDec={() => patch({ markAsReadThreshold: Math.max(50, settings.markAsReadThreshold - 5) })}
+              onInc={() => patch({ markAsReadThreshold: Math.min(100, settings.markAsReadThreshold + 5) })}
+            />
+          </SettingRow>
+        )}
+
+        <SettingRow
+          title="Hide inline images"
+          subtitle="Keep chapter illustrations hidden until you click to reveal them."
+        >
+          <ToggleSwitch
+            label="Hide inline images"
+            checked={settings.hideInlineImages}
+            onChange={(hideInlineImages) => patch({ hideInlineImages })}
+          />
+        </SettingRow>
+
+        <SettingRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Grimoire word shimmer
+            </span>
+          }
+          subtitle="Highlight occurrences of “grimoire” in chapter prose with an emerald wave."
+        >
+          <ToggleSwitch
+            label="Grimoire word shimmer"
+            checked={settings.grimoireEasterEgg}
+            onChange={(grimoireEasterEgg) => patch({ grimoireEasterEgg })}
+          />
+        </SettingRow>
+      </div>
+    </section>
+  );
+}
+
+function InlineStepper({
+  label,
+  value,
+  onDec,
+  onInc,
+}: {
+  label: string;
+  value: string;
+  onDec: () => void;
+  onInc: () => void;
+}) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        aria-label={`Decrease ${label}`}
+        onClick={onDec}
+        className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface-hover)]"
+      >
+        <Minus className="h-3 w-3" />
+      </button>
+      <span className="w-12 text-center text-[12.5px] font-medium tabular-nums">{value}</span>
+      <button
+        type="button"
+        aria-label={`Increase ${label}`}
+        onClick={onInc}
+        className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface-hover)]"
+      >
+        <Plus className="h-3 w-3" />
+      </button>
+    </div>
+  );
+}
+
 function LibraryUpdatesSection({ state }: { state: ReaderState }) {
   const settings = state.libraryUpdateSettings;
-  const save = (change: Partial<LibraryUpdateSettings>) => rpc("setLibraryUpdateSettings", change);
+  const save = (change: Partial<LibraryUpdateSettings>) =>
+    void rpc("setLibraryUpdateSettings", change).catch(() => {});
   const intervals = INTERVALS.some((i) => i.hours === settings.intervalHours)
     ? INTERVALS
     : [...INTERVALS, { hours: settings.intervalHours, label: `Every ${settings.intervalHours} hours` }];

@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play, RotateCcw, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Pause, Play, RotateCcw, X } from "lucide-react";
 import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
+import { EmptyState } from "./EmptyState";
 
 const control = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
 const iconControl = "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
@@ -37,7 +38,13 @@ export function DownloadQueuePanel({ state, compact = false }: { state: ReaderSt
         )}
       </div>
       {error && <p role="alert" className="text-[12px] text-[var(--danger)]">Could not update the download queue.</p>}
-      {items.length > 0 && (
+      {items.length === 0 && !compact ? (
+        <EmptyState
+          icon={Download}
+          title="No chapters queued"
+          subtitle="Chapters you download for offline reading will appear here."
+        />
+      ) : items.length > 0 && (
         <ul aria-label="Download queue" className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
           {items.map(item => {
             const failed = item.status === "FAILED";

@@ -66,7 +66,7 @@ export function ConfirmDialog({
         aria-labelledby={titleId}
         aria-describedby={messageId}
         onKeyDown={onKeyDown}
-        className="w-[380px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-5 shadow-2xl"
+        className="w-[380px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-5 shadow-2xl animate-modal-enter"
       >
         <h3 id={titleId} className="text-[15px] font-semibold text-[var(--text-primary)]">
           {title}
