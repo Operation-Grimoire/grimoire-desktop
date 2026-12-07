@@ -71,8 +71,20 @@ export function BrowseView({
         }
       />
 
-      {state.globalSearch && !state.offline ? (
-        <GlobalSearchPanel search={state.globalSearch} coverBaseUrl={coverBaseUrl} busy={state.busy} />
+      {state.globalSearch ? (
+        state.offline ? (
+          <div className="flex-1 overflow-y-auto animate-view-enter">
+            <EmptyState
+              icon={WifiOff}
+              title="Offline mode"
+              subtitle="Go online to search across installed sources."
+              actionLabel="Go online"
+              onAction={() => void rpc("offline", { offline: false }).catch(() => {})}
+            />
+          </div>
+        ) : (
+          <GlobalSearchPanel search={state.globalSearch} coverBaseUrl={coverBaseUrl} busy={state.busy} />
+        )
       ) : state.sourceName == null ? (
         <div className="flex-1 overflow-y-auto animate-view-enter">
           <EmptyState
@@ -254,6 +266,9 @@ function GlobalSearchPanel({
   busy: boolean;
 }) {
   const [query, setQuery] = useState(search.query);
+  useEffect(() => {
+    setQuery(search.query);
+  }, [search.query]);
   const results = search.results.filter((result) => result.novels.length > 0 || result.error);
   return (
     <div className="flex min-h-0 flex-1 flex-col">

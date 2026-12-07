@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
-import { History, Play, Trash2, BookOpen } from "lucide-react";
+import { History, Play, Trash2 } from "lucide-react";
 import type { HistoryEntry, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { EmptyState } from "../components/EmptyState";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { CoverImage } from "../components/CoverImage";
 
 export function HistoryView({
   state,
@@ -115,13 +117,7 @@ export function HistoryView({
                           className="group flex items-center gap-3.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--row-hover)]"
                         >
                           <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                            {img ? (
-                              <img src={img} alt="" className="h-full w-full object-cover" />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-[var(--text-muted)]">
-                                <BookOpen className="h-3.5 w-3.5 opacity-45" />
-                              </div>
-                            )}
+                            <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
                           </div>
                           <button
                             type="button"
@@ -163,35 +159,16 @@ export function HistoryView({
       </div>
 
       {confirmClear && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs">
-          <div className="w-[380px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-5 shadow-2xl">
-            <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
-              Clear reading history?
-            </h3>
-            <p className="mt-1.5 text-[13px] text-[var(--text-secondary)]">
-              This removes your opened-chapter log. Saved library books and reading positions stay intact.
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmClear(false)}
-                className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--row-hover)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmClear(false);
-                  rpc("clearHistory");
-                }}
-                className="h-8 rounded-full bg-[var(--danger)] px-4 text-[12.5px] font-medium text-white hover:opacity-90"
-              >
-                Clear
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Clear reading history?"
+          message="This removes your opened-chapter log. Saved library books and reading positions stay intact."
+          confirmLabel="Clear"
+          onCancel={() => setConfirmClear(false)}
+          onConfirm={() => {
+            setConfirmClear(false);
+            void rpc("clearHistory").catch(() => {});
+          }}
+        />
       )}
     </div>
   );

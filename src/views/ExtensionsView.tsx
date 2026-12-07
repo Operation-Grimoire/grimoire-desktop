@@ -9,12 +9,13 @@ import {
   ShieldCheck,
   Trash2,
   WifiOff,
-  X,
 } from "lucide-react";
 import type { ExtensionRow, ReaderState } from "../api/types";
 import { rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
+import { ModalDialog } from "../components/ModalDialog";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ToggleSwitch } from "./HistoryView";
 
 const INSTALLED_STATUSES = new Set(["INSTALLED", "UPDATE", "UNAVAILABLE"]);
@@ -24,11 +25,21 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
   const [showRepos, setShowRepos] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
   const [repoKey, setRepoKey] = useState("");
+  const [confirmRemoveExt, setConfirmRemoveExt] = useState<ExtensionRow | null>(null);
+  const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<string | null>(null);
 
-  const installed = useMemo(
-    () => state.extensionRows.filter((r) => INSTALLED_STATUSES.has(r.status)),
-    [state.extensionRows],
-  );
+  const installed = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return state.extensionRows
+      .filter((r) => INSTALLED_STATUSES.has(r.status))
+      .filter(
+        (r) =>
+          !q ||
+          r.name.toLowerCase().includes(q) ||
+          r.lang.toLowerCase() === q ||
+          r.pkg.toLowerCase().includes(q),
+      );
+  }, [state.extensionRows, query]);
   const available = useMemo(() => {
     const q = query.trim().toLowerCase();
     return state.extensionRows
@@ -118,7 +129,13 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
                 {installed.map((row) => (
-                  <ExtensionRowCard key={row.pkg} row={row} offline={state.offline} busy={state.busy} />
+                  <ExtensionRowCard
+                    key={row.pkg}
+                    row={row}
+                    offline={state.offline}
+                    busy={state.busy}
+                    onRequestRemove={setConfirmRemoveExt}
+                  />
                 ))}
               </div>
             )}
@@ -143,6 +160,7 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
                     row={row}
                     offline={state.offline}
                     busy={state.busy}
+                    onRequestRemove={setConfirmRemoveExt}
                   />
                 ))}
               </div>
@@ -183,139 +201,160 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
 
       {/* Repositories modal */}
       {showRepos && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs">
-          <div className="flex max-h-[80vh] w-[520px] flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-              <h3 className="text-[15px] font-semibold text-[var(--text-primary)]">
-                Extension repositories
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowRepos(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-4">
-              {state.pendingRepository && (
-                <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] p-4">
-                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
-                    <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
-                    Confirm repository trust
-                  </div>
-                  <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-                    {state.pendingRepository.id} · {state.pendingRepository.extensionCount} extensions
-                  </p>
-                  <code className="mt-2 block break-all rounded-lg bg-black/25 px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]">
-                    {state.pendingRepository.fingerprint}
-                  </code>
-                  {state.pendingRepository.warning && (
-                    <p className="mt-2 text-[12px] text-[var(--warn)]">
-                      {state.pendingRepository.warning}
-                    </p>
-                  )}
-                  <div className="mt-3 flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => rpc("cancelRepository")}
-                      className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px]"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => rpc("confirmRepository")}
-                      className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)]"
-                    >
-                      Trust & add
-                    </button>
-                  </div>
+        <ModalDialog
+          title="Extension repositories"
+          onClose={() => setShowRepos(false)}
+          widthClass="w-[520px] max-w-[calc(100vw-32px)]"
+        >
+          <div className="flex flex-col gap-4">
+            {state.pendingRepository && (
+              <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] p-4">
+                <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
+                  <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
+                  Confirm repository trust
                 </div>
-              )}
+                <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
+                  {state.pendingRepository.id} · {state.pendingRepository.extensionCount} extensions
+                </p>
+                <code className="mt-2 block select-text break-all rounded-lg bg-black/25 px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]">
+                  {state.pendingRepository.fingerprint}
+                </code>
+                {state.pendingRepository.warning && (
+                  <p className="mt-2 text-[12px] text-[var(--warn)]">
+                    {state.pendingRepository.warning}
+                  </p>
+                )}
+                <div className="mt-3 flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void rpc("cancelRepository").catch(() => {})}
+                    className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRepoUrl("");
+                      setRepoKey("");
+                      void rpc("confirmRepository").catch(() => {});
+                    }}
+                    className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)]"
+                  >
+                    Trust & add
+                  </button>
+                </div>
+              </div>
+            )}
 
-              <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/50">
-                {state.repositories.map((repo) => (
-                  <div key={repo.id} className="flex items-center gap-3 px-4 py-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                          {repo.id}
+            <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/50">
+              {state.repositories.map((repo) => (
+                <div key={repo.id} className="flex items-center gap-3 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                        {repo.id}
+                      </span>
+                      {repo.builtin && (
+                        <span className="rounded bg-[var(--row-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                          Official
                         </span>
-                        {repo.builtin && (
-                          <span className="rounded bg-[var(--row-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                            Official
-                          </span>
-                        )}
-                      </div>
-                      <div className="truncate text-[11.5px] text-[var(--text-muted)]">
-                        {repo.indexUrl}
-                      </div>
-                      {repo.problem && (
-                        <div className="mt-1 text-[11.5px] text-[var(--danger)]">{repo.problem}</div>
                       )}
                     </div>
-                    <ToggleSwitch
-                      label={`Enable repository ${repo.id}`}
-                      checked={repo.enabled}
-                      onChange={(enabled) =>
-                        rpc("setRepositoryEnabled", { repository: repo.id, enabled })
-                      }
-                    />
-                    {!repo.builtin && (
-                      <button
-                        type="button"
-                        aria-label="Remove repository"
-                        onClick={() => rpc("removeRepository", { repository: repo.id })}
-                        className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                    <div className="select-text truncate text-[11.5px] text-[var(--text-muted)]">
+                      {repo.indexUrl}
+                    </div>
+                    {repo.problem && (
+                      <div className="mt-1 text-[11.5px] text-[var(--danger)]">{repo.problem}</div>
                     )}
                   </div>
-                ))}
-              </div>
-
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/40 p-3.5">
-                <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                  Add custom repository
-                </div>
-                <div className="mt-2.5 flex flex-col gap-2">
-                  <input
-                    type="url"
-                    value={repoUrl}
-                    onChange={(e) => setRepoUrl(e.target.value)}
-                    placeholder="https://…/index.json"
-                    className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                  <ToggleSwitch
+                    label={`Enable repository ${repo.id}`}
+                    checked={repo.enabled}
+                    onChange={(enabled) =>
+                      void rpc("setRepositoryEnabled", { repository: repo.id, enabled }).catch(() => {})
+                    }
                   />
-                  <input
-                    type="text"
-                    value={repoKey}
-                    onChange={(e) => setRepoKey(e.target.value)}
-                    placeholder="Ed25519 public key (base64)"
-                    className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                  <div className="flex justify-end">
+                  {!repo.builtin && (
                     <button
                       type="button"
-                      disabled={state.offline || !repoUrl.trim() || !repoKey.trim() || state.busy}
-                      onClick={() => {
-                        rpc("checkRepository", {
-                          indexUrl: repoUrl.trim(),
-                          publicKey: repoKey.trim(),
-                        });
-                      }}
-                      className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
+                      aria-label={`Remove repository ${repo.id}`}
+                      onClick={() => setConfirmRemoveRepo(repo.id)}
+                      className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                     >
-                      Verify repository
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
-                  </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/40 p-3.5">
+              <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                Add custom repository
+              </div>
+              <div className="mt-2.5 flex flex-col gap-2">
+                <input
+                  type="url"
+                  value={repoUrl}
+                  onChange={(e) => setRepoUrl(e.target.value)}
+                  placeholder="https://…/index.json"
+                  className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={repoKey}
+                  onChange={(e) => setRepoKey(e.target.value)}
+                  placeholder="Ed25519 public key (base64)"
+                  className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={state.offline || !repoUrl.trim() || !repoKey.trim() || state.busy}
+                    onClick={() => {
+                      void rpc("checkRepository", {
+                        indexUrl: repoUrl.trim(),
+                        publicKey: repoKey.trim(),
+                      }).catch(() => {});
+                    }}
+                    className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
+                  >
+                    Verify repository
+                  </button>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+        </ModalDialog>
+      )}
+
+      {confirmRemoveExt && (
+        <ConfirmDialog
+          title={`Remove ${confirmRemoveExt.name}?`}
+          message="This removes the extension from Desktop. Your saved library novels and downloaded chapters stay intact."
+          confirmLabel="Remove"
+          onCancel={() => setConfirmRemoveExt(null)}
+          onConfirm={() => {
+            const target = confirmRemoveExt;
+            setConfirmRemoveExt(null);
+            void rpc("removeExtension", { pkg: target.pkg }).catch(() => {});
+          }}
+        />
+      )}
+
+      {confirmRemoveRepo && (
+        <ConfirmDialog
+          title={`Remove repository "${confirmRemoveRepo}"?`}
+          message="Extensions from this repository will be unloaded immediately. Saved library books stay intact."
+          confirmLabel="Remove"
+          onCancel={() => setConfirmRemoveRepo(null)}
+          onConfirm={() => {
+            const id = confirmRemoveRepo;
+            setConfirmRemoveRepo(null);
+            void rpc("removeRepository", { repository: id }).catch(() => {});
+          }}
+        />
       )}
     </div>
   );
@@ -325,10 +364,12 @@ function ExtensionRowCard({
   row,
   offline,
   busy,
+  onRequestRemove,
 }: {
   row: ExtensionRow;
   offline: boolean;
   busy: boolean;
+  onRequestRemove: (row: ExtensionRow) => void;
 }) {
   const version =
     row.status === "UPDATE"
@@ -368,7 +409,7 @@ function ExtensionRowCard({
           <button
             type="button"
             disabled={busy}
-            onClick={() => rpc("removeExtension", { pkg: row.pkg })}
+            onClick={() => onRequestRemove(row)}
             className="h-8 rounded-full border border-[var(--border-hairline)] px-3.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
           >
             Remove

@@ -22,8 +22,11 @@ internal object HiddenShelfPin {
 
     fun matches(pin: String, record: String): Boolean {
         if (!isValid(pin)) return false
-        val (salt, expected) = record.split(':', limit = 2)
-        return MessageDigest.isEqual(decoder.decode(expected), derive(pin, decoder.decode(salt)))
+        val parts = record.split(':', limit = 2)
+        if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return false
+        return runCatching {
+            MessageDigest.isEqual(decoder.decode(parts[1]), derive(pin, decoder.decode(parts[0])))
+        }.getOrDefault(false)
     }
 
     private fun derive(pin: String, salt: ByteArray): ByteArray {

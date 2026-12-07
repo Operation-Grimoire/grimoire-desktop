@@ -406,4 +406,6 @@ export interface DaemonSnapshot {
   hostApi: string | null;
   state: ReaderState | null;
   startupError: string | null;
+  exited?: boolean;
+  exitError?: string | null;
 }

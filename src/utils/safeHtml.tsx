@@ -1,4 +1,5 @@
 import React from "react";
+import { openExternalUrl } from "../api/client";
 
 /**
  * Inline and one-letter tags only count as markup with no attributes or with name=value
@@ -68,20 +69,38 @@ const BLOCK_TAGS = new Set([
   "section", "article", "tr", "hr", "blockquote", "table", "tbody", "thead", "dl", "dt", "dd",
 ]);
 
+const CELL_TAGS = new Set(["td", "th"]);
+
 const isBlock = (node: ChildNode | null) =>
   node?.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has((node as Element).tagName.toLowerCase());
 
+const isCell = (node: ChildNode | null) =>
+  node?.nodeType === Node.ELEMENT_NODE && CELL_TAGS.has((node as Element).tagName.toLowerCase());
+
 /**
- * Source formatting between blocks ("</p>
-<p>", list indentation) is dropped: under
- * white-space: pre-line it would add a blank line on top of the block spacing.
+ * Source formatting between blocks ("</p>\n<p>", list indentation), inside block edges
+ * ("<p>\n  First paragraph.\n</p>"), and between table cells ("<tr>\n  <td>...</td>\n</tr>")
+ * is trimmed: under white-space: pre-line it would add spurious blank lines.
  */
 function convertChildren(parent: Element, key: string): React.ReactNode[] {
-  return Array.from(parent.childNodes).map((child, idx) => {
+  const parentTag = parent.tagName.toLowerCase();
+  const parentIsBlock = BLOCK_TAGS.has(parentTag) || CELL_TAGS.has(parentTag);
+  const parentIsRow = parentTag === "tr";
+  const nodes = Array.from(parent.childNodes);
+
+  return nodes.map((child, idx) => {
     if (child.nodeType === Node.TEXT_NODE) {
       let text = child.textContent ?? "";
-      if (isBlock(child.previousSibling)) text = text.replace(/^\s+/, "");
-      if (isBlock(child.nextSibling)) text = text.replace(/\s+$/, "");
+      if (parentIsRow && /^\s*$/.test(text)) return null;
+      if (isCell(child.previousSibling) || isCell(child.nextSibling)) {
+        if (/^\s*$/.test(text)) return null;
+      }
+      if (isBlock(child.previousSibling) || (parentIsBlock && idx === 0)) {
+        text = text.replace(/^\s+/, "");
+      }
+      if (isBlock(child.nextSibling) || (parentIsBlock && idx === nodes.length - 1)) {
+        text = text.replace(/\s+$/, "");
+      }
       return text || null;
     }
     return convertNode(child, `${key}-${idx}`);
@@ -120,22 +139,37 @@ function convertNode(node: ChildNode, key: string): React.ReactNode {
       return <sup key={key}>{children}</sup>;
     case "code":
       return (
-        <code key={key} className="rounded bg-black/15 px-1 py-0.5 font-mono text-[0.9em]">
+        <code key={key} className="rounded bg-current/10 px-1 py-0.5 font-mono text-[0.9em]">
           {children}
         </code>
+      );
+    case "h1":
+    case "h2":
+    case "h3":
+      return (
+        <span key={key} className="mb-2 mt-3 block text-[1.15em] font-semibold leading-snug first:mt-0 last:mb-0">
+          {children}
+        </span>
+      );
+    case "h4":
+    case "h5":
+    case "h6":
+      return (
+        <span key={key} className="mb-1.5 mt-2.5 block font-semibold first:mt-0 last:mb-0">
+          {children}
+        </span>
+      );
+    case "li":
+      return (
+        <span key={key} className="mb-1 block pl-4 before:mr-2 before:inline-block before:-ml-3 before:opacity-60 before:content-['•'] last:mb-0">
+          {children}
+        </span>
       );
     // Block spans, not <p>/<div>: the reader already wraps each page in a <p>.
     case "p":
     case "div":
-    case "li":
     case "ul":
     case "ol":
-    case "h1":
-    case "h2":
-    case "h3":
-    case "h4":
-    case "h5":
-    case "h6":
     case "center":
     case "pre":
     case "section":
@@ -177,7 +211,17 @@ function convertNode(node: ChildNode, key: string): React.ReactNode {
       const href = el.getAttribute("href")?.trim() ?? "";
       if (href.startsWith("https://") || href.startsWith("http://")) {
         return (
-          <a key={key} href={href} target="_blank" rel="noreferrer noopener">
+          <a
+            key={key}
+            href={href}
+            target="_blank"
+            rel="noreferrer noopener"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              void openExternalUrl(href).catch(() => {});
+            }}
+          >
             {children}
           </a>
         );

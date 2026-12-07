@@ -4,7 +4,6 @@ import { save } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
   Bookmark,
-  BookOpen,
   Check,
   CheckCheck,
   Download,
@@ -20,7 +19,6 @@ import {
   Star,
   Trash2,
   User,
-  X,
 } from "lucide-react";
 import type { Chapter, ChapterSort, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -28,6 +26,9 @@ import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { NewChapterAlertsButton } from "../components/NewChapterAlertsButton";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ModalDialog } from "../components/ModalDialog";
+import { CoverImage } from "../components/CoverImage";
 
 const CHAPTER_SORTS: { id: ChapterSort; label: string }[] = [
   { id: "NUMBER_ASC", label: "Chapter # ↑" },
@@ -56,6 +57,8 @@ export function BookDetailView({
     chapter: Chapter;
     indexInReadingOrder: number;
   } | null>(null);
+  const [confirmDeleteUrls, setConfirmDeleteUrls] = useState<string[] | null>(null);
+  const [confirmResetOverrides, setConfirmResetOverrides] = useState(false);
 
   // Edit metadata form state
   const [editTitle, setEditTitle] = useState("");
@@ -67,9 +70,24 @@ export function BookDetailView({
 
   useEffect(() => {
     const close = () => setChapterMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (chapterMenu || showRatingPicker || showCategoryPicker || showBulkMenu) {
+        e.preventDefault();
+        e.stopPropagation();
+        setChapterMenu(null);
+        setShowRatingPicker(false);
+        setShowCategoryPicker(false);
+        setShowBulkMenu(false);
+      }
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, []);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [chapterMenu, showRatingPicker, showCategoryPicker, showBulkMenu]);
 
   const orderedChapters = useMemo(() => book?.chapters ?? [], [book?.chapters]);
   // Reading-order position by url; a per-row findIndex was quadratic on long novels.
@@ -265,13 +283,7 @@ export function BookDetailView({
           {/* Editorial hero */}
           <div className="flex flex-col gap-6 sm:flex-row">
             <div className="relative h-[228px] w-[152px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-md">
-              {cover ? (
-                <img src={cover} alt={book.novel.title} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center text-[var(--text-muted)]">
-                  <BookOpen className="h-8 w-8 opacity-40" />
-                </div>
-              )}
+              <CoverImage src={cover} alt={book.novel.title} iconClassName="h-8 w-8 opacity-40" loading="eager" />
             </div>
 
             <div className="flex min-w-0 flex-1 flex-col justify-between py-0.5">
@@ -597,7 +609,7 @@ export function BookDetailView({
                           type="button"
                           onClick={() => {
                             setShowBulkMenu(false);
-                            rpc("deleteDownloads", { chapterUrls: allDownloadedUrls });
+                            setConfirmDeleteUrls(allDownloadedUrls);
                           }}
                           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)]"
                         >
@@ -694,7 +706,7 @@ export function BookDetailView({
                             type="button"
                             title={isLocal ? "Saved offline" : "Saved offline (click to delete download)"}
                             disabled={isLocal}
-                            onClick={() => rpc("deleteDownloads", { chapterUrls: [ch.url] })}
+                            onClick={() => setConfirmDeleteUrls([ch.url])}
                             className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                           >
                             <Check className="h-3.5 w-3.5" />
@@ -767,7 +779,7 @@ export function BookDetailView({
               onClick={() => {
                 const url = chapterMenu.chapter.url;
                 setChapterMenu(null);
-                rpc("deleteDownloads", { chapterUrls: [url] });
+                setConfirmDeleteUrls([url]);
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)]"
             >
@@ -794,88 +806,15 @@ export function BookDetailView({
 
       {/* Edit Metadata & Cover Override modal */}
       {showEditModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs">
-          <div className="flex max-h-[85vh] w-[500px] flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-              <h3 className="text-[15px] font-semibold">Edit book metadata</h3>
+        <ModalDialog
+          title="Edit book metadata"
+          onClose={() => setShowEditModal(false)}
+          widthClass="w-[500px] max-w-[calc(100vw-32px)]"
+          footer={
+            <>
               <button
                 type="button"
-                onClick={() => setShowEditModal(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-5 flex flex-col gap-3.5 text-[12.5px]">
-              <p className="text-[12px] text-[var(--text-secondary)]">
-                Leave any field blank to use the source's original value. Custom values survive source refreshes.
-              </p>
-              <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-secondary)]">Title</span>
-                <input
-                  value={editTitle}
-                  onChange={(e) => setEditTitle(e.target.value)}
-                  placeholder={book.sourceNovel.title}
-                  className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-secondary)]">Author</span>
-                <input
-                  value={editAuthor}
-                  onChange={(e) => setEditAuthor(e.target.value)}
-                  placeholder={book.sourceNovel.author ?? "Unknown"}
-                  className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-secondary)]">Status</span>
-                <select
-                  value={editStatus}
-                  onChange={(e) => setEditStatus(e.target.value)}
-                  className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="">Source default ({book.sourceNovel.status})</option>
-                  <option value="ONGOING">Ongoing</option>
-                  <option value="COMPLETED">Completed</option>
-                  <option value="ON_HIATUS">On hiatus</option>
-                  <option value="CANCELLED">Cancelled</option>
-                  <option value="UNKNOWN">Unknown</option>
-                </select>
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-secondary)]">Genres (comma-separated)</span>
-                <input
-                  value={editGenres}
-                  onChange={(e) => setEditGenres(e.target.value)}
-                  placeholder={book.sourceNovel.genres.join(", ") || "Fantasy, Sci-Fi"}
-                  className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-secondary)]">Custom cover URL</span>
-                <input
-                  value={editCover}
-                  onChange={(e) => setEditCover(e.target.value)}
-                  placeholder={book.sourceNovel.thumbnailUrl ?? "https://…"}
-                  className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[var(--text-secondary)]">Synopsis</span>
-                <textarea
-                  rows={4}
-                  value={editDesc}
-                  onChange={(e) => setEditDesc(e.target.value)}
-                  placeholder={book.sourceNovel.description ?? "Synopsis…"}
-                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 focus:border-[var(--accent)] focus:outline-none"
-                />
-              </label>
-            </div>
-            <div className="flex items-center justify-between border-t border-[var(--border-hairline)] px-5 py-3.5">
-              <button
-                type="button"
-                onClick={resetOverrides}
+                onClick={() => setConfirmResetOverrides(true)}
                 className="text-[12.5px] font-medium text-[var(--danger)] hover:underline"
               >
                 Reset all overrides
@@ -884,21 +823,121 @@ export function BookDetailView({
                 <button
                   type="button"
                   onClick={() => setShowEditModal(false)}
-                  className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px]"
+                  className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] hover:bg-[var(--row-hover)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={saveOverrides}
-                  className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)]"
+                  className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] hover:opacity-90"
                 >
                   Save
                 </button>
               </div>
-            </div>
+            </>
+          }
+        >
+          <div className="flex flex-col gap-3.5 text-[12.5px]">
+            <p className="text-[12px] text-[var(--text-secondary)]">
+              Leave any field blank to use the source's original value. Custom values survive source refreshes.
+            </p>
+            <label className="flex flex-col gap-1">
+              <span className="text-[var(--text-secondary)]">Title</span>
+              <input
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                placeholder={book.sourceNovel.title}
+                className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[var(--text-secondary)]">Author</span>
+              <input
+                value={editAuthor}
+                onChange={(e) => setEditAuthor(e.target.value)}
+                placeholder={book.sourceNovel.author ?? "Unknown"}
+                className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[var(--text-secondary)]">Status</span>
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value)}
+                className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
+              >
+                <option value="">
+                  Source default ({book.sourceNovel.status.toLowerCase().replace(/_/g, " ")})
+                </option>
+                <option value="ONGOING">Ongoing</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="ON_HIATUS">On hiatus</option>
+                <option value="CANCELLED">Cancelled</option>
+                <option value="UNKNOWN">Unknown</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[var(--text-secondary)]">Genres (comma-separated)</span>
+              <input
+                value={editGenres}
+                onChange={(e) => setEditGenres(e.target.value)}
+                placeholder={book.sourceNovel.genres.join(", ") || "Fantasy, Sci-Fi"}
+                className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[var(--text-secondary)]">Custom cover URL</span>
+              <input
+                value={editCover}
+                onChange={(e) => setEditCover(e.target.value)}
+                placeholder={book.sourceNovel.thumbnailUrl ?? "https://…"}
+                className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[var(--text-secondary)]">Synopsis</span>
+              <textarea
+                rows={4}
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                placeholder={book.sourceNovel.description ?? "Synopsis…"}
+                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 focus:border-[var(--accent)] focus:outline-none"
+              />
+            </label>
           </div>
-        </div>
+        </ModalDialog>
+      )}
+
+      {confirmDeleteUrls && (
+        <ConfirmDialog
+          title={
+            confirmDeleteUrls.length === 1
+              ? "Delete downloaded chapter?"
+              : `Delete ${confirmDeleteUrls.length} downloaded chapters?`
+          }
+          message="Saved offline chapter files will be removed. Reading progress stays intact."
+          confirmLabel="Delete"
+          onCancel={() => setConfirmDeleteUrls(null)}
+          onConfirm={() => {
+            const urls = confirmDeleteUrls;
+            setConfirmDeleteUrls(null);
+            void rpc("deleteDownloads", { chapterUrls: urls }).catch(() => {});
+          }}
+        />
+      )}
+
+      {confirmResetOverrides && (
+        <ConfirmDialog
+          title="Reset all metadata overrides?"
+          message="Custom title, author, status, genres, cover URL, and synopsis will revert to the source values."
+          confirmLabel="Reset"
+          onCancel={() => setConfirmResetOverrides(false)}
+          onConfirm={() => {
+            setConfirmResetOverrides(false);
+            resetOverrides();
+          }}
+        />
       )}
     </div>
   );

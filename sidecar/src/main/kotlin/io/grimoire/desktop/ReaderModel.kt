@@ -649,7 +649,7 @@ class ReaderModel(
         check(source is ChapterListSource || source is CursorPaginatedSource) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(novel)
         requireVisible(NovelKey(loaded.sourceId, details.url))
-        val chapters = sourceChapters(source, details)
+        val chapters = sourceChapters(source, details).distinctBy { it.url }
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
         val book = library.remember(NovelKey(loaded.sourceId, details.url), details, chapters)
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = View.BROWSE) }
@@ -814,10 +814,12 @@ class ReaderModel(
     }
 
     /** Applies immediately; the save runs in the background and reports a failure as an error. */
-    fun setReaderSettings(settings: DesktopReaderSettings) {
+    fun setReaderSettings(settings: DesktopReaderSettings) = changeReaderSettings { settings }
+
+    fun changeReaderSettings(update: (DesktopReaderSettings) -> DesktopReaderSettings) {
         synchronized(operationLock) {
             if (closing.get() || restoringReaderSettings) return
-            val value = settings.normalized()
+            val value = update(state.value.readerSettings).normalized()
             mutable.update { it.copy(readerSettings = value) }
             settingsScope.launch {
                 try { library.setReaderSettings(value) }
@@ -825,6 +827,12 @@ class ReaderModel(
                     mutable.update { it.copy(error = "Could not save reader settings: ${failure.message ?: failure.javaClass.simpleName}") }
                 }
             }
+        }
+    }
+
+    fun clearError() {
+        synchronized(operationLock) {
+            if (state.value.error != null) mutable.update { it.copy(error = null) }
         }
     }
 
@@ -1741,7 +1749,7 @@ class ReaderModel(
         check(pages.any {
             when (val content = it.content) {
                 is PageContent.Text -> content.text.isNotBlank()
-                is PageContent.Image -> book.key.sourceId == ANDROID_LOCAL_SOURCE_ID && content.url.isNotBlank()
+                is PageContent.Image -> content.url.isNotBlank()
                 is PageContent.Separator -> false
             }
         }) { "The chapter has no readable content" }
