@@ -66,7 +66,7 @@ export function ModalDialog({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className={`flex max-h-[85vh] flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl outline-none ${widthClass}`}
+        className={`flex max-h-[85vh] flex-col rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl outline-none animate-modal-enter ${widthClass}`}
       >
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
           <h3 id={titleId} className="text-[15px] font-semibold text-[var(--text-primary)]">

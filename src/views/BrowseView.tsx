@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -7,6 +7,8 @@ import { SearchPill } from "../components/SearchPill";
 import { CoverCard } from "../components/CoverCard";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
+import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
+import { useScrollMemory } from "../utils/scrollMemory";
 
 const MODE_META: Record<BrowseMode, { label: string; icon: typeof Flame }> = {
   POPULAR: { label: "Popular", icon: Flame },
@@ -23,6 +25,12 @@ export function BrowseView({
 }) {
   const [queryInput, setQueryInput] = useState(state.browseQuery);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const gridScrollRef = useScrollMemory(`browse:${state.browseSource ?? "none"}:${state.browseMode ?? "none"}`);
+  const showSkeleton = useDelayedLoading(state.busy && state.novels.length === 0, 200);
+  const libraryKeys = useMemo(
+    () => new Set(state.library.map((b) => `${b.sourceId}:${b.novelUrl}`)),
+    [state.library],
+  );
   const filters = state.browseModes.includes("SEARCH") ? state.browseFilters : null;
   const filtered = filters?.applied === true && state.browseMode === "SEARCH";
 
@@ -83,7 +91,12 @@ export function BrowseView({
             />
           </div>
         ) : (
-          <GlobalSearchPanel search={state.globalSearch} coverBaseUrl={coverBaseUrl} busy={state.busy} />
+          <GlobalSearchPanel
+            search={state.globalSearch}
+            coverBaseUrl={coverBaseUrl}
+            busy={state.busy}
+            libraryKeys={libraryKeys}
+          />
         )
       ) : state.sourceName == null ? (
         <div className="flex-1 overflow-y-auto animate-view-enter">
@@ -195,8 +208,10 @@ export function BrowseView({
           </div>
 
           {/* Grid */}
-          <div className="flex-1 overflow-y-auto px-6 py-5">
-            {state.novels.length === 0 && !state.busy ? (
+          <div ref={gridScrollRef} className="flex-1 overflow-y-auto px-6 py-5">
+            {showSkeleton ? (
+              <CoverGridSkeleton />
+            ) : state.novels.length === 0 && !state.busy ? (
               <EmptyState
                 icon={Compass}
                 title={
@@ -224,6 +239,9 @@ export function BrowseView({
                       key={novel.url}
                       title={novel.title}
                       imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
+                      inLibrary={Boolean(
+                        state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`),
+                      )}
                       onClick={() => rpc("details", { novelUrl: novel.url })}
                     />
                   ))}
@@ -259,11 +277,15 @@ export function BrowseView({
 }
 
 function GlobalSearchPanel({
-  search, coverBaseUrl, busy,
+  search,
+  coverBaseUrl,
+  busy,
+  libraryKeys,
 }: {
   search: NonNullable<ReaderState["globalSearch"]>;
   coverBaseUrl: string | null;
   busy: boolean;
+  libraryKeys: Set<string>;
 }) {
   const [query, setQuery] = useState(search.query);
   useEffect(() => {
@@ -296,10 +318,15 @@ function GlobalSearchPanel({
             {result.error && <p className="mb-2 text-sm text-[var(--text-secondary)]">{result.error}</p>}
             <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-4 gap-y-5">
               {result.novels.map((novel) => (
-                <CoverCard key={novel.url} title={novel.title} imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
+                <CoverCard
+                  key={novel.url}
+                  title={novel.title}
+                  imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
+                  inLibrary={libraryKeys.has(`${result.sourceId}:${novel.url}`)}
                   onClick={() => {
                     if (!busy) void rpc("openSearchResult", { sourceId: result.sourceId, novelUrl: novel.url });
-                  }} />
+                  }}
+                />
               ))}
             </div>
           </section>

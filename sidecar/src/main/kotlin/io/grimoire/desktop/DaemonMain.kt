@@ -456,7 +456,11 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     }))
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))
     .put("novels", JSONArray(novels.map { it.toJson() }))
-    .put("book", book?.toJson(includeChapters = true) ?: JSONObject.NULL)
+    .put("book", book?.toJson(
+        includeChapters = true,
+        downloadStatuses = bookDownloadStatuses,
+        activeChapterKey = downloadQueue.active?.key?.takeIf { !downloadQueue.paused && !offline },
+    ) ?: JSONObject.NULL)
     .put("chapter", chapter?.toJson() ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
         val obj = JSONObject().put("ordinal", mapped.canonicalOrdinal)
@@ -560,6 +564,8 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             JSONObject()
                 .put("id", item.id.toString())
                 .put("sourceId", item.key.novel.sourceId.toString())
+                .put("novelUrl", item.key.novel.url)
+                .put("chapterUrl", item.key.url)
                 .put("bookTitle", item.bookTitle)
                 .put("chapterTitle", item.chapterTitle)
                 .put("status", item.status.name)
@@ -712,7 +718,11 @@ private fun Chapter.toJson(): JSONObject = JSONObject()
     .put("uploadDate", uploadDate)
     .put("locked", locked)
 
-private fun SavedBook.toJson(includeChapters: Boolean): JSONObject {
+private fun SavedBook.toJson(
+    includeChapters: Boolean,
+    downloadStatuses: Map<String, QueuedDownloadStatus> = emptyMap(),
+    activeChapterKey: ChapterKey? = null,
+): JSONObject {
     val chapterUrls = chapters.mapTo(HashSet(chapters.size)) { it.url }
     val readableUrls = chapters.asSequence().filter { !it.locked }.mapTo(HashSet(chapters.size)) { it.url }
     val downloadedCount = downloaded.count { it in chapterUrls }
@@ -758,9 +768,14 @@ private fun SavedBook.toJson(includeChapters: Boolean): JSONObject {
     if (includeChapters) {
         val ordered = readingOrder(chapters)
         obj.put("chapters", JSONArray(ordered.map { ch ->
+            val queueStatus = when {
+                activeChapterKey != null && activeChapterKey.novel == key && activeChapterKey.url == ch.url -> "DOWNLOADING"
+                else -> downloadStatuses[ch.url]?.name
+            }
             ch.toJson()
                 .put("downloaded", ch.url in downloaded)
                 .put("read", ch.url in readChapters)
+                .put("queueStatus", queueStatus ?: JSONObject.NULL)
         }))
     }
     return obj

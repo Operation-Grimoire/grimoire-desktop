@@ -6,6 +6,10 @@ import { HeaderBar } from "../components/HeaderBar";
 import { EmptyState } from "../components/EmptyState";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverImage } from "../components/CoverImage";
+import { ToggleSwitch } from "../components/ToggleSwitch";
+import { useScrollMemory } from "../utils/scrollMemory";
+
+export { ToggleSwitch };
 
 export function HistoryView({
   state,
@@ -14,6 +18,7 @@ export function HistoryView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
+  const scrollRef = useScrollMemory("history");
   const [confirmClear, setConfirmClear] = useState(false);
 
   const coverByNovel = useMemo(() => {
@@ -67,7 +72,7 @@ export function HistoryView({
         }
       />
 
-      <div className="flex-1 overflow-y-auto animate-view-enter">
+      <div ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[780px] px-6 py-5">
           {/* Recording toggle card */}
           <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/70 px-4 py-3.5">
@@ -171,35 +176,5 @@ export function HistoryView({
         />
       )}
     </div>
-  );
-}
-
-export function ToggleSwitch({
-  checked,
-  onChange,
-  label,
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  /** Accessible name; the switch itself has no visible text. */
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-150 ${
-        checked ? "bg-[var(--accent)]" : "bg-[var(--border-strong)]"
-      }`}
-    >
-      <span
-        className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-          checked ? "translate-x-4" : "translate-x-0"
-        }`}
-      />
-    </button>
   );
 }

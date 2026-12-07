@@ -114,6 +114,7 @@ export interface Chapter {
   locked: boolean;
   downloaded?: boolean;
   read?: boolean;
+  queueStatus?: "DOWNLOADING" | "QUEUED" | "FAILED" | null;
 }
 
 export interface ReadPosition {
@@ -319,6 +320,8 @@ export interface DesktopReaderSettings {
 export interface DownloadQueueItem {
   id: string;
   sourceId: string;
+  novelUrl?: string;
+  chapterUrl?: string;
   bookTitle: string;
   chapterTitle: string;
   status: "QUEUED" | "FAILED";

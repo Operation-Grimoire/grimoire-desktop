@@ -18,6 +18,7 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
         <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
         <input
           ref={ref}
+          data-search-input="true"
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
@@ -25,6 +26,14 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
             if (e.key === "Enter" && onSubmit) {
               e.preventDefault();
               onSubmit();
+            } else if (e.key === "Escape") {
+              if (value) {
+                e.preventDefault();
+                e.stopPropagation();
+                onChange("");
+              } else {
+                (e.currentTarget as HTMLInputElement).blur();
+              }
             }
           }}
           placeholder={placeholder}

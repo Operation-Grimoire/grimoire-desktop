@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
 import { useChapterAlerts } from "./api/chapterAlerts";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
+import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
+import { ShortcutsModal } from "./components/ShortcutsModal";
+import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
 import { BookDetailView } from "./views/BookDetailView";
-import { ReaderView } from "./views/ReaderView";
+import { READER_THEMES, ReaderView, resolveReaderTheme } from "./views/ReaderView";
 import { HistoryView } from "./views/HistoryView";
 import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
@@ -19,19 +23,43 @@ import { SettingsView } from "./views/SettingsView";
 export default function App() {
   const [state, setState] = useState<ReaderState | null>(null);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
+  const [hostApi, setHostApi] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [engineExited, setEngineExited] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [showBusyBar, setShowBusyBar] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+  const [switchingChapter, setSwitchingChapter] = useState(false);
+  const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [systemDark, setSystemDark] = useState(() =>
     window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
 
   const viewRef = useRef<ViewName | null>(null);
   viewRef.current = state?.view ?? null;
+  const hasDownloadsRef = useRef<boolean>(false);
+  hasDownloadsRef.current = Boolean(state?.downloadQueue);
+  const showShortcutsRef = useRef<boolean>(false);
+  showShortcutsRef.current = showShortcuts;
+  const sawChapterSwitchBusyRef = useRef<boolean>(false);
+  const switchStartChapterUrlRef = useRef<string | null>(null);
+  const currentChapterUrlRef = useRef<string | null>(null);
+  currentChapterUrlRef.current = state?.chapter?.url ?? null;
   const generationRef = useRef<number>(0);
+
+  const beginChapterSwitch = useCallback(() => {
+    sawChapterSwitchBusyRef.current = false;
+    switchStartChapterUrlRef.current = currentChapterUrlRef.current;
+    setSwitchingChapter(true);
+  }, []);
+
+  const endChapterSwitch = useCallback(() => {
+    sawChapterSwitchBusyRef.current = false;
+    switchStartChapterUrlRef.current = null;
+    setSwitchingChapter(false);
+  }, []);
 
   // New-chapter notifications from library updates.
   useChapterAlerts(state?.chapterAlerts);
@@ -61,6 +89,7 @@ export default function App() {
         if (gen > 0 && gen < generationRef.current) return;
         if (gen > generationRef.current) generationRef.current = gen;
         setCoverBaseUrl(info.coverBaseUrl);
+        setHostApi(info.hostApi ?? null);
         setStartupError(null);
         setEngineExited(null);
         setErrorDetails(null);
@@ -91,6 +120,7 @@ export default function App() {
         if (snapGen > 0 && snapGen < generationRef.current) return;
         if (snapGen > generationRef.current) generationRef.current = snapGen;
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
+        setHostApi(snap.hostApi ?? null);
         if (snap.state) setState(snap.state);
         if (snap.startupError) setStartupError(snap.startupError);
         if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
@@ -113,12 +143,17 @@ export default function App() {
         ? false
         : systemDark;
 
-  // Apply theme & palette CSS variables immediately.
+  // Apply theme, palette & optional AMOLED black CSS variables immediately.
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = resolvedDark ? "dark" : "light";
     root.dataset.palette = state?.appearance.colorTheme ?? "DEFAULT";
-  }, [resolvedDark, state?.appearance.colorTheme]);
+    if (resolvedDark && desktopPrefs.amoledBlack) {
+      root.dataset.amoled = "true";
+    } else {
+      delete root.dataset.amoled;
+    }
+  }, [resolvedDark, state?.appearance.colorTheme, desktopPrefs.amoledBlack]);
 
   // Debounce top loading bar so sub-180ms actions never flicker.
   useEffect(() => {
@@ -130,30 +165,148 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [state?.busy]);
 
-  // Desktop keyboard shortcuts (bound once; respects open dialogs and form inputs).
+  // Clear chapter-switch transition once the load settles, chapter changes, view leaves READER,
+  // or no busy transition arrives (e.g. no-op at first/last chapter or conflated instant switch).
   useEffect(() => {
+    if (!switchingChapter) return;
+    if (state?.busy) {
+      sawChapterSwitchBusyRef.current = true;
+      return;
+    }
+    const chapterChanged =
+      state?.view === "READER" &&
+      state.chapter?.url != null &&
+      state.chapter.url !== switchStartChapterUrlRef.current;
+    if (sawChapterSwitchBusyRef.current || chapterChanged || state?.view !== "READER") {
+      sawChapterSwitchBusyRef.current = false;
+      switchStartChapterUrlRef.current = null;
+      setSwitchingChapter(false);
+      return;
+    }
+    // Safety fallback if the RPC was a no-op (first/last chapter) and never transitioned to busy.
+    const id = window.setTimeout(() => {
+      if (!sawChapterSwitchBusyRef.current) {
+        switchStartChapterUrlRef.current = null;
+        setSwitchingChapter(false);
+      }
+    }, 350);
+    return () => window.clearTimeout(id);
+  }, [switchingChapter, state?.busy, state?.view, state?.chapter?.url]);
+
+  const showChapterSwitchShell = Boolean(
+    switchingChapter && state?.view === "BOOK" && state?.busy,
+  );
+  const showChapterSwitchSkeleton = useDelayedLoading(showChapterSwitchShell, 200);
+
+  // Desktop keyboard & mouse-back shortcuts.
+  useEffect(() => {
+    const navigateByIndex = (digit: number) => {
+      const order: ViewName[] = hasDownloadsRef.current
+        ? ["LIBRARY", "UPDATES", "DOWNLOADS", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"]
+        : ["LIBRARY", "UPDATES", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"];
+      const target = order[digit - 1];
+      if (!target) return;
+      if (viewRef.current === "READER") flushReaderBeforeNavigate();
+      const methodMap: Record<string, string> = {
+        LIBRARY: "showLibrary",
+        UPDATES: "showUpdates",
+        DOWNLOADS: "showDownloads",
+        BROWSE: "showBrowse",
+        HISTORY: "showHistory",
+        EXTENSIONS: "showExtensions",
+        SETTINGS: "showSettings",
+      };
+      const method = methodMap[target];
+      if (method) void rpc(method).catch(() => {});
+    };
+
+    const toggleFullscreen = async () => {
+      try {
+        const win = getCurrentWindow();
+        const isFs = await win.isFullscreen();
+        await win.setFullscreen(!isFs);
+      } catch {
+        // Ignore on platforms where fullscreen API is unavailable.
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
+      const view = viewRef.current;
+
+      if (e.key === "F11") {
+        e.preventDefault();
+        void toggleFullscreen();
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       const typing =
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
         target?.tagName === "SELECT" ||
         target?.isContentEditable;
-      if (typing) return;
-
-      const view = viewRef.current;
-      if (!view) return;
 
       const hasOpenOverlay = Boolean(
         document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
       );
 
-      if (e.key === "Escape" && !hasOpenOverlay && (view === "BOOK" || view === "READER")) {
+      // Ctrl/Cmd+F focuses the active view's search input if no dialog is open.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && e.key.toLowerCase() === "f") {
+        const input = document.querySelector<HTMLInputElement>('[data-search-input="true"]');
+        if (input) {
+          e.preventDefault();
+          input.focus();
+          input.select();
+        }
+        return;
+      }
+
+      if (typing || !view) return;
+
+      // Ctrl/Cmd+1..7 jumps between primary sidebar sections.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && /^[1-7]$/.test(e.key)) {
+        e.preventDefault();
+        navigateByIndex(Number(e.key));
+        return;
+      }
+
+      // Quick search focus with `/`.
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey && !hasOpenOverlay && view !== "READER") {
+        const input = document.querySelector<HTMLInputElement>('[data-search-input="true"]');
+        if (input) {
+          e.preventDefault();
+          input.focus();
+          input.select();
+        }
+        return;
+      }
+
+      // Keyboard shortcuts cheat sheet toggle with `?`.
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (showShortcutsRef.current) {
+          e.preventDefault();
+          setShowShortcuts(false);
+          return;
+        }
+        if (!hasOpenOverlay) {
+          e.preventDefault();
+          setShowShortcuts(true);
+          return;
+        }
+      }
+
+      // Alt+ArrowLeft or Cmd+[ navigates back.
+      const isBackCombo =
+        (e.altKey && e.key === "ArrowLeft") || (e.metaKey && !e.ctrlKey && e.key === "[");
+      if ((isBackCombo || e.key === "Escape") && !hasOpenOverlay && (view === "BOOK" || view === "READER")) {
         e.preventDefault();
         if (view === "READER") flushReaderBeforeNavigate();
         void rpc("back").catch(() => {});
-      } else if (
+        return;
+      }
+
+      if (
         e.key === "ArrowLeft" &&
         !e.ctrlKey &&
         !e.metaKey &&
@@ -163,7 +316,8 @@ export default function App() {
       ) {
         e.preventDefault();
         flushReaderBeforeNavigate();
-        void rpc("readPrevious").catch(() => {});
+        beginChapterSwitch();
+        void rpc("readPrevious").catch(endChapterSwitch);
       } else if (
         e.key === "ArrowRight" &&
         !e.ctrlKey &&
@@ -174,12 +328,32 @@ export default function App() {
       ) {
         e.preventDefault();
         flushReaderBeforeNavigate();
-        void rpc("readNext").catch(() => {});
+        beginChapterSwitch();
+        void rpc("readNext").catch(endChapterSwitch);
       }
     };
+
+    const onMouseUp = (e: MouseEvent) => {
+      // Standard mouse Back side-button (button 3).
+      if (e.button !== 3) return;
+      const view = viewRef.current;
+      if (view !== "BOOK" && view !== "READER") return;
+      const hasOpenOverlay = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
+      );
+      if (hasOpenOverlay) return;
+      e.preventDefault();
+      if (view === "READER") flushReaderBeforeNavigate();
+      void rpc("back").catch(() => {});
+    };
+
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [beginChapterSwitch, endChapterSwitch]);
 
   const handleRestartEngine = async () => {
     if (restarting) return;
@@ -294,22 +468,50 @@ export default function App() {
 
   return (
     <div className="relative flex h-full w-full overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-      {/* Subtle debounced loading hairline */}
+      {/* Smooth indeterminate debounced loading hairline */}
       {showBusyBar && (
-        <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-transparent">
-          <div className="h-full w-1/3 animate-pulse bg-[var(--accent)]" />
+        <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-[var(--accent-soft)]">
+          <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-busy-sweep" />
         </div>
       )}
 
       {state.view === "READER" ? (
         <main className="h-full w-full">
-          <ReaderView state={state} coverBaseUrl={coverBaseUrl} appDark={resolvedDark} />
+          <ReaderView
+            state={state}
+            coverBaseUrl={coverBaseUrl}
+            appDark={resolvedDark}
+            onChapterSwitchStart={beginChapterSwitch}
+            onChapterSwitchFail={endChapterSwitch}
+          />
         </main>
+      ) : showChapterSwitchShell ? (
+        (() => {
+          const readerTheme = resolveReaderTheme(
+            state.readerSettings.colorTheme,
+            resolvedDark,
+            desktopPrefs.amoledBlack,
+          );
+          const palette = READER_THEMES[readerTheme];
+          return (
+            <main
+              className="h-full w-full px-6 pb-12 pt-[88px]"
+              style={{ backgroundColor: palette.bg, color: palette.fg }}
+            >
+              {showChapterSwitchSkeleton && (
+                <ReaderSkeleton maxWidth={READER_WIDTH_PX[desktopPrefs.readerWidth].px} />
+              )}
+            </main>
+          );
+        })()
       ) : (
         <>
           <Sidebar
             state={state}
             activeSection={activeSection}
+            compact={desktopPrefs.sidebarCompact}
+            onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
+            onOpenShortcuts={() => setShowShortcuts(true)}
             onNavigate={navigate}
             onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
           />
@@ -331,16 +533,30 @@ export default function App() {
               <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
             )}
             {state.view === "EXTENSIONS" && <ExtensionsView state={state} />}
-            {state.view === "SETTINGS" && <SettingsView state={state} />}
+            {state.view === "SETTINGS" && (
+              <SettingsView
+                state={state}
+                resolvedDark={resolvedDark}
+                hostApi={hostApi}
+                onOpenShortcuts={() => setShowShortcuts(true)}
+              />
+            )}
           </main>
         </>
+      )}
+
+      {showShortcuts && (
+        <ShortcutsModal
+          hasDownloads={Boolean(state.downloadQueue)}
+          onClose={() => setShowShortcuts(false)}
+        />
       )}
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-xl border border-[var(--danger)]/45 bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl"
+          className="fixed bottom-4 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-xl border border-[var(--danger)]/45 bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
         >
           <div className="flex items-center gap-3">
             <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
@@ -381,7 +597,7 @@ export default function App() {
       {!engineExited && !restarting && activeError && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex max-w-[520px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] text-[var(--text-primary)] shadow-2xl"
+          className="fixed bottom-4 left-1/2 z-50 flex max-w-[520px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
         >
           <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
           <span className="flex-1 select-text">{activeError}</span>

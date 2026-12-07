@@ -21,6 +21,7 @@ import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverImage } from "../components/CoverImage";
+import { useScrollMemory } from "../utils/scrollMemory";
 
 type Tab = "UPDATES" | "ISSUES";
 
@@ -59,6 +60,7 @@ export function UpdatesView({
   coverBaseUrl: string | null;
 }) {
   const [tab, setTab] = useState<Tab>("UPDATES");
+  const scrollRef = useScrollMemory(`updates:${tab}`);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmClearIssues, setConfirmClearIssues] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -162,7 +164,7 @@ export function UpdatesView({
         }
       />
 
-      <div className="flex-1 overflow-y-auto animate-view-enter">
+      <div key={tab} ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[820px] px-6 py-5">
           {last && !state.libraryUpdate && (
             <LastRunLine
@@ -290,7 +292,12 @@ function NovelBlock({
           )}
         </div>
       </div>
-      <div className="pb-1.5">
+      <div className="relative pb-1.5">
+        {/* Android-style ChildRail vertical connector beneath novel cover */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-3 left-[31px] top-0 w-[1.5px] rounded-full bg-[var(--border-strong)]"
+        />
         {group.entries.map((entry) => (
           <ChapterRow key={entry.id} entry={entry} busy={busy} offline={offline} />
         ))}
@@ -319,9 +326,9 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
         >
           {entry.chapterName}
         </span>
-        {entry.locked && <Badge icon={Lock}>Locked</Badge>}
-        {entry.unlocked && !entry.locked && <Badge icon={LockOpen}>Unlocked</Badge>}
-        {entry.downloaded && <Badge icon={Download}>Saved</Badge>}
+        {entry.locked && <Badge icon={Lock} tone="gold">Locked</Badge>}
+        {entry.unlocked && !entry.locked && <Badge icon={LockOpen} tone="gold">Unlocked</Badge>}
+        {entry.downloaded && <Badge icon={Download} tone="accent">Saved</Badge>}
       </button>
       <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--text-muted)]">
         {new Date(entry.foundAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
@@ -467,9 +474,23 @@ function Count({ children, tone = "accent" }: { children: ReactNode; tone?: "acc
   return <span className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${color}`}>{children}</span>;
 }
 
-function Badge({ icon: Icon, children }: { icon: typeof Lock; children: ReactNode }) {
+function Badge({
+  icon: Icon,
+  children,
+  tone = "neutral",
+}: {
+  icon: typeof Lock;
+  children: ReactNode;
+  tone?: "neutral" | "gold" | "accent";
+}) {
+  const toneClass =
+    tone === "gold"
+      ? "bg-[var(--premium-gold-soft)] text-[var(--premium-gold)]"
+      : tone === "accent"
+        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+        : "bg-[var(--bg-surface)] text-[var(--text-secondary)]";
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--bg-surface)] px-1.5 py-px text-[10.5px] text-[var(--text-secondary)]">
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10.5px] font-medium ${toneClass}`}>
       <Icon className="h-2.5 w-2.5" />
       {children}
     </span>

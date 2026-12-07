@@ -4,6 +4,9 @@ import {
   Compass,
   Download,
   History,
+  Keyboard,
+  PanelLeftClose,
+  PanelLeftOpen,
   Puzzle,
   Settings,
   WifiOff,
@@ -14,48 +17,94 @@ import { useRef, type Ref } from "react";
 import type { ReaderState, ViewName } from "../api/types";
 import { TaskMenu } from "./TaskMenu";
 
+const MOD_KEY =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    ? "Cmd"
+    : "Ctrl";
+
 interface SidebarProps {
   state: ReaderState;
   activeSection: ViewName;
+  compact: boolean;
+  onToggleCompact: () => void;
+  onOpenShortcuts: () => void;
   onNavigate: (view: ViewName) => void;
   onGoOnline: () => void;
 }
 
-export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: SidebarProps) {
+export function Sidebar({
+  state,
+  activeSection,
+  compact,
+  onToggleCompact,
+  onOpenShortcuts,
+  onNavigate,
+  onGoOnline,
+}: SidebarProps) {
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const installedCount = state.extensionRows.filter(
     (r) => r.status === "INSTALLED" || r.status === "UPDATE",
   ).length;
+  const extensionUpdates = state.extensionRows.filter((r) => r.status === "UPDATE").length;
 
   return (
     <aside
-      className="flex h-full w-[228px] shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)] px-3 pb-3"
+      className={`flex h-full shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)] pb-3 transition-[width] duration-150 ${
+        compact ? "w-[60px] px-2" : "w-[228px] px-3"
+      }`}
     >
       {/* Brand header — native window drag region */}
       <div
         data-tauri-drag-region
-        className="flex h-[52px] shrink-0 items-center gap-2.5 px-1.5"
+        className={`flex h-[52px] shrink-0 items-center ${compact ? "justify-center" : "gap-2.5 px-1.5"}`}
       >
         <div
           data-tauri-drag-region
-          className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]"
         >
           <BookOpen className="h-4 w-4 stroke-[2]" />
         </div>
-        <span
-          data-tauri-drag-region
-          className="text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]"
-        >
-          Grimoire
-        </span>
+        {!compact && (
+          <>
+            <span
+              data-tauri-drag-region
+              className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]"
+            >
+              Grimoire
+            </span>
+            <button
+              type="button"
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+              onClick={onToggleCompact}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
       </div>
 
+      {compact && (
+        <button
+          type="button"
+          title="Expand sidebar"
+          aria-label="Expand sidebar"
+          onClick={onToggleCompact}
+          className="mb-1 flex h-8 w-full items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+        >
+          <PanelLeftOpen className="h-3.5 w-3.5" />
+        </button>
+      )}
+
       {/* Primary reading sections */}
-      <nav className="mt-1 flex flex-col gap-0.5">
+      <nav aria-label="Primary navigation" className="mt-1 flex flex-col gap-0.5">
         <SidebarItem
           icon={Library}
           label="Library"
+          shortcut={`${MOD_KEY}+1`}
+          compact={compact}
           count={state.library.length}
           active={activeSection === "LIBRARY"}
           onClick={() => onNavigate("LIBRARY")}
@@ -63,29 +112,39 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
         <SidebarItem
           icon={BellDot}
           label="Updates"
+          shortcut={`${MOD_KEY}+2`}
+          compact={compact}
           count={unreadUpdates}
           spinning={state.libraryUpdate != null}
           alert={state.updateIssues.some((i) => i.severity === "ERROR")}
           active={activeSection === "UPDATES"}
           onClick={() => onNavigate("UPDATES")}
         />
-        {state.downloadQueue && <SidebarItem
-          icon={Download}
-          label="Downloads"
-          count={state.downloadQueue?.queued}
-          alert={Boolean(state.downloadQueue?.failed)}
-          active={activeSection === "DOWNLOADS"}
-          onClick={() => onNavigate("DOWNLOADS")}
-        />}
+        {state.downloadQueue && (
+          <SidebarItem
+            icon={Download}
+            label="Downloads"
+            shortcut={`${MOD_KEY}+3`}
+            compact={compact}
+            count={state.downloadQueue?.queued}
+            alert={Boolean(state.downloadQueue?.failed)}
+            active={activeSection === "DOWNLOADS"}
+            onClick={() => onNavigate("DOWNLOADS")}
+          />
+        )}
         <SidebarItem
           icon={Compass}
           label="Browse"
+          shortcut={state.downloadQueue ? `${MOD_KEY}+4` : `${MOD_KEY}+3`}
+          compact={compact}
           active={activeSection === "BROWSE"}
           onClick={() => onNavigate("BROWSE")}
         />
         <SidebarItem
           icon={History}
           label="History"
+          shortcut={state.downloadQueue ? `${MOD_KEY}+5` : `${MOD_KEY}+4`}
+          compact={compact}
           count={state.history.length}
           active={activeSection === "HISTORY"}
           onClick={() => onNavigate("HISTORY")}
@@ -99,31 +158,57 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
         <button
           type="button"
           onClick={onGoOnline}
-          className="mb-2.5 flex w-full items-center gap-2 rounded-lg border border-[var(--warn)]/25 bg-[var(--warn-soft)] px-2.5 py-2 text-left text-[12px] font-medium text-[var(--warn)] transition-colors hover:brightness-110"
+          title="Offline mode — click to go online"
+          aria-label="Offline mode — go online"
+          className={`mb-2.5 flex w-full items-center rounded-lg border border-[var(--warn)]/25 bg-[var(--warn-soft)] text-[12px] font-medium text-[var(--warn)] transition-colors hover:brightness-110 ${
+            compact ? "h-9 justify-center px-0" : "gap-2 px-2.5 py-2 text-left"
+          }`}
         >
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          <span className="flex-1">Offline</span>
-          <span className="text-[11px] opacity-80">Go online</span>
+          {!compact && (
+            <>
+              <span className="flex-1">Offline</span>
+              <span className="text-[11px] opacity-80">Go online</span>
+            </>
+          )}
         </button>
       )}
 
-      <TaskMenu state={state} fallbackFocus={extensionsButton} onOpenDownloads={() => onNavigate("DOWNLOADS")} />
+      <TaskMenu
+        state={state}
+        fallbackFocus={extensionsButton}
+        compact={compact}
+        onOpenDownloads={() => onNavigate("DOWNLOADS")}
+      />
 
       {/* Footer sections */}
-      <div className="border-t border-[var(--border-hairline)] pt-2.5 flex flex-col gap-0.5">
+      <div className="flex flex-col gap-0.5 border-t border-[var(--border-hairline)] pt-2.5">
         <SidebarItem
           icon={Puzzle}
           label="Extensions"
+          shortcut={state.downloadQueue ? `${MOD_KEY}+6` : `${MOD_KEY}+5`}
+          compact={compact}
           buttonRef={extensionsButton}
-          count={installedCount}
+          count={extensionUpdates > 0 ? extensionUpdates : installedCount}
+          highlightCount={extensionUpdates > 0}
           active={activeSection === "EXTENSIONS"}
           onClick={() => onNavigate("EXTENSIONS")}
         />
         <SidebarItem
           icon={Settings}
           label="Settings"
+          shortcut={state.downloadQueue ? `${MOD_KEY}+7` : `${MOD_KEY}+6`}
+          compact={compact}
           active={activeSection === "SETTINGS"}
           onClick={() => onNavigate("SETTINGS")}
+        />
+        <SidebarItem
+          icon={Keyboard}
+          label="Shortcuts"
+          shortcut="?"
+          compact={compact}
+          active={false}
+          onClick={onOpenShortcuts}
         />
       </div>
     </aside>
@@ -133,7 +218,10 @@ export function Sidebar({ state, activeSection, onNavigate, onGoOnline }: Sideba
 function SidebarItem({
   icon: Icon,
   label,
+  shortcut,
+  compact,
   count,
+  highlightCount = false,
   active,
   onClick,
   spinning = false,
@@ -142,36 +230,77 @@ function SidebarItem({
 }: {
   icon: typeof Library;
   label: string;
+  shortcut?: string;
+  compact: boolean;
   count?: number;
+  highlightCount?: boolean;
   active: boolean;
   spinning?: boolean;
   alert?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
   onClick: () => void;
 }) {
+  const tooltip = shortcut ? `${label} (${shortcut})` : label;
+  const compactAriaLabel = [
+    label,
+    typeof count === "number" && count > 0 ? `${count}` : null,
+    spinning ? "updating" : alert ? "has issues" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   return (
     <button
       ref={buttonRef}
       type="button"
+      title={tooltip}
+      aria-label={compact ? compactAriaLabel : undefined}
+      aria-current={active ? "page" : undefined}
       onClick={onClick}
-      className={`group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-[13px] transition-colors duration-75 ${
+      className={`group relative flex h-9 w-full items-center rounded-lg text-[13px] transition-colors duration-75 ${
+        compact ? "justify-center px-0" : "gap-2.5 px-2.5"
+      } ${
         active
           ? "bg-[var(--row-active)] font-medium text-[var(--text-primary)]"
           : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
       }`}
     >
+      {active && (
+        <span
+          aria-hidden="true"
+          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent)]"
+        />
+      )}
       <Icon
         className={`h-[17px] w-[17px] shrink-0 stroke-[1.75] transition-colors ${
           active ? "text-[var(--accent)]" : "text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
         }`}
       />
-      <span className="flex-1 truncate text-left">{label}</span>
-      {spinning && <RefreshCw className="h-3 w-3 animate-spin text-[var(--accent)]" aria-label="Updating" />}
-      {alert && !spinning && <span className="h-1.5 w-1.5 rounded-full bg-[var(--danger)]" aria-label="Update issues" />}
-      {typeof count === "number" && count > 0 && (
-        <span className="text-[11px] tabular-nums text-[var(--text-muted)]">
-          {count}
-        </span>
+      {!compact && (
+        <>
+          <span className="flex-1 truncate text-left">{label}</span>
+          {spinning && <RefreshCw className="h-3 w-3 animate-spin text-[var(--accent)]" aria-label="Updating" />}
+          {alert && !spinning && <span className="h-1.5 w-1.5 rounded-full bg-[var(--danger)]" aria-label="Issues" />}
+          {typeof count === "number" && count > 0 && (
+            <span
+              className={
+                highlightCount
+                  ? "rounded-full bg-[var(--accent)] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[var(--accent-fg)]"
+                  : "text-[11px] tabular-nums text-[var(--text-muted)]"
+              }
+            >
+              {count}
+            </span>
+          )}
+        </>
+      )}
+      {compact && (spinning || alert || (highlightCount && typeof count === "number" && count > 0)) && (
+        <span
+          aria-hidden="true"
+          className={`absolute right-2 top-2 h-1.5 w-1.5 rounded-full ${
+            alert ? "bg-[var(--danger)]" : "bg-[var(--accent)]"
+          }`}
+        />
       )}
     </button>
   );

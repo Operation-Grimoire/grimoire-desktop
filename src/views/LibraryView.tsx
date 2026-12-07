@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Library,
   List,
+  Lock,
   Pencil,
   Play,
   SearchX,
@@ -26,6 +27,8 @@ import { HiddenShelvesButton } from "../components/HiddenShelvesButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
+import { useToast } from "../components/Toast";
+import { useScrollMemory } from "../utils/scrollMemory";
 import { open } from "@tauri-apps/plugin-dialog";
 
 const LIBRARY_SORTS = [
@@ -34,7 +37,7 @@ const LIBRARY_SORTS = [
 ] as const;
 type LibrarySort = (typeof LIBRARY_SORTS)[number][0];
 const LIBRARY_VIEW_KEY = "grimoire.library-view";
-const LIBRARY_STATUSES = ["ALL", "ONGOING", "COMPLETED", "ON_HIATUS"] as const;
+const LIBRARY_STATUSES = ["ALL", "ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;
 
 function readLibraryView() {
   try {
@@ -60,6 +63,8 @@ export function LibraryView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
+  const { showToast } = useToast();
+  const scrollRef = useScrollMemory("library");
   const [query, setQuery] = useState("");
   const [savedView] = useState(readLibraryView);
   const [activeCategory, setActiveCategory] = useState<number | "ALL">(savedView?.category ?? "ALL");
@@ -128,6 +133,10 @@ export function LibraryView({
 
   const hiddenCategories = useMemo(() => new Set(state.categories.filter((c) => c.isHidden).map((c) => c.id)), [state.categories]);
   const allCount = state.library.filter((book) => book.categoryId == null || !hiddenCategories.has(book.categoryId)).length;
+  const scopeCount =
+    activeCategory === "ALL"
+      ? allCount
+      : state.library.filter((book) => book.categoryId === activeCategory).length;
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = state.library.filter((b) => {
@@ -180,10 +189,10 @@ export function LibraryView({
             <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
               Library
             </h1>
-            {state.library.length > 0 && (
+            {scopeCount > 0 && (
               <span className="text-[12px] tabular-nums text-[var(--text-muted)]">
                 {filtered.length}
-                {filtered.length !== state.library.length ? ` / ${state.library.length}` : ""}
+                {filtered.length !== scopeCount ? ` / ${scopeCount}` : ""}
               </span>
             )}
           </div>
@@ -350,6 +359,7 @@ export function LibraryView({
 
       {/* Main Content */}
       <div
+        ref={scrollRef}
         className="flex-1 overflow-y-auto px-6 py-5 animate-view-enter"
         onClick={() => showFilters && setShowFilters(false)}
       >
@@ -384,8 +394,11 @@ export function LibraryView({
                 imageUrl={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)}
                 unreadCount={book.unreadCount}
                 downloadedCount={book.downloadedCount}
+                lockedCount={book.lockedCount}
                 totalChapters={book.totalChapters}
+                readCount={book.readCount}
                 userRating={book.userRating}
+                isLocal={book.sourceId === "0"}
                 onClick={() => openBook(book)}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -435,9 +448,15 @@ export function LibraryView({
 
                   <div className="flex shrink-0 items-center gap-2">
                     {book.userRating != null && (
-                      <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[11px] font-medium text-amber-400 tabular-nums">
-                        <Star className="h-3 w-3 fill-amber-400" />
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--premium-gold-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--premium-gold)] tabular-nums">
+                        <Star className="h-3 w-3 fill-current" />
                         {book.userRating}
+                      </span>
+                    )}
+                    {book.lockedCount > 0 && (
+                      <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--premium-gold-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--premium-gold)] tabular-nums">
+                        <Lock className="h-3 w-3" />
+                        {book.lockedCount}
                       </span>
                     )}
                     {book.downloadedCount > 0 && (
@@ -547,7 +566,9 @@ export function LibraryView({
                 const name = newCategoryName.trim();
                 if (!name) return;
                 setNewCategoryName("");
-                void rpc("createCategory", { name }).catch(() => {});
+                void rpc("createCategory", { name })
+                  .then(() => showToast(`Created category "${name}"`, "success"))
+                  .catch(() => {});
               }}
               className="flex gap-2"
             >
@@ -636,7 +657,9 @@ export function LibraryView({
           onConfirm={() => {
             const target = confirmRemoveBook;
             setConfirmRemoveBook(null);
-            void rpc("removeFromLibrary", { sourceId: target.sourceId, novelUrl: target.novelUrl }).catch(() => {});
+            void rpc("removeFromLibrary", { sourceId: target.sourceId, novelUrl: target.novelUrl })
+              .then(() => showToast(`Removed "${target.novel.title}" from library`, "info"))
+              .catch(() => {});
           }}
         />
       )}
