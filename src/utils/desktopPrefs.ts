@@ -26,13 +26,18 @@ const DEFAULT_PREFS: DesktopPrefs = {
 
 export function readDesktopPrefs(): DesktopPrefs {
   try {
-    const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+    const raw: unknown = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
+    if (!raw || typeof raw !== "object") return DEFAULT_PREFS;
+    const rec = raw as Record<string, unknown>;
     const readerWidth =
-      raw.readerWidth in READER_WIDTH_PX ? (raw.readerWidth as ReaderWidthPreset) : DEFAULT_PREFS.readerWidth;
+      typeof rec.readerWidth === "string" &&
+      Object.prototype.hasOwnProperty.call(READER_WIDTH_PX, rec.readerWidth)
+        ? (rec.readerWidth as ReaderWidthPreset)
+        : DEFAULT_PREFS.readerWidth;
     return {
-      amoledBlack: raw.amoledBlack === true,
+      amoledBlack: rec.amoledBlack === true,
       readerWidth,
-      sidebarCompact: raw.sidebarCompact === true,
+      sidebarCompact: rec.sidebarCompact === true,
     };
   } catch {
     return DEFAULT_PREFS;

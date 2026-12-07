@@ -279,6 +279,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              aria-pressed={settings.colorTheme === null}
               onClick={() => patch({ colorTheme: "" })}
               className={`h-7 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 text-[11.5px] font-medium ${
                 settings.colorTheme === null ? "ring-2 ring-[var(--accent)]" : ""
@@ -290,6 +291,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
               <button
                 key={t.id}
                 type="button"
+                aria-pressed={settings.colorTheme === t.id}
                 onClick={() => patch({ colorTheme: t.id })}
                 style={{ backgroundColor: t.bg, color: t.fg }}
                 className={`h-7 rounded-lg border border-black/15 px-2.5 text-[11.5px] font-medium ${
@@ -314,6 +316,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
               <button
                 key={f}
                 type="button"
+                aria-pressed={settings.font === f}
                 onClick={() => patch({ font: f })}
                 className={`h-7 rounded-md px-3 text-[12px] font-medium transition-colors ${
                   settings.font === f
@@ -333,6 +336,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
               <button
                 key={preset}
                 type="button"
+                aria-pressed={desktopPrefs.readerWidth === preset}
                 onClick={() => updateDesktopPrefs({ readerWidth: preset })}
                 className={`h-7 rounded-md px-2.5 text-[12px] font-medium transition-colors ${
                   desktopPrefs.readerWidth === preset
@@ -362,6 +366,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
                 type="button"
                 title={label}
                 aria-label={label}
+                aria-pressed={settings.textAlign === a}
                 onClick={() => patch({ textAlign: a as ReaderTextAlign })}
                 className={`flex h-7 items-center justify-center rounded-lg border px-2 text-[11.5px] font-medium transition-colors ${
                   settings.textAlign === a

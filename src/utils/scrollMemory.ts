@@ -1,25 +1,35 @@
-import { useEffect, type RefObject } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 const savedScrollTop = new Map<string, number>();
 
-/** Preserves and restores a view's scroll position across section/book navigation. */
-export function useScrollMemory(key: string, ref: RefObject<HTMLElement | null>) {
+/**
+ * Preserves and restores a scrollable container's position across navigation,
+ * conditional branch mounts, and tab switches. Attach the returned callback ref
+ * directly to the scrolling element.
+ */
+export function useScrollMemory(key: string): (el: HTMLElement | null) => void {
+  const [node, setNode] = useState<HTMLElement | null>(null);
+
+  const ref = useCallback((el: HTMLElement | null) => {
+    setNode(el);
+  }, []);
+
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const prev = savedScrollTop.get(key);
-    if (typeof prev === "number" && prev > 0) {
-      requestAnimationFrame(() => {
-        if (ref.current) ref.current.scrollTop = prev;
-      });
-    }
+    if (!node) return;
+    const prev = savedScrollTop.get(key) ?? 0;
+    const rafId = requestAnimationFrame(() => {
+      node.scrollTop = prev;
+    });
     const onScroll = () => {
-      if (ref.current) savedScrollTop.set(key, ref.current.scrollTop);
+      savedScrollTop.set(key, node.scrollTop);
     };
-    el.addEventListener("scroll", onScroll, { passive: true });
+    node.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      savedScrollTop.set(key, el.scrollTop);
-      el.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(rafId);
+      savedScrollTop.set(key, node.scrollTop);
+      node.removeEventListener("scroll", onScroll);
     };
-  }, [key, ref]);
+  }, [key, node]);
+
+  return ref;
 }

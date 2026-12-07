@@ -131,20 +131,6 @@ export function BookDetailView({
     return q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
   }, [orderedChapters, book?.chapterSortOrder, chapterQuery]);
 
-  const queueByChapterName = useMemo(() => {
-    const map = new Map<string, { active: boolean; status: "QUEUED" | "FAILED" }>();
-    if (!book || !state.downloadQueue) return map;
-    for (const item of state.downloadQueue.items) {
-      if (item.sourceId === book.sourceId && item.bookTitle === book.novel.title) {
-        map.set(item.chapterTitle, {
-          active: state.downloadQueue.activeId === item.id,
-          status: item.status,
-        });
-      }
-    }
-    return map;
-  }, [book, state.downloadQueue]);
-
   // Only the rows on screen are mounted; thousands of chapters stay cheap to open and update.
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -803,7 +789,6 @@ export function BookDetailView({
                         </button>
 
                         {(() => {
-                          const qItem = queueByChapterName.get(ch.name);
                           if (ch.downloaded) {
                             return (
                               <button
@@ -817,7 +802,7 @@ export function BookDetailView({
                               </button>
                             );
                           }
-                          if (qItem?.active) {
+                          if (ch.queueStatus === "DOWNLOADING") {
                             return (
                               <span
                                 title="Downloading…"
@@ -827,7 +812,7 @@ export function BookDetailView({
                               </span>
                             );
                           }
-                          if (qItem?.status === "QUEUED") {
+                          if (ch.queueStatus === "QUEUED") {
                             return (
                               <span
                                 title="Queued for download"
@@ -840,11 +825,11 @@ export function BookDetailView({
                           return (
                             <button
                               type="button"
-                              title={qItem?.status === "FAILED" ? "Download failed — click to retry" : "Download chapter"}
+                              title={ch.queueStatus === "FAILED" ? "Download failed — click to retry" : "Download chapter"}
                               disabled={state.offline || !sourceInfo || state.busy}
                               onClick={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
                               className={`flex h-7 w-7 items-center justify-center rounded-full transition-opacity hover:bg-[var(--row-active)] disabled:opacity-20 ${
-                                qItem?.status === "FAILED"
+                                ch.queueStatus === "FAILED"
                                   ? "text-[var(--danger)] opacity-100"
                                   : "text-[var(--text-muted)] opacity-0 group-hover:opacity-100 hover:text-[var(--text-primary)]"
                               }`}

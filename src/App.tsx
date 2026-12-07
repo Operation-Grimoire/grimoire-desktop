@@ -1,18 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
 import { useChapterAlerts } from "./api/chapterAlerts";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
-import { useDesktopPrefs } from "./utils/desktopPrefs";
+import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
 import { BookDetailView } from "./views/BookDetailView";
-import { ReaderView } from "./views/ReaderView";
+import { READER_THEMES, ReaderView, resolveReaderTheme } from "./views/ReaderView";
 import { HistoryView } from "./views/HistoryView";
 import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
@@ -30,6 +31,7 @@ export default function App() {
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [showBusyBar, setShowBusyBar] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [switchingChapter, setSwitchingChapter] = useState(false);
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [systemDark, setSystemDark] = useState(() =>
     window.matchMedia("(prefers-color-scheme: dark)").matches,
@@ -39,7 +41,20 @@ export default function App() {
   viewRef.current = state?.view ?? null;
   const hasDownloadsRef = useRef<boolean>(false);
   hasDownloadsRef.current = Boolean(state?.downloadQueue);
+  const showShortcutsRef = useRef<boolean>(false);
+  showShortcutsRef.current = showShortcuts;
+  const sawChapterSwitchBusyRef = useRef<boolean>(false);
   const generationRef = useRef<number>(0);
+
+  const beginChapterSwitch = useCallback(() => {
+    sawChapterSwitchBusyRef.current = false;
+    setSwitchingChapter(true);
+  }, []);
+
+  const endChapterSwitch = useCallback(() => {
+    sawChapterSwitchBusyRef.current = false;
+    setSwitchingChapter(false);
+  }, []);
 
   // New-chapter notifications from library updates.
   useChapterAlerts(state?.chapterAlerts);
@@ -69,7 +84,7 @@ export default function App() {
         if (gen > 0 && gen < generationRef.current) return;
         if (gen > generationRef.current) generationRef.current = gen;
         setCoverBaseUrl(info.coverBaseUrl);
-        if (info.hostApi) setHostApi(info.hostApi);
+        setHostApi(info.hostApi ?? null);
         setStartupError(null);
         setEngineExited(null);
         setErrorDetails(null);
@@ -100,7 +115,7 @@ export default function App() {
         if (snapGen > 0 && snapGen < generationRef.current) return;
         if (snapGen > generationRef.current) generationRef.current = snapGen;
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
-        if (snap.hostApi) setHostApi(snap.hostApi);
+        setHostApi(snap.hostApi ?? null);
         if (snap.state) setState(snap.state);
         if (snap.startupError) setStartupError(snap.startupError);
         if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
@@ -144,6 +159,24 @@ export default function App() {
     const id = window.setTimeout(() => setShowBusyBar(true), 180);
     return () => window.clearTimeout(id);
   }, [state?.busy]);
+
+  // Clear chapter-switch transition once the load settles or leaves BOOK/READER.
+  useEffect(() => {
+    if (!switchingChapter) return;
+    if (state?.busy) {
+      sawChapterSwitchBusyRef.current = true;
+      return;
+    }
+    if (sawChapterSwitchBusyRef.current || (state?.view !== "BOOK" && state?.view !== "READER")) {
+      sawChapterSwitchBusyRef.current = false;
+      setSwitchingChapter(false);
+    }
+  }, [switchingChapter, state?.busy, state?.view]);
+
+  const showChapterSwitchShell = Boolean(
+    switchingChapter && state?.view === "BOOK" && state?.busy,
+  );
+  const showChapterSwitchSkeleton = useDelayedLoading(showChapterSwitchShell, 200);
 
   // Desktop keyboard & mouse-back shortcuts.
   useEffect(() => {
@@ -194,8 +227,12 @@ export default function App() {
         target?.tagName === "SELECT" ||
         target?.isContentEditable;
 
-      // Ctrl/Cmd+F focuses the active view's search input if present.
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+      const hasOpenOverlay = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
+      );
+
+      // Ctrl/Cmd+F focuses the active view's search input if no dialog is open.
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && e.key.toLowerCase() === "f") {
         const input = document.querySelector<HTMLInputElement>('[data-search-input="true"]');
         if (input) {
           e.preventDefault();
@@ -206,10 +243,6 @@ export default function App() {
       }
 
       if (typing || !view) return;
-
-      const hasOpenOverlay = Boolean(
-        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
-      );
 
       // Ctrl/Cmd+1..7 jumps between primary sidebar sections.
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && /^[1-7]$/.test(e.key)) {
@@ -229,11 +262,18 @@ export default function App() {
         return;
       }
 
-      // Keyboard shortcuts cheat sheet with `?`.
-      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !hasOpenOverlay) {
-        e.preventDefault();
-        setShowShortcuts((v) => !v);
-        return;
+      // Keyboard shortcuts cheat sheet toggle with `?`.
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (showShortcutsRef.current) {
+          e.preventDefault();
+          setShowShortcuts(false);
+          return;
+        }
+        if (!hasOpenOverlay) {
+          e.preventDefault();
+          setShowShortcuts(true);
+          return;
+        }
       }
 
       // Alt+ArrowLeft or Cmd+[ navigates back.
@@ -256,7 +296,8 @@ export default function App() {
       ) {
         e.preventDefault();
         flushReaderBeforeNavigate();
-        void rpc("readPrevious").catch(() => {});
+        beginChapterSwitch();
+        void rpc("readPrevious").catch(endChapterSwitch);
       } else if (
         e.key === "ArrowRight" &&
         !e.ctrlKey &&
@@ -267,7 +308,8 @@ export default function App() {
       ) {
         e.preventDefault();
         flushReaderBeforeNavigate();
-        void rpc("readNext").catch(() => {});
+        beginChapterSwitch();
+        void rpc("readNext").catch(endChapterSwitch);
       }
     };
 
@@ -291,7 +333,7 @@ export default function App() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, []);
+  }, [beginChapterSwitch, endChapterSwitch]);
 
   const handleRestartEngine = async () => {
     if (restarting) return;
@@ -415,8 +457,33 @@ export default function App() {
 
       {state.view === "READER" ? (
         <main className="h-full w-full">
-          <ReaderView state={state} coverBaseUrl={coverBaseUrl} appDark={resolvedDark} />
+          <ReaderView
+            state={state}
+            coverBaseUrl={coverBaseUrl}
+            appDark={resolvedDark}
+            onChapterSwitchStart={beginChapterSwitch}
+            onChapterSwitchFail={endChapterSwitch}
+          />
         </main>
+      ) : showChapterSwitchShell ? (
+        (() => {
+          const readerTheme = resolveReaderTheme(
+            state.readerSettings.colorTheme,
+            resolvedDark,
+            desktopPrefs.amoledBlack,
+          );
+          const palette = READER_THEMES[readerTheme];
+          return (
+            <main
+              className="h-full w-full px-6 pb-12 pt-[88px]"
+              style={{ backgroundColor: palette.bg, color: palette.fg }}
+            >
+              {showChapterSwitchSkeleton && (
+                <ReaderSkeleton maxWidth={READER_WIDTH_PX[desktopPrefs.readerWidth].px} />
+              )}
+            </main>
+          );
+        })()
       ) : (
         <>
           <Sidebar
@@ -458,7 +525,12 @@ export default function App() {
         </>
       )}
 
-      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
+      {showShortcuts && (
+        <ShortcutsModal
+          hasDownloads={Boolean(state.downloadQueue)}
+          onClose={() => setShowShortcuts(false)}
+        />
+      )}
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (

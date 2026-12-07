@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { History, Play, Trash2 } from "lucide-react";
 import type { HistoryEntry, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -18,8 +18,7 @@ export function HistoryView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useScrollMemory("history", scrollRef);
+  const scrollRef = useScrollMemory("history");
   const [confirmClear, setConfirmClear] = useState(false);
 
   const coverByNovel = useMemo(() => {

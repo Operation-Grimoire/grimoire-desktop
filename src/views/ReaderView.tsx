@@ -38,7 +38,6 @@ import type {
 import { coverUrl, rpc } from "../api/client";
 import { WindowControls } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
-import { ReaderSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
 import { registerReaderFlush } from "../utils/readerFlush";
@@ -47,7 +46,7 @@ import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../uti
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 const GRIMOIRE_RE = /\b(grimoires?)\b/gi;
 
-const READER_THEMES: Record<
+export const READER_THEMES: Record<
   ReaderColorTheme,
   { bg: string; fg: string; muted: string; border: string; barBg: string; controlTone: "light" | "dark" }
 > = {
@@ -85,6 +84,16 @@ const READER_THEMES: Record<
   },
 };
 
+export function resolveReaderTheme(
+  colorTheme: ReaderColorTheme | null,
+  appDark: boolean,
+  amoledBlack: boolean,
+): ReaderColorTheme {
+  if (colorTheme) return colorTheme;
+  if (!appDark) return "LIGHT";
+  return amoledBlack ? "BLACK" : "DARK";
+}
+
 const FONT_FAMILIES: Record<ReaderFont, string> = {
   DEFAULT: '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
   SERIF: '"Newsreader Variable", "Newsreader", "Iowan Old Style", Georgia, serif',
@@ -102,8 +111,9 @@ function highlightGrimoireNode(
     const parts = node.split(GRIMOIRE_RE);
     return parts.map((part, idx) =>
       idx % 2 === 1 ? (
-        <span
+        <button
           key={`${keyPrefix}-${idx}`}
+          type="button"
           className="grimoire-word"
           title="Grimoire easter egg — click to toggle"
           onClick={(e) => {
@@ -112,7 +122,7 @@ function highlightGrimoireNode(
           }}
         >
           {part}
-        </span>
+        </button>
       ) : (
         part
       ),
@@ -133,10 +143,14 @@ export function ReaderView({
   state,
   coverBaseUrl,
   appDark,
+  onChapterSwitchStart,
+  onChapterSwitchFail,
 }: {
   state: ReaderState;
   coverBaseUrl: string | null;
   appDark: boolean;
+  onChapterSwitchStart: () => void;
+  onChapterSwitchFail: () => void;
 }) {
   const book = state.book;
   const chapter = state.chapter;
@@ -157,9 +171,12 @@ export function ReaderView({
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
   const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [switchingChapter, setSwitchingChapter] = useState(false);
 
-  const effectiveTheme: ReaderColorTheme = settings.colorTheme ?? (appDark ? "DARK" : "LIGHT");
+  const effectiveTheme: ReaderColorTheme = resolveReaderTheme(
+    settings.colorTheme,
+    appDark,
+    desktopPrefs.amoledBlack,
+  );
   const palette = READER_THEMES[effectiveTheme];
   const maxWidthPx = READER_WIDTH_PX[desktopPrefs.readerWidth].px;
 
@@ -180,7 +197,6 @@ export function ReaderView({
 
   const saved = Boolean(chapter && ordered[currentIdx]?.downloaded);
   const chapterKey = book && chapter ? JSON.stringify([book.sourceId, book.novelUrl, chapter.url]) : null;
-  const showSwitchSkeleton = useDelayedLoading(switchingChapter && state.busy, 200);
 
   const imageOrdinals = useMemo(
     () => state.pages.filter((p) => p.kind === "image").map((p) => p.ordinal),
@@ -211,10 +227,6 @@ export function ReaderView({
     effectiveAlign === "AUTO"
       ? "start"
       : (effectiveAlign.toLowerCase() as "left" | "right" | "center" | "justify");
-
-  useEffect(() => {
-    if (!state.busy) setSwitchingChapter(false);
-  }, [state.busy, chapterKey]);
 
   useEffect(() => {
     let active = true;
@@ -440,16 +452,16 @@ export function ReaderView({
 
   const navigateChapter = (method: "readPrevious" | "readNext") => {
     flushPendingPosition();
-    setSwitchingChapter(true);
-    void rpc(method).catch(() => setSwitchingChapter(false));
+    onChapterSwitchStart();
+    void rpc(method).catch(onChapterSwitchFail);
   };
 
   const openChapter = (url: string) => {
     setShowToc(false);
     if (url === chapter.url) return;
     flushPendingPosition();
-    setSwitchingChapter(true);
-    void rpc("read", { chapterUrl: url }).catch(() => setSwitchingChapter(false));
+    onChapterSwitchStart();
+    void rpc("read", { chapterUrl: url }).catch(onChapterSwitchFail);
   };
 
   const hoverBtnClass =
@@ -457,6 +469,8 @@ export function ReaderView({
 
   return (
     <div
+      data-reader-theme={effectiveTheme}
+      data-reader-tone={palette.controlTone}
       className="relative flex h-full flex-col transition-colors duration-150"
       style={{ backgroundColor: palette.bg, color: palette.fg }}
     >
@@ -916,10 +930,7 @@ export function ReaderView({
         }}
         className="flex-1 overflow-y-auto px-6 pb-12 pt-[88px] outline-none"
       >
-        {showSwitchSkeleton ? (
-          <ReaderSkeleton maxWidth={maxWidthPx} />
-        ) : (
-          <article
+        <article
             dir={textDir}
             className="reader-prose mx-auto transition-[max-width] duration-200"
             style={{
@@ -981,16 +992,22 @@ export function ReaderView({
                         </button>
                       ) : (
                         src && (
-                          <img
-                            src={src}
-                            alt=""
-                            loading="lazy"
+                          <button
+                            type="button"
+                            aria-label="View illustration full size"
                             onClick={(e) => {
                               e.stopPropagation();
                               setLightboxImage({ src, alt: chapter.name });
                             }}
-                            className="max-h-[70vh] cursor-zoom-in rounded-lg object-contain transition-transform duration-150 hover:scale-[1.01]"
-                          />
+                            className="group rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                          >
+                            <img
+                              src={src}
+                              alt=""
+                              loading="lazy"
+                              className="max-h-[70vh] cursor-zoom-in rounded-lg object-contain transition-transform duration-150 group-hover:scale-[1.01]"
+                            />
+                          </button>
                         )
                       )}
                     </div>
@@ -1037,8 +1054,7 @@ export function ReaderView({
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
-          </article>
-        )}
+        </article>
       </div>
 
       {lightboxImage && (
@@ -1083,7 +1099,7 @@ function TocDrawer({
     getItemKey: (index) => visibleChapters[index]?.url ?? index,
   });
 
-  // Auto-scroll directly to the currently open chapter when opening TOC.
+  // Auto-scroll directly to the currently open chapter when opening TOC or clearing the filter.
   useEffect(() => {
     if (filter.trim()) return;
     const idx = visibleChapters.findIndex((c) => c.url === currentUrl);
@@ -1092,7 +1108,7 @@ function TocDrawer({
         virtualizer.scrollToIndex(idx, { align: "center" });
       });
     }
-  }, [currentUrl]);
+  }, [currentUrl, filter]);
 
   return (
     <aside

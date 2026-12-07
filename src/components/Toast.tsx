@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 
 export type ToastTone = "success" | "info" | "error";
@@ -59,52 +59,53 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const contextValue = useMemo(() => ({ showToast }), [showToast]);
+
   return (
-    <ToastContext.Provider value={{ showToast }}>
+    <ToastContext.Provider value={contextValue}>
       {children}
-      {toasts.length > 0 && (
-        <div
-          aria-live="polite"
-          className="pointer-events-none fixed bottom-4 right-5 z-50 flex flex-col items-end gap-2"
-        >
-          {toasts.map((toast) => {
-            const Icon =
-              toast.tone === "success"
-                ? CheckCircle2
-                : toast.tone === "error"
-                  ? AlertCircle
-                  : Info;
-            const toneClass =
-              toast.tone === "success"
-                ? "text-[var(--accent)]"
-                : toast.tone === "error"
-                  ? "text-[var(--danger)]"
-                  : "text-[var(--text-secondary)]";
-            const borderClass =
-              toast.tone === "error"
-                ? "border-[var(--danger)]/40"
-                : "border-[var(--border-strong)]";
-            return (
-              <div
-                key={toast.id}
-                role={toast.tone === "error" ? "alert" : "status"}
-                className={`pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-xl border ${borderClass} bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] shadow-2xl animate-modal-enter`}
+      <div
+        aria-live="polite"
+        aria-atomic="false"
+        className="pointer-events-none fixed bottom-4 right-5 z-50 flex flex-col items-end gap-2"
+      >
+        {toasts.map((toast) => {
+          const Icon =
+            toast.tone === "success"
+              ? CheckCircle2
+              : toast.tone === "error"
+                ? AlertCircle
+                : Info;
+          const toneClass =
+            toast.tone === "success"
+              ? "text-[var(--accent)]"
+              : toast.tone === "error"
+                ? "text-[var(--danger)]"
+                : "text-[var(--text-secondary)]";
+          const borderClass =
+            toast.tone === "error"
+              ? "border-[var(--danger)]/40"
+              : "border-[var(--border-strong)]";
+          return (
+            <div
+              key={toast.id}
+              role={toast.tone === "error" ? "alert" : "status"}
+              className={`pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-xl border ${borderClass} bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] shadow-2xl animate-modal-enter`}
+            >
+              <Icon className={`h-4 w-4 shrink-0 ${toneClass}`} />
+              <span className="min-w-0 flex-1 select-text break-words leading-snug">{toast.message}</span>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => dismiss(toast.id)}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
               >
-                <Icon className={`h-4 w-4 shrink-0 ${toneClass}`} />
-                <span className="flex-1 select-text leading-snug">{toast.message}</span>
-                <button
-                  type="button"
-                  aria-label="Dismiss notification"
-                  onClick={() => dismiss(toast.id)}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
     </ToastContext.Provider>
   );
 }

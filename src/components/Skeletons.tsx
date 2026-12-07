@@ -22,6 +22,7 @@ export function useDelayedLoading(active: boolean, delayMs = 200): boolean {
 export function CoverGridSkeleton({ count = 12 }: { count?: number }) {
   return (
     <div
+      role="status"
       aria-busy="true"
       aria-label="Loading titles"
       className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6"
@@ -41,6 +42,7 @@ export function ReaderSkeleton({ maxWidth }: { maxWidth: number }) {
   const widths = ["92%", "98%", "86%", "95%", "74%", "96%", "90%", "65%", "94%", "88%"];
   return (
     <div
+      role="status"
       aria-busy="true"
       aria-label="Loading chapter"
       className="mx-auto flex flex-col gap-4 pt-4"

@@ -1,30 +1,43 @@
 import { ModalDialog } from "./ModalDialog";
 
-const SHORTCUT_GROUPS: { title: string; items: { keys: string[]; label: string }[] }[] = [
-  {
-    title: "Navigation",
-    items: [
-      { keys: ["Ctrl", "1–7"], label: "Switch sidebar sections" },
-      { keys: ["Esc"], label: "Close dialog or go back" },
-      { keys: ["Alt", "←"], label: "Go back (also Mouse Back button)" },
-      { keys: ["Ctrl", "F"], label: "Focus search in current view (or /)" },
-      { keys: ["F11"], label: "Toggle fullscreen window" },
-      { keys: ["?"], label: "Show or hide keyboard shortcuts" },
-    ],
-  },
-  {
-    title: "Reader",
-    items: [
-      { keys: ["←", "→"], label: "Previous / next chapter" },
-      { keys: ["C"], label: "Toggle chapters drawer" },
-      { keys: ["T"], label: "Toggle typography & reader settings" },
-      { keys: ["M"], label: "Toggle distraction-free top bar" },
-      { keys: ["J", "K"], label: "Scroll down / up smoothly" },
-    ],
-  },
-];
+const IS_MAC =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const MOD_KEY = IS_MAC ? "Cmd" : "Ctrl";
 
-export function ShortcutsModal({ onClose }: { onClose: () => void }) {
+export function ShortcutsModal({
+  hasDownloads,
+  onClose,
+}: {
+  hasDownloads: boolean;
+  onClose: () => void;
+}) {
+  const groups: { title: string; items: { keys: string[]; label: string }[] }[] = [
+    {
+      title: "Navigation",
+      items: [
+        { keys: [MOD_KEY, hasDownloads ? "1–7" : "1–6"], label: "Switch sidebar sections" },
+        { keys: ["Esc"], label: "Close dialog or go back" },
+        {
+          keys: IS_MAC ? ["Cmd", "["] : ["Alt", "←"],
+          label: "Go back (also Mouse Back button)",
+        },
+        { keys: [MOD_KEY, "F"], label: "Focus search in current view (or /)" },
+        { keys: ["F11"], label: "Toggle fullscreen window" },
+        { keys: ["?"], label: "Show or hide keyboard shortcuts" },
+      ],
+    },
+    {
+      title: "Reader",
+      items: [
+        { keys: ["←", "→"], label: "Previous / next chapter" },
+        { keys: ["C"], label: "Toggle chapters drawer" },
+        { keys: ["T"], label: "Toggle typography & reader settings" },
+        { keys: ["M"], label: "Toggle distraction-free top bar" },
+        { keys: ["J", "K"], label: "Scroll down / up smoothly" },
+      ],
+    },
+  ];
+
   return (
     <ModalDialog
       title="Keyboard shortcuts"
@@ -32,7 +45,7 @@ export function ShortcutsModal({ onClose }: { onClose: () => void }) {
       widthClass="w-[460px] max-w-[calc(100vw-32px)]"
     >
       <div className="flex flex-col gap-5">
-        {SHORTCUT_GROUPS.map((group) => (
+        {groups.map((group) => (
           <section key={group.title}>
             <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               {group.title}

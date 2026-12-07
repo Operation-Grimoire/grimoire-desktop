@@ -903,6 +903,15 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             runnable + if (activeFromUnloadedSource) 1 else 0)
     }
 
+    @Synchronized internal fun bookDownloadStatuses(key: NovelKey): Map<String, QueuedDownloadStatus> {
+        if (closed) return emptyMap()
+        database.verifyMarker()
+        return db.query(
+            "SELECT chapter_url,status FROM download_queue WHERE source_id=? AND novel_url=? AND status<>'SAVED'",
+            key.sourceId, key.url,
+        ) { it.getString(1) to QueuedDownloadStatus.valueOf(it.getString(2)) }.toMap()
+    }
+
     @Synchronized internal fun retryDownload(id: Long, includeHidden: Boolean) = write {
         val where = if (includeHidden) "1=1" else publicDownload
         db.execute("UPDATE download_queue AS q SET status='QUEUED',error=NULL WHERE $where AND id=? AND status='FAILED'", id)

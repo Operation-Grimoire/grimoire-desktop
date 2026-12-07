@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -25,8 +25,7 @@ export function BrowseView({
 }) {
   const [queryInput, setQueryInput] = useState(state.browseQuery);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const gridScrollRef = useRef<HTMLDivElement>(null);
-  useScrollMemory("browse", gridScrollRef);
+  const gridScrollRef = useScrollMemory(`browse:${state.browseSource ?? "none"}:${state.browseMode ?? "none"}`);
   const showSkeleton = useDelayedLoading(state.busy && state.novels.length === 0, 200);
   const libraryKeys = useMemo(
     () => new Set(state.library.map((b) => `${b.sourceId}:${b.novelUrl}`)),

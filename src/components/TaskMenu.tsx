@@ -53,21 +53,29 @@ function runningTasks(state: ReaderState): RunningTask[] {
   return tasks;
 }
 
-export function TaskMenu({ state, fallbackFocus, onOpenDownloads }: {
+export function TaskMenu({ state, fallbackFocus, compact = false, onOpenDownloads }: {
   state: ReaderState;
   fallbackFocus: RefObject<HTMLButtonElement | null>;
+  compact?: boolean;
   onOpenDownloads: () => void;
 }) {
   const tasks = runningTasks(state);
   return tasks.length ? (
-    <ActiveTaskMenu tasks={tasks} state={state} fallbackFocus={fallbackFocus} onOpenDownloads={onOpenDownloads} />
+    <ActiveTaskMenu
+      tasks={tasks}
+      state={state}
+      fallbackFocus={fallbackFocus}
+      compact={compact}
+      onOpenDownloads={onOpenDownloads}
+    />
   ) : null;
 }
 
-function ActiveTaskMenu({ tasks, state, fallbackFocus, onOpenDownloads }: {
+function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads }: {
   tasks: RunningTask[];
   state: ReaderState;
   fallbackFocus: RefObject<HTMLButtonElement | null>;
+  compact: boolean;
   onOpenDownloads: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -112,23 +120,42 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, onOpenDownloads }: {
       <button
         ref={trigger}
         type="button"
+        title={`${label}${progress ? ` (${progress.done}/${progress.total})` : ""}`}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-haspopup="dialog"
         aria-label={`${label}${progress ? `, ${progress.done} of ${progress.total}` : ""}, show all tasks`}
         onClick={() => setOpen(!open)}
-        className={`flex w-full flex-col gap-2 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
-          open ? "bg-[var(--row-active)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
-        }`}
+        className={
+          compact
+            ? `relative flex h-9 w-full items-center justify-center rounded-lg transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                open ? "bg-[var(--row-active)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+              }`
+            : `flex w-full flex-col gap-2 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
+                open ? "bg-[var(--row-active)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+              }`
+        }
       >
-        <span className="flex w-full items-center gap-1.5">
-          <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-          <span className="min-w-0 flex-1 truncate text-left font-medium">{label}</span>
-          {progress && (
-            <span className="shrink-0 text-[11px] tabular-nums">{progress.done} / {progress.total}</span>
-          )}
-        </span>
-        <ProgressBar progress={progress} />
+        {compact ? (
+          <>
+            <Icon aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-[var(--accent)]" />
+            <span
+              aria-hidden="true"
+              className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse motion-reduce:animate-none"
+            />
+          </>
+        ) : (
+          <>
+            <span className="flex w-full items-center gap-1.5">
+              <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+              <span className="min-w-0 flex-1 truncate text-left font-medium">{label}</span>
+              {progress && (
+                <span className="shrink-0 text-[11px] tabular-nums">{progress.done} / {progress.total}</span>
+              )}
+            </span>
+            <ProgressBar progress={progress} />
+          </>
+        )}
       </button>
       {open && (
         <div
@@ -137,7 +164,9 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, onOpenDownloads }: {
           role="dialog"
           aria-labelledby={`${panelId}-heading`}
           tabIndex={-1}
-          className="absolute bottom-full left-0 z-40 mb-2 w-[300px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl outline-none"
+          className={`absolute z-40 w-[300px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl outline-none ${
+            compact ? "bottom-0 left-full ml-2" : "bottom-full left-0 mb-2"
+          }`}
         >
           <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3 py-2">
             <h2 id={`${panelId}-heading`} className="text-[13px] font-semibold text-[var(--text-primary)]">Tasks</h2>

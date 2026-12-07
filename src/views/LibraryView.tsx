@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
@@ -64,8 +64,7 @@ export function LibraryView({
   coverBaseUrl: string | null;
 }) {
   const { showToast } = useToast();
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useScrollMemory("library", scrollRef);
+  const scrollRef = useScrollMemory("library");
   const [query, setQuery] = useState("");
   const [savedView] = useState(readLibraryView);
   const [activeCategory, setActiveCategory] = useState<number | "ALL">(savedView?.category ?? "ALL");

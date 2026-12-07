@@ -17,6 +17,11 @@ import { useRef, type Ref } from "react";
 import type { ReaderState, ViewName } from "../api/types";
 import { TaskMenu } from "./TaskMenu";
 
+const MOD_KEY =
+  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+    ? "Cmd"
+    : "Ctrl";
+
 interface SidebarProps {
   state: ReaderState;
   activeSection: ViewName;
@@ -98,7 +103,7 @@ export function Sidebar({
         <SidebarItem
           icon={Library}
           label="Library"
-          shortcut="Ctrl+1"
+          shortcut={`${MOD_KEY}+1`}
           compact={compact}
           count={state.library.length}
           active={activeSection === "LIBRARY"}
@@ -107,7 +112,7 @@ export function Sidebar({
         <SidebarItem
           icon={BellDot}
           label="Updates"
-          shortcut="Ctrl+2"
+          shortcut={`${MOD_KEY}+2`}
           compact={compact}
           count={unreadUpdates}
           spinning={state.libraryUpdate != null}
@@ -119,7 +124,7 @@ export function Sidebar({
           <SidebarItem
             icon={Download}
             label="Downloads"
-            shortcut="Ctrl+3"
+            shortcut={`${MOD_KEY}+3`}
             compact={compact}
             count={state.downloadQueue?.queued}
             alert={Boolean(state.downloadQueue?.failed)}
@@ -130,7 +135,7 @@ export function Sidebar({
         <SidebarItem
           icon={Compass}
           label="Browse"
-          shortcut={state.downloadQueue ? "Ctrl+4" : "Ctrl+3"}
+          shortcut={state.downloadQueue ? `${MOD_KEY}+4` : `${MOD_KEY}+3`}
           compact={compact}
           active={activeSection === "BROWSE"}
           onClick={() => onNavigate("BROWSE")}
@@ -138,7 +143,7 @@ export function Sidebar({
         <SidebarItem
           icon={History}
           label="History"
-          shortcut={state.downloadQueue ? "Ctrl+5" : "Ctrl+4"}
+          shortcut={state.downloadQueue ? `${MOD_KEY}+5` : `${MOD_KEY}+4`}
           compact={compact}
           count={state.history.length}
           active={activeSection === "HISTORY"}
@@ -169,16 +174,19 @@ export function Sidebar({
         </button>
       )}
 
-      {!compact && (
-        <TaskMenu state={state} fallbackFocus={extensionsButton} onOpenDownloads={() => onNavigate("DOWNLOADS")} />
-      )}
+      <TaskMenu
+        state={state}
+        fallbackFocus={extensionsButton}
+        compact={compact}
+        onOpenDownloads={() => onNavigate("DOWNLOADS")}
+      />
 
       {/* Footer sections */}
       <div className="flex flex-col gap-0.5 border-t border-[var(--border-hairline)] pt-2.5">
         <SidebarItem
           icon={Puzzle}
           label="Extensions"
-          shortcut={state.downloadQueue ? "Ctrl+6" : "Ctrl+5"}
+          shortcut={state.downloadQueue ? `${MOD_KEY}+6` : `${MOD_KEY}+5`}
           compact={compact}
           buttonRef={extensionsButton}
           count={extensionUpdates > 0 ? extensionUpdates : installedCount}
@@ -189,7 +197,7 @@ export function Sidebar({
         <SidebarItem
           icon={Settings}
           label="Settings"
-          shortcut={state.downloadQueue ? "Ctrl+7" : "Ctrl+6"}
+          shortcut={state.downloadQueue ? `${MOD_KEY}+7` : `${MOD_KEY}+6`}
           compact={compact}
           active={activeSection === "SETTINGS"}
           onClick={() => onNavigate("SETTINGS")}
@@ -233,13 +241,20 @@ function SidebarItem({
   onClick: () => void;
 }) {
   const tooltip = shortcut ? `${label} (${shortcut})` : label;
+  const compactAriaLabel = [
+    label,
+    typeof count === "number" && count > 0 ? `${count}` : null,
+    spinning ? "updating" : alert ? "has issues" : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   return (
     <button
       ref={buttonRef}
       type="button"
       title={tooltip}
-      aria-label={label}
+      aria-label={compact ? compactAriaLabel : undefined}
       aria-current={active ? "page" : undefined}
       onClick={onClick}
       className={`group relative flex h-9 w-full items-center rounded-lg text-[13px] transition-colors duration-75 ${

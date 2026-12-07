@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   BellDot,
@@ -59,9 +59,8 @@ export function UpdatesView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  useScrollMemory("updates", scrollRef);
   const [tab, setTab] = useState<Tab>("UPDATES");
+  const scrollRef = useScrollMemory(`updates:${tab}`);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmClearIssues, setConfirmClearIssues] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -165,7 +164,7 @@ export function UpdatesView({
         }
       />
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
+      <div key={tab} ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[820px] px-6 py-5">
           {last && !state.libraryUpdate && (
             <LastRunLine

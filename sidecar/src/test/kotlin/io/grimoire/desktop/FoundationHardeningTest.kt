@@ -174,4 +174,35 @@ class FoundationHardeningTest {
             }
         }
     }
+
+    @Test
+    fun bookDownloadStatusesAreUnpaginatedAndKeyedByChapterUrl() {
+        val dir = temp.newFolder().toPath()
+        val bookA = NovelKey(42L, "/novel/a")
+        val bookB = NovelKey(42L, "/novel/b")
+        // Two books sharing the same title, and duplicate chapter names ("Chapter 1"), >40 chapters queued.
+        val chaptersA = (1..55).map { i -> Chapter("/a/ch/$i", if (i <= 2) "Chapter 1" else "Chapter $i", chapterNumber = i.toFloat()) }
+        val chaptersB = listOf(Chapter("/b/ch/1", "Chapter 1", chapterNumber = 1f))
+
+        LocalLibrary(dir).use { lib ->
+            lib.remember(bookA, sampleNovel("/novel/a"), chaptersA)
+            lib.remember(bookB, sampleNovel("/novel/b"), chaptersB)
+            lib.enqueueDownloads(mapOf(bookA to chaptersA.map { it.url }))
+
+            val statusesA = lib.bookDownloadStatuses(bookA)
+            assertEquals(55, statusesA.size)
+            assertEquals(QueuedDownloadStatus.QUEUED, statusesA["/a/ch/55"])
+            // Same-titled novel B must not inherit A's statuses.
+            assertTrue(lib.bookDownloadStatuses(bookB).isEmpty())
+
+            // Fail only the first "/a/ch/1"; duplicate-named "/a/ch/2" remains QUEUED.
+            val firstId = lib.downloadQueue(0, null, includeHidden = true).items
+                .first { it.key == ChapterKey(bookA, "/a/ch/1") }.id
+            lib.failQueuedDownload(firstId, "Timed out")
+
+            val updatedA = lib.bookDownloadStatuses(bookA)
+            assertEquals(QueuedDownloadStatus.FAILED, updatedA["/a/ch/1"])
+            assertEquals(QueuedDownloadStatus.QUEUED, updatedA["/a/ch/2"])
+        }
+    }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
 
 interface ImageLightboxProps {
@@ -7,9 +7,18 @@ interface ImageLightboxProps {
   onClose: () => void;
 }
 
-/** Full-window cover & chapter illustration viewer with Escape-to-close and click zoom. */
+/** Full-window cover & chapter illustration viewer with Escape-to-close, focus trapping, and zoom. */
 export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
   const [zoomed, setZoomed] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -17,6 +26,23 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         e.preventDefault();
         e.stopPropagation();
         onClose();
+      } else if (e.key === "Tab") {
+        const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), a[href], [tabindex='0']",
+        );
+        if (!focusable || focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (
+          e.shiftKey &&
+          (document.activeElement === first || document.activeElement === dialogRef.current)
+        ) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       } else if (e.key === "+" || e.key === "=") {
         setZoomed(true);
       } else if (e.key === "-") {
@@ -29,13 +55,15 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={alt || "Image preview"}
+      tabIndex={-1}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/82 p-6 backdrop-blur-md animate-modal-enter"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/82 p-6 backdrop-blur-md outline-none animate-modal-enter"
     >
       <div className="fixed right-5 top-5 z-10 flex items-center gap-2">
         <button

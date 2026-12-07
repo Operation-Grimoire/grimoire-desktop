@@ -91,6 +91,8 @@ data class ReaderState(
     val libraryUpdate: LibraryUpdateProgress? = null,
     val chapterDownload: ChapterDownloadProgress? = null,
     val downloadQueue: DownloadQueueSnapshot = DownloadQueueSnapshot(),
+    /** Active per-chapter queue statuses for the currently open book (keyed by chapter URL, unpaginated). */
+    val bookDownloadStatuses: Map<String, QueuedDownloadStatus> = emptyMap(),
     /** Queue changes invalidate the snapshot; clientState reads the page and totals with shelf visibility applied. */
     val downloadQueueRevision: Long = 0,
     val lastLibraryUpdate: LibraryUpdateSummary? = null,
@@ -132,6 +134,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         lastLibraryUpdate = lastLibraryUpdate?.takeUnless { it.categoryId in hiddenIds },
         view = if (hideBook) View.LIBRARY else view,
         book = book.takeUnless { hideBook },
+        bookDownloadStatuses = if (hideBook) emptyMap() else bookDownloadStatuses,
         chapter = chapter.takeUnless { hideBook },
         projection = projection.takeUnless { hideBook },
         checkpointLoad = checkpointLoad.takeUnless { hideBook },
@@ -242,7 +245,12 @@ class ReaderModel(
         val download = (queue.active ?: next)?.takeUnless { queue.paused || !networkEnabled.get() }?.let {
             ChapterDownloadProgress(it.key.novel, it.bookTitle, it.chapterTitle, queue.saved, queue.saved + queue.runnableQueued)
         }
-        val withQueue = snapshot.copy(downloadQueue = queue, chapterDownload = download)
+        val bookStatuses = snapshot.book?.let { library.bookDownloadStatuses(it.key) } ?: emptyMap()
+        val withQueue = snapshot.copy(
+            downloadQueue = queue,
+            chapterDownload = download,
+            bookDownloadStatuses = bookStatuses,
+        )
         if (canSeeHidden) return withQueue.copy(hasHiddenShelves = hiddenIds.isNotEmpty())
         val visible = withQueue.hideShelves(library.hiddenBookKeys(), hiddenIds)
         // If hidden entries used any of the feed's slots, refill them from the visible rows.

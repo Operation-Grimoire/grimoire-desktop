@@ -163,7 +163,7 @@
     --border-strong: rgba(0, 57, 32, 0.17);
     --text-primary: #161d17;
     --text-secondary: #435748;
-    --text-muted: #677d6d;
+    --text-muted: #4c6352;
     --header-glass: rgba(244, 251, 245, 0.86);
     --row-active: rgba(0, 108, 68, 0.08);
     --row-hover: rgba(0, 108, 68, 0.045);
@@ -357,7 +357,15 @@
 
 /* Android Grimoire Easter Egg: animated spectral emerald shimmer across "grimoire" */
 .grimoire-word {
-  background: linear-gradient(90deg, #167a3f, #5ee88f, #7cfc4d, #229954, #167a3f);
+  display: inline;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  font: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  background: linear-gradient(90deg, #26b563, #5ee88f, #7cfc4d, #26b563);
   background-size: 240% 100%;
   -webkit-background-clip: text;
   background-clip: text;
@@ -365,6 +373,15 @@
   font-weight: 600;
   animation: grimoireWave 3.2s ease-in-out infinite;
   cursor: pointer;
+}
+
+/* Higher-contrast deep emerald shimmer on light and sepia reader surfaces (>= 4.5:1) */
+[data-reader-tone="dark"] .grimoire-word {
+  background: linear-gradient(90deg, #04542b, #0c753d, #0f5f34, #04542b);
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -376,13 +393,37 @@
     animation: none !important;
   }
   .grimoire-word {
-    color: #229954;
+    color: #5ee88f;
+    background: none;
+  }
+  [data-reader-tone="dark"] .grimoire-word {
+    color: #066132;
     background: none;
   }
 }
 
 .reader-prose {
   user-select: text;
+}
+[data-reader-theme="LIGHT"] .reader-prose ::selection,
+[data-reader-theme="LIGHT"] .reader-prose::selection {
+  background: rgba(54, 146, 255, 0.22);
+  color: #111116;
+}
+[data-reader-theme="SEPIA"] .reader-prose ::selection,
+[data-reader-theme="SEPIA"] .reader-prose::selection {
+  background: rgba(161, 102, 47, 0.24);
+  color: #2f2014;
+}
+[data-reader-theme="DARK"] .reader-prose ::selection,
+[data-reader-theme="DARK"] .reader-prose::selection {
+  background: rgba(122, 162, 247, 0.32);
+  color: #f4f6ff;
+}
+[data-reader-theme="BLACK"] .reader-prose ::selection,
+[data-reader-theme="BLACK"] .reader-prose::selection {
+  background: rgba(122, 162, 247, 0.36);
+  color: #ffffff;
 }
 .reader-prose p {
   margin: 0;
