@@ -19,8 +19,31 @@ export function onRpcError(listener: RpcErrorListener): () => void {
   };
 }
 
+const INTERNAL_ERROR_PATTERNS = [
+  /lock poisoned/i,
+  /failed to write to sidecar/i,
+  /unknown sidecar error/i,
+  /unknown method:/i,
+  /JSONObject\[/i,
+  /JSONArray\[/i,
+  /^[A-Za-z0-9_$.]*(Exception|Error)\b/,
+  /\bat\s+[a-z0-9_$.]+\(/i,
+];
+
+function formatUserError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
+  if (!raw) return "Something went wrong. Please try again.";
+  if (/lock poisoned|failed to write to sidecar|closed before replying|exited unexpectedly/i.test(raw)) {
+    return "The Grimoire engine is unavailable right now. Try restarting it.";
+  }
+  if (INTERNAL_ERROR_PATTERNS.some((pattern) => pattern.test(raw))) {
+    return "Something went wrong completing that action.";
+  }
+  return raw;
+}
+
 function notifyRpcError(err: unknown) {
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = formatUserError(err);
   if (!msg) return;
   for (const listener of rpcErrorListeners) {
     try {

@@ -72,6 +72,8 @@ export function BookDetailView({
     const close = () => setChapterMenu(null);
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      // Let active modals/confirmations handle Escape first.
+      if (showEditModal || confirmDeleteUrls || confirmResetOverrides) return;
       if (chapterMenu || showRatingPicker || showCategoryPicker || showBulkMenu) {
         e.preventDefault();
         e.stopPropagation();
@@ -82,12 +84,12 @@ export function BookDetailView({
       }
     };
     window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
-  }, [chapterMenu, showRatingPicker, showCategoryPicker, showBulkMenu]);
+  }, [chapterMenu, showRatingPicker, showCategoryPicker, showBulkMenu, showEditModal, confirmDeleteUrls, confirmResetOverrides]);
 
   const orderedChapters = useMemo(() => book?.chapters ?? [], [book?.chapters]);
   // Reading-order position by url; a per-row findIndex was quadratic on long novels.
