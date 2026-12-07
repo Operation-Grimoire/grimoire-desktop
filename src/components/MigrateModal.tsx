@@ -33,6 +33,7 @@ export function MigrateModal({
     targetSourceId: string;
     targetNovelUrl: string;
     targetSourceName: string;
+    initialError: string | null;
   } | null>(null);
   const sawBusyRef = useRef(false);
 
@@ -61,7 +62,7 @@ export function MigrateModal({
       sawBusyRef.current = true;
       return;
     }
-    if (error || sawBusyRef.current) {
+    if (sawBusyRef.current || (error != null && error !== pendingConfirm.initialError)) {
       setPendingConfirm(null);
     }
   }, [pendingConfirm, book.sourceId, book.novelUrl, busy, error, showToast, onClose]);
@@ -106,6 +107,7 @@ export function MigrateModal({
                   targetSourceId: preview.targetSourceId,
                   targetNovelUrl: preview.targetNovel.url,
                   targetSourceName: preview.targetSourceName,
+                  initialError: error,
                 });
                 void rpc("confirmMigration", {
                   migrateChapters,
