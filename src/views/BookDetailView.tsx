@@ -82,10 +82,10 @@ export function BookDetailView({
       }
     };
     window.addEventListener("click", close);
-    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("click", close);
-      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keydown", onKey);
     };
   }, [chapterMenu, showRatingPicker, showCategoryPicker, showBulkMenu]);
 

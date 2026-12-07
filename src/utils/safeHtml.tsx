@@ -84,7 +84,7 @@ const isCell = (node: ChildNode | null) =>
  */
 function convertChildren(parent: Element, key: string): React.ReactNode[] {
   const parentTag = parent.tagName.toLowerCase();
-  const parentIsBlock = BLOCK_TAGS.has(parentTag) || CELL_TAGS.has(parentTag);
+  const parentIsBlock = (BLOCK_TAGS.has(parentTag) || CELL_TAGS.has(parentTag)) && parentTag !== "pre";
   const parentIsRow = parentTag === "tr";
   const nodes = Array.from(parent.childNodes);
 

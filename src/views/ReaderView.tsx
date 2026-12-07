@@ -29,6 +29,7 @@ import type {
 import { coverUrl, rpc } from "../api/client";
 import { WindowControls } from "../components/WindowControls";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { registerReaderFlush } from "../utils/readerFlush";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 
@@ -134,9 +135,6 @@ export function ReaderView({
   // Reader-specific keyboard shortcuts: T for typography, C for chapter drawer, Escape closes overlays.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
       if (e.key === "Escape" && (showSettings || showToc)) {
         e.preventDefault();
         e.stopPropagation();
@@ -144,6 +142,9 @@ export function ReaderView({
         setShowToc(false);
         return;
       }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key.toLowerCase() === "t") {
         e.preventDefault();
@@ -170,6 +171,11 @@ export function ReaderView({
       run?.();
     }
   };
+
+  useEffect(() => {
+    registerReaderFlush(flushPendingPosition);
+    return () => registerReaderFlush(null);
+  }, []);
 
   // Restore saved viewport once per chapter load.
   useEffect(() => {
@@ -258,9 +264,14 @@ export function ReaderView({
     }, 160);
   };
 
+  // Cancel any un-flushed timer once the chapter changes (navigation callers flush before RPC).
   useEffect(() => {
     return () => {
-      flushPendingPosition();
+      if (saveTimer.current != null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      pendingPositionRef.current = null;
     };
   }, [chapterKey]);
 
@@ -439,7 +450,10 @@ export function ReaderView({
                   disabled={!readable}
                   onClick={() => {
                     setShowToc(false);
-                    if (!active) rpc("read", { chapterUrl: ch.url });
+                    if (!active) {
+                      flushPendingPosition();
+                      void rpc("read", { chapterUrl: ch.url }).catch(() => {});
+                    }
                   }}
                   className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] transition-colors ${
                     active
@@ -727,7 +741,10 @@ export function ReaderView({
             <button
               type="button"
               disabled={!prevChapter || state.busy}
-              onClick={() => rpc("readPrevious")}
+              onClick={() => {
+                flushPendingPosition();
+                void rpc("readPrevious").catch(() => {});
+              }}
               className="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-opacity hover:opacity-80 disabled:opacity-30"
               style={{ borderColor: palette.border }}
             >
@@ -737,7 +754,10 @@ export function ReaderView({
             <button
               type="button"
               disabled={!nextChapter || state.busy}
-              onClick={() => rpc("readNext")}
+              onClick={() => {
+                flushPendingPosition();
+                void rpc("readNext").catch(() => {});
+              }}
               className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-30"
             >
               Next chapter

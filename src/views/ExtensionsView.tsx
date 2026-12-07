@@ -124,7 +124,9 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
             </h2>
             {installed.length === 0 ? (
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-5 text-[13px] text-[var(--text-secondary)]">
-                No extensions installed yet. Install one from the catalog below.
+                {query.trim()
+                  ? `No installed extensions match "${query.trim()}".`
+                  : "No extensions installed yet. Install one from the catalog below."}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">

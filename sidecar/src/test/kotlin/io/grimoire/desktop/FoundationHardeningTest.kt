@@ -13,10 +13,14 @@ import io.grimoire.reading.encodeChapterContent
 import io.grimoire.reading.storage.DownloadCommit
 import io.grimoire.reading.storage.PreparedDownload
 import io.grimoire.reading.storage.downloadDigest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
 class FoundationHardeningTest {
@@ -60,8 +64,13 @@ class FoundationHardeningTest {
         assertEquals(1, count)
         ZipFile(target.toFile()).use { zip ->
             val html = zip.getInputStream(zip.getEntry("OEBPS/c1.xhtml")).bufferedReader().readText()
+            val opf = zip.getInputStream(zip.getEntry("OEBPS/book.opf")).bufferedReader().readText()
+            val nav = zip.getInputStream(zip.getEntry("OEBPS/nav.xhtml")).bufferedReader().readText()
             assertTrue(html.contains("Hello World!<br/>Next\tline"))
-            assertFalse(html.contains("\u0000"))
+            assertTrue(opf.contains("<dc:title>Arcane Archive</dc:title>"))
+            assertTrue(nav.contains("Chapter 1"))
+            val forbidden = setOf('\u0000', '\u0008', '\u000B', '\u000C')
+            assertFalse((html + opf + nav).any { it in forbidden })
         }
     }
 
@@ -93,12 +102,18 @@ class FoundationHardeningTest {
     }
 
     @Test
-    fun onlineImageOnlyChapterCommitsToDownloads() {
+    fun onlineImageOnlyChapterCommitsToDownloadsAndOpensInReader() = runBlocking {
         val dir = temp.newFolder().toPath()
         val key = NovelKey(42L, "/novel/1")
-        val chapterKey = ChapterKey(key, "/ch/1")
+        val imageChapter = Chapter("/ch/1", "Illustration", chapterNumber = 1f)
+        val blankChapter = Chapter("/ch/2", "Blank Illustration", chapterNumber = 2f)
+        val chapterKey = ChapterKey(key, imageChapter.url)
+
         LocalLibrary(dir).use { lib ->
-            lib.remember(key, sampleNovel(), listOf(Chapter("/ch/1", "Illustration", chapterNumber = 1f)))
+            lib.remember(key, sampleNovel(), listOf(imageChapter, blankChapter))
+            lib.favorite(key, true)
+
+            // 1. Valid image-only online chapter commits and opens in ReaderModel.
             val attempt = lib.claim(chapterKey, beforeCommit = {})
             assertNotNull(attempt)
             val pages = listOf(NovelPage(0, PageContent.Image("https://example.test/art.png")))
@@ -106,7 +121,57 @@ class FoundationHardeningTest {
             val prepared = PreparedDownload(stored, downloadDigest(stored), chapterWordCount(pages))
             val result = lib.commit(attempt!!, prepared, beforeCommit = {})
             assertTrue(result is DownloadCommit.Committed)
-            assertTrue("/ch/1" in lib.book(key)!!.downloaded)
+            assertTrue(imageChapter.url in lib.book(key)!!.downloaded)
+
+            // 2. Blank image-only chapter is rejected on commit.
+            val blankKey = ChapterKey(key, blankChapter.url)
+            val blankAttempt = lib.claim(blankKey, beforeCommit = {})!!
+            val blankPages = listOf(NovelPage(0, PageContent.Image("   ")))
+            val blankStored = encodeChapterContent(blankPages)
+            val blankPrepared = PreparedDownload(blankStored, downloadDigest(blankStored), chapterWordCount(blankPages))
+            var rejectedBlank = false
+            try {
+                lib.commit(blankAttempt, blankPrepared, beforeCommit = {})
+            } catch (_: IllegalArgumentException) {
+                rejectedBlank = true
+            }
+            assertTrue(rejectedBlank)
+
+            // 3. ReaderModel.read opens the saved online image-only chapter cleanly,
+            //    and rejects a saved online chapter whose only image URL is blank.
+            lib.extensionWrite { db ->
+                db.execute(
+                    """INSERT INTO contents(source_id,novel_url,chapter_url,has_content,content,content_version,digest,revision,word_count)
+                       VALUES(?,?,?,1,?,2,?,?,0)
+                       ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET
+                       has_content=1,content=excluded.content,content_version=2,digest=excluded.digest,revision=excluded.revision""",
+                    key.sourceId,
+                    key.url,
+                    blankChapter.url,
+                    blankStored.content,
+                    downloadDigest(blankStored),
+                    "rev-blank",
+                )
+            }
+            val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
+            try {
+                val book = lib.book(key)!!
+                model.openSaved(book)
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+
+                model.read(blankChapter)
+                val failed = withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertEquals("The chapter has no readable content", failed.error)
+                assertEquals(View.BOOK, failed.view)
+
+                model.read(imageChapter)
+                val reader = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy } }
+                assertNull(reader.error)
+                assertEquals(1, reader.pages.size)
+                assertTrue(reader.pages.single().content is PageContent.Image)
+            } finally {
+                model.close()
+            }
         }
     }
 }

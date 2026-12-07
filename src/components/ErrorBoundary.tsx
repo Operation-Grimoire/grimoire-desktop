@@ -9,8 +9,8 @@ interface State {
 export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   state: State = { error: null };
 
-  static getDerivedStateFromError(error: Error): State {
-    return { error };
+  static getDerivedStateFromError(error: unknown): State {
+    return { error: error instanceof Error ? error : new Error(String(error ?? "Unknown interface error")) };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {

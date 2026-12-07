@@ -56,7 +56,11 @@ fn open_external_url(url: String) -> Result<(), String> {
     let status = Command::new("xdg-open").arg(trimmed).spawn();
 
     status
-        .map(|_| ())
+        .map(|mut child| {
+            let _ = std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
         .map_err(|e| format!("Could not open browser: {e}"))
 }
 

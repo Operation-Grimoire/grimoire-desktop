@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
@@ -10,6 +11,7 @@ const MIN_HEIGHT: u32 = 540;
 const SAVE_THROTTLE: Duration = Duration::from_millis(350);
 
 static LAST_SAVE: Mutex<Option<Instant>> = Mutex::new(None);
+static RESTORING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +21,10 @@ struct SavedWindowState {
     x: Option<i32>,
     y: Option<i32>,
     maximized: bool,
+    #[serde(default)]
+    maximized_x: Option<i32>,
+    #[serde(default)]
+    maximized_y: Option<i32>,
 }
 
 fn state_path(app: &AppHandle) -> Option<PathBuf> {
@@ -37,11 +43,22 @@ pub fn restore(app: &AppHandle, window: &WebviewWindow) {
         return;
     };
 
+    RESTORING.store(true, Ordering::SeqCst);
+
     let width = saved.width.max(MIN_WIDTH);
     let height = saved.height.max(MIN_HEIGHT);
     let _ = window.set_size(PhysicalSize::new(width, height));
 
-    if let (Some(x), Some(y)) = (saved.x, saved.y) {
+    let target_pos = if saved.maximized {
+        saved
+            .maximized_x
+            .zip(saved.maximized_y)
+            .or_else(|| saved.x.zip(saved.y))
+    } else {
+        saved.x.zip(saved.y)
+    };
+
+    if let Some((x, y)) = target_pos {
         if position_visible_on_monitors(window, x, y, width, height) {
             let _ = window.set_position(PhysicalPosition::new(x, y));
         } else {
@@ -52,9 +69,14 @@ pub fn restore(app: &AppHandle, window: &WebviewWindow) {
     if saved.maximized {
         let _ = window.maximize();
     }
+
+    RESTORING.store(false, Ordering::SeqCst);
 }
 
 pub fn save_throttled(app: &AppHandle, window: &WebviewWindow) {
+    if RESTORING.load(Ordering::SeqCst) {
+        return;
+    }
     let now = Instant::now();
     if let Ok(mut last) = LAST_SAVE.lock() {
         if let Some(prev) = *last {
@@ -68,7 +90,7 @@ pub fn save_throttled(app: &AppHandle, window: &WebviewWindow) {
 }
 
 pub fn save(app: &AppHandle, window: &WebviewWindow) {
-    if window.is_minimized().unwrap_or(false) {
+    if RESTORING.load(Ordering::SeqCst) || window.is_minimized().unwrap_or(false) {
         return;
     }
     let Some(path) = state_path(app) else {
@@ -80,10 +102,21 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
         .and_then(|s| serde_json::from_str::<SavedWindowState>(&s).ok());
 
     let state = if maximized {
-        // Keep the last non-maximized bounds so unmaximizing restores a sensible size.
+        // Keep the last non-maximized bounds while recording the current monitor's origin.
+        let monitor_origin = window
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|m| {
+                let p = m.position();
+                (p.x.saturating_add(40), p.y.saturating_add(40))
+            })
+            .or_else(|| window.outer_position().ok().map(|p| (p.x, p.y)));
         match existing {
             Some(prev) => SavedWindowState {
                 maximized: true,
+                maximized_x: monitor_origin.map(|(x, _)| x).or(prev.maximized_x),
+                maximized_y: monitor_origin.map(|(_, y)| y).or(prev.maximized_y),
                 ..prev
             },
             None => {
@@ -94,6 +127,8 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
                     x: None,
                     y: None,
                     maximized: true,
+                    maximized_x: monitor_origin.map(|(x, _)| x),
+                    maximized_y: monitor_origin.map(|(_, y)| y),
                 }
             }
         }
@@ -108,6 +143,8 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
             x: pos.map(|p| p.x),
             y: pos.map(|p| p.y),
             maximized: false,
+            maximized_x: None,
+            maximized_y: None,
         }
     };
 
@@ -116,8 +153,13 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
     }
     if let Ok(json) = serde_json::to_string_pretty(&state) {
         let tmp = path.with_extension("json.tmp");
-        if fs::write(&tmp, json).is_ok() && fs::rename(&tmp, &path).is_err() {
-            let _ = fs::remove_file(&tmp);
+        if fs::write(&tmp, &json).is_ok() && fs::rename(&tmp, &path).is_err() {
+            // On Windows, fs::rename does not replace an existing file.
+            let _ = fs::remove_file(&path);
+            if fs::rename(&tmp, &path).is_err() {
+                let _ = fs::write(&path, &json);
+                let _ = fs::remove_file(&tmp);
+            }
         }
     }
 }

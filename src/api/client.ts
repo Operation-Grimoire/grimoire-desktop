@@ -5,6 +5,13 @@ import type { DaemonSnapshot, ReaderState } from "./types";
 type RpcErrorListener = (message: string) => void;
 const rpcErrorListeners = new Set<RpcErrorListener>();
 
+const SILENT_BACKGROUND_METHODS = new Set([
+  "position",
+  "flushPosition",
+  "ackChapterAlerts",
+  "markCurrentChapterRead",
+]);
+
 export function onRpcError(listener: RpcErrorListener): () => void {
   rpcErrorListeners.add(listener);
   return () => {
@@ -16,7 +23,11 @@ function notifyRpcError(err: unknown) {
   const msg = err instanceof Error ? err.message : String(err);
   if (!msg) return;
   for (const listener of rpcErrorListeners) {
-    listener(msg);
+    try {
+      listener(msg);
+    } catch {
+      // An observer failure must never mask the original RPC error.
+    }
   }
 }
 
@@ -29,15 +40,19 @@ export async function restartSidecar(): Promise<void> {
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
-  return invoke<void>("open_external_url", { url });
+  try {
+    await invoke<void>("open_external_url", { url });
+  } catch (err) {
+    notifyRpcError(err);
+    throw err;
+  }
 }
 
 export async function rpc(method: string, params?: Record<string, unknown>): Promise<void> {
   try {
     await invoke<void>("rpc_call", { method, params: params ?? {} });
   } catch (err) {
-    // Silent background writes like position pings should not spam toasts on shutdown.
-    if (method !== "position" && method !== "flushPosition" && method !== "ackChapterAlerts") {
+    if (!SILENT_BACKGROUND_METHODS.has(method)) {
       notifyRpcError(err);
     }
     throw err;
@@ -45,16 +60,16 @@ export async function rpc(method: string, params?: Record<string, unknown>): Pro
 }
 
 export function subscribeDaemon(
-  onReady: (info: { coverBaseUrl: string | null; hostApi: string | null }) => void,
+  onReady: (info: { generation?: number; coverBaseUrl: string | null; hostApi: string | null }) => void,
   onState: (state: ReaderState) => void,
-  onExited?: (info: { wasReady: boolean; message: string }) => void,
+  onExited?: (info: { generation?: number; wasReady: boolean; message: string; details?: string | null }) => void,
 ): Promise<() => void> {
   return Promise.all([
-    listen<{ coverBaseUrl: string | null; hostApi: string | null }>("daemon://ready", (e) =>
+    listen<{ generation?: number; coverBaseUrl: string | null; hostApi: string | null }>("daemon://ready", (e) =>
       onReady(e.payload),
     ),
     listen<ReaderState>("daemon://state", (e) => onState(e.payload)),
-    listen<{ wasReady: boolean; message: string }>("daemon://exited", (e) =>
+    listen<{ generation?: number; wasReady: boolean; message: string; details?: string | null }>("daemon://exited", (e) =>
       onExited?.(e.payload),
     ),
   ]).then(([unlistenReady, unlistenState, unlistenExited]) => () => {

@@ -3,6 +3,7 @@ import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
 import { useChapterAlerts } from "./api/chapterAlerts";
+import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { LibraryView } from "./views/LibraryView";
@@ -20,6 +21,7 @@ export default function App() {
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [engineExited, setEngineExited] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [rpcError, setRpcError] = useState<string | null>(null);
   const [showBusyBar, setShowBusyBar] = useState(false);
@@ -29,6 +31,7 @@ export default function App() {
 
   const viewRef = useRef<ViewName | null>(null);
   viewRef.current = state?.view ?? null;
+  const generationRef = useRef<number>(0);
 
   // New-chapter notifications from library updates.
   useChapterAlerts(state?.chapterAlerts);
@@ -54,9 +57,13 @@ export default function App() {
     const unsubPromise = subscribeDaemon(
       (info) => {
         if (!active) return;
+        const gen = info.generation ?? 0;
+        if (gen > 0 && gen < generationRef.current) return;
+        if (gen > generationRef.current) generationRef.current = gen;
         setCoverBaseUrl(info.coverBaseUrl);
         setStartupError(null);
         setEngineExited(null);
+        setErrorDetails(null);
         setRestarting(false);
       },
       (nextState) => {
@@ -64,7 +71,11 @@ export default function App() {
       },
       (info) => {
         if (!active) return;
+        const gen = info.generation ?? 0;
+        if (gen > 0 && gen < generationRef.current) return;
+        if (gen > generationRef.current) generationRef.current = gen;
         setRestarting(false);
+        setErrorDetails(info.details ?? null);
         if (!info.wasReady) {
           setStartupError(info.message);
         } else {
@@ -76,10 +87,14 @@ export default function App() {
     getInitialState()
       .then((snap) => {
         if (!active) return;
+        if (typeof snap.generation === "number" && snap.generation > generationRef.current) {
+          generationRef.current = snap.generation;
+        }
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
         if (snap.state) setState(snap.state);
         if (snap.startupError) setStartupError(snap.startupError);
         if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
+        if (snap.errorDetails) setErrorDetails(snap.errorDetails);
       })
       .catch((err) => {
         if (active) setStartupError(String(err));
@@ -136,6 +151,7 @@ export default function App() {
 
       if (e.key === "Escape" && !hasOpenOverlay && (view === "BOOK" || view === "READER")) {
         e.preventDefault();
+        if (view === "READER") flushReaderBeforeNavigate();
         void rpc("back").catch(() => {});
       } else if (
         e.key === "ArrowLeft" &&
@@ -146,6 +162,7 @@ export default function App() {
         view === "READER"
       ) {
         e.preventDefault();
+        flushReaderBeforeNavigate();
         void rpc("readPrevious").catch(() => {});
       } else if (
         e.key === "ArrowRight" &&
@@ -156,6 +173,7 @@ export default function App() {
         view === "READER"
       ) {
         e.preventDefault();
+        flushReaderBeforeNavigate();
         void rpc("readNext").catch(() => {});
       }
     };
@@ -166,18 +184,23 @@ export default function App() {
   const handleRestartEngine = async () => {
     if (restarting) return;
     setRestarting(true);
-    setStartupError(null);
-    setEngineExited(null);
     setRpcError(null);
+    // Keep the recovery banner/screen visible until daemon://ready arrives.
     try {
       await restartSidecar();
     } catch (err) {
       setRestarting(false);
-      setStartupError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (state) {
+        setEngineExited(message);
+      } else {
+        setStartupError(message);
+      }
     }
   };
 
-  if (startupError) {
+  const fatalError = startupError || (!state ? engineExited : null);
+  if (fatalError) {
     return (
       <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
         <div
@@ -190,8 +213,18 @@ export default function App() {
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
           <h1 className="mt-3 text-[16px] font-semibold">Could not start Grimoire engine</h1>
           <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
-            {startupError}
+            {fatalError}
           </p>
+          {errorDetails && (
+            <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)]">
+              <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
+                Technical details
+              </summary>
+              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[11px] text-[var(--text-muted)]">
+                {errorDetails}
+              </pre>
+            </details>
+          )}
           <button
             type="button"
             disabled={restarting}
@@ -303,33 +336,49 @@ export default function App() {
         </>
       )}
 
-      {/* Engine unexpectedly exited mid-session recovery banner */}
-      {engineExited && (
+      {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
+      {(engineExited || restarting) && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/45 bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl"
+          className="fixed bottom-4 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-xl border border-[var(--danger)]/45 bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
-          <div className="min-w-0 flex-1">
-            <div className="font-medium">Grimoire engine stopped</div>
-            <div className="select-text truncate text-[12px] text-[var(--text-secondary)]">
-              {engineExited}
+          <div className="flex items-center gap-3">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">
+                {restarting ? "Restarting Grimoire engine…" : "Grimoire engine stopped"}
+              </div>
+              {engineExited && (
+                <div className="select-text truncate text-[12px] text-[var(--text-secondary)]">
+                  {engineExited}
+                </div>
+              )}
             </div>
+            <button
+              type="button"
+              disabled={restarting}
+              onClick={handleRestartEngine}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
+              {restarting ? "Restarting…" : "Restart"}
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={restarting}
-            onClick={handleRestartEngine}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-            {restarting ? "Restarting…" : "Restart"}
-          </button>
+          {errorDetails && !restarting && (
+            <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+              <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
+                Technical details
+              </summary>
+              <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[10.5px] text-[var(--text-muted)]">
+                {errorDetails}
+              </pre>
+            </details>
+          )}
         </div>
       )}
 
       {/* Floating dismissible error toast */}
-      {!engineExited && activeError && (
+      {!engineExited && !restarting && activeError && (
         <div
           role="alert"
           className="fixed bottom-4 left-1/2 z-50 flex max-w-[520px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] text-[var(--text-primary)] shadow-2xl"
