@@ -457,7 +457,14 @@ class FoundationHardeningTest {
             val shelfId = lib.createCategory("Private").last().id
             val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
             try {
-                // Wrong PIN must not unlock or hide the shelf; first create a PIN and hide atomically
+                // Missing category during PIN creation must fail BEFORE storing any PIN
+                model.unlockHiddenShelves("654321", create = true, categoryId = 999_999L, categoryHidden = true)
+                val missing = withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertFalse(missing.hiddenShelfPinConfigured)
+                assertNull(lib.hiddenShelfPin())
+                model.clearError()
+
+                // Valid category creates PIN and hides the shelf atomically
                 model.unlockHiddenShelves("654321", create = true, categoryId = shelfId, categoryHidden = true)
                 val unlocked = withTimeout(5_000) { model.state.first { !it.busy && it.hiddenShelvesUnlocked } }
                 assertTrue(unlocked.hiddenShelfPinConfigured)

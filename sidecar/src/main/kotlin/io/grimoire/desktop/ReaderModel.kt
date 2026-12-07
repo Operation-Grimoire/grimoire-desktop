@@ -276,13 +276,18 @@ class ReaderModel(
         val existing = library.hiddenShelfPin()
         if (existing == null) {
             check(create) { "Set a PIN for hidden shelves first" }
+            if (categoryId != null && categoryHidden != null) {
+                check(library.categories().any { it.id == categoryId }) { "Category not found" }
+            }
             library.createHiddenShelfPin(HiddenShelfPin.hash(pin))
         } else {
             check(!create) { "A hidden shelf PIN already exists" }
             check(HiddenShelfPin.matches(pin, existing)) { "Incorrect hidden shelves PIN" }
+            if (categoryId != null && categoryHidden != null) {
+                check(library.categories().any { it.id == categoryId }) { "Category not found" }
+            }
         }
         val cats = if (categoryId != null && categoryHidden != null) {
-            check(library.categories().any { it.id == categoryId }) { "Category not found" }
             library.setCategoryHidden(categoryId, categoryHidden)
         } else null
         mutable.update {
