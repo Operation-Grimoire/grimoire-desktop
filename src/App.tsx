@@ -9,6 +9,7 @@ import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { WelcomeModal } from "./components/WelcomeModal";
 import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
@@ -251,8 +252,8 @@ export default function App() {
         document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
       );
 
-      // Ctrl/Cmd+F focuses the active view's search input if no dialog is open.
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && e.key.toLowerCase() === "f") {
+      // Ctrl/Cmd+F focuses the active view's search input if no dialog is open (Reader handles its own find bar).
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && view !== "READER" && e.key.toLowerCase() === "f") {
         const input = document.querySelector<HTMLInputElement>('[data-search-input="true"]');
         if (input) {
           e.preventDefault();
@@ -553,6 +554,21 @@ export default function App() {
           onClose={() => setShowShortcuts(false)}
         />
       )}
+
+      {/* First-run welcome / onboarding modal for brand-new empty libraries */}
+      {!desktopPrefs.onboardingDismissed &&
+        !showShortcuts &&
+        state.view === "LIBRARY" &&
+        state.library.length === 0 &&
+        state.history.length === 0 &&
+        !state.backupPreview &&
+        !state.bookImportPreview && (
+          <WelcomeModal
+            state={state}
+            resolvedDark={resolvedDark}
+            onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
+          />
+        )}
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (

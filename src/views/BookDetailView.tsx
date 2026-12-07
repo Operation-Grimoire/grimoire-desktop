@@ -3,6 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
+  ArrowLeftRight,
   ArrowUp,
   Bookmark,
   Check,
@@ -40,6 +41,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
 import { ImageLightbox } from "../components/ImageLightbox";
+import { MigrateModal } from "../components/MigrateModal";
 import { useToast } from "../components/Toast";
 
 const CHAPTER_SORTS: { id: ChapterSort; label: string }[] = [
@@ -75,6 +77,7 @@ export function BookDetailView({
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
   const [showBulkMenu, setShowBulkMenu] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showMigrateModal, setShowMigrateModal] = useState(false);
   const [chapterMenu, setChapterMenu] = useState<{
     x: number;
     y: number;
@@ -102,6 +105,7 @@ export function BookDetailView({
     setLastSelectedIdx(null);
     setShowJumpPopover(false);
     setJumpInput("");
+    setShowMigrateModal(false);
   }, [bookIdentity]);
 
   // Reset shift-range anchor whenever the visible chapter list order or membership changes.
@@ -117,7 +121,7 @@ export function BookDetailView({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Let active modals/confirmations handle Escape first.
-      if (showEditModal || confirmDeleteUrls || confirmResetOverrides || showCoverLightbox) return;
+      if (showEditModal || showMigrateModal || confirmDeleteUrls || confirmResetOverrides || showCoverLightbox) return;
       if (chapterMenu || showRatingPicker || showCategoryPicker || showBulkMenu || showJumpPopover) {
         e.preventDefault();
         e.stopPropagation();
@@ -150,6 +154,7 @@ export function BookDetailView({
     showJumpPopover,
     selectMode,
     showEditModal,
+    showMigrateModal,
     confirmDeleteUrls,
     confirmResetOverrides,
     showCoverLightbox,
@@ -573,6 +578,21 @@ export function BookDetailView({
                     </div>
                   )}
                 </div>
+
+                {/* Migrate novel to another installed source */}
+                {!isLocal && state.sources.length > 1 && (
+                  <button
+                    type="button"
+                    disabled={state.offline}
+                    title={state.offline ? "Go online to migrate novel" : "Migrate to another source"}
+                    aria-label="Migrate to another source"
+                    onClick={() => setShowMigrateModal(true)}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5" />
+                    Migrate
+                  </button>
+                )}
 
                 {/* External source URL actions for web novels */}
                 {!isLocal && /^https?:\/\//i.test(book.novelUrl) && (
@@ -1350,6 +1370,23 @@ export function BookDetailView({
             setConfirmResetOverrides(false);
             resetOverrides();
           }}
+        />
+      )}
+
+      {showMigrateModal && (
+        <MigrateModal
+          book={book}
+          migration={
+            state.migration &&
+            state.migration.sourceId === book.sourceId &&
+            state.migration.novelUrl === book.novelUrl
+              ? state.migration
+              : null
+          }
+          coverBaseUrl={coverBaseUrl}
+          offline={state.offline}
+          busy={state.busy}
+          onClose={() => setShowMigrateModal(false)}
         />
       )}
 

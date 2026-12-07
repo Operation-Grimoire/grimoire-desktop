@@ -107,7 +107,55 @@ data class ReaderState(
     val hiddenShelvesUnlocked: Boolean = false,
     val hiddenShelfPinConfigured: Boolean = false,
     val hasHiddenShelves: Boolean = false,
+    val migration: MigrationState? = null,
 )
+
+data class MigrationPreview(
+    val sourceKey: NovelKey,
+    val targetSourceId: Long,
+    val targetSourceName: String,
+    val targetNovel: Novel,
+    val targetChapters: List<Chapter>,
+    val sourceReadCount: Int,
+    val matchedReadUrls: List<String>,
+)
+
+data class MigrationState(
+    val sourceKey: NovelKey,
+    val query: String,
+    val pending: Int = 0,
+    val results: List<SourceSearchResult> = emptyList(),
+    val previewLoading: Boolean = false,
+    val preview: MigrationPreview? = null,
+    val error: String? = null,
+)
+
+/** Matches read chapters from [source] onto [targetChapters] by chapter number, normalized title, or read count fallback. */
+internal fun matchMigratedReadChapters(source: SavedBook, targetChapters: List<Chapter>): List<String> {
+    val targetReadable = readingOrder(targetChapters).filterNot { it.locked }
+    if (targetReadable.isEmpty()) return emptyList()
+    val sourceRead = readingOrder(source.chapters).filter { !it.locked && it.url in source.readChapters }
+    if (sourceRead.isEmpty()) return emptyList()
+
+    val matched = LinkedHashSet<String>()
+    val byTitle = targetReadable.groupBy { it.name.trim().lowercase(java.util.Locale.ROOT) }
+    for (ch in sourceRead) {
+        val byNumber = if (ch.chapterNumber > 0f) {
+            targetReadable.firstOrNull { kotlin.math.abs(it.chapterNumber - ch.chapterNumber) < 1e-4f }
+        } else null
+        if (byNumber != null) {
+            matched += byNumber.url
+            continue
+        }
+        val titleKey = ch.name.trim().lowercase(java.util.Locale.ROOT)
+        byTitle[titleKey]?.firstOrNull { it.url !in matched }?.let { matched += it.url }
+    }
+    if (matched.isEmpty()) {
+        // Fallback when numbering/titles differ completely across sources: preserve count from the start.
+        targetReadable.take(sourceRead.size).forEach { matched += it.url }
+    }
+    return matched.toList()
+}
 
 data class BrowseSource(val sourceId: Long, val name: String, val lang: String)
 
@@ -140,6 +188,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         checkpointLoad = checkpointLoad.takeUnless { hideBook },
         positionNotice = positionNotice.takeUnless { hideBook },
         exportNotice = exportNotice.takeUnless { hideBook },
+        migration = migration?.takeUnless { hideBook || it.sourceKey in hidden },
     )
 }
 
@@ -165,6 +214,7 @@ class ReaderModel(
     private val closeWrites = Mutex()
     private val operationLock = Any()
     private var globalSearchJob: Job? = null
+    private var migrationJob: Job? = null
     // Installed extensions by package, plus at most one development manifest for this session.
     // Library updates read both from their own worker, so writes must be visible across threads.
     private val installed: MutableMap<String, LocalExtension> = java.util.concurrent.ConcurrentHashMap()
@@ -798,8 +848,163 @@ class ReaderModel(
     private fun ReaderState.leaveBook(view: View) = copy(
         view = view, book = null, chapter = null, pages = emptyList(), projection = null,
         observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null,
-        exportNotice = null,
+        exportNotice = null, migration = null,
     )
+
+    fun startMigration(query: String) {
+        val term = query.trim()
+        require(term.isNotEmpty()) { "Enter a title to search for" }
+        synchronized(operationLock) {
+            val current = state.value
+            val book = current.book ?: error("Open a novel first")
+            requireVisible(book.key)
+            check(current.view == View.BOOK) { "Open a novel first" }
+            check(!current.offline) { "Go online to migrate novels" }
+            check(book.key.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Local books cannot be migrated" }
+            if (closing.get()) return
+            migrationJob?.cancel()
+            val targets = browseSources()
+                .filter { it.sourceId != book.key.sourceId }
+                .mapNotNull { source ->
+                    val ext = extensionFor(source.sourceId)?.source as? SearchSource ?: return@mapNotNull null
+                    source to ext
+                }
+            val initial = MigrationState(sourceKey = book.key, query = term, pending = targets.size)
+            mutable.update { it.copy(migration = initial, error = null) }
+            if (targets.isEmpty()) return
+            migrationJob = updaterScope.launch {
+                val requests = Semaphore(4)
+                coroutineScope {
+                    targets.forEach { (source, extension) ->
+                        launch {
+                            val result = requests.withPermit {
+                                try {
+                                    val novels = withTimeoutOrNull(15_000) { extension.searchNovels(term, 1, emptyList()) }
+                                    if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out")
+                                    else SourceSearchResult(source, novels.distinctBy { it.url })
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    SourceSearchResult(source, emptyList(), failure.message ?: "Search failed")
+                                }
+                            }
+                            mutable.update { st ->
+                                val m = st.migration?.takeIf { it.sourceKey == book.key && it.query == term } ?: return@update st
+                                st.copy(migration = m.copy(pending = (m.pending - 1).coerceAtLeast(0), results = m.results + result))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun previewMigration(targetSourceId: Long, targetNovelUrl: String) = operate {
+        val current = state.value
+        val sourceBook = current.book ?: error("Open a novel first")
+        val m = current.migration?.takeIf { it.sourceKey == sourceBook.key }
+            ?: error("Start a migration search first")
+        requireVisible(sourceBook.key)
+        check(!current.offline) { "Go online to preview migration" }
+        val result = m.results.firstOrNull { it.source.sourceId == targetSourceId }
+            ?: error("Target source is no longer available")
+        val candidate = result.novels.firstOrNull { it.url == targetNovelUrl }
+            ?: error("Target novel is no longer in search results")
+        val loaded = extensionFor(targetSourceId) ?: error("Target extension is not installed")
+        val source = loaded.source
+        check(source is ChapterListSource || source is CursorPaginatedSource) {
+            "This source does not support chapter lists"
+        }
+        mutable.update { st ->
+            st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
+                st.copy(migration = it.copy(previewLoading = true, preview = null, error = null))
+            } ?: st
+        }
+        try {
+            val details = source.getNovelDetails(candidate)
+            val merged = mergeNovelMetadata(candidate, details)
+            val chapters = sourceChapters(source, merged)
+            val matched = matchMigratedReadChapters(sourceBook, chapters)
+            val preview = MigrationPreview(
+                sourceKey = sourceBook.key,
+                targetSourceId = targetSourceId,
+                targetSourceName = result.source.name,
+                targetNovel = merged,
+                targetChapters = chapters,
+                sourceReadCount = sourceBook.readChapters.count { url ->
+                    sourceBook.chapters.any { it.url == url && !it.locked }
+                },
+                matchedReadUrls = matched,
+            )
+            mutable.update { st ->
+                st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
+                    st.copy(migration = it.copy(previewLoading = false, preview = preview, error = null))
+                } ?: st
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            mutable.update { st ->
+                st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
+                    st.copy(migration = it.copy(previewLoading = false, error = failure.message ?: "Could not load target novel"))
+                } ?: st
+            }
+        }
+    }
+
+    fun confirmMigration(
+        migrateChapters: Boolean,
+        migrateCategory: Boolean,
+        migrateRating: Boolean,
+        deleteOld: Boolean,
+    ) = operate {
+        val current = state.value
+        val sourceBook = current.book ?: error("Open a novel first")
+        val preview = current.migration?.preview?.takeIf { it.sourceKey == sourceBook.key }
+            ?: error("Select a target novel to migrate to")
+        requireVisible(sourceBook.key)
+        val targetKey = NovelKey(preview.targetSourceId, preview.targetNovel.url)
+        val now = System.currentTimeMillis()
+        library.remember(targetKey, preview.targetNovel, preview.targetChapters)
+        setMembership(targetKey, true)
+        library.updateBookMetadata(targetKey) { target ->
+            target.copy(
+                categoryId = if (migrateCategory) sourceBook.categoryId else target.categoryId,
+                userRating = if (migrateRating) sourceBook.userRating else target.userRating,
+                alerts = sourceBook.alerts,
+                readerTextAlign = sourceBook.readerTextAlign,
+                chapterSortOrder = sourceBook.chapterSortOrder,
+            )
+        }
+        if (migrateChapters) {
+            preview.matchedReadUrls.distinct().forEach { url ->
+                val chKey = ChapterKey(targetKey, url)
+                readingStates.prepareExplicit(ReadingCompletionInput.MarkRead(chKey, now))
+                    ?.let { readingStates.submit(it) }
+            }
+        }
+        if (deleteOld && sourceBook.key != targetKey) {
+            setMembership(sourceBook.key, false)
+        }
+        migrationJob?.cancel()
+        val migrated = library.book(targetKey)
+        mutable.update {
+            it.copy(
+                view = View.BOOK,
+                book = migrated ?: it.book,
+                library = library.saved(),
+                migration = null,
+            )
+        }
+    }
+
+    fun cancelMigration() {
+        synchronized(operationLock) {
+            migrationJob?.cancel()
+            migrationJob = null
+            mutable.update { it.copy(migration = null) }
+        }
+    }
 
     fun setHistoryRecording(enabled: Boolean) {
         synchronized(operationLock) {
