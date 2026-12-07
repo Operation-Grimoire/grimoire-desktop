@@ -32,11 +32,12 @@ export function WelcomeModal({
   const { appearance } = state;
 
   const handleRestoreBackup = async () => {
+    if (state.busy) return;
     const selected = await open({
       title: "Select Grimoire backup",
       multiple: false,
       directory: false,
-      filters: [{ name: "Grimoire Backup", extensions: ["grimoire", "json", "gz"] }],
+      filters: [{ name: "Grimoire backup", extensions: ["gz", "json"] }],
     });
     if (typeof selected === "string" && selected) {
       onDismiss();
@@ -47,6 +48,7 @@ export function WelcomeModal({
   };
 
   const handleImportBook = async () => {
+    if (state.busy) return;
     const selected = await open({
       title: "Import EPUB or TXT",
       multiple: false,
@@ -67,7 +69,7 @@ export function WelcomeModal({
       footer={
         <>
           <span className="text-[11.5px] text-[var(--text-muted)]">
-            Press <kbd className="rounded border border-[var(--border-strong)] px-1 font-mono text-[10.5px]">?</kbd> anytime for keyboard shortcuts
+            Press <kbd className="rounded border border-[var(--border-strong)] px-1 font-mono text-[10.5px]">?</kbd> from the main screen for keyboard shortcuts
           </span>
           <button
             type="button"
@@ -154,11 +156,13 @@ export function WelcomeModal({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
             <button
               type="button"
+              disabled={state.busy}
               onClick={() => {
+                if (state.busy) return;
                 onDismiss();
                 void rpc("showExtensions").catch(() => {});
               }}
-              className="flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)]"
+              className="flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
             >
               <Puzzle className="h-4 w-4 text-[var(--accent)]" />
               <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">Add sources</div>
@@ -166,8 +170,9 @@ export function WelcomeModal({
             </button>
             <button
               type="button"
+              disabled={state.busy}
               onClick={() => void handleRestoreBackup()}
-              className="flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)]"
+              className="flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
             >
               <Download className="h-4 w-4 text-[var(--accent)]" />
               <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">Restore backup</div>
@@ -175,8 +180,9 @@ export function WelcomeModal({
             </button>
             <button
               type="button"
+              disabled={state.busy}
               onClick={() => void handleImportBook()}
-              className="flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)]"
+              className="flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
             >
               <FileUp className="h-4 w-4 text-[var(--accent)]" />
               <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">Import EPUB/TXT</div>

@@ -377,6 +377,7 @@ private fun dispatchMethod(
         }
         "startMigration" -> model.startMigration(params.getString("query"))
         "previewMigration" -> model.previewMigration(params.sourceId(), params.getString("novelUrl"))
+        "clearMigrationPreview" -> model.clearMigrationPreview()
         "confirmMigration" -> model.confirmMigration(
             migrateChapters = params.optBoolean("migrateChapters", true),
             migrateCategory = params.optBoolean("migrateCategory", true),

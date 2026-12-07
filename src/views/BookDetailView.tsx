@@ -580,7 +580,7 @@ export function BookDetailView({
                 </div>
 
                 {/* Migrate novel to another installed source */}
-                {!isLocal && state.sources.length > 1 && (
+                {!isLocal && state.sources.some((s) => s.sourceId !== book.sourceId) && (
                   <button
                     type="button"
                     disabled={state.offline}
@@ -1386,6 +1386,7 @@ export function BookDetailView({
           coverBaseUrl={coverBaseUrl}
           offline={state.offline}
           busy={state.busy}
+          error={state.error}
           onClose={() => setShowMigrateModal(false)}
         />
       )}

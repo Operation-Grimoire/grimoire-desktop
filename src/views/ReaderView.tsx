@@ -60,6 +60,83 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+type SearchMatchRange = { start: number; end: number; matchIdx: number };
+
+function collectPlainText(node: React.ReactNode): string {
+  if (typeof node === "string") return node;
+  if (typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectPlainText).join("");
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    if (node.type === "br") return "\n";
+    if (node.props.children != null) return collectPlainText(node.props.children);
+  }
+  return "";
+}
+
+function applySearchRanges(
+  node: React.ReactNode,
+  ranges: SearchMatchRange[],
+  activeIdx: number,
+  cursor: { offset: number },
+  keyPrefix: string,
+): React.ReactNode {
+  if (typeof node === "string" || typeof node === "number") {
+    const text = String(node);
+    const start = cursor.offset;
+    const end = start + text.length;
+    cursor.offset = end;
+
+    const overlapping = ranges.filter((r) => r.end > start && r.start < end);
+    if (overlapping.length === 0) return node;
+
+    const parts: React.ReactNode[] = [];
+    let pos = start;
+    overlapping.forEach((range, idx) => {
+      const segStart = Math.max(start, range.start);
+      const segEnd = Math.min(end, range.end);
+      if (segStart > pos) {
+        parts.push(text.slice(pos - start, segStart - start));
+      }
+      const isActive = range.matchIdx === activeIdx;
+      parts.push(
+        <mark
+          key={`${keyPrefix}-${idx}-${range.matchIdx}`}
+          data-find-match={range.matchIdx}
+          className={
+            isActive
+              ? "rounded-xs bg-[var(--accent)] px-0.5 text-[var(--accent-fg)] ring-2 ring-[var(--accent)]/50"
+              : "rounded-xs bg-amber-400/35 px-0.5 text-inherit"
+          }
+        >
+          {text.slice(segStart - start, segEnd - start)}
+        </mark>,
+      );
+      pos = segEnd;
+    });
+    if (pos < end) {
+      parts.push(text.slice(pos - start));
+    }
+    return parts;
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, idx) =>
+      applySearchRanges(child, ranges, activeIdx, cursor, `${keyPrefix}-${idx}`),
+    );
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    if (node.type === "br") {
+      cursor.offset += 1;
+      return node;
+    }
+    if (node.props.children != null) {
+      return React.cloneElement(node, {
+        children: applySearchRanges(node.props.children, ranges, activeIdx, cursor, keyPrefix),
+      });
+    }
+  }
+  return node;
+}
+
 function highlightSearchNode(
   node: React.ReactNode,
   regex: RegExp,
@@ -67,43 +144,21 @@ function highlightSearchNode(
   counter: { current: number },
   keyPrefix = "f",
 ): React.ReactNode {
-  if (typeof node === "string") {
-    regex.lastIndex = 0;
-    if (!regex.test(node)) return node;
-    regex.lastIndex = 0;
-    const parts = node.split(regex);
-    return parts.map((part, idx) => {
-      if (idx % 2 === 1) {
-        const matchIdx = counter.current++;
-        const isActive = matchIdx === activeIdx;
-        return (
-          <mark
-            key={`${keyPrefix}-${idx}-${matchIdx}`}
-            data-find-match={matchIdx}
-            className={
-              isActive
-                ? "rounded-xs bg-[var(--accent)] px-0.5 text-[var(--accent-fg)] ring-2 ring-[var(--accent)]/50"
-                : "rounded-xs bg-amber-400/35 px-0.5 text-inherit"
-            }
-          >
-            {part}
-          </mark>
-        );
-      }
-      return part;
+  const flat = collectPlainText(node);
+  if (!flat) return node;
+  const matcher = new RegExp(regex.source, regex.flags);
+  const ranges: SearchMatchRange[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(flat)) !== null) {
+    if (match[0].length === 0) break;
+    ranges.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      matchIdx: counter.current++,
     });
   }
-  if (Array.isArray(node)) {
-    return node.map((child, idx) =>
-      highlightSearchNode(child, regex, activeIdx, counter, `${keyPrefix}-${idx}`),
-    );
-  }
-  if (React.isValidElement<{ children?: React.ReactNode }>(node) && node.props.children != null) {
-    return React.cloneElement(node, {
-      children: highlightSearchNode(node.props.children, regex, activeIdx, counter, keyPrefix),
-    });
-  }
-  return node;
+  if (ranges.length === 0) return node;
+  return applySearchRanges(node, ranges, activeIdx, { offset: 0 }, keyPrefix);
 }
 
 export const READER_THEMES: Record<
@@ -237,6 +292,7 @@ export function ReaderView({
   const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
   const [ttsOpen, setTtsOpen] = useState(false);
   const [ttsPlaying, setTtsPlaying] = useState(false);
+  const [ttsPaused, setTtsPaused] = useState(false);
   const [ttsIdx, setTtsIdx] = useState(0);
   const [ttsVoices, setTtsVoices] = useState<SpeechSynthesisVoice[]>([]);
 
@@ -355,6 +411,7 @@ export function ReaderView({
   const stopTts = useCallback(() => {
     ttsSessionRef.current += 1;
     setTtsPlaying(false);
+    setTtsPaused(false);
     if (ttsSupported) {
       try {
         window.speechSynthesis.cancel();
@@ -363,6 +420,17 @@ export function ReaderView({
       }
     }
   }, [ttsSupported]);
+
+  const pauseTts = useCallback(() => {
+    if (!ttsSupported) return;
+    try {
+      window.speechSynthesis.pause();
+      setTtsPlaying(false);
+      setTtsPaused(true);
+    } catch {
+      stopTts();
+    }
+  }, [ttsSupported, stopTts]);
 
   const speakParagraphAt = useCallback(
     (index: number, rateOverride?: number, voiceUriOverride?: string) => {
@@ -380,6 +448,7 @@ export function ReaderView({
       }
       const entry = ttsParagraphs[index];
       setTtsIdx(index);
+      setTtsPaused(false);
       setTtsPlaying(true);
 
       const el = scrollRef.current?.querySelector<HTMLElement>(`[data-ordinal="${entry.ordinal}"]`);
@@ -399,16 +468,35 @@ export function ReaderView({
           speakParagraphAt(index + 1, rate, voiceUri);
         } else {
           setTtsPlaying(false);
+          setTtsPaused(false);
         }
       };
       utterance.onerror = () => {
         if (ttsSessionRef.current !== session) return;
         setTtsPlaying(false);
+        setTtsPaused(false);
       };
       synth.speak(utterance);
     },
     [ttsSupported, ttsParagraphs, desktopPrefs.ttsRate, desktopPrefs.ttsVoiceUri, ttsVoices, stopTts],
   );
+
+  const resumeOrPlayTts = useCallback(() => {
+    if (!ttsSupported) return;
+    const synth = window.speechSynthesis;
+    if (ttsPaused && (synth.paused || synth.speaking)) {
+      try {
+        synth.resume();
+        setTtsPaused(false);
+        setTtsPlaying(true);
+        return;
+      } catch {
+        // Fall through to starting the paragraph fresh.
+      }
+    }
+    setTtsPaused(false);
+    speakParagraphAt(ttsIdx);
+  }, [ttsSupported, ttsPaused, speakParagraphAt, ttsIdx]);
 
   // Cancel TTS cleanly on chapter change or unmount so speech never leaks.
   useEffect(() => {
@@ -437,8 +525,9 @@ export function ReaderView({
       setFindActiveIdx(0);
       return;
     }
-    const matches = scrollRef.current?.querySelectorAll<HTMLElement>("[data-find-match]");
-    const count = matches?.length ?? 0;
+    const marks = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>("[data-find-match]") ?? []);
+    const uniqueIndices = new Set(marks.map((el) => el.dataset.findMatch));
+    const count = uniqueIndices.size;
     setFindMatchCount(count);
     if (count === 0) {
       setFindActiveIdx(0);
@@ -449,7 +538,9 @@ export function ReaderView({
       setFindActiveIdx(clamped);
       return;
     }
-    matches?.[clamped]?.scrollIntoView({ behavior: "smooth", block: "center" });
+    scrollRef.current
+      ?.querySelector<HTMLElement>(`[data-find-match="${clamped}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [showFind, findRegex, findActiveIdx, state.pages]);
 
   // Reader-specific keyboard shortcuts: Ctrl/Cmd+F find, R TTS, T typography, C chapters, M chrome, J/K scroll, Esc overlays.
@@ -495,13 +586,12 @@ export function ReaderView({
           showToast("Read aloud is unavailable on this system", "info");
           return;
         }
-        setTtsOpen((open) => {
-          if (open) {
-            stopTts();
-            return false;
-          }
-          return true;
-        });
+        if (ttsOpen) {
+          stopTts();
+          setTtsOpen(false);
+        } else {
+          setTtsOpen(true);
+        }
       } else if (key === "m") {
         e.preventDefault();
         setChromeVisible((v) => !v);
@@ -515,7 +605,7 @@ export function ReaderView({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [showFind, showSettings, showToc, lightboxImage, ttsSupported, showToast, stopTts]);
+  }, [showFind, showSettings, showToc, lightboxImage, ttsSupported, ttsOpen, showToast, stopTts]);
 
   const pendingPositionRef = useRef<(() => void) | null>(null);
 
@@ -781,18 +871,16 @@ export function ReaderView({
           <button
             type="button"
             onClick={() => {
-              setShowFind((v) => {
-                const next = !v;
-                if (next) {
-                  setShowSettings(false);
-                  setShowToc(false);
-                  requestAnimationFrame(() => {
-                    findInputRef.current?.focus();
-                    findInputRef.current?.select();
-                  });
-                }
-                return next;
-              });
+              const next = !showFind;
+              setShowFind(next);
+              if (next) {
+                setShowSettings(false);
+                setShowToc(false);
+                requestAnimationFrame(() => {
+                  findInputRef.current?.focus();
+                  findInputRef.current?.select();
+                });
+              }
             }}
             title="Find in chapter (Ctrl+F)"
             aria-label="Find in chapter"
@@ -808,13 +896,12 @@ export function ReaderView({
             <button
               type="button"
               onClick={() => {
-                setTtsOpen((open) => {
-                  if (open) {
-                    stopTts();
-                    return false;
-                  }
-                  return true;
-                });
+                if (ttsOpen) {
+                  stopTts();
+                  setTtsOpen(false);
+                } else {
+                  setTtsOpen(true);
+                }
               }}
               title="Read aloud (R)"
               aria-label="Read aloud"
@@ -1447,13 +1534,13 @@ export function ReaderView({
             <button
               type="button"
               disabled={ttsParagraphs.length === 0}
-              aria-label={ttsPlaying ? "Pause reading aloud" : "Start reading aloud"}
-              title={ttsPlaying ? "Pause" : "Play"}
+              aria-label={ttsPlaying ? "Pause reading aloud" : ttsPaused ? "Resume reading aloud" : "Start reading aloud"}
+              title={ttsPlaying ? "Pause" : ttsPaused ? "Resume" : "Play"}
               onClick={() => {
                 if (ttsPlaying) {
-                  stopTts();
+                  pauseTts();
                 } else {
-                  speakParagraphAt(ttsIdx);
+                  resumeOrPlayTts();
                 }
               }}
               className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
@@ -1472,7 +1559,7 @@ export function ReaderView({
             </button>
             <button
               type="button"
-              disabled={!ttsPlaying}
+              disabled={!ttsPlaying && !ttsPaused}
               aria-label="Stop reading aloud"
               title="Stop"
               onClick={() => {
@@ -1495,7 +1582,11 @@ export function ReaderView({
             onChange={(e) => {
               const rate = Number(e.target.value);
               updateDesktopPrefs({ ttsRate: rate });
-              if (ttsPlaying) speakParagraphAt(ttsIdx, rate, desktopPrefs.ttsVoiceUri);
+              if (ttsPlaying) {
+                speakParagraphAt(ttsIdx, rate, desktopPrefs.ttsVoiceUri);
+              } else if (ttsPaused) {
+                stopTts();
+              }
             }}
             className="h-7 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
           >
@@ -1513,7 +1604,11 @@ export function ReaderView({
               onChange={(e) => {
                 const uri = e.target.value;
                 updateDesktopPrefs({ ttsVoiceUri: uri });
-                if (ttsPlaying) speakParagraphAt(ttsIdx, desktopPrefs.ttsRate, uri);
+                if (ttsPlaying) {
+                  speakParagraphAt(ttsIdx, desktopPrefs.ttsRate, uri);
+                } else if (ttsPaused) {
+                  stopTts();
+                }
               }}
               className="h-7 max-w-[170px] truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             >

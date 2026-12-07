@@ -559,6 +559,7 @@ export default function App() {
       {!desktopPrefs.onboardingDismissed &&
         !showShortcuts &&
         state.view === "LIBRARY" &&
+        !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked) &&
         state.library.length === 0 &&
         state.history.length === 0 &&
         !state.backupPreview &&

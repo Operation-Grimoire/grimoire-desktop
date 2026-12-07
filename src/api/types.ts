@@ -421,7 +421,7 @@ export interface ReaderState {
   lastAutoBackup: AutoBackupStatus | null;
   autoBackupRunning: boolean;
   chapterAlerts: ChapterAlert[];
-  migration?: MigrationState | null;
+  migration: MigrationState | null;
 }
 
 export interface DaemonSnapshot {

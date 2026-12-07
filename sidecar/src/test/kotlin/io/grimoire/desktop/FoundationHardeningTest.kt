@@ -515,4 +515,112 @@ class FoundationHardeningTest {
         val fallback = matchMigratedReadChapters(sourceBook, unnumberedTarget)
         assertEquals(listOf("/u/a", "/u/b"), fallback)
     }
+
+    @Test
+    fun confirmMigrationRespectsFlagsAndRejectsHiddenTargetWhenLocked() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val srcKey = NovelKey(10L, "/src/book")
+        val targetKey = NovelKey(20L, "/dst/book")
+        val hiddenTargetKey = NovelKey(30L, "/dst/hidden")
+        val srcChapters = listOf(
+            Chapter("/s/1", "Chapter 1", chapterNumber = 1f),
+            Chapter("/s/2", "Chapter 2", chapterNumber = 2f),
+        )
+        val dstChapters = listOf(
+            Chapter("/d/1", "Chapter 1", chapterNumber = 1f),
+            Chapter("/d/2", "Chapter 2", chapterNumber = 2f),
+        )
+
+        LocalLibrary(dir).use { lib ->
+            val shelfId = lib.createCategory("Favorites").last().id
+            val hiddenShelfId = lib.createCategory("Secret").last().id
+            lib.setCategoryHidden(hiddenShelfId, true)
+            lib.createHiddenShelfPin(HiddenShelfPin.hash("123456"))
+
+            lib.remember(srcKey, sampleNovel("/src/book"), srcChapters)
+            lib.favorite(srcKey, true)
+            lib.updateBookMetadata(srcKey) {
+                it.copy(
+                    categoryId = shelfId,
+                    userRating = 9,
+                    readerTextAlign = ReaderTextAlign.JUSTIFY,
+                    chapterSortOrder = ChapterSort.DATE_DESC,
+                )
+            }
+            // Existing hidden book on target source 30
+            lib.remember(hiddenTargetKey, sampleNovel("/dst/hidden"), dstChapters)
+            lib.favorite(hiddenTargetKey, true)
+            lib.updateBookMetadata(hiddenTargetKey) { it.copy(categoryId = hiddenShelfId) }
+
+            val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
+            try {
+                // 1. Locked session MUST reject migrating onto an existing hidden-shelf target
+                model.openSaved(lib.book(srcKey)!!)
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy && it.book?.key == srcKey } }
+                model.seedMigrationPreviewForTest(
+                    MigrationPreview(
+                        sourceKey = srcKey,
+                        targetSourceId = hiddenTargetKey.sourceId,
+                        targetSourceName = "Hidden Source",
+                        targetNovel = sampleNovel("/dst/hidden"),
+                        targetChapters = dstChapters,
+                        sourceReadCount = 1,
+                        matchedReadUrls = listOf("/d/1"),
+                    ),
+                )
+                model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = false)
+                withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertEquals(hiddenShelfId, lib.book(hiddenTargetKey)!!.categoryId)
+                model.clearError()
+
+                // 2. Migrate to visible target with migrateCategory=false, migrateRating=true, deleteOld=true
+                model.seedMigrationPreviewForTest(
+                    MigrationPreview(
+                        sourceKey = srcKey,
+                        targetSourceId = targetKey.sourceId,
+                        targetSourceName = "Target Source",
+                        targetNovel = sampleNovel("/dst/book"),
+                        targetChapters = dstChapters,
+                        sourceReadCount = 1,
+                        matchedReadUrls = listOf("/d/1"),
+                    ),
+                )
+                model.confirmMigration(migrateChapters = true, migrateCategory = false, migrateRating = true, deleteOld = true)
+                val migratedState = withTimeout(5_000) { model.state.first { !it.busy && it.book?.key == targetKey } }
+                val migrated = lib.book(targetKey)!!
+                assertTrue(migrated.favorite)
+                assertNull(migrated.categoryId)
+                assertEquals(9, migrated.userRating)
+                assertEquals(ReaderTextAlign.JUSTIFY, migrated.readerTextAlign)
+                assertEquals(ChapterSort.DATE_DESC, migrated.chapterSortOrder)
+                assertTrue("/d/1" in migrated.readChapters)
+                assertFalse("/d/2" in migrated.readChapters)
+                assertFalse(lib.book(srcKey)!!.favorite)
+                assertNull(migratedState.migration)
+
+                // 3. Migrate again with migrateRating=false, deleteOld=false -> original stays and preferences aren't overwritten
+                val thirdKey = NovelKey(40L, "/dst/third")
+                model.seedMigrationPreviewForTest(
+                    MigrationPreview(
+                        sourceKey = targetKey,
+                        targetSourceId = thirdKey.sourceId,
+                        targetSourceName = "Third Source",
+                        targetNovel = sampleNovel("/dst/third"),
+                        targetChapters = dstChapters,
+                        sourceReadCount = 1,
+                        matchedReadUrls = listOf("/d/1"),
+                    ),
+                )
+                model.confirmMigration(migrateChapters = false, migrateCategory = false, migrateRating = false, deleteOld = false)
+                withTimeout(5_000) { model.state.first { !it.busy && it.book?.key == thirdKey } }
+                val third = lib.book(thirdKey)!!
+                assertTrue(lib.book(targetKey)!!.favorite)
+                assertNull(third.userRating)
+                assertEquals(ReaderTextAlign.AUTO, third.readerTextAlign)
+                assertTrue(third.readChapters.isEmpty())
+            } finally {
+                model.close()
+            }
+        }
+    }
 }

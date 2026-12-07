@@ -215,6 +215,7 @@ class ReaderModel(
     private val operationLock = Any()
     private var globalSearchJob: Job? = null
     private var migrationJob: Job? = null
+    private val migrationGeneration = AtomicLong(0)
     // Installed extensions by package, plus at most one development manifest for this session.
     // Library updates read both from their own worker, so writes must be visible across threads.
     private val installed: MutableMap<String, LocalExtension> = java.util.concurrent.ConcurrentHashMap()
@@ -845,11 +846,16 @@ class ReaderModel(
         }
     }
 
-    private fun ReaderState.leaveBook(view: View) = copy(
-        view = view, book = null, chapter = null, pages = emptyList(), projection = null,
-        observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null,
-        exportNotice = null, migration = null,
-    )
+    private fun ReaderState.leaveBook(view: View): ReaderState {
+        migrationGeneration.incrementAndGet()
+        migrationJob?.cancel()
+        migrationJob = null
+        return copy(
+            view = view, book = null, chapter = null, pages = emptyList(), projection = null,
+            observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null,
+            exportNotice = null, migration = null,
+        )
+    }
 
     fun startMigration(query: String) {
         val term = query.trim()
@@ -863,6 +869,7 @@ class ReaderModel(
             check(book.key.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Local books cannot be migrated" }
             if (closing.get()) return
             migrationJob?.cancel()
+            val gen = migrationGeneration.incrementAndGet()
             val targets = browseSources()
                 .filter { it.sourceId != book.key.sourceId }
                 .mapNotNull { source ->
@@ -884,13 +891,25 @@ class ReaderModel(
                                     else SourceSearchResult(source, novels.distinctBy { it.url })
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
-                                } catch (failure: Exception) {
+                                } catch (fatal: VirtualMachineError) {
+                                    throw fatal
+                                } catch (failure: Throwable) {
+                                    System.getLogger("SourceSearch").log(
+                                        System.Logger.Level.WARNING,
+                                        "Source ${source.sourceId} migration search failed",
+                                        failure,
+                                    )
                                     SourceSearchResult(source, emptyList(), failure.message ?: "Search failed")
                                 }
                             }
+                            ensureActive()
                             mutable.update { st ->
+                                if (migrationGeneration.get() != gen) return@update st
                                 val m = st.migration?.takeIf { it.sourceKey == book.key && it.query == term } ?: return@update st
-                                st.copy(migration = m.copy(pending = (m.pending - 1).coerceAtLeast(0), results = m.results + result))
+                                st.copy(migration = m.copy(
+                                    pending = (m.pending - 1).coerceAtLeast(0),
+                                    results = (m.results + result).sortedBy { it.source.name.lowercase() },
+                                ))
                             }
                         }
                     }
@@ -904,7 +923,9 @@ class ReaderModel(
         val sourceBook = current.book ?: error("Open a novel first")
         val m = current.migration?.takeIf { it.sourceKey == sourceBook.key }
             ?: error("Start a migration search first")
+        val gen = migrationGeneration.get()
         requireVisible(sourceBook.key)
+        requireVisible(NovelKey(targetSourceId, targetNovelUrl))
         check(!current.offline) { "Go online to preview migration" }
         val result = m.results.firstOrNull { it.source.sourceId == targetSourceId }
             ?: error("Target source is no longer available")
@@ -916,14 +937,18 @@ class ReaderModel(
             "This source does not support chapter lists"
         }
         mutable.update { st ->
+            if (migrationGeneration.get() != gen) return@update st
             st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
                 st.copy(migration = it.copy(previewLoading = true, preview = null, error = null))
             } ?: st
         }
         try {
             val details = source.getNovelDetails(candidate)
-            val merged = mergeNovelMetadata(candidate, details)
-            val chapters = sourceChapters(source, merged)
+            val targetKey = NovelKey(targetSourceId, details.url)
+            requireVisible(targetKey)
+            val merged = mergeNovelMetadata(candidate, details).copy(url = details.url)
+            val chapters = sourceChapters(source, merged).distinctBy { it.url }
+            check(chapters.isNotEmpty()) { "The source returned no chapters" }
             val matched = matchMigratedReadChapters(sourceBook, chapters)
             val preview = MigrationPreview(
                 sourceKey = sourceBook.key,
@@ -937,17 +962,35 @@ class ReaderModel(
                 matchedReadUrls = matched,
             )
             mutable.update { st ->
+                if (migrationGeneration.get() != gen) return@update st
                 st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
                     st.copy(migration = it.copy(previewLoading = false, preview = preview, error = null))
                 } ?: st
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: Exception) {
+        } catch (fatal: VirtualMachineError) {
+            throw fatal
+        } catch (failure: Throwable) {
+            System.getLogger("SourceSearch").log(
+                System.Logger.Level.WARNING,
+                "Source $targetSourceId migration preview failed",
+                failure,
+            )
             mutable.update { st ->
+                if (migrationGeneration.get() != gen) return@update st
                 st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
                     st.copy(migration = it.copy(previewLoading = false, error = failure.message ?: "Could not load target novel"))
                 } ?: st
+            }
+        }
+    }
+
+    fun clearMigrationPreview() {
+        synchronized(operationLock) {
+            migrationGeneration.incrementAndGet()
+            mutable.update { st ->
+                st.migration?.let { st.copy(migration = it.copy(previewLoading = false, preview = null, error = null)) } ?: st
             }
         }
     }
@@ -962,18 +1005,19 @@ class ReaderModel(
         val sourceBook = current.book ?: error("Open a novel first")
         val preview = current.migration?.preview?.takeIf { it.sourceKey == sourceBook.key }
             ?: error("Select a target novel to migrate to")
-        requireVisible(sourceBook.key)
         val targetKey = NovelKey(preview.targetSourceId, preview.targetNovel.url)
+        requireVisible(sourceBook.key)
+        requireVisible(targetKey)
         val now = System.currentTimeMillis()
         library.remember(targetKey, preview.targetNovel, preview.targetChapters)
         setMembership(targetKey, true)
         library.updateBookMetadata(targetKey) { target ->
             target.copy(
-                categoryId = if (migrateCategory) sourceBook.categoryId else target.categoryId,
+                categoryId = if (migrateCategory) (sourceBook.categoryId ?: target.categoryId) else target.categoryId,
                 userRating = if (migrateRating) sourceBook.userRating else target.userRating,
-                alerts = sourceBook.alerts,
-                readerTextAlign = sourceBook.readerTextAlign,
-                chapterSortOrder = sourceBook.chapterSortOrder,
+                alerts = if (migrateRating) sourceBook.alerts else target.alerts,
+                readerTextAlign = if (migrateRating) sourceBook.readerTextAlign else target.readerTextAlign,
+                chapterSortOrder = if (migrateRating) sourceBook.chapterSortOrder else target.chapterSortOrder,
             )
         }
         if (migrateChapters) {
@@ -986,7 +1030,9 @@ class ReaderModel(
         if (deleteOld && sourceBook.key != targetKey) {
             setMembership(sourceBook.key, false)
         }
+        migrationGeneration.incrementAndGet()
         migrationJob?.cancel()
+        migrationJob = null
         val migrated = library.book(targetKey)
         mutable.update {
             it.copy(
@@ -1000,9 +1046,28 @@ class ReaderModel(
 
     fun cancelMigration() {
         synchronized(operationLock) {
+            migrationGeneration.incrementAndGet()
             migrationJob?.cancel()
             migrationJob = null
             mutable.update { it.copy(migration = null) }
+        }
+    }
+
+    /** Test hook to seed a migration preview without requiring live network extensions. */
+    internal fun seedMigrationPreviewForTest(preview: MigrationPreview) {
+        synchronized(operationLock) {
+            val gen = migrationGeneration.incrementAndGet()
+            mutable.update {
+                it.copy(
+                    migration = MigrationState(
+                        sourceKey = preview.sourceKey,
+                        query = preview.targetNovel.title,
+                        pending = 0,
+                        preview = preview,
+                    ),
+                )
+            }
+            check(gen > 0)
         }
     }
 

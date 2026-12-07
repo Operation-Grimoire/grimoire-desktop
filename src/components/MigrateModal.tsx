@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, Loader2, RefreshCw, Search } from "lucide-react";
 import type { MigrationState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -12,6 +12,7 @@ export function MigrateModal({
   coverBaseUrl,
   offline,
   busy,
+  error,
   onClose,
 }: {
   book: SavedBook;
@@ -19,6 +20,7 @@ export function MigrateModal({
   coverBaseUrl: string | null;
   offline: boolean;
   busy: boolean;
+  error: string | null;
   onClose: () => void;
 }) {
   const { showToast } = useToast();
@@ -27,6 +29,12 @@ export function MigrateModal({
   const [migrateCategory, setMigrateCategory] = useState(true);
   const [migrateRating, setMigrateRating] = useState(true);
   const [deleteOld, setDeleteOld] = useState(true);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    targetSourceId: string;
+    targetNovelUrl: string;
+    targetSourceName: string;
+  } | null>(null);
+  const sawBusyRef = useRef(false);
 
   useEffect(() => {
     if (!migration && !offline) {
@@ -34,7 +42,32 @@ export function MigrateModal({
     }
   }, []);
 
+  // Wait for the sidecar to actually switch to the migrated book before toasting success.
+  useEffect(() => {
+    if (!pendingConfirm) {
+      sawBusyRef.current = false;
+      return;
+    }
+    if (
+      book.sourceId === pendingConfirm.targetSourceId &&
+      book.novelUrl === pendingConfirm.targetNovelUrl
+    ) {
+      showToast(`Migrated to ${pendingConfirm.targetSourceName}`, "success");
+      setPendingConfirm(null);
+      onClose();
+      return;
+    }
+    if (busy) {
+      sawBusyRef.current = true;
+      return;
+    }
+    if (error || sawBusyRef.current) {
+      setPendingConfirm(null);
+    }
+  }, [pendingConfirm, book.sourceId, book.novelUrl, busy, error, showToast, onClose]);
+
   const handleClose = () => {
+    setPendingConfirm(null);
     void rpc("cancelMigration").catch(() => {});
     onClose();
   };
@@ -46,6 +79,7 @@ export function MigrateModal({
   };
 
   const preview = migration?.preview ?? null;
+  const confirming = busy || pendingConfirm != null;
 
   return (
     <ModalDialog
@@ -57,31 +91,34 @@ export function MigrateModal({
           <>
             <button
               type="button"
-              disabled={busy}
-              onClick={runSearch}
+              disabled={confirming}
+              onClick={() => void rpc("clearMigrationPreview").catch(() => {})}
               className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
               Back to results
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={confirming}
               onClick={() => {
+                sawBusyRef.current = false;
+                setPendingConfirm({
+                  targetSourceId: preview.targetSourceId,
+                  targetNovelUrl: preview.targetNovel.url,
+                  targetSourceName: preview.targetSourceName,
+                });
                 void rpc("confirmMigration", {
                   migrateChapters,
                   migrateCategory,
                   migrateRating,
                   deleteOld,
-                })
-                  .then(() => {
-                    showToast(`Migrated to ${preview.targetSourceName}`, "success");
-                    onClose();
-                  })
-                  .catch(() => {});
+                }).catch(() => {
+                  setPendingConfirm(null);
+                });
               }}
               className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
             >
-              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              {confirming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
               Migrate novel
             </button>
           </>
@@ -244,7 +281,9 @@ export function MigrateModal({
                     {group.error ? (
                       <span className="font-normal normal-case text-[var(--danger)]">{group.error}</span>
                     ) : (
-                      <span className="tabular-nums">{group.novels.length}</span>
+                      <span className="tabular-nums">
+                        {group.novels.length > 6 ? `6 of ${group.novels.length}` : group.novels.length}
+                      </span>
                     )}
                   </div>
                   {group.novels.length > 0 && (
