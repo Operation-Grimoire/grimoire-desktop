@@ -118,6 +118,7 @@ export function LibraryView({
     create: boolean;
   } | null>(null);
   const [shelfPinInput, setShelfPinInput] = useState("");
+  const [shelfPinConfirm, setShelfPinConfirm] = useState("");
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -211,6 +212,15 @@ export function LibraryView({
       setActiveCategory("ALL");
     }
   }, [activeCategory, state.categories]);
+
+  // Close the inline shelf PIN prompt once hidden shelves successfully unlock.
+  useEffect(() => {
+    if (shelfPinPrompt && state.hiddenShelvesUnlocked) {
+      setShelfPinPrompt(null);
+      setShelfPinInput("");
+      setShelfPinConfirm("");
+    }
+  }, [shelfPinPrompt, state.hiddenShelvesUnlocked]);
 
   useEffect(() => {
     try {
@@ -887,6 +897,7 @@ export function LibraryView({
             setShowCategoriesModal(false);
             setShelfPinPrompt(null);
             setShelfPinInput("");
+            setShelfPinConfirm("");
           }}
           widthClass="w-[420px] max-w-[calc(100vw-32px)]"
         >
@@ -900,18 +911,17 @@ export function LibraryView({
                     showToast("Use 6 to 12 digits for your hidden shelves PIN", "info");
                     return;
                   }
+                  if (shelfPinPrompt.create && pin !== shelfPinConfirm.trim()) {
+                    showToast("PIN entries do not match", "error");
+                    return;
+                  }
                   const target = shelfPinPrompt;
-                  void rpc("unlockHiddenShelves", { pin, create: target.create })
-                    .then(() => rpc("setCategoryHidden", { id: target.catId, hidden: target.targetHidden }))
-                    .then(() => {
-                      setShelfPinPrompt(null);
-                      setShelfPinInput("");
-                      showToast(
-                        target.targetHidden ? `"${target.catName}" is now hidden` : `"${target.catName}" is now visible`,
-                        "success",
-                      );
-                    })
-                    .catch(() => {});
+                  void rpc("unlockHiddenShelves", {
+                    pin,
+                    create: target.create,
+                    categoryId: target.catId,
+                    categoryHidden: target.targetHidden,
+                  }).catch(() => {});
                 }}
                 className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)]/50 p-3"
               >
@@ -922,10 +932,10 @@ export function LibraryView({
                 </div>
                 <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
                   {shelfPinPrompt.create
-                    ? "Choose 6–12 digits. You will use this PIN to unlock hidden shelves."
+                    ? "Choose 6–12 digits and confirm it. There is no PIN recovery if forgotten."
                     : "Unlock hidden shelves first to change shelf visibility."}
                 </p>
-                <div className="mt-2.5 flex items-center gap-2">
+                <div className="mt-2.5 flex flex-col gap-2">
                   <input
                     type="password"
                     inputMode="numeric"
@@ -933,26 +943,44 @@ export function LibraryView({
                     aria-label="Hidden shelves PIN"
                     value={shelfPinInput}
                     onChange={(e) => setShelfPinInput(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                    placeholder="6–12 digits"
-                    className="h-8 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[12.5px] tracking-widest focus:border-[var(--accent)] focus:outline-none"
+                    placeholder="PIN (6–12 digits)"
+                    className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[12.5px] tracking-widest focus:border-[var(--accent)] focus:outline-none"
                   />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShelfPinPrompt(null);
-                      setShelfPinInput("");
-                    }}
-                    className="h-8 rounded-full border border-[var(--border-strong)] px-3 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={shelfPinInput.length < 6}
-                    className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-[11.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
-                  >
-                    {shelfPinPrompt.create ? "Set PIN & hide" : "Unlock"}
-                  </button>
+                  {shelfPinPrompt.create && (
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      aria-label="Confirm hidden shelves PIN"
+                      value={shelfPinConfirm}
+                      onChange={(e) => setShelfPinConfirm(e.target.value.replace(/\D/g, "").slice(0, 12))}
+                      placeholder="Confirm PIN"
+                      className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[12.5px] tracking-widest focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  )}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShelfPinPrompt(null);
+                        setShelfPinInput("");
+                        setShelfPinConfirm("");
+                      }}
+                      className="h-8 rounded-full border border-[var(--border-strong)] px-3 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={
+                        state.busy ||
+                        shelfPinInput.length < 6 ||
+                        (shelfPinPrompt.create && shelfPinConfirm.length < 6)
+                      }
+                      className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-[11.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
+                    >
+                      {shelfPinPrompt.create ? "Set PIN & hide" : "Unlock"}
+                    </button>
+                  </div>
                 </div>
               </form>
             )}
@@ -1090,6 +1118,7 @@ export function LibraryView({
                             onClick={() => {
                               if (!state.hiddenShelfPinConfigured || !state.hiddenShelvesUnlocked) {
                                 setShelfPinInput("");
+                                setShelfPinConfirm("");
                                 setShelfPinPrompt({
                                   catId: cat.id,
                                   catName: cat.name,

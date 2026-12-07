@@ -267,7 +267,12 @@ class ReaderModel(
         check(state.value.hiddenShelvesUnlocked || !library.isHiddenBook(key)) { "Unlock hidden shelves to open this book" }
     }
 
-    fun unlockHiddenShelves(pin: String, create: Boolean) = operate {
+    fun unlockHiddenShelves(
+        pin: String,
+        create: Boolean,
+        categoryId: Long? = null,
+        categoryHidden: Boolean? = null,
+    ) = operate {
         val existing = library.hiddenShelfPin()
         if (existing == null) {
             check(create) { "Set a PIN for hidden shelves first" }
@@ -276,7 +281,17 @@ class ReaderModel(
             check(!create) { "A hidden shelf PIN already exists" }
             check(HiddenShelfPin.matches(pin, existing)) { "Incorrect hidden shelves PIN" }
         }
-        mutable.update { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
+        val cats = if (categoryId != null && categoryHidden != null) {
+            check(library.categories().any { it.id == categoryId }) { "Category not found" }
+            library.setCategoryHidden(categoryId, categoryHidden)
+        } else null
+        mutable.update {
+            it.copy(
+                hiddenShelvesUnlocked = true,
+                hiddenShelfPinConfigured = true,
+                categories = cats ?: it.categories,
+            )
+        }
         downloadWorker.wake()
     }
 

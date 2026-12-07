@@ -13,6 +13,8 @@ import io.grimoire.reading.encodeChapterContent
 import io.grimoire.reading.storage.DownloadCommit
 import io.grimoire.reading.storage.PreparedDownload
 import io.grimoire.reading.storage.downloadDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -383,6 +385,94 @@ class FoundationHardeningTest {
             assertFalse(java.nio.file.Files.exists(cacheDir.resolve("$coverHash.mime")))
             assertTrue(java.nio.file.Files.exists(cacheDir.resolve("$artHash.bin")))
             assertTrue(java.nio.file.Files.exists(cacheDir.resolve("$artHash.mime")))
+        }
+    }
+
+    @Test
+    fun clearCoverCacheRespectsModifiedCutoffAndInFlightIllustrations() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val cacheDir = dir.resolve("cover-cache")
+        java.nio.file.Files.createDirectories(cacheDir)
+
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        fun hashOf(url: String) = md.digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+
+        // 1. notModifiedAfter cutoff keeps recent files while removing older files
+        val oldHash = hashOf("https://example.test/old-cover.jpg")
+        val freshHash = hashOf("https://example.test/fresh-cover.jpg")
+        val oldBin = cacheDir.resolve("$oldHash.bin")
+        val freshBin = cacheDir.resolve("$freshHash.bin")
+        java.nio.file.Files.write(oldBin, byteArrayOf(1, 2, 3))
+        java.nio.file.Files.write(freshBin, byteArrayOf(4, 5, 6))
+        val now = java.time.Instant.now()
+        java.nio.file.Files.setLastModifiedTime(oldBin, java.nio.file.attribute.FileTime.from(now.minusSeconds(120)))
+        java.nio.file.Files.setLastModifiedTime(freshBin, java.nio.file.attribute.FileTime.from(now))
+
+        val proxy = CoverProxyServer(cacheDir, AtomicBoolean(true))
+        proxy.clearCoverCache(emptySet(), notModifiedAfter = now.minusSeconds(60))
+        assertFalse(java.nio.file.Files.exists(oldBin))
+        assertTrue(java.nio.file.Files.exists(freshBin))
+
+        // 2. inFlightHashes keeps an illustration whose cacheChapterImages download is currently active
+        val requestStarted = java.util.concurrent.CountDownLatch(1)
+        val releaseResponse = java.util.concurrent.CountDownLatch(1)
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/slow.png") { ex ->
+            requestStarted.countDown()
+            releaseResponse.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            val body = byteArrayOf(9, 8, 7, 6)
+            ex.responseHeaders.add("Content-Type", "image/png")
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val inFlightUrl = "http://127.0.0.1:${server.address.port}/slow.png"
+            val inFlightHash = hashOf(inFlightUrl)
+            val inFlightBin = cacheDir.resolve("$inFlightHash.bin")
+
+            val slowJob = async(Dispatchers.IO) {
+                proxy.cacheChapterImages(listOf(NovelPage(0, PageContent.Image(inFlightUrl))))
+            }
+            assertTrue(requestStarted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // Seed a matching file with an old mtime while slowJob holds inFlightHashes;
+            // clearCoverCache must skip it via inFlightHashes even with a null cutoff.
+            java.nio.file.Files.write(inFlightBin, byteArrayOf(5, 5, 5))
+            java.nio.file.Files.setLastModifiedTime(inFlightBin, java.nio.file.attribute.FileTime.from(now.minusSeconds(300)))
+            proxy.clearCoverCache(emptySet(), notModifiedAfter = null)
+            assertTrue(java.nio.file.Files.exists(inFlightBin))
+            releaseResponse.countDown()
+            slowJob.await()
+            assertTrue(java.nio.file.Files.exists(inFlightBin))
+        } finally {
+            releaseResponse.countDown()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun unlockHiddenShelvesCanAtomicallyToggleCategoryVisibility() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            val shelfId = lib.createCategory("Private").last().id
+            val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
+            try {
+                // Wrong PIN must not unlock or hide the shelf; first create a PIN and hide atomically
+                model.unlockHiddenShelves("654321", create = true, categoryId = shelfId, categoryHidden = true)
+                val unlocked = withTimeout(5_000) { model.state.first { !it.busy && it.hiddenShelvesUnlocked } }
+                assertTrue(unlocked.hiddenShelfPinConfigured)
+                assertTrue(unlocked.categories.first { it.id == shelfId }.isHidden)
+
+                // Lock and attempt wrong PIN: must stay locked and hidden
+                model.lockHiddenShelves()
+                withTimeout(5_000) { model.state.first { !it.busy && !it.hiddenShelvesUnlocked } }
+                model.unlockHiddenShelves("000000", create = false, categoryId = shelfId, categoryHidden = false)
+                val failed = withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertFalse(failed.hiddenShelvesUnlocked)
+                assertTrue(lib.categories().first { it.id == shelfId }.isHidden)
+            } finally {
+                model.close()
+            }
         }
     }
 }

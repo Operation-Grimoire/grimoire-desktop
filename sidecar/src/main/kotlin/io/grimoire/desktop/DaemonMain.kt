@@ -162,7 +162,12 @@ private fun dispatchMethod(
     library: LocalLibrary,
 ) {
     when (method) {
-        "unlockHiddenShelves" -> model.unlockHiddenShelves(params.getString("pin"), params.optBoolean("create"))
+        "unlockHiddenShelves" -> model.unlockHiddenShelves(
+            params.getString("pin"),
+            params.optBoolean("create"),
+            categoryId = if (params.has("categoryId") && !params.isNull("categoryId")) params.getLong("categoryId") else null,
+            categoryHidden = if (params.has("categoryHidden") && !params.isNull("categoryHidden")) params.getBoolean("categoryHidden") else null,
+        )
         "lockHiddenShelves" -> model.lockHiddenShelves()
         "prepareRestore" -> model.prepareRestore(Paths.get(params.getString("path")))
         "confirmRestore" -> model.confirmRestore()
