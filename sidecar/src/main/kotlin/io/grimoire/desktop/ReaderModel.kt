@@ -466,6 +466,35 @@ class ReaderModel(
         publishExtensions("${loaded.source.name} ${loaded.versionName} is installed")
     }
 
+    fun updateAllExtensions() = operate {
+        val manager = extensions ?: return@operate
+        check(!state.value.offline) { "Go online to update extensions" }
+        val pending = state.value.extensionRows.filter {
+            it.status == ExtensionStatus.UPDATE && sessionExtension?.packageName != it.pkg
+        }
+        if (pending.isEmpty()) return@operate
+        var updatedCount = 0
+        val failedNames = mutableListOf<String>()
+        for (row in pending) {
+            try {
+                val loaded = manager.install(row.repository, row.pkg)
+                val replaced = installed.put(row.pkg, loaded)
+                extensionFailures = extensionFailures - row.pkg
+                runCatching { replaced?.close() }
+                updatedCount++
+            } catch (_: Exception) {
+                failedNames += row.name
+            }
+        }
+        publishSources()
+        val notice = when {
+            failedNames.isEmpty() -> "Updated $updatedCount extension${if (updatedCount == 1) "" else "s"}"
+            updatedCount == 0 -> "Could not update ${failedNames.joinToString(", ")}"
+            else -> "Updated $updatedCount; failed: ${failedNames.joinToString(", ")}"
+        }
+        publishExtensions(notice)
+    }
+
     fun removeExtension(row: ExtensionRow) = operate {
         val manager = extensions ?: return@operate
         manager.remove(row.pkg)
@@ -965,6 +994,26 @@ class ReaderModel(
         downloadWorker.wake()
     }
 
+    fun retryAllFailedDownloads() {
+        library.retryAllFailedDownloads(state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
+        downloadWorker.wake()
+    }
+
+    fun clearFailedDownloads() {
+        library.clearFailedDownloads(state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
+    }
+
+    fun cancelAllDownloads() {
+        val active = downloadWorker.activeEntry
+        if (active != null && (state.value.hiddenShelvesUnlocked || !library.isHiddenBook(active.key.novel))) {
+            downloadWorker.interrupt(active.id)
+        }
+        library.cancelAllDownloads(state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
+    }
+
     private fun publishDownloadQueue() {
         if (!closing.get()) mutable.update { it.copy(downloadQueueRevision = it.downloadQueueRevision + 1) }
     }
@@ -1255,6 +1304,16 @@ class ReaderModel(
             next
         }
         background("Could not save library update settings") { library.setLibraryUpdateSettings(value) }
+    }
+
+    fun retryAllUpdateIssues() {
+        if (state.value.offline) {
+            mutable.update { it.copy(error = "Go online to retry failed updates") }
+            return
+        }
+        clientState().updateIssues.forEach { issue ->
+            retryUpdateIssue(issue.key)
+        }
     }
 
     fun retryUpdateIssue(key: NovelKey) {
@@ -1619,6 +1678,49 @@ class ReaderModel(
         mutable.update { it.copy(categories = cats, library = library.saved(), book = activeBook ?: it.book) }
     }
 
+    fun setCategoryHidden(id: Long, hidden: Boolean) = operate {
+        check(clientState().categories.any { it.id == id }) { "Category not found" }
+        if (hidden) {
+            check(library.hiddenShelfPin() != null) { "Set a hidden shelf PIN before hiding a shelf" }
+        } else {
+            check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves first" }
+        }
+        val cats = library.setCategoryHidden(id, hidden)
+        mutable.update { it.copy(categories = cats, hiddenShelvesUnlocked = it.hiddenShelvesUnlocked || hidden) }
+    }
+
+    fun setDefaultCategory(id: Long?) = operate {
+        if (id != null) {
+            val target = clientState().categories.firstOrNull { it.id == id }
+                ?: error("Category not found")
+            check(!target.isHidden) { "A hidden shelf cannot be the default category" }
+        }
+        val cats = library.setDefaultCategory(id)
+        mutable.update { it.copy(categories = cats) }
+    }
+
+    fun reorderCategories(orderedIds: List<Long>) = operate {
+        val visibleIds = clientState().categories.mapTo(HashSet()) { it.id }
+        val safeIds = orderedIds.filter { it in visibleIds }
+        val cats = library.reorderCategories(safeIds)
+        mutable.update { it.copy(categories = cats) }
+    }
+
+    fun bulkSetBookCategory(keys: List<NovelKey>, categoryId: Long?) = operate {
+        check(categoryId == null || clientState().categories.any { it.id == categoryId }) { "Category not found" }
+        keys.forEach(::requireVisible)
+        library.updateBooksCategory(keys, categoryId)
+        val activeBook = state.value.book?.let { library.book(it.key) }
+        mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
+    }
+
+    fun bulkRemoveFromLibrary(keys: List<NovelKey>) = operate {
+        keys.forEach(::requireVisible)
+        keys.distinct().forEach { key -> setMembership(key, false) }
+        val activeBook = state.value.book?.let { library.book(it.key) }
+        mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
+    }
+
     fun setBookCategory(key: NovelKey, categoryId: Long?) {
         check(categoryId == null || clientState().categories.any { it.id == categoryId }) { "Category not found" }
         mutateBook(key) { it.copy(categoryId = categoryId) }
@@ -1688,7 +1790,7 @@ class ReaderModel(
     }
 
     fun openSaved(book: SavedBook, origin: View = View.LIBRARY) {
-        require(origin == View.LIBRARY || origin == View.UPDATES) { "Unsupported origin" }
+        require(origin == View.LIBRARY || origin == View.UPDATES || origin == View.HISTORY) { "Unsupported origin" }
         requireVisible(book.key)
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
@@ -1698,6 +1800,25 @@ class ReaderModel(
         navigate {
             val stored = library.book(book.key)
             publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = origin) }
+        }
+    }
+
+    fun openHistoryBook(entry: DesktopHistoryEntry) = navigate {
+        require(state.value.view == View.HISTORY && entry in state.value.history) { "This history entry is no longer current" }
+        val key = entry.chapter.key.novel
+        requireVisible(key)
+        val stored = library.book(key) ?: error("This novel is no longer available")
+        publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.HISTORY) }
+    }
+
+    fun resumeSaved(key: NovelKey) = navigate {
+        requireVisible(key)
+        val stored = library.book(key) ?: error("Book not found in library")
+        val target = stored.resumeChapter()
+        if (target != null) {
+            readChapter(stored, target, View.LIBRARY)
+        } else {
+            publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.LIBRARY) }
         }
     }
 

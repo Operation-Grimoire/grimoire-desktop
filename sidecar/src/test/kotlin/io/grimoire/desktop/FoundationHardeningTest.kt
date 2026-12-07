@@ -205,4 +205,60 @@ class FoundationHardeningTest {
             assertEquals(QueuedDownloadStatus.QUEUED, updatedA["/a/ch/2"])
         }
     }
+
+    @Test
+    fun bulkDownloadQueueAndCategoryParityOperationsPersistCorrectly() {
+        val dir = temp.newFolder().toPath()
+        val bookA = NovelKey(42L, "/novel/a")
+        val bookB = NovelKey(42L, "/novel/b")
+        val chs = listOf(
+            Chapter("/ch/1", "Chapter 1", chapterNumber = 1f),
+            Chapter("/ch/2", "Chapter 2", chapterNumber = 2f),
+        )
+
+        LocalLibrary(dir).use { lib ->
+            lib.remember(bookA, sampleNovel("/novel/a"), chs)
+            lib.remember(bookB, sampleNovel("/novel/b"), chs)
+            lib.favorite(bookA, true)
+            lib.favorite(bookB, true)
+
+            // Categories: reorder, default, hidden, and bulk book move
+            val c1 = lib.createCategory("Reading").last()
+            val c2 = lib.createCategory("Completed").last()
+            val c3 = lib.createCategory("Vault").last()
+
+            val reordered = lib.reorderCategories(listOf(c2.id, c1.id, c3.id))
+            assertEquals(listOf(c2.id, c1.id, c3.id), reordered.map { it.id })
+
+            val withDefault = lib.setDefaultCategory(c2.id)
+            assertTrue(withDefault.first { it.id == c2.id }.isDefault)
+            assertFalse(withDefault.first { it.id == c1.id }.isDefault)
+
+            val withHidden = lib.setCategoryHidden(c2.id, true)
+            assertTrue(withHidden.first { it.id == c2.id }.isHidden)
+            assertFalse(withHidden.first { it.id == c2.id }.isDefault)
+
+            lib.updateBooksCategory(listOf(bookA, bookB), c1.id)
+            assertEquals(c1.id, lib.book(bookA)!!.categoryId)
+            assertEquals(c1.id, lib.book(bookB)!!.categoryId)
+
+            // Bulk download queue actions: retryAllFailed, clearFailed, cancelAll
+            lib.enqueueDownloads(mapOf(bookA to listOf("/ch/1", "/ch/2")))
+            val items = lib.downloadQueue(0, null, includeHidden = true).items
+            lib.failQueuedDownload(items[0].id, "Network error")
+            lib.failQueuedDownload(items[1].id, "Timeout")
+            assertEquals(2, lib.downloadQueue(0, null, includeHidden = true).failed)
+
+            assertEquals(2, lib.retryAllFailedDownloads(includeHidden = true))
+            assertEquals(0, lib.downloadQueue(0, null, includeHidden = true).failed)
+            assertEquals(2, lib.downloadQueue(0, null, includeHidden = true).queued)
+
+            lib.failQueuedDownload(items[0].id, "Still failing")
+            assertEquals(1, lib.clearFailedDownloads(includeHidden = true))
+            assertEquals(1, lib.downloadQueue(0, null, includeHidden = true).queued)
+
+            assertEquals(1, lib.cancelAllDownloads(includeHidden = true))
+            assertEquals(0, lib.downloadQueue(0, null, includeHidden = true).queued)
+        }
+    }
 }

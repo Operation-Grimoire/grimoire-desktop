@@ -1,11 +1,138 @@
 mod sidecar;
 mod window_state;
 
+use serde::Serialize;
 use serde_json::Value;
 use sidecar::{DaemonSnapshot, SidecarManager};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use tauri::{Manager, RunEvent, State, WindowEvent};
+
+#[derive(Clone, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StorageInfo {
+    data_dir: String,
+    database_bytes: u64,
+    cover_cache_bytes: u64,
+    cover_cache_files: u64,
+    extensions_bytes: u64,
+    total_bytes: u64,
+}
+
+fn dir_stats(path: &Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let Ok(entries) = fs::read_dir(path) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() {
+            bytes = bytes.saturating_add(meta.len());
+            files = files.saturating_add(1);
+        } else if meta.is_dir() {
+            let (sub_bytes, sub_files) = dir_stats(&entry.path());
+            bytes = bytes.saturating_add(sub_bytes);
+            files = files.saturating_add(sub_files);
+        }
+    }
+    (bytes, files)
+}
+
+fn compute_storage_info(data_dir: &Path) -> StorageInfo {
+    let mut db_bytes = 0u64;
+    for name in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm", "library.db", "library.db-wal", "library.db-shm"] {
+        if let Ok(meta) = fs::symlink_metadata(data_dir.join(name)) {
+            if meta.is_file() {
+                db_bytes = db_bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    let (cover_bytes, cover_files) = dir_stats(&data_dir.join("cover-cache"));
+    let (ext_bytes, _) = dir_stats(&data_dir.join("extensions"));
+    let (total_bytes, _) = dir_stats(data_dir);
+    StorageInfo {
+        data_dir: data_dir.to_string_lossy().to_string(),
+        database_bytes: db_bytes,
+        cover_cache_bytes: cover_bytes,
+        cover_cache_files: cover_files,
+        extensions_bytes: ext_bytes,
+        total_bytes,
+    }
+}
+
+fn resolve_data_dir(sidecar: &SidecarManager) -> Result<PathBuf, String> {
+    let dir = sidecar
+        .snapshot()
+        .data_dir
+        .ok_or_else(|| "Grimoire data folder is not ready yet.".to_string())?;
+    let path = PathBuf::from(dir);
+    if !path.is_dir() {
+        return Err("Grimoire data folder does not exist.".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+async fn get_storage_info(sidecar: State<'_, Arc<SidecarManager>>) -> Result<StorageInfo, String> {
+    let data_dir = resolve_data_dir(&sidecar)?;
+    tokio::task::spawn_blocking(move || compute_storage_info(&data_dir))
+        .await
+        .map_err(|e| format!("Could not inspect storage: {e}"))
+}
+
+#[tauri::command]
+async fn clear_cover_cache(sidecar: State<'_, Arc<SidecarManager>>) -> Result<StorageInfo, String> {
+    let data_dir = resolve_data_dir(&sidecar)?;
+    tokio::task::spawn_blocking(move || {
+        let cache_dir = data_dir.join("cover-cache");
+        if let Ok(entries) = fs::read_dir(&cache_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Ok(meta) = fs::symlink_metadata(&p) {
+                    if meta.is_file() {
+                        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+                        if ext == "bin" || ext == "mime" {
+                            let _ = fs::remove_file(&p);
+                        }
+                    }
+                }
+            }
+        }
+        compute_storage_info(&data_dir)
+    })
+    .await
+    .map_err(|e| format!("Could not clear cover cache: {e}"))
+}
+
+#[tauri::command]
+fn open_data_folder(sidecar: State<'_, Arc<SidecarManager>>) -> Result<(), String> {
+    let data_dir = resolve_data_dir(&sidecar)?;
+
+    #[cfg(target_os = "windows")]
+    let status = Command::new("explorer.exe").arg(&data_dir).spawn();
+
+    #[cfg(target_os = "macos")]
+    let status = Command::new("open").arg(&data_dir).spawn();
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = Command::new("xdg-open").arg(&data_dir).spawn();
+
+    status
+        .map(|mut child| {
+            let _ = std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        })
+        .map_err(|e| format!("Could not open data folder: {e}"))
+}
 
 #[tauri::command]
 fn get_initial_state(sidecar: State<'_, Arc<SidecarManager>>) -> DaemonSnapshot {
@@ -99,7 +226,10 @@ pub fn run() {
             get_initial_state,
             rpc_call,
             restart_sidecar,
-            open_external_url
+            open_external_url,
+            get_storage_info,
+            clear_cover_cache,
+            open_data_folder
         ])
         .build(tauri::generate_context!())
         .expect("error while building Grimoire Desktop");

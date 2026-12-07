@@ -1,10 +1,14 @@
+import { useCallback, useEffect, useState } from "react";
 import {
   AlignCenter,
   AlignJustify,
   AlignLeft,
   AlignRight,
+  BarChart3,
   BookOpen,
   Check,
+  FolderOpen,
+  HardDrive,
   Keyboard,
   Minus,
   Monitor,
@@ -13,6 +17,7 @@ import {
   RefreshCw,
   Sparkles,
   Sun,
+  Trash2,
   WifiOff,
 } from "lucide-react";
 import type {
@@ -25,11 +30,13 @@ import type {
   ReaderTextAlign,
   ThemeMode,
 } from "../api/types";
-import { rpc } from "../api/client";
+import { clearCoverCache, getStorageInfo, openDataFolder, rpc, type StorageInfo } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { BackupSection } from "../components/BackupSection";
 import { SettingRow } from "../components/SettingRow";
+import { LibraryStatsModal } from "../components/LibraryStatsModal";
+import { useToast } from "../components/Toast";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 
 /** Swatches mirror Android :shared-ui Color.kt primary / secondary / surface colors. */
@@ -84,6 +91,7 @@ export function SettingsView({
 }) {
   const { appearance } = state;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
+  const [showStats, setShowStats] = useState(false);
 
   return (
     <div className="flex h-full flex-col">
@@ -222,13 +230,16 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* About & shortcuts */}
+          {/* Data & storage */}
+          <DataStorageSection />
+
+          {/* About, statistics & shortcuts */}
           <section className="border-t border-[var(--border-hairline)] pt-6 pb-4">
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
               About
             </h2>
             <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-              <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
                 <div className="flex items-center gap-3">
                   <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
                     <BookOpen className="h-4 w-4" />
@@ -242,20 +253,192 @@ export function SettingsView({
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={onOpenShortcuts}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                >
-                  <Keyboard className="h-3.5 w-3.5" />
-                  Shortcuts
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowStats(true)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    Statistics
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onOpenShortcuts}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    <Keyboard className="h-3.5 w-3.5" />
+                    Shortcuts
+                  </button>
+                </div>
               </div>
             </div>
           </section>
         </div>
       </div>
+
+      {showStats && <LibraryStatsModal state={state} onClose={() => setShowStats(false)} />}
     </div>
+  );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let idx = 0;
+  let value = bytes;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return `${value >= 10 || idx === 0 ? Math.round(value) : value.toFixed(1)} ${units[idx]}`;
+}
+
+function DataStorageSection() {
+  const { showToast } = useToast();
+  const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const refresh = useCallback(() => {
+    setLoading(true);
+    getStorageInfo()
+      .then((res) => setInfo(res))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const handleClearCache = () => {
+    setClearing(true);
+    clearCoverCache()
+      .then((res) => {
+        setInfo(res);
+        showToast("Cover cache cleared", "success");
+      })
+      .catch(() => {})
+      .finally(() => setClearing(false));
+  };
+
+  const total = info?.totalBytes ?? 0;
+  const dbPct = total > 0 && info ? (info.databaseBytes / total) * 100 : 0;
+  const cachePct = total > 0 && info ? (info.coverCacheBytes / total) * 100 : 0;
+  const extPct = total > 0 && info ? (info.extensionsBytes / total) * 100 : 0;
+
+  return (
+    <section className="border-t border-[var(--border-hairline)] pt-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+          Data & storage
+        </h2>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={refresh}
+          title="Recalculate storage usage"
+          aria-label="Recalculate storage usage"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+        >
+          <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+
+      <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+        <div className="px-4 py-3.5">
+          <div className="flex items-center justify-between text-[13px]">
+            <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+              <HardDrive className="h-4 w-4 text-[var(--accent)]" />
+              Local storage used
+            </span>
+            <span className="font-semibold tabular-nums text-[var(--text-primary)]">
+              {info ? formatBytes(info.totalBytes) : "…"}
+            </span>
+          </div>
+
+          {info && (
+            <>
+              <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-[var(--bg-elevated)]">
+                {dbPct > 0 && (
+                  <div
+                    style={{ width: `${dbPct}%`, backgroundColor: "var(--accent)" }}
+                    title={`Library database: ${formatBytes(info.databaseBytes)}`}
+                  />
+                )}
+                {cachePct > 0 && (
+                  <div
+                    style={{ width: `${cachePct}%`, backgroundColor: "var(--premium-gold)" }}
+                    title={`Cover cache: ${formatBytes(info.coverCacheBytes)}`}
+                  />
+                )}
+                {extPct > 0 && (
+                  <div
+                    style={{ width: `${extPct}%`, backgroundColor: "#38bdf8" }}
+                    title={`Extensions: ${formatBytes(info.extensionsBytes)}`}
+                  />
+                )}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+                  Database: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.databaseBytes)}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-[var(--premium-gold)]" />
+                  Cover cache: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.coverCacheBytes)}</strong>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-sky-400" />
+                  Extensions: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.extensionsBytes)}</strong>
+                </span>
+              </div>
+
+              <div className="mt-2 select-text truncate font-mono text-[11px] text-[var(--text-muted)]" title={info.dataDir}>
+                {info.dataDir}
+              </div>
+            </>
+          )}
+        </div>
+
+        <SettingRow
+          title="Clear cover & image cache"
+          subtitle={
+            info
+              ? `${info.coverCacheFiles.toLocaleString()} cached files (${formatBytes(info.coverCacheBytes)}). Covers re-download automatically when online.`
+              : "Remove cached cover thumbnails and chapter illustrations."
+          }
+        >
+          <button
+            type="button"
+            disabled={clearing || !info || info.coverCacheBytes === 0}
+            onClick={handleClearCache}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] disabled:opacity-40"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {clearing ? "Clearing…" : "Clear cache"}
+          </button>
+        </SettingRow>
+
+        <SettingRow
+          title="Data folder"
+          subtitle="Open the folder containing your SQLite library, backups, and installed extensions."
+        >
+          <button
+            type="button"
+            disabled={!info}
+            onClick={() => void openDataFolder().catch(() => {})}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            Open folder
+          </button>
+        </SettingRow>
+      </div>
+    </section>
   );
 }
 

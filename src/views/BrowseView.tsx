@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, SlidersHorizontal, X } from "lucide-react";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -9,6 +9,7 @@ import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
+import { useDesktopPrefs } from "../utils/desktopPrefs";
 
 const MODE_META: Record<BrowseMode, { label: string; icon: typeof Flame }> = {
   POPULAR: { label: "Popular", icon: Flame },
@@ -25,8 +26,29 @@ export function BrowseView({
 }) {
   const [queryInput, setQueryInput] = useState(state.browseQuery);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const gridScrollRef = useScrollMemory(`browse:${state.browseSource ?? "none"}:${state.browseMode ?? "none"}`);
   const showSkeleton = useDelayedLoading(state.busy && state.novels.length === 0, 200);
+  const pinnedSet = useMemo(() => new Set(desktopPrefs.pinnedSources), [desktopPrefs.pinnedSources]);
+  const pinnedSourcesList = useMemo(
+    () => state.sources.filter((s) => pinnedSet.has(s.sourceId)),
+    [state.sources, pinnedSet],
+  );
+  const otherSourcesList = useMemo(
+    () => state.sources.filter((s) => !pinnedSet.has(s.sourceId)),
+    [state.sources, pinnedSet],
+  );
+  const currentSourcePinned = Boolean(
+    !state.globalSearch && state.browseSource && pinnedSet.has(state.browseSource),
+  );
+  const togglePinCurrentSource = () => {
+    const id = state.browseSource;
+    if (!id) return;
+    const next = pinnedSet.has(id)
+      ? desktopPrefs.pinnedSources.filter((s) => s !== id)
+      : [...desktopPrefs.pinnedSources, id];
+    updateDesktopPrefs({ pinnedSources: next });
+  };
   const libraryKeys = useMemo(
     () => new Set(state.library.map((b) => `${b.sourceId}:${b.novelUrl}`)),
     [state.library],
@@ -58,22 +80,61 @@ export function BrowseView({
         }
         right={
           state.sources.length > 0 ? (
-            <div className="relative flex items-center">
-              <select
-                aria-label="Select source"
-                value={state.globalSearch ? "all" : state.browseSource ?? ""}
-                onChange={(e) => e.target.value === "all"
-                  ? rpc("showGlobalSearch") : rpc("selectSource", { sourceId: e.target.value })}
-                className="h-8 appearance-none rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3.5 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
-              >
-                <option value="all">All sources</option>
-                {state.sources.map((s) => (
-                  <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                    {s.name} ({s.lang.toUpperCase()})
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+            <div className="flex items-center gap-1.5">
+              {!state.globalSearch && state.browseSource && (
+                <button
+                  type="button"
+                  title={currentSourcePinned ? "Unpin source" : "Pin source to top"}
+                  aria-label={currentSourcePinned ? "Unpin source" : "Pin source to top"}
+                  aria-pressed={currentSourcePinned}
+                  onClick={togglePinCurrentSource}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                    currentSourcePinned
+                      ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {currentSourcePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                </button>
+              )}
+              <div className="relative flex items-center">
+                <select
+                  aria-label="Select source"
+                  value={state.globalSearch ? "all" : state.browseSource ?? ""}
+                  onChange={(e) => e.target.value === "all"
+                    ? rpc("showGlobalSearch") : rpc("selectSource", { sourceId: e.target.value })}
+                  className="h-8 appearance-none rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3.5 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
+                >
+                  <option value="all" className="bg-[var(--bg-canvas)]">All sources</option>
+                  {pinnedSourcesList.length > 0 ? (
+                    <>
+                      <optgroup label="Pinned" className="bg-[var(--bg-canvas)]">
+                        {pinnedSourcesList.map((s) => (
+                          <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
+                            ★ {s.name} ({s.lang.toUpperCase()})
+                          </option>
+                        ))}
+                      </optgroup>
+                      {otherSourcesList.length > 0 && (
+                        <optgroup label="Sources" className="bg-[var(--bg-canvas)]">
+                          {otherSourcesList.map((s) => (
+                            <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
+                              {s.name} ({s.lang.toUpperCase()})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </>
+                  ) : (
+                    state.sources.map((s) => (
+                      <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
+                        {s.name} ({s.lang.toUpperCase()})
+                      </option>
+                    ))
+                  )}
+                </select>
+                <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
+              </div>
             </div>
           ) : null
         }
