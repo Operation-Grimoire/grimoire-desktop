@@ -36,6 +36,7 @@ import { ToggleSwitch } from "../components/ToggleSwitch";
 import { BackupSection } from "../components/BackupSection";
 import { SettingRow } from "../components/SettingRow";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/Toast";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 
@@ -284,7 +285,7 @@ export function SettingsView({
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
+  const units = ["B", "KB", "MB", "GB", "TB"];
   let idx = 0;
   let value = bytes;
   while (value >= 1024 && idx < units.length - 1) {
@@ -297,14 +298,22 @@ function formatBytes(bytes: number): string {
 function DataStorageSection() {
   const { showToast } = useToast();
   const [info, setInfo] = useState<StorageInfo | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [confirmClearCache, setConfirmClearCache] = useState(false);
 
   const refresh = useCallback(() => {
     setLoading(true);
+    setLoadError(null);
     getStorageInfo()
-      .then((res) => setInfo(res))
-      .catch(() => {})
+      .then((res) => {
+        setInfo(res);
+        setLoadError(null);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : String(err || "Could not read storage usage."));
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -317,9 +326,12 @@ function DataStorageSection() {
     clearCoverCache()
       .then((res) => {
         setInfo(res);
+        setLoadError(null);
         showToast("Cover cache cleared", "success");
       })
-      .catch(() => {})
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : "Could not clear cover cache", "error");
+      })
       .finally(() => setClearing(false));
   };
 
@@ -355,9 +367,22 @@ function DataStorageSection() {
               Local storage used
             </span>
             <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-              {info ? formatBytes(info.totalBytes) : "…"}
+              {info ? formatBytes(info.totalBytes) : loadError ? "Unavailable" : "…"}
             </span>
           </div>
+
+          {loadError && !info && (
+            <div role="alert" className="mt-2 flex items-center justify-between gap-2 text-[12px] text-[var(--danger)]">
+              <span className="min-w-0 flex-1">{loadError}</span>
+              <button
+                type="button"
+                onClick={refresh}
+                className="shrink-0 font-medium text-[var(--accent)] hover:underline"
+              >
+                Retry
+              </button>
+            </div>
+          )}
 
           {info && (
             <>
@@ -376,7 +401,7 @@ function DataStorageSection() {
                 )}
                 {extPct > 0 && (
                   <div
-                    style={{ width: `${extPct}%`, backgroundColor: "#38bdf8" }}
+                    style={{ width: `${extPct}%`, backgroundColor: "var(--chart-extensions)" }}
                     title={`Extensions: ${formatBytes(info.extensionsBytes)}`}
                   />
                 )}
@@ -392,7 +417,7 @@ function DataStorageSection() {
                   Cover cache: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.coverCacheBytes)}</strong>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-sky-400" />
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: "var(--chart-extensions)" }} />
                   Extensions: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.extensionsBytes)}</strong>
                 </span>
               </div>
@@ -405,17 +430,17 @@ function DataStorageSection() {
         </div>
 
         <SettingRow
-          title="Clear cover & image cache"
+          title="Clear cover cache"
           subtitle={
             info
-              ? `${info.coverCacheFiles.toLocaleString()} cached files (${formatBytes(info.coverCacheBytes)}). Covers re-download automatically when online.`
-              : "Remove cached cover thumbnails and chapter illustrations."
+              ? `${info.coverCacheFiles.toLocaleString()} cached files (${formatBytes(info.coverCacheBytes)}). Covers re-download online; downloaded chapter illustrations stay preserved.`
+              : "Remove cached cover thumbnails while keeping downloaded chapter illustrations."
           }
         >
           <button
             type="button"
             disabled={clearing || !info || info.coverCacheBytes === 0}
-            onClick={handleClearCache}
+            onClick={() => setConfirmClearCache(true)}
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -438,6 +463,19 @@ function DataStorageSection() {
           </button>
         </SettingRow>
       </div>
+
+      {confirmClearCache && (
+        <ConfirmDialog
+          title="Clear cached covers?"
+          message="Cached cover thumbnails will be removed and re-downloaded automatically when online. Illustrations used by downloaded chapters stay preserved."
+          confirmLabel="Clear cache"
+          onCancel={() => setConfirmClearCache(false)}
+          onConfirm={() => {
+            setConfirmClearCache(false);
+            handleClearCache();
+          }}
+        />
+      )}
     </section>
   );
 }

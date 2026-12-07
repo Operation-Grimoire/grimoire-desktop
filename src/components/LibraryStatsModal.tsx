@@ -29,7 +29,7 @@ export function LibraryStatsModal({
     let ratedCount = 0;
 
     const statusCounts = new Map<string, number>();
-    const genreCounts = new Map<string, number>();
+    const genreCounts = new Map<string, { label: string; count: number }>();
     const sourceCounts = new Map<string, number>();
 
     const sourceNames = new Map<string, string>();
@@ -61,7 +61,12 @@ export function LibraryStatsModal({
         const k = g.toLowerCase();
         if (!g || seenGenres.has(k)) continue;
         seenGenres.add(k);
-        genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
+        const existing = genreCounts.get(k);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          genreCounts.set(k, { label: g, count: 1 });
+        }
       }
     }
 
@@ -69,12 +74,15 @@ export function LibraryStatsModal({
       readableChapters > 0 ? Math.min(100, Math.round((readChapters / readableChapters) * 100)) : 0;
     const avgRating = ratedCount > 0 ? (ratingSum / ratedCount).toFixed(1) : null;
 
-    const topGenres = Array.from(genreCounts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 10);
-    const bySource = Array.from(sourceCounts.entries())
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 8);
+    const topGenres = Array.from(genreCounts.values())
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 10)
+      .map((entry) => [entry.label, entry.count] as const);
+    const sortedSources = Array.from(sourceCounts.entries()).sort(
+      (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
+    );
+    const bySource = sortedSources.slice(0, 8);
+    const extraSourceCount = Math.max(0, sortedSources.length - bySource.length);
     const byStatus = Array.from(statusCounts.entries()).sort((a, b) => b[1] - a[1]);
 
     return {
@@ -89,10 +97,10 @@ export function LibraryStatsModal({
       ratedCount,
       topGenres,
       bySource,
+      extraSourceCount,
       byStatus,
-      historyCount: state.history.length,
     };
-  }, [state.library, state.sources, state.history.length]);
+  }, [state.library, state.sources]);
 
   return (
     <ModalDialog
@@ -207,6 +215,11 @@ export function LibraryStatsModal({
                   </span>
                 </div>
               ))}
+              {stats.extraSourceCount > 0 && (
+                <div className="px-3.5 py-2 text-[12px] text-[var(--text-muted)]">
+                  +{stats.extraSourceCount} more {stats.extraSourceCount === 1 ? "source" : "sources"}
+                </div>
+              )}
             </div>
           </section>
         )}

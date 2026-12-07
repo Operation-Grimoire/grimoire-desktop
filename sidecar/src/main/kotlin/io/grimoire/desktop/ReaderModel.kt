@@ -1680,13 +1680,10 @@ class ReaderModel(
 
     fun setCategoryHidden(id: Long, hidden: Boolean) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
-        if (hidden) {
-            check(library.hiddenShelfPin() != null) { "Set a hidden shelf PIN before hiding a shelf" }
-        } else {
-            check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves first" }
-        }
+        check(library.hiddenShelfPin() != null) { "Set a hidden shelf PIN before hiding a shelf" }
+        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
         val cats = library.setCategoryHidden(id, hidden)
-        mutable.update { it.copy(categories = cats, hiddenShelvesUnlocked = it.hiddenShelvesUnlocked || hidden) }
+        mutable.update { it.copy(categories = cats) }
     }
 
     fun setDefaultCategory(id: Long?) = operate {

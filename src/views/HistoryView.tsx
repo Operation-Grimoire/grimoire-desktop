@@ -88,6 +88,7 @@ export function HistoryView({
                   value={query}
                   onChange={setQuery}
                   placeholder="Search history…"
+                  ariaLabel="Search reading history"
                   className="w-[210px]"
                 />
                 <button
@@ -162,20 +163,22 @@ export function HistoryView({
                 const collapsed = collapsedDays.has(day);
                 return (
                   <section key={day}>
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed}
-                      onClick={() => toggleDay(day)}
-                      className="mb-2 flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                    >
-                      {collapsed ? (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                      <span>{day}</span>
-                      <span className="tabular-nums opacity-70">({entries.length})</span>
-                    </button>
+                    <h2 className="mb-2">
+                      <button
+                        type="button"
+                        aria-expanded={!collapsed}
+                        onClick={() => toggleDay(day)}
+                        className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                      >
+                        {collapsed ? (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        )}
+                        <span>{day}</span>
+                        <span className="tabular-nums opacity-70">({entries.length})</span>
+                      </button>
+                    </h2>
                     {!collapsed && (
                       <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
                         {entries.map((entry) => {

@@ -22,6 +22,7 @@
     --warn-soft: rgba(245, 158, 11, 0.14);
     --premium-gold: #f1c75b;
     --premium-gold-soft: rgba(241, 199, 91, 0.15);
+    --chart-extensions: #38bdf8;
     color-scheme: dark;
   }
 
@@ -43,6 +44,7 @@
     --danger-soft: rgba(220, 38, 38, 0.1);
     --warn: #d97706;
     --warn-soft: rgba(217, 119, 6, 0.12);
+    --chart-extensions: #0284c7;
     --premium-gold: #8a6a11;
     --premium-gold-soft: rgba(138, 106, 17, 0.13);
     color-scheme: light;

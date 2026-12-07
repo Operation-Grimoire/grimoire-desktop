@@ -154,10 +154,7 @@ export function CoverCard({
           type="button"
           title={`Resume ${title}`}
           aria-label={`Resume ${title}`}
-          onClick={(e) => {
-            e.stopPropagation();
-            onQuickPlay();
-          }}
+          onClick={onQuickPlay}
           className="absolute right-2.5 bottom-[46px] flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] opacity-0 shadow-lg transition-all duration-150 hover:scale-105 focus-visible:opacity-100 group-hover:opacity-100"
         >
           <Play className="h-3.5 w-3.5 fill-current pl-0.5" />

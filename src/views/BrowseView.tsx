@@ -84,8 +84,8 @@ export function BrowseView({
               {!state.globalSearch && state.browseSource && (
                 <button
                   type="button"
-                  title={currentSourcePinned ? "Unpin source" : "Pin source to top"}
-                  aria-label={currentSourcePinned ? "Unpin source" : "Pin source to top"}
+                  title="Pin source to top"
+                  aria-label="Pin source to top"
                   aria-pressed={currentSourcePinned}
                   onClick={togglePinCurrentSource}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${

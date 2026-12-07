@@ -58,7 +58,7 @@ export function readDesktopPrefs(): DesktopPrefs {
         : DEFAULT_PREFS.cardSize;
     const pinnedSources = Array.isArray(rec.pinnedSources)
       ? rec.pinnedSources.filter((s): s is string => typeof s === "string")
-      : DEFAULT_PREFS.pinnedSources;
+      : [];
     return {
       amoledBlack: rec.amoledBlack === true,
       readerWidth,

@@ -1004,14 +1004,20 @@ export function LibraryView({
                             title={
                               cat.isHidden
                                 ? "Make shelf visible"
-                                : state.hiddenShelfPinConfigured
-                                  ? "Hide shelf behind PIN"
-                                  : "Set a hidden shelf PIN first (lock icon in Library header)"
+                                : !state.hiddenShelfPinConfigured
+                                  ? "Set a hidden shelf PIN first (lock icon in Library header)"
+                                  : !state.hiddenShelvesUnlocked
+                                    ? "Unlock hidden shelves first to hide a shelf"
+                                    : "Hide shelf behind PIN"
                             }
                             aria-label={cat.isHidden ? `Unhide ${cat.name}` : `Hide ${cat.name}`}
                             onClick={() => {
-                              if (!cat.isHidden && !state.hiddenShelfPinConfigured) {
+                              if (!state.hiddenShelfPinConfigured) {
                                 showToast("Set a hidden shelf PIN first using the lock icon in the Library header", "info");
+                                return;
+                              }
+                              if (!state.hiddenShelvesUnlocked) {
+                                showToast("Unlock hidden shelves with your PIN first", "info");
                                 return;
                               }
                               void rpc("setCategoryHidden", { id: cat.id, hidden: !cat.isHidden }).catch(() => {});
@@ -1106,7 +1112,7 @@ export function LibraryView({
 
       {/* Floating bulk selection bar */}
       {selectMode && (() => {
-        const selectedBooks = state.library.filter((b) => selectedBookKeys.has(bookKey(b)));
+        const selectedBooks = filtered.filter((b) => selectedBookKeys.has(bookKey(b)));
         const finishSelect = () => {
           setSelectMode(false);
           setSelectedBookKeys(new Set());

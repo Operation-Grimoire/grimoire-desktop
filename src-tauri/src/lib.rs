@@ -89,30 +89,6 @@ async fn get_storage_info(sidecar: State<'_, Arc<SidecarManager>>) -> Result<Sto
 }
 
 #[tauri::command]
-async fn clear_cover_cache(sidecar: State<'_, Arc<SidecarManager>>) -> Result<StorageInfo, String> {
-    let data_dir = resolve_data_dir(&sidecar)?;
-    tokio::task::spawn_blocking(move || {
-        let cache_dir = data_dir.join("cover-cache");
-        if let Ok(entries) = fs::read_dir(&cache_dir) {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if let Ok(meta) = fs::symlink_metadata(&p) {
-                    if meta.is_file() {
-                        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-                        if ext == "bin" || ext == "mime" {
-                            let _ = fs::remove_file(&p);
-                        }
-                    }
-                }
-            }
-        }
-        compute_storage_info(&data_dir)
-    })
-    .await
-    .map_err(|e| format!("Could not clear cover cache: {e}"))
-}
-
-#[tauri::command]
 fn open_data_folder(sidecar: State<'_, Arc<SidecarManager>>) -> Result<(), String> {
     let data_dir = resolve_data_dir(&sidecar)?;
 
@@ -228,7 +204,6 @@ pub fn run() {
             restart_sidecar,
             open_external_url,
             get_storage_info,
-            clear_cover_cache,
             open_data_folder
         ])
         .build(tauri::generate_context!())

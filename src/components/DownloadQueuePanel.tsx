@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Download, Pause, Play, RotateCcw, Trash2, X } from "lucide-react";
 import { coverUrl, rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
@@ -24,7 +24,6 @@ export function DownloadQueuePanel({
   const [filter, setFilter] = useState<QueueFilter>("ALL");
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
   const queue = state.downloadQueue;
-  if (!queue) return null;
 
   const coverByNovel = useMemo(() => {
     const map = new Map<string, string | null>();
@@ -34,17 +33,26 @@ export function DownloadQueuePanel({
     return map;
   }, [state.library]);
 
+  const queueItems = queue?.items ?? [];
+  const filteredItems = useMemo(() => {
+    if (compact) return queueItems.slice(0, 3);
+    if (filter === "QUEUED") return queueItems.filter((i) => i.status === "QUEUED");
+    if (filter === "FAILED") return queueItems.filter((i) => i.status === "FAILED");
+    return queueItems;
+  }, [compact, filter, queueItems]);
+
+  useEffect(() => {
+    if (!queue) return;
+    if (filter === "FAILED" && queue.failed === 0) setFilter("ALL");
+    else if (filter === "QUEUED" && queue.queued === 0) setFilter("ALL");
+  }, [filter, queue?.failed, queue?.queued]);
+
+  if (!queue) return null;
+
   const send = (method: string, params: Record<string, unknown> = {}) => {
     setError(false);
     void rpc(method, params).catch(() => setError(true));
   };
-
-  const filteredItems = useMemo(() => {
-    if (compact) return queue.items.slice(0, 3);
-    if (filter === "QUEUED") return queue.items.filter((i) => i.status === "QUEUED");
-    if (filter === "FAILED") return queue.items.filter((i) => i.status === "FAILED");
-    return queue.items;
-  }, [compact, filter, queue.items]);
 
   const loadedSources = new Set(state.sources.map(source => source.sourceId));
   const counts = [
@@ -133,7 +141,13 @@ export function DownloadQueuePanel({
       {filteredItems.length === 0 && !compact ? (
         <EmptyState
           icon={Download}
-          title={totalPending === 0 ? "No chapters queued" : `No ${filter.toLowerCase()} downloads on this page`}
+          title={
+            totalPending === 0
+              ? "No chapters queued"
+              : (filter === "FAILED" && queue.failed === 0) || (filter === "QUEUED" && queue.queued === 0)
+                ? "No chapters in this filter"
+                : `No ${filter.toLowerCase()} downloads on this page`
+          }
           subtitle={
             totalPending === 0
               ? "Chapters you download for offline reading will appear here."

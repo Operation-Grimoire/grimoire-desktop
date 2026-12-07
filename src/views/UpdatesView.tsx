@@ -319,6 +319,7 @@ function NovelBlock({
         {collapsible && (
           <button
             type="button"
+            aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="mt-0.5 flex w-full items-center gap-1.5 py-1.5 pl-[60px] pr-3.5 text-left text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--row-hover)]"
           >

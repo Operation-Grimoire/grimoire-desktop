@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Database,
@@ -23,7 +23,7 @@ const INSTALLED_STATUSES = new Set(["INSTALLED", "UPDATE", "UNAVAILABLE"]);
 
 export function ExtensionsView({ state }: { state: ReaderState }) {
   const [query, setQuery] = useState("");
-  const [langFilter, setLangFilter] = useState<string>("ALL");
+  const [langFilter, setLangFilter] = useState<string | null>(null);
   const [showRepos, setShowRepos] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
   const [repoKey, setRepoKey] = useState("");
@@ -38,13 +38,19 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
     return Array.from(set).sort();
   }, [state.extensionRows]);
 
+  useEffect(() => {
+    if (langFilter !== null && !availableLangs.includes(langFilter)) {
+      setLangFilter(null);
+    }
+  }, [availableLangs, langFilter]);
+
   const updateCount = useMemo(
     () => state.extensionRows.filter((r) => r.status === "UPDATE").length,
     [state.extensionRows],
   );
 
   const matchesRow = (r: ExtensionRow) => {
-    if (langFilter !== "ALL" && r.lang.toUpperCase() !== langFilter) return false;
+    if (langFilter !== null && r.lang.toUpperCase() !== langFilter) return false;
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -138,10 +144,22 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
             </div>
           )}
 
-          {/* Language filter pills when multiple languages are available */}
-          {availableLangs.length > 1 && (
+          {/* Language filter pills when multiple languages are available or a filter is active */}
+          {(availableLangs.length > 1 || langFilter !== null) && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {["ALL", ...availableLangs].map((lang) => (
+              <button
+                type="button"
+                aria-pressed={langFilter === null}
+                onClick={() => setLangFilter(null)}
+                className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors ${
+                  langFilter === null
+                    ? "border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                All languages
+              </button>
+              {availableLangs.map((lang) => (
                 <button
                   key={lang}
                   type="button"
@@ -153,7 +171,7 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
                       : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                   }`}
                 >
-                  {lang === "ALL" ? "All languages" : lang}
+                  {lang}
                 </button>
               ))}
             </div>
@@ -168,7 +186,9 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-5 text-[13px] text-[var(--text-secondary)]">
                 {query.trim()
                   ? `No installed extensions match "${query.trim()}".`
-                  : "No extensions installed yet. Install one from the catalog below."}
+                  : langFilter !== null
+                    ? `No installed extensions for language ${langFilter}.`
+                    : "No extensions installed yet. Install one from the catalog below."}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
@@ -194,7 +214,9 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
               <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-5 text-[13px] text-[var(--text-secondary)]">
                 {query.trim()
                   ? `No extensions match "${query.trim()}".`
-                  : "No other extensions available."}
+                  : langFilter !== null
+                    ? `No available extensions for language ${langFilter}.`
+                    : "No other extensions available."}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">

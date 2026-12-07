@@ -129,7 +129,7 @@ fun main(args: Array<String>) {
             }
 
             try {
-                dispatchMethod(method, params, model, positionFlushes)
+                dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
             } catch (failure: Exception) {
                 if (id != null) {
@@ -153,7 +153,14 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun dispatchMethod(method: String, params: JSONObject, model: ReaderModel, positionFlushes: Channel<Unit>) {
+private fun dispatchMethod(
+    method: String,
+    params: JSONObject,
+    model: ReaderModel,
+    positionFlushes: Channel<Unit>,
+    coverProxy: CoverProxyServer,
+    library: LocalLibrary,
+) {
     when (method) {
         "unlockHiddenShelves" -> model.unlockHiddenShelves(params.getString("pin"), params.optBoolean("create"))
         "lockHiddenShelves" -> model.lockHiddenShelves()
@@ -364,6 +371,7 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
             )
         }
         "clearError" -> model.clearError()
+        "clearCoverCache" -> coverProxy.clearCoverCache(library.protectedIllustrationUrls())
         "flushPosition" -> {
             runBlocking { model.flushPosition() }
         }
@@ -861,6 +869,36 @@ internal class CoverProxyServer(
         EpubImage(image.bytes, image.mime)
     } catch (_: Exception) {
         null
+    }
+
+    /** Clears cached cover images safely under per-hash locks while preserving downloaded chapter illustrations. */
+    fun clearCoverCache(protectedUrls: Set<String> = emptySet()) {
+        if (!Files.isDirectory(cacheDir)) return
+        val protectedHashes = protectedUrls.mapTo(HashSet()) { sha256(it) }
+        val hashes = HashSet<String>()
+        Files.list(cacheDir).use { stream ->
+            stream.forEach { path ->
+                if (!Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return@forEach
+                val name = path.fileName?.toString() ?: return@forEach
+                when {
+                    name.endsWith(".bin") -> hashes += name.removeSuffix(".bin")
+                    name.endsWith(".mime") -> hashes += name.removeSuffix(".mime")
+                }
+            }
+        }
+        var failed = 0
+        for (hash in hashes) {
+            if (hash in protectedHashes) continue
+            synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+                try {
+                    Files.deleteIfExists(cacheDir.resolve("$hash.bin"))
+                    Files.deleteIfExists(cacheDir.resolve("$hash.mime"))
+                } catch (_: Exception) {
+                    failed++
+                }
+            }
+        }
+        check(failed == 0) { "Could not remove $failed cached cover file${if (failed == 1) "" else "s"}" }
     }
 
     private fun readImage(url: String, fetch: Boolean = true): Image {

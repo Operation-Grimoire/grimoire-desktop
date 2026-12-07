@@ -104,8 +104,16 @@ export function BookDetailView({
     setJumpInput("");
   }, [bookIdentity]);
 
+  // Reset shift-range anchor whenever the visible chapter list order or membership changes.
   useEffect(() => {
-    const close = () => setChapterMenu(null);
+    setLastSelectedIdx(null);
+  }, [chapterFilter, chapterQuery, book?.chapterSortOrder, book?.totalChapters]);
+
+  useEffect(() => {
+    const close = () => {
+      setChapterMenu(null);
+      setShowJumpPopover(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Let active modals/confirmations handle Escape first.
@@ -683,10 +691,10 @@ export function BookDetailView({
                         e.preventDefault();
                         const num = Number(jumpInput.trim());
                         if (!Number.isFinite(num) || num <= 0) return;
-                        // Prefer matching chapterNumber, fall back to 1-based position in reading order.
-                        let idx = displayedChapters.findIndex((c) => Math.floor(c.chapterNumber) === Math.floor(num));
-                        if (idx < 0) {
-                          const readingTarget = orderedChapters[Math.floor(num) - 1];
+                        // Match exact chapter number (including decimals like 1.5); fall back to 1-based position for integers.
+                        let idx = displayedChapters.findIndex((c) => Math.abs(c.chapterNumber - num) < 1e-6);
+                        if (idx < 0 && Number.isInteger(num)) {
+                          const readingTarget = orderedChapters[num - 1];
                           if (readingTarget) {
                             idx = displayedChapters.findIndex((c) => c.url === readingTarget.url);
                           }
@@ -696,7 +704,13 @@ export function BookDetailView({
                           setShowJumpPopover(false);
                           setJumpInput("");
                         } else {
-                          showToast(`Chapter ${num} not in current filter`, "info");
+                          const hasFilter = chapterFilter !== "ALL" || chapterQuery.trim().length > 0;
+                          showToast(
+                            hasFilter
+                              ? `Chapter ${num} is hidden by your current filter`
+                              : `Chapter ${num} not found`,
+                            "info",
+                          );
                         }
                       }}
                       className="absolute right-0 top-10 z-30 flex w-[210px] items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-2 shadow-2xl"
@@ -706,6 +720,7 @@ export function BookDetailView({
                         min={1}
                         step="any"
                         autoFocus
+                        aria-label="Chapter number"
                         value={jumpInput}
                         onChange={(e) => setJumpInput(e.target.value)}
                         placeholder={`Ch # (1–${book.totalChapters})`}
@@ -952,13 +967,14 @@ export function BookDetailView({
 
                 const toggleSelectRow = (shiftKey: boolean) => {
                   if (ch.locked) return;
-                  if (shiftKey && lastSelectedIdx != null) {
-                    const start = Math.min(lastSelectedIdx, item.index);
-                    const end = Math.max(lastSelectedIdx, item.index);
+                  if (shiftKey && lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length) {
+                    const start = Math.max(0, Math.min(lastSelectedIdx, item.index));
+                    const end = Math.min(displayedChapters.length - 1, Math.max(lastSelectedIdx, item.index));
                     setSelectedUrls((prev) => {
                       const next = new Set(prev);
                       for (let i = start; i <= end; i++) {
-                        if (!displayedChapters[i].locked) next.add(displayedChapters[i].url);
+                        const row = displayedChapters[i];
+                        if (row && !row.locked) next.add(row.url);
                       }
                       return next;
                     });
@@ -1395,9 +1411,12 @@ export function BookDetailView({
                 type="button"
                 disabled={state.offline || !sourceInfo || state.busy || downloadable.length === 0}
                 onClick={() => {
-                  void rpc("downloadChapters", { chapterUrls: downloadable });
-                  showToast(`Queued ${downloadable.length} chapter${downloadable.length === 1 ? "" : "s"}`, "success");
-                  finishSelection();
+                  void rpc("downloadChapters", { chapterUrls: downloadable })
+                    .then(() => {
+                      showToast(`Queued ${downloadable.length} chapter${downloadable.length === 1 ? "" : "s"}`, "success");
+                      finishSelection();
+                    })
+                    .catch(() => {});
                 }}
                 className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
               >

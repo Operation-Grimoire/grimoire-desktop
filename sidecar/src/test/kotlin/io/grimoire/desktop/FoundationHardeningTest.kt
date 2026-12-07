@@ -207,58 +207,143 @@ class FoundationHardeningTest {
     }
 
     @Test
-    fun bulkDownloadQueueAndCategoryParityOperationsPersistCorrectly() {
+    fun bulkDownloadQueueAndCategoryParityOperationsPersistCorrectly() = runBlocking {
         val dir = temp.newFolder().toPath()
         val bookA = NovelKey(42L, "/novel/a")
         val bookB = NovelKey(42L, "/novel/b")
+        val bookC = NovelKey(42L, "/novel/c")
         val chs = listOf(
             Chapter("/ch/1", "Chapter 1", chapterNumber = 1f),
             Chapter("/ch/2", "Chapter 2", chapterNumber = 2f),
         )
 
+        var c1Id = 0L
+        var c2Id = 0L
+        var c3Id = 0L
         LocalLibrary(dir).use { lib ->
             lib.remember(bookA, sampleNovel("/novel/a"), chs)
             lib.remember(bookB, sampleNovel("/novel/b"), chs)
+            lib.remember(bookC, sampleNovel("/novel/c"), chs)
+
+            // Categories: create, reorder, default auto-assignment, hidden shelf slot preservation
+            c1Id = lib.createCategory("Reading").last().id
+            c2Id = lib.createCategory("Secret").last().id
+            c3Id = lib.createCategory("Completed").last().id
+
+            // Default shelf automatically applies to newly favorited books with no category
+            lib.setDefaultCategory(c1Id)
+            lib.favorite(bookC, true)
+            assertEquals(c1Id, lib.book(bookC)!!.categoryId)
+
+            // Mark middle shelf c2 hidden; reordering visible [c3, c1] must preserve c2 at slot index 1
+            val withHidden = lib.setCategoryHidden(c2Id, true)
+            assertTrue(withHidden.first { it.id == c2Id }.isHidden)
+            assertFalse(withHidden.first { it.id == c2Id }.isDefault)
+
+            val reordered = lib.reorderCategories(listOf(c3Id, c1Id))
+            assertEquals(listOf(c3Id, c2Id, c1Id), reordered.map { it.id })
+
             lib.favorite(bookA, true)
             lib.favorite(bookB, true)
+            lib.updateBooksCategory(listOf(bookA), c1Id)
+            lib.updateBooksCategory(listOf(bookB), c2Id) // bookB is on a hidden shelf
 
-            // Categories: reorder, default, hidden, and bulk book move
-            val c1 = lib.createCategory("Reading").last()
-            val c2 = lib.createCategory("Completed").last()
-            val c3 = lib.createCategory("Vault").last()
+            // Hidden-shelf isolation on bulk download queue ops (includeHidden = false)
+            lib.enqueueDownloads(mapOf(bookA to listOf("/ch/1"), bookB to listOf("/ch/1")))
+            val allItems = lib.downloadQueue(0, null, includeHidden = true).items
+            val visibleItem = allItems.first { it.key.novel == bookA }
+            val hiddenItem = allItems.first { it.key.novel == bookB }
+            lib.failQueuedDownload(visibleItem.id, "Network error")
+            lib.failQueuedDownload(hiddenItem.id, "Hidden network error")
 
-            val reordered = lib.reorderCategories(listOf(c2.id, c1.id, c3.id))
-            assertEquals(listOf(c2.id, c1.id, c3.id), reordered.map { it.id })
-
-            val withDefault = lib.setDefaultCategory(c2.id)
-            assertTrue(withDefault.first { it.id == c2.id }.isDefault)
-            assertFalse(withDefault.first { it.id == c1.id }.isDefault)
-
-            val withHidden = lib.setCategoryHidden(c2.id, true)
-            assertTrue(withHidden.first { it.id == c2.id }.isHidden)
-            assertFalse(withHidden.first { it.id == c2.id }.isDefault)
-
-            lib.updateBooksCategory(listOf(bookA, bookB), c1.id)
-            assertEquals(c1.id, lib.book(bookA)!!.categoryId)
-            assertEquals(c1.id, lib.book(bookB)!!.categoryId)
-
-            // Bulk download queue actions: retryAllFailed, clearFailed, cancelAll
-            lib.enqueueDownloads(mapOf(bookA to listOf("/ch/1", "/ch/2")))
-            val items = lib.downloadQueue(0, null, includeHidden = true).items
-            lib.failQueuedDownload(items[0].id, "Network error")
-            lib.failQueuedDownload(items[1].id, "Timeout")
-            assertEquals(2, lib.downloadQueue(0, null, includeHidden = true).failed)
-
-            assertEquals(2, lib.retryAllFailedDownloads(includeHidden = true))
-            assertEquals(0, lib.downloadQueue(0, null, includeHidden = true).failed)
-            assertEquals(2, lib.downloadQueue(0, null, includeHidden = true).queued)
-
-            lib.failQueuedDownload(items[0].id, "Still failing")
-            assertEquals(1, lib.clearFailedDownloads(includeHidden = true))
+            // retryAllFailedDownloads(includeHidden = false) only retries visible bookA, leaving hidden bookB FAILED
+            assertEquals(1, lib.retryAllFailedDownloads(includeHidden = false))
+            assertEquals(1, lib.downloadQueue(0, null, includeHidden = true).failed)
             assertEquals(1, lib.downloadQueue(0, null, includeHidden = true).queued)
 
-            assertEquals(1, lib.cancelAllDownloads(includeHidden = true))
-            assertEquals(0, lib.downloadQueue(0, null, includeHidden = true).queued)
+            // Re-fail visible item; clearFailedDownloads(includeHidden = false) only clears bookA
+            lib.failQueuedDownload(visibleItem.id, "Still failing")
+            assertEquals(1, lib.clearFailedDownloads(includeHidden = false))
+            assertEquals(1, lib.downloadQueue(0, null, includeHidden = true).failed)
+
+            // Re-enqueue visible item; cancelAllDownloads(includeHidden = false) leaves hidden bookB intact
+            lib.enqueueDownloads(mapOf(bookA to listOf("/ch/2")))
+            assertEquals(1, lib.cancelAllDownloads(includeHidden = false))
+            val remaining = lib.downloadQueue(0, null, includeHidden = true).items
+            assertEquals(1, remaining.size)
+            assertEquals(bookB, remaining.single().key.novel)
+
+            // ReaderModel PIN security & locked-shelf cancelAllDownloads isolation
+            lib.createHiddenShelfPin(HiddenShelfPin.hash("123456"))
+            val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
+            try {
+                // Locked session MUST reject setCategoryHidden and MUST NOT unlock hidden shelves
+                model.setCategoryHidden(c1Id, true)
+                val rejected = withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertFalse(rejected.hiddenShelvesUnlocked)
+                assertFalse(lib.categories().first { it.id == c1Id }.isHidden)
+
+                // Model cancelAllDownloads while locked must preserve hidden bookB's queued item and remove visible bookA's
+                lib.enqueueDownloads(mapOf(bookA to listOf("/ch/1")))
+                model.cancelAllDownloads()
+                val afterCancel = lib.downloadQueue(0, null, includeHidden = true).items
+                assertEquals(1, afterCancel.size)
+                assertEquals(bookB, afterCancel.single().key.novel)
+            } finally {
+                model.close()
+            }
+        }
+
+        // Reopen LocalLibrary to verify category order, default/hidden flags, and book category persisted to SQLite
+        LocalLibrary(dir).use { reloaded ->
+            val cats = reloaded.categories()
+            assertEquals(listOf(c3Id, c2Id, c1Id), cats.map { it.id })
+            assertTrue(cats.first { it.id == c1Id }.isDefault)
+            assertTrue(cats.first { it.id == c2Id }.isHidden)
+            assertEquals(c1Id, reloaded.book(bookA)!!.categoryId)
+            assertEquals(c2Id, reloaded.book(bookB)!!.categoryId)
+        }
+    }
+
+    @Test
+    fun clearCoverCachePreservesDownloadedChapterIllustrations() {
+        val dir = temp.newFolder().toPath()
+        val cacheDir = dir.resolve("cover-cache")
+        java.nio.file.Files.createDirectories(cacheDir)
+        val key = NovelKey(42L, "/novel/art")
+        val ch = Chapter("/ch/1", "Illustration", chapterNumber = 1f)
+        val artUrl = "https://example.test/chapter-illustration.png"
+        val coverUrl = "https://example.test/novel-cover.jpg"
+
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        fun hashOf(url: String) = md.digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        val artHash = hashOf(artUrl)
+        val coverHash = hashOf(coverUrl)
+
+        java.nio.file.Files.write(cacheDir.resolve("$artHash.bin"), byteArrayOf(1, 2, 3))
+        java.nio.file.Files.writeString(cacheDir.resolve("$artHash.mime"), "image/png")
+        java.nio.file.Files.write(cacheDir.resolve("$coverHash.bin"), byteArrayOf(4, 5, 6))
+        java.nio.file.Files.writeString(cacheDir.resolve("$coverHash.mime"), "image/jpeg")
+
+        LocalLibrary(dir).use { lib ->
+            lib.remember(key, sampleNovel("/novel/art"), listOf(ch))
+            val attempt = lib.claim(ChapterKey(key, ch.url), beforeCommit = {})!!
+            val pages = listOf(NovelPage(0, PageContent.Image(artUrl)))
+            val stored = encodeChapterContent(pages)
+            lib.commit(attempt, PreparedDownload(stored, downloadDigest(stored), chapterWordCount(pages)), beforeCommit = {})
+
+            val protectedUrls = lib.protectedIllustrationUrls()
+            assertTrue(artUrl in protectedUrls)
+            assertFalse(coverUrl in protectedUrls)
+
+            val proxy = CoverProxyServer(cacheDir, AtomicBoolean(false))
+            proxy.clearCoverCache(protectedUrls)
+
+            // Cover file removed; downloaded chapter illustration preserved!
+            assertFalse(java.nio.file.Files.exists(cacheDir.resolve("$coverHash.bin")))
+            assertFalse(java.nio.file.Files.exists(cacheDir.resolve("$coverHash.mime")))
+            assertTrue(java.nio.file.Files.exists(cacheDir.resolve("$artHash.bin")))
+            assertTrue(java.nio.file.Files.exists(cacheDir.resolve("$artHash.mime")))
         }
     }
 }

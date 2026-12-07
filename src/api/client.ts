@@ -76,12 +76,8 @@ export async function getStorageInfo(): Promise<StorageInfo> {
 }
 
 export async function clearCoverCache(): Promise<StorageInfo> {
-  try {
-    return await invoke<StorageInfo>("clear_cover_cache");
-  } catch (err) {
-    notifyRpcError(err);
-    throw err;
-  }
+  await rpc("clearCoverCache");
+  return getStorageInfo();
 }
 
 export async function openDataFolder(): Promise<void> {
