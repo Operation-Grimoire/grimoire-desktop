@@ -273,17 +273,44 @@ class FoundationHardeningTest {
             assertEquals(1, remaining.size)
             assertEquals(bookB, remaining.single().key.novel)
 
-            // ReaderModel PIN security & locked-shelf cancelAllDownloads isolation
+            // ReaderModel PIN security & locked-shelf isolation across categories, bulk ops, and downloads
             lib.createHiddenShelfPin(HiddenShelfPin.hash("123456"))
             val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
             try {
-                // Locked session MUST reject setCategoryHidden and MUST NOT unlock hidden shelves
+                // 1. Locked session MUST reject setCategoryHidden and MUST NOT unlock hidden shelves
                 model.setCategoryHidden(c1Id, true)
                 val rejected = withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
                 assertFalse(rejected.hiddenShelvesUnlocked)
                 assertFalse(lib.categories().first { it.id == c1Id }.isHidden)
+                model.clearError()
 
-                // Model cancelAllDownloads while locked must preserve hidden bookB's queued item and remove visible bookA's
+                // 2. Locked session passing hidden c2Id to reorderCategories must keep c2Id in its slot (index 1)
+                model.reorderCategories(listOf(c2Id, c1Id, c3Id))
+                withTimeout(5_000) { model.state.first { !it.busy && it.categories.first().id == c1Id } }
+                assertEquals(listOf(c1Id, c2Id, c3Id), lib.categories().map { it.id })
+                // Restore [c3Id, c2Id, c1Id] order for the reopen persistence check below
+                model.reorderCategories(listOf(c3Id, c1Id))
+                withTimeout(5_000) { model.state.first { !it.busy && it.categories.first().id == c3Id } }
+                assertEquals(listOf(c3Id, c2Id, c1Id), lib.categories().map { it.id })
+
+                // 3. Locked bulkSetBookCategory must reject hidden bookB and hidden target category c2Id
+                model.bulkSetBookCategory(listOf(bookA, bookB), c3Id)
+                withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertEquals(c2Id, lib.book(bookB)!!.categoryId)
+                model.clearError()
+
+                model.bulkSetBookCategory(listOf(bookA), c2Id)
+                withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertEquals(c1Id, lib.book(bookA)!!.categoryId)
+                model.clearError()
+
+                // 4. Locked bulkRemoveFromLibrary must reject hidden bookB and leave it favorited
+                model.bulkRemoveFromLibrary(listOf(bookB))
+                withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertTrue(lib.book(bookB)!!.favorite)
+                model.clearError()
+
+                // 5. Model cancelAllDownloads while locked must preserve hidden bookB's failed item and remove visible bookA's queued item
                 lib.enqueueDownloads(mapOf(bookA to listOf("/ch/1")))
                 model.cancelAllDownloads()
                 val afterCancel = lib.downloadQueue(0, null, includeHidden = true).items
@@ -294,7 +321,7 @@ class FoundationHardeningTest {
             }
         }
 
-        // Reopen LocalLibrary to verify category order, default/hidden flags, and book category persisted to SQLite
+        // Reopen LocalLibrary to verify category order, default/hidden flags, book categories, and hidden queue persistence
         LocalLibrary(dir).use { reloaded ->
             val cats = reloaded.categories()
             assertEquals(listOf(c3Id, c2Id, c1Id), cats.map { it.id })
@@ -302,6 +329,18 @@ class FoundationHardeningTest {
             assertTrue(cats.first { it.id == c2Id }.isHidden)
             assertEquals(c1Id, reloaded.book(bookA)!!.categoryId)
             assertEquals(c2Id, reloaded.book(bookB)!!.categoryId)
+
+            // Also cover includeHidden = true branches of retryAllFailedDownloads, clearFailedDownloads, and cancelAllDownloads
+            assertEquals(1, reloaded.retryAllFailedDownloads(includeHidden = true))
+            assertEquals(1, reloaded.downloadQueue(0, null, includeHidden = true).queued)
+            val retriedHidden = reloaded.downloadQueue(0, null, includeHidden = true).items.single()
+            reloaded.failQueuedDownload(retriedHidden.id, "Hidden failed again")
+            assertEquals(1, reloaded.clearFailedDownloads(includeHidden = true))
+            assertEquals(0, reloaded.downloadQueue(0, null, includeHidden = true).failed)
+
+            reloaded.enqueueDownloads(mapOf(bookB to listOf("/ch/2")))
+            assertEquals(1, reloaded.cancelAllDownloads(includeHidden = true))
+            assertEquals(0, reloaded.downloadQueue(0, null, includeHidden = true).queued)
         }
     }
 

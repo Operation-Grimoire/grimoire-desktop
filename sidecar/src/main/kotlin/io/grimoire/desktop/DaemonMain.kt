@@ -371,7 +371,10 @@ private fun dispatchMethod(
             )
         }
         "clearError" -> model.clearError()
-        "clearCoverCache" -> coverProxy.clearCoverCache(library.protectedIllustrationUrls())
+        "clearCoverCache" -> {
+            val cutoff = java.time.Instant.now().minusSeconds(2)
+            coverProxy.clearCoverCache(library.protectedIllustrationUrls(), cutoff)
+        }
         "flushPosition" -> {
             runBlocking { model.flushPosition() }
         }
@@ -847,13 +850,18 @@ internal class CoverProxyServer(
         .build()
     private var server: HttpServer? = null
     private val locks = Array(32) { Any() }
+    private val inFlightHashes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private data class Image(val bytes: ByteArray, val mime: String)
     private class ImageUnavailable(val status: Int) : java.io.IOException("Image HTTP status $status")
 
     suspend fun cacheChapterImages(pages: List<NovelPage>) {
-        pages.mapNotNull { (it.content as? PageContent.Image)?.url }.distinct()
-            .filterNot { it.startsWith("data:image/") }.forEach { url ->
+        val urls = pages.mapNotNull { (it.content as? PageContent.Image)?.url }.distinct()
+            .filterNot { it.startsWith("data:image/") }
+        val hashes = urls.map { sha256(it) }
+        hashes.forEach { h -> inFlightHashes.merge(h, 1, Int::plus) }
+        try {
+            urls.forEach { url ->
                 try { runInterruptible(Dispatchers.IO) { readImage(url) } }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
@@ -862,6 +870,9 @@ internal class CoverProxyServer(
                         "Could not cache a chapter illustration ($reason)")
                 }
             }
+        } finally {
+            hashes.forEach { h -> inFlightHashes.compute(h) { _, count -> if (count == null || count <= 1) null else count - 1 } }
+        }
     }
 
     fun cachedEpubImage(url: String): EpubImage? = try {
@@ -871,8 +882,11 @@ internal class CoverProxyServer(
         null
     }
 
-    /** Clears cached cover images safely under per-hash locks while preserving downloaded chapter illustrations. */
-    fun clearCoverCache(protectedUrls: Set<String> = emptySet()) {
+    /** Clears cached cover images safely under per-hash locks while preserving downloaded & in-flight chapter illustrations. */
+    fun clearCoverCache(
+        protectedUrls: Set<String> = emptySet(),
+        notModifiedAfter: java.time.Instant? = null,
+    ) {
         if (!Files.isDirectory(cacheDir)) return
         val protectedHashes = protectedUrls.mapTo(HashSet()) { sha256(it) }
         val hashes = HashSet<String>()
@@ -888,11 +902,19 @@ internal class CoverProxyServer(
         }
         var failed = 0
         for (hash in hashes) {
-            if (hash in protectedHashes) continue
+            if (hash in protectedHashes || inFlightHashes.containsKey(hash)) continue
             synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+                if (inFlightHashes.containsKey(hash)) return@synchronized
                 try {
-                    Files.deleteIfExists(cacheDir.resolve("$hash.bin"))
-                    Files.deleteIfExists(cacheDir.resolve("$hash.mime"))
+                    val binFile = cacheDir.resolve("$hash.bin")
+                    val mimeFile = cacheDir.resolve("$hash.mime")
+                    if (notModifiedAfter != null) {
+                        val binRecent = Files.exists(binFile) && Files.getLastModifiedTime(binFile).toInstant().isAfter(notModifiedAfter)
+                        val mimeRecent = Files.exists(mimeFile) && Files.getLastModifiedTime(mimeFile).toInstant().isAfter(notModifiedAfter)
+                        if (binRecent || mimeRecent) return@synchronized
+                    }
+                    Files.deleteIfExists(binFile)
+                    Files.deleteIfExists(mimeFile)
                 } catch (_: Exception) {
                     failed++
                 }

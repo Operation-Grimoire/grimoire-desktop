@@ -349,12 +349,16 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write(invalidatesPositionEligibility = true) {
             val old = book(key)
             if (old != null) {
-                if (!old.favorite) db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(old.copy(favorite = true, addedAt = now)).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+                if (!old.favorite) {
+                    val catId = old.categoryId ?: defaultCategoryId()
+                    db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
+                        encodeBook(old.copy(favorite = true, addedAt = now, categoryId = catId)).apply { remove("downloaded") }.toString(),
+                        key.sourceId, key.url)
+                }
                 return@write
             }
             val chapters = imported.chapterList()
-            val book = SavedBook(key, imported.novel, chapters, favorite = true, addedAt = now, lastReadAt = now)
+            val book = SavedBook(key, imported.novel, chapters, favorite = true, categoryId = defaultCategoryId(), addedAt = now, lastReadAt = now)
             db.execute("INSERT INTO books VALUES(?,?,?)", key.sourceId, key.url,
                 encodeBook(book).apply { remove("downloaded") }.toString())
             chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
@@ -763,15 +767,22 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         }
     }
 
-    /** Returns image URLs referenced by downloaded chapters so cache clearing never breaks offline illustrations. */
-    @Synchronized internal fun protectedIllustrationUrls(): Set<String> {
-        if (closed) return emptySet()
+    @Synchronized private fun rawIllustrationContents(): List<StoredChapterContent> {
+        if (closed) return emptyList()
         database.verifyMarker()
+        return db.query(
+            "SELECT content, content_version FROM contents WHERE has_content=1 AND content IS NOT NULL AND content LIKE '%image%'",
+        ) { r ->
+            StoredChapterContent(r.getString(1), r.getInt(2))
+        }
+    }
+
+    /** Returns image URLs referenced by downloaded chapters so cache clearing never breaks offline illustrations. */
+    internal fun protectedIllustrationUrls(): Set<String> {
+        val rows = rawIllustrationContents()
         val urls = HashSet<String>()
-        db.query("SELECT content, content_version FROM contents WHERE has_content=1 AND content IS NOT NULL") { r ->
-            val raw = r.getString(1) ?: return@query
-            val version = r.getInt(2)
-            runCatching { decodeChapterContent(StoredChapterContent(raw, version)) }.getOrNull()?.forEach { page ->
+        for (stored in rows) {
+            runCatching { decodeChapterContent(stored) }.getOrNull()?.forEach { page ->
                 val url = (page.content as? PageContent.Image)?.url
                 if (!url.isNullOrBlank() && !url.startsWith("data:image/")) {
                     urls += url
