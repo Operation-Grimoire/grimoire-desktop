@@ -339,6 +339,26 @@ export interface DownloadQueue {
   items: DownloadQueueItem[];
 }
 
+export interface MigrationPreview {
+  targetSourceId: string;
+  targetSourceName: string;
+  targetNovel: Novel;
+  targetChapterCount: number;
+  sourceReadCount: number;
+  matchedReadCount: number;
+}
+
+export interface MigrationState {
+  sourceId: string;
+  novelUrl: string;
+  query: string;
+  pending: number;
+  previewLoading: boolean;
+  error: string | null;
+  results: { sourceId: string; name: string; error: string | null; novels: Novel[] }[];
+  preview: MigrationPreview | null;
+}
+
 export interface ReaderState {
   view: ViewName;
   bookOrigin: ViewName;
@@ -401,6 +421,7 @@ export interface ReaderState {
   lastAutoBackup: AutoBackupStatus | null;
   autoBackupRunning: boolean;
   chapterAlerts: ChapterAlert[];
+  migration: MigrationState | null;
 }
 
 export interface DaemonSnapshot {

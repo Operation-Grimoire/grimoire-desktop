@@ -375,6 +375,16 @@ private fun dispatchMethod(
                 hideInlineImages = params.optBoolean("hideInlineImages", current.hideInlineImages),
             )
         }
+        "startMigration" -> model.startMigration(params.getString("query"))
+        "previewMigration" -> model.previewMigration(params.sourceId(), params.getString("novelUrl"))
+        "clearMigrationPreview" -> model.clearMigrationPreview()
+        "confirmMigration" -> model.confirmMigration(
+            migrateChapters = params.optBoolean("migrateChapters", true),
+            migrateCategory = params.optBoolean("migrateCategory", true),
+            migrateRating = params.optBoolean("migrateRating", true),
+            deleteOld = params.optBoolean("deleteOld", true),
+        )
+        "cancelMigration" -> model.cancelMigration()
         "clearError" -> model.clearError()
         "clearCoverCache" -> {
             val cutoff = java.time.Instant.now().minusSeconds(2)
@@ -477,6 +487,31 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording)
     .put("hasHiddenShelves", hasHiddenShelves)
+    .put("migration", migration?.let { m ->
+        JSONObject()
+            .put("sourceId", m.sourceKey.sourceId.toString())
+            .put("novelUrl", m.sourceKey.url)
+            .put("query", m.query)
+            .put("pending", m.pending)
+            .put("previewLoading", m.previewLoading)
+            .put("error", m.error ?: JSONObject.NULL)
+            .put("results", JSONArray(m.results.map { result ->
+                JSONObject()
+                    .put("sourceId", result.source.sourceId.toString())
+                    .put("name", result.source.name)
+                    .put("error", result.error ?: JSONObject.NULL)
+                    .put("novels", JSONArray(result.novels.map { it.toJson() }))
+            }))
+            .put("preview", m.preview?.let { p ->
+                JSONObject()
+                    .put("targetSourceId", p.targetSourceId.toString())
+                    .put("targetSourceName", p.targetSourceName)
+                    .put("targetNovel", p.targetNovel.toJson())
+                    .put("targetChapterCount", p.targetChapters.size)
+                    .put("sourceReadCount", p.sourceReadCount)
+                    .put("matchedReadCount", p.matchedReadUrls.size)
+            } ?: JSONObject.NULL)
+    } ?: JSONObject.NULL)
     .put("hiddenShelvesUnlocked", hiddenShelvesUnlocked)
     .put("hiddenShelfPinConfigured", hiddenShelfPinConfigured)
     .put("browseSource", browseSource?.toString() ?: JSONObject.NULL)

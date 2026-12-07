@@ -25,6 +25,9 @@ export interface DesktopPrefs {
   showDownloadedBadge: boolean;
   showRatingBadge: boolean;
   pinnedSources: string[];
+  ttsRate: number;
+  ttsVoiceUri: string;
+  onboardingDismissed: boolean;
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -39,6 +42,9 @@ const DEFAULT_PREFS: DesktopPrefs = {
   showDownloadedBadge: true,
   showRatingBadge: true,
   pinnedSources: [],
+  ttsRate: 1.0,
+  ttsVoiceUri: "",
+  onboardingDismissed: false,
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -59,6 +65,10 @@ export function readDesktopPrefs(): DesktopPrefs {
     const pinnedSources = Array.isArray(rec.pinnedSources)
       ? rec.pinnedSources.filter((s): s is string => typeof s === "string")
       : [];
+    const ttsRate =
+      typeof rec.ttsRate === "number" && Number.isFinite(rec.ttsRate) && rec.ttsRate >= 0.5 && rec.ttsRate <= 2.5
+        ? rec.ttsRate
+        : DEFAULT_PREFS.ttsRate;
     return {
       amoledBlack: rec.amoledBlack === true,
       readerWidth,
@@ -68,6 +78,9 @@ export function readDesktopPrefs(): DesktopPrefs {
       showDownloadedBadge: rec.showDownloadedBadge !== false,
       showRatingBadge: rec.showRatingBadge !== false,
       pinnedSources,
+      ttsRate,
+      ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
+      onboardingDismissed: rec.onboardingDismissed === true,
     };
   } catch {
     return DEFAULT_PREFS;

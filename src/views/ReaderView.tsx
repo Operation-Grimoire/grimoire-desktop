@@ -1,20 +1,29 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowLeft,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Download,
   Check,
   CheckCircle2,
   CircleCheck,
   HardDriveDownload,
+  Headphones,
   Type,
   Minus,
+  Pause,
+  Play,
   Plus,
   List,
   Lock,
+  Search,
+  SkipBack,
+  SkipForward,
+  Square,
   X,
   AlignLeft,
   AlignCenter,
@@ -45,6 +54,112 @@ import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../uti
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 const GRIMOIRE_RE = /\b(grimoires?)\b/gi;
+const TTS_RATES = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+type SearchMatchRange = { start: number; end: number; matchIdx: number };
+
+function collectPlainText(node: React.ReactNode): string {
+  if (typeof node === "string") return node;
+  if (typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectPlainText).join("");
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    if (node.type === "br") return "\n";
+    if (node.props.children != null) return collectPlainText(node.props.children);
+  }
+  return "";
+}
+
+function applySearchRanges(
+  node: React.ReactNode,
+  ranges: SearchMatchRange[],
+  activeIdx: number,
+  cursor: { offset: number },
+  keyPrefix: string,
+): React.ReactNode {
+  if (typeof node === "string" || typeof node === "number") {
+    const text = String(node);
+    const start = cursor.offset;
+    const end = start + text.length;
+    cursor.offset = end;
+
+    const overlapping = ranges.filter((r) => r.end > start && r.start < end);
+    if (overlapping.length === 0) return node;
+
+    const parts: React.ReactNode[] = [];
+    let pos = start;
+    overlapping.forEach((range, idx) => {
+      const segStart = Math.max(start, range.start);
+      const segEnd = Math.min(end, range.end);
+      if (segStart > pos) {
+        parts.push(text.slice(pos - start, segStart - start));
+      }
+      const isActive = range.matchIdx === activeIdx;
+      parts.push(
+        <mark
+          key={`${keyPrefix}-${idx}-${range.matchIdx}`}
+          data-find-match={range.matchIdx}
+          className={
+            isActive
+              ? "rounded-xs bg-[var(--accent)] px-0.5 text-[var(--accent-fg)] ring-2 ring-[var(--accent)]/50"
+              : "rounded-xs bg-amber-400/35 px-0.5 text-inherit"
+          }
+        >
+          {text.slice(segStart - start, segEnd - start)}
+        </mark>,
+      );
+      pos = segEnd;
+    });
+    if (pos < end) {
+      parts.push(text.slice(pos - start));
+    }
+    return parts;
+  }
+  if (Array.isArray(node)) {
+    return node.map((child, idx) =>
+      applySearchRanges(child, ranges, activeIdx, cursor, `${keyPrefix}-${idx}`),
+    );
+  }
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    if (node.type === "br") {
+      cursor.offset += 1;
+      return node;
+    }
+    if (node.props.children != null) {
+      return React.cloneElement(node, {
+        children: applySearchRanges(node.props.children, ranges, activeIdx, cursor, keyPrefix),
+      });
+    }
+  }
+  return node;
+}
+
+function highlightSearchNode(
+  node: React.ReactNode,
+  regex: RegExp,
+  activeIdx: number,
+  counter: { current: number },
+  keyPrefix = "f",
+): React.ReactNode {
+  const flat = collectPlainText(node);
+  if (!flat) return node;
+  const matcher = new RegExp(regex.source, regex.flags);
+  const ranges: SearchMatchRange[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = matcher.exec(flat)) !== null) {
+    if (match[0].length === 0) break;
+    ranges.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      matchIdx: counter.current++,
+    });
+  }
+  if (ranges.length === 0) return node;
+  return applySearchRanges(node, ranges, activeIdx, { offset: 0 }, keyPrefix);
+}
 
 export const READER_THEMES: Record<
   ReaderColorTheme,
@@ -160,6 +275,8 @@ export function ReaderView({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const settingsDialogRef = useRef<HTMLDivElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const ttsSessionRef = useRef(0);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
@@ -167,6 +284,18 @@ export function ReaderView({
 
   const [showSettings, setShowSettings] = useState(false);
   const [showToc, setShowToc] = useState(false);
+  const [showFind, setShowFind] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [findActiveIdx, setFindActiveIdx] = useState(0);
+  const [findMatchCount, setFindMatchCount] = useState(0);
+
+  const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
+  const [ttsOpen, setTtsOpen] = useState(false);
+  const [ttsPlaying, setTtsPlaying] = useState(false);
+  const [ttsPaused, setTtsPaused] = useState(false);
+  const [ttsIdx, setTtsIdx] = useState(0);
+  const [ttsVoices, setTtsVoices] = useState<SpeechSynthesisVoice[]>([]);
+
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
@@ -203,6 +332,18 @@ export function ReaderView({
     () => state.pages.filter((p) => p.kind === "image").map((p) => p.ordinal),
     [state.pages],
   );
+  const ttsParagraphs = useMemo(
+    () =>
+      state.pages
+        .filter((p): p is Extract<typeof p, { kind: "text" }> => p.kind === "text" && p.text.trim().length > 0)
+        .map((p) => ({ ordinal: p.ordinal, text: p.text.trim() })),
+    [state.pages],
+  );
+  const activeTtsOrdinal = ttsOpen && ttsParagraphs[ttsIdx] ? ttsParagraphs[ttsIdx].ordinal : null;
+  const findRegex = useMemo(() => {
+    const q = findQuery.trim();
+    return q ? new RegExp(`(${escapeRegex(q)})`, "gi") : null;
+  }, [findQuery]);
   const allImagesRevealed =
     imageOrdinals.length > 0 && imageOrdinals.every((ord) => revealedImages.has(ord));
 
@@ -252,13 +393,176 @@ export function ReaderView({
     };
   }, [showSettings]);
 
-  // Reader-specific keyboard shortcuts: T typography, C chapters, M chrome, J/K scroll, Esc overlays.
+  // Load available OS speech synthesis voices.
+  useEffect(() => {
+    if (!ttsSupported) return;
+    const synth = window.speechSynthesis;
+    const loadVoices = () => {
+      const list = synth.getVoices();
+      if (list.length > 0) setTtsVoices(list);
+    };
+    loadVoices();
+    synth.addEventListener?.("voiceschanged", loadVoices);
+    return () => {
+      synth.removeEventListener?.("voiceschanged", loadVoices);
+    };
+  }, [ttsSupported]);
+
+  const stopTts = useCallback(() => {
+    ttsSessionRef.current += 1;
+    setTtsPlaying(false);
+    setTtsPaused(false);
+    if (ttsSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore platform synthesis errors.
+      }
+    }
+  }, [ttsSupported]);
+
+  const pauseTts = useCallback(() => {
+    if (!ttsSupported) return;
+    try {
+      window.speechSynthesis.pause();
+      setTtsPlaying(false);
+      setTtsPaused(true);
+    } catch {
+      stopTts();
+    }
+  }, [ttsSupported, stopTts]);
+
+  const speakParagraphAt = useCallback(
+    (index: number, rateOverride?: number, voiceUriOverride?: string) => {
+      if (!ttsSupported) return;
+      if (index < 0 || index >= ttsParagraphs.length) {
+        stopTts();
+        return;
+      }
+      const session = ++ttsSessionRef.current;
+      const synth = window.speechSynthesis;
+      try {
+        synth.cancel();
+      } catch {
+        // Ignore cancel errors.
+      }
+      const entry = ttsParagraphs[index];
+      setTtsIdx(index);
+      setTtsPaused(false);
+      setTtsPlaying(true);
+
+      const el = scrollRef.current?.querySelector<HTMLElement>(`[data-ordinal="${entry.ordinal}"]`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+      const rate = rateOverride ?? desktopPrefs.ttsRate;
+      const voiceUri = voiceUriOverride ?? desktopPrefs.ttsVoiceUri;
+      const utterance = new SpeechSynthesisUtterance(entry.text);
+      utterance.rate = rate;
+      if (voiceUri) {
+        const chosen = ttsVoices.find((v) => v.voiceURI === voiceUri);
+        if (chosen) utterance.voice = chosen;
+      }
+      utterance.onend = () => {
+        if (ttsSessionRef.current !== session) return;
+        if (index + 1 < ttsParagraphs.length) {
+          speakParagraphAt(index + 1, rate, voiceUri);
+        } else {
+          setTtsPlaying(false);
+          setTtsPaused(false);
+        }
+      };
+      utterance.onerror = () => {
+        if (ttsSessionRef.current !== session) return;
+        setTtsPlaying(false);
+        setTtsPaused(false);
+      };
+      synth.speak(utterance);
+    },
+    [ttsSupported, ttsParagraphs, desktopPrefs.ttsRate, desktopPrefs.ttsVoiceUri, ttsVoices, stopTts],
+  );
+
+  const resumeOrPlayTts = useCallback(() => {
+    if (!ttsSupported) return;
+    const synth = window.speechSynthesis;
+    if (ttsPaused && (synth.paused || synth.speaking)) {
+      try {
+        synth.resume();
+        setTtsPaused(false);
+        setTtsPlaying(true);
+        return;
+      } catch {
+        // Fall through to starting the paragraph fresh.
+      }
+    }
+    setTtsPaused(false);
+    speakParagraphAt(ttsIdx);
+  }, [ttsSupported, ttsPaused, speakParagraphAt, ttsIdx]);
+
+  // Cancel TTS cleanly on chapter change or unmount so speech never leaks.
+  useEffect(() => {
+    stopTts();
+    setTtsIdx(0);
+    setFindActiveIdx(0);
+  }, [chapterKey, stopTts]);
+
+  useEffect(() => {
+    return () => {
+      ttsSessionRef.current += 1;
+      if (ttsSupported) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore cleanup errors.
+        }
+      }
+    };
+  }, [ttsSupported]);
+
+  // Recalculate in-chapter match count & scroll active match into view.
+  useEffect(() => {
+    if (!showFind || !findRegex) {
+      setFindMatchCount(0);
+      setFindActiveIdx(0);
+      return;
+    }
+    const marks = Array.from(scrollRef.current?.querySelectorAll<HTMLElement>("[data-find-match]") ?? []);
+    const uniqueIndices = new Set(marks.map((el) => el.dataset.findMatch));
+    const count = uniqueIndices.size;
+    setFindMatchCount(count);
+    if (count === 0) {
+      setFindActiveIdx(0);
+      return;
+    }
+    const clamped = ((findActiveIdx % count) + count) % count;
+    if (clamped !== findActiveIdx) {
+      setFindActiveIdx(clamped);
+      return;
+    }
+    scrollRef.current
+      ?.querySelector<HTMLElement>(`[data-find-match="${clamped}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [showFind, findRegex, findActiveIdx, state.pages]);
+
+  // Reader-specific keyboard shortcuts: Ctrl/Cmd+F find, R TTS, T typography, C chapters, M chrome, J/K scroll, Esc overlays.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (lightboxImage) return;
-      if (e.key === "Escape" && (showSettings || showToc)) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         e.stopPropagation();
+        setShowFind(true);
+        setShowSettings(false);
+        setShowToc(false);
+        requestAnimationFrame(() => {
+          findInputRef.current?.focus();
+          findInputRef.current?.select();
+        });
+        return;
+      }
+      if (e.key === "Escape" && (showFind || showSettings || showToc)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowFind(false);
         setShowSettings(false);
         setShowToc(false);
         return;
@@ -276,6 +580,18 @@ export function ReaderView({
         e.preventDefault();
         setShowToc((v) => !v);
         setShowSettings(false);
+      } else if (key === "r") {
+        e.preventDefault();
+        if (!ttsSupported) {
+          showToast("Read aloud is unavailable on this system", "info");
+          return;
+        }
+        if (ttsOpen) {
+          stopTts();
+          setTtsOpen(false);
+        } else {
+          setTtsOpen(true);
+        }
       } else if (key === "m") {
         e.preventDefault();
         setChromeVisible((v) => !v);
@@ -289,7 +605,7 @@ export function ReaderView({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [showSettings, showToc, lightboxImage]);
+  }, [showFind, showSettings, showToc, lightboxImage, ttsSupported, ttsOpen, showToast, stopTts]);
 
   const pendingPositionRef = useRef<(() => void) | null>(null);
 
@@ -555,6 +871,52 @@ export function ReaderView({
           <button
             type="button"
             onClick={() => {
+              const next = !showFind;
+              setShowFind(next);
+              if (next) {
+                setShowSettings(false);
+                setShowToc(false);
+                requestAnimationFrame(() => {
+                  findInputRef.current?.focus();
+                  findInputRef.current?.select();
+                });
+              }
+            }}
+            title="Find in chapter (Ctrl+F)"
+            aria-label="Find in chapter"
+            aria-pressed={showFind}
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+              showFind ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
+            }`}
+          >
+            <Search className="h-4 w-4" />
+          </button>
+
+          {ttsSupported && (
+            <button
+              type="button"
+              onClick={() => {
+                if (ttsOpen) {
+                  stopTts();
+                  setTtsOpen(false);
+                } else {
+                  setTtsOpen(true);
+                }
+              }}
+              title="Read aloud (R)"
+              aria-label="Read aloud"
+              aria-pressed={ttsOpen}
+              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                ttsOpen ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
+              }`}
+            >
+              <Headphones className="h-4 w-4" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
               setShowToc((v) => !v);
               setShowSettings(false);
             }}
@@ -646,6 +1008,70 @@ export function ReaderView({
           onSelect={openChapter}
           onClose={() => setShowToc(false)}
         />
+      )}
+
+      {/* In-chapter floating Find bar (Ctrl/Cmd+F) */}
+      {showFind && (
+        <div
+          role="search"
+          aria-label="Find in chapter"
+          className="absolute right-5 top-[60px] z-30 flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+        >
+          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+          <input
+            ref={findInputRef}
+            data-reader-find-input="true"
+            type="text"
+            aria-label="Find in chapter"
+            value={findQuery}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setFindActiveIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && findMatchCount > 0) {
+                e.preventDefault();
+                setFindActiveIdx((idx) => (e.shiftKey ? idx - 1 : idx + 1));
+              }
+            }}
+            placeholder="Find in chapter…"
+            className="h-7 w-[180px] bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          />
+          {findQuery.trim() && (
+            <span className="shrink-0 px-1 text-[11px] tabular-nums text-[var(--text-muted)]">
+              {findMatchCount > 0 ? `${findActiveIdx + 1}/${findMatchCount}` : "0/0"}
+            </span>
+          )}
+          <button
+            type="button"
+            disabled={findMatchCount === 0}
+            aria-label="Previous match"
+            title="Previous match (Shift+Enter)"
+            onClick={() => setFindActiveIdx((idx) => idx - 1)}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={findMatchCount === 0}
+            aria-label="Next match"
+            title="Next match (Enter)"
+            onClick={() => setFindActiveIdx((idx) => idx + 1)}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            aria-label="Close find bar"
+            title="Close (Esc)"
+            onClick={() => setShowFind(false)}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       )}
 
       {/* Typography & reader settings popover with live chapter preview */}
@@ -974,67 +1400,83 @@ export function ReaderView({
             </h1>
 
             <div className="flex flex-col" style={{ gap: `${settings.paragraphSpacing}px` }}>
-              {state.pages.map((page) => {
-                if (page.kind === "separator") {
-                  return (
-                    <hr
-                      key={page.ordinal}
-                      data-ordinal={page.ordinal}
-                      className="my-4 border-0 border-t"
-                      style={{ borderColor: palette.border }}
-                    />
-                  );
-                }
-                if (page.kind === "image") {
-                  const src = coverUrl(coverBaseUrl, page.url);
-                  const hidden = settings.hideInlineImages && !revealedImages.has(page.ordinal);
-                  return (
-                    <div key={page.ordinal} data-ordinal={page.ordinal} className="my-2 flex justify-center">
-                      {hidden ? (
-                        <button
-                          type="button"
-                          className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-[13px] font-medium transition-opacity hover:opacity-85"
-                          style={{ borderColor: palette.border, color: palette.muted }}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setRevealedImages((current) => new Set(current).add(page.ordinal));
-                          }}
-                        >
-                          <Eye className="h-4 w-4" />
-                          Reveal illustration
-                        </button>
-                      ) : (
-                        src && (
+              {(() => {
+                const findCounter = { current: 0 };
+                return state.pages.map((page) => {
+                  if (page.kind === "separator") {
+                    return (
+                      <hr
+                        key={page.ordinal}
+                        data-ordinal={page.ordinal}
+                        className="my-4 border-0 border-t"
+                        style={{ borderColor: palette.border }}
+                      />
+                    );
+                  }
+                  if (page.kind === "image") {
+                    const src = coverUrl(coverBaseUrl, page.url);
+                    const hidden = settings.hideInlineImages && !revealedImages.has(page.ordinal);
+                    return (
+                      <div key={page.ordinal} data-ordinal={page.ordinal} className="my-2 flex justify-center">
+                        {hidden ? (
                           <button
                             type="button"
-                            aria-label="View illustration full size"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setLightboxImage({ src, alt: chapter.name });
+                            className="inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-[13px] font-medium transition-opacity hover:opacity-85"
+                            style={{ borderColor: palette.border, color: palette.muted }}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setRevealedImages((current) => new Set(current).add(page.ordinal));
                             }}
-                            className="group rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                           >
-                            <img
-                              src={src}
-                              alt=""
-                              loading="lazy"
-                              className="max-h-[70vh] cursor-zoom-in rounded-lg object-contain transition-transform duration-150 group-hover:scale-[1.01]"
-                            />
+                            <Eye className="h-4 w-4" />
+                            Reveal illustration
                           </button>
-                        )
-                      )}
-                    </div>
+                        ) : (
+                          src && (
+                            <button
+                              type="button"
+                              aria-label="View illustration full size"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setLightboxImage({ src, alt: chapter.name });
+                              }}
+                              className="group rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                            >
+                              <img
+                                src={src}
+                                alt=""
+                                loading="lazy"
+                                className="max-h-[70vh] cursor-zoom-in rounded-lg object-contain transition-transform duration-150 group-hover:scale-[1.01]"
+                              />
+                            </button>
+                          )
+                        )}
+                      </div>
+                    );
+                  }
+                  let content: React.ReactNode = page.html ? renderSafeHtml(page.html) : page.text;
+                  if (settings.grimoireEasterEgg) {
+                    content = highlightGrimoireNode(content, toggleGrimoireEgg, `p-${page.ordinal}`);
+                  }
+                  if (showFind && findRegex) {
+                    content = highlightSearchNode(content, findRegex, findActiveIdx, findCounter, `f-${page.ordinal}`);
+                  }
+                  const isTtsActive = activeTtsOrdinal === page.ordinal;
+                  return (
+                    <p
+                      key={page.ordinal}
+                      data-ordinal={page.ordinal}
+                      className={`whitespace-pre-line transition-colors duration-150 ${
+                        isTtsActive
+                          ? "-mx-3 rounded-lg border-l-2 border-[var(--accent)] bg-[var(--accent-soft)]/55 px-3 py-1"
+                          : ""
+                      }`}
+                    >
+                      {content}
+                    </p>
                   );
-                }
-                const rendered = page.html ? renderSafeHtml(page.html) : page.text;
-                return (
-                  <p key={page.ordinal} data-ordinal={page.ordinal} className="whitespace-pre-line">
-                    {settings.grimoireEasterEgg
-                      ? highlightGrimoireNode(rendered, toggleGrimoireEgg, `p-${page.ordinal}`)
-                      : rendered}
-                  </p>
-                );
-              })}
+                });
+              })()}
             </div>
 
             {/* Chapter footer nav */}
@@ -1069,6 +1511,130 @@ export function ReaderView({
             </div>
         </article>
       </div>
+
+      {/* Floating native Text-to-Speech (TTS) audio player bar */}
+      {ttsOpen && ttsSupported && (
+        <div
+          role="region"
+          aria-label="Read aloud controls"
+          className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-[12px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+        >
+          <Headphones className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              disabled={ttsIdx <= 0 || ttsParagraphs.length === 0}
+              aria-label="Previous paragraph"
+              title="Previous paragraph"
+              onClick={() => speakParagraphAt(Math.max(0, ttsIdx - 1))}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+            >
+              <SkipBack className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={ttsParagraphs.length === 0}
+              aria-label={ttsPlaying ? "Pause reading aloud" : ttsPaused ? "Resume reading aloud" : "Start reading aloud"}
+              title={ttsPlaying ? "Pause" : ttsPaused ? "Resume" : "Play"}
+              onClick={() => {
+                if (ttsPlaying) {
+                  pauseTts();
+                } else {
+                  resumeOrPlayTts();
+                }
+              }}
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              {ttsPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current pl-0.5" />}
+            </button>
+            <button
+              type="button"
+              disabled={ttsIdx + 1 >= ttsParagraphs.length}
+              aria-label="Next paragraph"
+              title="Next paragraph"
+              onClick={() => speakParagraphAt(Math.min(ttsParagraphs.length - 1, ttsIdx + 1))}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={!ttsPlaying && !ttsPaused}
+              aria-label="Stop reading aloud"
+              title="Stop"
+              onClick={() => {
+                stopTts();
+                setTtsIdx(0);
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
+            >
+              <Square className="h-3 w-3 fill-current" />
+            </button>
+          </div>
+
+          <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+            {ttsParagraphs.length > 0 ? `¶ ${ttsIdx + 1} / ${ttsParagraphs.length}` : "No text"}
+          </span>
+
+          <select
+            aria-label="Speech speed"
+            value={desktopPrefs.ttsRate}
+            onChange={(e) => {
+              const rate = Number(e.target.value);
+              updateDesktopPrefs({ ttsRate: rate });
+              if (ttsPlaying) {
+                speakParagraphAt(ttsIdx, rate, desktopPrefs.ttsVoiceUri);
+              } else if (ttsPaused) {
+                stopTts();
+              }
+            }}
+            className="h-7 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+          >
+            {TTS_RATES.map((r) => (
+              <option key={r} value={r} className="bg-[var(--bg-canvas)]">
+                {r}×
+              </option>
+            ))}
+          </select>
+
+          {ttsVoices.length > 0 && (
+            <select
+              aria-label="Speech voice"
+              value={desktopPrefs.ttsVoiceUri}
+              onChange={(e) => {
+                const uri = e.target.value;
+                updateDesktopPrefs({ ttsVoiceUri: uri });
+                if (ttsPlaying) {
+                  speakParagraphAt(ttsIdx, desktopPrefs.ttsRate, uri);
+                } else if (ttsPaused) {
+                  stopTts();
+                }
+              }}
+              className="h-7 max-w-[170px] truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
+            >
+              <option value="" className="bg-[var(--bg-canvas)]">System voice</option>
+              {ttsVoices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI} className="bg-[var(--bg-canvas)]">
+                  {v.name} ({v.lang})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            type="button"
+            aria-label="Close read aloud"
+            title="Close (R)"
+            onClick={() => {
+              stopTts();
+              setTtsOpen(false);
+            }}
+            className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {lightboxImage && (
         <ImageLightbox
