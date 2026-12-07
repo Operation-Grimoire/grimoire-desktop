@@ -10,6 +10,7 @@ import io.grimoire.api.network.SourceNetwork
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -82,12 +83,26 @@ fun main(args: Array<String>) {
     }
 
     val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val positionFlushes = Channel<Unit>(Channel.CONFLATED)
+    val flushJob = daemonScope.launch {
+        for (signal in positionFlushes) {
+            model.flushPosition()
+        }
+    }
 
     emit(JSONObject().put("type", "ready").put("coverBaseUrl", coverBaseUrl).put("hostApi", hostApi))
 
+    var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
         model.state.collectLatest { state ->
-            emit(JSONObject().put("type", "state").put("state", model.clientState(state).toJson()))
+            val payload = JSONObject().put("type", "state").put("state", model.clientState(state).toJson()).toString()
+            if (payload != lastStatePayload) {
+                lastStatePayload = payload
+                synchronized(writeLock) {
+                    rpcOut.println(payload)
+                    rpcOut.flush()
+                }
+            }
         }
     }
 
@@ -110,7 +125,7 @@ fun main(args: Array<String>) {
             }
 
             try {
-                dispatchMethod(method, params, model, daemonScope)
+                dispatchMethod(method, params, model, positionFlushes)
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
             } catch (failure: Exception) {
                 if (id != null) {
@@ -125,6 +140,8 @@ fun main(args: Array<String>) {
             }
         }
     } finally {
+        positionFlushes.close()
+        flushJob.cancel()
         stateJob.cancel()
         runBlocking { runCatching { model.close() } }
         daemonScope.cancel()
@@ -132,7 +149,7 @@ fun main(args: Array<String>) {
     }
 }
 
-private fun dispatchMethod(method: String, params: JSONObject, model: ReaderModel, scope: CoroutineScope) {
+private fun dispatchMethod(method: String, params: JSONObject, model: ReaderModel, positionFlushes: Channel<Unit>) {
     when (method) {
         "unlockHiddenShelves" -> model.unlockHiddenShelves(params.getString("pin"), params.optBoolean("create"))
         "lockHiddenShelves" -> model.lockHiddenShelves()
@@ -295,9 +312,8 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
         "setThemeMode" -> model.setThemeMode(ThemeMode.valueOf(params.getString("themeMode")))
         "setColorTheme" -> model.setColorTheme(ColorTheme.valueOf(params.getString("colorTheme")))
 
-        "setReaderSettings" -> {
-            val current = model.state.value.readerSettings
-            val updated = current.copy(
+        "setReaderSettings" -> model.changeReaderSettings { current ->
+            current.copy(
                 fontSize = params.optInt("fontSize", current.fontSize),
                 lineHeightTimes10 = params.optInt("lineHeightTimes10", current.lineHeightTimes10),
                 paragraphSpacing = params.optInt("paragraphSpacing", current.paragraphSpacing),
@@ -315,7 +331,10 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
                 markAsReadParagraphsFromEnd = params.optInt("markAsReadParagraphsFromEnd", current.markAsReadParagraphsFromEnd),
                 hideInlineImages = params.optBoolean("hideInlineImages", current.hideInlineImages),
             )
-            model.setReaderSettings(updated)
+        }
+        "clearError" -> model.clearError()
+        "flushPosition" -> {
+            runBlocking { model.flushPosition() }
         }
 
         "details" -> {
@@ -358,7 +377,7 @@ private fun dispatchMethod(method: String, params: JSONObject, model: ReaderMode
             if (!params.matchesCurrentChapter(current)) return
             model.position(ChapterKey(book.key, chapter.url), paragraph, offset, projection, userInitiated,
                 params.optDouble("progress").takeIf(Double::isFinite))
-            scope.launch { model.flushPosition() }
+            positionFlushes.trySend(Unit)
         }
 
         "installExtension" -> {
@@ -695,10 +714,11 @@ private fun Chapter.toJson(): JSONObject = JSONObject()
 
 private fun SavedBook.toJson(includeChapters: Boolean): JSONObject {
     val chapterUrls = chapters.mapTo(HashSet(chapters.size)) { it.url }
+    val readableUrls = chapters.asSequence().filter { !it.locked }.mapTo(HashSet(chapters.size)) { it.url }
     val downloadedCount = downloaded.count { it in chapterUrls }
-    val readCount = readChapters.count { it in chapterUrls }
-    val lockedCount = chapters.count { it.locked }
-    val readableTotal = (chapters.size - lockedCount).coerceAtLeast(0)
+    val readCount = readChapters.count { it in readableUrls }
+    val lockedCount = chapters.size - readableUrls.size
+    val readableTotal = readableUrls.size
     val unreadCount = (readableTotal - readCount).coerceAtLeast(0)
     val effective = effectiveNovel()
     val ov = JSONObject()

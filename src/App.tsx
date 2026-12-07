@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, BookOpen, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
-import { getInitialState, rpc, subscribeDaemon } from "./api/client";
+import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
 import { useChapterAlerts } from "./api/chapterAlerts";
+import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { Sidebar } from "./components/Sidebar";
+import { WindowControls } from "./components/WindowControls";
 import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
 import { BookDetailView } from "./views/BookDetailView";
@@ -18,11 +20,18 @@ export default function App() {
   const [state, setState] = useState<ReaderState | null>(null);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
-  const [dismissedError, setDismissedError] = useState<string | null>(null);
+  const [engineExited, setEngineExited] = useState<string | null>(null);
+  const [errorDetails, setErrorDetails] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState(false);
+  const [rpcError, setRpcError] = useState<string | null>(null);
   const [showBusyBar, setShowBusyBar] = useState(false);
   const [systemDark, setSystemDark] = useState(() =>
     window.matchMedia("(prefers-color-scheme: dark)").matches,
   );
+
+  const viewRef = useRef<ViewName | null>(null);
+  viewRef.current = state?.view ?? null;
+  const generationRef = useRef<number>(0);
 
   // New-chapter notifications from library updates.
   useChapterAlerts(state?.chapterAlerts);
@@ -35,24 +44,57 @@ export default function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
+  // Surface failed RPC transport calls instead of dropping them silently.
+  useEffect(() => {
+    return onRpcError((message) => {
+      setRpcError(message);
+    });
+  }, []);
+
   // Connect to the JVM sidecar through Tauri IPC.
   useEffect(() => {
     let active = true;
     const unsubPromise = subscribeDaemon(
       (info) => {
-        if (active) setCoverBaseUrl(info.coverBaseUrl);
+        if (!active) return;
+        const gen = info.generation ?? 0;
+        if (gen > 0 && gen < generationRef.current) return;
+        if (gen > generationRef.current) generationRef.current = gen;
+        setCoverBaseUrl(info.coverBaseUrl);
+        setStartupError(null);
+        setEngineExited(null);
+        setErrorDetails(null);
+        setRestarting(false);
       },
       (nextState) => {
         if (active) setState(nextState);
+      },
+      (info) => {
+        if (!active) return;
+        const gen = info.generation ?? 0;
+        if (gen > 0 && gen < generationRef.current) return;
+        if (gen > generationRef.current) generationRef.current = gen;
+        setRestarting(false);
+        setErrorDetails(info.details ?? null);
+        if (!info.wasReady) {
+          setStartupError(info.message);
+        } else {
+          setEngineExited(info.message);
+        }
       },
     );
 
     getInitialState()
       .then((snap) => {
         if (!active) return;
+        const snapGen = typeof snap.generation === "number" ? snap.generation : 0;
+        if (snapGen > 0 && snapGen < generationRef.current) return;
+        if (snapGen > generationRef.current) generationRef.current = snapGen;
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
         if (snap.state) setState(snap.state);
         if (snap.startupError) setStartupError(snap.startupError);
+        if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
+        if (snap.errorDetails) setErrorDetails(snap.errorDetails);
       })
       .catch((err) => {
         if (active) setStartupError(String(err));
@@ -88,53 +130,133 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [state?.busy]);
 
-  // Desktop keyboard shortcuts.
+  // Desktop keyboard shortcuts (bound once; respects open dialogs and form inputs).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const typing =
         target?.tagName === "INPUT" ||
         target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
         target?.isContentEditable;
-      if (typing || !state) return;
+      if (typing) return;
 
-      if (e.key === "Escape" && (state.view === "BOOK" || state.view === "READER")) {
+      const view = viewRef.current;
+      if (!view) return;
+
+      const hasOpenOverlay = Boolean(
+        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
+      );
+
+      if (e.key === "Escape" && !hasOpenOverlay && (view === "BOOK" || view === "READER")) {
         e.preventDefault();
-        rpc("back");
-      } else if (e.key === "ArrowLeft" && state.view === "READER") {
+        if (view === "READER") flushReaderBeforeNavigate();
+        void rpc("back").catch(() => {});
+      } else if (
+        e.key === "ArrowLeft" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !hasOpenOverlay &&
+        view === "READER"
+      ) {
         e.preventDefault();
-        rpc("readPrevious");
-      } else if (e.key === "ArrowRight" && state.view === "READER") {
+        flushReaderBeforeNavigate();
+        void rpc("readPrevious").catch(() => {});
+      } else if (
+        e.key === "ArrowRight" &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !hasOpenOverlay &&
+        view === "READER"
+      ) {
         e.preventDefault();
-        rpc("readNext");
+        flushReaderBeforeNavigate();
+        void rpc("readNext").catch(() => {});
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [state]);
+  }, []);
 
-  if (startupError) {
+  const handleRestartEngine = async () => {
+    if (restarting) return;
+    setRestarting(true);
+    setRpcError(null);
+    // Keep the recovery banner/screen visible until daemon://ready arrives.
+    try {
+      await restartSidecar();
+    } catch (err) {
+      setRestarting(false);
+      const message = err instanceof Error ? err.message : String(err);
+      if (state) {
+        setEngineExited(message);
+      } else {
+        setStartupError(message);
+      }
+    }
+  };
+
+  const fatalError = startupError || (!state ? engineExited : null);
+  if (fatalError) {
     return (
-      <div className="flex h-full flex-col items-center justify-center bg-[var(--bg-canvas)] p-8 text-center">
-        <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
-        <h1 className="mt-3 text-[16px] font-semibold">Could not start Grimoire engine</h1>
-        <p className="mt-1.5 max-w-[460px] text-[13px] text-[var(--text-secondary)]">
-          {startupError}
-        </p>
+      <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+        <div
+          data-tauri-drag-region
+          className="flex h-[48px] shrink-0 items-center justify-end px-3"
+        >
+          <WindowControls />
+        </div>
+        <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
+          <h1 className="mt-3 text-[16px] font-semibold">Could not start Grimoire engine</h1>
+          <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
+            {fatalError}
+          </p>
+          {errorDetails && (
+            <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)]">
+              <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
+                Technical details
+              </summary>
+              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[11px] text-[var(--text-muted)]">
+                {errorDetails}
+              </pre>
+            </details>
+          )}
+          <button
+            type="button"
+            disabled={restarting}
+            onClick={handleRestartEngine}
+            className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
+            {restarting ? "Restarting…" : "Retry startup"}
+          </button>
+        </div>
       </div>
     );
   }
 
   if (!state) {
     return (
-      <div
-        data-tauri-drag-region
-        className="flex h-full flex-col items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-secondary)]"
-      >
-        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-          <BookOpen className="h-5 w-5" />
+      <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+        <div
+          data-tauri-drag-region
+          className="flex h-[48px] shrink-0 items-center justify-end px-3"
+        >
+          <WindowControls />
         </div>
-        <div className="mt-3 text-[13px] font-medium">Starting Grimoire…</div>
+        <div
+          data-tauri-drag-region
+          className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]"
+        >
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+            <BookOpen className="h-5 w-5" />
+          </div>
+          <div className="mt-3 text-[13px] font-medium">Starting Grimoire…</div>
+        </div>
       </div>
     );
   }
@@ -142,25 +264,25 @@ export default function App() {
   const navigate = (view: ViewName) => {
     switch (view) {
       case "LIBRARY":
-        rpc("showLibrary");
+        void rpc("showLibrary").catch(() => {});
         break;
       case "UPDATES":
-        rpc("showUpdates");
+        void rpc("showUpdates").catch(() => {});
         break;
       case "DOWNLOADS":
-        rpc("showDownloads");
+        void rpc("showDownloads").catch(() => {});
         break;
       case "BROWSE":
-        rpc("showBrowse");
+        void rpc("showBrowse").catch(() => {});
         break;
       case "HISTORY":
-        rpc("showHistory");
+        void rpc("showHistory").catch(() => {});
         break;
       case "EXTENSIONS":
-        rpc("showExtensions");
+        void rpc("showExtensions").catch(() => {});
         break;
       case "SETTINGS":
-        rpc("showSettings");
+        void rpc("showSettings").catch(() => {});
         break;
     }
   };
@@ -168,7 +290,7 @@ export default function App() {
   const activeSection: ViewName =
     state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view;
 
-  const activeError = state.error && state.error !== dismissedError ? state.error : null;
+  const activeError = state.error || rpcError;
 
   return (
     <div className="relative flex h-full w-full overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
@@ -189,7 +311,7 @@ export default function App() {
             state={state}
             activeSection={activeSection}
             onNavigate={navigate}
-            onGoOnline={() => rpc("offline", { offline: false })}
+            onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
           />
           <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
             {state.view === "LIBRARY" && (
@@ -214,15 +336,62 @@ export default function App() {
         </>
       )}
 
+      {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
+      {(engineExited || restarting) && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-xl border border-[var(--danger)]/45 bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl"
+        >
+          <div className="flex items-center gap-3">
+            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
+            <div className="min-w-0 flex-1">
+              <div className="font-medium">
+                {restarting ? "Restarting Grimoire engine…" : "Grimoire engine stopped"}
+              </div>
+              {engineExited && (
+                <div className="select-text truncate text-[12px] text-[var(--text-secondary)]">
+                  {engineExited}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={restarting}
+              onClick={handleRestartEngine}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
+              {restarting ? "Restarting…" : "Restart"}
+            </button>
+          </div>
+          {errorDetails && !restarting && (
+            <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
+              <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
+                Technical details
+              </summary>
+              <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[10.5px] text-[var(--text-muted)]">
+                {errorDetails}
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
+
       {/* Floating dismissible error toast */}
-      {activeError && (
-        <div className="fixed bottom-4 left-1/2 z-50 flex max-w-[520px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] text-[var(--text-primary)] shadow-2xl">
+      {!engineExited && !restarting && activeError && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-50 flex max-w-[520px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] text-[var(--text-primary)] shadow-2xl"
+        >
           <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
-          <span className="flex-1">{activeError}</span>
+          <span className="flex-1 select-text">{activeError}</span>
           <button
             type="button"
             aria-label="Dismiss error"
-            onClick={() => setDismissedError(activeError)}
+            onClick={() => {
+              setRpcError(null);
+              if (state.error) void rpc("clearError").catch(() => {});
+            }}
             className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
             <X className="h-3.5 w-3.5" />

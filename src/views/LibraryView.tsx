@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
-  BookOpen,
   Download,
   FileUp,
   FolderPlus,
@@ -15,7 +14,6 @@ import {
   SlidersHorizontal,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
 import type { ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -26,6 +24,8 @@ import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { HiddenShelvesButton } from "../components/HiddenShelvesButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ModalDialog } from "../components/ModalDialog";
+import { CoverImage } from "../components/CoverImage";
 import { open } from "@tauri-apps/plugin-dialog";
 
 const LIBRARY_SORTS = [
@@ -80,12 +80,31 @@ export function LibraryView({
     y: number;
     book: SavedBook;
   } | null>(null);
+  const [confirmRemoveBook, setConfirmRemoveBook] = useState<SavedBook | null>(null);
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<{ id: number; name: string } | null>(null);
 
   useEffect(() => {
     const close = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (contextMenu) {
+          e.preventDefault();
+          e.stopPropagation();
+          setContextMenu(null);
+        } else if (showFilters) {
+          e.preventDefault();
+          e.stopPropagation();
+          setShowFilters(false);
+        }
+      }
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, []);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu, showFilters]);
 
   // Reset to ALL if the selected category was deleted.
   useEffect(() => {
@@ -379,9 +398,10 @@ export function LibraryView({
           <div className="mx-auto max-w-[900px] divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
             {filtered.map((book) => {
               const img = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
+              const readableTotal = Math.max(0, book.totalChapters - book.lockedCount);
               const pct =
-                book.totalChapters > 0
-                  ? Math.round((book.readCount / Math.max(1, book.totalChapters - book.lockedCount)) * 100)
+                readableTotal > 0
+                  ? Math.min(100, Math.round((book.readCount / readableTotal) * 100))
                   : 0;
               return (
                 <div
@@ -398,13 +418,7 @@ export function LibraryView({
                     className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                   >
                     <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                      {img ? (
-                        <img src={img} alt="" className="h-full w-full object-cover" />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-[var(--text-muted)]">
-                          <BookOpen className="h-4 w-4 opacity-40" />
-                        </div>
-                      )}
+                      <CoverImage src={img} alt="" iconClassName="h-4 w-4 opacity-40" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
@@ -508,7 +522,7 @@ export function LibraryView({
               onClick={() => {
                 const b = contextMenu.book;
                 setContextMenu(null);
-                rpc("removeFromLibrary", { sourceId: b.sourceId, novelUrl: b.novelUrl });
+                setConfirmRemoveBook(b);
               }}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)]"
             >
@@ -521,102 +535,124 @@ export function LibraryView({
 
       {/* Manage Categories modal */}
       {showCategoriesModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs">
-          <div className="w-[420px] rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
-              <h3 className="text-[15px] font-semibold">Manage categories</h3>
+        <ModalDialog
+          title="Manage categories"
+          onClose={() => setShowCategoriesModal(false)}
+          widthClass="w-[420px] max-w-[calc(100vw-32px)]"
+        >
+          <div className="flex flex-col gap-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = newCategoryName.trim();
+                if (!name) return;
+                setNewCategoryName("");
+                void rpc("createCategory", { name }).catch(() => {});
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                placeholder="New category name…"
+                className="h-9 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[13px] focus:border-[var(--accent)] focus:outline-none"
+              />
               <button
-                type="button"
-                onClick={() => setShowCategoriesModal(false)}
-                className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)]"
+                type="submit"
+                disabled={!newCategoryName.trim()}
+                className="h-9 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
               >
-                <X className="h-4 w-4" />
+                Add
               </button>
-            </div>
-            <div className="p-5 flex flex-col gap-4">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const name = newCategoryName.trim();
-                  if (!name) return;
-                  setNewCategoryName("");
-                  rpc("createCategory", { name });
-                }}
-                className="flex gap-2"
-              >
-                <input
-                  type="text"
-                  value={newCategoryName}
-                  onChange={(e) => setNewCategoryName(e.target.value)}
-                  placeholder="New category name…"
-                  className="h-9 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[13px] focus:border-[var(--accent)] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={!newCategoryName.trim()}
-                  className="h-9 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
-                >
-                  Add
-                </button>
-              </form>
+            </form>
 
-              {state.categories.length === 0 ? (
-                <p className="text-center text-[12.5px] text-[var(--text-secondary)] py-3">
-                  No categories yet. Create one to organize your library.
-                </p>
-              ) : (
-                <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/50">
-                  {state.categories.map((cat) => (
-                    <div key={cat.id} className="flex items-center gap-2 px-3.5 py-2.5">
-                      {editingCatId === cat.id ? (
-                        <form
-                          className="flex flex-1 gap-2"
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            const n = editingCatName.trim();
-                            if (n) rpc("renameCategory", { id: cat.id, name: n });
-                            setEditingCatId(null);
+            {state.categories.length === 0 ? (
+              <p className="py-3 text-center text-[12.5px] text-[var(--text-secondary)]">
+                No categories yet. Create one to organize your library.
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/50">
+                {state.categories.map((cat) => (
+                  <div key={cat.id} className="flex items-center gap-2 px-3.5 py-2.5">
+                    {editingCatId === cat.id ? (
+                      <form
+                        className="flex flex-1 gap-2"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const n = editingCatName.trim();
+                          if (n) void rpc("renameCategory", { id: cat.id, name: n }).catch(() => {});
+                          setEditingCatId(null);
+                        }}
+                      >
+                        <input
+                          autoFocus
+                          value={editingCatName}
+                          onChange={(e) => setEditingCatName(e.target.value)}
+                          className="h-7 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-canvas)] px-2 text-[12.5px] focus:outline-none"
+                        />
+                        <button type="submit" className="text-[12px] font-medium text-[var(--accent)]">
+                          Save
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <span className="flex-1 truncate text-[13px] font-medium">{cat.name}</span>
+                        <button
+                          type="button"
+                          aria-label={`Rename ${cat.name}`}
+                          onClick={() => {
+                            setEditingCatId(cat.id);
+                            setEditingCatName(cat.name);
                           }}
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
                         >
-                          <input
-                            autoFocus
-                            value={editingCatName}
-                            onChange={(e) => setEditingCatName(e.target.value)}
-                            className="h-7 flex-1 rounded border border-[var(--accent)] bg-[var(--bg-canvas)] px-2 text-[12.5px] focus:outline-none"
-                          />
-                          <button type="submit" className="text-[12px] font-medium text-[var(--accent)]">
-                            Save
-                          </button>
-                        </form>
-                      ) : (
-                        <>
-                          <span className="flex-1 truncate text-[13px] font-medium">{cat.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingCatId(cat.id);
-                              setEditingCatName(cat.name);
-                            }}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => rpc("deleteCategory", { id: cat.id })}
-                            className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Delete ${cat.name}`}
+                          onClick={() => setConfirmDeleteCat({ id: cat.id, name: cat.name })}
+                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
+        </ModalDialog>
+      )}
+
+      {confirmRemoveBook && (
+        <ConfirmDialog
+          title="Remove from library?"
+          message={`Remove "${confirmRemoveBook.novel.title}" from your library? Downloaded chapters and reading progress stay stored until deleted.`}
+          confirmLabel="Remove"
+          onCancel={() => setConfirmRemoveBook(null)}
+          onConfirm={() => {
+            const target = confirmRemoveBook;
+            setConfirmRemoveBook(null);
+            void rpc("removeFromLibrary", { sourceId: target.sourceId, novelUrl: target.novelUrl }).catch(() => {});
+          }}
+        />
+      )}
+
+      {confirmDeleteCat && (
+        <ConfirmDialog
+          title={`Delete "${confirmDeleteCat.name}"?`}
+          message="Books in this category will remain in your library under no category."
+          confirmLabel="Delete"
+          onCancel={() => setConfirmDeleteCat(null)}
+          onConfirm={() => {
+            const target = confirmDeleteCat;
+            setConfirmDeleteCat(null);
+            void rpc("deleteCategory", { id: target.id }).catch(() => {});
+          }}
+        />
       )}
     </div>
   );

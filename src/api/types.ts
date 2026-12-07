@@ -401,9 +401,13 @@ export interface ReaderState {
 }
 
 export interface DaemonSnapshot {
+  generation?: number;
   ready: boolean;
   coverBaseUrl: string | null;
   hostApi: string | null;
   state: ReaderState | null;
   startupError: string | null;
+  exited?: boolean;
+  exitError?: string | null;
+  errorDetails?: string | null;
 }

@@ -30,6 +30,7 @@ internal fun writeEpub(
     val author = novel.author?.let(::epubText)
     val language = novel.language.code.ifBlank { "und" }
     val target = path.toAbsolutePath()
+    target.parent?.let(Files::createDirectories)
     val staging = Files.createTempFile(target.parent, ".grimoire-book-", ".epub")
     try {
         ZipOutputStream(Files.newOutputStream(staging)).use { zip ->
@@ -115,10 +116,14 @@ private fun xhtml(title: String, body: String): String =
     </html>"""
 
 private fun epubText(text: String): String {
-    require(text.codePoints().allMatch {
-        it == 9 || it == 10 || it == 13 || it in 0x20..0xD7FF || it in 0xE000..0xFFFD || it in 0x10000..0x10FFFF
-    }) { "This book contains characters EPUB cannot represent" }
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    val clean = buildString(text.length) {
+        text.codePoints().forEach { cp ->
+            if (cp == 9 || cp == 10 || cp == 13 || cp in 0x20..0xD7FF || cp in 0xE000..0xFFFD || cp in 0x10000..0x10FFFF) {
+                appendCodePoint(cp)
+            }
+        }
+    }
+    return clean.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
 private fun embeddedEpubImage(url: String): EpubImage? {

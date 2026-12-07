@@ -5,6 +5,9 @@ import {
   ChevronRight,
   Download,
   Check,
+  CheckCircle2,
+  CircleCheck,
+  HardDriveDownload,
   Type,
   Minus,
   Plus,
@@ -26,6 +29,7 @@ import type {
 import { coverUrl, rpc } from "../api/client";
 import { WindowControls } from "../components/WindowControls";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { registerReaderFlush } from "../utils/readerFlush";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 
@@ -128,21 +132,49 @@ export function ReaderView({
       ? "start"
       : (effectiveAlign.toLowerCase() as "left" | "right" | "center" | "justify");
 
-  // Reader-specific keyboard shortcuts: T for typography, C for chapter drawer.
+  // Reader-specific keyboard shortcuts: T for typography, C for chapter drawer, Escape closes overlays.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA") return;
+      if (e.key === "Escape" && (showSettings || showToc)) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowSettings(false);
+        setShowToc(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key.toLowerCase() === "t") {
+        e.preventDefault();
         setShowSettings((v) => !v);
         setShowToc(false);
       } else if (e.key.toLowerCase() === "c") {
+        e.preventDefault();
         setShowToc((v) => !v);
         setShowSettings(false);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [showSettings, showToc]);
+
+  const pendingPositionRef = useRef<(() => void) | null>(null);
+
+  const flushPendingPosition = () => {
+    if (saveTimer.current != null) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+      const run = pendingPositionRef.current;
+      pendingPositionRef.current = null;
+      run?.();
+    }
+  };
+
+  useEffect(() => {
+    registerReaderFlush(flushPendingPosition);
+    return () => registerReaderFlush(null);
   }, []);
 
   // Restore saved viewport once per chapter load.
@@ -161,7 +193,7 @@ export function ReaderView({
         container.scrollTop = container.scrollHeight;
       } else if (vp && (vp.index > 0 || vp.offset > 0)) {
         const el = container.querySelector<HTMLElement>(`[data-ordinal="${vp.index}"]`);
-        if (el) container.scrollTop = Math.max(0, el.offsetTop - 72 + vp.offset);
+        if (el) container.scrollTop = Math.max(0, el.offsetTop - 88 + vp.offset);
       } else {
         container.scrollTop = 0;
       }
@@ -207,9 +239,9 @@ export function ReaderView({
     }
 
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
-    saveTimer.current = window.setTimeout(() => {
+    const persistPosition = () => {
       const blocks = el.querySelectorAll<HTMLElement>("[data-ordinal]");
-      const top = el.scrollTop + 72;
+      const top = el.scrollTop + 88;
       let visibleOrdinal = 0;
       let offset = 0;
       for (const block of blocks) {
@@ -219,18 +251,29 @@ export function ReaderView({
           break;
         }
       }
-      rpc("position", {
+      void rpc("position", {
         sourceId: book.sourceId, novelUrl: book.novelUrl, chapterUrl: chapter.url,
         paragraph: visibleOrdinal, offset, progress: pct / 100, userInitiated: true,
       }).catch(() => {});
+    };
+    pendingPositionRef.current = persistPosition;
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null;
+      pendingPositionRef.current = null;
+      persistPosition();
     }, 160);
   };
 
+  // Cancel any un-flushed timer once the chapter changes (navigation callers flush before RPC).
   useEffect(() => {
     return () => {
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      if (saveTimer.current != null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+      pendingPositionRef.current = null;
     };
-  }, []);
+  }, [chapterKey]);
 
   if (!book || !chapter) return null;
 
@@ -271,11 +314,11 @@ export function ReaderView({
         />
       </div>
 
-      {/* Floating reader top bar (toggles cleanly on prose click for distraction-free reading) */}
+      {/* Floating reader top bar (overlays smoothly with zero scroll jump) */}
       <header
         data-tauri-drag-region
-        className={`z-20 flex h-[52px] shrink-0 items-center gap-3 px-4 backdrop-blur-xl transition-all duration-200 ${
-          chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none absolute inset-x-0 top-0"
+        className={`absolute inset-x-0 top-0 z-20 flex h-[52px] items-center gap-3 px-4 backdrop-blur-xl transition-all duration-200 ${
+          chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
         }`}
         style={{
           backgroundColor: palette.barBg,
@@ -285,8 +328,13 @@ export function ReaderView({
         <button
           type="button"
           aria-label="Back to book"
-          onClick={() => rpc("back")}
-          className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-black/10 dark:hover:bg-white/10"
+          onClick={() => {
+            flushPendingPosition();
+            void rpc("back").catch(() => {});
+          }}
+          className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+            palette.controlTone === "light" ? "hover:bg-white/10" : "hover:bg-black/10"
+          }`}
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
@@ -311,7 +359,11 @@ export function ReaderView({
             }}
             title="Chapters (C)"
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
-              showToc ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "hover:bg-black/10"
+              showToc
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : palette.controlTone === "light"
+                  ? "hover:bg-white/10"
+                  : "hover:bg-black/10"
             }`}
           >
             <List className="h-4 w-4" />
@@ -322,19 +374,28 @@ export function ReaderView({
             aria-label={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
             onClick={() => {
               autoMarkedFor.current = chapterKey;
-              void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: !ordered[currentIdx]?.read });
+              void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: !ordered[currentIdx]?.read }).catch(() => {});
             }}
-            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-55">
-            <Check className={ordered[currentIdx]?.read ? "h-4 w-4 text-[var(--accent)]" : "h-4 w-4"} />
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-55 ${
+              palette.controlTone === "light" ? "hover:bg-white/10" : "hover:bg-black/10"
+            }`}>
+            {ordered[currentIdx]?.read ? (
+              <CircleCheck className="h-4 w-4 text-[var(--accent)]" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 opacity-75" />
+            )}
           </button>
           <button
             type="button"
             disabled={saved || state.busy || state.offline}
-            onClick={() => rpc("download")}
+            onClick={() => void rpc("download").catch(() => {})}
             title={saved ? "Saved offline" : "Save chapter offline"}
-            className="flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-black/10 disabled:opacity-55"
+            aria-label={saved ? "Saved offline" : "Save chapter offline"}
+            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-55 ${
+              palette.controlTone === "light" ? "hover:bg-white/10" : "hover:bg-black/10"
+            }`}
           >
-            {saved ? <Check className="h-4 w-4 text-[var(--accent)]" /> : <Download className="h-4 w-4" />}
+            {saved ? <HardDriveDownload className="h-4 w-4 text-[var(--accent)]" /> : <Download className="h-4 w-4" />}
           </button>
 
           <button
@@ -345,7 +406,11 @@ export function ReaderView({
             }}
             title="Typography & reader settings (T)"
             className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
-              showSettings ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "hover:bg-black/10"
+              showSettings
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : palette.controlTone === "light"
+                  ? "hover:bg-white/10"
+                  : "hover:bg-black/10"
             }`}
           >
             <Type className="h-3.5 w-3.5" />
@@ -385,7 +450,10 @@ export function ReaderView({
                   disabled={!readable}
                   onClick={() => {
                     setShowToc(false);
-                    if (!active) rpc("read", { chapterUrl: ch.url });
+                    if (!active) {
+                      flushPendingPosition();
+                      void rpc("read", { chapterUrl: ch.url }).catch(() => {});
+                    }
                   }}
                   className={`flex w-full items-center gap-2.5 px-4 py-2.5 text-left text-[13px] transition-colors ${
                     active
@@ -606,7 +674,7 @@ export function ReaderView({
           if ((e.target as HTMLElement).closest("a, button")) return;
           setChromeVisible((v) => !v);
         }}
-        className="flex-1 overflow-y-auto px-6 py-10"
+        className="flex-1 overflow-y-auto px-6 pb-10 pt-[88px]"
       >
         <article
           dir={textDir}
@@ -673,7 +741,10 @@ export function ReaderView({
             <button
               type="button"
               disabled={!prevChapter || state.busy}
-              onClick={() => rpc("readPrevious")}
+              onClick={() => {
+                flushPendingPosition();
+                void rpc("readPrevious").catch(() => {});
+              }}
               className="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-[13px] font-medium transition-opacity hover:opacity-80 disabled:opacity-30"
               style={{ borderColor: palette.border }}
             >
@@ -683,7 +754,10 @@ export function ReaderView({
             <button
               type="button"
               disabled={!nextChapter || state.busy}
-              onClick={() => rpc("readNext")}
+              onClick={() => {
+                flushPendingPosition();
+                void rpc("readNext").catch(() => {});
+              }}
               className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-30"
             >
               Next chapter

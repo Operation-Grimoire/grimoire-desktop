@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URI
 import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -282,7 +283,7 @@ class ExtensionManager(
         val rows = mutableListOf<ExtensionRow>()
         for (record in installed.values) {
             val owner = repositories.firstOrNull { it.owns(record) }
-            val catalog = owner?.catalog
+            val catalog = owner?.takeIf { it.enabled }?.catalog
             val offered = catalog?.extensions?.firstOrNull { it.pkg == record.pkg }
             val current = record.current
             val status = when {
@@ -356,7 +357,8 @@ class ExtensionManager(
         try {
             Files.write(temporary, bytes)
             FileChannel.open(temporary, WRITE).use { it.force(true) }
-            Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING)
+            try { Files.move(temporary, target, ATOMIC_MOVE, REPLACE_EXISTING) }
+            catch (_: AtomicMoveNotSupportedException) { Files.move(temporary, target, REPLACE_EXISTING) }
         } finally { Files.deleteIfExists(temporary) }
     }
 

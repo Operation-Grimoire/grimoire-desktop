@@ -1,10 +1,10 @@
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
@@ -15,27 +15,94 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+const MAX_STDERR_LINES: usize = 24;
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonSnapshot {
+    pub generation: u64,
     pub ready: bool,
     pub cover_base_url: Option<String>,
     pub host_api: Option<String>,
     pub state: Option<Value>,
     pub startup_error: Option<String>,
+    pub exited: bool,
+    pub exit_error: Option<String>,
+    pub error_details: Option<String>,
 }
 
 pub struct SidecarManager {
+    app: AppHandle,
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Result<(), String>>>>,
     next_id: AtomicU64,
+    generation: AtomicU64,
     snapshot: Mutex<DaemonSnapshot>,
+    shutting_down: AtomicBool,
+    stderr_tail: Arc<Mutex<VecDeque<String>>>,
 }
 
 impl SidecarManager {
-    pub fn spawn(app: AppHandle) -> Result<Arc<Self>, String> {
-        let resource_dir = app.path().resource_dir().ok();
+    pub fn spawn(app: AppHandle) -> Arc<Self> {
+        let manager = Arc::new(Self {
+            app,
+            stdin: Mutex::new(None),
+            child: Mutex::new(None),
+            pending: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            generation: AtomicU64::new(0),
+            snapshot: Mutex::new(DaemonSnapshot::default()),
+            shutting_down: AtomicBool::new(false),
+            stderr_tail: Arc::new(Mutex::new(VecDeque::with_capacity(MAX_STDERR_LINES))),
+        });
+
+        if let Err(err) = manager.start_process() {
+            if let Ok(mut snap) = manager.snapshot.lock() {
+                snap.startup_error = Some(err);
+            }
+        }
+
+        manager
+    }
+
+    pub fn restart(self: &Arc<Self>) -> Result<(), String> {
+        // Bump generation first so any exiting reader from the previous process becomes stale.
+        let next_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        self.shutdown();
+        self.shutting_down.store(false, Ordering::SeqCst);
+        if let Ok(mut pending) = self.pending.lock() {
+            for (_, tx) in pending.drain() {
+                let _ = tx.send(Err("Grimoire engine is restarting".into()));
+            }
+        }
+        if let Ok(mut snap) = self.snapshot.lock() {
+            *snap = DaemonSnapshot {
+                generation: next_gen,
+                ..DaemonSnapshot::default()
+            };
+        }
+        if let Ok(mut tail) = self.stderr_tail.lock() {
+            tail.clear();
+        }
+        match self.start_process() {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if let Ok(mut snap) = self.snapshot.lock() {
+                    snap.startup_error = Some(err.clone());
+                }
+                Err(err)
+            }
+        }
+    }
+
+    fn start_process(self: &Arc<Self>) -> Result<(), String> {
+        let my_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut snap) = self.snapshot.lock() {
+            snap.generation = my_gen;
+        }
+
+        let resource_dir = self.app.path().resource_dir().ok();
         let lib_dir = resolve_sidecar_lib_dir(resource_dir.as_ref())?;
         let classpath = format!("{}/*", lib_dir.to_string_lossy());
         let java_bin = resolve_java_bin(resource_dir.as_ref());
@@ -47,7 +114,7 @@ impl SidecarManager {
             .arg("io.grimoire.desktop.DaemonMainKt")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(Stdio::piped());
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -65,22 +132,51 @@ impl SidecarManager {
 
         let stdin = child.stdin.take().ok_or("Missing sidecar stdin")?;
         let stdout = child.stdout.take().ok_or("Missing sidecar stdout")?;
+        let stderr = child.stderr.take();
 
-        let manager = Arc::new(Self {
-            stdin: Mutex::new(Some(stdin)),
-            child: Mutex::new(Some(child)),
-            pending: Mutex::new(HashMap::new()),
-            next_id: AtomicU64::new(1),
-            snapshot: Mutex::new(DaemonSnapshot::default()),
-        });
+        {
+            let mut guard = self.stdin.lock().map_err(|_| "Sidecar stdin lock poisoned")?;
+            *guard = Some(stdin);
+        }
+        {
+            let mut guard = self.child.lock().map_err(|_| "Sidecar child lock poisoned")?;
+            *guard = Some(child);
+        }
 
-        let reader_mgr = Arc::clone(&manager);
+        if let Some(stderr) = stderr {
+            let tail = Arc::clone(&self.stderr_tail);
+            let mgr_for_stderr = Arc::clone(self);
+            let _ = std::thread::Builder::new()
+                .name("grimoire-sidecar-stderr".into())
+                .spawn(move || {
+                    let reader = BufReader::new(stderr);
+                    for line in reader.lines() {
+                        let Ok(line) = line else { break };
+                        eprintln!("[sidecar] {line}");
+                        if mgr_for_stderr.generation.load(Ordering::SeqCst) != my_gen {
+                            continue;
+                        }
+                        if let Ok(mut buf) = tail.lock() {
+                            if buf.len() >= MAX_STDERR_LINES {
+                                buf.pop_front();
+                            }
+                            buf.push_back(line);
+                        }
+                    }
+                });
+        }
+
+        let reader_mgr = Arc::clone(self);
+        let app = self.app.clone();
         std::thread::Builder::new()
             .name("grimoire-sidecar-stdout".into())
             .spawn(move || {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines() {
                     let Ok(line) = line else { break };
+                    if reader_mgr.generation.load(Ordering::SeqCst) != my_gen {
+                        break;
+                    }
                     if line.trim().is_empty() {
                         continue;
                     }
@@ -98,18 +194,32 @@ impl SidecarManager {
                                 .and_then(Value::as_str)
                                 .map(str::to_string);
                             if let Ok(mut snap) = reader_mgr.snapshot.lock() {
+                                if snap.generation != my_gen {
+                                    continue;
+                                }
                                 snap.ready = true;
+                                snap.exited = false;
+                                snap.exit_error = None;
+                                snap.startup_error = None;
+                                snap.error_details = None;
                                 snap.cover_base_url = cover_base_url.clone();
                                 snap.host_api = host_api.clone();
                             }
                             let _ = app.emit(
                                 "daemon://ready",
-                                json!({ "coverBaseUrl": cover_base_url, "hostApi": host_api }),
+                                json!({
+                                    "generation": my_gen,
+                                    "coverBaseUrl": cover_base_url,
+                                    "hostApi": host_api
+                                }),
                             );
                         }
                         Some("state") => {
                             if let Some(state) = msg.get("state").cloned() {
                                 if let Ok(mut snap) = reader_mgr.snapshot.lock() {
+                                    if snap.generation != my_gen {
+                                        continue;
+                                    }
                                     snap.state = Some(state.clone());
                                 }
                                 let _ = app.emit("daemon://state", state);
@@ -137,15 +247,85 @@ impl SidecarManager {
                         _ => {}
                     }
                 }
+
+                // Ignore exits belonging to a superseded process generation.
+                if reader_mgr.generation.load(Ordering::SeqCst) != my_gen {
+                    return;
+                }
+
                 if let Ok(mut pending) = reader_mgr.pending.lock() {
                     for (_, tx) in pending.drain() {
-                        let _ = tx.send(Err("Sidecar process exited".into()));
+                        let _ = tx.send(Err("Grimoire engine exited unexpectedly".into()));
                     }
+                }
+
+                if !reader_mgr.shutting_down.load(Ordering::SeqCst)
+                    && reader_mgr.generation.load(Ordering::SeqCst) == my_gen
+                {
+                    // Give stderr reader a brief moment to capture the final exception line.
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    if reader_mgr.generation.load(Ordering::SeqCst) != my_gen {
+                        return;
+                    }
+                    let was_ready = reader_mgr
+                        .snapshot
+                        .lock()
+                        .map(|s| s.ready)
+                        .unwrap_or(false);
+                    let (summary, details) = reader_mgr.exit_summary(was_ready);
+                    if let Ok(mut snap) = reader_mgr.snapshot.lock() {
+                        if snap.generation != my_gen {
+                            return;
+                        }
+                        snap.ready = false;
+                        snap.exited = true;
+                        snap.error_details = details.clone();
+                        if !was_ready {
+                            snap.startup_error = Some(summary.clone());
+                        } else {
+                            snap.exit_error = Some(summary.clone());
+                        }
+                    }
+                    let _ = app.emit(
+                        "daemon://exited",
+                        json!({
+                            "generation": my_gen,
+                            "wasReady": was_ready,
+                            "message": summary,
+                            "details": details
+                        }),
+                    );
                 }
             })
             .map_err(|e| format!("Failed to spawn sidecar reader thread: {e}"))?;
 
-        Ok(manager)
+        Ok(())
+    }
+
+    fn exit_summary(&self, was_ready: bool) -> (String, Option<String>) {
+        let details = self
+            .stderr_tail
+            .lock()
+            .ok()
+            .map(|buf| {
+                buf.iter()
+                    .map(|l| l.trim_end())
+                    .filter(|l| !l.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|s| !s.is_empty());
+
+        let lower = details.as_deref().unwrap_or("").to_ascii_lowercase();
+        let message = if lower.contains(".library.lock") || lower.contains("already open") || lower.contains("another instance") {
+            "Another Grimoire window is already using this library.".to_string()
+        } else if !was_ready {
+            "The Grimoire engine stopped before finishing startup.".to_string()
+        } else {
+            "Grimoire engine stopped unexpectedly.".to_string()
+        };
+
+        (message, details)
     }
 
     pub fn snapshot(&self) -> DaemonSnapshot {
@@ -165,7 +345,7 @@ impl SidecarManager {
         let payload = json!({ "id": id, "method": method, "params": params }).to_string();
         {
             let mut guard = self.stdin.lock().map_err(|_| "Sidecar stdin lock poisoned")?;
-            let stdin = guard.as_mut().ok_or("Sidecar is shutting down")?;
+            let stdin = guard.as_mut().ok_or("Grimoire engine is not running")?;
             if let Err(err) = writeln!(stdin, "{payload}").and_then(|_| stdin.flush()) {
                 if let Ok(mut pending) = self.pending.lock() {
                     pending.remove(&id);
@@ -175,17 +355,18 @@ impl SidecarManager {
         }
         match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
             Ok(Ok(res)) => res,
-            Ok(Err(_)) => Err("Sidecar closed before replying".into()),
+            Ok(Err(_)) => Err("Grimoire engine closed before replying".into()),
             Err(_) => {
                 if let Ok(mut pending) = self.pending.lock() {
                     pending.remove(&id);
                 }
-                Err("Sidecar request timed out".into())
+                Err("Request to Grimoire engine timed out".into())
             }
         }
     }
 
     pub fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = self.stdin.lock() {
             if let Some(mut stdin) = guard.take() {
                 let _ = writeln!(stdin, r#"{{"method":"shutdown"}}"#);

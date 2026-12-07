@@ -2,26 +2,103 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DaemonSnapshot, ReaderState } from "./types";
 
+type RpcErrorListener = (message: string) => void;
+const rpcErrorListeners = new Set<RpcErrorListener>();
+
+const SILENT_BACKGROUND_METHODS = new Set([
+  "position",
+  "flushPosition",
+  "ackChapterAlerts",
+  "markCurrentChapterRead",
+]);
+
+export function onRpcError(listener: RpcErrorListener): () => void {
+  rpcErrorListeners.add(listener);
+  return () => {
+    rpcErrorListeners.delete(listener);
+  };
+}
+
+const INTERNAL_ERROR_PATTERNS = [
+  /lock poisoned/i,
+  /failed to write to sidecar/i,
+  /unknown sidecar error/i,
+  /unknown method:/i,
+  /JSONObject\[/i,
+  /JSONArray\[/i,
+  /^[A-Za-z0-9_$.]*(Exception|Error)\b/,
+  /\bat\s+[a-z0-9_$.]+\(/i,
+];
+
+function formatUserError(err: unknown): string {
+  const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
+  if (!raw) return "Something went wrong. Please try again.";
+  if (/lock poisoned|failed to write to sidecar|closed before replying|exited unexpectedly/i.test(raw)) {
+    return "The Grimoire engine is unavailable right now. Try restarting it.";
+  }
+  if (INTERNAL_ERROR_PATTERNS.some((pattern) => pattern.test(raw))) {
+    return "Something went wrong completing that action.";
+  }
+  return raw;
+}
+
+function notifyRpcError(err: unknown) {
+  const msg = formatUserError(err);
+  if (!msg) return;
+  for (const listener of rpcErrorListeners) {
+    try {
+      listener(msg);
+    } catch {
+      // An observer failure must never mask the original RPC error.
+    }
+  }
+}
+
 export async function getInitialState(): Promise<DaemonSnapshot> {
   return invoke<DaemonSnapshot>("get_initial_state");
 }
 
+export async function restartSidecar(): Promise<void> {
+  return invoke<void>("restart_sidecar");
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  try {
+    await invoke<void>("open_external_url", { url });
+  } catch (err) {
+    notifyRpcError(err);
+    throw err;
+  }
+}
+
 export async function rpc(method: string, params?: Record<string, unknown>): Promise<void> {
-  return invoke<void>("rpc_call", { method, params: params ?? {} });
+  try {
+    await invoke<void>("rpc_call", { method, params: params ?? {} });
+  } catch (err) {
+    if (!SILENT_BACKGROUND_METHODS.has(method)) {
+      notifyRpcError(err);
+    }
+    throw err;
+  }
 }
 
 export function subscribeDaemon(
-  onReady: (info: { coverBaseUrl: string | null; hostApi: string | null }) => void,
+  onReady: (info: { generation?: number; coverBaseUrl: string | null; hostApi: string | null }) => void,
   onState: (state: ReaderState) => void,
+  onExited?: (info: { generation?: number; wasReady: boolean; message: string; details?: string | null }) => void,
 ): Promise<() => void> {
   return Promise.all([
-    listen<{ coverBaseUrl: string | null; hostApi: string | null }>("daemon://ready", (e) =>
+    listen<{ generation?: number; coverBaseUrl: string | null; hostApi: string | null }>("daemon://ready", (e) =>
       onReady(e.payload),
     ),
     listen<ReaderState>("daemon://state", (e) => onState(e.payload)),
-  ]).then(([unlistenReady, unlistenState]) => () => {
+    listen<{ generation?: number; wasReady: boolean; message: string; details?: string | null }>("daemon://exited", (e) =>
+      onExited?.(e.payload),
+    ),
+  ]).then(([unlistenReady, unlistenState, unlistenExited]) => () => {
     unlistenReady();
     unlistenState();
+    unlistenExited();
   });
 }
 

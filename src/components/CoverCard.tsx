@@ -1,5 +1,6 @@
-import { useState, type MouseEvent } from "react";
-import { BookOpen, Download, Star } from "lucide-react";
+import type { MouseEvent } from "react";
+import { Download, Star } from "lucide-react";
+import { CoverImage } from "./CoverImage";
 
 interface CoverCardProps {
   title: string;
@@ -22,29 +23,20 @@ export function CoverCard({
   onClick,
   onContextMenu,
 }: CoverCardProps) {
-  const [failed, setFailed] = useState(false);
-
   return (
     <button
       type="button"
       onClick={onClick}
       onContextMenu={onContextMenu}
-      className="group flex flex-col text-left focus:outline-none"
+      className="group flex flex-col rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
     >
       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-sm transition-transform duration-150 ease-out group-hover:-translate-y-0.5 group-hover:border-[var(--border-strong)] group-active:scale-[0.985]">
-        {imageUrl && !failed ? (
-          <img
-            src={imageUrl}
-            alt={title}
-            loading="lazy"
-            onError={() => setFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--bg-surface)] to-[var(--bg-elevated)] text-[var(--text-muted)]">
-            <BookOpen className="h-8 w-8 stroke-[1.35] opacity-40" />
-          </div>
-        )}
+        <CoverImage
+          src={imageUrl}
+          alt={title}
+          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+          iconClassName="h-8 w-8 stroke-[1.35] opacity-40"
+        />
 
         {/* Top-left badges matching Android NovelCoverCard (unread + downloaded) */}
         <div className="absolute left-2 top-2 flex items-center gap-1">

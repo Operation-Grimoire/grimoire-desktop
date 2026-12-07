@@ -970,13 +970,28 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     ): DownloadCommit = write(beforeCommit) {
         require(prepared.content.version == 2 && downloadDigest(prepared.content) == prepared.digest &&
             chapterWordCount(decodeChapterContent(prepared.content)) == prepared.wordCount) { "Invalid prepared download" }
-        require(decodeChapterContent(prepared.content).any { (it.content as? PageContent.Text)?.text?.isNotBlank() == true }) { "Chapter has no readable text" }
+        val decoded = decodeChapterContent(prepared.content)
+        require(decoded.any {
+            when (val content = it.content) {
+                is PageContent.Text -> content.text.isNotBlank()
+                is PageContent.Image -> content.url.isNotBlank()
+                is PageContent.Separator -> false
+            }
+        }) { "Chapter has no readable content" }
         val key = attempt.key
         eligibility(key)?.let { return@write DownloadCommit.NotApplied(it) }
         val current = content(key) ?: return@write DownloadCommit.NotApplied(DownloadRejection.STALE)
         if (current.hasContent) current.validBody()
         if (current.receipt == attempt.id) {
             require(current.digest == prepared.digest && current.version == prepared.content.version.toLong()) { "Download retry conflicts with the committed payload" }
+            if (queueId != null) {
+                val addToLibrary = queuedSaveMembership(queueId, key)
+                if (addToLibrary == true) book(key.novel)?.takeUnless { it.favorite }?.let { storeMembership(it, true) }
+                if (addToLibrary != null) {
+                    db.execute("UPDATE download_queue SET status='SAVED' WHERE id=?", queueId)
+                    clearCompletedQueue()
+                }
+            }
             return@write DownloadCommit.Committed(current.receipt(key)!!, true)
         }
         val addToLibrary = if (queueId == null) false else queuedSaveMembership(queueId, key)
@@ -1047,20 +1062,22 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     @Synchronized fun flush() {
+        if (pendingPositions.isEmpty()) return
+        val pending = pendingPositions.entries.toList()
         write {
-            refresh().forEach { book ->
-                val position = pendingPositions[book.key] ?: return@forEach
-                val progress = pendingPortableProgress[book.key]
+            pending.forEach { (key, position) ->
+                val book = book(key) ?: return@forEach
+                val progress = pendingPortableProgress[key]
                 val updated = if (progress == null) book else book.copy(
                     portableProgress = book.portableProgress + (position.chapterUrl to progress))
                 db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(updated).apply { remove("downloaded") }.toString(), book.key.sourceId, book.key.url)
+                    encodeBook(updated).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+                positionBooks = positionBooks + (key to updated)
             }
         }
         pendingPositions.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
-        refresh()
     }
 
     @Synchronized override fun close() {

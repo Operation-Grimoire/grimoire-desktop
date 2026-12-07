@@ -191,8 +191,11 @@ export function FilterDrawer({
         <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] px-5 py-3">
           <button
             type="button"
-            disabled={!canApply || changed === 0}
-            onClick={() => setDrafts(toDraft(filters.entries, "default"))}
+            disabled={!canApply || (changed === 0 && (!filters.searchWithFilters || text.trim().length === 0))}
+            onClick={() => {
+              setDrafts(toDraft(filters.entries, "default"));
+              if (filters.searchWithFilters) setText("");
+            }}
             className="inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />

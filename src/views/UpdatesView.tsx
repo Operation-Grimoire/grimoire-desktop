@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
   BellDot,
-  BookOpen,
   Check,
   CheckCheck,
   CircleAlert,
@@ -21,6 +20,7 @@ import { HeaderBar } from "../components/HeaderBar";
 import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { CoverImage } from "../components/CoverImage";
 
 type Tab = "UPDATES" | "ISSUES";
 
@@ -60,6 +60,7 @@ export function UpdatesView({
 }) {
   const [tab, setTab] = useState<Tab>("UPDATES");
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmClearIssues, setConfirmClearIssues] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
 
   // Fall back to the feed once every issue is resolved.
@@ -152,7 +153,7 @@ export function UpdatesView({
               </>
             )}
             {tab === "ISSUES" && (
-              <IconButton title="Dismiss all issues" danger onClick={() => rpc("clearUpdateIssues")}>
+              <IconButton title="Dismiss all issues" danger onClick={() => setConfirmClearIssues(true)}>
                 <Trash2 className="h-3.5 w-3.5" />
               </IconButton>
             )}
@@ -199,6 +200,7 @@ export function UpdatesView({
                           group={group}
                           coverBaseUrl={coverBaseUrl}
                           busy={state.busy}
+                          offline={state.offline}
                         />
                       ))}
                     </div>
@@ -220,7 +222,19 @@ export function UpdatesView({
           onCancel={() => setConfirmClear(false)}
           onConfirm={() => {
             setConfirmClear(false);
-            rpc("clearUpdates");
+            void rpc("clearUpdates").catch(() => {});
+          }}
+        />
+      )}
+      {confirmClearIssues && (
+        <ConfirmDialog
+          title="Dismiss all update issues?"
+          message="All current refresh warnings and errors will be cleared until the next library update."
+          confirmLabel="Dismiss all"
+          onCancel={() => setConfirmClearIssues(false)}
+          onConfirm={() => {
+            setConfirmClearIssues(false);
+            void rpc("clearUpdateIssues").catch(() => {});
           }}
         />
       )}
@@ -232,10 +246,12 @@ function NovelBlock({
   group,
   coverBaseUrl,
   busy,
+  offline,
 }: {
   group: NovelGroup;
   coverBaseUrl: string | null;
   busy: boolean;
+  offline: boolean;
 }) {
   const img = coverUrl(coverBaseUrl, group.thumbnailUrl);
   const unread = group.entries.filter((e) => !e.read && !e.locked).map((e) => e.id);
@@ -250,13 +266,7 @@ function NovelBlock({
           className="flex min-w-0 flex-1 items-center gap-3 text-left"
         >
           <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-            {img ? (
-              <img src={img} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-[var(--text-muted)]">
-                <BookOpen className="h-3.5 w-3.5 opacity-45" />
-              </div>
-            )}
+            <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
           </div>
           <div className="min-w-0">
             <div className="truncate text-[13.5px] font-semibold text-[var(--text-primary)] hover:underline">
@@ -269,7 +279,7 @@ function NovelBlock({
         </button>
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/header:opacity-100 group-focus-within/header:opacity-100">
           {downloadable.length > 1 && (
-            <RowAction title="Download all" disabled={busy} onClick={() => rpc("downloadUpdates", { ids: downloadable })}>
+            <RowAction title="Download all" disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: downloadable })}>
               <Download className="h-3.5 w-3.5" />
             </RowAction>
           )}
@@ -282,21 +292,22 @@ function NovelBlock({
       </div>
       <div className="pb-1.5">
         {group.entries.map((entry) => (
-          <ChapterRow key={entry.id} entry={entry} busy={busy} />
+          <ChapterRow key={entry.id} entry={entry} busy={busy} offline={offline} />
         ))}
       </div>
     </div>
   );
 }
 
-function ChapterRow({ entry, busy }: { entry: UpdateEntry; busy: boolean }) {
+function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolean; offline: boolean }) {
+  const canOpen = !entry.locked && (!offline || entry.downloaded);
   return (
     <div className="group flex items-center gap-2 px-3.5 py-1 pl-[60px] transition-colors hover:bg-[var(--row-hover)]">
       <button
         type="button"
-        disabled={entry.locked}
+        disabled={!canOpen}
         onClick={() => rpc("readUpdate", { id: entry.id })}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left disabled:cursor-not-allowed"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50"
       >
         {!entry.read && !entry.locked && (
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-label="Unread" />
@@ -317,7 +328,7 @@ function ChapterRow({ entry, busy }: { entry: UpdateEntry; busy: boolean }) {
       </span>
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
         {!entry.locked && !entry.downloaded && (
-          <RowAction title="Download" disabled={busy} onClick={() => rpc("downloadUpdates", { ids: [entry.id] })}>
+          <RowAction title="Download" disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: [entry.id] })}>
             <Download className="h-3.5 w-3.5" />
           </RowAction>
         )}
