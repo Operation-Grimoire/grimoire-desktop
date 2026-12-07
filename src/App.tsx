@@ -87,9 +87,9 @@ export default function App() {
     getInitialState()
       .then((snap) => {
         if (!active) return;
-        if (typeof snap.generation === "number" && snap.generation > generationRef.current) {
-          generationRef.current = snap.generation;
-        }
+        const snapGen = typeof snap.generation === "number" ? snap.generation : 0;
+        if (snapGen > 0 && snapGen < generationRef.current) return;
+        if (snapGen > generationRef.current) generationRef.current = snapGen;
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
         if (snap.state) setState(snap.state);
         if (snap.startupError) setStartupError(snap.startupError);
