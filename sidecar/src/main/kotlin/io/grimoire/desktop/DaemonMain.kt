@@ -459,7 +459,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("book", book?.toJson(
         includeChapters = true,
         downloadStatuses = bookDownloadStatuses,
-        activeChapterKey = downloadQueue.active?.key,
+        activeChapterKey = downloadQueue.active?.key?.takeIf { !downloadQueue.paused && !offline },
     ) ?: JSONObject.NULL)
     .put("chapter", chapter?.toJson() ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->

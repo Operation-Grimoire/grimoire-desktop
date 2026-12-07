@@ -44,15 +44,20 @@ export default function App() {
   const showShortcutsRef = useRef<boolean>(false);
   showShortcutsRef.current = showShortcuts;
   const sawChapterSwitchBusyRef = useRef<boolean>(false);
+  const switchStartChapterUrlRef = useRef<string | null>(null);
+  const currentChapterUrlRef = useRef<string | null>(null);
+  currentChapterUrlRef.current = state?.chapter?.url ?? null;
   const generationRef = useRef<number>(0);
 
   const beginChapterSwitch = useCallback(() => {
     sawChapterSwitchBusyRef.current = false;
+    switchStartChapterUrlRef.current = currentChapterUrlRef.current;
     setSwitchingChapter(true);
   }, []);
 
   const endChapterSwitch = useCallback(() => {
     sawChapterSwitchBusyRef.current = false;
+    switchStartChapterUrlRef.current = null;
     setSwitchingChapter(false);
   }, []);
 
@@ -160,18 +165,33 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [state?.busy]);
 
-  // Clear chapter-switch transition once the load settles or leaves BOOK/READER.
+  // Clear chapter-switch transition once the load settles, chapter changes, view leaves READER,
+  // or no busy transition arrives (e.g. no-op at first/last chapter or conflated instant switch).
   useEffect(() => {
     if (!switchingChapter) return;
     if (state?.busy) {
       sawChapterSwitchBusyRef.current = true;
       return;
     }
-    if (sawChapterSwitchBusyRef.current || (state?.view !== "BOOK" && state?.view !== "READER")) {
+    const chapterChanged =
+      state?.view === "READER" &&
+      state.chapter?.url != null &&
+      state.chapter.url !== switchStartChapterUrlRef.current;
+    if (sawChapterSwitchBusyRef.current || chapterChanged || state?.view !== "READER") {
       sawChapterSwitchBusyRef.current = false;
+      switchStartChapterUrlRef.current = null;
       setSwitchingChapter(false);
+      return;
     }
-  }, [switchingChapter, state?.busy, state?.view]);
+    // Safety fallback if the RPC was a no-op (first/last chapter) and never transitioned to busy.
+    const id = window.setTimeout(() => {
+      if (!sawChapterSwitchBusyRef.current) {
+        switchStartChapterUrlRef.current = null;
+        setSwitchingChapter(false);
+      }
+    }, 350);
+    return () => window.clearTimeout(id);
+  }, [switchingChapter, state?.busy, state?.view, state?.chapter?.url]);
 
   const showChapterSwitchShell = Boolean(
     switchingChapter && state?.view === "BOOK" && state?.busy,

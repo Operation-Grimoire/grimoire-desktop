@@ -19,7 +19,9 @@ export function ShortcutsModal({
         { keys: ["Esc"], label: "Close dialog or go back" },
         {
           keys: IS_MAC ? ["Cmd", "["] : ["Alt", "←"],
-          label: "Go back (also Mouse Back button)",
+          label: IS_MAC
+            ? "Go back (also Option+← or Mouse Back)"
+            : "Go back (also Mouse Back button)",
         },
         { keys: [MOD_KEY, "F"], label: "Focus search in current view (or /)" },
         { keys: ["F11"], label: "Toggle fullscreen window" },

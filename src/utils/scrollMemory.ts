@@ -26,7 +26,10 @@ export function useScrollMemory(key: string): (el: HTMLElement | null) => void {
     node.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       cancelAnimationFrame(rafId);
-      savedScrollTop.set(key, node.scrollTop);
+      // Only record scrollTop while the node is still mounted; detached nodes always report 0.
+      if (node.isConnected) {
+        savedScrollTop.set(key, node.scrollTop);
+      }
       node.removeEventListener("scroll", onScroll);
     };
   }, [key, node]);

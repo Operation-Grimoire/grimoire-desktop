@@ -245,7 +245,11 @@ class ReaderModel(
         val download = (queue.active ?: next)?.takeUnless { queue.paused || !networkEnabled.get() }?.let {
             ChapterDownloadProgress(it.key.novel, it.bookTitle, it.chapterTitle, queue.saved, queue.saved + queue.runnableQueued)
         }
-        val bookStatuses = snapshot.book?.let { library.bookDownloadStatuses(it.key) } ?: emptyMap()
+        val bookStatuses = if (snapshot.view == View.BOOK) {
+            snapshot.book?.let { library.bookDownloadStatuses(it.key) } ?: emptyMap()
+        } else {
+            emptyMap()
+        }
         val withQueue = snapshot.copy(
             downloadQueue = queue,
             chapterDownload = download,

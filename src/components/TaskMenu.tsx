@@ -120,7 +120,7 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads 
       <button
         ref={trigger}
         type="button"
-        title={`${label}${progress ? ` (${progress.done}/${progress.total})` : ""}`}
+        title={compact ? `${label}${progress ? ` (${progress.done}/${progress.total})` : ""}` : undefined}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-haspopup="dialog"

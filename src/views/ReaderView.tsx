@@ -159,6 +159,7 @@ export function ReaderView({
   const { showToast } = useToast();
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const settingsDialogRef = useRef<HTMLDivElement>(null);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
@@ -240,6 +241,16 @@ export function ReaderView({
       unlistenPromise.then((fn) => fn()).catch(() => {});
     };
   }, []);
+
+  // Move focus into the typography popover when opened and restore focus on close.
+  useEffect(() => {
+    if (!showSettings) return;
+    const opener = document.activeElement as HTMLElement | null;
+    settingsDialogRef.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, [showSettings]);
 
   // Reader-specific keyboard shortcuts: T typography, C chapters, M chrome, J/K scroll, Esc overlays.
   useEffect(() => {
@@ -640,9 +651,11 @@ export function ReaderView({
       {/* Typography & reader settings popover with live chapter preview */}
       {showSettings && (
         <div
+          ref={settingsDialogRef}
           role="dialog"
           aria-label="Typography & reader settings"
-          className="absolute right-5 top-[60px] z-30 max-h-[calc(100vh-80px)] w-[356px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+          tabIndex={-1}
+          className="absolute right-5 top-[60px] z-30 max-h-[calc(100vh-80px)] w-[356px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 text-[var(--text-primary)] shadow-2xl outline-none animate-modal-enter"
         >
           {/* Pinned live chapter preview card matching Android ReaderPreviewCard */}
           <div
@@ -1084,7 +1097,16 @@ function TocDrawer({
   onClose: () => void;
 }) {
   const [filter, setFilter] = useState("");
+  const drawerRef = useRef<HTMLElement>(null);
   const scrollParentRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    drawerRef.current?.focus();
+    return () => {
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
 
   const visibleChapters = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -1112,9 +1134,11 @@ function TocDrawer({
 
   return (
     <aside
+      ref={drawerRef}
       role="dialog"
       aria-label="Chapters"
-      className="absolute bottom-0 right-0 top-[52px] z-30 flex w-[348px] max-w-full flex-col border-l border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+      tabIndex={-1}
+      className="absolute bottom-0 right-0 top-[52px] z-30 flex w-[348px] max-w-full flex-col border-l border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xl outline-none animate-modal-enter"
     >
       <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
         <div>
