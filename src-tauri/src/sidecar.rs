@@ -103,7 +103,13 @@ impl SidecarManager {
             snap.generation = my_gen;
         }
 
-        let resource_dir = self.app.path().resource_dir().ok();
+        // Installed Windows builds get a `\\?\` path here, and Java cannot expand a class path wildcard in one.
+        let resource_dir = self
+            .app
+            .path()
+            .resource_dir()
+            .ok()
+            .map(|dir| dunce::simplified(&dir).to_path_buf());
         let lib_dir = resolve_sidecar_lib_dir(resource_dir.as_ref())?;
         let classpath = format!("{}/*", lib_dir.to_string_lossy());
         let java_bin = resolve_java_bin(resource_dir.as_ref());

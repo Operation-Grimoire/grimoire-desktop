@@ -30,7 +30,9 @@ import type {
   ReaderTextAlign,
   ThemeMode,
 } from "../api/types";
-import { clearCoverCache, getStorageInfo, openDataFolder, rpc, type StorageInfo } from "../api/client";
+import { clearCoverCache, getStorageInfo, openDataFolder, openExternalUrl, rpc, type StorageInfo } from "../api/client";
+import { releaseNotesUrl, type AppUpdate } from "../api/appUpdate";
+import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { BackupSection } from "../components/BackupSection";
@@ -81,11 +83,13 @@ const READER_THEME_SWATCHES: { id: ReaderColorTheme; label: string; bg: string; 
 
 export function SettingsView({
   state,
+  appUpdate,
   resolvedDark,
   hostApi,
   onOpenShortcuts,
 }: {
   state: ReaderState;
+  appUpdate: AppUpdate;
   resolvedDark: boolean;
   hostApi: string | null;
   onOpenShortcuts: () => void;
@@ -250,7 +254,8 @@ export function SettingsView({
                       Grimoire Desktop
                     </div>
                     <div className="select-text text-[12px] text-[var(--text-secondary)] tabular-nums">
-                      Version 0.1.0{hostApi ? ` · Extensions API ${hostApi}` : ""}
+                      {appUpdate.version ? `Version ${appUpdate.version}` : "Version unavailable"}
+                      {hostApi ? ` · Extensions API ${hostApi}` : ""}
                     </div>
                   </div>
                 </div>
@@ -273,6 +278,12 @@ export function SettingsView({
                   </button>
                 </div>
               </div>
+              <AppUpdateRows
+                update={appUpdate}
+                offline={state.offline}
+                autoCheck={desktopPrefs.autoCheckAppUpdates}
+                onAutoCheckChange={(autoCheckAppUpdates) => updateDesktopPrefs({ autoCheckAppUpdates })}
+              />
             </div>
           </section>
         </div>
@@ -280,6 +291,81 @@ export function SettingsView({
 
       {showStats && <LibraryStatsModal state={state} onClose={() => setShowStats(false)} />}
     </div>
+  );
+}
+
+function AppUpdateRows({
+  update,
+  offline,
+  autoCheck,
+  onAutoCheckChange,
+}: {
+  update: AppUpdate;
+  offline: boolean;
+  autoCheck: boolean;
+  onAutoCheckChange: (on: boolean) => void;
+}) {
+  const next = update.availableVersion;
+  const status = !update.canUpdate
+    ? "Development builds are not updated in the app."
+    : update.error
+      ? update.error
+      : next
+        ? `Version ${next} is ready to install.`
+        : update.phase === "checking"
+          ? "Checking for updates…"
+          : offline
+            ? "Turn off offline mode to check for updates."
+            : update.phase === "current"
+              ? "You have the latest version."
+              : "Updates are checked against the alpha channel.";
+
+  return (
+    <>
+      <SettingRow
+        title="App updates"
+        subtitle={
+          <span role="status" className={update.error ? "text-[var(--danger)]" : undefined}>
+            {status}
+          </span>
+        }
+      >
+        <div className="flex shrink-0 items-center gap-2">
+          {next && (
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(releaseNotesUrl(next)).catch(() => {})}
+              className="h-8 rounded-full px-2.5 text-[12px] font-medium text-[var(--accent)] hover:underline"
+            >
+              What’s new
+            </button>
+          )}
+          {next ? (
+            <AppUpdateButton update={update} variant="pill" />
+          ) : (
+            <button
+              type="button"
+              disabled={!update.canUpdate || offline || update.phase === "checking"}
+              onClick={() => void update.check()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${update.phase === "checking" ? "animate-spin" : ""}`} />
+              Check now
+            </button>
+          )}
+        </div>
+      </SettingRow>
+      <SettingRow
+        title="Check for app updates automatically"
+        subtitle="Looks shortly after launch and every 6 hours. Nothing installs until you choose to."
+      >
+        <ToggleSwitch
+          label="Check for app updates automatically"
+          checked={autoCheck}
+          onChange={onAutoCheckChange}
+        />
+      </SettingRow>
+    </>
   );
 }
 
