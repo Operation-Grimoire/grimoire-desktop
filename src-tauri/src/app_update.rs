@@ -56,7 +56,9 @@ fn describe(error: &Error) -> String {
             "This update is not available for your system yet.".into()
         }
         Error::AuthenticationFailed => "The update was not authorized.".into(),
-        _ => "Could not update Grimoire. Try again, or download the new version from GitHub.".into(),
+        _ => {
+            "Could not update Grimoire. Try again, or download the new version from GitHub.".into()
+        }
     }
 }
 
@@ -102,10 +104,7 @@ pub async fn check_app_update(
         .map_err(|e| describe(&e))?;
 
     let version = update.as_ref().map(|u| u.version.clone());
-    *updates
-        .available
-        .lock()
-        .map_err(|_| STATE_ERROR)? = update;
+    *updates.available.lock().map_err(|_| STATE_ERROR)? = update;
     Ok(version)
 }
 
