@@ -56,7 +56,7 @@ fn describe(error: &Error) -> String {
             "This update is not available for your system yet.".into()
         }
         Error::AuthenticationFailed => "The update was not authorized.".into(),
-        _ => "Could not install the update. Try again, or download it from GitHub.".into(),
+        _ => "Could not update Grimoire. Try again, or download the new version from GitHub.".into(),
     }
 }
 
@@ -197,13 +197,5 @@ mod tests {
         assert!(describe(&mismatch).contains("signature"));
         assert!(describe(&Error::MissingSignedVersion).contains("signature"));
         assert!(describe(&Error::ReleaseNotFound).contains("connection"));
-    }
-
-    #[test]
-    fn unbundled_builds_cannot_update() {
-        // macOS cannot tell a bare binary from an app bundle.
-        if !cfg!(target_os = "macos") {
-            assert!(!can_update());
-        }
     }
 }

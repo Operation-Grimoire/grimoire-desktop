@@ -114,7 +114,7 @@ impl SidecarManager {
         let classpath = format!("{}/*", lib_dir.to_string_lossy());
         let java_bin = resolve_java_bin(resource_dir.as_ref());
 
-        // scripts/smoke-app.mjs reads this line and the ready line below.
+        // scripts/smoke-app.mjs reads the starting, ready and exited lines.
         eprintln!("[sidecar] starting {}", java_bin.display());
         let mut cmd = Command::new(&java_bin);
         cmd.arg("-Djava.awt.headless=true")
@@ -289,6 +289,7 @@ impl SidecarManager {
                         .map(|s| s.ready)
                         .unwrap_or(false);
                     let (summary, details) = reader_mgr.exit_summary(was_ready);
+                    eprintln!("[sidecar] exited: {summary}");
                     if let Ok(mut snap) = reader_mgr.snapshot.lock() {
                         if snap.generation != my_gen {
                             return;

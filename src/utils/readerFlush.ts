@@ -7,7 +7,7 @@ export function registerReaderFlush(fn: ReaderFlush | null) {
   activeFlush = fn;
 }
 
-/** Resolves once the engine has the position. Navigation need not wait: RPCs are handled in order. */
+/** Resolves once the engine has the position. Await it before anything that stops the engine. */
 export function flushReaderBeforeNavigate(): Promise<void> | void {
   return activeFlush?.();
 }

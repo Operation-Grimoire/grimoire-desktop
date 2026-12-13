@@ -23,12 +23,16 @@ createInterface({ input: app.stderr }).on("line", (line) => {
   console.error(line);
   if (line.startsWith("[sidecar] starting ")) java = line.slice("[sidecar] starting ".length);
   if (line === "[sidecar] ready") ready = true;
+  if (line.startsWith("[sidecar] exited")) failure ??= line;
 });
 
 for (let i = 0; i < 120 && !failure && !ready; i++) await sleep(500);
 if (!failure && !ready) failure = "The engine was not ready within 60 seconds.";
 // The app falls back to a system Java, which would hide a missing bundled one.
 if (!failure && !/[\\/]jre[\\/]bin[\\/]java(\.exe)?$/.test(java ?? "")) failure = `Not using the bundled Java: ${java}`;
+
+// Catch an app or engine that starts and then falls over.
+if (!failure) await sleep(3000);
 
 app.removeAllListeners("exit");
 app.kill();
