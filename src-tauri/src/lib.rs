@@ -1,3 +1,4 @@
+mod app_update;
 mod sidecar;
 mod window_state;
 
@@ -172,6 +173,8 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(app_update::AppUpdates::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 window_state::restore(app.handle(), &window);
@@ -204,7 +207,11 @@ pub fn run() {
             restart_sidecar,
             open_external_url,
             get_storage_info,
-            open_data_folder
+            open_data_folder,
+            app_update::get_app_version,
+            app_update::check_app_update,
+            app_update::download_app_update,
+            app_update::install_app_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building Grimoire Desktop");

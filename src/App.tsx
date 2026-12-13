@@ -3,9 +3,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
+import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
+import { AppUpdateButton } from "./components/AppUpdateButton";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -64,6 +66,11 @@ export default function App() {
 
   // New-chapter notifications from library updates.
   useChapterAlerts(state?.chapterAlerts);
+
+  // Runs without engine state too, so an update can still rescue a build whose engine won't start.
+  const appUpdate = useAppUpdate({
+    autoCheck: desktopPrefs.autoCheckAppUpdates && !state?.offline,
+  });
 
   // Track OS dark mode changes.
   useEffect(() => {
@@ -409,6 +416,16 @@ export default function App() {
             <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
             {restarting ? "Restarting…" : "Retry startup"}
           </button>
+          {appUpdate.availableVersion && (
+            <div className="mt-3 flex flex-col items-center gap-2">
+              <AppUpdateButton update={appUpdate} variant="pill" />
+              {appUpdate.error && (
+                <p role="alert" className="text-[12px] text-[var(--danger)]">
+                  {appUpdate.error}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -509,6 +526,7 @@ export default function App() {
         <>
           <Sidebar
             state={state}
+            appUpdate={appUpdate}
             activeSection={activeSection}
             compact={desktopPrefs.sidebarCompact}
             onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
@@ -539,6 +557,7 @@ export default function App() {
             {state.view === "SETTINGS" && (
               <SettingsView
                 state={state}
+                appUpdate={appUpdate}
                 resolvedDark={resolvedDark}
                 hostApi={hostApi}
                 onOpenShortcuts={() => setShowShortcuts(true)}

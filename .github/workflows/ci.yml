@@ -47,6 +47,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - run: npm test
 
   tauri:
     name: Rust / Tauri (${{ matrix.os }})
@@ -74,8 +75,8 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      - name: Cargo check & clippy
+      - name: Cargo clippy & test
         working-directory: src-tauri
         run: |
-          cargo check
-          cargo clippy -- -D warnings
+          cargo clippy --all-targets -- -D warnings
+          cargo test

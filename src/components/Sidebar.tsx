@@ -14,7 +14,9 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useRef, type Ref } from "react";
+import type { AppUpdate } from "../api/appUpdate";
 import type { ReaderState, ViewName } from "../api/types";
+import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
 
 const MOD_KEY =
@@ -24,6 +26,7 @@ const MOD_KEY =
 
 interface SidebarProps {
   state: ReaderState;
+  appUpdate: AppUpdate;
   activeSection: ViewName;
   compact: boolean;
   onToggleCompact: () => void;
@@ -34,6 +37,7 @@ interface SidebarProps {
 
 export function Sidebar({
   state,
+  appUpdate,
   activeSection,
   compact,
   onToggleCompact,
@@ -173,6 +177,8 @@ export function Sidebar({
           )}
         </button>
       )}
+
+      <AppUpdateButton update={appUpdate} variant={compact ? "sidebar-compact" : "sidebar"} />
 
       <TaskMenu
         state={state}

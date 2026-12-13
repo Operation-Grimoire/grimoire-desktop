@@ -1,61 +1,84 @@
 name: Release Desktop
 
+# Run from main to publish the next alpha: `gh workflow run release.yml`.
+# Run from any branch with publish=false to build installers without releasing them.
 on:
-  push:
-    tags: ['v*.*.*']
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Release version tag (e.g. v0.1.0)'
-        required: true
-      prerelease:
-        description: 'Publish as prerelease'
+      version:
+        description: 'Version, e.g. 0.2.0-alpha.1. Empty picks the next alpha.'
+        required: false
+        type: string
+      publish:
+        description: 'Publish the release and offer it to installed apps'
         type: boolean
         default: true
 
 permissions:
-  contents: write
-  packages: read
+  contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
-  build-and-release:
-    name: Build installer (${{ matrix.platform }})
-    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Only publish from main
+        if: inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "Releases are published from main. Use publish=false to test a branch." >&2
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version=$(git tag | node scripts/release.mjs version "$REQUESTED")
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building $version" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: windows-latest
-            args: ''
-          - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
-          - platform: ubuntu-22.04
-            args: ''
-    runs-on: ${{ matrix.platform }}
+          - name: windows
+            runner: windows-latest
+            bundles: nsis
+          - name: macos
+            runner: macos-latest
+            bundles: app,dmg
+          # The oldest supported Ubuntu keeps the AppImage compatible with older distributions.
+          - name: linux
+            runner: ubuntu-22.04
+            bundles: appimage,deb
+    runs-on: ${{ matrix.runner }}
+    # Holds the update signing key and only admits main, so branch code never sees it.
+    environment: ${{ inputs.publish && 'release' || '' }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Resolve release tag
-        id: rel
-        shell: bash
-        env:
-          INPUT_TAG: ${{ github.event.inputs.tag || github.ref_name }}
-        run: |
-          if ! echo "$INPUT_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$'; then
-            echo "Invalid release tag: $INPUT_TAG" >&2
-            exit 1
-          fi
-          echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"
-          echo "version=${INPUT_TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Install Linux WebKitGTK dependencies
-        if: startsWith(matrix.platform, 'ubuntu')
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -64,54 +87,160 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-
       - uses: gradle/actions/setup-gradle@v4
-
-      - name: Build JVM sidecar
-        shell: bash
-        working-directory: sidecar
-        run: |
-          chmod +x gradlew
-          ./gradlew installDist --console=plain
-        env:
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Stage sidecar JARs and trimmed jlink JRE
-        shell: bash
-        run: |
-          rm -rf src-tauri/resources
-          mkdir -p src-tauri/resources/sidecar/lib
-          cp sidecar/build/install/grimoire-sidecar/lib/* src-tauri/resources/sidecar/lib/
-          jlink \
-            --add-modules java.base,java.desktop,java.sql,java.logging,java.naming,java.xml,jdk.httpserver,jdk.crypto.ec,jdk.unsupported \
-            --strip-debug \
-            --no-man-pages \
-            --no-header-files \
-            --compress=zip-6 \
-            --output src-tauri/resources/jre
-
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-
-      - run: npm ci
-
       - uses: dtolnay/rust-toolchain@stable
-
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
 
-      - name: Build Tauri bundle and upload to GitHub Release
-        uses: tauri-apps/tauri-action@v0
+      - name: Test and build JVM sidecar
+        shell: bash
+        working-directory: sidecar
+        run: |
+          chmod +x gradlew
+          ./gradlew test installDist --console=plain
         env:
+          GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stage and check the bundled runtime
+        shell: bash
+        run: |
+          bash scripts/stage-runtime.sh
+          node scripts/smoke-runtime.mjs
+
+      - run: npm ci
+
+      - name: Build installers
+        shell: bash
+        run: |
+          # linuxdeploy resolves every bundled library, and libjvm.so is not on its search path.
+          if [ "$RUNNER_OS" = Linux ]; then
+            export LD_LIBRARY_PATH="$PWD/src-tauri/resources/jre/lib/server:$PWD/src-tauri/resources/jre/lib"
+          fi
+          # Test builds get a throwaway key, so installed apps would reject them as updates.
+          if [ "$PUBLISH" != true ]; then
+            npx tauri signer generate --ci -p test -w "$RUNNER_TEMP/test.key" >/dev/null
+            TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/test.key")
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test
+          fi
+          npx tauri build --bundles ${{ matrix.bundles }} \
+            --config src-tauri/tauri.release.conf.json \
+            --config "{\"version\":\"$VERSION\"}"
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+      - name: Collect installers
+        shell: bash
+        run: |
+          mkdir out
+          cd src-tauri/target/release/bundle
+          case "$RUNNER_OS" in
+            Windows) cp nsis/*-setup.exe nsis/*-setup.exe.sig "$GITHUB_WORKSPACE/out/" ;;
+            Linux) cp appimage/*.AppImage appimage/*.AppImage.sig deb/*.deb deb/*.deb.sig "$GITHUB_WORKSPACE/out/" ;;
+            macOS)
+              cp dmg/*.dmg "$GITHUB_WORKSPACE/out/"
+              # The bundler leaves the version out of this name.
+              cp macos/Grimoire.app.tar.gz "$GITHUB_WORKSPACE/out/Grimoire_${VERSION}_aarch64.app.tar.gz"
+              cp macos/Grimoire.app.tar.gz.sig "$GITHUB_WORKSPACE/out/Grimoire_${VERSION}_aarch64.app.tar.gz.sig"
+              ;;
+          esac
+          ls -l "$GITHUB_WORKSPACE/out"
+
+      - name: Start the packaged app
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              MSYS_NO_PATHCONV=1 out/*-setup.exe /S
+              node scripts/smoke-app.mjs "$LOCALAPPDATA/Grimoire/grimoire-desktop.exe"
+              ;;
+            macOS)
+              app=src-tauri/target/release/bundle/macos/Grimoire.app
+              codesign --verify --deep --strict "$app"
+              node scripts/smoke-app.mjs "$app/Contents/MacOS/grimoire-desktop"
+              ;;
+            Linux)
+              sudo apt-get install -y xvfb ./out/*.deb
+              xvfb-run -a node scripts/smoke-app.mjs /usr/bin/grimoire-desktop
+              chmod +x out/*.AppImage
+              APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/smoke-app.mjs out/*.AppImage
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ steps.rel.outputs.tag }}
-          releaseName: 'Grimoire Desktop ${{ steps.rel.outputs.tag }}'
-          releaseBody: 'Automated Grimoire Desktop release with bundled headless JVM runtime.'
-          releaseDraft: false
-          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || contains(steps.rel.outputs.tag, '-') }}
-          args: ${{ matrix.args }} --config src-tauri/tauri.release.conf.json
+          name: installers-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  manifest:
+    name: Build update manifest
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - run: node scripts/release.mjs manifest "${{ needs.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-manifest
+          path: dist/alpha.json
+
+  publish:
+    name: Publish
+    needs: [version, manifest]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-manifest
+          path: manifest
+
+      - name: Publish release
+        run: |
+          rm dist/*.sig # Already embedded in the update manifest.
+          previous=$(git tag --list 'v*' --sort=-creatordate | head -n 1)
+          gh release create "$TAG" dist/* \
+            --draft --prerelease --target "$GITHUB_SHA" \
+            --title "Grimoire Desktop $TAG" \
+            --notes-file .github/release-notes.md \
+            --generate-notes ${previous:+--notes-start-tag "$previous"}
+          gh release edit "$TAG" --draft=false
+
+      # Last, so installed apps are only offered a release whose downloads are live.
+      - name: Offer the update to installed apps
+        run: |
+          for url in $(jq -r '.platforms[].url' manifest/alpha.json); do
+            curl -fsSIL --retry 5 --retry-all-errors -o /dev/null "$url"
+          done
+          if ! gh release view update-feed >/dev/null 2>&1; then
+            gh release create update-feed --prerelease --target "$GITHUB_SHA" \
+              --title "Update feed" \
+              --notes "Read by installed copies of Grimoire Desktop to find updates. Do not delete. Download the app from the newest version release instead."
+          fi
+          gh release upload update-feed manifest/alpha.json --clobber

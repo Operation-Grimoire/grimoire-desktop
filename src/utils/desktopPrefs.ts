@@ -28,6 +28,7 @@ export interface DesktopPrefs {
   ttsRate: number;
   ttsVoiceUri: string;
   onboardingDismissed: boolean;
+  autoCheckAppUpdates: boolean;
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -45,6 +46,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   ttsRate: 1.0,
   ttsVoiceUri: "",
   onboardingDismissed: false,
+  autoCheckAppUpdates: true,
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -81,6 +83,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       ttsRate,
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
       onboardingDismissed: rec.onboardingDismissed === true,
+      autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
     };
   } catch {
     return DEFAULT_PREFS;

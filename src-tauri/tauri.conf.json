@@ -31,6 +31,31 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all"
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "publisher": "Operation Grimoire",
+    "homepage": "https://github.com/Operation-Grimoire/grimoire-desktop",
+    "category": "Entertainment",
+    "shortDescription": "Desktop novel reader",
+    "longDescription": "Grimoire Desktop reads novels from extension sources and local EPUB or TXT files.",
+    "license": "Apache-2.0",
+    "macOS": {
+      "signingIdentity": "-"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCRTNGQkQyN0ZDMjQ2MEUKUldRT1JzSi8wdnZqU3g3M1dBOUJ1K29CbEJMdDJ1ZEZiQU5ncEpzeHBzbStrclliVkdwRVB0YWIK",
+      "endpoints": [
+        "https://github.com/Operation-Grimoire/grimoire-desktop/releases/download/update-feed/alpha.json"
+      ],
+      "requireSignedVersion": true
+    }
   }
 }
