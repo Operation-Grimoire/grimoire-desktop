@@ -170,7 +170,8 @@ pub async fn install_app_update(
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
             }
-            let _ = sidecar.restart();
+            let sidecar = Arc::clone(&sidecar);
+            let _ = tokio::task::spawn_blocking(move || sidecar.restart()).await;
         }
         return Err(message);
     }
@@ -178,7 +179,8 @@ pub async fn install_app_update(
     if let Some(window) = app.get_webview_window("main") {
         window_state::save(&app, &window);
     }
-    sidecar.shutdown();
+    let sidecar = Arc::clone(&sidecar);
+    let _ = tokio::task::spawn_blocking(move || sidecar.shutdown()).await;
     app.restart();
 }
 

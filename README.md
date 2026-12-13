@@ -47,11 +47,11 @@ Run the **Release Desktop** workflow from `main`:
 ```bash
 gh workflow run release.yml                      # next alpha of the version in tauri.conf.json
 gh workflow run release.yml -f version=0.2.0-beta.1
-gh workflow run release.yml --ref my-branch -f publish=false   # build installers only
+gh workflow run release.yml --ref my-branch -f publish=false   # test installers only
 ```
 
 It builds and checks every platform, publishes a prerelease, and then updates `alpha.json` on the `update-feed` release, which installed apps read. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
 
-Updates are signed with the `TAURI_SIGNING_PRIVATE_KEY` repository secret, and the app accepts only that key. **If the key is lost, installed copies can no longer update**, so keep a backup outside GitHub.
+Updates are signed with the `TAURI_SIGNING_PRIVATE_KEY` secret, and the app accepts only that key. It lives in the `release` environment, which only `main` can use. Test builds get a throwaway key instead. **If the key is lost, installed copies can no longer update**, so keep a backup outside GitHub.
 
-To build an installer on your own machine, run `npm run sidecar`, `bash scripts/stage-runtime.sh`, and then `npx tauri build --config src-tauri/tauri.release.conf.json` with the signing key in your environment.
+To build an installer on your own machine, run `npm run sidecar`, `bash scripts/stage-runtime.sh`, and then `npx tauri build --config src-tauri/tauri.release.conf.json` with a signing key in your environment. On Linux, also run `export LD_LIBRARY_PATH="$PWD/src-tauri/resources/jre/lib/server:$PWD/src-tauri/resources/jre/lib"` before the last step.

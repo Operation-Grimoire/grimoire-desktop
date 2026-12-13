@@ -38,7 +38,8 @@ export function useAppUpdate({ autoCheck }: { autoCheck: boolean }): AppUpdate {
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const workingRef = useRef(false);
+  const checkRef = useRef<Promise<string | null> | null>(null);
+  const installingRef = useRef(false);
   const { showToast } = useToast();
 
   useEffect(() => {
@@ -47,37 +48,36 @@ export function useAppUpdate({ autoCheck }: { autoCheck: boolean }): AppUpdate {
         setVersion(info.version);
         setCanUpdate(info.canUpdate);
       })
-      .catch(() => {});
+      .catch((err) => console.error("Could not read the app version", err));
   }, []);
 
   const runCheck = useCallback(async (background: boolean) => {
-    if (workingRef.current) return;
-    workingRef.current = true;
-    if (!background) {
-      setError(null);
-      setPhase("checking");
-    }
+    if (installingRef.current) return;
+    if (!background) setError(null);
+    // Keep offering a known update while looking for a newer one.
+    setPhase((prev) => (prev === "available" ? prev : "checking"));
     try {
-      const next = await invoke<string | null>("check_app_update");
+      checkRef.current ??= invoke<string | null>("check_app_update").finally(() => {
+        checkRef.current = null;
+      });
+      const next = await checkRef.current;
+      if (installingRef.current) return;
       setAvailableVersion(next);
       setPhase(next ? "available" : "current");
       setError(null);
     } catch (err) {
+      if (installingRef.current) return;
+      setPhase((prev) => (prev === "checking" ? "idle" : prev));
       // A failed background check is retried later; only a check the user asked for reports it.
-      if (!background) {
-        setError(messageOf(err));
-        setPhase("idle");
-      }
-    } finally {
-      workingRef.current = false;
+      if (!background) setError(messageOf(err));
     }
   }, []);
 
   const check = useCallback(() => runCheck(false), [runCheck]);
 
   const install = useCallback(async () => {
-    if (workingRef.current) return;
-    workingRef.current = true;
+    if (installingRef.current) return;
+    installingRef.current = true;
     setError(null);
     setPercent(0);
     setPhase("downloading");
@@ -88,7 +88,7 @@ export function useAppUpdate({ autoCheck }: { autoCheck: boolean }): AppUpdate {
       await invoke<void>("download_app_update", { onProgress });
       setPhase("installing");
       // Installing stops the engine, so hand it the latest reading position first.
-      flushReaderBeforeNavigate();
+      await flushReaderBeforeNavigate();
       await invoke<void>("install_app_update");
     } catch (err) {
       const message = messageOf(err);
@@ -96,7 +96,7 @@ export function useAppUpdate({ autoCheck }: { autoCheck: boolean }): AppUpdate {
       showToast(message, "error", 8000);
       setPhase("available");
     } finally {
-      workingRef.current = false;
+      installingRef.current = false;
     }
   }, [showToast]);
 

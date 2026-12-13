@@ -114,6 +114,8 @@ impl SidecarManager {
         let classpath = format!("{}/*", lib_dir.to_string_lossy());
         let java_bin = resolve_java_bin(resource_dir.as_ref());
 
+        // scripts/smoke-app.mjs reads this line and the ready line below.
+        eprintln!("[sidecar] starting {}", java_bin.display());
         let mut cmd = Command::new(&java_bin);
         cmd.arg("-Djava.awt.headless=true")
             .arg("-cp")
@@ -217,6 +219,7 @@ impl SidecarManager {
                                 snap.host_api = host_api.clone();
                                 snap.data_dir = data_dir.clone();
                             }
+                            eprintln!("[sidecar] ready");
                             let _ = app.emit(
                                 "daemon://ready",
                                 json!({

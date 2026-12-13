@@ -306,19 +306,16 @@ function AppUpdateRows({
   onAutoCheckChange: (on: boolean) => void;
 }) {
   const next = update.availableVersion;
-  const status = !update.canUpdate
-    ? "Development builds are not updated in the app."
-    : update.error
-      ? update.error
-      : next
-        ? `Version ${next} is ready to install.`
-        : update.phase === "checking"
-          ? "Checking for updates…"
-          : offline
-            ? "Turn off offline mode to check for updates."
-            : update.phase === "current"
-              ? "You have the latest version."
-              : "Updates are checked against the alpha channel.";
+  const status = (() => {
+    if (!update.version) return "The installed version could not be read.";
+    if (!update.canUpdate) return "This build was not installed from a release, so it cannot update itself.";
+    if (update.error) return update.error;
+    if (next) return `Version ${next} is ready to install.`;
+    if (update.phase === "checking") return "Checking for updates…";
+    if (offline) return "Turn off offline mode to check for updates.";
+    if (update.phase === "current") return "You have the latest version.";
+    return "Updates are checked against the alpha channel.";
+  })();
 
   return (
     <>

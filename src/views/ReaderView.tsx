@@ -607,15 +607,15 @@ export function ReaderView({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [showFind, showSettings, showToc, lightboxImage, ttsSupported, ttsOpen, showToast, stopTts]);
 
-  const pendingPositionRef = useRef<(() => void) | null>(null);
+  const pendingPositionRef = useRef<(() => Promise<void> | void) | null>(null);
 
-  const flushPendingPosition = () => {
+  const flushPendingPosition = (): Promise<void> | void => {
     if (saveTimer.current != null) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = null;
       const run = pendingPositionRef.current;
       pendingPositionRef.current = null;
-      run?.();
+      return run?.();
     }
   };
 
@@ -705,7 +705,7 @@ export function ReaderView({
           break;
         }
       }
-      void rpc("position", {
+      return rpc("position", {
         sourceId: book.sourceId,
         novelUrl: book.novelUrl,
         chapterUrl: chapter.url,

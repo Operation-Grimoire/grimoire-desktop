@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const DOWNLOADS = "https://github.com/Operation-Grimoire/grimoire-desktop/releases/download";
-const VERSION = /^\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?$/;
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-(alpha|beta|rc)\.(0|[1-9]\d*))?$/;
 
 /** Updater platform keys and the installer each one is served. */
 const PLATFORMS = {

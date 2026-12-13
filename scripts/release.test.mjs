@@ -11,6 +11,7 @@ test("the next alpha counts numerically and ignores other releases", () => {
 test("a requested version is validated", () => {
   assert.equal(resolveVersion("v0.2.0-beta.1", "0.1.0", []), "0.2.0-beta.1");
   assert.throws(() => resolveVersion("0.2", "0.1.0", []), /Invalid version/);
+  assert.throws(() => resolveVersion("0.1.0-alpha.01", "0.1.0", []), /Invalid version/);
   assert.throws(() => resolveVersion("0.2.0-alpha.1; rm", "0.1.0", []), /Invalid version/);
 });
 

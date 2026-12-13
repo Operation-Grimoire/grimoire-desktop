@@ -70,6 +70,8 @@ jobs:
             runner: ubuntu-22.04
             bundles: appimage,deb
     runs-on: ${{ matrix.runner }}
+    # Holds the update signing key and only admits main, so branch code never sees it.
+    environment: ${{ inputs.publish && 'release' || '' }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -120,10 +122,17 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             export LD_LIBRARY_PATH="$PWD/src-tauri/resources/jre/lib/server:$PWD/src-tauri/resources/jre/lib"
           fi
+          # Test builds get a throwaway key, so installed apps would reject them as updates.
+          if [ "$PUBLISH" != true ]; then
+            npx tauri signer generate --ci -p test -w "$RUNNER_TEMP/test.key" >/dev/null
+            TAURI_SIGNING_PRIVATE_KEY=$(cat "$RUNNER_TEMP/test.key")
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD=test
+          fi
           npx tauri build --bundles ${{ matrix.bundles }} \
             --config src-tauri/tauri.release.conf.json \
             --config "{\"version\":\"$VERSION\"}"
         env:
+          PUBLISH: ${{ inputs.publish }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
@@ -159,7 +168,6 @@ jobs:
               ;;
             Linux)
               sudo apt-get install -y xvfb ./out/*.deb
-              sudo rm -f /usr/bin/java # It would stand in for a missing bundled runtime.
               xvfb-run -a node scripts/smoke-app.mjs /usr/bin/grimoire-desktop
               chmod +x out/*.AppImage
               APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/smoke-app.mjs out/*.AppImage

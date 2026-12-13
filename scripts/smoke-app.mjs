@@ -1,35 +1,44 @@
-// Starts a packaged app with an empty data folder and waits for its engine to create the library.
+// Starts a packaged app with an empty data folder and waits for its engine to report ready.
 // This covers what smoke-runtime.mjs cannot: whether the installed app finds its own Java and JARs.
 // Usage: node scripts/smoke-app.mjs <executable>
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const data = mkdtempSync(join(tmpdir(), "grimoire-smoke-"));
-// Hide any system Java, which would otherwise stand in for a missing bundled one.
-const env = { ...process.env, GRIMOIRE_DATA_DIR: data, PATH: process.platform === "win32" ? "" : "/usr/bin:/bin" };
-delete env.JAVA_HOME;
-const app = spawn(resolve(process.argv[2]), [], { env, stdio: "inherit" });
+const app = spawn(resolve(process.argv[2]), [], {
+  env: { ...process.env, GRIMOIRE_DATA_DIR: data },
+  stdio: ["ignore", "inherit", "pipe"],
+});
 
+let java = null;
+let ready = false;
 let failure = null;
 app.on("error", (err) => (failure = err.message));
 app.on("exit", (code) => (failure ??= `App exited early with code ${code}`));
+createInterface({ input: app.stderr }).on("line", (line) => {
+  console.error(line);
+  if (line.startsWith("[sidecar] starting ")) java = line.slice("[sidecar] starting ".length);
+  if (line === "[sidecar] ready") ready = true;
+});
 
-let started = false;
-for (let i = 0; i < 120 && !failure && !started; i++) {
-  await sleep(500);
-  started = existsSync(join(data, "library.sqlite"));
-}
-// Catch an app or engine that starts and then falls over.
-if (started) await sleep(3000);
+for (let i = 0; i < 120 && !failure && !ready; i++) await sleep(500);
+if (!failure && !ready) failure = "The engine was not ready within 60 seconds.";
+// The app falls back to a system Java, which would hide a missing bundled one.
+if (!failure && !/[\\/]jre[\\/]bin[\\/]java(\.exe)?$/.test(java ?? "")) failure = `Not using the bundled Java: ${java}`;
+
 app.removeAllListeners("exit");
 app.kill();
-
-if (failure || !started) {
-  console.error(failure ?? "The engine did not create its library within 60 seconds.");
-  process.exit(1);
+// The engine exits when the app does, but may hold its files open for a moment.
+await sleep(2000);
+try {
+  rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+} catch (err) {
+  console.error(`Could not remove ${data}: ${err.message}`);
 }
-console.log("Packaged app OK");
-process.exit(0);
+
+console[failure ? "error" : "log"](failure ?? "Packaged app OK");
+process.exit(failure ? 1 : 0);

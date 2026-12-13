@@ -1,10 +1,13 @@
-let activeFlush: (() => void) | null = null;
+type ReaderFlush = () => Promise<void> | void;
+
+let activeFlush: ReaderFlush | null = null;
 
 /** Registers a callback that flushes pending reader position immediately before navigation RPCs. */
-export function registerReaderFlush(fn: (() => void) | null) {
+export function registerReaderFlush(fn: ReaderFlush | null) {
   activeFlush = fn;
 }
 
-export function flushReaderBeforeNavigate() {
-  activeFlush?.();
+/** Resolves once the engine has the position. Navigation need not wait: RPCs are handled in order. */
+export function flushReaderBeforeNavigate(): Promise<void> | void {
+  return activeFlush?.();
 }

@@ -33,5 +33,5 @@ child.on("exit", (code) => {
 });
 createInterface({ input: child.stdout }).on("line", (line) => {
   pending.delete(JSON.parse(line).type);
-  if (pending.size === 0) child.stdin.end('{"method":"shutdown"}\n');
+  if (pending.size === 0 && !child.stdin.writableEnded) child.stdin.end('{"method":"shutdown"}\n');
 });

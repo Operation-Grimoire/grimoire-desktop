@@ -36,11 +36,14 @@ export function AppUpdateButton({
     <>
       <button
         type="button"
-        disabled={working}
+        // Not `disabled`: the dialog returns keyboard focus here as the download starts.
+        aria-disabled={working}
         title={working ? label : `Update to ${update.availableVersion}`}
         aria-label={variant === "sidebar-compact" ? label : undefined}
-        onClick={() => setConfirming(true)}
-        className={`flex shrink-0 items-center bg-[var(--accent)] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-70 ${layout}`}
+        onClick={() => {
+          if (!working) setConfirming(true);
+        }}
+        className={`flex shrink-0 items-center bg-[var(--accent)] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-70 ${layout}`}
       >
         <Icon className={`h-3.5 w-3.5 shrink-0 ${working ? "animate-spin" : ""}`} />
         {variant !== "sidebar-compact" && <span className="truncate tabular-nums">{label}</span>}
