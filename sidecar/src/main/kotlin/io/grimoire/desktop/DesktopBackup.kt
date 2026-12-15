@@ -210,6 +210,25 @@ private fun canonicalImportedNovel(n: JSONObject): JSONObject {
 }
 
 /**
+ * A backup entry for an imported book that is stored here, in the chapters the book has here. The
+ * file gives an imported book its chapters, so a backup never adds one. A backup written before
+ * the book's chapters were keyed by the table of contents names them `<url>/<n>`: that is the
+ * book's n-th chapter, the same one the upgrade renamed (see `LocalLibrary.upgradeNumberedChapters`).
+ */
+internal fun BackupNovel.onImportedBook(book: SavedBook): BackupNovel {
+    val known = book.chapters.mapTo(HashSet()) { it.url }
+    val numbered = Regex(Regex.escape(book.key.url) + "/([1-9][0-9]{0,8})")
+    fun chapter(url: String): String? = url.takeIf { it in known }
+        ?: numbered.matchEntire(url)?.let { book.chapters.getOrNull(it.groupValues[1].toInt() - 1)?.url }
+    return copy(
+        chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
+        readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),
+        progress = progress.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
+        resumeChapterUrl = resumeChapterUrl?.let(::chapter),
+    )
+}
+
+/**
  * Writes a version-2 backup Android can restore: library novels plus any novel with read
  * chapters or progress. Written to a temporary file
  * first so an interrupted save never leaves a truncated backup behind.

@@ -458,8 +458,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             var added = 0
             var marked = 0
             val restored = contents.novels.filter { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID || book(it.key) != null }
-            for (entry in restored) {
-                val old = book(entry.key)
+            for (backup in restored) {
+                val old = book(backup.key)
+                val entry = if (backup.key.sourceId == ANDROID_LOCAL_SOURCE_ID) backup.onImportedBook(checkNotNull(old)) else backup
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
                 for (url in entry.readChapters - stored.readChapters) {

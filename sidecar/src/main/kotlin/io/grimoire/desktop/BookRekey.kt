@@ -8,6 +8,9 @@ import io.grimoire.reading.storage.encodeReadingCheckpoint
 import io.grimoire.reading.storage.encodeReadingStateRecord
 import java.sql.Connection
 
+/** Marks a chapter URL in the middle of a move. No real URL holds a NUL. */
+private const val MOVING = "\u0000moving:"
+
 /** Tables with one row per chapter of a book, keyed (source_id, novel_url, chapter_url). */
 private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "opened_history", "library_updates", "download_queue")
 
@@ -39,19 +42,22 @@ internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String
     for (url in receipts) if (from != to || chapter(url) != url) {
         execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", from.sourceId, from.url, url)
     }
+    val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
     for (table in CHAPTER_TABLES) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
-        for (url in urls) {
-            val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
-            val target = chapter(url)
-            if (target == null) {
-                execute("DELETE FROM $table $where", from.sourceId, from.url, url)
-                continue
-            }
-            if (from == to && target == url) continue
-            val key = ChapterKey(to, target)
-            execute("UPDATE $table SET source_id=?, novel_url=?, chapter_url=? $where", to.sourceId, to.url, target,
+        val targets = urls.associateWith(chapter)
+        for ((url, target) in targets) if (target == null) execute("DELETE FROM $table $where", from.sourceId, from.url, url)
+        val kept = targets.mapNotNull { (url, target) -> target?.let { url to it } }
+        require(kept.map { it.second }.toSet().size == kept.size) { "Two chapters of a book would share one URL" }
+        val moving = kept.filter { (url, target) -> from != to || target != url }
+        // Through a URL no chapter has, so one chapter can take the URL another is leaving.
+        for ((url, target) in moving) {
+            execute("UPDATE $table SET source_id=?, novel_url=?, chapter_url=? $where", to.sourceId, to.url, MOVING + target,
                 from.sourceId, from.url, url)
+        }
+        for ((_, target) in moving) {
+            execute("UPDATE $table SET chapter_url=? $where", target, to.sourceId, to.url, MOVING + target)
+            val key = ChapterKey(to, target)
             // These two carry their key inside the stored state as well.
             when (table) {
                 "reading_states" -> query("SELECT state FROM reading_states $where", to.sourceId, to.url, target) { it.getString(1) }

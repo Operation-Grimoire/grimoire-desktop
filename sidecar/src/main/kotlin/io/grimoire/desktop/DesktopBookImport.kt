@@ -163,16 +163,17 @@ private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, Lis
     // The first table-of-contents entry for each document: its label and its target, `path#fragment`.
     val toc = LinkedHashMap<String, TocEntry>()
     fun tocEntry(from: String, href: String, label: String) {
-        val page = archivePath(from, href) ?: return
+        // `#section` points into the document that holds the link.
+        val page = (if (href.startsWith("#")) from else archivePath(from, href)) ?: return
         val fragment = runCatching { URI(href.replace(" ", "%20")).fragment }.getOrNull()?.takeIf(String::isNotEmpty)
         toc.putIfAbsent(page, TocEntry(label, if (fragment == null) page else "$page#$fragment"))
     }
-    manifest.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { item ->
+    manifest.firstOrNull { "nav" in it.attr("properties").split(WHITESPACE) }?.let { item ->
         val entry = archivePath(rootFile, item.attr("href")) ?: return@let
         val html = readEntry(entry) ?: return@let
         val nav = parseEpubMarkup(html)
         // The table of contents, not the landmarks or page list, when the document marks it.
-        val tocNav = nav.select("nav").firstOrNull { "toc" in it.attr("epub:type").split(' ') }
+        val tocNav = nav.select("nav").firstOrNull { "toc" in it.attr("epub:type").split(WHITESPACE) }
         val links = tocNav?.select("a[href]")?.takeIf { it.isNotEmpty() } ?: nav.select("nav a[href]")
         links.forEach { link -> tocEntry(entry, link.attr("href"), link.text().trim()) }
     }
@@ -192,7 +193,7 @@ private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, Lis
         }
     }
     val coverId = metadata?.localElements("meta")?.firstOrNull { it.attr("name") == "cover" }?.attr("content")
-    val cover = manifest.firstOrNull { "cover-image" in it.attr("properties").split(' ') }
+    val cover = manifest.firstOrNull { "cover-image" in it.attr("properties").split(WHITESPACE) }
         ?: items[coverId]
     val images = mutableMapOf<String, EpubImage?>()
     fun image(entry: String): EpubImage? = images.getOrPut(entry) {
@@ -372,3 +373,6 @@ private fun archivePath(from: String, href: String): String? = runCatching {
 
 private fun InputStream.readLimited(max: Int): ByteArray =
     readNBytes(max + 1).also { require(it.size <= max) { "Unpacked book content exceeds 32 MB" } }
+
+/** Attributes such as `epub:type` and `properties` hold tokens separated by any whitespace. */
+private val WHITESPACE = Regex("\\s+")
