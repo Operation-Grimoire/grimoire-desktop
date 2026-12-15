@@ -13,6 +13,7 @@ import { AppUpdateButton } from "./components/AppUpdateButton";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
@@ -572,6 +573,10 @@ export default function App() {
             )}
           </main>
         </>
+      )}
+
+      {state.sourceSettings && (
+        <SourceSettingsDialog key={state.sourceSettings.sourceId} panel={state.sourceSettings} offline={state.offline} />
       )}
 
       {showShortcuts && (

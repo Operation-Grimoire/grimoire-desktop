@@ -558,10 +558,31 @@ private fun dispatchMethod(
         "setRepositoryEnabled" -> model.setRepositoryEnabled(params.getString("repository"), params.getBoolean("enabled"))
         "removeRepository" -> model.removeRepository(params.getString("repository"))
         "loadLocalExtension" -> model.load(Paths.get(params.getString("manifestPath")))
+        "openSourceSettings" -> model.openSourceSettings(params.sourceId())
+        "closeSourceSettings" -> model.closeSourceSettings()
+        "setSourcePreference" -> model.setSourcePreference(params.sourceId(), params.getString("key"),
+            if (params.has("value")) params.get("value").takeUnless { it == JSONObject.NULL } else null)
+        "resetSourcePreferences" -> model.resetSourcePreferences(params.sourceId(), params.optString("key").takeIf { it.isNotEmpty() })
+        "validateSourceSettings" -> model.validateSourceSettings(params.sourceId())
 
         else -> error("Unknown method: $method")
     }
 }
+
+private fun SourceSettingsPanel.toJson(): JSONObject = JSONObject()
+    .put("sourceId", sourceId.toString())
+    .put("pkg", pkg)
+    .put("name", name)
+    .put("canValidate", canValidate)
+    .put("problem", problem ?: JSONObject.NULL)
+    .put("validation", validation?.let { v ->
+        JSONObject().put("running", v.running).put("success", v.success).put("message", v.message ?: JSONObject.NULL)
+    } ?: JSONObject.NULL)
+    .put("fields", JSONArray(fields.map { f ->
+        JSONObject().put("key", f.key).put("type", f.type.name).put("title", f.title)
+            .put("summary", f.summary ?: JSONObject.NULL).put("default", f.default).put("value", f.value)
+            .put("isDefault", f.isDefault).put("hasValue", f.hasValue)
+    }))
 
 private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("view", view.name)
@@ -639,7 +660,9 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("sources", JSONArray(sources.map { s ->
         JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
             .put("web", s.web?.toJson() ?: JSONObject.NULL)
+            .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
     }))
+    .put("sourceSettings", sourceSettings?.toJson() ?: JSONObject.NULL)
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))
     .put("novels", JSONArray(novels.map { it.toJson() }))
     .put("book", book?.toJson(

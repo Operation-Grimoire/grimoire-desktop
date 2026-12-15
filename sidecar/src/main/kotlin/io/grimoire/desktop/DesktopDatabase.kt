@@ -74,6 +74,7 @@ internal class DesktopDatabase(
                 if (oldVersion < 8L) createDownloadQueue(connection)
                 if (oldVersion < 9L) migrateToSyncSchema(connection)
                 if (oldVersion < 10L) rekeyImportedBooks(connection)
+                if (oldVersion < 11L) connection.execute(CREATE_SOURCE_PREFERENCES)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -160,6 +161,7 @@ internal class DesktopDatabase(
                 createUpdateTables(db)
                 createDownloadQueue(db)
                 createSyncTables(db)
+                db.execute(CREATE_SOURCE_PREFERENCES)
                 db.execute("INSERT INTO settings VALUES('id',?),('phase','imported')", UUID.randomUUID().toString())
                 books.forEach { book -> db.putBook(book) }
                 // Keep only one chapter payload alive, even for libraries larger than the JVM heap.
@@ -286,7 +288,15 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 10L
+private const val DESKTOP_SCHEMA_VERSION = 11L
+
+/**
+ * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.
+ * Keyed by package so two sources never share a value; no row means the declared default.
+ */
+private const val CREATE_SOURCE_PREFERENCES = """CREATE TABLE IF NOT EXISTS source_preferences(
+    pkg TEXT NOT NULL, pref_key TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY(pkg,pref_key))"""
 
 /**
  * SQL9. Synced fields (membership, category, rating, title and author overrides) are columns, so

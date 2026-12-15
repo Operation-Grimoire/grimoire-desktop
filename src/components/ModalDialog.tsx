@@ -7,6 +7,8 @@ interface ModalDialogProps {
   children: ReactNode;
   footer?: ReactNode;
   widthClass?: string;
+  /** Extra attributes for the dialog element, e.g. a data hook to find it. */
+  dataAttributes?: Record<`data-${string}`, string>;
 }
 
 /**
@@ -19,6 +21,7 @@ export function ModalDialog({
   children,
   footer,
   widthClass = "w-[460px] max-w-[calc(100vw-32px)]",
+  dataAttributes,
 }: ModalDialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -61,6 +64,7 @@ export function ModalDialog({
     >
       <div
         ref={panelRef}
+        {...dataAttributes}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark } from "lucide-react";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -86,6 +86,17 @@ export function BrowseView({
           state.sources.length > 0 ? (
             <div className="flex items-center gap-1.5">
               {currentSource && <SourceWebMenu source={currentSource} offline={state.offline} />}
+              {currentSource?.configurable && (
+                <button
+                  type="button"
+                  title="Source settings"
+                  aria-label={`${currentSource.name} settings`}
+                  onClick={() => void rpc("openSourceSettings", { sourceId: currentSource.sourceId }).catch(() => {})}
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                </button>
+              )}
               {!state.globalSearch && state.browseSource && (
                 <button
                   type="button"
