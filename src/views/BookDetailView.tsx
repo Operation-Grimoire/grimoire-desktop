@@ -96,6 +96,8 @@ export function BookDetailView({
   const [editCover, setEditCover] = useState("");
   // Saving while a picked file is still being read would write the previous cover back.
   const [readingCoverFile, setReadingCoverFile] = useState(false);
+  // A picked file is saved by the engine at once, so Cancel puts back the cover the editor opened with.
+  const [coverAtOpen, setCoverAtOpen] = useState<string | null>(null);
 
   // Reset per-book local UI state when switching to a different novel.
   const bookIdentity = book ? `${book.sourceId}:${book.novelUrl}` : "";
@@ -250,7 +252,20 @@ export function BookDetailView({
     setEditGenres(book.overrides.genres?.join(", ") ?? "");
     setEditDesc(book.overrides.description ?? "");
     setEditCover(book.overrides.customCoverUrl ?? "");
+    setCoverAtOpen(book.overrides.customCoverUrl ?? null);
     setShowEditModal(true);
+  };
+
+  const cancelEdit = () => {
+    // Closing mid-read would let the pick land after the restore.
+    if (readingCoverFile) return;
+    setShowEditModal(false);
+    if ((book.overrides.customCoverUrl ?? null) === coverAtOpen) return;
+    void rpc("setBookOverrides", {
+      sourceId: book.sourceId,
+      novelUrl: book.novelUrl,
+      overrides: { ...book.overrides, customCoverUrl: coverAtOpen },
+    }).catch(() => {});
   };
 
   const chooseCoverFile = async () => {
@@ -1267,7 +1282,7 @@ export function BookDetailView({
       {showEditModal && (
         <ModalDialog
           title="Edit book metadata"
-          onClose={() => setShowEditModal(false)}
+          onClose={cancelEdit}
           widthClass="w-[500px] max-w-[calc(100vw-32px)]"
           footer={
             <>
@@ -1281,8 +1296,9 @@ export function BookDetailView({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowEditModal(false)}
-                  className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] hover:bg-[var(--row-hover)]"
+                  onClick={cancelEdit}
+                  disabled={readingCoverFile}
+                  className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] hover:bg-[var(--row-hover)] disabled:opacity-40"
                 >
                   Cancel
                 </button>
