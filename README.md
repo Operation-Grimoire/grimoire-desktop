@@ -27,7 +27,7 @@ Grimoire checks for new versions shortly after launch and every 6 hours. When on
 
 ## Development
 
-Prerequisites: Rust (`cargo`), Node.js 20+, and JDK 17+ (`java`).
+Prerequisites: Rust (`cargo`), Node.js 22.6+ (`npm test` runs TypeScript through `--experimental-strip-types`), and JDK 17+ (`java`).
 
 ```bash
 # 1. Build the headless JVM sidecar

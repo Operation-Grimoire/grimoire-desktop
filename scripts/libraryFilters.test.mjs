@@ -54,15 +54,16 @@ test("imported books split into EPUB and TXT", () => {
 });
 
 test("notify, auto-download and adult filters", () => {
-  const notify = book({ alerts: { notify: false, notifyLocked: true, autoDownload: false } });
+  const notify = book({ alerts: { notify: true, notifyLocked: false, autoDownload: false } });
+  const notifyLocked = book({ alerts: { notify: false, notifyLocked: true, autoDownload: false } });
   const auto = book({ alerts: { notify: false, notifyLocked: false, autoDownload: true } });
   const adult = book({ sourceId: "9" });
-  const all = [notify, auto, adult];
-  assert.deepEqual(filterLibrary(all, { ...defaults, notifyOnly: true }), [notify]);
+  const all = [notify, notifyLocked, auto, adult];
+  assert.deepEqual(filterLibrary(all, { ...defaults, notifyOnly: true }), [notify, notifyLocked]);
   assert.deepEqual(filterLibrary(all, { ...defaults, autoDownloadOnly: true }), [auto]);
   const adultSourceIds = new Set(["9"]);
   assert.deepEqual(filterLibrary(all, { ...defaults, adult: "ONLY", adultSourceIds }), [adult]);
-  assert.deepEqual(filterLibrary(all, { ...defaults, adult: "HIDE", adultSourceIds }), [notify, auto]);
+  assert.deepEqual(filterLibrary(all, { ...defaults, adult: "HIDE", adultSourceIds }), [notify, notifyLocked, auto]);
 });
 
 test("locked chapters count toward totals only when included", () => {

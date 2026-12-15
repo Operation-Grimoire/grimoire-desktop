@@ -17,7 +17,7 @@ interface CoverCardProps {
   userRating?: number | null;
   inLibrary?: boolean;
   /** Imported book format badge (EPUB or TXT). */
-  localType?: string | null;
+  localType?: "EPUB" | "TXT" | null;
   selectable?: boolean;
   selected?: boolean;
   onClick: () => void;
@@ -125,12 +125,11 @@ export function CoverCard({
                 <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
                 {userRating}
               </span>
-            ) : typeof totalChapters === "number" &&
-              totalChapters > 0 &&
+            ) : readableTotal > 0 &&
               downloadedCount === 0 &&
               !unreadCount ? (
               <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-                {totalChapters} ch
+                {readableTotal} ch
               </span>
             ) : null}
             {showLockedBadge && lockedCount > 0 && (

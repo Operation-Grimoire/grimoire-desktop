@@ -2020,8 +2020,11 @@ class ReaderModel(
         val now = System.currentTimeMillis()
         keys.distinct().forEach { key ->
             val book = library.book(key) ?: return@forEach
-            // Locked chapters cannot be read; unread still clears any state they carry.
-            book.chapters.filter { !read || !it.locked }.forEach { chapter ->
+            // Each reading-state write reloads the novel, so chapters already in the target state are skipped.
+            // Locked chapters cannot be read; unread still clears a read mark they carry.
+            val targets = if (read) book.chapters.filter { !it.locked && it.url !in book.readChapters }
+            else book.chapters.filter { it.url in book.readChapters }
+            targets.forEach { chapter ->
                 val chapterKey = ChapterKey(key, chapter.url)
                 val input = if (read) ReadingCompletionInput.MarkRead(chapterKey, now) else ReadingCompletionInput.MarkUnread(chapterKey)
                 readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }

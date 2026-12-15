@@ -8,6 +8,7 @@ import {
   BarChart3,
   BookCheck,
   BookX,
+  Check,
   CheckSquare,
   Download,
   EyeOff,
@@ -464,7 +465,13 @@ export function LibraryView({
               <LibraryUpdateButton
                 state={state}
                 categoryId={typeof activeCategory === "number" ? activeCategory : null}
-                label={typeof activeCategory === "number" ? "Update category" : "Update"}
+                label={
+                  typeof activeCategory === "number"
+                    ? "Update category"
+                    : activeCategory === "NONE"
+                      ? "Update library"
+                      : "Update"
+                }
               />
               <SearchPill
                 value={query}
@@ -1317,11 +1324,18 @@ export function LibraryView({
         />
       )}
 
-      {showStatsModal && <LibraryStatsModal state={state} onClose={() => setShowStatsModal(false)} />}
+      {showStatsModal && (
+        <LibraryStatsModal
+          state={state}
+          includeLockedInTotals={desktopPrefs.includeLockedInTotals}
+          onClose={() => setShowStatsModal(false)}
+        />
+      )}
 
       {/* Floating bulk selection bar */}
       {selectMode && (() => {
-        const selectedBooks = filtered.filter((b) => selectedBookKeys.has(bookKey(b)));
+        // Selection outlives filter changes, so act on every selected book, not only the ones still shown.
+        const selectedBooks = state.library.filter((b) => selectedBookKeys.has(bookKey(b)));
         const finishSelect = () => {
           setSelectMode(false);
           setSelectedBookKeys(new Set());
@@ -1520,12 +1534,14 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium capitalize transition-colors ${
+      aria-pressed={active}
+      className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium capitalize transition-colors ${
         active
           ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
           : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
       }`}
     >
+      {active && <Check className="h-3 w-3" aria-hidden />}
       {label}
     </button>
   );
