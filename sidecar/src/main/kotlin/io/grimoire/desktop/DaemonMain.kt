@@ -106,8 +106,10 @@ fun main(args: Array<String>) {
 
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
-        model.state.combine(platform.challenges.state, ::Pair).collectLatest { (state, challenge) ->
-            val json = model.clientState(state).toJson().put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+        combine(model.state, platform.challenges.state, model.novelUpdates.state, ::Triple).collectLatest { (state, challenge, nu) ->
+            val client = model.clientState(state)
+            val json = client.toJson().put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+                .put("novelUpdates", nu.toJson(client.lockedNovels))
             val payload = JSONObject().put("type", "state").put("state", json).toString()
             if (payload != lastStatePayload) {
                 lastStatePayload = payload
@@ -174,7 +176,7 @@ fun main(args: Array<String>) {
                 continue
             }
             respond {
-                if (!dispatchSourceSession(method, params, model, platform)) {
+                if (!dispatchSourceSession(method, params, model, platform) && !dispatchNovelUpdates(method, params, model)) {
                     dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
                 }
             }

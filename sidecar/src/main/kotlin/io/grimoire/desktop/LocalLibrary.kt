@@ -404,6 +404,38 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun nuBookmarks(): List<JSONObject> =
         restorableNuBookmarks(setting("nu_bookmarks")?.let(::JSONArray))
 
+    /** Saves a NovelUpdates series, or refreshes the one saved under its slug ([upsertNuBookmark]). */
+    @Synchronized internal fun saveNuBookmark(bookmark: NuBookmark): NuBookmark = write {
+        val next = upsertNuBookmark(nuBookmarks(), bookmark)
+        setSetting("nu_bookmarks", JSONArray(next).toString())
+        nuBookmarkOf(next.first { it.getString("slug") == bookmark.slug })
+    }
+
+    /** Returns whether [slug] was saved. */
+    @Synchronized internal fun removeNuBookmark(slug: String): Boolean = write {
+        val stored = nuBookmarks()
+        val next = stored.filterNot { it.getString("slug") == slug }
+        if (next.size != stored.size) setSetting("nu_bookmarks", JSONArray(next).toString())
+        next.size != stored.size
+    }
+
+    /** Novels pinned to a NovelUpdates series, one per novel. */
+    @Synchronized internal fun nuLinks(): List<NuLink> = decodeNuLinks(setting("nu_links"))
+
+    @Synchronized internal fun nuLink(key: NovelKey): NuLink? = nuLinks().firstOrNull { it.key == key }
+
+    @Synchronized internal fun setNuLink(link: NuLink) {
+        write { setSetting("nu_links", encodeNuLinks(mergeNuLinks(nuLinks(), listOf(link)))) }
+    }
+
+    /** Returns whether [key] was linked. */
+    @Synchronized internal fun removeNuLink(key: NovelKey): Boolean = write {
+        val stored = nuLinks()
+        val next = stored.filterNot { it.key == key }
+        if (next.size != stored.size) setSetting("nu_links", encodeNuLinks(next))
+        next.size != stored.size
+    }
+
     /** Every stored novel, in or out of the library. */
     @Synchronized internal fun allBooks(): List<SavedBook> = refresh()
 
@@ -598,6 +630,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             }
             if (contents.nuBookmarks.isNotEmpty()) {
                 setSetting("nu_bookmarks", JSONArray(mergeNuBookmarks(nuBookmarks(), contents.nuBookmarks)).toString())
+            }
+            if (contents.nuLinks.isNotEmpty()) {
+                setSetting("nu_links", encodeNuLinks(mergeNuLinks(nuLinks(), contents.nuLinks)))
             }
             RestoredLibrary(restored.mapTo(HashSet()) { it.key }, added, marked, contents.novels.size - restored.size)
         }
