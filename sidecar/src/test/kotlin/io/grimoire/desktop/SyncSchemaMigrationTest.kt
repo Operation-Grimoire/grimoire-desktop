@@ -58,7 +58,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(9L, db.scalar("PRAGMA user_version"))
+                assertEquals(10L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -177,7 +177,7 @@ class SyncSchemaMigrationTest {
     }
 
     /**
-     * Rewrites a version 9 store into the version 8 layout: no sync tables, a unique category name,
+     * Rewrites a store of this version into the version 8 layout: no sync tables, a unique category name,
      * and the synced fields back in the metadata JSON under the keys version 8 used.
      */
     private fun downgradeToVersionEight(dir: Path) {

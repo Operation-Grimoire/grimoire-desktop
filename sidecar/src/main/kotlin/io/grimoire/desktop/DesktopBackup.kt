@@ -136,7 +136,8 @@ internal fun readBackup(path: Path): BackupContents {
     )
 }
 
-private fun decodeBackupNovel(n: JSONObject): BackupNovel {
+private fun decodeBackupNovel(original: JSONObject): BackupNovel {
+    val n = canonicalImportedNovel(original)
     val key = NovelKey(n.getLong("sourceId"), n.getString("url"))
     val chapters = n.objects("chapters").map { c ->
         Chapter(c.getString("url"), c.optString("name"), c.optLong("uploadDate", 0L),
@@ -188,6 +189,59 @@ private fun decodeBackupNovel(n: JSONObject): BackupNovel {
             genres = n.optNullableString("overrideGenres")?.let(::splitGenres),
             customCoverUrl = n.optNullableString("customCoverUrl"),
         ),
+    )
+}
+
+/**
+ * A backup written before schema 10 names an imported book `epub:<hex>`; this version stores it
+ * as `epub:sha256:<hex>`. Read it under the new name so a restore still finds the book.
+ */
+private fun canonicalImportedNovel(n: JSONObject): JSONObject {
+    val url = n.optString("url")
+    if (n.optLong("sourceId", -1) != ANDROID_LOCAL_SOURCE_ID || !ImportedBookIdentity.isLegacy(url)) return n
+    val copy = JSONObject(n.toString()).put("url", ImportedBookIdentity.canonical(url))
+    copy.optNullableString("resumeChapterUrl")?.let { copy.put("resumeChapterUrl", ImportedBookIdentity.canonical(it)) }
+    copy.optJSONArray("chapters")?.let { chapters ->
+        for (i in 0 until chapters.length()) chapters.optJSONObject(i)?.let { c ->
+            c.optNullableString("url")?.let { c.put("url", ImportedBookIdentity.canonical(it)) }
+        }
+    }
+    return copy
+}
+
+private fun BackupNovel.namedChapters() = chapters.map { it.url } + readChapters + progress.keys + listOfNotNull(resumeChapterUrl)
+
+private fun BackupNovel.numberedChapter(url: String): Int? =
+    url.takeIf { it.startsWith("${key.url}/") }?.substring(key.url.length + 1)?.takeIf { Regex("[1-9][0-9]{0,8}").matches(it) }?.toInt()
+
+/** Whether the entry names chapters, all as `<url>/<n>`: written by a version that numbered EPUB chapters, or a TXT's. */
+internal fun BackupNovel.namesOnlyNumberedChapters(): Boolean =
+    namedChapters().let { named -> named.isNotEmpty() && named.all { numberedChapter(it) != null } }
+
+/**
+ * A backup entry for an imported book that is stored here, in the chapters the book has here. The
+ * file gives an imported book its chapters, so a backup never adds one.
+ *
+ * Before schema 10 an EPUB's chapters were `<url>/<n>`, numbered by the spine. A book whose
+ * chapters are numbered still (a TXT, or an EPUB not imported again since) matches such a backup
+ * as it is. A book whose chapters are keyed by the table of contents takes a backup that names
+ * only numbered chapters by [numbering] ([ImportedBook.numbering] as URLs, from the kept file):
+ * without it, those chapters cannot be placed and are left out. So are table-of-contents chapters
+ * for a book still numbered here: only its file says which number each one is, and it has no kept
+ * file. Importing the file again and restoring again places them.
+ */
+internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?>?): BackupNovel {
+    val urls = book.chapters.map { it.url }
+    val known = urls.toHashSet()
+    val bookNumbered = urls == urls.indices.map { "${book.key.url}/${it + 1}" }
+    val byNumber = !bookNumbered && namesOnlyNumberedChapters()
+    fun chapter(url: String): String? = if (!byNumber) url.takeIf { it in known }
+        else numberedChapter(url)?.let { numbering?.getOrNull(it - 1) }?.takeIf { it in known }
+    return copy(
+        chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
+        readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),
+        progress = progress.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
+        resumeChapterUrl = resumeChapterUrl?.let(::chapter),
     )
 }
 
