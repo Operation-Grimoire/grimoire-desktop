@@ -51,6 +51,8 @@ internal data class InstalledArtifact(
     val sha256: String,
     val libraryCoordinate: String?,
     val librarySha256: String?,
+    /** The catalog's content rating at install time; null for installs made before it was kept. */
+    val adultContent: String? = null,
 )
 
 /** [key] is the repository key that installed the package; ownership needs the same id and key. */
@@ -106,7 +108,14 @@ data class ExtensionRow(
     val availableVersion: String?,
     val status: ExtensionStatus,
     val reason: String? = null,
+    /** The index lists the source as serving adult content (PARTIAL or FULL); drives the 18+ badge and filter. */
+    val adult: Boolean = false,
 )
+
+private val ADULT_RATINGS = setOf("PARTIAL", "FULL")
+
+/** An index `adultContent` value that earns the 18+ badge. As on Android, unknown values count as NONE. */
+internal fun isAdultRating(raw: String) = raw.trim().uppercase() in ADULT_RATINGS
 
 /**
  * Repository trust, catalogs and installed artifacts (docs/desktop-extensions.md).
@@ -230,7 +239,7 @@ class ExtensionManager(
         publish(entry.artifact.sha256, sourceBytes)
 
         val artifact = InstalledArtifact(entry.metadata, entry.name, entry.lang, entry.artifact.sha256,
-            libraryEntry?.coordinate, libraryEntry?.artifact?.sha256)
+            libraryEntry?.coordinate, libraryEntry?.artifact?.sha256, entry.adultContent)
         commit(InstalledRecord(repository, record.trust.publicKey, artifact, existing?.current))
         val loaded = try {
             LocalExtension.load(sourceBytes, entry.metadata, libraryArtifact, hostApi, expectedName = entry.name)
@@ -280,6 +289,10 @@ class ExtensionManager(
     fun rows(failures: Map<String, String>): List<ExtensionRow> {
         val installed = installed().associateBy { it.pkg }
         val repositories = repositories()
+        // The rating is kept with the install, so it survives the owner being disabled or dropping the package.
+        // Installs made before that fall back to the owner's stored catalog, never to another repository's listing.
+        fun adult(record: InstalledRecord, owner: RepositoryRecord?) = record.current.adultContent?.let(::isAdultRating)
+            ?: owner?.catalog?.extensions?.firstOrNull { it.pkg == record.pkg }?.let(::isAdult) ?: false
         val rows = mutableListOf<ExtensionRow>()
         for (record in installed.values) {
             val owner = repositories.firstOrNull { it.owns(record) }
@@ -294,7 +307,7 @@ class ExtensionManager(
                 else -> ExtensionStatus.INSTALLED
             }
             rows += ExtensionRow(record.pkg, current.name, current.lang, record.repository, current.metadata.versionName,
-                offered?.versionName, status, failures[record.pkg])
+                offered?.versionName, status, failures[record.pkg], adult(record, owner))
         }
         for (repository in repositories.filter { it.enabled }) {
             val catalog = repository.catalog ?: continue
@@ -304,17 +317,19 @@ class ExtensionManager(
                     val sameVersion = existing.current.metadata.versionCode == entry.versionCode
                     if (repository.owns(existing) && sameVersion && existing.current.sha256 != entry.artifact.sha256) {
                         rows += ExtensionRow(entry.pkg, entry.name, entry.lang, repository.trust.repository, existing.current.metadata.versionName,
-                            entry.versionName, ExtensionStatus.CONFLICT, "Same version with different contents")
+                            entry.versionName, ExtensionStatus.CONFLICT, "Same version with different contents", isAdult(entry))
                     }
                     continue
                 }
                 val problem = catalog.compatibilityProblem(entry, hostApi)
                 rows += ExtensionRow(entry.pkg, entry.name, entry.lang, repository.trust.repository, null, entry.versionName,
-                    if (problem == null) ExtensionStatus.AVAILABLE else ExtensionStatus.INCOMPATIBLE, problem)
+                    if (problem == null) ExtensionStatus.AVAILABLE else ExtensionStatus.INCOMPATIBLE, problem, isAdult(entry))
             }
         }
         return rows
     }
+
+    private fun isAdult(entry: CatalogExtension) = isAdultRating(entry.adultContent)
 
     private fun load(artifact: InstalledArtifact): LocalExtension {
         val source = readArtifact(artifact.sha256)
@@ -401,7 +416,7 @@ class ExtensionManager(
         InstalledRecord(row.getString(1), row.getString(2), decode(JSONObject(row.getString(3))), row.getString(4)?.let { decode(JSONObject(it)) })
     }
 
-    private fun encode(artifact: InstalledArtifact) = JSONObject()
+    internal fun encode(artifact: InstalledArtifact) = JSONObject()
         .put("pkg", artifact.metadata.pkg).put("sourceClass", artifact.metadata.sourceClass)
         .put("versionCode", artifact.metadata.versionCode).put("versionName", artifact.metadata.versionName)
         .put("sourceVersionCode", artifact.metadata.sourceVersionCode).put("coreApi", artifact.metadata.coreApi)
@@ -409,13 +424,15 @@ class ExtensionManager(
         .put("name", artifact.name).put("lang", artifact.lang).put("sha256", artifact.sha256)
         .put("libraryCoordinate", artifact.libraryCoordinate ?: JSONObject.NULL)
         .put("librarySha256", artifact.librarySha256 ?: JSONObject.NULL)
+        .put("adultContent", artifact.adultContent ?: JSONObject.NULL)
 
-    private fun decode(json: JSONObject) = InstalledArtifact(
+    internal fun decode(json: JSONObject) = InstalledArtifact(
         ExtensionMetadata(json.getString("pkg"), json.getString("sourceClass"), json.getInt("versionCode"),
             json.getString("versionName"), json.getInt("sourceVersionCode"), json.getString("coreApi"),
             json.getJSONArray("hostLibraries").let { list -> (0 until list.length()).map(list::getString) }),
         json.getString("name"), json.getString("lang"), json.getString("sha256"),
         json.optString("libraryCoordinate").takeIf { !json.isNull("libraryCoordinate") },
         json.optString("librarySha256").takeIf { !json.isNull("librarySha256") },
+        json.optString("adultContent").takeIf { json.has("adultContent") && !json.isNull("adultContent") },
     )
 }

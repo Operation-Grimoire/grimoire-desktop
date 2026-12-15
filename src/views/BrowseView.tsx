@@ -10,6 +10,7 @@ import { FilterDrawer } from "../components/FilterDrawer";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
+import { groupSourcesByLanguage } from "../utils/extensionFilters";
 
 const MODE_META: Record<BrowseMode, { label: string; icon: typeof Flame }> = {
   POPULAR: { label: "Popular", icon: Flame },
@@ -30,13 +31,13 @@ export function BrowseView({
   const gridScrollRef = useScrollMemory(`browse:${state.browseSource ?? "none"}:${state.browseMode ?? "none"}`);
   const showSkeleton = useDelayedLoading(state.busy && state.novels.length === 0, 200);
   const pinnedSet = useMemo(() => new Set(desktopPrefs.pinnedSources), [desktopPrefs.pinnedSources]);
-  const pinnedSourcesList = useMemo(
-    () => state.sources.filter((s) => pinnedSet.has(s.sourceId)),
-    [state.sources, pinnedSet],
-  );
-  const otherSourcesList = useMemo(
-    () => state.sources.filter((s) => !pinnedSet.has(s.sourceId)),
-    [state.sources, pinnedSet],
+  const {
+    pinned: pinnedSourcesList,
+    groups: sourcesByLanguage,
+    hiddenCount: hiddenSourceCount,
+  } = useMemo(
+    () => groupSourcesByLanguage(state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource),
+    [state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource],
   );
   const currentSourcePinned = Boolean(
     !state.globalSearch && state.browseSource && pinnedSet.has(state.browseSource),
@@ -106,31 +107,28 @@ export function BrowseView({
                   className="h-8 appearance-none rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3.5 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
                 >
                   <option value="all" className="bg-[var(--bg-canvas)]">All sources</option>
-                  {pinnedSourcesList.length > 0 ? (
-                    <>
-                      <optgroup label="Pinned" className="bg-[var(--bg-canvas)]">
-                        {pinnedSourcesList.map((s) => (
-                          <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                            ★ {s.name} ({s.lang.toUpperCase()})
-                          </option>
-                        ))}
-                      </optgroup>
-                      {otherSourcesList.length > 0 && (
-                        <optgroup label="Sources" className="bg-[var(--bg-canvas)]">
-                          {otherSourcesList.map((s) => (
-                            <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                              {s.name} ({s.lang.toUpperCase()})
-                            </option>
-                          ))}
-                        </optgroup>
-                      )}
-                    </>
-                  ) : (
-                    state.sources.map((s) => (
-                      <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                        {s.name} ({s.lang.toUpperCase()})
-                      </option>
-                    ))
+                  {pinnedSourcesList.length > 0 && (
+                    <optgroup label="Pinned" className="bg-[var(--bg-canvas)]">
+                      {pinnedSourcesList.map((s) => (
+                        <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
+                          ★ {s.name} ({s.lang.toUpperCase()})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {sourcesByLanguage.map((group) => (
+                    <optgroup key={group.lang} label={group.label} className="bg-[var(--bg-canvas)]">
+                      {group.sources.map((s) => (
+                        <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
+                          {s.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                  {hiddenSourceCount > 0 && (
+                    <option disabled value="__hidden-by-language__" className="bg-[var(--bg-canvas)]">
+                      {hiddenSourceCount} hidden by content languages (set in Extensions)
+                    </option>
                   )}
                 </select>
                 <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
