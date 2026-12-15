@@ -1,0 +1,187 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.sync.ChapterProgress
+import io.grimoire.reading.sync.Choice
+import io.grimoire.reading.sync.EARLIEST_FIRST_READ
+import io.grimoire.reading.sync.EditResult
+import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.NovelOverrides
+import io.grimoire.reading.sync.NovelSnapshot
+import io.grimoire.reading.sync.PullResponse
+import io.grimoire.reading.sync.PushResponse
+import io.grimoire.reading.sync.RecordRef
+import io.grimoire.reading.sync.Rejection
+import io.grimoire.reading.sync.StampedEdit
+import io.grimoire.reading.sync.SyncDevice
+import io.grimoire.reading.sync.SyncEdit
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncRemote
+import io.grimoire.reading.sync.SyncRemoteException
+import io.grimoire.reading.sync.RemoteFailure
+
+/**
+ * One account on a sync service, in memory, shared by the installs of a test. It follows the service's
+ * rules closely enough to exercise the engines: one sequence, newest stamp wins per field group,
+ * membership by revision, deletes as tombstones and the earliest first read.
+ *
+ * This is reading-core's test double of the same name (Operation-Grimoire/grimoire
+ * `reading-core/src/test/.../sync/FakeSyncService.kt`), which reading-core does not publish, without
+ * its failure injection. The real rules are the service's own: `AndroidDesktopSyncServiceTest` runs
+ * the same installs against it.
+ */
+internal class FakeSyncService(private val clock: () -> Long = System::currentTimeMillis) {
+    private val records = HashMap<RecordRef, SyncRecord>()
+    private val addedFrom = HashMap<RecordRef, Long>()
+    private val stamps = HashMap<Pair<RecordRef, String>, Hlc>()
+    private val devices = HashSet<String>()
+    private val receipts = HashMap<String, Pair<List<StampedEdit>, PushResponse>>()
+    private var seq = 0L
+
+    /** Every edit the service took, in order: what each device sent. */
+    val pushed = ArrayList<SyncEdit>()
+
+    fun record(ref: RecordRef): SyncRecord? = records[ref]
+
+    /** Every record that is not deleted. */
+    fun live(): Map<RecordRef, SyncRecord> = records.filterValues { it !is SyncRecord.Deleted }
+
+    /** A record written by a client this test does not run, such as an older or a broken one. */
+    fun insert(record: SyncRecord) {
+        records[record.ref] = when (record) {
+            is SyncRecord.Novel -> record.copy(seq = ++seq)
+            is SyncRecord.Category -> record.copy(seq = ++seq)
+            is SyncRecord.ChapterState -> record.copy(seq = ++seq)
+            is SyncRecord.Deleted -> record.copy(seq = ++seq)
+            is SyncRecord.Other -> record.copy(seq = ++seq)
+        }
+    }
+
+    val remote = object : SyncRemote {
+        override suspend fun register(deviceId: String, device: SyncDevice) {
+            devices += deviceId
+        }
+
+        override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse {
+            if (deviceId !in devices) throw SyncRemoteException(RemoteFailure.DEVICE_NOT_REGISTERED)
+            val receipt = receipts[clientToken]
+            if (receipt != null && receipt.first != edits) throw SyncRemoteException(RemoteFailure.TOKEN_MISMATCH)
+            if (receipt != null) return receipt.second
+            val now = clock()
+            pushed += edits.map { it.edit }
+            return PushResponse(edits.map { apply(it, now) }, now).also { receipts[clientToken] = edits to it }
+        }
+
+        override suspend fun pull(deviceId: String, cursor: String?, limit: Int): PullResponse {
+            if (deviceId !in devices) throw SyncRemoteException(RemoteFailure.DEVICE_NOT_REGISTERED)
+            val head = seq
+            val from = cursor?.split('.')?.get(2)?.toLong() ?: 0L
+            val waiting = records.values.filter { it.seq in (from + 1)..head }.sortedBy { it.seq }
+            val changes = waiting.take(limit)
+            val next = if (changes.size < waiting.size) changes.last().seq else head
+            return PullResponse(changes, "c1.1.$next", next == head, clock())
+        }
+    }
+
+    private enum class Group {
+        CHANGED, SAME, LOST;
+
+        infix fun and(other: Group) = when {
+            this == CHANGED || other == CHANGED -> CHANGED
+            this == LOST || other == LOST -> LOST
+            else -> SAME
+        }
+    }
+
+    private fun apply(sent: StampedEdit, now: Long): EditResult {
+        val (edit, stamp) = sent
+        if (stamp.wallMillis > now + Hlc.MAX_AHEAD_MILLIS) return EditResult.Rejected(Rejection.CLOCK_AHEAD, now)
+        val ref = edit.target
+        val before = records[ref]
+        var group = if (before == null) Group.CHANGED else Group.SAME
+
+        fun <T> newest(field: String, current: T, value: T, set: (T) -> Unit) {
+            val at = stamps[ref to field]
+            group = group and when {
+                at == null || stamp > at -> {
+                    set(value)
+                    stamps[ref to field] = stamp
+                    Group.CHANGED
+                }
+                current == value -> Group.SAME
+                else -> Group.LOST
+            }
+        }
+
+        val after: SyncRecord = when (edit) {
+            is SyncEdit.PutNovel -> {
+                var novel = before as? SyncRecord.Novel
+                    ?: SyncRecord.Novel(edit.novelId, edit.sourceId, edit.novelUrl, false, 0, seq = 0, hlc = stamp)
+                edit.membership?.takeIf { it.inLibrary != novel.inLibrary }?.let { choice ->
+                    val current = choice.baseRevision >= novel.membershipRevision
+                    val removalWins = !choice.inLibrary && choice.baseRevision >= (addedFrom[ref] ?: 0)
+                    group = group and if (current || removalWins) {
+                        novel = novel.copy(inLibrary = choice.inLibrary, membershipRevision = novel.membershipRevision + 1)
+                        if (choice.inLibrary) addedFrom[ref] = choice.baseRevision
+                        Group.CHANGED
+                    } else Group.LOST
+                }
+                edit.snapshot?.let { value -> newest<NovelSnapshot?>("snapshot", novel.snapshot, value) { novel = novel.copy(snapshot = it) } }
+                edit.overrides?.let { value -> newest<NovelOverrides?>("overrides", novel.overrides, value) { novel = novel.copy(overrides = it) } }
+                edit.category?.let { value ->
+                    newest("category", novel.categoryId, (value as? Choice.Set)?.value) { novel = novel.copy(categoryId = it) }
+                }
+                edit.rating?.let { value ->
+                    newest("rating", novel.rating, (value as? Choice.Set)?.value) { novel = novel.copy(rating = it) }
+                }
+                novel
+            }
+            is SyncEdit.PutCategory -> {
+                // A delete is final: a later rename is answered with the deletion.
+                if (before is SyncRecord.Deleted) return EditResult.Accepted(EditResult.Outcome.SUPERSEDED, before)
+                var category = before as? SyncRecord.Category ?: SyncRecord.Category(
+                    edit.categoryId, edit.name ?: return EditResult.Rejected(Rejection.CATEGORY_NAME_REQUIRED), 0, false, 0, stamp,
+                )
+                edit.name?.let { value -> newest("name", category.name, value) { category = category.copy(name = it) } }
+                edit.order?.let { value -> newest("order", category.order, value) { category = category.copy(order = it) } }
+                edit.hidden?.let { value -> newest("hidden", category.hidden, value) { category = category.copy(hidden = it) } }
+                category
+            }
+            is SyncEdit.DeleteCategory -> {
+                if (before !is SyncRecord.Deleted) group = Group.CHANGED
+                SyncRecord.Deleted(ref, 0, stamp)
+            }
+            is SyncEdit.PutChapterState -> {
+                val first = edit.firstReadAt
+                if (first != null && (first < EARLIEST_FIRST_READ || first > stamp.wallMillis)) {
+                    return EditResult.Rejected(Rejection.INVALID_FIRST_READ)
+                }
+                var chapter = before as? SyncRecord.ChapterState
+                    ?: SyncRecord.ChapterState(edit.chapterId, edit.novelId, edit.chapterUrl, false, seq = 0, hlc = stamp)
+                edit.read?.let { value -> newest("read", chapter.read, value.read) { chapter = chapter.copy(read = it) } }
+                edit.progress?.let { value -> newest<ChapterProgress?>("progress", chapter.progress, value) { chapter = chapter.copy(progress = it) } }
+                if (first != null && (chapter.firstReadAt ?: Long.MAX_VALUE) > first) {
+                    chapter = chapter.copy(firstReadAt = first)
+                    group = Group.CHANGED
+                }
+                chapter
+            }
+        }
+        return when (group) {
+            Group.CHANGED -> {
+                val stored = after.at(++seq, checkNotNull(Hlc.newest(before?.hlc, stamp)))
+                records[ref] = stored
+                EditResult.Accepted(EditResult.Outcome.APPLIED, stored)
+            }
+            Group.SAME -> EditResult.Accepted(EditResult.Outcome.ALREADY_APPLIED, checkNotNull(before))
+            Group.LOST -> EditResult.Accepted(EditResult.Outcome.SUPERSEDED, checkNotNull(before))
+        }
+    }
+
+    private fun SyncRecord.at(seq: Long, hlc: Hlc): SyncRecord = when (this) {
+        is SyncRecord.Novel -> copy(seq = seq, hlc = hlc)
+        is SyncRecord.Category -> copy(seq = seq, hlc = hlc)
+        is SyncRecord.ChapterState -> copy(seq = seq, hlc = hlc)
+        is SyncRecord.Deleted -> copy(seq = seq, hlc = hlc)
+        is SyncRecord.Other -> copy(seq = seq, hlc = hlc)
+    }
+}

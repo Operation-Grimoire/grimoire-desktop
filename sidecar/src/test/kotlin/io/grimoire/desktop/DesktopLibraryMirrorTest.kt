@@ -676,6 +676,17 @@ class DesktopLibraryMirrorTest {
         a.save(Book(2, favorite = false))
         a.library.favorite(a.key(2), true)
         assertEquals(listOf(entered(2).copy(category = Choice.Set(id))), a.sent())
+
+        // Another device hides it. A hidden shelf is never where new books go: the mark goes, as when it is hidden here.
+        a.pull(categoryRecord(id, "Fantasy", hidden = true))
+        assertEquals(listOf(DesktopCategory(fantasy, "Fantasy", 0, isDefault = false, isHidden = true)), a.library.categories())
+        a.assertQuiet()
+        a.save(Book(3, favorite = false))
+        a.library.favorite(a.key(3), true)
+        assertNull(a.library.book(a.key(3))?.categoryId)
+        // Shown again, it is not the default category until the user says so.
+        a.pull(categoryRecord(id, "Fantasy"))
+        assertEquals(listOf(DesktopCategory(fantasy, "Fantasy", 0, isDefault = false, isHidden = false)), a.library.categories())
     }
 
     @Test fun aChaptersReadStateIsQueuedWhenItChanges() {
