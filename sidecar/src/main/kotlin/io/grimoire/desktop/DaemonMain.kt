@@ -12,6 +12,7 @@ import io.grimoire.reading.NovelKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -63,15 +64,18 @@ fun main(args: Array<String>) {
 
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
-    SourceNetwork.install(DesktopHttpPlatform(networkEnabled))
+    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME))
+    val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
+    SourceNetwork.install(platform)
 
-    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled)
+    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar) { platform.userAgent }
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
     val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
-        cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage)
+        cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
+        challenges = platform.challenges)
     options["--extension"]?.let { model.load(Paths.get(it)) }
 
     val writeLock = Any()
@@ -98,8 +102,9 @@ fun main(args: Array<String>) {
 
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
-        model.state.collectLatest { state ->
-            val payload = JSONObject().put("type", "state").put("state", model.clientState(state).toJson()).toString()
+        model.state.combine(platform.challenges.state, ::Pair).collectLatest { (state, challenge) ->
+            val json = model.clientState(state).toJson().put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+            val payload = JSONObject().put("type", "state").put("state", json).toString()
             if (payload != lastStatePayload) {
                 lastStatePayload = payload
                 synchronized(writeLock) {
@@ -129,7 +134,9 @@ fun main(args: Array<String>) {
             }
 
             try {
-                dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
+                if (!dispatchSourceSession(method, params, model, platform)) {
+                    dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
+                }
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
             } catch (failure: Exception) {
                 if (id != null) {
@@ -150,8 +157,41 @@ fun main(args: Array<String>) {
         runBlocking { runCatching { model.close() } }
         daemonScope.cancel()
         coverProxy.stop()
+        runCatching { cookieStore.close() }
     }
 }
+
+/** Source browser support: cookie import from the Tauri webview, per-source clearing and browser checks. */
+private fun dispatchSourceSession(method: String, params: JSONObject, model: ReaderModel, platform: DesktopHttpPlatform): Boolean {
+    when (method) {
+        "importBrowserCookies" -> {
+            val list = params.optJSONArray("cookies") ?: JSONArray()
+            require(list.length() <= 5_000) { "Too many cookies" }
+            val cookies = (0 until list.length()).mapNotNull { index -> list.optJSONObject(index)?.let(DesktopCookieStore::browserCookie) }
+            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() })
+        }
+        "clearSourceCookies" -> {
+            val id = params.sourceId()
+            val web = model.state.value.sources.firstOrNull { it.sourceId == id }?.web ?: error("This source has no website")
+            platform.store.clearSite(web.site)
+        }
+        "retryBrowserChallenge" -> platform.challenges.retry()
+        "dismissBrowserChallenge" -> platform.challenges.dismiss()
+        else -> return false
+    }
+    return true
+}
+
+private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
+    .put("url", url)
+    .put("site", site)
+    .put("retryable", retryable)
+
+private fun SourceWeb.toJson(): JSONObject = JSONObject()
+    .put("baseUrl", baseUrl)
+    .put("site", site)
+    .put("loginUrl", loginUrl ?: JSONObject.NULL)
+    .put("loginSuccessUrl", loginSuccessUrl ?: JSONObject.NULL)
 
 private fun dispatchMethod(
     method: String,
@@ -552,6 +592,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("positionNotice", positionNotice ?: JSONObject.NULL)
     .put("sources", JSONArray(sources.map { s ->
         JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
+            .put("web", s.web?.toJson() ?: JSONObject.NULL)
     }))
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))
     .put("novels", JSONArray(novels.map { it.toJson() }))
@@ -895,9 +936,13 @@ private fun SavedBook.toJson(
 internal class CoverProxyServer(
     private val cacheDir: Path,
     private val networkEnabled: AtomicBoolean,
+    /** The source cookie profile, so covers behind a login or Cloudflare check load too. */
+    cookieJar: okhttp3.CookieJar = okhttp3.CookieJar.NO_COOKIES,
+    private val userAgent: () -> String = { "Grimoire-Desktop/0.1" },
 ) {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
+        .cookieJar(cookieJar)
         .build()
     private var server: HttpServer? = null
     private val locks = Array(32) { Any() }
@@ -987,7 +1032,7 @@ internal class CoverProxyServer(
             }
             if (!fetch || !networkEnabled.get()) throw ImageUnavailable(503)
             if (!url.startsWith("http://") && !url.startsWith("https://")) throw ImageUnavailable(400)
-            val request = Request.Builder().url(url).header("User-Agent", "Grimoire-Desktop/0.1").build()
+            val request = Request.Builder().url(url).header("User-Agent", userAgent()).build()
             val image = client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw ImageUnavailable(response.code)
                 val body = response.body ?: throw ImageUnavailable(502)

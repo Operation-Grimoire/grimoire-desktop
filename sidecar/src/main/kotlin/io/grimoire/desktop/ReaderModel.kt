@@ -161,7 +161,14 @@ internal fun matchMigratedReadChapters(source: SavedBook, targetChapters: List<C
 }
 
 /** [adult]: the source's `@SourceInfo` declares PARTIAL or FULL adult content, as Android reads it. */
-data class BrowseSource(val sourceId: Long, val name: String, val lang: String, val adult: Boolean = false)
+data class BrowseSource(
+    val sourceId: Long,
+    val name: String,
+    val lang: String,
+    val adult: Boolean = false,
+    /** What the source browser opens and Clear cookies removes; null when the source has no website. */
+    val web: SourceWeb? = null,
+)
 
 data class ChapterDownloadProgress(
     val key: NovelKey,
@@ -209,6 +216,7 @@ class ReaderModel(
     startScheduler: Boolean = false,
     private val cacheImages: suspend (List<NovelPage>) -> Unit = {},
     private val cachedImage: (String) -> EpubImage? = { null },
+    private val challenges: BrowserChallenges? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val checkpoints = ReaderCheckpoints(checkpointDao)
@@ -392,7 +400,9 @@ class ReaderModel(
 
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
-        .map { BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent()) }
+        .map {
+            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source))
+        }
         .sortedBy { it.name.lowercase() }
 
     /** Loads the filter list when the Browse source changes, or its extension was reloaded. */
@@ -2393,6 +2403,8 @@ class ReaderModel(
                 // Extension code can fail with an Error (initializer, linkage); report it like any failure.
                 catch (failure: Throwable) {
                     resumeClaimedReader(previous)
+                    // After Verify in browser, the same action runs again with the new cookies.
+                    challenges?.failed(failure) { operate(retireReader, action) }
                     mutable.update { it.copy(error = failure.message ?: failure.javaClass.simpleName) }
                 }
                 finally { mutable.update { it.copy(busy = false) } }
