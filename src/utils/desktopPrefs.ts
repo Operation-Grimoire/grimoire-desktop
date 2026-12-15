@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { normalizeContentLanguages } from "./extensionFilters";
 
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
 export type CardSizePreset = "COMPACT" | "COMFORTABLE" | "LARGE";
@@ -70,15 +71,7 @@ export function readDesktopPrefs(): DesktopPrefs {
     const pinnedSources = Array.isArray(rec.pinnedSources)
       ? rec.pinnedSources.filter((s): s is string => typeof s === "string")
       : [];
-    const contentLanguages = Array.isArray(rec.contentLanguages)
-      ? Array.from(
-          new Set(
-            rec.contentLanguages
-              .filter((s): s is string => typeof s === "string" && s.trim() !== "")
-              .map((s) => s.trim().toLowerCase()),
-          ),
-        )
-      : [];
+    const contentLanguages = normalizeContentLanguages(rec.contentLanguages);
     const ttsRate =
       typeof rec.ttsRate === "number" && Number.isFinite(rec.ttsRate) && rec.ttsRate >= 0.5 && rec.ttsRate <= 2.5
         ? rec.ttsRate

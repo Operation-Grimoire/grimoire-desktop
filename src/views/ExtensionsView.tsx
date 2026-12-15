@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Database,
@@ -56,6 +56,8 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
   const [section, setSection] = useState<ExtensionSection>("ALL");
   const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
   const [showFilters, setShowFilters] = useState(false);
+  const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
   const [prefs, updatePrefs] = useDesktopPrefs();
   const [showRepos, setShowRepos] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
@@ -78,11 +80,14 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
 
   useEffect(() => {
     if (!showFilters) return;
+    // Keyboard users land in the popover, and Escape hands focus back to the button that opened it.
+    filterPanelRef.current?.querySelector<HTMLElement>("button")?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
       setShowFilters(false);
+      filterButtonRef.current?.focus();
     };
     const close = () => setShowFilters(false);
     window.addEventListener("keydown", onKey, true);
@@ -168,6 +173,7 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
               className="w-[210px]"
             />
             <button
+              ref={filterButtonRef}
               type="button"
               title="Filter extensions"
               aria-label="Filter extensions"
@@ -247,6 +253,7 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
       {/* Filter popover */}
       {showFilters && (
         <div
+          ref={filterPanelRef}
           onClick={(e) => e.stopPropagation()}
           role="dialog"
           aria-label="Extension filters"

@@ -10,7 +10,7 @@ import { FilterDrawer } from "../components/FilterDrawer";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
-import { languageLabel, matchesContentLanguage, normalizeLanguage } from "../utils/extensionFilters";
+import { groupSourcesByLanguage } from "../utils/extensionFilters";
 
 const MODE_META: Record<BrowseMode, { label: string; icon: typeof Flame }> = {
   POPULAR: { label: "Popular", icon: Flame },
@@ -31,35 +31,14 @@ export function BrowseView({
   const gridScrollRef = useScrollMemory(`browse:${state.browseSource ?? "none"}:${state.browseMode ?? "none"}`);
   const showSkeleton = useDelayedLoading(state.busy && state.novels.length === 0, 200);
   const pinnedSet = useMemo(() => new Set(desktopPrefs.pinnedSources), [desktopPrefs.pinnedSources]);
-  // The saved content languages (set on Extensions) narrow the picker; the open source always stays listed.
-  const languageSources = useMemo(
-    () =>
-      state.sources.filter(
-        (s) => s.sourceId === state.browseSource || matchesContentLanguage(s.lang, desktopPrefs.contentLanguages),
-      ),
-    [state.sources, state.browseSource, desktopPrefs.contentLanguages],
+  const {
+    pinned: pinnedSourcesList,
+    groups: sourcesByLanguage,
+    hiddenCount: hiddenSourceCount,
+  } = useMemo(
+    () => groupSourcesByLanguage(state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource),
+    [state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource],
   );
-  const hiddenSourceCount = state.sources.length - languageSources.length;
-  const pinnedSourcesList = useMemo(
-    () => languageSources.filter((s) => pinnedSet.has(s.sourceId)),
-    [languageSources, pinnedSet],
-  );
-  // Like Android's Browse home: unpinned sources grouped by language, groups and names sorted.
-  const sourcesByLanguage = useMemo(() => {
-    const groups = new Map<string, typeof languageSources>();
-    for (const s of languageSources) {
-      if (pinnedSet.has(s.sourceId)) continue;
-      const lang = normalizeLanguage(s.lang);
-      const list = groups.get(lang);
-      if (list) list.push(s);
-      else groups.set(lang, [s]);
-    }
-    return Array.from(groups, ([lang, list]) => ({
-      lang,
-      label: languageLabel(lang),
-      sources: list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
-    })).sort((a, b) => a.label.localeCompare(b.label));
-  }, [languageSources, pinnedSet]);
   const currentSourcePinned = Boolean(
     !state.globalSearch && state.browseSource && pinnedSet.has(state.browseSource),
   );

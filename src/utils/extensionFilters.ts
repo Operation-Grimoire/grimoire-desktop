@@ -1,4 +1,4 @@
-import type { ExtensionRow } from "../api/types";
+import type { BrowseSource, ExtensionRow } from "../api/types";
 
 /** Which extensions the screen lists, as on Android's Extensions "Show" choice. */
 export type ExtensionSection = "ALL" | "INSTALLED" | "AVAILABLE" | "UPDATES";
@@ -96,8 +96,14 @@ export function groupExtensions(rows: readonly ExtensionRow[], options: Extensio
     matchesContentLanguage(row.lang, options.contentLanguages) &&
     matchesAdult(row, options.adult);
 
-  const installed = rows.filter((r) => isInstalled(r) && matches(r)).sort(byName);
-  const available = rows.filter((r) => !isInstalled(r) && matches(r)).sort(byName);
+  // A CONFLICT row describes a package that is already installed, so its warning goes on the installed row
+  // instead of listing the package a second time under Available.
+  const conflicts = new Map(rows.filter((r) => r.status === "CONFLICT").map((r) => [r.pkg, r.reason]));
+  const installed = rows
+    .filter((r) => isInstalled(r) && matches(r))
+    .map((r) => (conflicts.has(r.pkg) && !r.reason ? { ...r, reason: conflicts.get(r.pkg) ?? null } : r))
+    .sort(byName);
+  const available = rows.filter((r) => !isInstalled(r) && r.status !== "CONFLICT" && matches(r)).sort(byName);
   const languages = Array.from(
     new Set(rows.map((r) => normalizeLanguage(r.lang)).filter((code) => !isMultiLanguage(code))),
   ).sort();
@@ -108,6 +114,59 @@ export function groupExtensions(rows: readonly ExtensionRow[], options: Extensio
     available,
     languages,
     updateCount: rows.filter((r) => r.status === "UPDATE").length,
+  };
+}
+
+/** Reads a saved content-language list: strings only, trimmed, lowercase, without blanks or repeats. */
+export function normalizeContentLanguages(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return Array.from(
+    new Set(
+      value
+        .filter((s): s is string => typeof s === "string" && s.trim() !== "")
+        .map((s) => s.trim().toLowerCase()),
+    ),
+  );
+}
+
+export interface SourcePicker<S> {
+  /** Pinned sources that pass the language filter, in source order. */
+  pinned: S[];
+  /** Unpinned sources by language: groups sorted by label, sources by name. All multi-language codes share one group. */
+  groups: { lang: string; label: string; sources: S[] }[];
+  /** Sources left out by the content-language filter. */
+  hiddenCount: number;
+}
+
+/**
+ * Browse's source picker, like Android's Browse home: the saved content languages narrow the list, the open
+ * source always stays, pinned sources come first and the rest are grouped by language.
+ */
+export function groupSourcesByLanguage<S extends Pick<BrowseSource, "sourceId" | "name" | "lang">>(
+  sources: readonly S[],
+  contentLanguages: readonly string[],
+  pinnedIds: readonly string[],
+  openSourceId: string | null,
+): SourcePicker<S> {
+  const shown = sources.filter((s) => s.sourceId === openSourceId || matchesContentLanguage(s.lang, contentLanguages));
+  const pinnedSet = new Set(pinnedIds);
+  const pinned = shown.filter((s) => pinnedSet.has(s.sourceId));
+  const groups = new Map<string, S[]>();
+  for (const s of shown) {
+    if (pinnedSet.has(s.sourceId)) continue;
+    const lang = isMultiLanguage(s.lang) ? "multi" : normalizeLanguage(s.lang);
+    const list = groups.get(lang);
+    if (list) list.push(s);
+    else groups.set(lang, [s]);
+  }
+  return {
+    pinned,
+    groups: Array.from(groups, ([lang, list]) => ({
+      lang,
+      label: languageLabel(lang),
+      sources: list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
+    })).sort((a, b) => a.label.localeCompare(b.label)),
+    hiddenCount: sources.length - shown.length,
   };
 }
 

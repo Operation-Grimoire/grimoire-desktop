@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   groupExtensions,
+  groupSourcesByLanguage,
   matchesContentLanguage,
+  normalizeContentLanguages,
   toggleContentLanguage,
 } from "../src/utils/extensionFilters.ts";
 
@@ -67,4 +69,49 @@ test("toggling a language expands 'all' first and keeps an explicit full list", 
   assert.deepEqual(toggleContentLanguage("ES", ["en"], offered), ["en", "es"]);
   assert.deepEqual(toggleContentLanguage("en", ["en"], offered), []);
   assert.deepEqual(toggleContentLanguage("ja", ["en", "es"], offered), ["en", "es", "ja"]);
+});
+
+test("a conflict warns on the installed row instead of listing the package again", () => {
+  const rows = [
+    row("a", "Alpha", "en", "INSTALLED"),
+    { ...row("a", "Alpha", "en", "CONFLICT"), reason: "Same version with different contents" },
+    row("b", "Beta", "en", "AVAILABLE"),
+  ];
+  const groups = groupExtensions(rows, { query: "", contentLanguages: [], adult: "ALL" });
+  assert.deepEqual(groups.installed.map((r) => [r.pkg, r.reason]), [["a", "Same version with different contents"]]);
+  assert.deepEqual(groups.available.map((r) => r.pkg), ["b"]);
+});
+
+test("saved content languages are trimmed, lowercased and deduplicated", () => {
+  assert.deepEqual(normalizeContentLanguages([" EN", "en", "", "  ", 4, null, "Ja"]), ["en", "ja"]);
+  assert.deepEqual(normalizeContentLanguages("en"), []);
+  assert.deepEqual(normalizeContentLanguages(undefined), []);
+});
+
+test("the Browse source picker pins, filters by language and groups the rest", () => {
+  const source = (sourceId, name, lang) => ({ sourceId, name, lang });
+  const sources = [
+    source("1", "Zeta", "en"),
+    source("2", "alpha", "en"),
+    source("3", "Kakuyomu", "ja"),
+    source("4", "Syosetu", "ja"),
+    source("5", "Multi A", "all"),
+    source("6", "Multi B", "multi"),
+    source("7", "Unknown", ""),
+    source("8", "TuNovela", "es"),
+  ];
+  const picker = groupSourcesByLanguage(sources, ["en"], ["4", "1"], "8");
+  // A pinned source in a filtered-out language stays hidden; pinned order follows the source list.
+  assert.deepEqual(picker.pinned.map((s) => s.sourceId), ["1"]);
+  // The open source stays even though Spanish is filtered out, and every multi-language code shares a group.
+  assert.deepEqual(
+    picker.groups.map((g) => [g.lang, g.sources.map((s) => s.name)]),
+    // Groups sort by label: "English", "Multiple languages", "Spanish (español)".
+    [
+      ["en", ["alpha"]],
+      ["multi", ["Multi A", "Multi B", "Unknown"]],
+      ["es", ["TuNovela"]],
+    ],
+  );
+  assert.equal(picker.hiddenCount, 2);
 });
