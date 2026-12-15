@@ -15,6 +15,10 @@ data class GlobalSearch(
     val query: String = "",
     val results: List<SourceSearchResult> = emptyList(),
     val pending: Int = 0,
+    /** Searchable sources left out because they are outside the saved content languages. */
+    val skipped: Int = 0,
+    /** The content languages this search ran with, so the client can rerun it when they change. */
+    val languages: List<String> = emptyList(),
 )
 
 /** The catalog listings a source offers, in display order. */

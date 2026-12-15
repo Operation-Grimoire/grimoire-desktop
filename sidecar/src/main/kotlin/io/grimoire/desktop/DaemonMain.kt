@@ -387,7 +387,10 @@ private fun dispatchMethod(
 
         "selectSource" -> model.selectSource(params.sourceId())
         "showGlobalSearch" -> model.showGlobalSearch()
-        "searchAllSources" -> model.searchAllSources(params.getString("query"))
+        "searchAllSources" -> model.searchAllSources(
+            params.getString("query"),
+            params.optJSONArray("languages")?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty(),
+        )
         "openSearchResult" -> model.openSearchResult(params.sourceId(), params.getString("novelUrl"))
         "openBrowsedNovel" -> model.openBrowsedNovel(
             NovelKey(params.sourceId(), params.getString("novelUrl")),
@@ -570,7 +573,8 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("browsePage", browsePage)
     .put("browseHasMore", browseHasMore)
     .put("globalSearch", globalSearch?.let { search ->
-        JSONObject().put("query", search.query).put("pending", search.pending)
+        JSONObject().put("query", search.query).put("pending", search.pending).put("skipped", search.skipped)
+            .put("languages", JSONArray(search.languages))
             .put("results", JSONArray(search.results.map { result ->
                 JSONObject().put("sourceId", result.source.sourceId.toString()).put("name", result.source.name)
                     .put("error", result.error ?: JSONObject.NULL).put("novels", JSONArray(result.novels.map { it.toJson() }))

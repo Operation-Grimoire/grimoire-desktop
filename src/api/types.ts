@@ -415,6 +415,10 @@ export interface ReaderState {
   globalSearch: {
     query: string;
     pending: number;
+    /** Searchable sources left out by the saved content languages. */
+    skipped: number;
+    /** The content languages the search ran with. */
+    languages?: string[];
     results: { sourceId: string; name: string; error: string | null; novels: Novel[] }[];
   } | null;
   extensionNotice: string | null;
