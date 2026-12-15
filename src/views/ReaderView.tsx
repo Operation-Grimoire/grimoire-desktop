@@ -15,15 +15,10 @@ import {
   Headphones,
   Type,
   Minus,
-  Pause,
-  Play,
   Plus,
   List,
   Lock,
   Search,
-  SkipBack,
-  SkipForward,
-  Square,
   X,
   AlignLeft,
   AlignCenter,
@@ -51,10 +46,11 @@ import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
+import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
+import { readAloudShortcut } from "../utils/readAloudVoices";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 const GRIMOIRE_RE = /\b(grimoires?)\b/gi;
-const TTS_RATES = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -276,7 +272,6 @@ export function ReaderView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const settingsDialogRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
-  const ttsSessionRef = useRef(0);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
@@ -289,12 +284,8 @@ export function ReaderView({
   const [findActiveIdx, setFindActiveIdx] = useState(0);
   const [findMatchCount, setFindMatchCount] = useState(0);
 
-  const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
-  const [ttsOpen, setTtsOpen] = useState(false);
-  const [ttsPlaying, setTtsPlaying] = useState(false);
-  const [ttsPaused, setTtsPaused] = useState(false);
-  const [ttsIdx, setTtsIdx] = useState(0);
-  const [ttsVoices, setTtsVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const speech = useReadAloud();
+  const ttsOpen = Boolean(speech?.open);
 
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
@@ -332,14 +323,9 @@ export function ReaderView({
     () => state.pages.filter((p) => p.kind === "image").map((p) => p.ordinal),
     [state.pages],
   );
-  const ttsParagraphs = useMemo(
-    () =>
-      state.pages
-        .filter((p): p is Extract<typeof p, { kind: "text" }> => p.kind === "text" && p.text.trim().length > 0)
-        .map((p) => ({ ordinal: p.ordinal, text: p.text.trim() })),
-    [state.pages],
-  );
-  const activeTtsOrdinal = ttsOpen && ttsParagraphs[ttsIdx] ? ttsParagraphs[ttsIdx].ordinal : null;
+  const speaking = speech?.phase === "playing";
+  const spokenOrdinal =
+    ttsOpen && speech?.chapter?.url === chapter?.url ? (speech?.chapter?.utterances[speech.index]?.ordinal ?? null) : null;
   const findRegex = useMemo(() => {
     const q = findQuery.trim();
     return q ? new RegExp(`(${escapeRegex(q)})`, "gi") : null;
@@ -393,130 +379,23 @@ export function ReaderView({
     };
   }, [showSettings]);
 
-  // Load available OS speech synthesis voices.
   useEffect(() => {
-    if (!ttsSupported) return;
-    const synth = window.speechSynthesis;
-    const loadVoices = () => {
-      const list = synth.getVoices();
-      if (list.length > 0) setTtsVoices(list);
-    };
-    loadVoices();
-    synth.addEventListener?.("voiceschanged", loadVoices);
-    return () => {
-      synth.removeEventListener?.("voiceschanged", loadVoices);
-    };
-  }, [ttsSupported]);
-
-  const stopTts = useCallback(() => {
-    ttsSessionRef.current += 1;
-    setTtsPlaying(false);
-    setTtsPaused(false);
-    if (ttsSupported) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore platform synthesis errors.
-      }
-    }
-  }, [ttsSupported]);
-
-  const pauseTts = useCallback(() => {
-    if (!ttsSupported) return;
-    try {
-      window.speechSynthesis.pause();
-      setTtsPlaying(false);
-      setTtsPaused(true);
-    } catch {
-      stopTts();
-    }
-  }, [ttsSupported, stopTts]);
-
-  const speakParagraphAt = useCallback(
-    (index: number, rateOverride?: number, voiceUriOverride?: string) => {
-      if (!ttsSupported) return;
-      if (index < 0 || index >= ttsParagraphs.length) {
-        stopTts();
-        return;
-      }
-      const session = ++ttsSessionRef.current;
-      const synth = window.speechSynthesis;
-      try {
-        synth.cancel();
-      } catch {
-        // Ignore cancel errors.
-      }
-      const entry = ttsParagraphs[index];
-      setTtsIdx(index);
-      setTtsPaused(false);
-      setTtsPlaying(true);
-
-      const el = scrollRef.current?.querySelector<HTMLElement>(`[data-ordinal="${entry.ordinal}"]`);
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
-
-      const rate = rateOverride ?? desktopPrefs.ttsRate;
-      const voiceUri = voiceUriOverride ?? desktopPrefs.ttsVoiceUri;
-      const utterance = new SpeechSynthesisUtterance(entry.text);
-      utterance.rate = rate;
-      if (voiceUri) {
-        const chosen = ttsVoices.find((v) => v.voiceURI === voiceUri);
-        if (chosen) utterance.voice = chosen;
-      }
-      utterance.onend = () => {
-        if (ttsSessionRef.current !== session) return;
-        if (index + 1 < ttsParagraphs.length) {
-          speakParagraphAt(index + 1, rate, voiceUri);
-        } else {
-          setTtsPlaying(false);
-          setTtsPaused(false);
-        }
-      };
-      utterance.onerror = () => {
-        if (ttsSessionRef.current !== session) return;
-        setTtsPlaying(false);
-        setTtsPaused(false);
-      };
-      synth.speak(utterance);
-    },
-    [ttsSupported, ttsParagraphs, desktopPrefs.ttsRate, desktopPrefs.ttsVoiceUri, ttsVoices, stopTts],
-  );
-
-  const resumeOrPlayTts = useCallback(() => {
-    if (!ttsSupported) return;
-    const synth = window.speechSynthesis;
-    if (ttsPaused && (synth.paused || synth.speaking)) {
-      try {
-        synth.resume();
-        setTtsPaused(false);
-        setTtsPlaying(true);
-        return;
-      } catch {
-        // Fall through to starting the paragraph fresh.
-      }
-    }
-    setTtsPaused(false);
-    speakParagraphAt(ttsIdx);
-  }, [ttsSupported, ttsPaused, speakParagraphAt, ttsIdx]);
-
-  // Cancel TTS cleanly on chapter change or unmount so speech never leaks.
-  useEffect(() => {
-    stopTts();
-    setTtsIdx(0);
     setFindActiveIdx(0);
-  }, [chapterKey, stopTts]);
+  }, [chapterKey]);
 
+  // Keep the spoken paragraph in view.
   useEffect(() => {
-    return () => {
-      ttsSessionRef.current += 1;
-      if (ttsSupported) {
-        try {
-          window.speechSynthesis.cancel();
-        } catch {
-          // Ignore cleanup errors.
-        }
-      }
-    };
-  }, [ttsSupported]);
+    if (!speaking || spokenOrdinal === null) return;
+    scrollRef.current
+      ?.querySelector<HTMLElement>(`[data-ordinal="${spokenOrdinal}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [speaking, spokenOrdinal]);
+
+  const toggleReadAloud = useCallback(() => {
+    if (!readAloud) showToast("Read aloud is unavailable on this system", "info");
+    else if (readAloud.getSnapshot().open) readAloud.close();
+    else readAloud.open();
+  }, [showToast]);
 
   // Recalculate in-chapter match count & scroll active match into view.
   useEffect(() => {
@@ -543,7 +422,7 @@ export function ReaderView({
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [showFind, findRegex, findActiveIdx, state.pages]);
 
-  // Reader-specific keyboard shortcuts: Ctrl/Cmd+F find, R TTS, T typography, C chapters, M chrome, J/K scroll, Esc overlays.
+  // Reader-specific keyboard shortcuts: Ctrl/Cmd+F find, R read aloud (P , . control it), T typography, C chapters, M chrome, J/K scroll, Esc overlays.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (lightboxImage) return;
@@ -582,16 +461,7 @@ export function ReaderView({
         setShowSettings(false);
       } else if (key === "r") {
         e.preventDefault();
-        if (!ttsSupported) {
-          showToast("Read aloud is unavailable on this system", "info");
-          return;
-        }
-        if (ttsOpen) {
-          stopTts();
-          setTtsOpen(false);
-        } else {
-          setTtsOpen(true);
-        }
+        toggleReadAloud();
       } else if (key === "m") {
         e.preventDefault();
         setChromeVisible((v) => !v);
@@ -601,11 +471,17 @@ export function ReaderView({
       } else if (key === "k" && scrollRef.current) {
         e.preventDefault();
         scrollRef.current.scrollBy({ top: -180, behavior: "smooth" });
+      } else {
+        const command = readAloudShortcut(key, ttsOpen);
+        if (!command) return;
+        e.preventDefault();
+        if (command === "toggle") readAloud?.toggle();
+        else readAloud?.step(command === "nextParagraph" ? 1 : -1);
       }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [showFind, showSettings, showToc, lightboxImage, ttsSupported, ttsOpen, showToast, stopTts]);
+  }, [showFind, showSettings, showToc, lightboxImage, ttsOpen, toggleReadAloud]);
 
   const pendingPositionRef = useRef<(() => Promise<void> | void) | null>(null);
 
@@ -636,7 +512,13 @@ export function ReaderView({
     if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
     let unlockFrame = 0;
     const frame = requestAnimationFrame(() => {
-      if (vp?.end) {
+      const spoken = readAloud?.getSnapshot();
+      if (spoken?.phase === "playing" && spoken.chapter?.url === chapter?.url) {
+        // Read-aloud opened this chapter and starts it over, whatever position was saved before.
+        const { ordinal } = spoken.chapter!.utterances[spoken.index];
+        if (spoken.index === 0) container.scrollTop = 0;
+        else container.querySelector(`[data-ordinal="${ordinal}"]`)?.scrollIntoView({ block: "center" });
+      } else if (vp?.end) {
         container.scrollTop = container.scrollHeight;
       } else if (vp && (vp.index > 0 || vp.offset > 0)) {
         const el = container.querySelector<HTMLElement>(`[data-ordinal="${vp.index}"]`);
@@ -892,17 +774,10 @@ export function ReaderView({
             <Search className="h-4 w-4" />
           </button>
 
-          {ttsSupported && (
+          {readAloud && (
             <button
               type="button"
-              onClick={() => {
-                if (ttsOpen) {
-                  stopTts();
-                  setTtsOpen(false);
-                } else {
-                  setTtsOpen(true);
-                }
-              }}
+              onClick={toggleReadAloud}
               title="Read aloud (R)"
               aria-label="Read aloud"
               aria-pressed={ttsOpen}
@@ -1461,7 +1336,7 @@ export function ReaderView({
                   if (showFind && findRegex) {
                     content = highlightSearchNode(content, findRegex, findActiveIdx, findCounter, `f-${page.ordinal}`);
                   }
-                  const isTtsActive = activeTtsOrdinal === page.ordinal;
+                  const isTtsActive = spokenOrdinal === page.ordinal;
                   return (
                     <p
                       key={page.ordinal}
@@ -1511,130 +1386,6 @@ export function ReaderView({
             </div>
         </article>
       </div>
-
-      {/* Floating native Text-to-Speech (TTS) audio player bar */}
-      {ttsOpen && ttsSupported && (
-        <div
-          role="region"
-          aria-label="Read aloud controls"
-          className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-[12px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
-        >
-          <Headphones className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              disabled={ttsIdx <= 0 || ttsParagraphs.length === 0}
-              aria-label="Previous paragraph"
-              title="Previous paragraph"
-              onClick={() => speakParagraphAt(Math.max(0, ttsIdx - 1))}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-            >
-              <SkipBack className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={ttsParagraphs.length === 0}
-              aria-label={ttsPlaying ? "Pause reading aloud" : ttsPaused ? "Resume reading aloud" : "Start reading aloud"}
-              title={ttsPlaying ? "Pause" : ttsPaused ? "Resume" : "Play"}
-              onClick={() => {
-                if (ttsPlaying) {
-                  pauseTts();
-                } else {
-                  resumeOrPlayTts();
-                }
-              }}
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-            >
-              {ttsPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current pl-0.5" />}
-            </button>
-            <button
-              type="button"
-              disabled={ttsIdx + 1 >= ttsParagraphs.length}
-              aria-label="Next paragraph"
-              title="Next paragraph"
-              onClick={() => speakParagraphAt(Math.min(ttsParagraphs.length - 1, ttsIdx + 1))}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-            >
-              <SkipForward className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={!ttsPlaying && !ttsPaused}
-              aria-label="Stop reading aloud"
-              title="Stop"
-              onClick={() => {
-                stopTts();
-                setTtsIdx(0);
-              }}
-              className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
-            >
-              <Square className="h-3 w-3 fill-current" />
-            </button>
-          </div>
-
-          <span className="text-[11.5px] tabular-nums text-[var(--text-secondary)]">
-            {ttsParagraphs.length > 0 ? `¶ ${ttsIdx + 1} / ${ttsParagraphs.length}` : "No text"}
-          </span>
-
-          <select
-            aria-label="Speech speed"
-            value={desktopPrefs.ttsRate}
-            onChange={(e) => {
-              const rate = Number(e.target.value);
-              updateDesktopPrefs({ ttsRate: rate });
-              if (ttsPlaying) {
-                speakParagraphAt(ttsIdx, rate, desktopPrefs.ttsVoiceUri);
-              } else if (ttsPaused) {
-                stopTts();
-              }
-            }}
-            className="h-7 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-          >
-            {TTS_RATES.map((r) => (
-              <option key={r} value={r} className="bg-[var(--bg-canvas)]">
-                {r}×
-              </option>
-            ))}
-          </select>
-
-          {ttsVoices.length > 0 && (
-            <select
-              aria-label="Speech voice"
-              value={desktopPrefs.ttsVoiceUri}
-              onChange={(e) => {
-                const uri = e.target.value;
-                updateDesktopPrefs({ ttsVoiceUri: uri });
-                if (ttsPlaying) {
-                  speakParagraphAt(ttsIdx, desktopPrefs.ttsRate, uri);
-                } else if (ttsPaused) {
-                  stopTts();
-                }
-              }}
-              className="h-7 max-w-[170px] truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-            >
-              <option value="" className="bg-[var(--bg-canvas)]">System voice</option>
-              {ttsVoices.map((v) => (
-                <option key={v.voiceURI} value={v.voiceURI} className="bg-[var(--bg-canvas)]">
-                  {v.name} ({v.lang})
-                </option>
-              ))}
-            </select>
-          )}
-
-          <button
-            type="button"
-            aria-label="Close read aloud"
-            title="Close (R)"
-            onClick={() => {
-              stopTts();
-              setTtsOpen(false);
-            }}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {lightboxImage && (
         <ImageLightbox
