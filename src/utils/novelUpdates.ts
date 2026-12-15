@@ -1,3 +1,4 @@
+import { currentLang, t } from "../i18n/runtime.ts";
 import type { NovelUpdatesState, NuBookInfo, NuBookmark, NuLink, NuSeries, SavedBook } from "../api/types";
 
 /** An empty state, for a daemon that has not sent NovelUpdates yet. */
@@ -60,25 +61,26 @@ export function filterBookmarks(bookmarks: NuBookmark[], query: string, sort: Bo
 /** "4.1 / 5 · 2,345 votes", or null without a rating. */
 export function formatRating(rating: number | null, votes?: number | null): string | null {
   if (rating == null || !Number.isFinite(rating)) return null;
-  const base = `${rating.toFixed(1)} / 5`;
-  return votes != null && votes > 0 ? `${base} · ${votes.toLocaleString("en-US")} ${votes === 1 ? "vote" : "votes"}` : base;
+  const base = `${rating.toLocaleString(currentLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / 5`;
+  return votes != null && votes > 0 ? `${base} · ${t("nu.votes", { count: votes })}` : base;
 }
 
 /** The label/value rows of a series' details, as Android's series screen lists them; empty values are left out. */
 export function seriesFacts(series: NuSeries): [string, string][] {
+  const yesNo = (v: boolean | null) => (v == null ? null : t(v ? "nu.yes" : "nu.no"));
   const rows: [string, string | null][] = [
-    ["Type", series.type],
-    ["Language", series.language],
-    ["Author", series.authors.join(" · ") || null],
-    ["Artist", series.artists.join(" · ") || null],
-    ["Year", series.year],
-    ["Status in origin", series.status],
-    ["Release frequency", series.releaseFrequency],
-    ["Licensed", series.licensed == null ? null : series.licensed ? "Yes" : "No"],
-    ["Completely translated", series.completelyTranslated == null ? null : series.completelyTranslated ? "Yes" : "No"],
-    ["Original publisher", series.originalPublishers.join(" · ") || null],
-    ["English publisher", series.englishPublishers.join(" · ") || null],
-    ["Reading lists", series.readingListCount == null ? null : series.readingListCount.toLocaleString("en-US")],
+    [t("nu.factType"), series.type],
+    [t("nu.factLanguage"), series.language],
+    [t("detail.fieldAuthor"), series.authors.join(" · ") || null],
+    [t("nu.factArtist"), series.artists.join(" · ") || null],
+    [t("nu.factYear"), series.year],
+    [t("nu.factStatusInOrigin"), series.status],
+    [t("nu.factReleaseFrequency"), series.releaseFrequency],
+    [t("nu.factLicensed"), yesNo(series.licensed)],
+    [t("nu.factCompletelyTranslated"), yesNo(series.completelyTranslated)],
+    [t("nu.factOriginalPublisher"), series.originalPublishers.join(" · ") || null],
+    [t("nu.factEnglishPublisher"), series.englishPublishers.join(" · ") || null],
+    [t("nu.factReadingLists"), series.readingListCount == null ? null : series.readingListCount.toLocaleString(currentLang())],
   ];
   return rows.filter((r): r is [string, string] => r[1] != null && r[1].trim() !== "");
 }

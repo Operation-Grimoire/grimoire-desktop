@@ -7,7 +7,8 @@ import { SearchPill } from "../components/SearchPill";
 import { EmptyState } from "../components/EmptyState";
 import { CoverImage } from "../components/CoverImage";
 import { ModalDialog } from "../components/ModalDialog";
-import { Chips, NuResultList, NuSearchStatus, NuSeriesDetails, RatingBadge, openOnNovelUpdates } from "../components/NovelUpdatesParts";
+import { Chips, NuResultList, NuSearchStatus, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "../components/NovelUpdatesParts";
+import { useI18n } from "../i18n";
 import {
   EMPTY_NOVEL_UPDATES,
   filterBookmarks,
@@ -24,6 +25,7 @@ const openSeries = (slug: string) => void rpc("nuOpenSeries", { slug }).catch(()
 
 /** NovelUpdates search, series pages and saved series, as Android's NovelUpdates screens. */
 export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl: string | null }) {
+  const { t, lang } = useI18n();
   const nu = state.novelUpdates ?? EMPTY_NOVEL_UPDATES;
   const [query, setQuery] = useState(nu.search.query);
   const [bookmarkQuery, setBookmarkQuery] = useState("");
@@ -47,11 +49,11 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
               className="inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
             >
               <ArrowLeft className="h-4 w-4" />
-              {nu.tab === "BOOKMARKS" ? "Saved" : "Search"}
+              {nu.tab === "BOOKMARKS" ? t("nu.saved") : t("common.search")}
             </button>
           ) : (
             <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
-              NovelUpdates
+              {t("nu.title")}
             </h1>
           )
         }
@@ -61,33 +63,33 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
               value={query}
               onChange={setQuery}
               onSubmit={submit}
-              placeholder={state.offline ? "Go online to search" : "Search NovelUpdates…"}
-              ariaLabel="Search NovelUpdates"
+              placeholder={state.offline ? t("nu.goOnlineToSearch") : t("nu.searchPlaceholder")}
+              ariaLabel={t("nu.searchLabel")}
               className="w-[260px]"
             />
           ) : !page && nu.bookmarks.length > 0 ? (
             <div className="flex items-center gap-2">
               <select
-                aria-label="Sort saved series"
+                aria-label={t("nu.sortSaved")}
                 value={sort}
                 onChange={(e) => setSort(e.target.value as BookmarkSort)}
                 className="h-8 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)]"
               >
-                <option value="ADDED_DESC">Newest first</option>
-                <option value="ADDED_ASC">Oldest first</option>
-                <option value="TITLE">Title</option>
+                <option value="ADDED_DESC">{t("nu.sortNewest")}</option>
+                <option value="ADDED_ASC">{t("nu.sortOldest")}</option>
+                <option value="TITLE">{t("library.sortTitle")}</option>
               </select>
-              <SearchPill value={bookmarkQuery} onChange={setBookmarkQuery} placeholder="Filter saved…" ariaLabel="Filter saved series" className="w-[200px]" />
+              <SearchPill value={bookmarkQuery} onChange={setBookmarkQuery} placeholder={t("nu.filterSaved")} ariaLabel={t("nu.filterSavedLabel")} className="w-[200px]" />
             </div>
           ) : null
         }
       />
 
       {!page && (
-        <div role="tablist" aria-label="NovelUpdates" className="flex items-center gap-1.5 border-b border-[var(--border-hairline)] px-6 py-2">
+        <div role="tablist" aria-label={t("nu.title")} className="flex items-center gap-1.5 border-b border-[var(--border-hairline)] px-6 py-2">
           {([
-            ["SEARCH", "Search", null],
-            ["BOOKMARKS", "Saved", nu.bookmarks.length],
+            ["SEARCH", t("common.search"), null],
+            ["BOOKMARKS", t("nu.saved"), nu.bookmarks.length],
           ] as const).map(([key, label, count]) => (
             <button
               key={key}
@@ -122,20 +124,16 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                 !nu.search.searched && (
                   <EmptyState
                     icon={Search}
-                    title="Search NovelUpdates"
-                    subtitle={
-                      state.offline
-                        ? "Go online to search NovelUpdates. Saved series stay available offline."
-                        : "Find a series to see its rating, tags, release groups and reviews, save it for later, or link it to a novel in your library."
-                    }
+                    title={t("nu.searchLabel")}
+                    subtitle={state.offline ? t("nu.searchOfflineHint") : t("nu.searchHint")}
                   />
                 )
               )}
             </>
           ) : nu.bookmarks.length === 0 ? (
-            <EmptyState icon={Bookmark} title="No saved series" subtitle="Save a NovelUpdates series from its page to keep it here." />
+            <EmptyState icon={Bookmark} title={t("nu.nothingSaved")} subtitle={t("nu.nothingSavedHint")} />
           ) : bookmarks.length === 0 ? (
-            <p className="py-3 text-[13px] text-[var(--text-secondary)]">No saved series match “{bookmarkQuery}”.</p>
+            <p className="py-3 text-[13px] text-[var(--text-secondary)]">{t("nu.noSavedMatch", { query: bookmarkQuery })}</p>
           ) : (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-4">
               {bookmarks.map((b) => (
@@ -144,19 +142,19 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                     type="button"
                     disabled={state.offline}
                     onClick={() => openSeries(b.slug)}
-                    title={state.offline ? "Go online to open this series" : b.title}
+                    title={state.offline ? t("nu.goOnlineToOpen") : b.title}
                     className="block w-full text-left disabled:cursor-default"
                   >
                     <div className="aspect-[2/3] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                       <CoverImage src={coverUrl(coverBaseUrl, b.coverUrl)} alt={b.title} />
                     </div>
                     <div className="mt-1.5 line-clamp-2 text-[12.5px] font-medium text-[var(--text-primary)]">{b.title}</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Saved {new Date(b.addedAt).toLocaleDateString()}</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">{t("nu.savedOn", { date: new Date(b.addedAt).toLocaleDateString(lang) })}</div>
                   </button>
                   <button
                     type="button"
-                    title="Remove from saved"
-                    aria-label={`Remove ${b.title} from saved`}
+                    title={t("nu.removeFromSaved")}
+                    aria-label={t("nu.removeNamedFromSaved", { title: b.title })}
                     onClick={() => void rpc("nuRemoveBookmark", { slug: b.slug }).catch(() => {})}
                     className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
                   >
@@ -173,6 +171,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
 }
 
 function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl: string | null }) {
+  const { t } = useI18n();
   const nu = state.novelUpdates ?? EMPTY_NOVEL_UPDATES;
   const page = nu.series!;
   const [linking, setLinking] = useState(false);
@@ -180,7 +179,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
     return (
       <p role="status" className="flex items-center gap-2 py-6 text-[13px] text-[var(--text-secondary)]">
         <Loader2 className="h-4 w-4 animate-spin" />
-        Loading series…
+        {t("nu.loadingSeries")}
       </p>
     );
   }
@@ -190,7 +189,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
         <span role="alert" className="mr-auto text-[var(--danger)]">{page.error}</span>
         <button type="button" className={pillClass} disabled={state.offline} onClick={() => openSeries(page.slug)}>
           <RefreshCw className="h-3.5 w-3.5" />
-          Retry
+          {t("common.retry")}
         </button>
       </div>
     );
@@ -219,32 +218,34 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" className={pillClass} onClick={() => toggleBookmark(series, saved)}>
               {saved ? <BookmarkCheck className="h-3.5 w-3.5 text-[var(--accent)]" /> : <Bookmark className="h-3.5 w-3.5" />}
-              {saved ? "Saved" : "Save"}
+              {saved ? t("nu.saved") : t("common.save")}
             </button>
             <button type="button" className={pillClass} onClick={() => setLinking(true)}>
               <Link2 className="h-3.5 w-3.5" />
-              Link to a library novel
+              {t("nu.linkToLibrary")}
             </button>
             <button type="button" className={pillClass} onClick={() => openOnNovelUpdates(series.url)}>
               <ExternalLink className="h-3.5 w-3.5" />
-              Open in browser
+              {t("common.openInBrowser")}
             </button>
           </div>
           {linked.length > 0 && (
             <div className="mt-3 text-[12px] text-[var(--text-secondary)]">
-              Linked to{" "}
-              {linked.map((b, i) => (
-                <span key={`${b.sourceId}:${b.novelUrl}`}>
-                  {i > 0 && ", "}
-                  <button
-                    type="button"
-                    className="font-medium text-[var(--accent)] hover:underline"
-                    onClick={() => void rpc("openSaved", { sourceId: b.sourceId, novelUrl: b.novelUrl, origin: "NOVEL_UPDATES" }).catch(() => {})}
-                  >
-                    {b.novel.title}
-                  </button>
-                </span>
-              ))}
+              <Slotted
+                render={(marker) => t("nu.linkedTo", { title: marker })}
+                slot={linked.map((b, i) => (
+                  <span key={`${b.sourceId}:${b.novelUrl}`}>
+                    {i > 0 && ", "}
+                    <button
+                      type="button"
+                      className="font-medium text-[var(--accent)] hover:underline"
+                      onClick={() => void rpc("openSaved", { sourceId: b.sourceId, novelUrl: b.novelUrl, origin: "NOVEL_UPDATES" }).catch(() => {})}
+                    >
+                      {b.novel.title}
+                    </button>
+                  </span>
+                ))}
+              />
             </div>
           )}
         </div>
@@ -277,6 +278,7 @@ function LibraryPicker({
   coverBaseUrl: string | null;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const nu = state.novelUpdates ?? EMPTY_NOVEL_UPDATES;
   const [query, setQuery] = useState(series.title);
   const novels = useMemo(() => {
@@ -286,8 +288,8 @@ function LibraryPicker({
     const names = [series.title, ...series.associatedNames].map((n) => n.toLocaleLowerCase());
     // The series' own names find the novel a source titled differently.
     return inLibrary.filter((b) => {
-      const t = b.novel.title.toLocaleLowerCase();
-      return t.includes(q) || (q === series.title.toLocaleLowerCase() && names.some((n) => n.includes(t) || t.includes(n)));
+      const name = b.novel.title.toLocaleLowerCase();
+      return name.includes(q) || (q === series.title.toLocaleLowerCase() && names.some((n) => n.includes(name) || name.includes(n)));
     });
   }, [state.library, query, series]);
   const link = (book: SavedBook) => {
@@ -295,17 +297,17 @@ function LibraryPicker({
     void rpc("nuLink", { sourceId: book.sourceId, novelUrl: book.novelUrl, slug: series.slug, title: series.title }).catch(() => {});
   };
   return (
-    <ModalDialog title={`Link “${series.title}”`} onClose={onClose} widthClass="w-[520px] max-w-[calc(100vw-32px)]">
+    <ModalDialog title={t("nu.linkTitled", { title: series.title })} onClose={onClose} widthClass="w-[520px] max-w-[calc(100vw-32px)]">
       <input
         autoFocus
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Filter your library"
-        aria-label="Filter your library"
+        placeholder={t("nu.filterLibrary")}
+        aria-label={t("nu.filterLibrary")}
         className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
       />
       <ul className="mt-3 flex max-h-[400px] flex-col gap-1 overflow-y-auto">
-        {novels.length === 0 && <li className="py-3 text-[13px] text-[var(--text-secondary)]">No library novel matches.</li>}
+        {novels.length === 0 && <li className="py-3 text-[13px] text-[var(--text-secondary)]">{t("nu.noLibraryMatch")}</li>}
         {novels.map((b) => {
           const current = linkFor(nu.links, b.sourceId, b.novelUrl);
           const here = current?.slug === series.slug;
@@ -326,17 +328,17 @@ function LibraryPicker({
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">{b.novel.title}</div>
                   {current && !here && (
-                    <div className="truncate text-[11.5px] text-[var(--text-muted)]">Linked to {current.title ?? current.slug}</div>
+                    <div className="truncate text-[11.5px] text-[var(--text-muted)]">{t("nu.linkedTo", { title: current.title ?? current.slug })}</div>
                   )}
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-[var(--accent)]">
                   {here ? (
                     <>
-                      <Link2Off className="h-3.5 w-3.5" /> Unlink
+                      <Link2Off className="h-3.5 w-3.5" /> {t("nu.unlink")}
                     </>
                   ) : (
                     <>
-                      <Newspaper className="h-3.5 w-3.5" /> Link
+                      <Newspaper className="h-3.5 w-3.5" /> {t("nu.link")}
                     </>
                   )}
                 </span>

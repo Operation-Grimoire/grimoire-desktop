@@ -4,7 +4,8 @@ import type { ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { EMPTY_NOVEL_UPDATES, bookInfoFor, linkFor, shouldAutoLoad } from "../utils/novelUpdates";
 import { CoverImage } from "./CoverImage";
-import { NuLinkDialog, NuSeriesDetails, RatingBadge, openOnNovelUpdates } from "./NovelUpdatesParts";
+import { NuLinkDialog, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "./NovelUpdatesParts";
+import { useI18n } from "../i18n";
 
 const buttonClass =
   "inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40";
@@ -19,6 +20,7 @@ export function NovelUpdatesSection({
   book: SavedBook;
   coverBaseUrl: string | null;
 }) {
+  const { t } = useI18n();
   const nu = state.novelUpdates ?? EMPTY_NOVEL_UPDATES;
   const link = linkFor(nu.links, book.sourceId, book.novelUrl);
   const info = bookInfoFor(nu.book, book.sourceId, book.novelUrl);
@@ -42,15 +44,15 @@ export function NovelUpdatesSection({
       <div className="flex flex-wrap items-center gap-2">
         <Newspaper className="h-4 w-4 text-[var(--text-muted)]" />
         <h2 id="nu-section-title" className="mr-auto text-[14px] font-semibold text-[var(--text-primary)]">
-          NovelUpdates
+          {t("nu.title")}
         </h2>
         {series && (
           <>
             <button type="button" className={buttonClass} disabled={state.offline} onClick={() => void rpc("nuOpenSeries", { slug: series.slug }).catch(() => {})}>
               <Newspaper className="h-3.5 w-3.5" />
-              Open series
+              {t("nu.openSeries")}
             </button>
-            <button type="button" className={buttonClass} title="Open on novelupdates.com" aria-label="Open on novelupdates.com" onClick={() => openOnNovelUpdates(series.url)}>
+            <button type="button" className={buttonClass} title={t("nu.openOnSite")} aria-label={t("nu.openOnSite")} onClick={() => openOnNovelUpdates(series.url)}>
               <ExternalLink className="h-3.5 w-3.5" />
             </button>
           </>
@@ -59,18 +61,18 @@ export function NovelUpdatesSection({
           <>
             <button type="button" className={buttonClass} onClick={() => setLinking(true)}>
               <Link2 className="h-3.5 w-3.5" />
-              Change
+              {t("nu.change")}
             </button>
             <button type="button" className={buttonClass} onClick={unlink}>
               <Link2Off className="h-3.5 w-3.5" />
-              Unlink
+              {t("nu.unlink")}
             </button>
           </>
         ) : (
           info?.status !== "LOADING" && (
             <button type="button" className={buttonClass} onClick={() => setLinking(true)}>
               <Link2 className="h-3.5 w-3.5" />
-              Link manually
+              {t("nu.linkManually")}
             </button>
           )
         )}
@@ -80,7 +82,7 @@ export function NovelUpdatesSection({
         {info?.status === "LOADING" ? (
           <p role="status" className="flex items-center gap-2 text-[13px] text-[var(--text-secondary)]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Loading from NovelUpdates…
+            {t("nu.loadingFrom")}
           </p>
         ) : series ? (
           <div>
@@ -97,7 +99,7 @@ export function NovelUpdatesSection({
                 </div>
                 {series.associatedNames.length > 0 && (
                   <div className="mt-1.5 line-clamp-2 text-[11.5px] text-[var(--text-muted)]">
-                    Also known as {series.associatedNames.slice(0, 4).join(" · ")}
+                    {t("nu.alsoKnownAsNames", { names: series.associatedNames.slice(0, 4).join(" · ") })}
                   </div>
                 )}
               </div>
@@ -106,37 +108,40 @@ export function NovelUpdatesSection({
           </div>
         ) : info?.status === "AMBIGUOUS" ? (
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-secondary)]">
-            <span className="mr-auto">Several NovelUpdates series could match this novel.</span>
+            <span className="mr-auto">{t("nu.multipleMatches")}</span>
             <button type="button" className={buttonClass} onClick={() => setLinking(true)}>
-              Choose the match
+              {t("nu.chooseMatch")}
             </button>
           </div>
         ) : info?.status === "NOT_FOUND" ? (
-          <p className="text-[13px] text-[var(--text-secondary)]">No matching series was found on NovelUpdates. Link one manually.</p>
+          <p className="text-[13px] text-[var(--text-secondary)]">{t("nu.noMatch")}</p>
         ) : info?.status === "ERROR" ? (
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <span role="alert" className="mr-auto text-[var(--danger)]">{info.error}</span>
             <button type="button" className={buttonClass} disabled={state.offline} onClick={load}>
               <RefreshCw className="h-3.5 w-3.5" />
-              Retry
+              {t("common.retry")}
             </button>
           </div>
         ) : link ? (
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-secondary)]">
             <span className="mr-auto">
-              Linked to <span className="font-medium text-[var(--text-primary)]">{link.title ?? link.slug}</span>
-              {state.offline && " · go online to load its details"}
+              <Slotted
+                render={(marker) => t("nu.linkedTo", { title: marker })}
+                slot={<span className="font-medium text-[var(--text-primary)]">{link.title ?? link.slug}</span>}
+              />
+              {state.offline && ` · ${t("nu.goOnlineToLoad")}`}
             </span>
             <button type="button" className={buttonClass} disabled={state.offline} onClick={load}>
               <RefreshCw className="h-3.5 w-3.5" />
-              Load
+              {t("nu.load")}
             </button>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-secondary)]">
-            <span className="mr-auto">Find this novel's rating, tags and release groups on NovelUpdates.</span>
+            <span className="mr-auto">{t("nu.loadHint")}</span>
             <button type="button" className={buttonClass} disabled={state.offline || !title.trim()} onClick={load}>
-              Load from NovelUpdates
+              {t("nu.loadFrom")}
             </button>
           </div>
         )}
@@ -144,7 +149,7 @@ export function NovelUpdatesSection({
 
       {linking && (
         <NuLinkDialog
-          title="Link to NovelUpdates"
+          title={t("nu.linkDialogTitle")}
           initialQuery={title}
           candidates={info?.status === "AMBIGUOUS" ? info.candidates : []}
           search={nu.linkSearch}

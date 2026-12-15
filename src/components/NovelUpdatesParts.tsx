@@ -1,10 +1,31 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { ExternalLink, Loader2, Search, Star } from "lucide-react";
 import type { NuSearchResult, NuSearchState, NuSeries } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { formatRating, isNovelUpdatesUrl, seriesFacts } from "../utils/novelUpdates";
 import { CoverImage } from "./CoverImage";
 import { ModalDialog } from "./ModalDialog";
+import { useI18n } from "../i18n";
+
+const SLOT = "\u0000";
+
+/**
+ * A translated sentence with an element in it, such as a link inside "Linked to {title}": [render] gets the
+ * message filled with a marker in place of the element, and the element goes where the language put it.
+ */
+export function Slotted({ render, slot }: { render: (marker: string) => string; slot: ReactNode }) {
+  const parts = render(SLOT).split(SLOT);
+  return (
+    <>
+      {parts.map((part, i) => (
+        <Fragment key={i}>
+          {i > 0 && slot}
+          {part}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 /** Opens a NovelUpdates page in the system browser; other addresses a page carried are ignored. */
 export function openOnNovelUpdates(url: string) {
@@ -56,6 +77,7 @@ export function NuResultList({
   actionLabel?: string;
   selectedSlug?: string | null;
 }) {
+  const { lang } = useI18n();
   return (
     <ul className="flex flex-col gap-1">
       {results.map((r) => (
@@ -76,7 +98,7 @@ export function NuResultList({
                 {r.rating != null && (
                   <span className="inline-flex items-center gap-0.5 tabular-nums">
                     <Star className="h-3 w-3 fill-current text-[var(--premium-gold)]" />
-                    {r.rating.toFixed(1)}
+                    {r.rating.toLocaleString(lang, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
                   </span>
                 )}
                 {r.language && <span>{r.language}</span>}
@@ -93,17 +115,18 @@ export function NuResultList({
 
 /** Loading, error and "nothing found" lines of a NovelUpdates search. */
 export function NuSearchStatus({ search }: { search: NuSearchState }) {
+  const { t } = useI18n();
   if (search.loading) {
     return (
       <p role="status" className="flex items-center gap-2 py-3 text-[13px] text-[var(--text-secondary)]">
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        Searching NovelUpdates…
+        {t("nu.searching")}
       </p>
     );
   }
   if (search.error) return <p role="alert" className="py-3 text-[13px] text-[var(--danger)]">{search.error}</p>;
   if (search.searched && search.results.length === 0) {
-    return <p className="py-3 text-[13px] text-[var(--text-secondary)]">No NovelUpdates series matched “{search.query}”.</p>;
+    return <p className="py-3 text-[13px] text-[var(--text-secondary)]">{t("nu.noSearchMatch", { query: search.query })}</p>;
   }
   return null;
 }
@@ -128,6 +151,7 @@ export function NuLinkDialog({
   onLink: (result: NuSearchResult) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState(initialQuery);
   const [submitted, setSubmitted] = useState(false);
   const submit = () => {
@@ -151,8 +175,8 @@ export function NuLinkDialog({
           autoFocus
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Series title"
-          aria-label="Search NovelUpdates"
+          placeholder={t("nu.seriesTitle")}
+          aria-label={t("nu.searchLabel")}
           className="h-9 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
         />
         <button
@@ -161,13 +185,13 @@ export function NuLinkDialog({
           className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[12.5px] font-medium text-white disabled:opacity-40"
         >
           <Search className="h-3.5 w-3.5" />
-          Search
+          {t("common.search")}
         </button>
       </form>
-      {offline && <p className="mt-2 text-[12px] text-[var(--warn)]">Go online to search NovelUpdates.</p>}
+      {offline && <p className="mt-2 text-[12px] text-[var(--warn)]">{t("nu.goOnlineToSearchNu")}</p>}
       <div className="mt-3 max-h-[420px] overflow-y-auto">
         {current && <NuSearchStatus search={current} />}
-        <NuResultList results={shown} coverBaseUrl={coverBaseUrl} onPick={onLink} actionLabel="Link" />
+        <NuResultList results={shown} coverBaseUrl={coverBaseUrl} onPick={onLink} actionLabel={t("nu.link")} />
       </div>
     </ModalDialog>
   );
@@ -192,6 +216,7 @@ export function NuSeriesDetails({
   onOpenSeries?: (slug: string) => void;
   compact?: boolean;
 }) {
+  const { t } = useI18n();
   const [allReleases, setAllReleases] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const facts = seriesFacts(series);
@@ -205,23 +230,23 @@ export function NuSeriesDetails({
           </p>
           {series.description.length > 320 && (
             <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1.5 text-[12px] font-medium text-[var(--accent)] hover:underline">
-              {expanded ? "Show less" : "Read more"}
+              {expanded ? t("nu.showLess") : t("detail.readMore")}
             </button>
           )}
         </div>
       )}
       {series.genres.length > 0 && (
-        <Section title="Genres">
+        <Section title={t("nu.genres")}>
           <Chips items={series.genres} tone="accent" />
         </Section>
       )}
       {series.tags.length > 0 && (
-        <Section title="Tags">
+        <Section title={t("nu.tags")}>
           <Chips items={compact ? series.tags.slice(0, 16) : series.tags} />
         </Section>
       )}
       {facts.length > 0 && (
-        <Section title="Details">
+        <Section title={t("nu.details")}>
           <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5 text-[12.5px]">
             {facts.map(([label, value]) => (
               <div key={label} className="contents">
@@ -233,7 +258,7 @@ export function NuSeriesDetails({
         </Section>
       )}
       {series.associatedNames.length > 0 && !compact && (
-        <Section title="Alternative names">
+        <Section title={t("nu.alsoKnownAs")}>
           <ul className="flex flex-col gap-0.5 text-[12.5px] text-[var(--text-secondary)]">
             {series.associatedNames.map((name) => (
               <li key={name}>{name}</li>
@@ -242,13 +267,13 @@ export function NuSeriesDetails({
         </Section>
       )}
       {series.releases.length > 0 && (
-        <Section title="Latest releases">
+        <Section title={t("nu.latestReleases")}>
           <table className="w-full text-[12.5px]">
             <thead>
               <tr className="text-left text-[var(--text-muted)]">
-                <th className="py-1 pr-3 font-medium">Date</th>
-                <th className="py-1 pr-3 font-medium">Group</th>
-                <th className="py-1 font-medium">Release</th>
+                <th className="py-1 pr-3 font-medium">{t("nu.releaseDate")}</th>
+                <th className="py-1 pr-3 font-medium">{t("nu.releaseGroup")}</th>
+                <th className="py-1 font-medium">{t("nu.release")}</th>
               </tr>
             </thead>
             <tbody>
@@ -271,13 +296,13 @@ export function NuSeriesDetails({
           </table>
           {series.releases.length > releases.length || allReleases ? (
             <button type="button" onClick={() => setAllReleases((v) => !v)} className="mt-1.5 text-[12px] font-medium text-[var(--accent)] hover:underline">
-              {allReleases ? "Show less" : `Show all ${series.releases.length}`}
+              {allReleases ? t("nu.showLess") : t("nu.showAll", { count: series.releases.length })}
             </button>
           ) : null}
         </Section>
       )}
       {series.recommendations.length > 0 && !compact && (
-        <Section title="Recommendations">
+        <Section title={t("nu.recommended")}>
           <div className="flex flex-wrap gap-1.5">
             {series.recommendations.map((r) => (
               <button
@@ -293,7 +318,7 @@ export function NuSeriesDetails({
         </Section>
       )}
       {series.reviews.length > 0 && !compact && (
-        <Section title={series.reviewCount != null ? `Reviews (${series.reviewCount.toLocaleString("en-US")})` : "Reviews"}>
+        <Section title={series.reviewCount != null ? t("nu.reviewsCount", { count: series.reviewCount }) : t("nu.reviews")}>
           <ul className="flex flex-col gap-3">
             {series.reviews.map((r) => (
               <li key={r.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3">
@@ -301,8 +326,8 @@ export function NuSeriesDetails({
                   <span className="font-medium text-[var(--text-primary)]">{r.author}</span>
                   {r.rating != null && <span>{r.rating}/5</span>}
                   {r.date && <span>{r.date}</span>}
-                  {r.progress && <span>Read to {r.progress}</span>}
-                  {r.likes != null && <span>{r.likes} likes</span>}
+                  {r.progress && <span>{t("nu.reviewProgress", { progress: r.progress })}</span>}
+                  {r.likes != null && <span>{t("nu.reviewLikes", { count: r.likes })}</span>}
                 </div>
                 <p className="mt-1.5 line-clamp-6 whitespace-pre-line text-[12.5px] leading-relaxed text-[var(--text-secondary)]">{r.body}</p>
               </li>
@@ -313,7 +338,7 @@ export function NuSeriesDetails({
             onClick={() => openOnNovelUpdates(series.url)}
             className="mt-2 inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent)] hover:underline"
           >
-            More reviews on NovelUpdates
+            {t("nu.moreReviews")}
             <ExternalLink className="h-3 w-3" />
           </button>
         </Section>

@@ -19,7 +19,7 @@ import {
 import { getActiveLocale, setActiveLocale, t, tEnglish } from "../src/i18n/runtime.ts";
 import { GUIDED_TOURS } from "../src/utils/guidedTours.ts";
 import { ONBOARDING_STEP_TITLES } from "../src/utils/onboarding.ts";
-import { androidFolder, androidText, convertPlaceholders, parseAndroidStrings } from "./i18n-sync.mjs";
+import { androidFolder, androidText, convertPlaceholders, desktopTranslationProblem, parseAndroidStrings } from "./i18n-sync.mjs";
 
 const i18nDir = join(dirname(fileURLToPath(import.meta.url)), "../src/i18n");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -70,6 +70,23 @@ test("system languages map onto shipped locales", () => {
   assert.equal(matchLocale("zh"), "zh");
   assert.equal(matchLocale("xx-YY"), null);
   assert.equal(matchLocale(""), null);
+});
+
+test("extension and private-use subtags never pass for a script or region", () => {
+  assert.equal(matchLocale("zh-TW-u-nu-latn"), "zh-TW");
+  assert.equal(matchLocale("zh-HK-u-ca-gregory"), "zh-TW");
+  assert.equal(matchLocale("zh-MO-u-nu-hans"), "zh-TW");
+  assert.equal(matchLocale("zh-Hant-u-nu-hans"), "zh-TW");
+  assert.equal(matchLocale("zh-CN-u-nu-hant"), "zh");
+  assert.equal(matchLocale("zh-u-nu-hant"), "zh");
+  assert.equal(matchLocale("zh-x-hant"), "zh");
+  assert.equal(matchLocale("zh-t-hant-tw"), "zh");
+  assert.equal(matchLocale("zh-Hans-TW-u-ca-chinese"), "zh");
+  assert.equal(matchLocale("pt-BR-u-ca-gregory"), "pt-BR");
+  assert.equal(matchLocale("pt-u-rg-brzzzz"), "pt-BR");
+  assert.equal(matchLocale("de-DE-u-co-phonebk"), "de");
+  assert.equal(matchLocale("en-US-x-twain"), "en");
+  assert.equal(resolveSystemLocale(["zh-TW-u-nu-latn"]), "zh-TW");
 });
 
 test("system resolution takes the first shipped language, else English", () => {
@@ -196,6 +213,48 @@ test("Desktop translations are part of their catalogs and only cover Desktop key
       assert.deepEqual(catalog[key], value, `${code} ${key}: run npm run i18n:sync`);
     }
   }
+});
+
+test("every NovelUpdates string is translated in every language", () => {
+  const keys = Object.keys(en).filter((k) => k.startsWith("nu."));
+  assert.ok(keys.length > 50, `${keys.length} NovelUpdates keys`);
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    const missing = keys.filter((k) => !(k in catalog));
+    assert.deepEqual(missing, [], `${code} is missing NovelUpdates strings`);
+  }
+});
+
+test("the neutral filter label Any never reads as a rating", () => {
+  const map = readJson(join(i18nDir, "sources/android-map.json"));
+  assert.notEqual([map["filters.any"]].flat()[0], "library_filter_rating_any");
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    assert.ok(catalog["filters.any"], `${code} translates filters.any`);
+  }
+  assert.equal(readJson(join(i18nDir, "locales/ar.json"))["filters.any"], "أي");
+});
+
+test("the sync rejects Desktop translations whose placeholders or shape differ from English", () => {
+  const english = {
+    greet: "Hello {name}",
+    plain: "Library",
+    items: { one: "{count} item", other: "{count} items" },
+  };
+  assert.equal(desktopTranslationProblem("greet", "Hallo {name}", english), null);
+  assert.equal(desktopTranslationProblem("plain", "Bibliothek", english), null);
+  assert.equal(desktopTranslationProblem("items", { one: "{count} Eintrag", other: "{count} Einträge" }, english), null);
+  assert.match(desktopTranslationProblem("greet", "Hallo {nom}", english), /placeholders/);
+  assert.match(desktopTranslationProblem("greet", "Hallo", english), /placeholders/);
+  assert.match(desktopTranslationProblem("plain", "Bibliothek {name}", english), /placeholders/);
+  assert.match(desktopTranslationProblem("greet", "Hallo %1$s", english), /placeholders/);
+  assert.match(desktopTranslationProblem("items", { one: "{n} Eintrag", other: "{count} Einträge" }, english), /placeholders/);
+  assert.match(desktopTranslationProblem("items", "{count} Einträge", english), /shape/);
+  assert.match(desktopTranslationProblem("plain", { other: "Bibliothek" }, english), /shape/);
+  assert.match(desktopTranslationProblem("gone", "Weg", english), /not in en\.ts/);
+  // The real catalog is the default.
+  assert.equal(desktopTranslationProblem("common.closeNamed", "Fermer {name}"), null);
+  assert.match(desktopTranslationProblem("common.closeNamed", "Fermer {title}"), /placeholders/);
 });
 
 test("the Android import reads resources as Android shows them", () => {

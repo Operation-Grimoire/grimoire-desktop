@@ -63,7 +63,7 @@ After changing either source, regenerate the catalogs from a checkout of the And
 npm run i18n:sync -- --android ../grimoire/app/src/main/res
 ```
 
-`npm test` checks every catalog: keys, plural forms, and placeholders that match English.
+The sync refuses a Desktop translation whose shape or `{placeholders}` differ from English, and writes no catalog until every one is valid. `npm test` checks every catalog: keys, plural forms, and placeholders that match English.
 
 ## Sync
 
