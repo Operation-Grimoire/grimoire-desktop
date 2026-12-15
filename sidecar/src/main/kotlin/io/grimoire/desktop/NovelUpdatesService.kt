@@ -8,9 +8,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -160,9 +163,13 @@ class NovelUpdatesService(
     private val checkVisible: (NovelKey) -> Unit = {},
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
-) {
+    /** How long [closeAndJoin] waits for a request that ignores cancellation. */
+    private val closeWaitMs: Long = CLOSE_WAIT_MS,
+) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val lock = Any()
+    /** Set under [lock] by [closeAndJoin]; afterwards no request publishes, stores a link or asks for a browser check. */
+    private var closed = false
     private var searchJob: Job? = null
     private var seriesJob: Job? = null
     private var bookJob: Job? = null
@@ -348,14 +355,33 @@ class NovelUpdatesService(
         val result = try { Result.success(work()) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                // After Verify in browser, the same request runs again with the new cookies.
-                challenges?.failed(failure) { runCatching(retry).isSuccess }
+                // After Verify in browser, the same request runs again with the new cookies. Under the lock, so a
+                // request failing as the service closes never raises a card whose retry points at a closed library.
+                synchronized(lock) { if (!closed && isActive) challenges?.failed(failure) { runCatching(retry).isSuccess } }
                 Result.failure(failure)
             }
-        synchronized(lock) { publish(result) }
+        // A fetch that ignored cancellation can still return after close; it must not touch the closed library.
+        synchronized(lock) { if (!closed && isActive) publish(result) }
     }
 
     private fun message(failure: Throwable): String = novelUpdatesFailureMessage(failure)
 
-    fun close() = scope.cancel()
+    /**
+     * Cancels the requests in flight and waits for them to end, up to [closeWaitMs] for a fetch that ignores
+     * cancellation. Once this returns nothing more is published or stored, so the library can be closed.
+     */
+    suspend fun closeAndJoin() {
+        val job = scope.coroutineContext.job
+        synchronized(lock) {
+            closed = true
+            job.cancel()
+        }
+        withTimeoutOrNull(closeWaitMs) { job.join() }
+    }
+
+    override fun close() = runBlocking { closeAndJoin() }
+
+    private companion object {
+        const val CLOSE_WAIT_MS = 1_000L
+    }
 }

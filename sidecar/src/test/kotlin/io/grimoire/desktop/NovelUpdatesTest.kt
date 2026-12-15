@@ -2,7 +2,13 @@ package io.grimoire.desktop
 
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -21,6 +27,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -317,7 +325,7 @@ class NovelUpdatesTest {
             assertTrue(stored.get("addedAt") is Long || stored.get("addedAt") is Int)
             nu.close()
         }
-        LocalLibrary(dir).use { lib -> assertEquals(1, service(lib, site).state.value.bookmarks.size) }
+        LocalLibrary(dir).use { lib -> service(lib, site).use { assertEquals(1, it.state.value.bookmarks.size) } }
     }
 
     @Test
@@ -521,6 +529,100 @@ class NovelUpdatesTest {
             assertEquals(NuMatchStatus.MATCHED, nu.await { it.book?.status == NuMatchStatus.MATCHED }.book?.status)
             assertEquals(listOf(seriesUrl), site.requested)
             nu.close()
+        }
+    }
+
+    /**
+     * A fetch that ignores cancellation, as a blocking socket read can: it waits for the interrupt close() sends,
+     * keeps going a little longer, then ends with [finish]. Nothing here depends on how long close() waits.
+     */
+    private class StubbornFetch(val finish: () -> String) {
+        val started = CountDownLatch(1)
+        val returned = AtomicBoolean(false)
+        fun fetch(@Suppress("UNUSED_PARAMETER") url: String): String {
+            started.countDown()
+            try { CountDownLatch(1).await() } catch (_: InterruptedException) {}
+            Thread.sleep(200)
+            returned.set(true)
+            return finish()
+        }
+    }
+
+    private fun stubbornService(lib: LocalLibrary, fetch: StubbornFetch, challenges: BrowserChallenges) =
+        NovelUpdatesService(lib, NovelUpdatesClient(fetch::fetch, minIntervalMs = 0), { true }, challenges, closeWaitMs = 60_000)
+
+    @Test
+    fun closeWaitsForARequestInFlightAndNothingLandsAfterIt() {
+        val fetch = StubbornFetch { fixture("series.html") }
+        val challenges = BrowserChallenges()
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time", "Old title"))
+            val nu = stubbornService(lib, fetch, challenges)
+            nu.loadBook(key, "Death Mage")
+            assertTrue(fetch.started.await(5, TimeUnit.SECONDS))
+            nu.close()
+            // close() returned only once the request had ended, so nothing of it outlives the library.
+            assertTrue(fetch.returned.get())
+            // The finished request published nothing and stored nothing.
+            assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+            assertEquals("Old title", lib.nuLink(key)!!.title)
+            assertNull(challenges.state.value)
+            nu.close()
+        }
+        LocalLibrary(dir).use { assertEquals("Old title", it.nuLink(key)!!.title) }
+    }
+
+    @Test
+    fun aRequestFailingAsTheServiceClosesRaisesNoBrowserCheck() {
+        val fetch = StubbornFetch { throw BrowserCheckRequired(seriesUrl) }
+        val challenges = BrowserChallenges()
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time"))
+            val nu = stubbornService(lib, fetch, challenges)
+            nu.loadBook(key, "Death Mage")
+            assertTrue(fetch.started.await(5, TimeUnit.SECONDS))
+            nu.close()
+            assertTrue(fetch.returned.get())
+            assertNull("no card whose retry would reach a closed library", challenges.state.value)
+            assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+        }
+    }
+
+    @Test
+    fun closeGivesUpOnARequestThatNeverEndsAndItLandsNothingLater() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val challenges = BrowserChallenges()
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time", "Old title"))
+            // Ignores every interrupt until the test lets it go, long after close() stopped waiting.
+            val nu = NovelUpdatesService(lib, NovelUpdatesClient({ _ ->
+                started.countDown()
+                while (true) {
+                    try { release.await(); break } catch (_: InterruptedException) {}
+                }
+                fixture("series.html")
+            }, minIntervalMs = 0), { true }, challenges, closeWaitMs = 100)
+            nu.loadBook(key, "Death Mage")
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val beganClose = System.nanoTime()
+            nu.close()
+            assertTrue("close() is bounded", System.nanoTime() - beganClose < TimeUnit.SECONDS.toNanos(5))
+
+            // The request ends after close() returned; the closed flag still keeps it from landing.
+            val watcher = CoroutineScope(Dispatchers.Default)
+            try {
+                nu.state.drop(1).onEach { finished.countDown() }.launchIn(watcher)
+                release.countDown()
+                assertFalse("nothing is published after close", finished.await(500, TimeUnit.MILLISECONDS))
+            } finally {
+                watcher.cancel()
+            }
+            assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+            assertEquals("Old title", lib.nuLink(key)!!.title)
+            assertNull(challenges.state.value)
         }
     }
 
