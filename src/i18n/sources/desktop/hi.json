@@ -70,6 +70,7 @@
   "nu.releaseGroup": "ग्रुप",
   "nu.removeNamedFromSaved": "{title} को सेव किए गए से हटाएँ",
   "nu.savedOn": "{date} को सेव किया गया",
+  "nu.savedState": "सेव की गई",
   "nu.searchHint": "किसी सीरीज़ की रेटिंग, टैग, रिलीज़ ग्रुप और रिव्यू देखने के लिए उसे खोजें, बाद के लिए सेव करें, या अपनी लाइब्रेरी के किसी उपन्यास से लिंक करें।",
   "nu.searchOfflineHint": "NovelUpdates में खोजने के लिए ऑनलाइन जाएँ। सेव की गई सीरीज़ ऑफ़लाइन भी उपलब्ध रहती हैं।",
   "nu.searchPlaceholder": "NovelUpdates में खोजें…",

@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Grup",
   "nu.removeNamedFromSaved": "Kaydedilenlerden kaldır: {title}",
   "nu.savedOn": "Kaydedildi: {date}",
+  "nu.savedState": "Kaydedildi",
   "nu.searchHint": "Puanını, etiketlerini, çeviri gruplarını ve incelemelerini görmek için bir seri bulun; daha sonrası için kaydedin veya kitaplığınızdaki bir romana bağlayın.",
   "nu.searchOfflineHint": "NovelUpdates’te aramak için çevrimiçi olun. Kaydedilen seriler çevrimdışıyken de kullanılabilir.",
   "nu.searchPlaceholder": "NovelUpdates’te ara…",

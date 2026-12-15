@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Grupa",
   "nu.removeNamedFromSaved": "Usuń {title} z zapisanych",
   "nu.savedOn": "Zapisano {date}",
+  "nu.savedState": "Zapisano",
   "nu.searchHint": "Znajdź serię, aby zobaczyć jej ocenę, tagi, grupy tłumaczy i recenzje, zapisać ją na później lub powiązać z powieścią w bibliotece.",
   "nu.searchOfflineHint": "Przejdź do trybu online, aby szukać w NovelUpdates. Zapisane serie są dostępne offline.",
   "nu.searchPlaceholder": "Szukaj w NovelUpdates…",

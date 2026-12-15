@@ -218,7 +218,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
           <div className="mt-4 flex flex-wrap gap-2">
             <button type="button" className={pillClass} onClick={() => toggleBookmark(series, saved)}>
               {saved ? <BookmarkCheck className="h-3.5 w-3.5 text-[var(--accent)]" /> : <Bookmark className="h-3.5 w-3.5" />}
-              {saved ? t("nu.saved") : t("common.save")}
+              {saved ? t("nu.savedState") : t("nu.save")}
             </button>
             <button type="button" className={pillClass} onClick={() => setLinking(true)}>
               <Link2 className="h-3.5 w-3.5" />

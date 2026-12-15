@@ -371,6 +371,8 @@
   "library.triAny": "指定なし",
   "nu.title": "NovelUpdates",
   "nu.saved": "保存済み",
+  "nu.save": "保存",
+  "nu.savedState": "保存済み",
   "nu.searchLabel": "NovelUpdates を検索",
   "nu.searchPlaceholder": "NovelUpdates を検索…",
   "nu.goOnlineToSearch": "検索するにはオンラインにしてください",

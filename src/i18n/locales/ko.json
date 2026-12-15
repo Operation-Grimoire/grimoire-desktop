@@ -371,6 +371,8 @@
   "library.triAny": "전체",
   "nu.title": "NovelUpdates",
   "nu.saved": "저장됨",
+  "nu.save": "저장",
+  "nu.savedState": "저장됨",
   "nu.searchLabel": "NovelUpdates 검색",
   "nu.searchPlaceholder": "NovelUpdates 검색…",
   "nu.goOnlineToSearch": "검색하려면 온라인으로 전환하세요",

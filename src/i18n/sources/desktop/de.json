@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Gruppe",
   "nu.removeNamedFromSaved": "{title} aus Gespeicherten entfernen",
   "nu.savedOn": "Gespeichert am {date}",
+  "nu.savedState": "Gespeichert",
   "nu.searchHint": "Finde eine Reihe, um Bewertung, Tags, Übersetzergruppen und Rezensionen zu sehen, speichere sie für später oder verknüpfe sie mit einem Roman in deiner Bibliothek.",
   "nu.searchOfflineHint": "Geh online, um NovelUpdates zu durchsuchen. Gespeicherte Reihen bleiben offline verfügbar.",
   "nu.searchPlaceholder": "NovelUpdates durchsuchen…",

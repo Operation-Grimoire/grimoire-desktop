@@ -395,6 +395,8 @@
   "library.triAny": "cualquiera",
   "nu.title": "NovelUpdates",
   "nu.saved": "Guardadas",
+  "nu.save": "Guardar",
+  "nu.savedState": "Guardada",
   "nu.searchLabel": "Buscar en NovelUpdates",
   "nu.searchPlaceholder": "Buscar en NovelUpdates…",
   "nu.goOnlineToSearch": "Conéctate para buscar",

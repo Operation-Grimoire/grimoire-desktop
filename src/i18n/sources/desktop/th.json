@@ -70,6 +70,7 @@
   "nu.releaseGroup": "กลุ่ม",
   "nu.removeNamedFromSaved": "นำ {title} ออกจากรายการที่บันทึกไว้",
   "nu.savedOn": "บันทึกเมื่อ {date}",
+  "nu.savedState": "บันทึกแล้ว",
   "nu.searchHint": "ค้นหาเรื่องเพื่อดูคะแนน แท็ก กลุ่มแปล และรีวิว บันทึกไว้ดูภายหลัง หรือเชื่อมโยงกับนิยายในคลังของคุณ",
   "nu.searchOfflineHint": "เชื่อมต่ออินเทอร์เน็ตเพื่อค้นหาใน NovelUpdates เรื่องที่บันทึกไว้ยังใช้งานได้แบบออฟไลน์",
   "nu.searchPlaceholder": "ค้นหาใน NovelUpdates…",

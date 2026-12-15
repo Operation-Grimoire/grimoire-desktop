@@ -383,6 +383,8 @@
   "library.triAny": "कोई भी",
   "nu.title": "NovelUpdates",
   "nu.saved": "सेव किए गए",
+  "nu.save": "सेव करें",
+  "nu.savedState": "सेव की गई",
   "nu.searchLabel": "NovelUpdates में खोजें",
   "nu.searchPlaceholder": "NovelUpdates में खोजें…",
   "nu.goOnlineToSearch": "खोजने के लिए ऑनलाइन जाएँ",

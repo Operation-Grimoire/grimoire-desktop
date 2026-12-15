@@ -214,6 +214,7 @@
     "nu_reviews_count",
     "count"
   ],
+  "nu.save": "nu_save",
   "nu.saved": "browse_novelupdates_saved",
   "nu.searchLabel": "nu_search_label",
   "nu.showAll": [

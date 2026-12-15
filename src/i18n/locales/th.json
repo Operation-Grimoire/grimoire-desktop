@@ -371,6 +371,8 @@
   "library.triAny": "อะไรก็ได้",
   "nu.title": "NovelUpdates",
   "nu.saved": "ที่บันทึกไว้",
+  "nu.save": "บันทึก",
+  "nu.savedState": "บันทึกแล้ว",
   "nu.searchLabel": "ค้นหาใน NovelUpdates",
   "nu.searchPlaceholder": "ค้นหาใน NovelUpdates…",
   "nu.goOnlineToSearch": "เชื่อมต่ออินเทอร์เน็ตเพื่อค้นหา",

@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Grupo",
   "nu.removeNamedFromSaved": "Quitar {title} de guardadas",
   "nu.savedOn": "Guardada el {date}",
+  "nu.savedState": "Guardada",
   "nu.searchHint": "Busca una serie para ver su valoración, etiquetas, grupos de traducción y reseñas, guárdala para después o vincúlala con una novela de tu biblioteca.",
   "nu.searchOfflineHint": "Conéctate para buscar en NovelUpdates. Las series guardadas siguen disponibles sin conexión.",
   "nu.searchPlaceholder": "Buscar en NovelUpdates…",

@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Grup",
   "nu.removeNamedFromSaved": "Hapus {title} dari tersimpan",
   "nu.savedOn": "Disimpan {date}",
+  "nu.savedState": "Tersimpan",
   "nu.searchHint": "Temukan seri untuk melihat rating, tag, grup rilis, dan ulasannya, simpan untuk nanti, atau tautkan ke novel di pustaka Anda.",
   "nu.searchOfflineHint": "Hubungkan ke internet untuk mencari di NovelUpdates. Seri tersimpan tetap tersedia secara offline.",
   "nu.searchPlaceholder": "Cari di NovelUpdates…",

@@ -383,6 +383,8 @@
   "library.triAny": "herhangi",
   "nu.title": "NovelUpdates",
   "nu.saved": "Kaydedilenler",
+  "nu.save": "Kaydet",
+  "nu.savedState": "Kaydedildi",
   "nu.searchLabel": "NovelUpdates’te ara",
   "nu.searchPlaceholder": "NovelUpdates’te ara…",
   "nu.goOnlineToSearch": "Aramak için çevrimiçi olun",

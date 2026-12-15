@@ -371,6 +371,8 @@
   "library.triAny": "不限",
   "nu.title": "NovelUpdates",
   "nu.saved": "已收藏",
+  "nu.save": "收藏",
+  "nu.savedState": "已收藏",
   "nu.searchLabel": "搜尋 NovelUpdates",
   "nu.searchPlaceholder": "搜尋 NovelUpdates…",
   "nu.goOnlineToSearch": "連上網路即可搜尋",

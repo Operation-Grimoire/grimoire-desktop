@@ -407,6 +407,8 @@
   "library.triAny": "будь-який",
   "nu.title": "NovelUpdates",
   "nu.saved": "Збережене",
+  "nu.save": "Зберегти",
+  "nu.savedState": "Збережено",
   "nu.searchLabel": "Пошук на NovelUpdates",
   "nu.searchPlaceholder": "Пошук на NovelUpdates…",
   "nu.goOnlineToSearch": "Під’єднайтеся до мережі для пошуку",

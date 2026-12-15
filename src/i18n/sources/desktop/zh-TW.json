@@ -70,6 +70,7 @@
   "nu.releaseGroup": "翻譯組",
   "nu.removeNamedFromSaved": "從收藏中移除 {title}",
   "nu.savedOn": "收藏於 {date}",
+  "nu.savedState": "已收藏",
   "nu.searchHint": "尋找作品以查看評分、標籤、翻譯組與評論，收藏起來稍後再看，或連結到書櫃中的小說。",
   "nu.searchOfflineHint": "連上網路即可搜尋 NovelUpdates。已收藏的作品離線時仍可查看。",
   "nu.searchPlaceholder": "搜尋 NovelUpdates…",

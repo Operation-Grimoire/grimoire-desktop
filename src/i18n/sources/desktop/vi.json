@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Nhóm",
   "nu.removeNamedFromSaved": "Xóa {title} khỏi mục đã lưu",
   "nu.savedOn": "Đã lưu {date}",
+  "nu.savedState": "Đã lưu",
   "nu.searchHint": "Tìm một bộ truyện để xem điểm đánh giá, thẻ, nhóm dịch và bài đánh giá, lưu lại để xem sau hoặc liên kết với một truyện trong thư viện của bạn.",
   "nu.searchOfflineHint": "Kết nối mạng để tìm trên NovelUpdates. Các bộ truyện đã lưu vẫn dùng được khi ngoại tuyến.",
   "nu.searchPlaceholder": "Tìm trên NovelUpdates…",

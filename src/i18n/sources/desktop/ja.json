@@ -70,6 +70,7 @@
   "nu.releaseGroup": "グループ",
   "nu.removeNamedFromSaved": "{title} を保存済みから削除",
   "nu.savedOn": "{date} に保存",
+  "nu.savedState": "保存済み",
   "nu.searchHint": "作品を探して評価、タグ、翻訳グループ、レビューを確認したり、後で読むために保存したり、ライブラリの小説とリンクしたりできます。",
   "nu.searchOfflineHint": "NovelUpdates を検索するにはオンラインにしてください。保存済みの作品はオフラインでも利用できます。",
   "nu.searchPlaceholder": "NovelUpdates を検索…",

@@ -431,6 +431,8 @@
   "library.triAny": "أي",
   "nu.title": "NovelUpdates",
   "nu.saved": "المحفوظة",
+  "nu.save": "حفظ",
+  "nu.savedState": "محفوظة",
   "nu.searchLabel": "البحث في NovelUpdates",
   "nu.searchPlaceholder": "البحث في NovelUpdates…",
   "nu.goOnlineToSearch": "اتصل بالإنترنت للبحث",

@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Grupo",
   "nu.removeNamedFromSaved": "Remover {title} das salvas",
   "nu.savedOn": "Salva em {date}",
+  "nu.savedState": "Salva",
   "nu.searchHint": "Encontre uma série para ver a nota, as tags, os grupos de tradução e as resenhas, salvá-la para depois ou vinculá-la a uma novel da sua biblioteca.",
   "nu.searchOfflineHint": "Fique online para pesquisar no NovelUpdates. As séries salvas continuam disponíveis offline.",
   "nu.searchPlaceholder": "Pesquisar no NovelUpdates…",

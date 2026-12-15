@@ -70,6 +70,7 @@
   "nu.releaseGroup": "그룹",
   "nu.removeNamedFromSaved": "저장 목록에서 {title} 삭제",
   "nu.savedOn": "{date}에 저장함",
+  "nu.savedState": "저장됨",
   "nu.searchHint": "작품을 찾아 평점, 태그, 번역 그룹, 리뷰를 확인하고, 나중을 위해 저장하거나 서재의 소설과 연결해 보세요.",
   "nu.searchOfflineHint": "NovelUpdates를 검색하려면 온라인으로 전환하세요. 저장한 작품은 오프라인에서도 볼 수 있어요.",
   "nu.searchPlaceholder": "NovelUpdates 검색…",

@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Група",
   "nu.removeNamedFromSaved": "Вилучити «{title}» зі збереженого",
   "nu.savedOn": "Збережено {date}",
+  "nu.savedState": "Збережено",
   "nu.searchHint": "Знайдіть серію, щоб побачити її рейтинг, теги, групи перекладачів і відгуки, зберегти її на потім або зв’язати з новелою з бібліотеки.",
   "nu.searchOfflineHint": "Під’єднайтеся до мережі, щоб шукати на NovelUpdates. Збережені серії доступні й офлайн.",
   "nu.searchPlaceholder": "Пошук на NovelUpdates…",

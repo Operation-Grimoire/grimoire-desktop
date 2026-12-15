@@ -70,6 +70,7 @@
   "nu.releaseGroup": "المجموعة",
   "nu.removeNamedFromSaved": "إزالة {title} من المحفوظة",
   "nu.savedOn": "حُفظت في {date}",
+  "nu.savedState": "محفوظة",
   "nu.searchHint": "ابحث عن سلسلة لعرض تقييمها ووسومها ومجموعات ترجمتها ومراجعاتها، أو احفظها لوقت لاحق، أو اربطها برواية في مكتبتك.",
   "nu.searchOfflineHint": "اتصل بالإنترنت للبحث في NovelUpdates. تظل السلاسل المحفوظة متاحة دون اتصال.",
   "nu.searchPlaceholder": "البحث في NovelUpdates…",

@@ -70,6 +70,7 @@
   "nu.releaseGroup": "Groupe",
   "nu.removeNamedFromSaved": "Retirer {title} des enregistrés",
   "nu.savedOn": "Enregistrée le {date}",
+  "nu.savedState": "Enregistrée",
   "nu.searchHint": "Trouvez une série pour voir sa note, ses tags, ses groupes de traduction et ses critiques, enregistrez-la pour plus tard ou associez-la à un roman de votre bibliothèque.",
   "nu.searchOfflineHint": "Connectez-vous pour rechercher sur NovelUpdates. Les séries enregistrées restent disponibles hors ligne.",
   "nu.searchPlaceholder": "Rechercher sur NovelUpdates…",

@@ -407,6 +407,8 @@
   "library.triAny": "dowolne",
   "nu.title": "NovelUpdates",
   "nu.saved": "Zapisane",
+  "nu.save": "Zapisz",
+  "nu.savedState": "Zapisano",
   "nu.searchLabel": "Szukaj w NovelUpdates",
   "nu.searchPlaceholder": "Szukaj w NovelUpdates…",
   "nu.goOnlineToSearch": "Przejdź do trybu online, aby szukać",

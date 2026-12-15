@@ -1050,6 +1050,8 @@ export const en = {
   // NovelUpdates
   "nu.title": "NovelUpdates",
   "nu.saved": "Saved",
+  "nu.save": "Save",
+  "nu.savedState": "Saved",
   "nu.searchLabel": "Search NovelUpdates",
   "nu.searchPlaceholder": "Search NovelUpdates…",
   "nu.goOnlineToSearch": "Go online to search",

@@ -371,6 +371,8 @@
   "library.triAny": "bất kỳ",
   "nu.title": "NovelUpdates",
   "nu.saved": "Đã lưu",
+  "nu.save": "Lưu",
+  "nu.savedState": "Đã lưu",
   "nu.searchLabel": "Tìm trên NovelUpdates",
   "nu.searchPlaceholder": "Tìm trên NovelUpdates…",
   "nu.goOnlineToSearch": "Kết nối mạng để tìm kiếm",

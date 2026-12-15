@@ -383,6 +383,8 @@
   "library.triAny": "beliebig",
   "nu.title": "NovelUpdates",
   "nu.saved": "Gespeichert",
+  "nu.save": "Speichern",
+  "nu.savedState": "Gespeichert",
   "nu.searchLabel": "NovelUpdates durchsuchen",
   "nu.searchPlaceholder": "NovelUpdates durchsuchen…",
   "nu.goOnlineToSearch": "Zum Suchen online gehen",
