@@ -22,7 +22,8 @@
         "decorations": false,
         "shadow": true,
         "transparent": false,
-        "resizable": true
+        "resizable": true,
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

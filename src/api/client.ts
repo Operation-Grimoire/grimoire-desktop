@@ -98,6 +98,11 @@ export async function openExternalUrl(url: string): Promise<void> {
   }
 }
 
+/** Whether closing the window hides it to the system tray. Rejects when there is no tray to open it from again. */
+export async function setCloseToTray(enabled: boolean): Promise<void> {
+  return invoke<void>("set_close_to_tray", { enabled });
+}
+
 export async function rpc(method: string, params?: Record<string, unknown>): Promise<void> {
   try {
     await invoke<void>("rpc_call", { method, params: params ?? {} });

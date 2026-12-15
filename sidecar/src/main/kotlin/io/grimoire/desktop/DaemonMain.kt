@@ -303,6 +303,8 @@ private fun dispatchMethod(
                 intervalHours = params.optInt("intervalHours", current.intervalHours),
                 concurrency = params.optInt("concurrency", current.concurrency),
                 skipCompleted = params.optBoolean("skipCompleted", current.skipCompleted),
+                // An explicit null clears the time; a patch without it keeps it.
+                preferredMinutes = if (params.has("preferredMinutes")) params.optionalInt("preferredMinutes") else current.preferredMinutes,
             )
         }
         "setAutoBackupSettings" -> model.changeAutoBackupSettings { current ->
@@ -821,7 +823,9 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
         .put("autoUpdate", libraryUpdateSettings.autoUpdate)
         .put("intervalHours", libraryUpdateSettings.intervalHours)
         .put("concurrency", libraryUpdateSettings.concurrency)
-        .put("skipCompleted", libraryUpdateSettings.skipCompleted))
+        .put("skipCompleted", libraryUpdateSettings.skipCompleted)
+        .put("preferredMinutes", libraryUpdateSettings.preferredMinutes ?: JSONObject.NULL)
+        .put("nextAt", nextLibraryUpdateAt(libraryUpdateSettings, lastLibraryUpdateRun) ?: JSONObject.NULL))
     .put("autoBackup", JSONObject()
         .put("enabled", autoBackup.enabled)
         .put("folder", autoBackup.folder)
