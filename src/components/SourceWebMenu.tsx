@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Cookie, Globe, LogIn } from "lucide-react";
 import type { BrowseSource } from "../api/types";
 import { clearSourceCookies, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
@@ -97,7 +98,8 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
           </button>
         </div>
       )}
-      {confirmClear && (
+      {/* The header's backdrop blur would trap a fixed dialog inside it. */}
+      {confirmClear && createPortal(
         <ConfirmDialog
           title={`Clear ${source.name} cookies?`}
           message={`This signs you out of ${web.site} in Grimoire and removes any browser check it passed.`}
@@ -110,7 +112,8 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
               .then(() => showToast(`Cleared cookies for ${source.name}`, "success"))
               .catch((err) => showToast(String(err), "error"));
           }}
-        />
+        />,
+        document.body,
       )}
     </div>
   );
