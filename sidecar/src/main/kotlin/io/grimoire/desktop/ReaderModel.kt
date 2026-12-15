@@ -1649,6 +1649,27 @@ class ReaderModel(
         }
     }
 
+    /** Shows what a sync wrote: novels, shelves and read state, also of the open book. */
+    internal fun publishSyncedLibrary() {
+        if (closing.get()) return
+        synchronized(publishLock) {
+            val saved = library.saved()
+            val categories = library.categories()
+            val feed = library.libraryUpdates()
+            val issues = library.updateIssues()
+            val open = state.value.book?.let { library.book(it.key) }
+            mutable.update { st ->
+                st.copy(library = saved, categories = categories, updates = feed, updateIssues = issues,
+                    book = if (open != null && st.book?.key == open.key) open else st.book)
+            }
+        }
+        // Another device may have hidden a shelf that is updating or downloading here. Locking it here stops both too.
+        if (!state.value.hiddenShelvesUnlocked) {
+            if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
+            interruptHiddenDownload()
+        }
+    }
+
     /** Checks on launch and then every interval while the app stays open. */
     private fun startLibraryUpdateScheduler() {
         updaterScope.launch {

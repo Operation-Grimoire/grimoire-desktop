@@ -1,7 +1,13 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.sync.SyncReport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
@@ -9,6 +15,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Two desktop installs and the sync service itself. Nothing stands in for a part: each install has a
@@ -45,6 +52,12 @@ class DesktopSyncServiceTest {
 
         /** A sync in which the service took every edit. */
         fun synced(): SyncReport = runBlocking { client.sync() }.also { assertEquals(0, it.rejected) }
+
+        /** The app's own scheduler over this install, which decides by itself when to sync. Its window is never focused. */
+        fun scheduler(model: ReaderModel, times: SyncTimes) = desktopSyncScheduler(
+            object : SyncAccounts { override val session = MutableStateFlow<SyncSession?>(this@Install.session) },
+            library, model, AtomicBoolean(true), "1.0", times,
+        )
 
         fun categoryRow(name: String): Long = checkNotNull(long("SELECT id FROM categories WHERE name = ?", name))
 
@@ -119,6 +132,53 @@ class DesktopSyncServiceTest {
         for (install in listOf(a, b)) {
             assertEquals(SyncReport(), install.synced())
             install.assertQuiet()
+        }
+    }
+
+    @Test fun twoInstallsConvergeThroughTheirSchedulers() {
+        val a = Install()
+        val b = Install()
+        val hourAgo = System.currentTimeMillis() - 3_600_000
+        a.save(Book(1, category = a.category("Fantasy"), chapters = listOf(1)))
+        b.save(Book(2))
+        // Offline by the flag sources read, which is not the one given to sync: nothing else reaches for a network.
+        val models = listOf(a, b).map { desktopReaderModel(it.library, "test", AtomicBoolean(false)) }
+        val times = SyncTimes(ordinary = 500, chapters = 200, edit = 50, retry = 100)
+
+        /** Waits for what [read] gives to become [expected]. Nobody asks either install to sync. */
+        suspend fun <T> becomes(expected: T, read: () -> T) {
+            withTimeoutOrNull(30_000) { while (read() != expected) delay(20) }
+            assertEquals(expected, read())
+        }
+        runBlocking {
+            val running = listOf(a, b).zip(models) { install, model ->
+                launch(Dispatchers.Default) { install.scheduler(model, times).run() }
+            }
+            try {
+                val novels = listOf("novel /n/1|Fantasy|null|null|null|Novel 1", "novel /n/2|null|null|null|null|Novel 2", "category Fantasy|0|0")
+                becomes(novels + "chapter /n/1/c/1|0|null") { a.library() }
+                becomes(novels) { b.library() }
+
+                // Its source gives the second the chapters of what came from the first, and both go on.
+                b.chapter(1, 1)
+                b.setRead(1, 1, read = true, firstReadAt = hourAgo)
+                b.exec("UPDATE categories SET name = 'Fiction'")
+                a.exec("UPDATE books SET user_rating = 9 WHERE novel_url = '/n/2'")
+                val converged = listOf(
+                    "novel /n/1|Fiction|null|null|null|Novel 1", "novel /n/2|null|9|null|null|Novel 2", "category Fiction|0|0",
+                    "chapter /n/1/c/1|1|$hourAgo",
+                )
+                for (install in listOf(a, b)) becomes(converged) { install.library() }
+                // The window of each shows what came from the other.
+                for (model in models) {
+                    becomes(listOf("Fiction")) { model.state.value.categories.map { it.name } }
+                    becomes(mapOf("/n/1" to null, "/n/2" to 9)) { model.state.value.library.associate { it.key.url to it.userRating } }
+                }
+                for (install in listOf(a, b)) becomes(0L) { install.long("SELECT COUNT(*) FROM sync_outbox") }
+            } finally {
+                running.forEach { it.cancelAndJoin() }
+                models.forEach { it.close() }
+            }
         }
     }
 }

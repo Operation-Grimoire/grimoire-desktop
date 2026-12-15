@@ -121,6 +121,8 @@ impl SidecarManager {
             .arg("-cp")
             .arg(&classpath)
             .arg("io.grimoire.desktop.DaemonMainKt")
+            .arg("--app-version")
+            .arg(self.app.package_info().version.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -378,6 +380,15 @@ impl SidecarManager {
                     pending.remove(&id);
                 }
                 Err("Request to Grimoire engine timed out".into())
+            }
+        }
+    }
+
+    /// Tells the engine something it does not answer. Before it runs there is nobody to tell.
+    pub fn notify(&self, method: &str) {
+        if let Ok(mut guard) = self.stdin.lock() {
+            if let Some(stdin) = guard.as_mut() {
+                let _ = writeln!(stdin, "{}", json!({ "method": method })).and_then(|_| stdin.flush());
             }
         }
     }

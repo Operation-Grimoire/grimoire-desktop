@@ -140,7 +140,7 @@ class OfflineIllustrationsTest {
                 return model.clientState(snapshot).downloadQueue.items.single()
             }
             try {
-                model.load(queueFixtureManifest())
+                model.load(queueFixtureManifest(temp.newFolder().toPath()))
                 val loaded = withTimeout(5_000) { model.state.first { !it.busy } }
                 assertTrue(loaded.error, loaded.sources.any { it.sourceId == key.sourceId })
                 model.openSaved(checkNotNull(library.book(key)))
@@ -178,65 +178,6 @@ class OfflineIllustrationsTest {
         }
     }
 
-    private fun queueFixtureManifest(): Path {
-        val directory = temp.newFolder().toPath()
-        val pkg = "io.grimoire.extension.queuefixture"
-        val className = "$pkg.QueueSource"
-        val classEntry = className.replace('.', '/') + ".class"
-        val source = directory.resolve("QueueSource.java")
-        Files.writeString(source, """
-            package $pkg;
-            import java.util.List;
-            import io.grimoire.api.model.lang.Language;
-            import io.grimoire.api.model.novel.*;
-            import io.grimoire.api.source.SourceInfo;
-            import io.grimoire.api.source.web.PageListSource;
-            import kotlin.coroutines.Continuation;
-
-            @SourceInfo(name = "Queue Fixture", lang = Language.EN, baseUrl = "https://example.test")
-            public final class QueueSource implements PageListSource {
-                public String getName() { return "Queue Fixture"; }
-                public Language getLang() { return Language.EN; }
-                public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
-                public Object getPageList(Chapter chapter, Continuation<? super List<NovelPage>> completion) {
-                    return List.of(new NovelPage(0, new PageContent.Text("First paragraph.")),
-                                   new NovelPage(1, new PageContent.Text("Second paragraph.")));
-                }
-            }
-        """.trimIndent())
-        val compilerPath = listOf(PageListSource::class.java, Continuation::class.java)
-            .joinToString(File.pathSeparator) { Path.of(it.protectionDomain.codeSource.location.toURI()).toString() }
-        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
-            "-classpath", compilerPath, "-d", directory.toString(), source.toString()))
-        val jar = directory.resolve("source.jar")
-        val metadata = Manifest().apply {
-            mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
-            mainAttributes.putValue("Grimoire-Extension-Format", "1")
-            mainAttributes.putValue("Grimoire-Source-Package", pkg)
-            mainAttributes.putValue("Grimoire-Source-Class", className)
-            mainAttributes.putValue("Grimoire-Version-Code", "1")
-            mainAttributes.putValue("Grimoire-Version-Name", "1.0")
-            mainAttributes.putValue("Grimoire-Source-Version-Code", "1")
-            mainAttributes.putValue("Grimoire-Core-Api", "1.6")
-            mainAttributes.putValue("Grimoire-Host-Libraries", "")
-        }
-        JarOutputStream(Files.newOutputStream(jar), metadata).use {
-            it.putNextEntry(JarEntry(classEntry))
-            Files.copy(directory.resolve(classEntry), it)
-            it.closeEntry()
-        }
-        return Files.writeString(directory.resolve("source.properties"), """
-            source.file=source.jar
-            source.sha256=${sha256(Files.readAllBytes(jar))}
-            source.package=$pkg
-            source.class=$className
-            source.versionCode=1
-            source.versionName=1.0
-            source.sourceVersionCode=1
-            source.coreApi=1.6
-        """.trimIndent())
-    }
-
     @Test
     fun chapterImageIsAvailableOfflineAfterRestartWithoutHavingBeenViewed() = runBlocking {
         val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -271,4 +212,69 @@ class OfflineIllustrationsTest {
             restarted.stop()
         }
     }
+}
+
+/** A source for a model to load: a chapter is two paragraphs, and the details of the novel at `/slow` never come. */
+internal fun queueFixtureManifest(directory: Path): Path {
+    val pkg = "io.grimoire.extension.queuefixture"
+    val className = "$pkg.QueueSource"
+    val classEntry = className.replace('.', '/') + ".class"
+    val source = directory.resolve("QueueSource.java")
+    Files.writeString(source, """
+        package $pkg;
+        import java.util.List;
+        import io.grimoire.api.model.lang.Language;
+        import io.grimoire.api.model.novel.*;
+        import io.grimoire.api.source.SourceInfo;
+        import io.grimoire.api.source.web.ChapterListSource;
+        import io.grimoire.api.source.web.PageListSource;
+        import kotlin.coroutines.Continuation;
+
+        @SourceInfo(name = "Queue Fixture", lang = Language.EN, baseUrl = "https://example.test")
+        public final class QueueSource implements PageListSource, ChapterListSource {
+            public String getName() { return "Queue Fixture"; }
+            public Language getLang() { return Language.EN; }
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+                if (novel.getUrl().equals("/slow")) return kotlinx.coroutines.DelayKt.delay(600000L, (Continuation) completion);
+                return novel;
+            }
+            public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) { return List.of(); }
+            public Object getPageList(Chapter chapter, Continuation<? super List<NovelPage>> completion) {
+                return List.of(new NovelPage(0, new PageContent.Text("First paragraph.")),
+                               new NovelPage(1, new PageContent.Text("Second paragraph.")));
+            }
+        }
+    """.trimIndent())
+    val compilerPath = listOf(PageListSource::class.java, Continuation::class.java, kotlinx.coroutines.Job::class.java)
+        .joinToString(File.pathSeparator) { Path.of(it.protectionDomain.codeSource.location.toURI()).toString() }
+    assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+        "-classpath", compilerPath, "-d", directory.toString(), source.toString()))
+    val jar = directory.resolve("source.jar")
+    val metadata = Manifest().apply {
+        mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+        mainAttributes.putValue("Grimoire-Extension-Format", "1")
+        mainAttributes.putValue("Grimoire-Source-Package", pkg)
+        mainAttributes.putValue("Grimoire-Source-Class", className)
+        mainAttributes.putValue("Grimoire-Version-Code", "1")
+        mainAttributes.putValue("Grimoire-Version-Name", "1.0")
+        mainAttributes.putValue("Grimoire-Source-Version-Code", "1")
+        mainAttributes.putValue("Grimoire-Core-Api", "1.6")
+        mainAttributes.putValue("Grimoire-Host-Libraries", "")
+    }
+    JarOutputStream(Files.newOutputStream(jar), metadata).use {
+        it.putNextEntry(JarEntry(classEntry))
+        Files.copy(directory.resolve(classEntry), it)
+        it.closeEntry()
+    }
+    return Files.writeString(directory.resolve("source.properties"), """
+        source.file=source.jar
+        source.sha256=${sha256(Files.readAllBytes(jar))}
+        source.package=$pkg
+        source.class=$className
+        source.versionCode=1
+        source.versionName=1.0
+        source.sourceVersionCode=1
+        source.coreApi=1.6
+    """.trimIndent())
 }

@@ -9,6 +9,10 @@ import io.grimoire.reading.storage.*
 import io.grimoire.reading.state.*
 import io.grimoire.reading.anchor.CanonicalDocument
 import io.grimoire.reading.anchor.ReadingAnchor
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -99,6 +103,12 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return readBookRow(row, downloaded).let { it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters) }
     }
     private fun refresh(): List<SavedBook> = readBooks().also { positionBooks = it.associateBy { b -> b.key } }
+    private val writeCount = MutableStateFlow(0L)
+    /**
+     * Goes up after every write except sync's own, so that sync can look whether one left it something.
+     * Also after one that failed: it can fail when it is already committed, and a look that finds nothing costs little.
+     */
+    internal val writes: StateFlow<Long> = writeCount.asStateFlow()
     private fun <T> write(beforeCommit: () -> Unit = {}, invalidatesPositionEligibility: Boolean = false, action: () -> T): T = try {
         database.transaction(beforeCommit, action)
     } catch (failure: Throwable) {
@@ -106,6 +116,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         // Autosave/content/membership failures must keep accepting the next scroll position.
         if (invalidatesPositionEligibility) positionBooks = emptyMap()
         throw failure
+    } finally {
+        writeCount.update { it + 1 }
     }
     /** Extension artifacts live beside the store and share its process lease. */
     internal val extensionDirectory: Path = directory.resolve("extensions")
@@ -118,7 +130,18 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun <T> extensionWrite(action: (Connection) -> T): T = write { action(db) }
 
     /** One sync transaction ([DesktopSyncDatabase]): a write on the library's connection, under its lock. */
-    @Synchronized internal fun <T> syncWrite(action: (Connection) -> T): T = write { action(db) }
+    @Synchronized internal fun <T> syncWrite(action: (Connection) -> T): T = database.transaction { action(db) }
+
+    /** What the sync triggers noted since the last sync transaction, or null when that is nothing. */
+    @Synchronized internal fun localChange(): LocalChange? {
+        database.verifyMarker()
+        val edits = db.query("SELECT NOT (kind = 'chapter' OR field = 'chapters') FROM sync_changes GROUP BY 1") { it.getBoolean(1) }
+        return when {
+            edits.isEmpty() -> null
+            true in edits -> LocalChange.EDIT
+            else -> LocalChange.CHAPTERS
+        }
+    }
 
     @Synchronized fun saved(): List<SavedBook> = refresh().filter { it.favorite }
     @Synchronized fun book(key: NovelKey): SavedBook? {
