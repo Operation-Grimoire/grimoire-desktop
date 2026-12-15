@@ -3,8 +3,12 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -13,6 +17,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class LibraryBulkActionsTest {
     @get:Rule val temp = TemporaryFolder()
@@ -100,6 +105,32 @@ class LibraryBulkActionsTest {
                 assertNull(state.error)
                 assertEquals(1, commits.get())
                 assertTrue(checkNotNull(state.book).readChapters.isEmpty())
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun cancellingABulkMarkBeforeItCommitsMarksNothing() = runBlocking {
+        val cancelAtCommit = AtomicReference<Job?>()
+        LocalLibrary(temp.newFolder().toPath()) { boundary ->
+            if (boundary == StorageCheckpoint.BEFORE_COMMIT) cancelAtCommit.getAndSet(null)?.cancel()
+        }.use { lib ->
+            lib.add(first)
+            lib.add(second)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                val keys = listOf(first, second).map { ChapterKey(it, "${it.url}/c/1") }
+                val marking = launch(start = CoroutineStart.LAZY) { model.markChapters(keys, read = true) }
+                cancelAtCommit.set(marking)
+                marking.join()
+                assertNull("the mark must have reached its commit", cancelAtCommit.get())
+                assertTrue(marking.isCancelled)
+                assertTrue(lib.allBooks().all { it.readChapters.isEmpty() })
+
+                model.markChapters(keys, read = true)
+                assertEquals(listOf(1, 1), lib.allBooks().map { it.readChapters.size })
             } finally {
                 model.close()
             }

@@ -1402,7 +1402,7 @@ class ReaderModel(
     }
 
     /** One transaction for all of [chapters], so a failure or a cancelled operation leaves none of them marked. */
-    private suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis()) =
+    internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis()) =
         withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             library.markChapters(chapters, read, now) { context.ensureActive() }
