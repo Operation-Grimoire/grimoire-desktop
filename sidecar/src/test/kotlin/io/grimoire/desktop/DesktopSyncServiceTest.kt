@@ -1,0 +1,124 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.sync.SyncReport
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Two desktop installs and the sync service itself. Nothing stands in for a part: each install has a
+ * library on disk, the mirror, the SQL store, the engine, the HTTP remote and the app's HTTP client.
+ * Only the sign-in is missing: the token is the one the service's local build prints.
+ *
+ * The scenario is the one of Android's `LibrarySyncServiceTest` (Operation-Grimoire/grimoire).
+ * Runs only where `GRIMOIRE_SYNC_SERVICE` names the service's local build; see README, "Sync".
+ */
+class DesktopSyncServiceTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private var service: LocalSyncService? = null
+    private val opened = ArrayList<AutoCloseable>()
+
+    @Before fun start() {
+        assumeTrue("GRIMOIRE_SYNC_SERVICE names no service binary", LocalSyncService.binary != null)
+        service = LocalSyncService.start()
+    }
+
+    @After fun stop() {
+        opened.asReversed().forEach { it.close() }
+        service?.close()
+    }
+
+    /** An install signed in to the one account the service has. */
+    private inner class Install : LibraryRows(LocalLibrary(temp.newFolder().toPath()).also { opened += it }) {
+        private val session = object : SyncSession {
+            override val account = "owner"
+            override val endpoint = checkNotNull(service).endpoint
+            override suspend fun token() = checkNotNull(service).token
+        }
+        private val client = DesktopSyncClient(library, session, syncDevice("1.0"), { true }).also { opened += it }
+
+        /** A sync in which the service took every edit. */
+        fun synced(): SyncReport = runBlocking { client.sync() }.also { assertEquals(0, it.rejected) }
+
+        fun categoryRow(name: String): Long = checkNotNull(long("SELECT id FROM categories WHERE name = ?", name))
+
+        /** Nothing waits to be collected or sent. */
+        fun assertQuiet() {
+            assertEquals(emptyList<String>(), notes())
+            assertEquals(0L, long("SELECT COUNT(*) FROM sync_outbox"))
+        }
+    }
+
+    @Test fun twoInstallsConvergeAfterOfflineEditsOnBoth() {
+        val a = Install()
+        val b = Install()
+        val hourAgo = System.currentTimeMillis() - 3_600_000
+        // Two `Char`s each, and more of them than the service takes in a title.
+        val long = "𝔊".repeat(600)
+        val cut = "𝔊".repeat(500)
+
+        // Each has a library before it has sync. The first holds text the service would refuse as it is.
+        val fantasy = a.category("Fantasy", 1)
+        val one = a.saveRaw("/n/1", long, "", "", NovelOverrides(title = "Mine"), fantasy, 8, listOf("/c/1", "/c/2"))
+        a.markRead(one, "/c/1", hourAgo)
+        a.save(Book(2))
+        a.save(Book(3, favorite = false))
+        val later = b.category("Later", hidden = true)
+        b.save(Book(2, category = later, rating = 3))
+        b.chapter(2, 1, read = true, firstReadAt = hourAgo + 60_000)
+        b.save(Book(4))
+
+        // The first sync of each merges its library into the account.
+        assertEquals(SyncReport(pushed = 4, pulled = 4, fullResync = true), a.synced())
+        assertEquals(SyncReport(pushed = 4, pulled = 7, fullResync = true), b.synced())
+        assertEquals(SyncReport(pulled = 4), a.synced())
+        val merged = listOf(
+            "novel /n/1|Fantasy|8|Mine|null|$cut", "novel /n/2|Later|3|null|null|Novel 2", "novel /n/4|null|null|null|null|Novel 4",
+            "category Fantasy|1|0", "category Later|0|1",
+        )
+        assertEquals(merged + listOf("chapter /n/1/c/1|1|$hourAgo", "chapter /n/1/c/2|0|null"), a.library().map { it.replace(long, cut) })
+        assertEquals(merged + "chapter /n/2/c/1|1|${hourAgo + 60_000}", b.library())
+        // The row keeps the title the service took the start of.
+        assertEquals(long, a.library.book(one)?.novel?.title)
+
+        // Each fetches the chapters of what came from the other, and the user goes on with both offline.
+        a.chapter(2, 1)
+        a.chapter(1, 3)
+        a.setRead(1, 3, read = true, firstReadAt = hourAgo + 120_000)
+        a.exec("UPDATE books SET user_rating = 9, override_author = 'Me' WHERE novel_url = '/n/1'")
+        a.exec("UPDATE books SET category_id = ? WHERE novel_url = '/n/2'", fantasy)
+        a.exec("DELETE FROM categories WHERE id = ?", a.categoryRow("Later"))
+        a.save(Book(5))
+        // What the second does to the same rating is the later of the two.
+        Thread.sleep(20)
+        for (c in 1..3) b.chapter(1, c)
+        b.setRead(1, 2, read = true, firstReadAt = hourAgo + 180_000)
+        b.exec("UPDATE books SET user_rating = 6 WHERE novel_url = '/n/1'")
+        b.exec("UPDATE categories SET name = 'Fiction', sort_order = 5 WHERE id = ?", b.categoryRow("Fantasy"))
+        b.exec("UPDATE books SET favorite = 0 WHERE novel_url = '/n/4'")
+
+        a.synced()
+        b.synced()
+        a.synced()
+        val converged = listOf(
+            "novel /n/1|Fiction|6|Mine|Me|$cut", "novel /n/2|Fiction|3|null|null|Novel 2", "novel /n/5|null|null|null|null|Novel 5",
+            "category Fiction|5|0",
+            "chapter /n/1/c/1|1|$hourAgo", "chapter /n/1/c/2|1|${hourAgo + 180_000}", "chapter /n/1/c/3|1|${hourAgo + 120_000}",
+            "chapter /n/2/c/1|1|${hourAgo + 60_000}",
+        )
+        assertEquals(converged, a.library().map { it.replace(long, cut) })
+        assertEquals(converged, b.library())
+
+        // Nothing either wrote for sync comes back as a change of its own.
+        for (install in listOf(a, b)) {
+            assertEquals(SyncReport(), install.synced())
+            install.assertQuiet()
+        }
+    }
+}

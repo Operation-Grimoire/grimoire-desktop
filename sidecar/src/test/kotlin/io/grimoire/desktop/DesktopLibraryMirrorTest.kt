@@ -4,12 +4,6 @@ import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.ChapterKey
-import io.grimoire.reading.NovelKey
-import io.grimoire.reading.state.ReadStatus
-import io.grimoire.reading.state.ReadingCompletionState
-import io.grimoire.reading.storage.ReadingStateRecord
-import io.grimoire.reading.storage.decodeReadingStateRecord
-import io.grimoire.reading.storage.encodeReadingStateRecord
 import io.grimoire.reading.sync.Choice
 import io.grimoire.reading.sync.EditResult
 import io.grimoire.reading.sync.Hlc
@@ -46,7 +40,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.Random
-import java.util.UUID
 import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
 
 /**
@@ -124,15 +117,7 @@ class DesktopLibraryMirrorTest {
         }
     }
 
-    /** One book as the app writes it: the whole row at once, as [putBook] does. */
-    private data class Book(
-        val n: Int, val favorite: Boolean = true, val sourceId: Long = SOURCE, val category: Long? = null, val rating: Int? = null,
-        val title: String? = null, val author: String? = null, val description: String? = null,
-        val name: String = "Novel $n", val chapters: List<Int>? = null, val lastUpdated: Long = 0,
-    )
-
-    private inner class Device(install: Boolean = true, state: Boolean = true) {
-        val library = LocalLibrary(temp.newFolder().toPath())
+    private inner class Device(install: Boolean = true, state: Boolean = true) : LibraryRows(LocalLibrary(temp.newFolder().toPath())) {
         val database = DesktopSyncDatabase(library)
         val mirror = DesktopLibraryMirror(Random(++seed))
         val store = SqlSyncStore(database, mirror)
@@ -146,130 +131,6 @@ class DesktopLibraryMirrorTest {
 
         fun install() = runBlocking { database.transaction { mirror.install(it) } }
         fun uninstall() = runBlocking { database.transaction { mirror.uninstall(it) } }
-
-        fun exec(sql: String, vararg args: Any?) = library.extensionWrite { it.execute(sql, *args) }
-        fun long(sql: String, vararg args: Any?): Long? =
-            library.extensionRead { db -> db.query(sql, *args) { r -> r.getLong(1).takeUnless { r.wasNull() } }.firstOrNull() }
-        fun text(sql: String, vararg args: Any?): String? =
-            library.extensionRead { db -> db.query(sql, *args) { it.getString(1) }.firstOrNull() }
-
-        fun key(n: Int, sourceId: Long = SOURCE) = NovelKey(sourceId, "/n/$n")
-
-        /** Writes the whole row of a book, keeping its chapter list unless [Book.chapters] gives one. */
-        fun save(book: Book): NovelKey {
-            val key = key(book.n, book.sourceId)
-            library.extensionWrite { db ->
-                val old = db.query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
-                    readBookRow(it, emptyList())
-                }.firstOrNull()
-                val chapters = book.chapters?.map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) } ?: old?.chapters.orEmpty()
-                db.putBook(SavedBook(
-                    key = key,
-                    novel = Novel(key.url, book.name, Language.EN, author = "Author ${book.n}", description = book.description,
-                        thumbnailUrl = "https://covers.test/${book.n}", initialized = true),
-                    chapters = chapters, favorite = book.favorite, categoryId = book.category, userRating = book.rating,
-                    lastUpdated = book.lastUpdated,
-                    overrides = NovelOverrides(title = book.title, author = book.author, description = book.description?.let { "Mine" }),
-                ))
-            }
-            return key
-        }
-
-        /** Adds a chapter to a book's list, as a refresh does; [read] or [firstReadAt] give it state, as a restore does. */
-        fun chapter(n: Int, c: Int, read: Boolean = false, firstReadAt: Long? = null, sourceId: Long = SOURCE) {
-            val key = key(n, sourceId)
-            library.extensionWrite { db ->
-                val old = db.query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
-                    readBookRow(it, emptyList())
-                }.single()
-                if (old.chapters.none { it.url == "/c/$c" }) {
-                    db.putBook(old.copy(chapters = old.chapters + Chapter("/c/$c", "Chapter $c", 0L, c.toFloat())))
-                }
-                if (read || firstReadAt != null) {
-                    val value = ReadingCompletionState(ChapterKey(key, "/c/$c"), if (read) ReadStatus.READ else ReadStatus.UNREAD, firstReadAt)
-                    db.execute("INSERT INTO reading_states VALUES(?,?,?,?)", key.sourceId, key.url, "/c/$c",
-                        encodeReadingStateRecord(ReadingStateRecord(UUID.randomUUID().toString(), 0, value)))
-                }
-            }
-        }
-
-        /** What a reading-state command does: prepare the row, then change it. */
-        fun setRead(n: Int, c: Int, read: Boolean? = null, firstReadAt: Long? = KEEP, sourceId: Long = SOURCE) {
-            val key = ChapterKey(key(n, sourceId), "/c/$c")
-            library.extensionWrite { db ->
-                val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
-                val old = db.query("SELECT state FROM reading_states $where", key.novel.sourceId, key.novel.url, key.url) {
-                    decodeReadingStateRecord(it.getString(1))
-                }.firstOrNull() ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, ReadingCompletionState(key, ReadStatus.UNKNOWN, null)).also {
-                    db.execute("INSERT INTO reading_states VALUES(?,?,?,?)", key.novel.sourceId, key.novel.url, key.url,
-                        encodeReadingStateRecord(it))
-                }
-                val status = when (read) { null -> old.value.status; true -> ReadStatus.READ; false -> ReadStatus.UNREAD }
-                val first = if (firstReadAt == KEEP) old.value.firstReadAt else firstReadAt
-                db.execute("UPDATE reading_states SET state=? $where",
-                    encodeReadingStateRecord(old.copy(intentRevision = old.intentRevision + 1, value = old.value.copy(status = status, firstReadAt = first))),
-                    key.novel.sourceId, key.novel.url, key.url)
-            }
-        }
-
-        fun category(name: String, order: Int = 0, hidden: Boolean = false, isDefault: Boolean = false): Long {
-            exec("INSERT INTO categories(name,sort_order,is_default,is_hidden) VALUES(?,?,?,?)", name, order, if (isDefault) 1 else 0, if (hidden) 1 else 0)
-            return long("SELECT MAX(id) FROM categories")!!
-        }
-
-        /** Every column of a category row, written at once. */
-        fun category(id: Long, name: String, order: Int = 0, hidden: Boolean = false, isDefault: Boolean = false) =
-            exec("UPDATE categories SET name=?, sort_order=?, is_default=?, is_hidden=? WHERE id=?",
-                name, order, if (isDefault) 1 else 0, if (hidden) 1 else 0, id)
-
-        /** `n|favorite|category|rating|overrideTitle|overrideAuthor` of each book. */
-        fun novels(): List<String> = library.extensionRead { db ->
-            db.query("SELECT novel_url, favorite, category_id, user_rating, override_title, override_author FROM books ORDER BY rowid") {
-                "${it.getString(1).removePrefix("/n/")}|${it.getLong(2)}|${it.getObject(3)}|${it.getObject(4)}|${it.getString(5)}|${it.getString(6)}"
-            }
-        }
-
-        /** `n/c|read|firstReadAt` of each chapter in each book's list, in list order. */
-        fun chapters(): List<String> = library.allBooks().flatMap { book ->
-            book.chapters.map { chapter ->
-                val state = library.readReadingState(ChapterKey(book.key, chapter.url))
-                "${book.key.url.removePrefix("/n/")}/${chapter.url.removePrefix("/c/")}|" +
-                    "${if (state?.status == ReadStatus.READ) 1 else 0}|${state?.firstReadAt}"
-            }
-        }
-
-        /** `id|name|order|hidden` of each category. */
-        fun categories(): List<String> = library.categories().sortedBy { it.id }
-            .map { "${it.id}|${it.name}|${it.sortOrder}|${if (it.isHidden) 1 else 0}" }
-
-        /** The synced part of the library, with nothing in it that differs between devices. */
-        fun library(): List<String> {
-            val categories = library.categories().associateBy { it.id }
-            val books = library.allBooks().filter { it.favorite }.sortedBy { it.key.url }
-            return books.map {
-                "novel ${it.key.url}|${it.categoryId?.let(categories::get)?.name}|${it.userRating}|${it.overrides.title}|" +
-                    "${it.overrides.author}|${it.novel.title}"
-            } + categories.values.sortedBy { it.name }.map { "category ${it.name}|${it.sortOrder}|${if (it.isHidden) 1 else 0}" } +
-                books.flatMap { book ->
-                    book.chapters.sortedBy { it.url }.map { chapter ->
-                        val state = library.readReadingState(ChapterKey(book.key, chapter.url))
-                        "chapter ${book.key.url}${chapter.url}|${if (state?.status == ReadStatus.READ) 1 else 0}|${state?.firstReadAt}"
-                    }
-                }
-        }
-
-        fun notes(): List<String> = library.extensionRead { db ->
-            db.query("SELECT kind, field, novel_url, chapter_url, category_id FROM sync_changes ORDER BY id") {
-                val row = when (it.getString(1)) {
-                    "novel" -> it.getString(3).removePrefix("/n/")
-                    "chapter" -> it.getString(3).removePrefix("/n/") + "/" + it.getString(4).removePrefix("/c/")
-                    else -> it.getLong(5).toString()
-                }
-                "${it.getString(1)} $row ${it.getString(2)}"
-            }
-        }
-
-        fun categoryId(row: Long): String? = text("SELECT id FROM sync_category_rows WHERE local_id = ?", row)
 
         fun <T> sync(block: suspend SyncTransaction.() -> T): T = runBlocking { store.transaction(block) }
 
@@ -1018,6 +879,130 @@ class DesktopLibraryMirrorTest {
         assertEquals(emptyList<String>(), a.notes())
     }
 
+    // ---- What the service takes ----
+
+    @Test fun textIsReadAsTheServiceTakesIt() {
+        val a = Device()
+        // Each of these takes two `Char`s, and the service counts it once.
+        val long = "\uD835\uDD0A".repeat(600)
+        val cut = "\uD835\uDD0A".repeat(500)
+        val category = a.category(long)
+        val nameless = a.category("")
+        a.saveRaw("/n/1", long, "", "", NovelOverrides(title = "", author = long), category)
+        a.saveRaw("/n/2", "", null, "data:image/png;base64," + "c".repeat(2048))
+        val far = "/n/" + "u".repeat(700)
+        a.saveRaw(far, "", "Author 3", "https://covers.test/3")
+        val sent = a.sent()
+        assertEquals(
+            listOf(
+                SyncEdit.PutCategory(a.categoryId(category)!!, cut, 0, false),
+                // The service takes no empty name.
+                SyncEdit.PutCategory(a.categoryId(nameless)!!, " ", 0, false),
+                put(1).copy(
+                    membership = Membership(true, 0), snapshot = NovelSnapshot(cut), overrides = SyncOverrides(author = cut),
+                    category = Choice.Set(a.categoryId(category)!!),
+                ),
+                // With no title, the address is what a device shows. An image is no address.
+                put(2).copy(membership = Membership(true, 0), snapshot = NovelSnapshot("/n/2")),
+                // An address is cut like any title.
+                SyncEdit.PutNovel(
+                    SyncIds.novelId(SOURCE, far), SOURCE, far, Membership(true, 0),
+                    NovelSnapshot(far.take(500), "Author 3", "https://covers.test/3"),
+                ),
+            ),
+            sent,
+        )
+
+        // The answers say what was sent. The rows keep what they hold, and nothing is sent again.
+        assertEquals(long, a.text("SELECT override_author FROM books WHERE novel_url = '/n/1'"))
+        assertEquals(long, a.text("SELECT name FROM categories WHERE id = ?", category))
+        assertEquals("", a.text("SELECT name FROM categories WHERE id = ?", nameless))
+        a.assertQuiet()
+
+        // A change the service would not see is no change.
+        a.exec("UPDATE books SET override_title = NULL, override_author = ? WHERE novel_url = '/n/1'", cut + "more")
+        a.exec("UPDATE categories SET name = ? WHERE id = ?", cut + "more", category)
+        a.exec("UPDATE categories SET name = ' ' WHERE id = ?", nameless)
+        assertEquals(3, a.notes().size)
+        a.assertQuiet()
+
+        // One it would see is sent as it takes it.
+        a.exec("UPDATE books SET override_title = ? WHERE novel_url = '/n/1'", "Mine")
+        assertEquals(listOf(put(1).copy(overrides = SyncOverrides("Mine", cut))), a.sent())
+    }
+
+    @Test fun aLongCategoryNameStaysWholeWhenAnotherDeviceChangesSomethingElse() {
+        val a = Device()
+        val row = a.category("Fantasy")
+        a.sent()
+        val id = a.categoryId(row)!!
+        val long = "n".repeat(600)
+        // The rename still waits for its answer.
+        a.exec("UPDATE categories SET name = ? WHERE id = ?", long, row)
+        assertEquals(listOf(SyncEdit.PutCategory(id, name = long.take(500))), a.edits())
+        a.pull(categoryRecord(id, "Fantasy", order = 4))
+        assertEquals(listOf("$row|$long|4|0"), a.categories())
+        // And after it was answered.
+        a.sent()
+        a.pull(categoryRecord(id, long.take(500), order = 4, hidden = true))
+        assertEquals(listOf("$row|$long|4|1"), a.categories())
+        a.assertQuiet()
+    }
+
+    @Test fun aLongOverrideStaysWholeWhenAnotherDeviceChangesTheOther() {
+        val a = Device()
+        val long = "n".repeat(600)
+        val cut = long.take(500)
+        a.save(Book(1, author = long))
+        a.save(Book(2, title = long))
+        a.sent()
+        a.pull(
+            novelRecord(1, overrides = SyncOverrides("Theirs", cut)),
+            novelRecord(2, overrides = SyncOverrides(cut, "Them")),
+        )
+        assertEquals(listOf("1|1|null|null|Theirs|$long", "2|1|null|null|$long|Them"), a.novels())
+        // One that is taken away goes, and the other still stays.
+        a.pull(novelRecord(1, overrides = SyncOverrides(author = cut)), novelRecord(2, overrides = SyncOverrides(cut)))
+        assertEquals(listOf("1|1|null|null|null|$long", "2|1|null|null|$long|null"), a.novels())
+        // And one that differs is replaced.
+        a.pull(novelRecord(1, overrides = SyncOverrides(author = "Them")), novelRecord(2))
+        assertEquals(listOf("1|1|null|null|null|Them", "2|1|null|null|null|null"), a.novels())
+        a.assertQuiet()
+    }
+
+    @Test fun whatTheServiceCouldNotAddressStaysOnThisComputer() {
+        val a = Device()
+        fun address(prefix: String, length: Int) = prefix + "x".repeat(length - prefix.length)
+        val far = a.saveRaw(address("/n/", 2049), "Far", null, null, chapters = listOf("/c/1"))
+        a.markRead(far, "/c/1", T)
+        val near = a.saveRaw("/n/3", "Novel 3", "Author 3", "https://covers.test/3", chapters = listOf(address("/c/", 2049), "/c/3"))
+        a.markRead(near, address("/c/", 2049), T)
+        a.markRead(near, "/c/3", T)
+        assertEquals(listOf(entered(3), state(3, 3).copy(read = read(ReadCause.BULK), firstReadAt = T)), a.sent())
+        a.assertQuiet()
+
+        // Nor does a later change to one of them go out.
+        a.exec("UPDATE books SET user_rating = 5, override_title = 'Mine' WHERE novel_url = ?", far.url)
+        a.exec("UPDATE reading_states SET state = json_set(state, '$.value.status', 'UNREAD') WHERE chapter_url != '/c/3'")
+        a.exec("DELETE FROM books WHERE novel_url = ?", far.url)
+        assertTrue(a.notes().isNotEmpty())
+        a.assertQuiet()
+
+        // The longest address the service takes is synced.
+        val edge = a.saveRaw(address("/n/", 2048), "Novel 4", null, null, chapters = listOf(address("/c/", 2048)))
+        a.markRead(edge, address("/c/", 2048), T)
+        val novelId = SyncIds.novelId(SOURCE, edge.url)
+        assertEquals(
+            listOf(
+                SyncEdit.PutNovel(novelId, SOURCE, edge.url, Membership(true, 0), NovelSnapshot("Novel 4")),
+                SyncEdit.PutChapterState(
+                    SyncIds.chapterId(novelId, address("/c/", 2048)), novelId, address("/c/", 2048), read(ReadCause.BULK), T,
+                ),
+            ),
+            a.sent(),
+        )
+    }
+
     // ---- From sync to the app ----
 
     @Test fun aNovelFromTheServiceGetsARowAndItsChaptersWhenTheyCome() {
@@ -1451,7 +1436,7 @@ class DesktopLibraryMirrorTest {
     }
 
     private companion object {
-        const val SOURCE = 17L
+        const val SOURCE = LibraryRows.SOURCE
         const val DEVICE = "dev_a"
 
         /** A time of day in 2023. */
@@ -1459,9 +1444,6 @@ class DesktopLibraryMirrorTest {
 
         /** Before the app existed. */
         const val EARLY = 1_500_000_000_000L
-
-        /** For [Device.setRead]: leave the first read as it is. */
-        const val KEEP = Long.MIN_VALUE
         val STAMP = Hlc(T, 0, "dev_other")
     }
 }
