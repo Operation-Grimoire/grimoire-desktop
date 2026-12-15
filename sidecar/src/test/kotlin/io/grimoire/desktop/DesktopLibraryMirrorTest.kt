@@ -1018,6 +1018,113 @@ class DesktopLibraryMirrorTest {
         assertEquals(emptyList<String>(), a.notes())
     }
 
+    // ---- What the service takes ----
+
+    /** A library book with these exact texts and this address, written whole as the app writes it. */
+    private fun Device.saveRaw(
+        url: String, title: String, author: String?, cover: String?, overrides: NovelOverrides = NovelOverrides(),
+        category: Long? = null, chapters: List<String> = emptyList(),
+    ): NovelKey {
+        val key = NovelKey(SOURCE, url)
+        library.extensionWrite { db ->
+            db.putBook(SavedBook(
+                key = key, novel = Novel(url, title, Language.EN, author = author, thumbnailUrl = cover, initialized = true),
+                chapters = chapters.mapIndexed { at, it -> Chapter(it, "Chapter $at", 0L, at.toFloat()) },
+                favorite = true, categoryId = category, overrides = overrides,
+            ))
+        }
+        return key
+    }
+
+    private fun Device.markRead(key: NovelKey, url: String) = library.extensionWrite { db ->
+        val value = ReadingCompletionState(ChapterKey(key, url), ReadStatus.READ, T)
+        db.execute("INSERT INTO reading_states VALUES(?,?,?,?)", key.sourceId, key.url, url,
+            encodeReadingStateRecord(ReadingStateRecord(UUID.randomUUID().toString(), 0, value)))
+    }
+
+    @Test fun textIsReadAsTheServiceTakesIt() {
+        val a = Device()
+        // Each of these takes two `Char`s, and the service counts it once.
+        val long = "\uD835\uDD0A".repeat(600)
+        val cut = "\uD835\uDD0A".repeat(500)
+        val category = a.category(long)
+        val nameless = a.category("")
+        a.saveRaw("/n/1", long, "", "", NovelOverrides(title = "", author = long), category)
+        a.saveRaw("/n/2", "", null, "data:image/png;base64," + "c".repeat(2048))
+        val far = "/n/" + "u".repeat(700)
+        a.saveRaw(far, "", "Author 3", "https://covers.test/3")
+        val sent = a.sent()
+        assertEquals(
+            listOf(
+                SyncEdit.PutCategory(a.categoryId(category)!!, cut, 0, false),
+                // The service takes no empty name.
+                SyncEdit.PutCategory(a.categoryId(nameless)!!, " ", 0, false),
+                put(1).copy(
+                    membership = Membership(true, 0), snapshot = NovelSnapshot(cut), overrides = SyncOverrides(author = cut),
+                    category = Choice.Set(a.categoryId(category)!!),
+                ),
+                // With no title, the address is what a device shows. An image is no address.
+                put(2).copy(membership = Membership(true, 0), snapshot = NovelSnapshot("/n/2")),
+                // An address is cut like any title.
+                SyncEdit.PutNovel(
+                    SyncIds.novelId(SOURCE, far), SOURCE, far, Membership(true, 0),
+                    NovelSnapshot(far.take(500), "Author 3", "https://covers.test/3"),
+                ),
+            ),
+            sent,
+        )
+
+        // The answers say what was sent. The rows keep what they hold, and nothing is sent again.
+        assertEquals(long, a.text("SELECT override_author FROM books WHERE novel_url = '/n/1'"))
+        assertEquals(long, a.text("SELECT name FROM categories WHERE id = ?", category))
+        assertEquals("", a.text("SELECT name FROM categories WHERE id = ?", nameless))
+        a.assertQuiet()
+
+        // A change the service would not see is no change.
+        a.exec("UPDATE books SET override_title = NULL, override_author = ? WHERE novel_url = '/n/1'", cut + "more")
+        a.exec("UPDATE categories SET name = ? WHERE id = ?", cut + "more", category)
+        a.exec("UPDATE categories SET name = ' ' WHERE id = ?", nameless)
+        assertEquals(3, a.notes().size)
+        a.assertQuiet()
+
+        // One it would see is sent as it takes it.
+        a.exec("UPDATE books SET override_title = ? WHERE novel_url = '/n/1'", "Mine")
+        assertEquals(listOf(put(1).copy(overrides = SyncOverrides("Mine", cut))), a.sent())
+    }
+
+    @Test fun whatTheServiceCouldNotAddressStaysOnThisComputer() {
+        val a = Device()
+        fun address(prefix: String, length: Int) = prefix + "x".repeat(length - prefix.length)
+        val far = a.saveRaw(address("/n/", 2049), "Far", null, null, chapters = listOf("/c/1"))
+        a.markRead(far, "/c/1")
+        val near = a.saveRaw("/n/3", "Novel 3", "Author 3", "https://covers.test/3", chapters = listOf(address("/c/", 2049), "/c/3"))
+        a.markRead(near, address("/c/", 2049))
+        a.markRead(near, "/c/3")
+        assertEquals(listOf(entered(3), state(3, 3).copy(read = read(ReadCause.BULK), firstReadAt = T)), a.sent())
+        a.assertQuiet()
+
+        // Nor does a later change to one of them go out.
+        a.exec("UPDATE books SET user_rating = 5, override_title = 'Mine' WHERE novel_url = ?", far.url)
+        a.exec("UPDATE reading_states SET state = json_set(state, '$.value.status', 'UNREAD') WHERE chapter_url != '/c/3'")
+        a.exec("DELETE FROM books WHERE novel_url = ?", far.url)
+        assertTrue(a.notes().isNotEmpty())
+        a.assertQuiet()
+
+        // The longest address the service takes is synced.
+        val edge = a.saveRaw(address("/n/", 2048), "Novel 4", null, null, chapters = listOf(address("/c/", 2048)))
+        a.markRead(edge, address("/c/", 2048))
+        val novelId = SyncIds.novelId(SOURCE, edge.url)
+        assertEquals(
+            listOf(
+                SyncEdit.PutNovel(novelId, SOURCE, edge.url, Membership(true, 0), NovelSnapshot("Novel 4")),
+                SyncEdit.PutChapterState(
+                    SyncIds.chapterId(novelId, address("/c/", 2048)), novelId, address("/c/", 2048), read(ReadCause.BULK), T,
+                ),
+            ),
+            a.sent(),
+        )
+    }
+
     // ---- From sync to the app ----
 
     @Test fun aNovelFromTheServiceGetsARowAndItsChaptersWhenTheyCome() {
