@@ -1,12 +1,13 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.sync.RemoteFailure
-import io.grimoire.reading.sync.SyncAccountException
+import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice.Platform
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
+import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -29,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /** [DesktopSyncClient] and its transport against a server on this computer that answers what a test tells it to. */
@@ -51,9 +53,9 @@ class DesktopSyncClientTest {
     private fun send(request: SyncHttpRequest): SyncHttpResponse = runBlocking { transport.send(request) }
     private fun taken(): RecordedRequest = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "No request" }
 
-    private inner class Session(override val account: String = "acct_a", val bearer: () -> String? = { "t-1" }) : SyncSession {
+    private inner class Session(override val accountId: String = "acct_a", val bearer: (forceRefresh: Boolean) -> String? = { "t-1" }) : SyncSession {
         override val endpoint = url
-        override suspend fun token(): String? = bearer()
+        override suspend fun idToken(forceRefresh: Boolean): String? = bearer(forceRefresh)
     }
 
     private fun library() = LibraryRows(LocalLibrary(temp.newFolder().toPath()).also { opened += it })
@@ -194,9 +196,9 @@ class DesktopSyncClientTest {
         assertEquals(RemoteFailure.SIGNED_OUT, client.failure())
         answer = MockResponse().setResponseCode(402).setBody("""{"__type":"ServiceQuotaExceededException"}""")
         assertEquals(RemoteFailure.QUOTA_EXCEEDED, client.failure())
-        assertEquals(3, pushes.size)
-        assertEquals(pushes[0].toString(), pushes[1].toString())
-        assertEquals(pushes[0].toString(), pushes[2].toString())
+        // One each, and one more with a renewed token after the sign-in was refused.
+        assertEquals(4, pushes.size)
+        assertEquals(1, pushes.map { it.toString() }.toSet().size)
         assertEquals(1L, rows.long("SELECT COUNT(*) FROM sync_outbox"))
         // The library is as it was.
         assertEquals(listOf("1|1|null|null|null|null"), rows.novels())
@@ -229,9 +231,9 @@ class DesktopSyncClientTest {
         val rows = library()
         for (address in listOf("http://sync.test", "http://192.168.0.2:8080", "ftp://localhost")) {
             val session = object : SyncSession {
-                override val account = "acct_a"
+                override val accountId = "acct_a"
                 override val endpoint = address
-                override suspend fun token(): String? = error("Nobody may ask for it")
+                override suspend fun idToken(forceRefresh: Boolean): String? = error("Nobody may ask for it")
             }
             try {
                 client(rows, session)
@@ -250,7 +252,7 @@ class DesktopSyncClientTest {
         try {
             runBlocking { client(rows, Session("acct_b")).sync() }
             fail("Synced another account's library")
-        } catch (_: SyncAccountException) {
+        } catch (_: AccountChoiceRequiredException) {
         }
         assertEquals(asked, server.requestCount)
         assertEquals("acct_a", rows.text("SELECT account FROM sync_state"))
@@ -262,9 +264,155 @@ class DesktopSyncClientTest {
         try {
             runBlocking { client(bare, Session("acct_b")).sync() }
             fail("Synced another account's library")
-        } catch (_: SyncAccountException) {
+        } catch (_: AccountChoiceRequiredException) {
         }
         assertEquals(0L, bare.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"))
         assertEquals(emptyList<String>(), bare.notes())
+    }
+
+    // ---- What the service refuses ----
+
+    private val refusedSignIn = """{"__type":"AccessDeniedException","reason":"unauthenticated"}"""
+
+    @Test fun aRefusedSignInIsRenewedOnceAndTheSyncGoesOn() {
+        for (status in listOf(403, 401)) {
+            val rows = library()
+            rows.save(Book(1))
+            val asked = ArrayList<Boolean>()
+            val session = Session { force -> asked += force; if (force) "renewed" else "expired" }
+            val seen = ArrayList<String?>()
+            val pushes = ArrayList<String>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    seen += request.getHeader("authorization")
+                    if (request.method == "POST") pushes += request.body.clone().readUtf8()
+                    return when {
+                        request.getHeader("authorization") != "Bearer renewed" ->
+                            MockResponse().setResponseCode(status).setBody(if (status == 403) refusedSignIn else "")
+                        request.method == "PUT" -> MockResponse().setBody("{}")
+                        request.method == "POST" -> MockResponse().setResponseCode(503)
+                        else -> error("The push failed, so nothing is pulled")
+                    }
+                }
+            }
+            assertEquals(RemoteFailure.UNAVAILABLE, client(rows, session).failure())
+            // Each request went twice: with the token there was, and with a renewed one.
+            assertEquals(listOf(false, true, false, true), asked)
+            assertEquals(listOf("Bearer expired", "Bearer renewed", "Bearer expired", "Bearer renewed"), seen)
+            assertEquals(2, pushes.size)
+            assertEquals(pushes[0], pushes[1])
+        }
+    }
+
+    @Test fun aSignInThatCannotBeRenewedEndsTheSyncAndLosesNothing() {
+        for (renewed in listOf("still refused", null)) {
+            val rows = library()
+            rows.save(Book(1, rating = 7, chapters = listOf(1)))
+            val before = rows.library()
+            val asked = ArrayList<Boolean>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = when (request.method) {
+                    "PUT" -> MockResponse().setBody("{}")
+                    else -> MockResponse().setResponseCode(403).setBody(refusedSignIn)
+                }
+            }
+            val sent = server.requestCount
+            assertEquals(RemoteFailure.SIGNED_OUT, client(rows, Session { force -> asked += force; if (force) renewed else "expired" }).failure())
+            // Asked for once, and not again for the answer to the second try.
+            assertEquals(listOf(false, false, true), asked)
+            assertEquals(if (renewed == null) 2 else 3, server.requestCount - sent)
+            assertEquals(before, rows.library())
+            assertEquals(1L, rows.long("SELECT COUNT(*) FROM sync_outbox"))
+            assertEquals("acct_a", rows.text("SELECT account FROM sync_state"))
+        }
+    }
+
+    @Test fun eachRefusalOfTheAccountIsToldApart() {
+        val rows = library()
+        rows.save(Book(1))
+        val client = client(rows)
+        fun refused(answer: MockResponse): SyncFailure {
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = answer
+            }
+            return try {
+                runBlocking { client.sync() }
+                throw AssertionError("The sync did not fail")
+            } catch (failure: SyncRemoteException) {
+                SyncFailure(failure)
+            }
+        }
+        fun denied(reason: String) = MockResponse().setResponseCode(403).setBody("""{"__type":"AccessDeniedException","reason":"$reason"}""")
+        assertEquals(SyncFailure(RemoteFailure.ACCOUNT_NOT_PROVISIONED), refused(denied("account_not_provisioned")))
+        assertEquals(SyncFailure(RemoteFailure.ACCOUNT_DELETING), refused(denied("account_deleting")))
+        // A reason a later service may add.
+        assertEquals(SyncFailure(RemoteFailure.ACCOUNT_UNAVAILABLE), refused(denied("something_new")))
+
+        val throttled = """{"__type":"ThrottlingException","retryAfterSeconds":90}"""
+        assertEquals(SyncFailure(RemoteFailure.UNAVAILABLE, retryAfterSeconds = 90), refused(MockResponse().setResponseCode(429).setBody(throttled)))
+        // Something in front of the service says it in the header only.
+        assertEquals(SyncFailure(RemoteFailure.UNAVAILABLE, retryAfterSeconds = 7),
+            refused(MockResponse().setResponseCode(429).setHeader("Retry-After", "7")))
+        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "novels"),
+            refused(MockResponse().setResponseCode(402).setBody("""{"__type":"ServiceQuotaExceededException","quotaCode":"novels"}""")))
+        assertEquals(1L, rows.long("SELECT COUNT(*) FROM sync_outbox"))
+    }
+
+    // ---- Whose library it is ----
+
+    @Test fun theLibraryIsTheAccountsFromBeforeTheFirstOfItIsSent() {
+        val rows = library()
+        rows.save(Book(1))
+        assertNull(rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'"))
+        val claimed = ArrayList<String?>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                claimed += rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'")
+                return MockResponse().setResponseCode(503)
+            }
+        }
+        assertEquals(RemoteFailure.UNAVAILABLE, client(rows).failure())
+        assertEquals(listOf("acct_a"), claimed)
+    }
+
+    @Test fun anEmptyLibraryGoesToWhoeverSignsIn() {
+        serve { error("Nothing to push") }
+        val rows = library()
+        runBlocking { client(rows).sync() }
+        val device = rows.text("SELECT deviceId FROM sync_state")
+        runBlocking { client(rows, Session("acct_b")).sync() }
+        assertEquals("acct_b", rows.text("SELECT account FROM sync_state"))
+        assertEquals("acct_b", rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'"))
+        // The other account's device is not this one's.
+        assertTrue(device != rows.text("SELECT deviceId FROM sync_state"))
+    }
+
+    // ---- The clocks ----
+
+    @Test fun aWallClockSetBackDoesNotDateAChangeBeforeTheServicesLastAnswer() {
+        val answered = 1_796_000_000_000L
+        var wall = answered
+        var monotonic = 50_000L
+        val clock = object : SyncClock {
+            override fun wallMillis() = wall
+            override fun monotonicMillis() = monotonic
+        }
+        val rows = library()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.method) {
+                "PUT" -> MockResponse().setBody("{}")
+                "GET" -> MockResponse().setBody("""{"changes":[],"cursor":"c1","upToDate":true,"serverTime":"${Instant.ofEpochMilli(answered)}"}""")
+                else -> MockResponse().setResponseCode(503)
+            }
+        }
+        val client = DesktopSyncClient(rows.library, Session(), syncDevice("1"), { true }, clock).also { opened += it }
+        runBlocking { client.sync() }
+        // An hour back, ten real seconds later.
+        wall -= 3_600_000
+        monotonic += 10_000
+        rows.save(Book(1))
+        rows.exec("UPDATE sync_changes SET at = ?", wall)
+        assertEquals(RemoteFailure.UNAVAILABLE, client.failure())
+        assertEquals((answered + 10_000).toString(), rows.text("SELECT lastQueued FROM sync_state")?.substringBefore(':'))
     }
 }

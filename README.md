@@ -84,14 +84,18 @@ How it works is described in Android's [account sync](https://github.com/Operati
 | Part | Role |
 | --- | --- |
 | `SyncAccounts` | Who is signed in, the service's address, and the token. Sign-in will implement it. Until then every build uses `NoSyncAccount`, except a debug build given a local service (`LocalSyncAccount`). |
-| `SyncScheduler` | When to sync, for as long as someone is signed in. |
+| `DesktopSync` | Sync for the whole install: it runs the scheduler, signs out, and makes the user's choice when another account signs in. |
+| `SyncScheduler` | When to sync, for as long as someone is signed in, and where sync stands. |
 | `DesktopSyncClient` | Sync for one signed-in account. It has an HTTP client of its own, so no source's cookies or headers reach the service. It sends nothing in offline mode. |
+| `DesktopAccountClient` | The account itself, over the same connection: what it holds, its devices, a copy of its data, and its deletion. |
 | `DesktopLibraryMirror` | Notes what changed in the library, and writes what came from other devices to it. |
 | `DesktopSyncDatabase` | Makes a sync transaction a transaction of the library. |
 
 **When it syncs.** At the start, when the window gets focus (at most every 30 seconds), and 5 minutes after the last sync. A change here goes out after 5 seconds, and chapters one minute after the first, so that a reading session does not sync for each of them. A novel added on another device shows no chapters until its source is refreshed here; its first chapter list is a change of the 5-second kind, so the read state that waited for it arrives soon after. Nothing syncs in offline mode, and the end of it starts a sync at once.
 
-A service that cannot be reached is asked again after 15 seconds, then less and less often, down to every 5 minutes. A full account, or a request the service refuses, waits half an hour. The log has the name of a failure and nothing else about it.
+A service that cannot be reached is asked again after 15 seconds, then less and less often, down to every 5 minutes. If the service says how long to wait, nothing here asks sooner. A full account, or a request the service refuses, waits half an hour. A refused sign-in is renewed and tried once more. If the account is being deleted, sync stops at once, the sync state here is cleared and the session ends; the library stays. The log has the name of a failure and nothing else about it.
+
+**Whose library it is.** The library remembers the account it last synced with, also after a sign-out. When another account signs in and the library is not empty, nothing syncs until the user chooses: replace the library here with the account's, or merge this one into it. Replacing stops updates and downloads and closes the reader first. It removes imported books from the library too, but their original files stay in the data folder.
 
 **Tests.** `./gradlew test` in `sidecar/` needs no service: `DesktopSyncClientTest` answers for it, and `SyncSchedulerTest` runs in virtual time. `DesktopSyncServiceTest` runs two installs against the service itself, once asked to sync and once through their schedulers. The service is not in this repository, so that test is skipped unless `GRIMOIRE_SYNC_SERVICE` names the service's local build:
 

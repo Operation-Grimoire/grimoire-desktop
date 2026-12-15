@@ -1,8 +1,11 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.URI
@@ -21,11 +24,12 @@ import java.nio.file.Paths
  * arguments and a service started again with a new token needs no restart here. Nothing logs it.
  */
 internal class LocalSyncAccount private constructor(endpoint: String, private val tokenFile: Path) : SyncAccounts {
-    override val session: StateFlow<SyncSession?> = MutableStateFlow(object : SyncSession {
-        override val account = ACCOUNT
-        override val endpoint = endpoint
-        override suspend fun token(): String = withContext(Dispatchers.IO) { readToken(tokenFile) }
-    })
+    // The file is read again for each request, so a forced refresh has nothing more to do.
+    private val signedIn = MutableStateFlow<SyncSession?>(SyncSession(ACCOUNT, endpoint) { withContext(Dispatchers.IO) { readToken(tokenFile) } })
+    override val session: StateFlow<SyncSession?> = signedIn.asStateFlow()
+
+    /** Off until the app starts again: the variables still name the service. */
+    override suspend fun end(accountId: String) = signedIn.update { it?.takeUnless { session -> session.accountId == accountId } }
 
     companion object {
         const val ENDPOINT = "GRIMOIRE_DEV_SYNC_ENDPOINT"

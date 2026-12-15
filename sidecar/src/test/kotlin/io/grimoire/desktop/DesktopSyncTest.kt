@@ -1,0 +1,412 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.api.source.sourceIdFor
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.RemoteFailure
+import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncRemoteException
+import io.grimoire.reading.sync.SyncSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * [DesktopSync] with a whole install behind it: library, window model, scheduler and HTTP client. The
+ * service is a server on this computer that takes every edit and has one novel for `acct_b`.
+ */
+class DesktopSyncTest {
+    @get:Rule val temp = TemporaryFolder()
+    @get:Rule val server = MockWebServer()
+
+    private val opened = ArrayList<AutoCloseable>()
+
+    @After fun close() = opened.asReversed().forEach { it.close() }
+
+    private class Accounts(endpoint: String) : SyncAccounts {
+        override val session = MutableStateFlow<SyncSession?>(null)
+        val ended = CopyOnWriteArrayList<String>()
+        private val endpoint = endpoint
+        fun signIn(accountId: String) { session.value = SyncSession(accountId, endpoint) { accountId } }
+        override suspend fun end(accountId: String) {
+            ended += accountId
+            session.update { it?.takeUnless { session -> session.accountId == accountId } }
+        }
+    }
+
+    /** What the service got, each with the account whose token came along. */
+    private val requests = CopyOnWriteArrayList<String>()
+    private val pushed = CopyOnWriteArrayList<String>()
+
+    /** Answers instead of the service, unless it gives null. */
+    @Volatile private var instead: (RecordedRequest) -> MockResponse? = { null }
+
+    private fun serve() {
+        var seq = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val account = request.getHeader("authorization")!!.removePrefix("Bearer ")
+                requests += "$account ${request.method} ${request.path!!.substringBefore('?').substringBefore("/dev_")}"
+                instead(request)?.let { return it }
+                return when (request.method) {
+                    "PUT" -> MockResponse().setBody("{}")
+                    "DELETE" -> MockResponse().setResponseCode(204)
+                    "GET" -> {
+                        val changes = if (account == "acct_b" && "cursor=" !in request.path!!) novel("/theirs", ++seq) else ""
+                        MockResponse().setBody("""{"changes":[$changes],"cursor":"c1","upToDate":true,"serverTime":"2026-12-15T00:00:00Z"}""")
+                    }
+                    else -> {
+                        val results = JSONArray()
+                        for (mutation in JSONObject(request.body.readUtf8()).getJSONArray("mutations")) {
+                            val (kind, edit) = (mutation as JSONObject).let { it.keys().next().let { name -> name to it.getJSONObject(name) } }
+                            val record = when (kind) {
+                                "putNovel" -> "novel".also { edit.put("membershipRevision", 1) }
+                                "putCategory" -> "category"
+                                "putChapterState" -> "chapterState"
+                                else -> error("No test sends $kind")
+                            }
+                            pushed += "$account ${edit.optString("novelUrl").ifEmpty { record }}"
+                            edit.put("seq", ++seq)
+                            results.put(JSONObject().put("applied", JSONObject().put("record", JSONObject().put(record, edit))))
+                        }
+                        MockResponse().setBody(JSONObject().put("results", results).put("serverTime", "2026-12-15T00:00:00Z").toString())
+                    }
+                }
+            }
+        }
+    }
+
+    private fun novel(url: String, seq: Int) = """{"novel":{"novelId":"${SyncIds.novelId(LibraryRows.SOURCE, url)}",
+        "sourceId":"${LibraryRows.SOURCE}","novelUrl":"$url","inLibrary":true,"membershipRevision":1,"snapshot":{"title":"Theirs"},
+        "seq":$seq,"hlc":{"wallMillis":1,"counter":0,"deviceId":"dev_theirs"}}}"""
+
+    private fun denied(reason: String) =
+        MockResponse().setResponseCode(403).setBody("""{"__type":"AccessDeniedException","reason":"$reason"}""")
+
+    private inner class Install(cacheImages: suspend () -> Unit = {}) {
+        val directory = temp.newFolder().toPath()
+        val rows = LibraryRows(LocalLibrary(directory))
+        val accounts = Accounts("http://localhost:${server.port}")
+        val networkEnabled = AtomicBoolean(true)
+        val model = desktopReaderModel(rows.library, "1.6.0", networkEnabled, cacheImages = { cacheImages() })
+            .also { opened += AutoCloseable { runBlocking { it.close() } } }
+        val sync = DesktopSync(accounts, rows.library, model, networkEnabled, "1.0",
+            SyncTimes(focusGap = 0, chapters = 50, edit = 50))
+
+        init { serve() }
+
+        val lastSynced get() = rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'")
+
+        /** No triggers, no notes, and every table of sync empty. */
+        fun assertOutOfSync() {
+            assertEquals(0L, rows.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%sync_changes%'"))
+            for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states", "sync_changes", "sync_category_rows")) {
+                assertEquals(table, 0L, rows.long("SELECT COUNT(*) FROM $table"))
+            }
+        }
+
+        fun running(block: suspend CoroutineScope.() -> Unit) = runBlocking {
+            val job = launch(Dispatchers.Default) { sync.run() }
+            try { block() } finally { job.cancelAndJoin() }
+        }
+
+        suspend inline fun <reified T : SyncStatus> status(crossinline wanted: (T) -> Boolean = { true }): T =
+            withTimeout(10_000) { sync.status.first { it is T && wanted(it) } as T }
+
+        suspend fun synced(accountId: String) {
+            accounts.signIn(accountId)
+            withTimeout(10_000) { while (rows.text("SELECT cursor FROM sync_state WHERE account = ?", accountId) == null) delay(10) }
+            status<SyncStatus.Synced>()
+        }
+    }
+
+    // ---- Signing out ----
+
+    @Test fun signingOutKeepsTheLibraryAndForgetsTheSync() {
+        val install = Install()
+        install.rows.save(Book(1, rating = 8, category = install.rows.category("Shelf")))
+        instead = { request -> if (request.method == "POST") MockResponse().setResponseCode(503) else null }
+        install.running {
+            install.accounts.signIn("acct_a")
+            install.status<SyncStatus.Failed>()
+            val before = install.rows.library()
+            install.sync.signOutCleanup()
+            assertEquals(before, install.rows.library())
+            assertEquals(listOf("acct_a"), install.accounts.ended)
+            install.assertOutOfSync()
+            // The next sign-in is compared with it.
+            assertEquals("acct_a", install.lastSynced)
+            assertEquals("acct_a DELETE /v1/devices", requests.last())
+            install.status<SyncStatus.Off>()
+
+            // The same account takes up where it was, also what was never sent.
+            instead = { null }
+            install.rows.exec("DELETE FROM categories")
+            install.synced("acct_a")
+            assertEquals(listOf("acct_a /n/1"), pushed)
+        }
+    }
+
+    @Test fun signingOutNeedsNeitherTheServiceNorASession() {
+        val install = Install()
+        install.rows.save(Book(1))
+        install.running {
+            install.synced("acct_a")
+            instead = { MockResponse().setResponseCode(500) }
+            install.sync.signOutCleanup()
+            install.assertOutOfSync()
+
+            instead = { null }
+            install.synced("acct_a")
+            val asked = requests.size
+            // The session was gone before the user signed out.
+            install.accounts.session.value = null
+            install.sync.signOutCleanup()
+            install.assertOutOfSync()
+
+            install.synced("acct_a")
+            install.sync.signOutCleanup(unregisterBestEffort = false)
+            assertTrue(requests.drop(asked).none { "DELETE" in it })
+        }
+    }
+
+    // ---- An account that is being deleted ----
+
+    @Test fun anAccountInDeletionEndsSyncHereAndKeepsTheLibrary() {
+        val install = Install()
+        install.rows.save(Book(1, chapters = listOf(1)))
+        install.running {
+            install.synced("acct_a")
+            install.rows.save(Book(2))
+            install.rows.setRead(1, 1, read = true)
+            val before = install.rows.library()
+            instead = { denied("account_deleting") }
+            install.sync.focused()
+            val status = install.status<SyncStatus.Failed>()
+            assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.ACCOUNT_DELETING), null), status)
+            withTimeout(10_000) { install.accounts.session.first { it == null } }
+            assertEquals(listOf("acct_a"), install.accounts.ended)
+            install.assertOutOfSync()
+            assertEquals(before, install.rows.library())
+            assertEquals("acct_a", install.lastSynced)
+        }
+    }
+
+    @Test fun anAccountRequestThatFindsTheDeletionEndsSyncToo() {
+        val install = Install()
+        install.rows.save(Book(1))
+        install.running {
+            install.synced("acct_a")
+            instead = { denied("account_deleting") }
+            val failure = runCatching { install.sync.account { getAccount() } }.exceptionOrNull() as SyncRemoteException
+            assertEquals(RemoteFailure.ACCOUNT_DELETING, failure.failure)
+            assertNull(install.accounts.session.value)
+            install.assertOutOfSync()
+            // Nobody is left to ask for.
+            val nobody = runCatching { install.sync.account { getAccount() } }.exceptionOrNull() as SyncRemoteException
+            assertEquals(RemoteFailure.SIGNED_OUT, nobody.failure)
+        }
+    }
+
+    @Test fun deletingTheAccountSignsOutAndAFailureDoesNot() {
+        val install = Install()
+        install.rows.save(Book(1))
+        install.running {
+            install.synced("acct_a")
+            instead = { MockResponse().setResponseCode(503) }
+            assertEquals(RemoteFailure.UNAVAILABLE, (runCatching { install.sync.deleteAccount() }.exceptionOrNull() as SyncRemoteException).failure)
+            assertNotNull(install.accounts.session.value)
+            assertEquals("acct_a", install.rows.text("SELECT account FROM sync_state"))
+
+            instead = { request -> if (request.method == "DELETE") denied("account_deleting") else null }
+            install.sync.deleteAccount()
+            assertNull(install.accounts.session.value)
+            install.assertOutOfSync()
+            assertEquals(listOf("1|1|null|null|null|null"), install.rows.novels())
+        }
+        assertTrue("acct_a DELETE /v1/account" in requests)
+    }
+
+    // ---- Another account ----
+
+    @Test fun anotherAccountAsksAndMergingSendsItTheLibrary() {
+        val install = Install()
+        install.rows.save(Book(1))
+        install.rows.save(Book(2, sourceId = ANDROID_LOCAL_SOURCE_ID))
+        install.running {
+            install.synced("acct_a")
+            install.sync.signOutCleanup()
+            install.accounts.signIn("acct_b")
+            val switch = install.status<SyncStatus.ChoiceRequired>().switch
+            assertEquals(AccountSwitch("acct_a", "acct_b", novels = 2, importedBooks = 1), switch)
+            // Nothing of the library reached the new account, and nothing here was touched.
+            assertTrue(requests.none { it.startsWith("acct_b") })
+            install.assertOutOfSync()
+
+            // An answer to another question changes nothing.
+            for (stale in listOf(switch.copy(accountId = "acct_c"), switch.copy(previousAccountId = "acct_c"))) {
+                install.sync.choose(stale, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY)
+                assertEquals(2, install.rows.novels().size)
+                assertEquals("acct_a", install.lastSynced)
+            }
+
+            install.sync.choose(switch, AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT)
+            install.status<SyncStatus.Synced>()
+            assertEquals("acct_b", install.lastSynced)
+            assertEquals(listOf("acct_a /n/1", "acct_b /n/1"), pushed)
+            assertEquals(setOf("/n/1", "/n/2", "/theirs"), install.rows.library.allBooks().map { it.key.url }.toSet())
+
+            // The question is settled.
+            install.sync.choose(switch, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY)
+            assertEquals(3, install.rows.novels().size)
+        }
+    }
+
+    @Test fun replacingStopsWhatUsesTheLibraryAndTakesTheNewAccounts() {
+        val downloading = CompletableDeferred<Unit>()
+        val downloadStopped = CompletableDeferred<Unit>()
+        val install = Install(cacheImages = {
+            downloading.complete(Unit)
+            try { awaitCancellation() } finally { downloadStopped.complete(Unit) }
+        })
+        val rows = install.rows
+        val source = sourceIdFor("io.grimoire.extension.queuefixture")
+        val slow = NovelKey(source, "/slow")
+        val shelf = rows.category("Mine")
+        rows.library.remember(slow, Novel(slow.url, "Slow", Language.EN), listOf(Chapter("/c/1", "Chapter 1")))
+        rows.exec("UPDATE books SET favorite = 1, category_id = ?", shelf)
+        val text = temp.newFile("Imported.txt").toPath().also { Files.writeString(it, "Chapter 1\n\nOne.\n\nChapter 2\n\nTwo.") }
+        val imported = rows.library.importLocalBook(parseLocalBook(text), 1L)
+        rows.exec("UPDATE books SET favorite = 1")
+        val model = install.model
+        install.running {
+            install.synced("acct_a")
+            install.sync.signOutCleanup()
+            model.load(queueFixtureManifest(temp.newFolder().toPath()))
+            withTimeout(5_000) { model.state.first { st -> !st.busy && st.sources.any { it.sourceId == source } } }
+            model.openSaved(checkNotNull(rows.library.book(imported.key)))
+            withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+            model.read(imported.chapters.first())
+            withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy } }
+            model.updateLibrary(null)
+            model.bulkDownloadBooks(listOf(slow))
+            withTimeout(5_000) { downloading.await(); model.state.first { it.libraryUpdate?.current == "Slow" } }
+
+            install.accounts.signIn("acct_b")
+            val switch = install.status<SyncStatus.ChoiceRequired>().switch
+            assertEquals(2 to 1, switch.novels to switch.importedBooks)
+            // The question stops nothing by itself.
+            assertFalse(downloadStopped.isCompleted)
+            assertEquals(View.READER, model.state.value.view)
+
+            install.sync.choose(switch, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY)
+            assertTrue(downloadStopped.isCompleted)
+            install.status<SyncStatus.Synced>()
+            withTimeout(5_000) { model.state.first { st -> st.library.map { it.key.url } == listOf("/theirs") } }
+            val shown = model.state.value
+            assertEquals(View.LIBRARY, shown.view)
+            assertNull(shown.book)
+            assertNull(shown.chapter)
+            assertNull(shown.libraryUpdate)
+            assertEquals(emptyList<DesktopHistoryEntry>(), shown.history)
+            assertEquals(emptyList<DesktopCategory>(), shown.categories)
+            assertFalse(shown.busy)
+            assertEquals(listOf("/theirs"), rows.library.allBooks().map { it.key.url })
+            for (table in listOf("contents", "reading_states", "opened_history", "download_queue")) {
+                assertEquals(table, 0L, rows.long("SELECT COUNT(*) FROM $table"))
+            }
+            assertEquals("acct_b", install.lastSynced)
+            // The old library's removal is not an edit of the new account's, and the old account heard nothing.
+            assertTrue(pushed.none { it.startsWith("acct_b") })
+            assertTrue(requests.none { it.startsWith("acct_a DELETE") && it != "acct_a DELETE /v1/devices" })
+            // The user's file is theirs.
+            val original = install.directory.resolve("books/${ImportedBookIdentity.sha256(imported.key.url)}.txt")
+            assertEquals(Files.readString(text), Files.readString(original))
+
+            // The window still works: a book can be imported and opened.
+            val again = rows.library.importLocalBook(parseLocalBook(text), 2L)
+            model.openSaved(again)
+            withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy && it.book?.key == imported.key } }
+        }
+    }
+
+    @Test fun aLibraryThatCannotBeEmptiedStaysWhole() {
+        val install = Install()
+        install.rows.save(Book(1, chapters = listOf(1)))
+        install.running {
+            install.synced("acct_a")
+            install.sync.signOutCleanup()
+            install.accounts.signIn("acct_b")
+            val switch = install.status<SyncStatus.ChoiceRequired>().switch
+            val before = install.rows.library()
+            install.rows.category("Shelf")
+            install.rows.exec("CREATE TRIGGER stuck BEFORE DELETE ON categories BEGIN SELECT RAISE(ABORT, 'stuck'); END")
+            assertTrue(runCatching { install.sync.choose(switch, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY) }.isFailure)
+            assertEquals(before + "category Shelf|0|0", install.rows.library().sortedBy { it.startsWith("category") })
+            assertEquals("acct_a", install.lastSynced)
+            // Still a question, not a sync.
+            install.status<SyncStatus.ChoiceRequired>()
+            assertTrue(requests.none { it.startsWith("acct_b") })
+            assertFalse(install.model.state.value.busy)
+        }
+    }
+
+    // ---- The rule ----
+
+    @Test fun onlyALibraryThatHoldsAnotherAccountsThingsAsks() {
+        for (empty in listOf(true, false)) {
+            for ((last, asks) in listOf(null to false, "a" to false, "b" to true)) {
+                assertEquals("$empty $last", asks && !empty, needsAccountChoice(empty, last, "a"))
+            }
+        }
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()).also { opened += it })
+        val database = DesktopSyncDatabase(rows.library)
+        fun switch(account: String) = runBlocking { database.transaction { LibraryAccount(it).switchTo(account) } }
+        rows.save(Book(1, favorite = false))
+        assertNull(switch("b"))
+        runBlocking { database.transaction { LibraryAccount(it).claim("a") } }
+        // A novel that was only opened is not in the library.
+        assertNull(switch("b"))
+        // A shelf is synced, so it counts.
+        rows.category("Shelf")
+        assertEquals(AccountSwitch("a", "b", 0, 0), switch("b"))
+        assertNull(switch("a"))
+        // A library that synced before this was kept says it in its sync state.
+        rows.exec("DELETE FROM settings WHERE name = 'last_synced_account'")
+        assertNull(switch("b"))
+        rows.exec("INSERT INTO sync_state (id, account, deviceId, fullResync, generation) VALUES (1, 'old', 'dev_a', 0, 0)")
+        assertEquals("old", switch("b")?.previousAccountId)
+        // And does so after it left sync.
+        runBlocking { database.transaction { LibraryAccount(it).leave() } }
+        assertEquals("old", switch("b")?.previousAccountId)
+    }
+}

@@ -4,6 +4,9 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.model.novel.PageContent
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.SyncIds
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
@@ -16,7 +19,7 @@ import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.net.URI
+import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -61,15 +64,21 @@ internal class ImportedBook(
 }
 
 /**
- * How an imported book is keyed (grimoire-cloud design.md, "Book identity"): source 0 and
- * `<format>:sha256:<hex>`, the SHA-256 of the original file. An EPUB chapter's URL is
- * `<novel URL>/<href>#<fragment>` of the table-of-contents entry that opens it, not a position,
- * so a change in how the parser groups entries keeps the ids. The href is the archive path from
- * the root of the EPUB, percent-decoded, and the fragment is decoded too; a spine document no
- * table-of-contents entry points to uses its own path. A TXT file has no table of contents, so
- * its chapters stay numbered from 1.
+ * How an imported book is keyed: source 0 and `<format>:sha256:<hex>`, the SHA-256 of the original
+ * file. An EPUB chapter's URL is `<novel URL>/<href>#<fragment>` of the table-of-contents entry that
+ * opens it, not a position, so a change in how the parser groups entries keeps the ids. The href is
+ * the archive path from the root of the EPUB in the canonical form of [SyncIds], the same on Android
+ * (Operation-Grimoire/grimoire `docs/sync.md`, "Canonical EPUB IDs"): percent-encoded, as the
+ * fragment is. A spine document no table-of-contents entry points to uses its own path. A TXT file
+ * has no table of contents, so its chapters stay numbered from 1.
+ *
+ * Imported books are not synced yet. [syncNovelId] and [syncChapterId] are the ids they will have, so
+ * nothing stored has to change when they are.
  */
 internal object ImportedBookIdentity {
+    /** The source of an imported book in sync ids, on every platform. In the library here it is [ANDROID_LOCAL_SOURCE_ID]. */
+    const val SYNC_SOURCE_ID = -1L
+
     /** Before schema 10: `epub:<hex>` or `txt:<hex>`, chapters `<url>/<index>`. */
     private val legacy = Regex("^(epub|txt):([0-9a-f]{64})(/.*)?$")
 
@@ -80,6 +89,41 @@ internal object ImportedBookIdentity {
         legacy.matchEntire(url)?.groupValues?.let { (_, format, hash, rest) -> novelUrl(format, hash) + rest } ?: url
 
     fun isLegacy(url: String) = legacy.matches(url)
+
+    /** The sync id of an imported EPUB, or null for any other book. */
+    fun syncNovelId(novel: NovelKey): String? = novel.takeIf { it.sourceId == ANDROID_LOCAL_SOURCE_ID && it.url.startsWith("epub:") }
+        ?.let { sha256(it.url) }?.let { SyncIds.epubNovelId(SYNC_SOURCE_ID, it) }
+
+    /**
+     * The sync id of an imported EPUB's chapter. Null for one that has only a number: its book was
+     * imported before schema 10, and gets its chapters' names when the same file is imported again.
+     */
+    fun syncChapterId(chapter: ChapterKey): String? {
+        val id = chapterId(chapter.novel.url, chapter.url)?.takeUnless(NUMBER::matches) ?: return null
+        return syncNovelId(chapter.novel)?.let { SyncIds.epubChapterId(it, chapter.novel.url, "", id) }
+    }
+
+    /** The part of a chapter's URL that names it inside the book, or null when the chapter is not [novelUrl]'s. */
+    private fun chapterId(novelUrl: String, chapterUrl: String): String? =
+        chapterUrl.takeIf { it.startsWith("$novelUrl/") }?.substring(novelUrl.length + 1)?.takeIf(String::isNotEmpty)
+
+    /**
+     * A chapter URL of the EPUB [novelUrl] as schemas 10 and 11 wrote it, with its path and fragment
+     * decoded, in the canonical form. Any other URL comes back unchanged. A `#` ends the path: a
+     * document with one in its own name cannot be told from a fragment.
+     */
+    fun encoded(novelUrl: String, chapterUrl: String): String {
+        val id = chapterId(novelUrl, chapterUrl)?.takeUnless(NUMBER::matches) ?: return chapterUrl
+        val fragment = id.substringAfter('#', "").replace("%", "%25")
+        return runCatching { SyncIds.epubChapterUrl(novelUrl, "", archiveHref(id.substringBefore('#')) + "#" + fragment) }.getOrDefault(chapterUrl)
+    }
+
+    /** The other way round: what schemas 10 and 11 called the chapter with this canonical URL. A backup of theirs names it so. */
+    fun decoded(novelUrl: String, chapterUrl: String): String =
+        chapterId(novelUrl, chapterUrl)?.let { "$novelUrl/${URLDecoder.decode(it, Charsets.UTF_8)}" } ?: chapterUrl
+
+    /** `<n>`: a chapter of a TXT, or of an EPUB that schema 9 or older imported. */
+    private val NUMBER = Regex("[1-9][0-9]*")
 
     /** The hash a novel URL names, or null when it is not an imported book's. */
     fun sha256(novelUrl: String): String? = Regex("^(?:epub|txt):sha256:([0-9a-f]{64})$").matchEntire(novelUrl)?.groupValues?.get(1)
@@ -179,14 +223,14 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     val spine = book.localElements("spine").firstOrNull()?.localElements("itemref").orEmpty()
     val metadata = book.localElements("metadata").firstOrNull()
     fun metadataText(tag: String) = metadata?.localElements(tag)?.firstOrNull()?.text()?.takeIf(String::isNotBlank)
-    // The first table-of-contents entry for each document gives its target, `path#fragment`, and the
+    // The first table-of-contents entry for each document gives its target, the canonical href, and the
     // first one with text (a link can hold only an image) gives its label.
     val toc = LinkedHashMap<String, TocEntry>()
-    fun tocEntry(from: String, href: String, label: String) {
+    fun tocEntry(from: String, link: String, label: String) {
         // `#section` points into the document that holds the link.
-        val page = (if (href.startsWith("#")) from else archivePath(from, href)) ?: return
-        val fragment = runCatching { URI(href.replace(" ", "%20")).fragment }.getOrNull()?.takeIf(String::isNotEmpty)
-        val first = toc.getOrPut(page) { TocEntry(label, if (fragment == null) page else "$page#$fragment") }
+        val href = link.trim().let { if (it.startsWith("#")) archiveHref(from.substringAfterLast('/')) + it else it }
+        val page = archivePath(from, href) ?: return
+        val first = toc.getOrPut(page) { TocEntry(label, SyncIds.normalizeEpubChapterHref(archiveHref(from), href)) }
         if (first.label.isEmpty()) toc[page] = TocEntry(label, first.target)
     }
     manifest.firstOrNull { "nav" in it.attr("properties").split(WHITESPACE) }?.let { item ->
@@ -315,7 +359,7 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
             else pages(doc, heading, legacyTitle, entry) { path -> inlineImages[path]?.let { PageContent.Image(it) } }
         legacyReadable[entry] = legacyContent.readable()
         val chapter = content.takeIf { it.readable() }?.let {
-            ImportedChapter(title, it, toc[entry]?.target ?: entry, legacyContent.takeIf { old -> old != content })
+            ImportedChapter(title, it, toc[entry]?.target ?: SyncIds.normalizeEpubChapterHref(archiveHref(rootFile), item.attr("href")), legacyContent.takeIf { old -> old != content })
         }
         chapterOf[entry] = chapter?.id
         if (legacyReadable[entry] == true) numbering += chapter?.id
@@ -431,12 +475,20 @@ private fun coverThumbnail(image: EpubImage): EpubImage? {
 private fun Element.localElements(name: String) =
     allElements.filter { it.tagName().substringAfterLast(':').equals(name, ignoreCase = true) }
 
-private fun archivePath(from: String, href: String): String? = runCatching {
-    val target = URI(href.replace(" ", "%20"))
-    if (target.isAbsolute || target.rawAuthority != null || target.rawPath.isNullOrEmpty()) return null
-    val resolved = URI(null, null, "/$from", null).resolve(target).normalize().path.removePrefix("/")
-    resolved.takeUnless { it.isBlank() || it.contains('\\') || it.split('/').any { part -> part == ".." } }
-}.getOrNull()
+/** An archive path as an href that means exactly that path. */
+private fun archiveHref(path: String) = path.replace("%", "%25").replace("#", "%23").replace(" ", "%20")
+
+/** `https:`, `data:` and the like: the link leaves the archive. */
+private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+
+/** The archive entry [href] names in the document [from], resolved as [SyncIds.normalizeEpubChapterHref] does, or null when it names none. */
+private fun archivePath(from: String, href: String): String? {
+    val path = href.trim().substringBefore('#').substringBefore('?')
+    if (path.isEmpty() || path.startsWith("//") || SCHEME.containsMatchIn(path)) return null
+    val canonical = runCatching { SyncIds.normalizeEpubChapterHref(archiveHref(from), path) }.getOrNull() ?: return null
+    // The canonical form has every other byte percent-encoded, a plus sign too.
+    return URLDecoder.decode(canonical, Charsets.UTF_8)
+}
 
 private fun InputStream.readLimited(max: Int): ByteArray =
     readNBytes(max + 1).also { require(it.size <= max) { "Unpacked book content exceeds 32 MB" } }

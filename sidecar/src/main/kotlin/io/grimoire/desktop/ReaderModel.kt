@@ -320,6 +320,10 @@ class ReaderModel(
     private val updaterScope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val updater = LibraryUpdater(library) { id -> extensionFor(id)?.source }
     private var libraryUpdateJob: Job? = null
+    /** Every refresh of stored novels under way, so that [replaceLibrary] can stop them all. */
+    private val refreshJobs: MutableSet<Job> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** [replaceLibrary] is running: no refresh starts. */
+    @Volatile private var replacingLibrary = false
     private val publishLock = Any()
     /** Outside-library novels already retried after a library update this session. */
     private val leftoverAttempts: MutableSet<NovelKey> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -1754,7 +1758,7 @@ class ReaderModel(
 
     private fun startLibraryUpdate(categoryId: Long?, scheduled: Boolean) {
         synchronized(operationLock) {
-            if (closing.get() || libraryUpdateJob?.isActive == true) return
+            if (closing.get() || replacingLibrary || libraryUpdateJob?.isActive == true) return
             if (!state.value.hiddenShelvesUnlocked && categoryId in library.hiddenCategoryIds()) return
             if (state.value.offline) {
                 // A scheduled update stays due and runs once the app is online again.
@@ -1762,7 +1766,7 @@ class ReaderModel(
                 return
             }
             mutable.update { it.copy(libraryUpdate = LibraryUpdateProgress(0, 0, null, categoryId), error = null) }
-            libraryUpdateJob = updaterScope.launch { runLibraryUpdate(categoryId, scheduled = scheduled) }
+            libraryUpdateJob = launchRefresh { runLibraryUpdate(categoryId, scheduled = scheduled) }
         }
     }
 
@@ -1773,16 +1777,21 @@ class ReaderModel(
      */
     private fun updateBooks(keys: Set<NovelKey>): Boolean {
         synchronized(operationLock) {
-            if (closing.get() || keys.isEmpty() || state.value.offline) return false
+            if (closing.get() || replacingLibrary || keys.isEmpty() || state.value.offline) return false
             val running = libraryUpdateJob?.takeIf { it.isActive }
             if (running != null) {
-                updaterScope.launch { running.join(); updateBooks(keys) }
+                launchRefresh { running.join(); updateBooks(keys) }
                 return true
             }
             mutable.update { it.copy(libraryUpdate = LibraryUpdateProgress(0, 0, null, null)) }
-            libraryUpdateJob = updaterScope.launch { runLibraryUpdate(null, keys) }
+            libraryUpdateJob = launchRefresh { runLibraryUpdate(null, keys) }
             return true
         }
+    }
+
+    private fun launchRefresh(refresh: suspend () -> Unit): Job = updaterScope.launch { refresh() }.also { job ->
+        refreshJobs += job
+        job.invokeOnCompletion { refreshJobs -= job }
     }
 
     /** Queues a notification and an automatic download for a library novel, as its settings ask. */
@@ -1942,6 +1951,59 @@ class ReaderModel(
         }
     }
 
+    /**
+     * Runs [clear], which empties the library, when nothing reads or writes it: refreshes and downloads
+     * are stopped, the open book is closed with its position saved, and no other operation runs. Then
+     * shows what is left. If [clear] fails, the library is as it was.
+     */
+    internal suspend fun replaceLibrary(clear: suspend () -> Unit) {
+        // In the model's scope: closing the app waits for it, and a caller that gives up does not cut it short.
+        scope.async { clearedLibrary(clear) }.await()
+    }
+
+    private suspend fun clearedLibrary(clear: suspend () -> Unit) {
+        val stoppingDownloads = synchronized(operationLock) {
+            check(!closing.get()) { "Grimoire is closing" }
+            replacingLibrary = true
+            quickViewJob?.cancel()
+            refreshJobs.forEach { it.cancel() }
+            downloadWorker.stop()
+        }
+        try {
+            // A source that ignores cancellation is not waited for: what it brings finds no book to belong to.
+            withTimeoutOrNull(UPDATER_SHUTDOWN_MS) { refreshJobs.toList().joinAll(); stoppingDownloads?.join() }
+            claimDownloadCommit()
+            try {
+                checkpoints.retire()
+                // Saved and not dropped, because the library stays if it cannot be emptied. One that cannot be saved goes with its book.
+                try { flushStoredPositions() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {}
+                publishView { it.leaveBook(View.LIBRARY).copy(quickView = null) }
+                lastHistoryOpen?.join()
+                settingsScope.coroutineContext.job.children.toList().joinAll()
+                withContext(Dispatchers.IO) { clear() }
+                leftoverAttempts.clear()
+            } finally {
+                try { showReplacedLibrary() } finally { mutable.update { it.copy(busy = false) } }
+            }
+        } finally {
+            replacingLibrary = false
+            if (stoppingDownloads != null && !closing.get()) downloadWorker.start()
+        }
+    }
+
+    private fun showReplacedLibrary() = synchronized(publishLock) {
+        val saved = library.saved()
+        val categories = library.categories()
+        val feed = library.libraryUpdates()
+        val issues = library.updateIssues()
+        val entries = library.openedHistory()
+        mutable.update {
+            it.copy(library = saved, categories = categories, updates = feed, updateIssues = issues, history = entries,
+                chapterAlerts = emptyList(), retryingIssues = emptySet(), libraryUpdate = null, hiddenShelvesUnlocked = false,
+                downloadQueueRevision = it.downloadQueueRevision + 1)
+        }
+    }
+
     /** Checks shortly after launch, when asked to or when an update came due while the app was closed, and then on schedule. */
     private fun startLibraryUpdateScheduler() {
         updaterScope.launch {
@@ -1990,13 +2052,13 @@ class ReaderModel(
     fun retryUpdateIssue(key: NovelKey) {
         requireVisible(key)
         synchronized(operationLock) {
-            if (closing.get() || key in state.value.retryingIssues) return
+            if (closing.get() || replacingLibrary || key in state.value.retryingIssues) return
             if (state.value.offline) {
                 mutable.update { it.copy(error = "Go online to retry this update") }
                 return
             }
             mutable.update { it.copy(retryingIssues = it.retryingIssues + key, error = null) }
-            updaterScope.launch {
+            launchRefresh {
                 try {
                     updater.refreshOne(key)
                 } catch (cancelled: CancellationException) {

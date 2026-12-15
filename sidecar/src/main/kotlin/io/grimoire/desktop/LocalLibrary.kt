@@ -134,6 +134,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** One sync transaction ([DesktopSyncDatabase]): a write on the library's connection, under its lock. */
     @Synchronized internal fun <T> syncWrite(action: (Connection) -> T): T = database.transaction { action(db) }
 
+    /** The library was emptied for another account: unsaved reading positions belong to books that are gone. */
+    @Synchronized internal fun forgetPositions() {
+        pendingPositions.clear()
+        pendingPositionOwners.clear()
+        pendingPortableProgress.clear()
+        positionBooks = emptyMap()
+    }
+
     /** What the sync triggers noted since the last sync transaction, or null when that is nothing. */
     @Synchronized internal fun localChange(): LocalChange? {
         database.verifyMarker()

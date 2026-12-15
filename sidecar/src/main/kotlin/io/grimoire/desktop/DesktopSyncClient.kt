@@ -1,12 +1,15 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
 import io.grimoire.reading.sync.HttpSyncRemote
 import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
 import io.grimoire.reading.sync.SyncReport
+import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.SyncTransport
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -18,71 +21,66 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/**
- * Sync for one signed-in account: the library and its mirror, the engine, and the service over HTTP.
- *
- * It has an HTTP client of its own. The one that reaches novel sources carries their cookies and
- * headers, and none of those belong in a request to the sync service.
- */
+/** Sync for one signed-in account: the library and its mirror, the engine, and the service over HTTP. */
 internal class DesktopSyncClient(
     library: LocalLibrary,
     session: SyncSession,
     device: SyncDevice,
     /** False in offline mode: then nothing is sent, and no token is asked for. */
-    private val online: () -> Boolean,
+    online: () -> Boolean,
+    /**
+     * Wall time, and the monotonic time that shows how far the wall clock was moved since the service
+     * last answered. The engine keeps the pair for this run only and the mirror stamps with it.
+     */
+    clock: SyncClock = SyncClock.SYSTEM,
 ) : SyncClient {
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
-        .build()
-    private val transport = OkHttpSyncTransport(http)
+    private val accountId = session.accountId
+    private val connection = CloudConnection(session, online)
     private val database = DesktopSyncDatabase(library)
-    private val mirror = DesktopLibraryMirror()
-    private val engine = SyncEngine(
-        session.account, device, SqlSyncStore(database, mirror),
-        HttpSyncRemote(
-            session.endpoint,
-            token = { whileOnline(); session.token() },
-            transport = { whileOnline(); transport.send(it) },
-        ),
-    )
+    private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(clock = clock, anchor = { engine.monotonicAnchor })
+    private val store = SqlSyncStore(database, mirror)
+    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
     private val preparing = Mutex()
     private var prepared = false
 
-    private fun whileOnline() {
-        if (!online()) throw IOException("Offline mode is on")
-    }
+    /** The account behind this sync, over the same connection. */
+    val account = DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(accountId) } }
 
     /**
      * Sends what changed here, then takes what changed elsewhere, as [SyncEngine.sync] does, with its
-     * failures. The first call starts noting changes to the library, and asks again about the edits
-     * the service refused in an earlier run: an update of the app or of the service may have
-     * settled them.
+     * failures. The first call starts noting changes to the library, queues the whole library if it
+     * never synced, and asks again about the edits the service refused in an earlier run: an update
+     * of the app or of the service may have settled them.
+     *
+     * Throws [AccountChoiceRequiredException], and changes nothing, when the library was last synced
+     * with another account.
      */
     override suspend fun sync(): SyncReport {
         preparing.withLock {
             if (!prepared) {
-                // First, because it fails when the sync state here is another account's: then nothing changes.
+                database.transaction { sql ->
+                    val owner = LibraryAccount(sql)
+                    owner.switchTo(accountId)?.let { throw AccountChoiceRequiredException(it) }
+                    owner.claim(accountId)
+                    mirror.install(sql)
+                }
+                // Makes the sync state the first time, which the stamps below need. It queues nothing.
+                if (database.transaction { LibraryAccount(it).syncing() } == null) engine.queueChunked(emptyList())
+                store.seedInChunks(step = mirror::seed)
                 engine.retryRejected()
-                database.transaction { mirror.install(it) }
                 prepared = true
+            } else if (database.transaction(mirror::noted) > DEFAULT_SEED_CHUNK_SIZE) {
+                // Such as a restored backup. The library is free for the app between two chunks.
+                store.seedInChunks(step = mirror::seed)
             }
         }
         return engine.sync()
     }
 
-    override fun close() {
-        http.dispatcher.cancelAll()
-        // Its threads would keep the engine's process running for a minute after the app closes.
-        http.dispatcher.executorService.shutdown()
-        http.connectionPool.evictAll()
-    }
+    override fun close() = connection.close()
 }
 
 /** What this computer tells the service about itself. Its name is left out: the user has not been asked. */
@@ -126,7 +124,7 @@ internal class OkHttpSyncTransport(client: OkHttpClient) : SyncTransport {
                         // Nobody waits for the answer of a sync that was cancelled: it is not read.
                         if (!continuation.isActive) return
                         val answer = try {
-                            SyncHttpResponse(it.code, read(it))
+                            SyncHttpResponse(it.code, read(it), it.headers.toMap())
                         } catch (failure: Throwable) {
                             // Whatever went wrong, the sync hears of it. Left here, it would wait for ever.
                             if (continuation.isActive) continuation.resumeWithException(failure)

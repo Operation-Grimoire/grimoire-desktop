@@ -58,7 +58,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(11L, db.scalar("PRAGMA user_version"))
+                assertEquals(12L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))

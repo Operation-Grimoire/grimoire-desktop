@@ -1,36 +1,37 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.SyncSession
+import io.grimoire.reading.sync.SyncSessionProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import java.io.IOException
 
 /**
  * Who is signed in to sync on this computer. Sign-in implements this; until it exists every build
  * uses [NoSyncAccount], and sync makes no request and writes nothing to the library. Only a debug
  * build given a service on this computer uses [LocalSyncAccount], for testing.
+ *
+ * A [SyncSession] is reading-core's: the account's unchanging id, the service's address (HTTPS, or
+ * plain HTTP to this computer itself) and `idToken`, which is asked before each request, and once
+ * more with `forceRefresh` when the service refused the one it gave. Sync never stores or logs a
+ * token. `idToken` gives null when the session is over, and throws [java.io.IOException] when the
+ * token has to be renewed and the sign-in service gives no answer.
  */
-internal interface SyncAccounts {
+internal interface SyncAccounts : SyncSessionProvider {
     /** The signed-in account, or null. It changes when someone signs in or out, not when a token does. */
     val session: StateFlow<SyncSession?>
-}
 
-/** One signed-in account: where its sync service is, and what proves who is asking. */
-internal interface SyncSession {
-    /** A name for the account that never changes. The sync state in the library belongs to it. */
-    val account: String
-
-    /** The service's address: HTTPS, or plain HTTP to this computer itself. */
-    val endpoint: String
+    override suspend fun current(): SyncSession? = session.value
 
     /**
-     * The bearer token for the next request, renewed when it has to be, or null when the session is
-     * over. Asked before each request and never stored or logged by sync. Throws [IOException] when
-     * the token has to be renewed and the sign-in service gives no answer.
+     * The session of [accountId] is over: the user signed out, or the account is being deleted.
+     * Sync has already let go of it. An implementation forgets what it stored of the session and sets
+     * [session] to null, unless someone else has signed in since.
      */
-    suspend fun token(): String?
+    suspend fun end(accountId: String)
 }
 
 /** Nobody is signed in, and nobody can be. */
 internal object NoSyncAccount : SyncAccounts {
     override val session: StateFlow<SyncSession?> = MutableStateFlow(null)
+    override suspend fun end(accountId: String) = Unit
 }

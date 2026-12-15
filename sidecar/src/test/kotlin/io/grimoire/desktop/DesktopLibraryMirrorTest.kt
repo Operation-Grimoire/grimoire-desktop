@@ -192,6 +192,100 @@ class DesktopLibraryMirrorTest {
     private fun categoryRecord(id: String, name: String, order: Int = 0, hidden: Boolean = false) =
         SyncRecord.Category(id, name, order, hidden, ++seq, STAMP)
 
+    // ---- A chunk at a time ----
+
+    private fun Device.fill() {
+        val shelves = (0 until 5).map { category("Shelf $it", order = it, hidden = it == 3) }
+        for (n in 1..9) save(Book(n, category = shelves.getOrNull(n % 7), rating = n, title = "Mine".takeIf { n % 2 == 0 }, chapters = (1..n * 3).toList()))
+        for (n in 1..9) for (c in 1..n * 3) if (c % 2 == 0) setRead(n, c, read = true, firstReadAt = T + c)
+        save(Book(10, favorite = false, chapters = listOf(1)))
+        save(Book(11, sourceId = ANDROID_LOCAL_SOURCE_ID))
+    }
+
+    /** What is queued, with each category by its name: their ids are this device's own. */
+    private fun Device.queuedText(): List<String> {
+        // First: collecting gives the categories their ids.
+        val edits = edits()
+        val names = library.extensionRead { db ->
+            db.query("SELECT m.id, c.name FROM sync_category_rows m JOIN categories c ON c.id = m.local_id") { it.getString(1) to it.getString(2) }
+        }
+        return edits.map { names.fold(it.toString()) { text, (id, name) -> text.replace(id, name) } }
+    }
+
+    private fun Device.seed(limit: Int, between: (Int) -> Unit = {}): Int = runBlocking {
+        var chunk = 0
+        store.seedInChunks(limit) { sql, sync, most ->
+            val before = sql.query("SELECT COUNT(*) FROM sync_outbox") { it.long(0)!! }.single()
+            mirror.seed(sql, sync, most).also {
+                val queued = sql.query("SELECT COUNT(*) FROM sync_outbox") { it.long(0)!! }.single() - before
+                assertTrue("$queued of $most", queued <= most)
+                between(++chunk)
+            }
+        }
+    }
+
+    @Test fun aLibraryQueuedInChunksSaysWhatOneTransactionWould() {
+        val whole = Device(install = false).apply { fill(); install() }
+        val expected = whole.queuedText()
+        // Categories first, as the novels name them; a novel before its chapters.
+        assertTrue(expected.size > 60)
+        for (limit in listOf(2, 7, 200)) {
+            val a = Device(install = false).apply { fill(); install() }
+            val chunks = a.seed(limit)
+            assertTrue("$chunks chunks of $limit", chunks >= expected.size / limit)
+            assertEquals(emptyList<String>(), a.notes())
+            val queued = a.queuedText()
+            assertEquals(expected.sorted(), queued.sorted())
+            for (novel in 1..9) {
+                val id = novelId(novel)
+                assertTrue(queued.indexOfFirst { "PutNovel(novelId=$id" in it } < queued.indexOfFirst { "PutChapterState" in it && id in it })
+            }
+            assertEquals(expected.sorted(), a.queuedText().sorted())
+        }
+    }
+
+    @Test fun aSeedThatIsCutShortGoesOnWhereItStopped() {
+        val whole = Device(install = false).apply { fill(); install() }
+        val a = Device(install = false).apply { fill(); install() }
+        try {
+            a.seed(5) { if (it == 4) error("The app closed") }
+            fail("Nothing cut it short")
+        } catch (_: IllegalStateException) {
+        }
+        assertTrue(a.notes().isNotEmpty())
+        // What the first three chunks queued is there, and starting again notes nothing anew.
+        assertTrue(a.long("SELECT COUNT(*) FROM sync_outbox")!! in 1..15)
+        val left = a.notes()
+        a.install()
+        assertEquals(left, a.notes())
+        a.seed(5)
+        assertEquals(whole.queuedText().sorted(), a.queuedText().sorted())
+    }
+
+    @Test fun aChangeBetweenTwoChunksIsNotLost() {
+        val a = Device(install = false).apply { fill(); install() }
+        runBlocking {
+            var chunk = 0
+            a.store.seedInChunks(5) { sql, sync, limit -> a.mirror.seed(sql, sync, limit).also { chunk++ } && chunk < 3 }
+        }
+        a.exec("UPDATE books SET user_rating = 1 WHERE novel_url = '/n/9'")
+        a.setRead(9, 1, read = true, firstReadAt = T)
+        a.exec("UPDATE categories SET name = 'Renamed' WHERE name = 'Shelf 0'")
+        assertTrue(a.seed(5) > 1)
+        val known = a.sent()
+        assertEquals(Choice.Set(1), known.filterIsInstance<SyncEdit.PutNovel>().last { it.novelId == novelId(9) && it.rating != null }.rating)
+        assertEquals(T, known.filterIsInstance<SyncEdit.PutChapterState>().last { it.chapterId == chapterId(9, 1) }.firstReadAt)
+        assertEquals("Renamed", known.filterIsInstance<SyncEdit.PutCategory>().last { it.order == 0 || it.name == "Renamed" }.name)
+        a.assertQuiet()
+    }
+
+    @Test fun nothingIsSeededWithoutASyncState() {
+        val a = Device(install = false, state = false).apply { fill(); install() }
+        val notes = a.notes()
+        assertEquals(1, a.seed(5))
+        assertEquals(notes, a.notes())
+    }
+
     // ---- Setting up ----
 
     @Test fun nothingIsNotedUntilSyncIsInstalledAndNothingAfterItIsTakenOut() {

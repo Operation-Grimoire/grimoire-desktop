@@ -64,7 +64,7 @@ class LocalSyncAccountTest {
         for (address in listOf("http://127.0.0.1:8080", "http://localhost:9", "http://LOCALHOST:9/", "http://[::1]:8080", "https://localhost:8443")) {
             val session = LocalSyncAccount.from(env(address)).session.value!!
             assertEquals(address.trimEnd('/'), session.endpoint)
-            assertEquals(LocalSyncAccount.ACCOUNT, session.account)
+            assertEquals(LocalSyncAccount.ACCOUNT, session.accountId)
         }
         for (address in listOf(
             "http://sync.example.com", "https://sync.example.com:443", "http://10.0.0.2:8080", "http://192.168.1.4:8080",
@@ -87,23 +87,35 @@ class LocalSyncAccountTest {
         // 4096 bytes are the most a token file may hold.
         refused(env("http://127.0.0.1:8080", file = tokenFile("x".repeat(4097))))
         val longest = "x".repeat(4096)
-        assertEquals(longest, LocalSyncAccount.from(env("http://127.0.0.1:8080", tokenFile(longest))).session.value!!.token())
+        assertEquals(longest, LocalSyncAccount.from(env("http://127.0.0.1:8080", tokenFile(longest))).session.value!!.idToken())
         refused(env("http://127.0.0.1:8080", file = temp.newFolder().toPath()))
         // A token in the environment itself is not read.
         refused(mapOf(LocalSyncAccount.ENDPOINT to "http://127.0.0.1:8080", "GRIMOIRE_DEV_SYNC_TOKEN" to token))
 
         val file = tokenFile()
         val session = LocalSyncAccount.from(env("http://127.0.0.1:8080", file)).session.value!!
-        assertEquals(token, session.token())
+        assertEquals(token, session.idToken())
         // The service was started again with another token: the next request takes it.
         Files.writeString(file, "renewed")
-        assertEquals("renewed", session.token())
+        assertEquals("renewed", session.idToken())
         Files.delete(file)
         try {
-            session.token()
+            session.idToken()
             fail("A missing token file gave a token")
         } catch (_: IOException) {
         }
+    }
+
+    @Test fun itsSessionEndsOnlyByItsOwnName() = runBlocking {
+        val accounts = LocalSyncAccount.from(env("http://127.0.0.1:8080"))
+        assertSame(accounts.session.value, accounts.current())
+        accounts.end("another")
+        assertTrue(accounts.session.value != null)
+        accounts.end(LocalSyncAccount.ACCOUNT)
+        assertNull(accounts.session.value)
+        assertNull(accounts.current())
+        NoSyncAccount.end(LocalSyncAccount.ACCOUNT)
+        assertNull(NoSyncAccount.current())
     }
 
     @Test fun releaseBuildsOfTheShellDoNotPassItOn() {
