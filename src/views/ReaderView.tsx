@@ -634,8 +634,8 @@ export function ReaderView({
       : null;
 
   const progressLabel = [
-    settings.showChapterPercent ? `${chapterPercent}%` : null,
-    settings.showBookPercent && bookPercent != null ? `Book ${bookPercent}%` : null,
+    settings.showChapterPercent ? t("reader.chapterProgress", { percent: chapterPercent }) : null,
+    settings.showBookPercent && bookPercent != null ? t("reader.bookProgress", { percent: bookPercent }) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1223,7 +1223,7 @@ export function ReaderView({
                   onChange={(e) => updateSettings({ showChapterPercent: e.target.checked })}
                   className="accent-[var(--accent)]"
                 />
-                Chapter %
+                {t("reader.showChapterPercent")}
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -1232,7 +1232,7 @@ export function ReaderView({
                   onChange={(e) => updateSettings({ showBookPercent: e.target.checked })}
                   className="accent-[var(--accent)]"
                 />
-                Book %
+                {t("reader.showBookPercent")}
               </label>
             </div>
           </div>

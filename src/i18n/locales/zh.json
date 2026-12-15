@@ -422,5 +422,9 @@
   "reader.nextChapter": "下一章",
   "reader.imageSaved": "图片已保存",
   "reader.closeChapters": "关闭章节列表",
-  "reader.filterChapters": "筛选章节…"
+  "reader.filterChapters": "筛选章节…",
+  "reader.showChapterPercent": "章节 %",
+  "reader.showBookPercent": "全书 %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "全书 {percent}%"
 }

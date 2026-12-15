@@ -422,5 +422,9 @@
   "reader.nextChapter": "ตอนถัดไป",
   "reader.imageSaved": "บันทึกรูปภาพแล้ว",
   "reader.closeChapters": "ปิดรายการตอน",
-  "reader.filterChapters": "กรองตอน…"
+  "reader.filterChapters": "กรองตอน…",
+  "reader.showChapterPercent": "ตอน %",
+  "reader.showBookPercent": "หนังสือ %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "หนังสือ {percent}%"
 }

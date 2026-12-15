@@ -434,5 +434,9 @@
   "reader.nextChapter": "अगला अध्याय",
   "reader.imageSaved": "छवि सहेजी गई",
   "reader.closeChapters": "अध्याय बंद करें",
-  "reader.filterChapters": "अध्याय फ़िल्टर करें…"
+  "reader.filterChapters": "अध्याय फ़िल्टर करें…",
+  "reader.showChapterPercent": "अध्याय %",
+  "reader.showBookPercent": "किताब %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "किताब {percent}%"
 }

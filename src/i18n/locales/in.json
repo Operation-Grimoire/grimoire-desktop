@@ -422,5 +422,9 @@
   "reader.nextChapter": "Bab berikutnya",
   "reader.imageSaved": "Gambar disimpan",
   "reader.closeChapters": "Tutup daftar bab",
-  "reader.filterChapters": "Filter bab…"
+  "reader.filterChapters": "Filter bab…",
+  "reader.showChapterPercent": "Bab %",
+  "reader.showBookPercent": "Buku %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "Buku {percent}%"
 }

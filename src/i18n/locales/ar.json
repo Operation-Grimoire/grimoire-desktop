@@ -482,5 +482,9 @@
   "reader.nextChapter": "الفصل التالي",
   "reader.imageSaved": "تم حفظ الصورة",
   "reader.closeChapters": "إغلاق الفصول",
-  "reader.filterChapters": "تصفية الفصول…"
+  "reader.filterChapters": "تصفية الفصول…",
+  "reader.showChapterPercent": "الفصل %",
+  "reader.showBookPercent": "الكتاب %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "الكتاب {percent}%"
 }

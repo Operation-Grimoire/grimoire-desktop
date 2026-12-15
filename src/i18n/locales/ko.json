@@ -422,5 +422,9 @@
   "reader.nextChapter": "다음 챕터",
   "reader.imageSaved": "이미지를 저장했습니다",
   "reader.closeChapters": "챕터 목록 닫기",
-  "reader.filterChapters": "챕터 필터…"
+  "reader.filterChapters": "챕터 필터…",
+  "reader.showChapterPercent": "챕터 %",
+  "reader.showBookPercent": "책 %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "책 {percent}%"
 }

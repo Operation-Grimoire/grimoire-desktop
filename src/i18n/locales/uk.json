@@ -458,5 +458,9 @@
   "reader.nextChapter": "Наступний розділ",
   "reader.imageSaved": "Зображення збережено",
   "reader.closeChapters": "Закрити список розділів",
-  "reader.filterChapters": "Фільтр розділів…"
+  "reader.filterChapters": "Фільтр розділів…",
+  "reader.showChapterPercent": "Розділ %",
+  "reader.showBookPercent": "Книга %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "Книга {percent}%"
 }

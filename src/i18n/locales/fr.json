@@ -446,5 +446,9 @@
   "reader.nextChapter": "Chapitre suivant",
   "reader.imageSaved": "Image enregistrée",
   "reader.closeChapters": "Fermer les chapitres",
-  "reader.filterChapters": "Filtrer les chapitres…"
+  "reader.filterChapters": "Filtrer les chapitres…",
+  "reader.showChapterPercent": "Chapitre %",
+  "reader.showBookPercent": "Livre %",
+  "reader.chapterProgress": "{percent} %",
+  "reader.bookProgress": "Livre {percent} %"
 }

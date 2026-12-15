@@ -458,5 +458,9 @@
   "reader.nextChapter": "Следующая глава",
   "reader.imageSaved": "Изображение сохранено",
   "reader.closeChapters": "Закрыть список глав",
-  "reader.filterChapters": "Фильтр глав…"
+  "reader.filterChapters": "Фильтр глав…",
+  "reader.showChapterPercent": "Глава %",
+  "reader.showBookPercent": "Книга %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "Книга {percent}%"
 }

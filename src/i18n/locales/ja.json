@@ -422,5 +422,9 @@
   "reader.nextChapter": "次の章",
   "reader.imageSaved": "画像を保存しました",
   "reader.closeChapters": "章一覧を閉じる",
-  "reader.filterChapters": "章を絞り込む…"
+  "reader.filterChapters": "章を絞り込む…",
+  "reader.showChapterPercent": "章 %",
+  "reader.showBookPercent": "本 %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "本 {percent}%"
 }

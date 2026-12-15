@@ -434,5 +434,9 @@
   "reader.nextChapter": "Sonraki bölüm",
   "reader.imageSaved": "Görsel kaydedildi",
   "reader.closeChapters": "Bölümleri kapat",
-  "reader.filterChapters": "Bölümleri filtrele…"
+  "reader.filterChapters": "Bölümleri filtrele…",
+  "reader.showChapterPercent": "Bölüm %",
+  "reader.showBookPercent": "Kitap %",
+  "reader.chapterProgress": "%{percent}",
+  "reader.bookProgress": "Kitap %{percent}"
 }

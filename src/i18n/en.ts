@@ -1195,6 +1195,10 @@ export const en = {
   "reader.filterChapters": "Filter chapters…",
   "reader.tocSummary": "{chapters} · {read}",
   "reader.tocRead": "{count} read",
+  "reader.showChapterPercent": "Chapter %",
+  "reader.showBookPercent": "Book %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "Book {percent}%",
 } as const;
 
 export type MessageKey = keyof typeof en;

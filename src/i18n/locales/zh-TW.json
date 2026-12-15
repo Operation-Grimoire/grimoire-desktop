@@ -422,5 +422,9 @@
   "reader.nextChapter": "下一章",
   "reader.imageSaved": "圖片已儲存",
   "reader.closeChapters": "關閉章節列表",
-  "reader.filterChapters": "篩選章節…"
+  "reader.filterChapters": "篩選章節…",
+  "reader.showChapterPercent": "章節 %",
+  "reader.showBookPercent": "全書 %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "全書 {percent}%"
 }

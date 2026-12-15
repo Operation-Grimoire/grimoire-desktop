@@ -422,5 +422,9 @@
   "reader.nextChapter": "Chương tiếp theo",
   "reader.imageSaved": "Đã lưu ảnh",
   "reader.closeChapters": "Đóng danh sách chương",
-  "reader.filterChapters": "Lọc chương…"
+  "reader.filterChapters": "Lọc chương…",
+  "reader.showChapterPercent": "Chương %",
+  "reader.showBookPercent": "Sách %",
+  "reader.chapterProgress": "{percent}%",
+  "reader.bookProgress": "Sách {percent}%"
 }
