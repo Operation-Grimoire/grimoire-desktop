@@ -65,6 +65,16 @@ npm run i18n:sync -- --android ../grimoire/app/src/main/res
 
 The sync refuses a Desktop translation whose shape or `{placeholders}` differ from English, and writes no catalog until every one is valid. `npm test` checks every catalog: keys, plural forms, and placeholders that match English.
 
+## Cloud sign-in
+
+The app has no sign-in yet. These parts in `sidecar/` are what it will need from the operating system, and nothing uses them so far. They know no service, address or client ID.
+
+- `CloudSessionStore` keeps the session between starts: in the Keychain on macOS, in the Secret Service (GNOME Keyring, KWallet) on Linux, and in a DPAPI-encrypted file in `%LOCALAPPDATA%\GrimoireDesktop` on Windows. Without a keyring it fails with `Unavailable` and stores nothing.
+- `LoopbackAuthServer` is where the browser comes back to on `127.0.0.1` after signing in or out. Signing out uses port 47315, or a public page when another program has that port.
+- `-Pgrimoire.cloudAuth=true` sets `HostRuntime.cloudAuth`. It is off by default and changes nothing else.
+
+`./gradlew test` leaves your own keyring alone. To run the same tests against it, set `GRIMOIRE_TEST_SECRET_STORAGE=true`; they use an entry of their own and remove it. CI does this on Linux, macOS and Windows.
+
 ## Sync
 
 Sync will keep a signed-in person's library, categories and read state the same on every device. **It is off in every build**: the app has no sign-in yet, so nothing starts a sync, sends a request or adds anything to the library for it. Only a debug build can be pointed at a service on this computer, for testing (see below).
