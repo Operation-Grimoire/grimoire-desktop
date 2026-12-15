@@ -2373,7 +2373,7 @@ class ReaderModel(
     }
 
     fun openSaved(book: SavedBook, origin: View = View.LIBRARY) {
-        require(origin == View.LIBRARY || origin == View.UPDATES || origin == View.HISTORY) { "Unsupported origin" }
+        require(origin in setOf(View.LIBRARY, View.UPDATES, View.HISTORY, View.NOVEL_UPDATES)) { "Unsupported origin" }
         requireVisible(book.key)
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {

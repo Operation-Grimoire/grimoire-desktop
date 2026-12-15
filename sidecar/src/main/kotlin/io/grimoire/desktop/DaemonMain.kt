@@ -522,6 +522,7 @@ private fun dispatchMethod(
             val origin = when (params.optString("origin")) {
                 "UPDATES" -> View.UPDATES
                 "HISTORY" -> View.HISTORY
+                "NOVEL_UPDATES" -> View.NOVEL_UPDATES
                 else -> View.LIBRARY
             }
             model.openSaved(book, origin)

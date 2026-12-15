@@ -19,6 +19,7 @@ Grimoire checks for new versions shortly after launch and every 6 hours. When on
 - The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. Use the active task menu to manage downloads while they run, or open Downloads in the sidebar to manage the queue at any time, where **Move to top** makes a chapter download next.
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. Book details can export saved chapters as an EPUB with available illustrations.
 - Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
+- **NovelUpdates** in the sidebar searches novelupdates.com, opens series pages (rating, genres, tags, other names, release groups and reviews), and keeps saved series. A novel's page has a NovelUpdates section that finds its series or links one by hand. Saved series and links work offline and travel in backups the way Android writes them. If NovelUpdates asks for a browser check, use **Verify in browser**.
 - Hidden shelves stay locked after restore and when Desktop restarts. Set a desktop PIN using the lock button in Library. Backup files include hidden shelf contents and should be kept private.
 
 ## Architecture
