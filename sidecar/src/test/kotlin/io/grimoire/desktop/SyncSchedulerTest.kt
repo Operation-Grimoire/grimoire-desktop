@@ -458,44 +458,80 @@ class SyncSchedulerTest {
         }
     }
 
-    @Test fun aShelfAnotherDeviceHidStopsUpdatingAndDownloading() = runBlocking {
-        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
-        val source = sourceIdFor("io.grimoire.extension.queuefixture")
+    /** A model that updates [Busy.shelf], or the whole library, and downloads from that shelf. Neither ends by itself. */
+    private inner class Busy : AutoCloseable {
+        private val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
         val shelf = rows.category("Private")
-        val key = NovelKey(source, "/slow")
-        val chapter = Chapter("/c/1", "Chapter 1")
-        rows.library.remember(key, Novel(key.url, "Slow", Language.EN), listOf(chapter))
-        rows.exec("UPDATE books SET favorite = 1, category_id = ?", shelf)
-        val fetching = CompletableDeferred<Unit>()
-        val stopped = CompletableDeferred<Unit>()
+        private val downloading = CompletableDeferred<Unit>()
+        val downloadStopped = CompletableDeferred<Unit>()
         val model = desktopReaderModel(rows.library, "1.6.0", AtomicBoolean(true), cacheImages = {
-            fetching.complete(Unit)
-            try { awaitCancellation() } finally { stopped.complete(Unit) }
+            downloading.complete(Unit)
+            try { awaitCancellation() } finally { downloadStopped.complete(Unit) }
         })
-        try {
+
+        suspend fun start(updating: Long?) {
+            val source = sourceIdFor("io.grimoire.extension.queuefixture")
+            val key = NovelKey(source, "/slow")
+            rows.library.remember(key, Novel(key.url, "Slow", Language.EN), listOf(Chapter("/c/1", "Chapter 1")))
+            rows.exec("UPDATE books SET favorite = 1, category_id = ?", shelf)
             model.load(queueFixtureManifest(temp.newFolder().toPath()))
             withTimeout(5_000) { model.state.first { st -> !st.busy && st.sources.any { it.sourceId == source } } }
-            model.updateLibrary(shelf)
+            model.updateLibrary(updating)
             model.bulkDownloadBooks(listOf(key))
             withTimeout(5_000) {
-                fetching.await()
-                model.state.first { it.libraryUpdate?.current == "Slow" }
+                downloading.await()
+                model.state.first { it.libraryUpdate?.current == "Slow" && !it.busy }
             }
-            // A sync that hides nothing leaves both running.
-            model.publishSyncedLibrary()
-            delay(100)
-            assertFalse(stopped.isCompleted)
-            assertNotNull(model.state.value.libraryUpdate)
+        }
 
+        fun hiddenElsewhere() {
             rows.exec("UPDATE categories SET is_hidden = 1")
             model.publishSyncedLibrary()
+        }
+
+        override fun close() = runBlocking { model.close() }
+    }
+
+    @Test fun aShelfAnotherDeviceHidStopsUpdatingAndDownloading() = runBlocking {
+        Busy().use { busy ->
+            busy.start(busy.shelf)
+            // A sync that hides nothing leaves both running.
+            busy.model.publishSyncedLibrary()
+            delay(100)
+            assertFalse(busy.downloadStopped.isCompleted)
+            assertNotNull(busy.model.state.value.libraryUpdate)
+
+            busy.hiddenElsewhere()
             withTimeout(5_000) {
-                stopped.await()
-                model.state.first { it.libraryUpdate == null }
+                busy.downloadStopped.await()
+                busy.model.state.first { it.libraryUpdate == null }
             }
-            assertEquals(true, model.state.value.lastLibraryUpdate?.cancelled)
-        } finally {
-            model.close()
+            assertEquals(true, busy.model.state.value.lastLibraryUpdate?.cancelled)
+        }
+    }
+
+    @Test fun aShelfHiddenElsewhereGoesOnWhileHiddenShelvesAreUnlocked() = runBlocking {
+        Busy().use { busy ->
+            busy.start(busy.shelf)
+            busy.model.unlockHiddenShelves("123456", create = true)
+            withTimeout(5_000) { busy.model.state.first { it.hiddenShelvesUnlocked && !it.busy } }
+            busy.hiddenElsewhere()
+            delay(100)
+            assertFalse(busy.downloadStopped.isCompleted)
+            assertEquals("Slow", busy.model.clientState().libraryUpdate?.current)
+        }
+    }
+
+    @Test fun anUpdateOfTheWholeLibraryGoesOnAndNamesNoNovelOfAHiddenShelf() = runBlocking {
+        Busy().use { busy ->
+            busy.start(null)
+            busy.hiddenElsewhere()
+            withTimeout(5_000) { busy.downloadStopped.await() }
+            delay(100)
+            val shown = busy.model.clientState()
+            assertNotNull(shown.libraryUpdate)
+            assertNull(shown.libraryUpdate?.current)
+            assertEquals(emptyList<SavedBook>(), shown.library)
         }
     }
 }

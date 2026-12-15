@@ -106,7 +106,8 @@ internal class SyncScheduler(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                // An address sync refuses, say. Another session may have a better one.
+                // Making a client asks nobody, so it fails the same way again: an address sync refuses, say.
+                // Another session may have a better one.
                 log(name(failure))
                 return@collectLatest
             }
@@ -237,6 +238,7 @@ internal class SyncScheduler(
                 // Sign-in may yet renew the session, or end it.
                 RemoteFailure.SIGNED_OUT -> times.ordinary
                 RemoteFailure.QUOTA_EXCEEDED, RemoteFailure.INVALID, RemoteFailure.ACCOUNT_UNAVAILABLE, null -> {
+                    // Null is no failure of the network or the service, which all come as a SyncRemoteException: the fault is here.
                     refused = true
                     times.refused
                 }
