@@ -382,6 +382,10 @@ export interface DownloadQueue {
   page: number;
   pageCount: number;
   activeId: string | null;
+  /** Every entry downloading now, oldest first. */
+  activeIds?: string[];
+  /** Chapters downloaded at once, 1..5. */
+  concurrency?: number;
   items: DownloadQueueItem[];
 }
 

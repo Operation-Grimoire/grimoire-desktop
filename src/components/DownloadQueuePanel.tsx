@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Pause, Play, RotateCcw, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Minus, Pause, Play, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { coverUrl, rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { EmptyState } from "./EmptyState";
@@ -10,6 +10,10 @@ const control = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border
 const iconControl = "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
 
 type QueueFilter = "ALL" | "QUEUED" | "FAILED";
+
+/** Android's "Parallel downloads" range. */
+const MIN_CONCURRENCY = 1;
+const MAX_CONCURRENCY = 5;
 
 export function DownloadQueuePanel({
   state,
@@ -69,6 +73,12 @@ export function DownloadQueuePanel({
           {[queue.paused ? "Paused" : state.offline ? "Offline" : "", ...counts].filter(Boolean).join(" · ") || "No chapters queued"}
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
+          {!compact && (
+            <ConcurrencyStepper
+              value={queue.concurrency ?? MIN_CONCURRENCY}
+              onChange={(count) => send("setDownloadConcurrency", { count })}
+            />
+          )}
           {!compact && queue.failed > 0 && (
             <>
               <button
@@ -158,7 +168,7 @@ export function DownloadQueuePanel({
         <ul aria-label="Download queue" className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55">
           {filteredItems.map(item => {
             const failed = item.status === "FAILED";
-            const active = !queue.paused && !state.offline && queue.activeId === item.id;
+            const active = !queue.paused && !state.offline && (queue.activeIds ?? [queue.activeId]).includes(item.id);
             const rawThumb = item.novelUrl ? coverByNovel.get(`${item.sourceId}:${item.novelUrl}`) ?? null : null;
             const thumb = coverUrl(coverBaseUrl, rawThumb);
             return (
@@ -218,6 +228,39 @@ export function DownloadQueuePanel({
           }}
         />
       )}
+    </div>
+  );
+}
+
+function ConcurrencyStepper({ value, onChange }: { value: number; onChange: (count: number) => void }) {
+  const step = "flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent";
+  return (
+    <div
+      role="group"
+      aria-label="Parallel downloads"
+      title="How many chapters download at the same time"
+      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--border-hairline)] pl-2.5 pr-1 text-[12px] text-[var(--text-secondary)]"
+    >
+      <span>Parallel downloads</span>
+      <button
+        type="button"
+        className={step}
+        aria-label="Fewer parallel downloads"
+        disabled={value <= MIN_CONCURRENCY}
+        onClick={() => onChange(value - 1)}
+      >
+        <Minus className="h-3 w-3" aria-hidden="true" />
+      </button>
+      <span className="w-3 text-center font-medium tabular-nums text-[var(--text-primary)]" aria-live="polite">{value}</span>
+      <button
+        type="button"
+        className={step}
+        aria-label="More parallel downloads"
+        disabled={value >= MAX_CONCURRENCY}
+        onClick={() => onChange(value + 1)}
+      >
+        <Plus className="h-3 w-3" aria-hidden="true" />
+      </button>
     </div>
   );
 }
