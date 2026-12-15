@@ -2,7 +2,13 @@ package io.grimoire.desktop
 
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -580,6 +586,43 @@ class NovelUpdatesTest {
             assertTrue(fetch.returned.get())
             assertNull("no card whose retry would reach a closed library", challenges.state.value)
             assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+        }
+    }
+
+    @Test
+    fun closeGivesUpOnARequestThatNeverEndsAndItLandsNothingLater() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val challenges = BrowserChallenges()
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time", "Old title"))
+            // Ignores every interrupt until the test lets it go, long after close() stopped waiting.
+            val nu = NovelUpdatesService(lib, NovelUpdatesClient({ _ ->
+                started.countDown()
+                while (true) {
+                    try { release.await(); break } catch (_: InterruptedException) {}
+                }
+                fixture("series.html")
+            }, minIntervalMs = 0), { true }, challenges, closeWaitMs = 100)
+            nu.loadBook(key, "Death Mage")
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val beganClose = System.nanoTime()
+            nu.close()
+            assertTrue("close() is bounded", System.nanoTime() - beganClose < TimeUnit.SECONDS.toNanos(5))
+
+            // The request ends after close() returned; the closed flag still keeps it from landing.
+            val watcher = CoroutineScope(Dispatchers.Default)
+            try {
+                nu.state.drop(1).onEach { finished.countDown() }.launchIn(watcher)
+                release.countDown()
+                assertFalse("nothing is published after close", finished.await(500, TimeUnit.MILLISECONDS))
+            } finally {
+                watcher.cancel()
+            }
+            assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+            assertEquals("Old title", lib.nuLink(key)!!.title)
+            assertNull(challenges.state.value)
         }
     }
 
