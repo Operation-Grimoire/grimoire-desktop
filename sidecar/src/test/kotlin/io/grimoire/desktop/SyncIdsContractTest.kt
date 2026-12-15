@@ -50,5 +50,10 @@ class SyncIdsContractTest {
         assertEquals(7009982702055128976L, sourceId)
         val key = NovelKey(sourceId, "/novel/1")
         assertEquals("nvl_rer2fojm4rkwgurofldmxhxdzs", SyncIds.novelId(key.sourceId, key.url))
+        // The same URL from another extension package is another novel.
+        assertNotEquals(
+            SyncIds.novelId(key.sourceId, key.url),
+            SyncIds.novelId(sourceIdFor("io.grimoire.extension.en.other"), key.url),
+        )
     }
 }
