@@ -29,6 +29,7 @@ import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
 import { ExtensionsView } from "./views/ExtensionsView";
 import { SettingsView } from "./views/SettingsView";
+import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
 
 export default function App() {
@@ -494,6 +495,9 @@ export default function App() {
       case "SETTINGS":
         void rpc("showSettings").catch(() => {});
         break;
+      case "NOVEL_UPDATES":
+        void rpc("showNovelUpdates").catch(() => {});
+        break;
     }
   };
 
@@ -580,6 +584,7 @@ export default function App() {
                 <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
               {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
+              {state.view === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
               {state.view === "SETTINGS" && (
                 <SettingsView
                   state={state}

@@ -45,6 +45,7 @@ import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { MigrateModal } from "../components/MigrateModal";
+import { NovelUpdatesSection } from "../components/NovelUpdatesSection";
 import { ShareNovelModal } from "../components/ShareNovelModal";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
@@ -732,6 +733,8 @@ export function BookDetailView({
               )}
             </div>
           )}
+
+          <NovelUpdatesSection state={state} book={book} coverBaseUrl={coverBaseUrl} />
 
           {/* Chapters header + search + 4-way sort + bulk actions */}
           <div className="mt-7">

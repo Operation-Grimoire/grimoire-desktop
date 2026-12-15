@@ -12,6 +12,7 @@ import {
   VenetianMask,
   WifiOff,
   Library,
+  Newspaper,
   RefreshCw,
 } from "lucide-react";
 import { useRef, type Ref } from "react";
@@ -155,6 +156,13 @@ export function Sidebar({
           count={state.history.length}
           active={activeSection === "HISTORY"}
           onClick={() => onNavigate("HISTORY")}
+        />
+        <SidebarItem
+          icon={Newspaper}
+          label="NovelUpdates"
+          compact={compact}
+          active={activeSection === "NOVEL_UPDATES"}
+          onClick={() => onNavigate("NOVEL_UPDATES")}
         />
       </nav>
 

@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS }
+enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS, NOVEL_UPDATES }
 data class ReaderState(
     val view: View = View.LIBRARY,
     val library: List<SavedBook> = emptyList(),
@@ -269,6 +269,7 @@ class ReaderModel(
     private val cachedImage: (String) -> EpubImage? = { null },
     private val challenges: BrowserChallenges? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    novelUpdatesClient: NovelUpdatesClient = NovelUpdatesClient.http(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val checkpoints = ReaderCheckpoints(checkpointDao)
@@ -337,6 +338,9 @@ class ReaderModel(
     private val colorThemeGeneration = AtomicLong(0)
     private val historyRecordingGeneration = AtomicLong(0)
     val state = mutable.asStateFlow()
+    /** NovelUpdates search, series pages, saved series and links; its state is published beside [state]. */
+    val novelUpdates = NovelUpdatesService(library, novelUpdatesClient, online = { networkEnabled.get() && !closing.get() },
+        challenges, pkgOf = { extensionFor(it)?.packageName }, checkVisible = ::requireVisible, dispatcher = operationDispatcher, clock = clock)
     // Installed sources publish their filters during initialization.
     private val filterLock = Any()
     @Volatile private var filterSource: Source? = null
@@ -1099,6 +1103,21 @@ class ReaderModel(
             }
         }
         navigate { showSection(View.HISTORY) }
+    }
+
+    fun showNovelUpdates() {
+        synchronized(operationLock) {
+            if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
+                mutable.update { it.leaveBook(View.NOVEL_UPDATES) }
+            }
+        }
+        navigate { showSection(View.NOVEL_UPDATES) }
+    }
+
+    /** Opens a NovelUpdates series page, from a novel's page or anywhere else. */
+    fun showNovelUpdatesSeries(slugOrUrl: String) {
+        novelUpdates.openSeries(slugOrUrl)
+        showNovelUpdates()
     }
 
     fun showExtensions() {
@@ -2048,7 +2067,7 @@ class ReaderModel(
         val books = library.allBooks()
         writeBackup(path, books, library.categories(), extensions?.repositoryViews().orEmpty(),
             System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(), library.nuBookmarks(),
-            readPages = library::downloaded)
+            encodeAndroidNuLinks(library.nuLinks()) { extensionFor(it)?.packageName }, readPages = library::downloaded)
         return books.count(SavedBook::hasBackupData)
     }
 
@@ -2235,6 +2254,7 @@ class ReaderModel(
         mutable.update { it.copy(hiddenShelvesUnlocked = false) }
         interruptHiddenDownload()
         val restored = library.restoreBackup(contents, System.currentTimeMillis())
+        novelUpdates.reload()
         val missingSources = restored.keys.map { it.sourceId }
             .filter { it != ANDROID_LOCAL_SOURCE_ID && extensionFor(it) == null }.toSet()
         synchronized(publishLock) {
@@ -2484,7 +2504,7 @@ class ReaderModel(
     }
 
     fun openSaved(book: SavedBook, origin: View = View.LIBRARY) {
-        require(origin == View.LIBRARY || origin == View.UPDATES || origin == View.HISTORY) { "Unsupported origin" }
+        require(origin in setOf(View.LIBRARY, View.UPDATES, View.HISTORY, View.NOVEL_UPDATES)) { "Unsupported origin" }
         requireVisible(book.key)
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
@@ -2656,6 +2676,7 @@ class ReaderModel(
 
     suspend fun close() = closeWrites.withLock {
         synchronized(operationLock) { closing.set(true); checkpoints.retire() }
+        novelUpdates.close()
         validationScope.coroutineContext.job.children.forEach { it.cancel() }
         val stoppingDownloads = downloadWorker.stop()
         // Extension network calls may not be cancellable; never let one hold up shutdown for long.
