@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
@@ -376,6 +376,10 @@ export function BrowseView({
   );
 }
 
+function languageKey(languages: string[]): string {
+  return [...new Set(languages.map((code) => code.trim().toLowerCase()))].sort().join(",");
+}
+
 function GlobalSearchPanel({
   search,
   contentLanguages,
@@ -394,6 +398,18 @@ function GlobalSearchPanel({
   useEffect(() => {
     setQuery(search.query);
   }, [search.query]);
+  // Changing content languages on Extensions reruns the last search, so results and the skipped count match them.
+  const languagesKey = languageKey(contentLanguages);
+  const searchedKey = languageKey(search.languages ?? []);
+  const rerunFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!search.query || search.pending > 0 || busy || languagesKey === searchedKey) return;
+    // One rerun per query and language set, until the daemon reports it back. contentLanguages is read via languagesKey.
+    const request = `${search.query}\n${languagesKey}`;
+    if (rerunFor.current === request) return;
+    rerunFor.current = request;
+    void rpc("searchAllSources", { query: search.query, languages: contentLanguages }).catch(() => {});
+  }, [languagesKey, searchedKey, search.query, search.pending, busy]);
   const results = search.results.filter((result) => result.novels.length > 0 || result.error);
   return (
     <div className="flex min-h-0 flex-1 flex-col">

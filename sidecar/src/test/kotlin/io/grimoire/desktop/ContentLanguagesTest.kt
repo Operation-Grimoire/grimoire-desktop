@@ -14,6 +14,8 @@ class ContentLanguagesTest {
             Triple("en", listOf(" EN"), true),
             Triple("all", listOf("en"), true),
             Triple("multi", listOf("en"), true),
+            Triple("mul", listOf("en"), true),
+            Triple("xx", listOf("ja"), true),
             Triple("", listOf("en"), true),
             Triple("und", listOf("ja"), true),
         )

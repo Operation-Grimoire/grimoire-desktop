@@ -658,7 +658,7 @@ class ReaderModel(
                 source to extension
             }
             val targets = searchable.filter { (source, _) -> matchesContentLanguage(source.lang, languages) }
-            val search = GlobalSearch(query = term, pending = targets.size, skipped = searchable.size - targets.size)
+            val search = GlobalSearch(query = term, pending = targets.size, skipped = searchable.size - targets.size, languages = languages)
             mutable.update { it.copy(globalSearch = search) }
             globalSearchJob = updaterScope.launch {
                 val requests = Semaphore(4)

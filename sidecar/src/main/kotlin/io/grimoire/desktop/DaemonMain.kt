@@ -525,6 +525,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("browseHasMore", browseHasMore)
     .put("globalSearch", globalSearch?.let { search ->
         JSONObject().put("query", search.query).put("pending", search.pending).put("skipped", search.skipped)
+            .put("languages", JSONArray(search.languages))
             .put("results", JSONArray(search.results.map { result ->
                 JSONObject().put("sourceId", result.source.sourceId.toString()).put("name", result.source.name)
                     .put("error", result.error ?: JSONObject.NULL).put("novels", JSONArray(result.novels.map { it.toJson() }))
