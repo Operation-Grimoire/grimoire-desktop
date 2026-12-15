@@ -289,11 +289,20 @@ export interface AutoBackupSettings {
   nextAt: number | null;
 }
 
+/** Totals of one drain of the download queue. */
+export interface DownloadRunSummary {
+  finishedAt: number;
+  saved: number;
+  failed: number;
+}
+
 export interface AutoBackupStatus {
   at: number;
   success: boolean;
   message: string;
   fileName: string | null;
+  /** Nothing was written because the library was empty. */
+  skipped: boolean;
 }
 
 export interface DesktopAppearance {
@@ -416,6 +425,7 @@ export interface ReaderState {
   chapterDownload: { bookTitle: string; chapterTitle: string; done: number; total: number } | null;
   downloadQueue?: DownloadQueue;
   lastLibraryUpdate: LibraryUpdateSummary | null;
+  lastDownloadRun: DownloadRunSummary | null;
   libraryUpdateSettings: LibraryUpdateSettings;
   autoBackup: AutoBackupSettings;
   lastAutoBackup: AutoBackupStatus | null;

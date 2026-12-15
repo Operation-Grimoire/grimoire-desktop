@@ -162,10 +162,21 @@ export function HistoryView({
         ] as const).map(([key, label, count]) => (
           <button
             key={key}
+            id={`history-tab-${key}`}
             type="button"
             role="tab"
             aria-selected={tab === key}
+            aria-controls="history-panel"
+            tabIndex={tab === key ? 0 : -1}
             onClick={() => selectTab(key)}
+            onKeyDown={(e) => {
+              // Two tabs: every arrow, Home and End moves to the other one.
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+              e.preventDefault();
+              const next = e.key === "Home" ? "READING" : e.key === "End" ? "BROWSING" : key === "READING" ? "BROWSING" : "READING";
+              selectTab(next);
+              document.getElementById(`history-tab-${next}`)?.focus();
+            }}
             className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
               tab === key
                 ? "bg-[var(--accent-soft)] text-[var(--accent)]"
@@ -178,7 +189,13 @@ export function HistoryView({
         ))}
       </div>
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
+      <div
+        ref={scrollRef}
+        id="history-panel"
+        role="tabpanel"
+        aria-labelledby={`history-tab-${tab}`}
+        className="flex-1 overflow-y-auto animate-view-enter"
+      >
         <div className="mx-auto max-w-[780px] px-6 py-5">
           {/* Recording / Incognito toggle card */}
           <div

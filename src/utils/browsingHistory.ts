@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReaderState } from "../api/types";
 
 /**
@@ -83,12 +83,21 @@ export function useBrowsingHistory(): [BrowsingEntry[], typeof updateBrowsingHis
   return [list, update];
 }
 
+const purge = (keys: ReadonlySet<string>) =>
+  updateBrowsingHistory((list) => {
+    const next = removeBrowsingEntries(list, keys);
+    return next.length === list.length ? list : next;
+  });
+
 /**
  * Logs novels opened from Browse or global search, unless history recording is off (Android skips
- * incognito). A novel in the library is dropped from the log, as Android does when one is added.
+ * incognito). A novel that joins the library is dropped from the log, as Android does, however it got
+ * there: from Browse, from this log, from another view or from a restored backup. Dropping it as soon as
+ * it shows up in the library means it is gone before it can be moved to a hidden shelf.
  */
 export function useBrowsingRecorder(state: ReaderState | null) {
-  const book = state?.view === "BOOK" && state.bookOrigin === "BROWSE" ? state.book : null;
+  const open = state?.view === "BOOK" ? state.book : null;
+  const book = open && state?.bookOrigin === "BROWSE" ? open : null;
   const recording = state?.historyRecording ?? false;
   const sourceId = book?.sourceId;
   const novelUrl = book?.novelUrl;
@@ -96,17 +105,21 @@ export function useBrowsingRecorder(state: ReaderState | null) {
   const thumbnailUrl = book?.novel.thumbnailUrl ?? null;
   const favorite = book?.favorite ?? false;
   useEffect(() => {
-    if (sourceId == null || novelUrl == null || title == null) return;
-    if (favorite) {
-      const keys = new Set([browsingKey({ sourceId, novelUrl })]);
-      updateBrowsingHistory((list) => {
-        const next = removeBrowsingEntries(list, keys);
-        return next.length === list.length ? list : next;
-      });
-    } else if (recording) {
-      updateBrowsingHistory((list) =>
-        addBrowsingEntry(list, { sourceId, novelUrl, title, thumbnailUrl, openedAt: Date.now() }),
-      );
-    }
+    if (sourceId == null || novelUrl == null || title == null || favorite || !recording) return;
+    updateBrowsingHistory((list) =>
+      addBrowsingEntry(list, { sourceId, novelUrl, title, thumbnailUrl, openedAt: Date.now() }),
+    );
   }, [sourceId, novelUrl, title, thumbnailUrl, favorite, recording]);
+
+  const openFavoriteKey = open?.favorite ? browsingKey(open) : null;
+  useEffect(() => {
+    if (openFavoriteKey) purge(new Set([openFavoriteKey]));
+  }, [openFavoriteKey]);
+
+  // Every state event carries a new library array; compare the keys so storage is read only when they change.
+  const library = state?.library;
+  const libraryKeys = useMemo(() => (library ? library.map(browsingKey).join("\n") : ""), [library]);
+  useEffect(() => {
+    if (libraryKeys) purge(new Set(libraryKeys.split("\n")));
+  }, [libraryKeys]);
 }

@@ -7,6 +7,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.awt.image.BufferedImage
+import java.io.ByteArrayInputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.util.Base64
 import java.util.Random
@@ -36,7 +38,35 @@ class CustomCoverTest {
     fun largeImageIsShrunkToAThumbnail() {
         val url = customCoverDataUrl(png(1200, 1800, noisy = true))
         assertTrue(url.startsWith("data:image/jpeg;base64,"))
-        assertTrue(Base64.getDecoder().decode(url.substringAfter(",")).size <= 96 * 1024)
+        val bytes = Base64.getDecoder().decode(url.substringAfter(","))
+        assertTrue(bytes.size <= 96 * 1024)
+        val thumbnail = ImageIO.read(ByteArrayInputStream(bytes))
+        assertTrue(thumbnail.width <= 256 && thumbnail.height <= 384)
+    }
+
+    @Test
+    fun filesOverTwentyMegabytesAreRejected() {
+        val big = temp.newFile("big.png").toPath()
+        RandomAccessFile(big.toFile(), "rw").use { it.setLength(20L * 1024 * 1024 + 1) }
+        val failure = assertThrows(IllegalArgumentException::class.java) { customCoverDataUrl(big) }
+        assertEquals("The image must be smaller than 20 MB", failure.message)
+    }
+
+    @Test
+    fun truncatedSmallImagesAreRejected() {
+        val whole = Files.readAllBytes(png(20, 30))
+        val truncated = temp.newFile("cut.png").toPath().also { Files.write(it, whole.copyOf(whole.size / 2)) }
+        val failure = assertThrows(IllegalArgumentException::class.java) { customCoverDataUrl(truncated) }
+        assertEquals("This image could not be read", failure.message)
+    }
+
+    @Test
+    fun webpIsNotAccepted() {
+        val webp = temp.newFile("cover.webp").toPath().also {
+            Files.write(it, "RIFF\u0000\u0000\u0000\u0000WEBPVP8 ".toByteArray(Charsets.ISO_8859_1))
+        }
+        val failure = assertThrows(IllegalArgumentException::class.java) { customCoverDataUrl(webp) }
+        assertEquals("Use a JPEG, PNG or GIF image", failure.message)
     }
 
     @Test

@@ -213,15 +213,13 @@ private fun EpubImage.inlineUrl(): String = "data:$mime;base64,${Base64.getEncod
 
 private const val MAX_CUSTOM_COVER_FILE_BYTES = 20L * 1024 * 1024
 
-/** The image formats a cover may use, by their leading bytes. */
+/** The image formats a cover may use, by their leading bytes. The JDK cannot decode WebP, so it is not one. */
 private fun imageMime(bytes: ByteArray): String? {
     fun starts(vararg prefix: Int) = bytes.size >= prefix.size && prefix.indices.all { bytes[it] == prefix[it].toByte() }
     return when {
         starts(0xFF, 0xD8, 0xFF) -> "image/jpeg"
         starts(0x89, 0x50, 0x4E, 0x47) -> "image/png"
         starts(0x47, 0x49, 0x46, 0x38) -> "image/gif"
-        bytes.size >= 12 && starts(0x52, 0x49, 0x46, 0x46) &&
-            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
         else -> null
     }
 }
@@ -234,8 +232,12 @@ internal fun customCoverDataUrl(path: Path): String {
     require(Files.isRegularFile(path)) { "Choose an image file" }
     require(Files.size(path) in 1..MAX_CUSTOM_COVER_FILE_BYTES) { "The image must be smaller than 20 MB" }
     val bytes = Files.readAllBytes(path)
-    val mime = requireNotNull(imageMime(bytes)) { "Use a JPEG, PNG, GIF or WebP image" }
-    val cover = requireNotNull(coverThumbnail(EpubImage(bytes, mime))) { "This image could not be read" }
+    val mime = requireNotNull(imageMime(bytes)) { "Use a JPEG, PNG or GIF image" }
+    // Decoding catches truncated or corrupt files, which a small file would otherwise skip by being kept as is.
+    val decoded = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
+    requireNotNull(decoded) { "This image could not be read" }
+    require(decoded.width.toLong() * decoded.height <= 64_000_000L) { "The image is too large; use one under 64 megapixels" }
+    val cover = requireNotNull(coverThumbnail(EpubImage(bytes, mime))) { "This image could not be shrunk to a cover" }
     return cover.inlineUrl()
 }
 

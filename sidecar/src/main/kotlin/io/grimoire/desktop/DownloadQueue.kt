@@ -9,6 +9,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class QueuedDownloadStatus { QUEUED, FAILED, SAVED }
 
@@ -37,6 +38,9 @@ internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40
 internal class ChapterDownloadUnavailable(message: String) : Exception(message)
 
 /** A single drainer owns network work. Pending entries stay durable until the body commits. */
+/** Totals of one drain of the queue, from its first chapter until the queue empties, pauses or goes offline. */
+data class DownloadRunSummary(val finishedAt: Long, val saved: Int, val failed: Int)
+
 internal class DesktopDownloadWorker(
     private val library: LocalLibrary,
     dispatcher: CoroutineDispatcher,
@@ -55,6 +59,12 @@ internal class DesktopDownloadWorker(
     @Volatile private var active: Active? = null
     @Volatile var draining: Boolean = false
         private set
+    // Counted here because the queue deletes SAVED rows as soon as nothing is left queued.
+    private val runSaved = AtomicInteger()
+    private val runFailed = AtomicInteger()
+    /** The last run that saved or failed at least one chapter. */
+    @Volatile var lastRun: DownloadRunSummary? = null
+        private set
     val activeEntry: QueuedDownload? get() = active?.entry
     val activeId: Long? get() = activeEntry?.id
 
@@ -72,6 +82,10 @@ internal class DesktopDownloadWorker(
                             if (library.clearIdleDownloadProgress(availableSources, allowHidden)) changed()
                             break
                         }
+                        if (!draining) {
+                            runSaved.set(0)
+                            runFailed.set(0)
+                        }
                         draining = true
                         runOne(entry)
                     }
@@ -83,6 +97,9 @@ internal class DesktopDownloadWorker(
                 } finally {
                     if (draining) {
                         draining = false
+                        val saved = runSaved.get()
+                        val failed = runFailed.get()
+                        if (saved + failed > 0) lastRun = DownloadRunSummary(System.currentTimeMillis(), saved, failed)
                         changed()
                     }
                 }
@@ -125,6 +142,7 @@ internal class DesktopDownloadWorker(
             if (!online()) return
             attempt = downloads.claim(entry.key) ?: run {
                 library.failQueuedDownload(entry.id, "Chapter is unavailable or locked")
+                runFailed.incrementAndGet()
                 return
             }
             val pages = fetch(entry) ?: return
@@ -132,6 +150,7 @@ internal class DesktopDownloadWorker(
             currentCoroutineContext().ensureActive()
             save(downloads, attempt, pages)
             saved = true
+            runSaved.incrementAndGet()
         } catch (fatal: VirtualMachineError) {
             throw fatal
         } catch (failure: Throwable) {
@@ -147,6 +166,7 @@ internal class DesktopDownloadWorker(
                     else -> "The source could not load this chapter"
                 }
                 library.failQueuedDownload(entry.id, reason)
+                runFailed.incrementAndGet()
             }
         } finally {
             if (!saved && attempt != null) withContext(NonCancellable) {

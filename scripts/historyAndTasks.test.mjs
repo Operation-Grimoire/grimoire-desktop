@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addBrowsingEntry, browsingKey, removeBrowsingEntries } from "../src/utils/browsingHistory.ts";
-import { addTaskLogEntry, downloadSummary, libraryUpdateSummary } from "../src/utils/taskLog.ts";
+import { addTaskLogEntry, backupSummary, downloadSummary, libraryUpdateSummary } from "../src/utils/taskLog.ts";
 
-const entry = (url, openedAt) => ({ sourceId: "7", novelUrl: url, title: url, thumbnailUrl: null, openedAt });
+const entry = (url, openedAt, sourceId = "7") => ({ sourceId, novelUrl: url, title: url, thumbnailUrl: null, openedAt });
 
 test("browsing history keeps one row per novel, newest first, capped", () => {
   let list = [];
@@ -11,7 +11,10 @@ test("browsing history keeps one row per novel, newest first, capped", () => {
   list = addBrowsingEntry(list, entry("/b", 2));
   list = addBrowsingEntry(list, entry("/a", 3));
   assert.deepEqual(list.map((e) => [e.novelUrl, e.openedAt]), [["/a", 3], ["/b", 2]]);
-  assert.equal(addBrowsingEntry(list, entry("/c", 4), 2).length, 2);
+  assert.deepEqual(addBrowsingEntry(list, entry("/c", 4), 2).map((e) => [e.novelUrl, e.openedAt]), [["/c", 4], ["/a", 3]]);
+  // The same path on another source is another novel.
+  const both = addBrowsingEntry(list, entry("/a", 5, "8"));
+  assert.deepEqual(both.map((e) => [e.sourceId, e.novelUrl]), [["8", "/a"], ["7", "/a"], ["7", "/b"]]);
   assert.deepEqual(removeBrowsingEntries(list, new Set([browsingKey(entry("/a", 0))])).map((e) => e.novelUrl), ["/b"]);
 });
 
@@ -24,6 +27,11 @@ test("library update summaries hold counts only", () => {
     summary: "Checked 1 novel · 1 new chapter, 2 warnings, 1 error · cancelled",
   });
   assert.deepEqual(libraryUpdateSummary({ ...run, failed: true }), { success: false, summary: "Library update failed" });
+});
+
+test("backup summaries keep the count but never a failure message", () => {
+  assert.deepEqual(backupSummary({ success: true, message: "Backed up 12 novels" }), { success: true, summary: "Backed up 12 novels" });
+  assert.deepEqual(backupSummary({ success: false, message: "Grimoire can't write to D:/Private" }), { success: false, summary: "Backup failed" });
 });
 
 test("download summaries and the log cap", () => {

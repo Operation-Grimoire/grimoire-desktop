@@ -97,6 +97,8 @@ data class ReaderState(
     /** Queue changes invalidate the snapshot; clientState reads the page and totals with shelf visibility applied. */
     val downloadQueueRevision: Long = 0,
     val lastLibraryUpdate: LibraryUpdateSummary? = null,
+    /** Counts only, so it needs no hidden-shelf redaction. */
+    val lastDownloadRun: DownloadRunSummary? = null,
     val libraryUpdateSettings: LibraryUpdateSettings = LibraryUpdateSettings(),
     /** Novels whose single-novel retry is running from the issues list. */
     val retryingIssues: Set<NovelKey> = emptySet(),
@@ -307,6 +309,7 @@ class ReaderModel(
             downloadQueue = queue,
             chapterDownload = download,
             bookDownloadStatuses = bookStatuses,
+            lastDownloadRun = downloadWorker.lastRun,
         )
         if (canSeeHidden) return withQueue.copy(hasHiddenShelves = hiddenIds.isNotEmpty())
         val visible = withQueue.hideShelves(library.hiddenBookKeys(), hiddenIds)
@@ -711,7 +714,8 @@ class ReaderModel(
             publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.HISTORY) }
         } else {
             check(!state.value.offline) { "Go online to open this novel again" }
-            openCatalogNovel(key.sourceId, Novel(key.url, title, Language.UNKNOWN))
+            // Back returns to History, where the novel was opened from.
+            openCatalogNovel(key.sourceId, Novel(key.url, title, Language.UNKNOWN), origin = View.HISTORY)
         }
     }
 
@@ -771,7 +775,7 @@ class ReaderModel(
         openCatalogNovel(sourceId, novel)
     }
 
-    private suspend fun openCatalogNovel(sourceId: Long, novel: Novel) {
+    private suspend fun openCatalogNovel(sourceId: Long, novel: Novel, origin: View = View.BROWSE) {
         val loaded = extensionFor(sourceId) ?: error("This source is no longer installed")
         requireVisible(NovelKey(loaded.sourceId, novel.url))
         val source = loaded.source
@@ -781,7 +785,7 @@ class ReaderModel(
         val chapters = sourceChapters(source, details).distinctBy { it.url }
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
         val book = library.remember(NovelKey(loaded.sourceId, details.url), details, chapters)
-        publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = View.BROWSE) }
+        publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
     }
 
     fun showLibrary() {
@@ -2050,10 +2054,17 @@ class ReaderModel(
         it.copy(overrides = overrides)
     }
 
-    /** Android's "cover from file": the image is read here and kept inline in the override. */
-    fun setCustomCoverFromFile(key: NovelKey, path: Path) = background("Could not use that image") {
+    /**
+     * Android's "cover from file": the image is read here and kept inline in the override. It runs inside
+     * the RPC, so the reply means the cover is in state and a failure reaches the caller.
+     */
+    fun setCustomCoverFromFile(key: NovelKey, path: Path) {
         requireVisible(key)
-        val cover = customCoverDataUrl(path)
+        val cover = try {
+            customCoverDataUrl(path)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalArgumentException("Could not use that image: ${failure.message}", failure)
+        }
         mutateBook(key) { it.copy(overrides = it.overrides.copy(customCoverUrl = cover)) }
     }
 

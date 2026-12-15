@@ -94,6 +94,8 @@ export function BookDetailView({
   const [editGenres, setEditGenres] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editCover, setEditCover] = useState("");
+  // Saving while a picked file is still being read would write the previous cover back.
+  const [readingCoverFile, setReadingCoverFile] = useState(false);
 
   // Reset per-book local UI state when switching to a different novel.
   const bookIdentity = book ? `${book.sourceId}:${book.novelUrl}` : "";
@@ -256,10 +258,16 @@ export function BookDetailView({
       title: "Choose a cover image",
       multiple: false,
       directory: false,
-      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp"] }],
+      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "gif"] }],
     });
-    if (typeof path === "string") {
-      await rpc("setCustomCoverFromFile", { sourceId: book.sourceId, novelUrl: book.novelUrl, path }).catch(() => {});
+    if (typeof path !== "string") return;
+    setReadingCoverFile(true);
+    try {
+      await rpc("setCustomCoverFromFile", { sourceId: book.sourceId, novelUrl: book.novelUrl, path });
+    } catch {
+      // The RPC layer already reported the error.
+    } finally {
+      setReadingCoverFile(false);
     }
   };
 
@@ -1281,7 +1289,8 @@ export function BookDetailView({
                 <button
                   type="button"
                   onClick={saveOverrides}
-                  className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] hover:opacity-90"
+                  disabled={readingCoverFile}
+                  className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-40"
                 >
                   Save
                 </button>
@@ -1356,11 +1365,11 @@ export function BookDetailView({
                 )}
                 <button
                   type="button"
-                  disabled={state.busy}
+                  disabled={state.busy || readingCoverFile}
                   onClick={() => void chooseCoverFile()}
                   className="h-9 shrink-0 rounded-lg border border-[var(--border-strong)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
                 >
-                  Choose file…
+                  {readingCoverFile ? "Reading…" : "Choose file…"}
                 </button>
                 {editCover && (
                   <button

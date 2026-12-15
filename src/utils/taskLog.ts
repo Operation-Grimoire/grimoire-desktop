@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { LibraryUpdateSummary, ReaderState } from "../api/types";
+import { useEffect, useRef, useState } from "react";
+import type { AutoBackupStatus, DownloadRunSummary, LibraryUpdateSummary, ReaderState } from "../api/types";
 
 export type TaskKind = "LIBRARY_UPDATE" | "DOWNLOAD" | "BACKUP";
 
@@ -30,6 +30,11 @@ export function libraryUpdateSummary(run: LibraryUpdateSummary): { success: bool
   parts.push(details.join(", "));
   if (run.cancelled) parts.push("cancelled");
   return { success: true, summary: parts.join(" · ") };
+}
+
+/** "Backed up 12 novels"; a failure keeps no message, which could name a folder or a novel. */
+export function backupSummary(run: Pick<AutoBackupStatus, "success" | "message">): { success: boolean; summary: string } {
+  return run.success ? { success: true, summary: run.message || "Backup saved" } : { success: false, summary: "Backup failed" };
 }
 
 export function downloadSummary(saved: number, failed: number): { success: boolean; summary: string } {
@@ -94,60 +99,36 @@ export function useTaskLog(): TaskLogEntry[] {
   return list;
 }
 
+/**
+ * Calls [onChange] when [at] moves past the value seen on mount: runs that finished before this window
+ * opened are already logged, or predate the log.
+ */
+function useFinishedRun<T>(item: T | null, at: number | null, ready: boolean, onChange: (item: T) => void) {
+  const seen = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (!ready) return;
+    if (seen.current === undefined) seen.current = at;
+    else if (item && at !== seen.current) {
+      seen.current = at;
+      onChange(item);
+    }
+  }, [ready, item, at, onChange]);
+}
+
+const logUpdate = (run: LibraryUpdateSummary) => logTask("LIBRARY_UPDATE", run.finishedAt, libraryUpdateSummary(run));
+const logDownload = (run: DownloadRunSummary) => logTask("DOWNLOAD", run.finishedAt, downloadSummary(run.saved, run.failed));
+const logBackup = (run: AutoBackupStatus) => {
+  // A skipped run wrote nothing, so there is nothing to report.
+  if (!run.skipped) logTask("BACKUP", run.at, backupSummary(run));
+};
+
 /** Logs library updates, download runs and automatic backups as they finish. */
 export function useTaskLogRecorder(state: ReaderState | null) {
-  const lastUpdate = state?.lastLibraryUpdate ?? null;
-  const lastBackup = state?.lastAutoBackup ?? null;
-  // Runs that finished before this window opened are already logged, or predate the log.
-  const seenUpdate = useRef<number | null | undefined>(undefined);
-  const seenBackup = useRef<number | null | undefined>(undefined);
-
-  useEffect(() => {
-    if (!state) return;
-    const at = lastUpdate?.finishedAt ?? null;
-    if (seenUpdate.current === undefined) seenUpdate.current = at;
-    else if (lastUpdate && at !== seenUpdate.current) {
-      seenUpdate.current = at;
-      logTask("LIBRARY_UPDATE", lastUpdate.finishedAt, libraryUpdateSummary(lastUpdate));
-    }
-  }, [state, lastUpdate]);
-
-  useEffect(() => {
-    if (!state) return;
-    const at = lastBackup?.at ?? null;
-    if (seenBackup.current === undefined) seenBackup.current = at;
-    else if (lastBackup && at !== seenBackup.current) {
-      seenBackup.current = at;
-      logTask("BACKUP", lastBackup.at, {
-        success: lastBackup.success,
-        summary: lastBackup.success ? "Backup saved" : "Backup failed",
-      });
-    }
-  }, [state, lastBackup]);
-
-  // A download run lasts while chapters are queued or one is in flight. The queue's saved count
-  // resets when it goes idle, so keep the highest value seen; failures stay listed until cleared,
-  // so count only the ones added during the run.
-  const queue = state?.downloadQueue;
-  const busy = Boolean(queue && (queue.queued > 0 || queue.activeId != null));
-  const run = useRef<{ saved: number; failedBefore: number; failed: number } | null>(null);
-  const finish = useCallback(() => {
-    const current = run.current;
-    run.current = null;
-    const failed = current ? Math.max(0, current.failed - current.failedBefore) : 0;
-    if (current && (current.saved > 0 || failed > 0)) {
-      logTask("DOWNLOAD", Date.now(), downloadSummary(current.saved, failed));
-    }
-  }, []);
-  useEffect(() => {
-    if (!queue) return;
-    if (busy) {
-      const current = run.current ?? { saved: 0, failedBefore: queue.failed, failed: queue.failed };
-      run.current = { ...current, saved: Math.max(current.saved, queue.saved), failed: queue.failed };
-    } else if (run.current) {
-      run.current.saved = Math.max(run.current.saved, queue.saved);
-      run.current.failed = queue.failed;
-      finish();
-    }
-  }, [queue, busy, finish]);
+  const ready = state != null;
+  const update = state?.lastLibraryUpdate ?? null;
+  const download = state?.lastDownloadRun ?? null;
+  const backup = state?.lastAutoBackup ?? null;
+  useFinishedRun(update, update?.finishedAt ?? null, ready, logUpdate);
+  useFinishedRun(download, download?.finishedAt ?? null, ready, logDownload);
+  useFinishedRun(backup, backup?.at ?? null, ready, logBackup);
 }

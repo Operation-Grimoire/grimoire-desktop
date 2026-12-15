@@ -38,10 +38,14 @@ class BrowsedNovelTest {
     @Test
     fun missingNovelNeedsTheNetwork() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { lib ->
-            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(true))
             try {
+                withTimeout(5_000) { model.state.first { !it.busy } }
+                model.offline(true)
+                assertTrue(model.state.value.offline)
                 model.openBrowsedNovel(NovelKey(42L, "/gone"), "Gone")
                 val state = withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
+                assertEquals("Go online to open this novel again", state.error)
                 assertNotEquals(View.BOOK, state.view)
             } finally {
                 model.close()
