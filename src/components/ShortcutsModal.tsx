@@ -34,6 +34,8 @@ export function ShortcutsModal({
         { keys: ["←", "→"], label: "Previous / next chapter" },
         { keys: [MOD_KEY, "F"], label: "Find in chapter" },
         { keys: ["R"], label: "Toggle read-aloud controls" },
+        { keys: ["P"], label: "Play / pause read-aloud (controls open)" },
+        { keys: [",", "."], label: "Previous / next spoken paragraph (controls open)" },
         { keys: ["C"], label: "Toggle chapters drawer" },
         { keys: ["T"], label: "Toggle typography & reader settings" },
         { keys: ["M"], label: "Toggle distraction-free top bar" },

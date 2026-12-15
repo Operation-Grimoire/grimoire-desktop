@@ -36,6 +36,7 @@ import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { BackupSection } from "../components/BackupSection";
+import { ReadAloudSection } from "../components/ReadAloudSection";
 import { SettingRow } from "../components/SettingRow";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -204,6 +205,8 @@ export function SettingsView({
 
           {/* Reader defaults */}
           <ReaderDefaultsSection state={state} />
+
+          <ReadAloudSection state={state} />
 
           {/* Library updates */}
           <LibraryUpdatesSection state={state} />
