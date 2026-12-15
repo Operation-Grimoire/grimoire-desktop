@@ -183,7 +183,8 @@ function SettingRow({
   const [reveal, setReveal] = useState(false);
   const dirty = isDirty(field, draft);
   const note = defaultNote(field);
-  const canReset = field.type === "PASSWORD" ? field.hasValue || !field.isDefault : !field.isDefault;
+  // Only a stored value can go back to the default; a declared default has nothing to clear.
+  const canReset = !field.isDefault;
 
   const resetButton = canReset && (
     <button
@@ -248,7 +249,7 @@ function SettingRow({
           autoComplete="off"
           spellCheck={false}
           value={shownValue(field, draft)}
-          placeholder={password ? (field.hasValue ? "Saved. Type to replace" : "Not set") : field.default || undefined}
+          placeholder={password ? (field.hasValue ? "Type to replace" : "Not set") : field.default || undefined}
           aria-describedby={noteId}
           disabled={disabled || busy}
           onChange={(e) => onDraft(e.target.value)}

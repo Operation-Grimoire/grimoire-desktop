@@ -147,6 +147,37 @@ class SourceSettingsTest {
     }
 
     @Test
+    fun aPasswordWithADeclaredDefaultIsNotReportedAsStored() = library().use { lib ->
+        val pkg = "io.grimoire.extension.fake"
+        val source = FakeSource(listOf(SourcePreference.EditText("token", "Token", default = "public-key", isPassword = true)))
+        val settings = SourceSettings(lib)
+        val declared = settings.panel(1L, pkg, "Fake", source).fields.single()
+        assertTrue(declared.isDefault)
+        assertTrue(declared.hasValue)
+        assertEquals("", declared.value)
+        settings.set(pkg, source, "token", "")
+        val emptied = settings.panel(1L, pkg, "Fake", source).fields.single()
+        assertFalse(emptied.isDefault)
+        assertFalse(emptied.hasValue)
+    }
+
+    @Test
+    fun aSourceThatAlsoRefusesItsPreviousSettingsIsReported() = library().use { lib ->
+        val settings = SourceSettings(lib)
+        val source = FakeSource()
+        val pkg = "io.grimoire.extension.fake"
+        settings.set(pkg, source, "mirror", "good.example")
+        source.reject = { true }
+        assertThrows(IllegalStateException::class.java) { settings.set(pkg, source, "mirror", "bad") }
+        assertEquals(mapOf("mirror" to "good.example"), lib.sourcePreferences(pkg))
+        assertEquals("Could not apply the saved settings: mirror must be a domain", settings.panel(1L, pkg, "Fake", source).problem)
+        // A change the source takes clears the report.
+        source.reject = { false }
+        settings.set(pkg, source, "mirror", "next.example")
+        assertNull(settings.panel(1L, pkg, "Fake", source).problem)
+    }
+
+    @Test
     fun resetReturnsOneOrEverySettingToItsDefault() = library().use { lib ->
         val settings = SourceSettings(lib)
         val source = FakeSource()

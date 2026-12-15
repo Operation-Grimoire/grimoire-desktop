@@ -59,8 +59,11 @@ test("the default note says what reset would restore", () => {
   assert.equal(defaultNote(field("mirror", "TEXT", "x", { isDefault: false, default: "d.example" })), "Default: d.example");
   assert.equal(defaultNote(field("mirror", "TEXT", "x", { isDefault: false })), "Default: empty");
   assert.equal(defaultNote(field("adult", "SWITCH", "false", { isDefault: false, default: "true" })), "Default: On");
-  assert.equal(defaultNote(field("token", "PASSWORD", "", { hasValue: true })), "Saved");
+  assert.equal(defaultNote(field("token", "PASSWORD", "", { hasValue: true, isDefault: false })), "Saved");
+  assert.equal(defaultNote(field("token", "PASSWORD", "", { hasValue: false, isDefault: false })), "Saved as empty");
   assert.equal(defaultNote(field("token", "PASSWORD", "")), "Not set");
+  // A secret the source declares as its default is not reported as saved.
+  assert.equal(defaultNote(field("token", "PASSWORD", "", { hasValue: true })), "Default");
   assert.equal(hasStoredValues([field("a", "TEXT", "")]), false);
   assert.equal(hasStoredValues([field("a", "TEXT", ""), field("b", "SWITCH", "true", { isDefault: false })]), true);
 });

@@ -31,7 +31,11 @@ export function pruneDrafts(
 
 /** A short note under a field about its default, or null when there is nothing to add. */
 export function defaultNote(field: SourceSettingField): string | null {
-  if (field.type === "PASSWORD") return field.hasValue ? "Saved" : "Not set";
+  if (field.type === "PASSWORD") {
+    // A secret the source declares as its default is not one the user saved, and Clear cannot remove it.
+    if (field.isDefault) return field.hasValue ? "Default" : "Not set";
+    return field.hasValue ? "Saved" : "Saved as empty";
+  }
   if (field.isDefault) return "Default";
   if (field.type === "SWITCH") return `Default: ${field.default === "true" ? "On" : "Off"}`;
   return field.default ? `Default: ${field.default}` : "Default: empty";

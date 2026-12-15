@@ -399,7 +399,7 @@ class ReaderModel(
         extensions?.let { manager ->
             try {
                 val (loaded, failures) = manager.loadInstalled()
-                installed.putAll(loaded.onEach { (_, extension) -> configure(extension) })
+                sourceSettings.locked { installed.putAll(loaded.onEach { (_, extension) -> configure(extension) }) }
                 extensionFailures = failures
                 publishSources()
                 publishExtensions()
@@ -547,10 +547,9 @@ class ReaderModel(
             loaded.close()
             error("${loaded.source.name} is installed. Remove it before opening a local copy.")
         }
-        configure(loaded)
         try { sessionExtension?.close() }
         catch (failure: Exception) { loaded.close(); throw failure }
-        sessionExtension = loaded
+        sourceSettings.locked { sessionExtension = configure(loaded) }
         val saved = library.saved()
         publishSources(select = loaded.sourceId)
         publishView { it.copy(localExtension = loaded.source.name, view = if (it.view == View.EXTENSIONS) View.EXTENSIONS else View.LIBRARY,
@@ -574,7 +573,7 @@ class ReaderModel(
         val loaded = try { installTracked(manager, row) }
         finally { publishExtensions() }
         if (loaded == null) return@operate
-        val replaced = installed.put(row.pkg, configure(loaded))
+        val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
         extensionFailures = extensionFailures - row.pkg
         runCatching { replaced?.close() }
         publishSources()
@@ -627,7 +626,7 @@ class ReaderModel(
                 failedNames += row.name
                 continue
             }
-            val replaced = installed.put(row.pkg, configure(loaded))
+            val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
             extensionFailures = extensionFailures - row.pkg
             runCatching { replaced?.close() }
             updatedCount++
@@ -665,7 +664,7 @@ class ReaderModel(
         mutable.update { it.copy(pendingRepository = null) }
         // Packages it owns under this key load now instead of after a restart.
         val (loaded, failures) = manager.loadInstalled { it.repository == pending.trust.repository && it.pkg !in installed }
-        installed.putAll(loaded.onEach { (_, extension) -> configure(extension) })
+        sourceSettings.locked { installed.putAll(loaded.onEach { (_, extension) -> configure(extension) }) }
         extensionFailures = extensionFailures.filterKeys { it !in loaded } + failures
         publishSources()
         publishExtensions("${pending.trust.repository} is trusted")
@@ -690,7 +689,7 @@ class ReaderModel(
         publishExtensions("$repository is removed")
     }
 
-    /** Gives a newly loaded source its stored settings before anything else uses it. */
+    /** Gives a newly loaded source its stored settings before anything else uses it; publish it inside [SourceSettings.locked]. */
     private fun configure(extension: LocalExtension): LocalExtension =
         extension.also { sourceSettings.apply(it.packageName, it.source) }
 
@@ -712,15 +711,24 @@ class ReaderModel(
 
     /** Stores one setting and hands the source its new settings; a refused value throws, leaving everything as it was. */
     fun setSourcePreference(sourceId: Long, key: String, value: Any?) {
-        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
-        try { sourceSettings.set(extension.packageName, extension.source, key, value) }
+        // Under the settings lock, so a source being replaced by an update cannot miss the change.
+        try {
+            sourceSettings.locked {
+                val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+                sourceSettings.set(extension.packageName, extension.source, key, value)
+            }
+        }
         finally { refreshSourceSettings(clearValidation = true) }
     }
 
     /** Returns one setting, or all of them when [key] is null, to the source's declared defaults. */
     fun resetSourcePreferences(sourceId: Long, key: String?) {
-        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
-        try { sourceSettings.reset(extension.packageName, extension.source, key) }
+        try {
+            sourceSettings.locked {
+                val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+                sourceSettings.reset(extension.packageName, extension.source, key)
+            }
+        }
         finally { refreshSourceSettings(clearValidation = true) }
     }
 

@@ -52,6 +52,12 @@ internal class SourceSettings(private val library: LocalLibrary) {
     /** Why a source failed to take its stored settings when it loaded, by package, until the next change works. */
     private val applyFailures = ConcurrentHashMap<String, String>()
 
+    /**
+     * Runs [action] while no setting changes. Publishing a newly loaded source runs under it, so a change
+     * either reaches the new instance through [apply] or finds it already published.
+     */
+    fun <T> locked(action: () -> T): T = synchronized(lock, action)
+
     /** Pushes [pkg]'s stored settings into [source]. A failure is kept for the settings screen and never stops the load. */
     fun apply(pkg: String, source: Source) = synchronized(lock) {
         val configurable = source as? ConfigurableSource ?: return@synchronized
@@ -107,9 +113,14 @@ internal class SourceSettings(private val library: LocalLibrary) {
             applyFailures.remove(pkg)
             return
         }
-        library.setSourcePreferences(pkg, changes.keys.associateWith { before[it] })
-        extensionCall { source.setPreferences(typed(declared, before)) }
-        throw IllegalStateException("The source did not accept this setting: ${failure.message ?: failure.javaClass.simpleName}")
+        val refused = IllegalStateException("The source did not accept this setting: ${failure.message ?: failure.javaClass.simpleName}")
+        runCatching { library.setSourcePreferences(pkg, changes.keys.associateWith { before[it] }) }
+            .exceptionOrNull()?.let(refused::addSuppressed)
+        // If it refuses its previous settings too, the screen says so until a change works.
+        extensionCall { source.setPreferences(typed(declared, before)) }.exceptionOrNull()?.let {
+            applyFailures[pkg] = "Could not apply the saved settings: ${it.message ?: it.javaClass.simpleName}"
+        }
+        throw refused
     }
 
     companion object {
@@ -153,6 +164,7 @@ internal class SourceSettings(private val library: LocalLibrary) {
             }
             is SourcePreference.EditText -> {
                 val value = stored ?: pref.default
+                // hasValue: the source has a secret to use, stored or declared. Only a stored one can be cleared.
                 if (pref.isPassword) SourceSettingField(pref.key, SourceSettingType.PASSWORD, pref.title, pref.summary, "", "",
                     isDefault = stored == null, hasValue = value.isNotEmpty())
                 else SourceSettingField(pref.key, SourceSettingType.TEXT, pref.title, pref.summary, pref.default, value,
