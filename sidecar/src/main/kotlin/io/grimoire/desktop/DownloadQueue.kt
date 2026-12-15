@@ -69,6 +69,9 @@ internal class DesktopDownloadWorker(
     private data class Active(val entry: QueuedDownload, val job: Job)
     // Keyed by queue id, in claim order. Only the drainer adds; each download removes itself when it ends.
     private val active = java.util.Collections.synchronizedMap(LinkedHashMap<Long, Active>())
+    // Entries whose failure could not be recorded. They are skipped until the run ends, so a broken store
+    // cannot make the drainer refetch the same chapter in a loop.
+    private val stalled: MutableSet<Long> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     @Volatile var draining: Boolean = false
         private set
     // Counted here because the queue deletes SAVED rows as soon as nothing is left queued.
@@ -85,7 +88,10 @@ internal class DesktopDownloadWorker(
 
     @Synchronized fun start() {
         if (drain?.isActive == true) return
+        val previous = drain
         drain = scope.launch {
+            // A stopped drainer may still be closing its run; let it finish before this one counts anything.
+            previous?.join()
             try {
                 supervisorScope {
                     for (signal in wakeups) fill(this)
@@ -107,7 +113,7 @@ internal class DesktopDownloadWorker(
                 if (active.size >= limit) return
                 val availableSources = sources()
                 val allowHidden = includeHidden()
-                val entry = library.nextDownload(availableSources, allowHidden, exclude = synchronized(active) { active.keys.toSet() })
+                val entry = library.nextDownload(availableSources, allowHidden, exclude = synchronized(active) { active.keys.toSet() } + stalled)
                 if (entry == null) {
                     if (active.isEmpty() && library.clearIdleDownloadProgress(availableSources, allowHidden)) changed()
                     break
@@ -129,6 +135,7 @@ internal class DesktopDownloadWorker(
     }
 
     private fun finishRun() {
+        stalled.clear()
         if (!draining) return
         draining = false
         val saved = runSaved.get()
@@ -146,8 +153,9 @@ internal class DesktopDownloadWorker(
 
     /** Cancels every running download whose entry matches [matches]. */
     fun interruptWhere(matches: (QueuedDownload) -> Boolean) {
-        val jobs = synchronized(active) { active.values.filter { matches(it.entry) }.map { it.job } }
-        jobs.forEach { it.cancel() }
+        // The predicates query the library, so they run outside the map's lock.
+        val running = synchronized(active) { active.values.toList() }
+        running.filter { matches(it.entry) }.forEach { it.job.cancel() }
     }
 
     @Synchronized fun stop(): Job? = drain?.also { it.cancel() }
@@ -162,6 +170,7 @@ internal class DesktopDownloadWorker(
                 // Pausing or cancelling one entry must not tear down the queue.
             } catch (failure: Exception) {
                 // download() records source failures itself; this is the queue's own storage failing.
+                stalled += entry.id
                 log("Download queue stopped", failure)
                 reportError("Could not continue downloads")
             } finally {

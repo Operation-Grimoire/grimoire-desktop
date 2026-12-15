@@ -341,7 +341,7 @@ class DownloadQueueTest {
             }
             parallel.start()
             try {
-                awaitUntil { parallel.activeIds.size == 2 }
+                awaitUntil { attempted.size == 2 && parallel.activeIds.size == 2 }
                 assertEquals(setOf("/c/1", "/c/2"), attempted.toSet())
                 val queue = library.downloadQueue(0, parallel.activeIds, true, sources)
                 assertEquals(listOf("/c/1", "/c/2"), queue.actives.map { it.key.url })
@@ -385,7 +385,10 @@ class DownloadQueueTest {
             }
             parallel.start()
             try {
-                awaitUntil { parallel.activeIds.size == 3 }
+                // A slot is taken before its fetch starts, so wait for all three fetches.
+                awaitUntil { started.size == 3 }
+                assertEquals(setOf("/c/1", "/c/2", "/c/3"), started.toSet())
+                assertEquals(3, parallel.activeIds.size)
                 // As a chapter deletion does: the rows leave the queue, then only the matching downloads stop.
                 parallel.activeEntries.filter { it.key.url != "/c/2" }.forEach { library.cancelDownload(it.id, true) }
                 parallel.interruptWhere { it.key.url != "/c/2" }
