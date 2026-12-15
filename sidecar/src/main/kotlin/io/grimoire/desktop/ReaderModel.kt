@@ -74,6 +74,8 @@ data class ReaderState(
     val browseFilters: BrowseFilterPanel? = null,
     val globalSearch: GlobalSearch? = null,
     val extensionRows: List<ExtensionRow> = emptyList(),
+    /** Installs and updates in flight or failed, by package, for the per-row progress and Retry. */
+    val extensionInstalls: Map<String, ExtensionInstallProgress> = emptyMap(),
     val repositories: List<RepositoryView> = emptyList(),
     val pendingRepository: PendingRepository? = null,
     val extensionNotice: String? = null,
@@ -159,6 +161,9 @@ internal fun matchMigratedReadChapters(source: SavedBook, targetChapters: List<C
     }
     return matched.toList()
 }
+
+/** One extension download: bytes so far of the index's total, or the error that stopped it. */
+data class ExtensionInstallProgress(val bytesRead: Long, val totalBytes: Long, val error: String? = null)
 
 /** [adult]: the source's `@SourceInfo` declares PARTIAL or FULL adult content, as Android reads it. */
 data class BrowseSource(val sourceId: Long, val name: String, val lang: String, val adult: Boolean = false)
@@ -534,13 +539,39 @@ class ReaderModel(
         val manager = extensions ?: return@operate
         check(!state.value.offline) { "Go online to install extensions" }
         check(sessionExtension?.packageName != row.pkg) { "Close the local copy of ${row.name} first" }
-        val loaded = try { manager.install(row.repository, row.pkg) }
+        val loaded = try { installTracked(manager, row) }
         finally { publishExtensions() }
+        if (loaded == null) return@operate
         val replaced = installed.put(row.pkg, loaded)
         extensionFailures = extensionFailures - row.pkg
         runCatching { replaced?.close() }
         publishSources()
         publishExtensions("${loaded.source.name} ${loaded.versionName} is installed")
+    }
+
+    /**
+     * Installs [row] while publishing its download progress, as Android's per-row install state. A failure
+     * stays on the row with its message, for Retry, instead of becoming the app-wide error; null then.
+     */
+    private fun installTracked(manager: ExtensionManager, row: ExtensionRow): LocalExtension? {
+        fun publish(progress: ExtensionInstallProgress?) = mutable.update {
+            it.copy(extensionInstalls = if (progress == null) it.extensionInstalls - row.pkg else it.extensionInstalls + (row.pkg to progress))
+        }
+        var shownPercent = -1
+        publish(ExtensionInstallProgress(0, 0))
+        return try {
+            manager.install(row.repository, row.pkg) { read, total ->
+                // One update per percent keeps a fast download from flooding the client with states.
+                val percent = if (total > 0) (read * 100 / total).toInt() else 0
+                if (percent != shownPercent) {
+                    shownPercent = percent
+                    publish(ExtensionInstallProgress(read, total))
+                }
+            }.also { publish(null) }
+        } catch (failure: Exception) {
+            publish(ExtensionInstallProgress(0, 0, failure.message ?: failure.javaClass.simpleName))
+            null
+        }
     }
 
     fun updateAllExtensions() = operate {
@@ -553,15 +584,15 @@ class ReaderModel(
         var updatedCount = 0
         val failedNames = mutableListOf<String>()
         for (row in pending) {
-            try {
-                val loaded = manager.install(row.repository, row.pkg)
-                val replaced = installed.put(row.pkg, loaded)
-                extensionFailures = extensionFailures - row.pkg
-                runCatching { replaced?.close() }
-                updatedCount++
-            } catch (_: Exception) {
+            val loaded = installTracked(manager, row)
+            if (loaded == null) {
                 failedNames += row.name
+                continue
             }
+            val replaced = installed.put(row.pkg, loaded)
+            extensionFailures = extensionFailures - row.pkg
+            runCatching { replaced?.close() }
+            updatedCount++
         }
         publishSources()
         val notice = when {

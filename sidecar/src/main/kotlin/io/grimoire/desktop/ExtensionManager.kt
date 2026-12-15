@@ -21,6 +21,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Downloads at most [limit] bytes; implementations must refuse anything but HTTPS. */
 fun interface ArtifactFetcher {
     fun fetch(url: String, limit: Long): ByteArray
+
+    /** Like [fetch], reporting the bytes read so far; the default reports once, at the end. */
+    fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray =
+        fetch(url, limit).also { onProgress(it.size.toLong()) }
 }
 
 class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean) : ArtifactFetcher {
@@ -29,16 +33,27 @@ class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean) : ArtifactF
         .callTimeout(2, TimeUnit.MINUTES)
         .build()
 
-    override fun fetch(url: String, limit: Long): ByteArray {
+    override fun fetch(url: String, limit: Long): ByteArray = fetch(url, limit) {}
+
+    override fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray {
         if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
         require(url.startsWith("https://")) { "Extension downloads require HTTPS: $url" }
         val request = Request.Builder().url(url).header("User-Agent", "Grimoire-Desktop/0.1").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
             require(response.request.url.isHttps) { "Extension download left HTTPS: $url" }
-            val bytes = checkNotNull(response.body).byteStream().use { it.readNBytes((limit + 1).toInt()) }
-            if (bytes.size > limit) throw IOException("Download exceeds $limit bytes: $url")
-            return bytes
+            val output = java.io.ByteArrayOutputStream()
+            checkNotNull(response.body).byteStream().use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                    if (output.size() > limit) throw IOException("Download exceeds $limit bytes: $url")
+                    onProgress(output.size().toLong())
+                }
+            }
+            return output.toByteArray()
         }
     }
 }
@@ -53,6 +68,8 @@ internal data class InstalledArtifact(
     val librarySha256: String?,
     /** The catalog's content rating at install time; null for installs made before it was kept. */
     val adultContent: String? = null,
+    /** The catalog's icon at install time, so it still shows when the repository is disabled. */
+    val iconUrl: String? = null,
 )
 
 /** [key] is the repository key that installed the package; ownership needs the same id and key. */
@@ -110,6 +127,8 @@ data class ExtensionRow(
     val reason: String? = null,
     /** The index lists the source as serving adult content (PARTIAL or FULL); drives the 18+ badge and filter. */
     val adult: Boolean = false,
+    /** An HTTPS icon from the index; the screen falls back to a language badge. */
+    val iconUrl: String? = null,
 )
 
 private val ADULT_RATINGS = setOf("PARTIAL", "FULL")
@@ -218,7 +237,8 @@ class ExtensionManager(
     }
 
     /** Installs or updates [pkg]; the returned extension is active and the record committed. */
-    fun install(repository: String, pkg: String): LocalExtension {
+    /** [progress] gets the bytes downloaded so far and the total from the index (source plus library). */
+    fun install(repository: String, pkg: String, progress: (read: Long, total: Long) -> Unit = { _, _ -> }): LocalExtension {
         val record = repositories().firstOrNull { it.trust.repository == repository } ?: error("Repository $repository is not trusted")
         check(record.enabled) { "Repository $repository is disabled" }
         val catalog = record.catalog ?: error("Refresh $repository before installing")
@@ -231,15 +251,18 @@ class ExtensionManager(
         catalog.compatibilityProblem(entry, hostApi)?.let { problem -> throw IllegalArgumentException("${entry.name}: $problem") }
         val libraryEntry = entry.hostLibraries.firstOrNull { it != HostRuntime.jsonCoordinate }?.let { checkNotNull(catalog.library(it)) }
 
-        val libraryBytes = libraryEntry?.let { download(record.trust, it.artifact) }
-        val sourceBytes = download(record.trust, entry.artifact)
+        val librarySize = libraryEntry?.artifact?.size ?: 0L
+        val total = librarySize + entry.artifact.size
+        progress(0L, total)
+        val libraryBytes = libraryEntry?.let { download(record.trust, it.artifact) { read -> progress(read, total) } }
+        val sourceBytes = download(record.trust, entry.artifact) { read -> progress(librarySize + read, total) }
         val libraryArtifact = libraryEntry?.let { LibraryArtifact(it.coordinate, libraryBytes!!) }
         LocalExtension.verify(sourceBytes, entry.metadata, libraryArtifact, hostApi)
         libraryEntry?.let { publish(it.artifact.sha256, libraryBytes!!) }
         publish(entry.artifact.sha256, sourceBytes)
 
         val artifact = InstalledArtifact(entry.metadata, entry.name, entry.lang, entry.artifact.sha256,
-            libraryEntry?.coordinate, libraryEntry?.artifact?.sha256, entry.adultContent)
+            libraryEntry?.coordinate, libraryEntry?.artifact?.sha256, entry.adultContent, entry.iconUrl)
         commit(InstalledRecord(repository, record.trust.publicKey, artifact, existing?.current))
         val loaded = try {
             LocalExtension.load(sourceBytes, entry.metadata, libraryArtifact, hostApi, expectedName = entry.name)
@@ -307,7 +330,8 @@ class ExtensionManager(
                 else -> ExtensionStatus.INSTALLED
             }
             rows += ExtensionRow(record.pkg, current.name, current.lang, record.repository, current.metadata.versionName,
-                offered?.versionName, status, failures[record.pkg], adult(record, owner))
+                offered?.versionName, status, failures[record.pkg], adult(record, owner),
+                record.current.iconUrl ?: owner?.catalog?.extensions?.firstOrNull { it.pkg == record.pkg }?.iconUrl)
         }
         for (repository in repositories.filter { it.enabled }) {
             val catalog = repository.catalog ?: continue
@@ -317,13 +341,13 @@ class ExtensionManager(
                     val sameVersion = existing.current.metadata.versionCode == entry.versionCode
                     if (repository.owns(existing) && sameVersion && existing.current.sha256 != entry.artifact.sha256) {
                         rows += ExtensionRow(entry.pkg, entry.name, entry.lang, repository.trust.repository, existing.current.metadata.versionName,
-                            entry.versionName, ExtensionStatus.CONFLICT, "Same version with different contents", isAdult(entry))
+                            entry.versionName, ExtensionStatus.CONFLICT, "Same version with different contents", isAdult(entry), entry.iconUrl)
                     }
                     continue
                 }
                 val problem = catalog.compatibilityProblem(entry, hostApi)
                 rows += ExtensionRow(entry.pkg, entry.name, entry.lang, repository.trust.repository, null, entry.versionName,
-                    if (problem == null) ExtensionStatus.AVAILABLE else ExtensionStatus.INCOMPATIBLE, problem, isAdult(entry))
+                    if (problem == null) ExtensionStatus.AVAILABLE else ExtensionStatus.INCOMPATIBLE, problem, isAdult(entry), entry.iconUrl)
             }
         }
         return rows
@@ -356,9 +380,9 @@ class ExtensionManager(
         return bytes to ExtensionIndex.verify(bytes, signature, trust, previous)
     }
 
-    private fun download(trust: RepositoryTrust, artifact: IndexArtifact): ByteArray {
+    private fun download(trust: RepositoryTrust, artifact: IndexArtifact, onProgress: (Long) -> Unit = {}): ByteArray {
         // Downloads stay in memory (at most 20 MiB) until verified; only publish() writes files.
-        val bytes = fetcher.fetch(URI(trust.indexUrl).resolve(artifact.file).toString(), artifact.size)
+        val bytes = fetcher.fetch(URI(trust.indexUrl).resolve(artifact.file).toString(), artifact.size, onProgress)
         if (bytes.size.toLong() != artifact.size) throw IOException("${artifact.file}: size does not match the index")
         if (sha256(bytes) != artifact.sha256) throw IOException("${artifact.file}: digest does not match the index")
         return bytes
@@ -425,6 +449,7 @@ class ExtensionManager(
         .put("libraryCoordinate", artifact.libraryCoordinate ?: JSONObject.NULL)
         .put("librarySha256", artifact.librarySha256 ?: JSONObject.NULL)
         .put("adultContent", artifact.adultContent ?: JSONObject.NULL)
+        .put("iconUrl", artifact.iconUrl ?: JSONObject.NULL)
 
     internal fun decode(json: JSONObject) = InstalledArtifact(
         ExtensionMetadata(json.getString("pkg"), json.getString("sourceClass"), json.getInt("versionCode"),
@@ -434,5 +459,6 @@ class ExtensionManager(
         json.optString("libraryCoordinate").takeIf { !json.isNull("libraryCoordinate") },
         json.optString("librarySha256").takeIf { !json.isNull("librarySha256") },
         json.optString("adultContent").takeIf { json.has("adultContent") && !json.isNull("adultContent") },
+        json.optString("iconUrl").takeIf { it.startsWith("https://") },
     )
 }

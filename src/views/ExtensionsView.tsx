@@ -13,8 +13,8 @@ import {
   Trash2,
   WifiOff,
 } from "lucide-react";
-import type { ExtensionRow, ReaderState } from "../api/types";
-import { rpc } from "../api/client";
+import type { ExtensionInstallProgress, ExtensionRow, ReaderState } from "../api/types";
+import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { ModalDialog } from "../components/ModalDialog";
@@ -51,7 +51,7 @@ const EMPTY_SECTION: Record<ExtensionSection, { title: string; subtitle: string 
   UPDATES: { title: "Everything’s up to date", subtitle: "Installed extensions have no pending updates." },
 };
 
-export function ExtensionsView({ state }: { state: ReaderState }) {
+export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl: string | null }) {
   const [query, setQuery] = useState("");
   const [section, setSection] = useState<ExtensionSection>("ALL");
   const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
@@ -136,6 +136,8 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
             <ExtensionRowCard
               key={`${row.repository}:${row.pkg}`}
               row={row}
+              install={state.extensionInstalls?.[row.pkg] ?? null}
+              iconSrc={coverUrl(coverBaseUrl, row.iconUrl)}
               offline={state.offline}
               busy={state.busy}
               onRequestRemove={setConfirmRemoveExt}
@@ -557,11 +559,16 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
 
 function ExtensionRowCard({
   row,
+  install,
+  iconSrc,
   offline,
   busy,
   onRequestRemove,
 }: {
   row: ExtensionRow;
+  /** This row's download in flight, or the error that stopped it. */
+  install: ExtensionInstallProgress | null;
+  iconSrc: string | null;
   offline: boolean;
   busy: boolean;
   onRequestRemove: (row: ExtensionRow) => void;
@@ -571,11 +578,14 @@ function ExtensionRowCard({
       ? `${row.installedVersion} → ${row.availableVersion}`
       : (row.installedVersion ?? row.availableVersion ?? "");
 
+  const downloading = install != null && install.error == null;
+  const failed = install?.error != null;
+  const percent = downloading ? installPercent(install) : 0;
+  const startInstall = () => void rpc("installExtension", { repository: row.repository, pkg: row.pkg }).catch(() => {});
+
   return (
     <div className="flex items-center gap-3.5 px-4 py-3">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[11px] font-semibold uppercase text-[var(--text-secondary)]">
-        {row.lang}
-      </div>
+      <ExtensionIcon src={iconSrc} lang={row.lang} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{row.name}</span>
@@ -596,20 +606,58 @@ function ExtensionRowCard({
         {row.reason && (
           <div className="mt-0.5 text-[11.5px] text-[var(--warn)]">{row.reason}</div>
         )}
+        {downloading && (
+          <div className="mt-1.5 max-w-[360px]">
+            <div
+              role="progressbar"
+              aria-label={`Downloading ${row.name}`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={install.totalBytes > 0 ? percent : undefined}
+              className="h-1 overflow-hidden rounded-full bg-[var(--border-hairline)]"
+            >
+              <div
+                className={`h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ${install.totalBytes > 0 ? "" : "w-1/3 animate-pulse"}`}
+                style={install.totalBytes > 0 ? { width: `${percent}%` } : undefined}
+              />
+            </div>
+            <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">{installLabel(install)}</div>
+          </div>
+        )}
+        {failed && (
+          <div role="alert" className="mt-0.5 text-[11.5px] text-[var(--danger)]">
+            {install.error}
+          </div>
+        )}
       </div>
 
       <div className="flex shrink-0 items-center gap-2">
-        {(row.status === "AVAILABLE" || row.status === "UPDATE") && (
+        {downloading && (
+          <span className="text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
+            {install.totalBytes > 0 ? `${percent}%` : "Starting…"}
+          </span>
+        )}
+        {failed && (
           <button
             type="button"
             disabled={offline || busy}
-            onClick={() => rpc("installExtension", { repository: row.repository, pkg: row.pkg })}
+            onClick={startInstall}
+            className="h-8 rounded-full border border-[var(--accent)]/60 px-3.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+          >
+            Retry
+          </button>
+        )}
+        {!downloading && !failed && (row.status === "AVAILABLE" || row.status === "UPDATE") && (
+          <button
+            type="button"
+            disabled={offline || busy}
+            onClick={startInstall}
             className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {row.status === "UPDATE" ? "Update" : "Install"}
           </button>
         )}
-        {isInstalled(row) && (
+        {isInstalled(row) && !downloading && (
           <button
             type="button"
             disabled={busy}
@@ -620,6 +668,40 @@ function ExtensionRowCard({
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+function installPercent(install: ExtensionInstallProgress): number {
+  return install.totalBytes > 0 ? Math.min(100, Math.floor((install.bytesRead * 100) / install.totalBytes)) : 0;
+}
+
+/** "1.2 / 3.4 MB · 35%", as Android's install row. */
+function installLabel(install: ExtensionInstallProgress): string {
+  const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
+  return install.totalBytes > 0
+    ? `${mb(install.bytesRead)} / ${mb(install.totalBytes)} MB · ${installPercent(install)}%`
+    : "Starting download…";
+}
+
+/** The repository's icon, or a language badge when there is none or it fails to load, as on Android. */
+function ExtensionIcon({ src, lang }: { src: string | null; lang: string }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+  if (src && !failed) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        onError={() => setFailed(true)}
+        className="h-9 w-9 shrink-0 rounded-lg bg-[var(--bg-elevated)] object-cover"
+      />
+    );
+  }
+  return (
+    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[11px] font-semibold uppercase text-[var(--text-secondary)]">
+      {lang.slice(0, 2) || "?"}
     </div>
   );
 }
