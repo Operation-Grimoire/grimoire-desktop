@@ -121,8 +121,8 @@ internal fun decodeBook(root: JSONObject): SavedBook {
 internal const val BOOK_COLUMNS = "source_id,novel_url,metadata,favorite,category_id,user_rating,override_title,override_author"
 
 /**
- * Writes a whole book: its synced fields as columns, the rest as metadata JSON. Every write to
- * `books` goes through here, so the columns sync watches always hold the book's current values.
+ * Writes a whole book: its synced fields as columns, the rest as metadata JSON. Every write of a
+ * whole book goes through here. Moving books between categories updates `category_id` alone.
  */
 internal fun Connection.putBook(book: SavedBook) {
     execute(

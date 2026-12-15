@@ -93,8 +93,9 @@ function plural(count: number, noun: string): string {
  * bring a same-named category from another device; this check is for the user's own edits only.
  */
 function categoryNameTaken(categories: DesktopCategory[], name: string, except?: number): boolean {
-  const wanted = name.toLocaleLowerCase();
-  return categories.some((c) => c.id !== except && c.name.toLocaleLowerCase() === wanted);
+  // Locale-independent, like the sidecar's check.
+  const wanted = name.toLowerCase();
+  return categories.some((c) => c.id !== except && c.name.toLowerCase() === wanted);
 }
 
 function readLibraryView() {

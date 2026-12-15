@@ -127,7 +127,10 @@ class SyncSchemaMigrationTest {
         assertFalse(categories, categories.contains("UNIQUE"))
     }
 
-    /** Rewrites a version 9 store into the exact shape version 8 wrote. */
+    /**
+     * Rewrites a version 9 store into the version 8 layout: no sync tables, a unique category name,
+     * and the synced fields back in the metadata JSON under the keys version 8 used.
+     */
     private fun downgradeToVersionEight(dir: Path) {
         DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
             val legacy = db.query("SELECT $BOOK_COLUMNS FROM books") { row ->

@@ -5,7 +5,7 @@ import java.sql.Connection
 
 /**
  * The tables sync adds to the desktop database: reading-core's store ([SyncSchema]) and two
- * the desktop mirror keeps. Nothing reads or writes them until sync is set up on this computer.
+ * tables the desktop mirror keeps. Nothing reads or writes them until sync is set up on this computer.
  * Every statement is `IF NOT EXISTS`, so running them again changes nothing.
  */
 internal object DesktopSyncSchema {
