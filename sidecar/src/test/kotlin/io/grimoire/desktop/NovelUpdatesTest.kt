@@ -243,6 +243,17 @@ class NovelUpdatesTest {
             assertEquals("Death Mage", searched.search.query)
             assertEquals(2, searched.search.results.size)
 
+            // The link dialog's search is kept apart from the view's.
+            nu.searchForLink("Death Mage")
+            val picked = nu.await { it.linkSearch.searched }
+            assertEquals(2, picked.linkSearch.results.size)
+            assertEquals("Death Mage", picked.search.query)
+            site.pages.remove(NovelUpdatesUrls.searchUrl("Death Mage"))
+            nu.searchForLink("Death Mage")
+            assertTrue(nu.await { it.linkSearch.searched }.linkSearch.results.isEmpty())
+            assertEquals(2, nu.state.value.search.results.size)
+            site.pages[NovelUpdatesUrls.searchUrl("Death Mage")] = fixture("search.html")
+
             nu.openSeries(seriesUrl)
             val page = nu.await { it.series?.loading == false }.series!!
             assertEquals("Densuke", page.series!!.authors.single())
@@ -424,7 +435,7 @@ class NovelUpdatesTest {
     }
 
     @Test
-    fun actionsOnANovelOnALockedHiddenShelfAreRefused() = runBlocking {
+    fun actionsOnANovelOnALockedHiddenShelfAreRefused(): Unit = runBlocking {
         val dir = temp.newFolder().toPath()
         LocalLibrary(dir).use { lib ->
             lib.remember(key, io.grimoire.api.model.novel.Novel(key.url, "Secret", io.grimoire.api.model.lang.Language.EN),
@@ -448,6 +459,15 @@ class NovelUpdatesTest {
                 withTimeout(5_000) { model.state.first { it.hiddenShelvesUnlocked && !it.busy } }
                 assertTrue(call("nuLink", "slug" to "abc", "title" to "ABC"))
                 assertEquals("abc", lib.nuLink(key)!!.slug)
+
+                // A novel opened from NovelUpdates returns there on Back.
+                model.showNovelUpdates()
+                assertEquals(View.NOVEL_UPDATES, withTimeout(5_000) { model.state.first { it.view == View.NOVEL_UPDATES && !it.busy } }.view)
+                model.openSaved(checkNotNull(lib.book(key)), View.NOVEL_UPDATES)
+                val opened = withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+                assertEquals(View.NOVEL_UPDATES, opened.bookOrigin)
+                model.back()
+                assertEquals(View.NOVEL_UPDATES, withTimeout(5_000) { model.state.first { it.view == View.NOVEL_UPDATES && !it.busy } }.view)
             } finally {
                 model.close()
             }
@@ -471,8 +491,16 @@ class NovelUpdatesTest {
             site.pages[seriesUrl] = fixture("series.html")
             site.requested.clear()
             hidden.set(true)
-            challenges.retry()
-            assertTrue("the hidden novel's series was not fetched again", site.requested.isEmpty())
+            // The retried action is refused at once, so the check card stays for later.
+            assertFalse(challenges.retry())
+            assertTrue(challenges.state.value!!.retryable)
+            assertEquals(NuMatchStatus.ERROR, nu.state.value.book?.status)
+
+            // Visible again: the same retry loads the series.
+            hidden.set(false)
+            assertTrue(challenges.retry())
+            assertEquals(NuMatchStatus.MATCHED, nu.await { it.book?.status == NuMatchStatus.MATCHED }.book?.status)
+            assertEquals(listOf(seriesUrl), site.requested)
             nu.close()
         }
     }

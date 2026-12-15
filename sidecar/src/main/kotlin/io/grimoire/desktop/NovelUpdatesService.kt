@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -319,7 +321,12 @@ class NovelUpdatesService(
             val named = (series.associatedNames + series.title).any { NuMatching.similarity(query, NuMatching.normalize(it)) >= NuMatching.STRONG }
             if (!named && best.second < NuMatching.VERY_STRONG) return ambiguous
             val pkg = if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) ANDROID_LOCAL_PKG else pkgOf(key.sourceId)
-            library.setNuLink(NuLink(key, series.slug, series.title, pkg, clock()))
+            // Only while this lookup is still the novel's current one, and never over a link chosen meanwhile.
+            val job = currentCoroutineContext()
+            synchronized(lock) {
+                job.ensureActive()
+                if (library.nuLink(key) == null) library.setNuLink(NuLink(key, series.slug, series.title, pkg, clock()))
+            }
             reload()
             return NuBookInfo(key, NuMatchStatus.MATCHED, series = series)
         }
