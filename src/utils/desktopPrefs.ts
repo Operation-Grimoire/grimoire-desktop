@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { normalizeContentLanguages } from "./extensionFilters";
+import { clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudVoices";
 
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
 export type CardSizePreset = "COMPACT" | "COMFORTABLE" | "LARGE";
@@ -37,7 +38,13 @@ export interface DesktopPrefs {
   /** Content languages (lowercase codes) that filter Extensions and Browse; empty means every language. */
   contentLanguages: string[];
   ttsRate: number;
+  ttsPitch: number;
+  /** Reads novels without a known language, and its own language until one is picked below. */
   ttsVoiceUri: string;
+  /** Read-aloud voice by novel language code; "" is the system voice. */
+  ttsVoiceByLanguage: Record<string, string>;
+  /** Read-aloud continues into the next chapter. */
+  ttsAutoAdvance: boolean;
   onboardingDismissed: boolean;
   autoCheckAppUpdates: boolean;
   /** Browse results as a cover grid or a list, as Android's browse display mode. */
@@ -45,7 +52,7 @@ export interface DesktopPrefs {
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
-const PREFS_EVENT = "grimoire:desktop-prefs";
+export const PREFS_EVENT = "grimoire:desktop-prefs";
 
 const DEFAULT_PREFS: DesktopPrefs = {
   amoledBlack: false,
@@ -62,8 +69,11 @@ const DEFAULT_PREFS: DesktopPrefs = {
   includeLockedInTotals: false,
   pinnedSources: [],
   contentLanguages: [],
-  ttsRate: 1.0,
+  ttsRate: TTS_RATE.default,
+  ttsPitch: TTS_PITCH.default,
   ttsVoiceUri: "",
+  ttsVoiceByLanguage: {},
+  ttsAutoAdvance: true,
   onboardingDismissed: false,
   autoCheckAppUpdates: true,
   browseView: "GRID",
@@ -89,7 +99,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       : [];
     const contentLanguages = normalizeContentLanguages(rec.contentLanguages);
     const ttsRate =
-      typeof rec.ttsRate === "number" && Number.isFinite(rec.ttsRate) && rec.ttsRate >= 0.5 && rec.ttsRate <= 2.5
+      typeof rec.ttsRate === "number" && Number.isFinite(rec.ttsRate) && rec.ttsRate >= TTS_RATE.min && rec.ttsRate <= TTS_RATE.max
         ? rec.ttsRate
         : DEFAULT_PREFS.ttsRate;
     return {
@@ -108,7 +118,10 @@ export function readDesktopPrefs(): DesktopPrefs {
       pinnedSources,
       contentLanguages,
       ttsRate,
+      ttsPitch: clampPitch(rec.ttsPitch),
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
+      ttsVoiceByLanguage: normalizeVoiceMap(rec.ttsVoiceByLanguage),
+      ttsAutoAdvance: rec.ttsAutoAdvance !== false,
       onboardingDismissed: rec.onboardingDismissed === true,
       autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
       browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
