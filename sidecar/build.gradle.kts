@@ -4,7 +4,12 @@ plugins {
 }
 
 val extensionsApiVersion = providers.gradleProperty("extensionsApiVersion").orElse("1.6.0")
-val readingCoreVersion = providers.gradleProperty("readingCoreVersion").orElse("1.0.0-SNAPSHOT")
+// Pinned to one immutable build of reading-core, never the moving 1.0.0-SNAPSHOT. reading-core has no
+// release tags yet, so this is the timestamped snapshot that GitHub Packages stores for one master build:
+// Operation-Grimoire/grimoire@89c3c09 (#508, the sync store and SyncMirror). Move it on purpose, together
+// with the code that uses the new API. -PreadingCoreVersion=... still overrides it for local work.
+val pinnedReadingCore = "1.0.0-20261215.012528-4"
+val readingCoreVersion = providers.gradleProperty("readingCoreVersion").orElse(pinnedReadingCore)
 val jsonVersion = "20240303"
 
 kotlin {
