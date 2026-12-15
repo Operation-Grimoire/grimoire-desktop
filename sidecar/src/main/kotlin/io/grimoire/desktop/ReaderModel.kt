@@ -644,7 +644,8 @@ class ReaderModel(
         publishView { it.leaveBook(View.BROWSE).copy(globalSearch = it.globalSearch ?: GlobalSearch()) }
     }
 
-    fun searchAllSources(query: String) {
+    /** Searches every source that can search and is in [languages] (empty means every language). */
+    fun searchAllSources(query: String, languages: List<String> = emptyList()) {
         val term = query.trim()
         require(term.isNotEmpty()) { "Enter a title to search for" }
         synchronized(operationLock) {
@@ -652,11 +653,12 @@ class ReaderModel(
             check(current.view == View.BROWSE && current.globalSearch != null && !current.offline) { "All-source search is unavailable" }
             if (closing.get()) return
             globalSearchJob?.cancel()
-            val targets = browseSources().mapNotNull { source ->
+            val searchable = browseSources().mapNotNull { source ->
                 val extension = extensionFor(source.sourceId)?.source as? SearchSource ?: return@mapNotNull null
                 source to extension
             }
-            val search = GlobalSearch(query = term, pending = targets.size)
+            val targets = searchable.filter { (source, _) -> matchesContentLanguage(source.lang, languages) }
+            val search = GlobalSearch(query = term, pending = targets.size, skipped = searchable.size - targets.size)
             mutable.update { it.copy(globalSearch = search) }
             globalSearchJob = updaterScope.launch {
                 val requests = Semaphore(4)

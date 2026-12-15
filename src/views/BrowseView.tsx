@@ -153,6 +153,7 @@ export function BrowseView({
         ) : (
           <GlobalSearchPanel
             search={state.globalSearch}
+            contentLanguages={desktopPrefs.contentLanguages}
             coverBaseUrl={coverBaseUrl}
             busy={state.busy}
             libraryKeys={libraryKeys}
@@ -377,11 +378,14 @@ export function BrowseView({
 
 function GlobalSearchPanel({
   search,
+  contentLanguages,
   coverBaseUrl,
   busy,
   libraryKeys,
 }: {
   search: NonNullable<ReaderState["globalSearch"]>;
+  /** Saved on Extensions; sources in other languages are not searched. */
+  contentLanguages: string[];
   coverBaseUrl: string | null;
   busy: boolean;
   libraryKeys: Set<string>;
@@ -396,7 +400,7 @@ function GlobalSearchPanel({
       <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (query.trim()) void rpc("searchAllSources", { query: query.trim() });
+          if (query.trim()) void rpc("searchAllSources", { query: query.trim(), languages: contentLanguages });
         }}>
         <SearchPill value={query} onChange={setQuery} placeholder="Search installed sources…" className="w-full max-w-lg" />
         <button type="submit" disabled={!query.trim() || busy}
@@ -408,8 +412,24 @@ function GlobalSearchPanel({
         {search.pending > 0 && <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">
           Searching {search.pending} {search.pending === 1 ? "source" : "sources"}…
         </p>}
+        {search.query && search.skipped > 0 && (
+          <p className="mb-3 text-[12px] text-[var(--text-muted)]">
+            {search.skipped} {search.skipped === 1 ? "source" : "sources"} outside your content languages{" "}
+            {search.skipped === 1 ? "was" : "were"} not searched (set in Extensions).
+          </p>
+        )}
         {search.query && search.pending === 0 && results.length === 0 && (
-          <EmptyState icon={Search} title="No results" subtitle={search.results.length ? "Try a different title." : "Install a source that supports search."} />
+          <EmptyState
+            icon={Search}
+            title="No results"
+            subtitle={
+              search.results.length
+                ? "Try a different title."
+                : search.skipped > 0
+                  ? "No searchable source is in your content languages. Change them in Extensions."
+                  : "Install a source that supports search."
+            }
+          />
         )}
         {results.map((result) => (
           <section key={result.sourceId} className="mb-5">
