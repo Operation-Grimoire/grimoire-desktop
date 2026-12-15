@@ -1339,11 +1339,12 @@ class DesktopLibraryMirrorTest {
         // A backup restored on another computer goes out as that computer's library.
         a.library.setCategoryHidden(a.library.createCategory("Kept").single().id, false)
         a.library.updateBooksCategory(listOf(key), a.library.categories().single().id)
+        a.library.updateBookMetadata(key) { it.copy(lastReadAt = T + 7) }
         a.sent()
         val backup = temp.newFolder().toPath().resolve("backup.json.gz")
-        writeBackup(backup, a.library.allBooks(), a.library.categories(), emptyList(), "test", 2L, a.library.readerSettings())
+        writeBackup(backup, a.library.allBooks(), a.library.categories(), emptyList(), "test", T + 50, a.library.readerSettings())
         val b = Device()
-        b.library.restoreBackup(readBackup(backup), 3L)
+        b.library.restoreBackup(readBackup(backup), T + 100)
         val restored = b.edits()
         val kept = restored.filterIsInstance<SyncEdit.PutCategory>().single()
         assertEquals("Kept", kept.name)
@@ -1351,8 +1352,10 @@ class DesktopLibraryMirrorTest {
             entered(1).copy(category = Choice.Set(kept.categoryId), rating = Choice.Set(7), overrides = SyncOverrides("Mine")),
             restored.filterIsInstance<SyncEdit.PutNovel>().single(),
         )
-        // A backup holds which chapters are read, not when they were first read.
-        assertEquals(listOf(state(1, 3).copy(read = read(ReadCause.BULK))), restored.filterIsInstance<SyncEdit.PutChapterState>())
+        // A backup holds which chapters are read, not when each was first read: a restore marks them
+        // read at the book's last read (the restore's time when it has none), and that is the first
+        // read this computer holds and sends. The service keeps the earliest it hears.
+        assertEquals(listOf(state(1, 3).copy(read = read(ReadCause.BULK), firstReadAt = T + 7)), restored.filterIsInstance<SyncEdit.PutChapterState>())
 
         a.library.favorite(key, false)
         assertEquals(listOf(put(1).copy(membership = Membership(false, 1))), a.sent())
