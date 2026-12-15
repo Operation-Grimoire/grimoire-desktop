@@ -25,6 +25,8 @@ internal object DesktopSyncSchema {
             category_id INTEGER
         )
         """,
+        // The notes of one row, for a library that is queued in chunks.
+        "CREATE INDEX IF NOT EXISTS sync_changes_row ON sync_changes (source_id, novel_url, chapter_url)",
         // The sync id (cat_…) of each category row that has one. Row ids differ between devices.
         """
         CREATE TABLE IF NOT EXISTS sync_category_rows (

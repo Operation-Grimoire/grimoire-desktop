@@ -12,6 +12,7 @@ import io.grimoire.reading.encodeChapterContent
 import io.grimoire.reading.state.ReadStatus
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
+import io.grimoire.reading.sync.SyncIds
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -75,9 +76,9 @@ class ImportedBookIdentityTest {
         val url = "epub:sha256:$hash"
         assertEquals(url, book.novel.url)
         assertEquals(listOf("Opening", "Second Part", "Afterword"), book.chapters.map { it.title })
-        // TOC href from the archive root, percent-decoded, with the entry's fragment; the spine path otherwise.
+        // TOC href from the archive root, percent-encoded, with the entry's fragment; the spine path otherwise.
         assertEquals(
-            listOf("$url/OEBPS/text/one.xhtml", "$url/OEBPS/text/two words.xhtml#start", "$url/OEBPS/text/untitled.xhtml"),
+            listOf("$url/OEBPS/text/one.xhtml", "$url/OEBPS/text/two%20words.xhtml#start", "$url/OEBPS/text/untitled.xhtml"),
             book.chapterList().map { it.url },
         )
         LocalLibrary(temp.root.toPath().resolve("library")).use { library ->
@@ -89,6 +90,142 @@ class ImportedBookIdentityTest {
             // A second import of the same file reuses the copy.
             library.importLocalBook(parseLocalBook(path), 2L)
             assertEquals(1, Files.list(kept.parent).use { it.count() })
+        }
+    }
+
+    /** The vectors of reading-core, in the form this app stores the same book and chapters. */
+    @Test
+    fun syncIdsOfAnEpubAreTheSharedVectors() {
+        val hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        val novel = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:sha256:$hash")
+        assertEquals("nvl_gzyozwdbposdtd37cx6mhn3hth", ImportedBookIdentity.syncNovelId(novel))
+        for ((href, stored, id) in listOf(
+            Triple("Text/ch01.xhtml", "OEBPS/Text/ch01.xhtml", "chp_ibtsis5awhpasygpy46soypboz"),
+            Triple("../Text/ch 01.xhtml#sec1", "Text/ch%2001.xhtml#sec1", "chp_s7irgbatuitvr4udlq2y4jqsxz"),
+            Triple("Text/第1章.xhtml#", "OEBPS/Text/%E7%AC%AC1%E7%AB%A0.xhtml", "chp_njzj22g26gubqpcbanf6yxc3fr"),
+            Triple("Text/第1章.xhtml#節 1", "OEBPS/Text/%E7%AC%AC1%E7%AB%A0.xhtml#%E7%AF%80%201", "chp_xu3xie7ip5thz4hpljmwcbbver"),
+        )) {
+            assertEquals(stored, SyncIds.normalizeEpubChapterHref("OEBPS/content.opf", href))
+            assertEquals(id, ImportedBookIdentity.syncChapterId(ChapterKey(novel, "${novel.url}/$stored")))
+            // A store of schema 10 or 11 reaches the same id.
+            val old = ImportedBookIdentity.decoded(novel.url, "${novel.url}/$stored")
+            assertEquals("${novel.url}/$stored", ImportedBookIdentity.encoded(novel.url, old))
+        }
+        // No id for what has none on another device: a number, a TXT file, a source's novel.
+        assertNull(ImportedBookIdentity.syncChapterId(ChapterKey(novel, "${novel.url}/1")))
+        assertNull(ImportedBookIdentity.syncChapterId(ChapterKey(novel, "epub:sha256:other/a.xhtml")))
+        assertNull(ImportedBookIdentity.syncNovelId(NovelKey(ANDROID_LOCAL_SOURCE_ID, "txt:sha256:$hash")))
+        assertNull(ImportedBookIdentity.syncNovelId(NovelKey(7L, novel.url)))
+    }
+
+    /** Names that percent-encoding, a Unicode letter, a plus sign or `..` make look like another file. */
+    private fun oddEpub() = epub("Odd.epub", mapOf(
+        "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>""",
+        "OEBPS/content.opf" to """
+            <package><metadata/><manifest><item id="nav" href="nav/nav.xhtml" properties="nav"/>
+            <item id="a" href="Text/第1章.xhtml"/><item id="b" href="../Text/ch%2002.xhtml"/><item id="c" href="Text/100%25+a.xhtml"/>
+            <item id="d" href="Text/plain.xhtml"/><item id="e" href="Text/What%3F.xhtml"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/><itemref idref="d"/><itemref idref="e"/></spine></package>""".trimIndent(),
+        "OEBPS/nav/nav.xhtml" to """<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">
+            <a href="../Text/%E7%AC%AC1%E7%AB%A0.xhtml#節 1">One</a><a href="../../Text/ch 02.xhtml#">Two</a>
+            <a href="../Text/100%25+a.xhtml">Three</a><a href="https://example.test/Text/plain.xhtml">Elsewhere</a></nav></body></html>""",
+        "OEBPS/Text/第1章.xhtml" to "<p>First page.</p>",
+        "Text/ch 02.xhtml" to "<p>Second page.</p>",
+        "OEBPS/Text/100%+a.xhtml" to "<p>Third page.</p>",
+        "OEBPS/Text/plain.xhtml" to "<p>Fourth page.</p>",
+        "OEBPS/Text/What?.xhtml" to "<p>Fifth page.</p>",
+    ))
+
+    private val oddChapters = listOf(
+        "OEBPS/Text/%E7%AC%AC1%E7%AB%A0.xhtml#%E7%AF%80%201", "Text/ch%2002.xhtml", "OEBPS/Text/100%25%2Ba.xhtml", "OEBPS/Text/plain.xhtml",
+        "OEBPS/Text/What%3F.xhtml",
+    )
+
+    @Test
+    fun aChapterIsNamedByItsCanonicalHrefHoweverTheBookSpellsIt() {
+        val book = parseLocalBook(oddEpub())
+        assertEquals(oddChapters, book.chapters.map { it.id })
+        assertEquals(listOf("One", "Two", "Three"), book.chapters.take(3).map { it.title })
+        assertEquals(5, book.chapterList().map { ImportedBookIdentity.syncChapterId(ChapterKey(NovelKey(ANDROID_LOCAL_SOURCE_ID, book.novel.url), it.url)) }
+            .filterNotNull().toSet().size)
+    }
+
+    /** Schemas 10 and 11 stored the href decoded. Everything kept for a chapter moves to its canonical URL. */
+    @Test
+    fun anEpubOfSchemaElevenTakesCanonicalChapterUrls() {
+        val path = oddEpub()
+        val dir = temp.root.toPath().resolve("library")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:sha256:${sha256(path)}")
+        val urls = oddChapters.map { "${key.url}/$it" }
+        val old = urls.map { ImportedBookIdentity.decoded(key.url, it) }
+        assertEquals("${key.url}/OEBPS/Text/第1章.xhtml#節 1", old[0])
+        assertEquals("${key.url}/OEBPS/Text/100%+a.xhtml", old[2])
+        assertEquals("${key.url}/OEBPS/Text/What?.xhtml", old[4])
+        val text = temp.root.toPath().resolve("Plain.txt").also { Files.writeString(it, "Chapter 1\n\nOne.\n\nChapter 2\n\nTwo.") }
+        val before = LocalLibrary(dir).use { library ->
+            library.importLocalBook(parseLocalBook(text), 1L)
+            library.importLocalBook(parseLocalBook(path), 1L)
+            runBlocking {
+                val facade = ReadingStateFacade(DesktopReadingStateDao(library), backfill = null)
+                facade.prepareExplicit(ReadingCompletionInput.MarkRead(ChapterKey(key, urls[0]), 10L))?.let { facade.submit(it) }
+            }
+            library.selectResumeChapter(ChapterKey(key, urls[1]))
+            commitCheckpoint(library, ChapterKey(key, urls[2]))
+            library.allBooks().associateBy { it.key }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.autoCommit = false
+            db.rekeyBook(key, key) { url -> old[urls.indexOf(url)] }
+            db.execute("DROP INDEX sync_changes_row")
+            db.execute("PRAGMA user_version=11")
+            db.commit()
+        }
+        LocalLibrary(dir).use { library ->
+            assertEquals(before, library.allBooks().associateBy { it.key })
+            val book = library.book(key)!!
+            assertEquals(urls, book.chapters.map { it.url })
+            assertEquals(urls.toSet(), book.downloaded)
+            assertEquals(setOf(urls[0]), book.readChapters)
+            assertEquals(urls[1], book.resumeChapterUrl)
+            assertEquals(ReadStatus.READ, library.readReadingState(ChapterKey(key, urls[0]))!!.status)
+            assertNotNull(library.readReadingCheckpoint(ChapterKey(key, urls[2])))
+            assertNotNull(library.importedOriginal(key))
+            assertEquals(1L, library.extensionRead { db -> db.query("SELECT COUNT(*) FROM sqlite_master WHERE name='sync_changes_row'") { it.getLong(1) }.single() })
+
+            // Importing the file again finds the same chapters, and so does a backup those schemas wrote.
+            assertEquals(urls, library.importLocalBook(parseLocalBook(path), 2L).chapters.map { it.url })
+            val backup = temp.root.toPath().resolve("decoded.json.gz")
+            writeBackup(backup, listOf(book.copy(
+                chapters = book.chapters.mapIndexed { i, chapter -> chapter.copy(url = old[i]) },
+                readChapters = setOf(old[1], old[2]), resumeChapterUrl = old[2],
+            )), emptyList(), emptyList(), "test", 3L)
+            library.restoreBackup(readBackup(backup), 4L)
+            val restored = library.book(key)!!
+            assertEquals(urls, restored.chapters.map { it.url })
+            assertEquals(setOf(urls[0], urls[1], urls[2]), restored.readChapters)
+        }
+        // Opened again: nothing is left to do.
+        LocalLibrary(dir).use { library -> assertEquals(urls, library.book(key)!!.chapters.map { it.url }) }
+    }
+
+    /** A file whose own name ends in `#` was stored like a chapter with an empty fragment. The two cannot be told apart. */
+    @Test
+    fun anEpubWhoseChaptersWouldBecomeOneKeepsItsUrls() {
+        val path = navEpub()
+        val dir = temp.root.toPath().resolve("library")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:sha256:${sha256(path)}")
+        val old = listOf("a.xhtml", "a.xhtml#", "two words.xhtml").map { "${key.url}/$it" }
+        LocalLibrary(dir).use { library -> library.importLocalBook(parseLocalBook(path), 1L) }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.autoCommit = false
+            val urls = parseLocalBook(path).chapterList().map { it.url }
+            db.rekeyBook(key, key) { url -> old[urls.indexOf(url)] }
+            db.execute("PRAGMA user_version=11")
+            db.commit()
+        }
+        LocalLibrary(dir).use { library ->
+            assertEquals(old, library.book(key)!!.chapters.map { it.url })
+            for (url in old) assertNotNull(url, library.downloaded(ChapterKey(key, url)))
         }
     }
 

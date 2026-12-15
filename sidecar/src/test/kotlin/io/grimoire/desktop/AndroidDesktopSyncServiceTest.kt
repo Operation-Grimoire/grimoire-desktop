@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.HttpSyncRemote
 import io.grimoire.reading.sync.SyncRemote
 import okhttp3.OkHttpClient
@@ -32,9 +33,9 @@ class AndroidDesktopSyncServiceTest : AndroidDesktopConvergence() {
     }
 
     private val session = object : SyncSession {
-        override val account = "owner"
+        override val accountId = "owner"
         override val endpoint get() = checkNotNull(service).endpoint
-        override suspend fun token() = checkNotNull(service).token
+        override suspend fun idToken(forceRefresh: Boolean) = checkNotNull(service).token
     }
 
     override fun desktopClient(library: LocalLibrary, random: Random): SyncClient =

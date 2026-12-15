@@ -253,13 +253,16 @@ internal fun BackupNovel.namesOnlyNumberedChapters(): Boolean =
  * without it, those chapters cannot be placed and are left out. So are table-of-contents chapters
  * for a book still numbered here: only its file says which number each one is, and it has no kept
  * file. Importing the file again and restoring again places them.
+ *
+ * Schemas 10 and 11 wrote an EPUB chapter's path decoded, so such a backup is matched by that name too.
  */
 internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?>?): BackupNovel {
     val urls = book.chapters.map { it.url }
     val known = urls.toHashSet()
     val bookNumbered = urls == urls.indices.map { "${book.key.url}/${it + 1}" }
     val byNumber = !bookNumbered && namesOnlyNumberedChapters()
-    fun chapter(url: String): String? = if (!byNumber) url.takeIf { it in known }
+    val decoded by lazy { if (byNumber) emptyMap() else urls.associateBy { ImportedBookIdentity.decoded(book.key.url, it) } }
+    fun chapter(url: String): String? = if (!byNumber) url.takeIf { it in known } ?: decoded[url]
         else numberedChapter(url)?.let { numbering?.getOrNull(it - 1) }?.takeIf { it in known }
     return copy(
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },

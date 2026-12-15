@@ -1,6 +1,8 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.AccountStatus
 import io.grimoire.reading.sync.SyncReport
+import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -10,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -44,18 +47,21 @@ class DesktopSyncServiceTest {
     /** An install signed in to the one account the service has. */
     private inner class Install : LibraryRows(LocalLibrary(temp.newFolder().toPath()).also { opened += it }) {
         private val session = object : SyncSession {
-            override val account = "owner"
+            override val accountId = "owner"
             override val endpoint = checkNotNull(service).endpoint
-            override suspend fun token() = checkNotNull(service).token
+            override suspend fun idToken(forceRefresh: Boolean) = checkNotNull(service).token
         }
-        private val client = DesktopSyncClient(library, session, syncDevice("1.0"), { true }).also { opened += it }
+        val client = DesktopSyncClient(library, session, syncDevice("1.0"), { true }).also { opened += it }
 
         /** A sync in which the service took every edit. */
         fun synced(): SyncReport = runBlocking { client.sync() }.also { assertEquals(0, it.rejected) }
 
         /** The app's own scheduler over this install, which decides by itself when to sync. Its window is never focused. */
-        fun scheduler(model: ReaderModel, times: SyncTimes) = desktopSyncScheduler(
-            object : SyncAccounts { override val session = MutableStateFlow<SyncSession?>(this@Install.session) },
+        fun scheduler(model: ReaderModel, times: SyncTimes) = DesktopSync(
+            object : SyncAccounts {
+                override val session = MutableStateFlow<SyncSession?>(this@Install.session)
+                override suspend fun end(accountId: String) { session.value = null }
+            },
             library, model, AtomicBoolean(true), "1.0", times,
         )
 
@@ -133,6 +139,35 @@ class DesktopSyncServiceTest {
             assertEquals(SyncReport(), install.synced())
             install.assertQuiet()
         }
+    }
+
+    @Test fun theAccountListsItsDevicesAndGivesACopy() = runBlocking {
+        val a = Install()
+        val b = Install()
+        a.save(Book(1, category = a.category("Fantasy"), rating = 8, chapters = listOf(1)))
+        a.setRead(1, 1, read = true, firstReadAt = System.currentTimeMillis() - 60_000)
+        a.synced()
+        val account = a.client.account
+        val held = account.getAccount()
+        assertEquals(AccountStatus.ACTIVE, held.status)
+        assertEquals(listOf(1L, 1L, 1L, 1L), held.usage.let { listOf(it.novels, it.categories, it.chapterStates, it.devices) })
+        assertEquals(listOf(account.thisDevice()), account.listDevices().devices.map { it.id })
+
+        // Any computer signed in to the account gets the same copy, and one that does not sync stays off the list.
+        val copy = account.export()
+        assertEquals(listOf("/n/1" to 8), copy.novels.map { it.novelUrl to it.rating })
+        assertEquals(listOf("Fantasy"), copy.categories.map { it.name })
+        assertEquals(listOf(true), copy.chapterStates.map { it.read })
+        assertNull(b.client.account.thisDevice())
+        assertEquals(copy.records, b.client.account.export().records)
+        assertEquals(1, account.listDevices().devices.size)
+
+        // A device that was taken off the list registers again with its next sync.
+        account.unregister()
+        assertEquals(emptyList<String>(), account.listDevices().devices.map { it.id })
+        a.save(Book(2))
+        a.synced()
+        assertEquals(1, account.listDevices().devices.size)
     }
 
     @Test fun twoInstallsConvergeThroughTheirSchedulers() {

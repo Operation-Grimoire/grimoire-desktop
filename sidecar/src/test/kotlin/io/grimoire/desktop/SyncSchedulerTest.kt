@@ -9,6 +9,7 @@ import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncAccountException
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
+import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -42,9 +43,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SyncSchedulerTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private class Session(override val account: String) : SyncSession {
+    private class Session(override val accountId: String) : SyncSession {
         override val endpoint = "https://sync.test"
-        override suspend fun token(): String? = error("Only a real client asks")
+        override suspend fun idToken(forceRefresh: Boolean): String? = error("Only a real client asks")
     }
 
     private inner class Run(private val scope: TestScope, session: SyncSession? = Session("a")) {
@@ -65,23 +66,28 @@ class SyncSchedulerTest {
         var sync: suspend () -> SyncReport = { SyncReport() }
         var connect: (SyncSession) -> Unit = {}
 
-        private val accounts = object : SyncAccounts {
+        /** What to do when the account of a session is being deleted. */
+        var deleting: suspend (SyncSession) -> Unit = {}
+
+        val accounts = object : SyncAccounts {
             override val session = this@Run.session
+            override suspend fun end(accountId: String) { this@Run.session.update { on -> on?.takeUnless { it.accountId == accountId } } }
         }
         val scheduler = SyncScheduler(
             accounts,
             connect = { on ->
                 connect(on)
-                events += "open ${on.account}"
+                events += "open ${on.accountId}"
                 object : SyncClient {
                     override suspend fun sync(): SyncReport {
                         syncs += scope.currentTime / 1000
                         waiting = null
                         return this@Run.sync()
                     }
-                    override fun close() { events += "close ${on.account}" }
+                    override fun close() { events += "close ${on.accountId}" }
                 }
             },
+            deleting = { deleting(it) },
             online = online, writes = writes, waiting = { look(); waiting }, publish = { show(); published++ },
             clock = { scope.currentTime }, log = { logged += it },
         )
@@ -287,7 +293,7 @@ class SyncSchedulerTest {
 
     @Test fun aClientThatCannotBeMadeLeavesTheNextSessionItsChance() = runTest {
         val run = Run(this, session = null)
-        run.connect = { require(it.account != "a") { "private words" } }
+        run.connect = { require(it.accountId != "a") { "private words" } }
         run.session.value = Session("a")
         run.until(600)
         assertEquals(listOf("IllegalArgumentException"), run.logged)
@@ -380,6 +386,194 @@ class SyncSchedulerTest {
         run.show = { error("private words") }
         run.until(1800)
         assertEquals(2, run.logged.size)
+    }
+
+    // ---- What the service says about the account ----
+
+    @Test fun anAccountInDeletionStopsSyncAtOnceAndEndsTheSession() = runTest {
+        val run = Run(this)
+        run.until(100)
+        val ended = ArrayList<String>()
+        run.deleting = { session ->
+            run.accounts.end(session.accountId)
+            // Ending the session cancels the sync this is called from. What follows still runs.
+            delay(1_000)
+            ended += session.accountId
+        }
+        run.fail(RemoteFailure.ACCOUNT_DELETING)
+        run.focus()
+        run.until(102)
+        assertEquals(listOf("a"), ended)
+        assertEquals(listOf("open a", "close a"), run.events)
+        val failed = SyncStatus.Failed(SyncFailure(RemoteFailure.ACCOUNT_DELETING), null)
+        assertEquals(failed, run.scheduler.status.value)
+        // Not a refusal that is asked about again in half an hour.
+        run.write(LocalChange.EDIT)
+        run.focus()
+        run.until(7200)
+        assertEquals(listOf(0L, 100L), run.syncs)
+        assertEquals(failed, run.scheduler.status.value)
+        assertEquals(listOf("ACCOUNT_DELETING"), run.logged)
+
+        run.sync = { SyncReport() }
+        run.session.value = Session("b")
+        runCurrent()
+        assertEquals(listOf(0L, 100L, 7200L), run.syncs)
+        assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+        run.session.value = null
+        runCurrent()
+        assertEquals(SyncStatus.Off, run.scheduler.status.value)
+    }
+
+    @Test fun anAccountInDeletionStopsSyncEvenWhenItCannotBeCleanedUp() = runTest {
+        val run = Run(this, session = null)
+        run.deleting = { error("private words") }
+        run.fail(RemoteFailure.ACCOUNT_DELETING)
+        run.session.value = Session("a")
+        run.until(7200)
+        assertEquals(listOf(0L), run.syncs)
+        assertEquals(listOf("ACCOUNT_DELETING", "IllegalStateException"), run.logged)
+    }
+
+    @Test fun anAccountThatIsNotProvisionedYetIsAskedAgainSoon() = runTest {
+        val run = Run(this, session = null)
+        run.fail(RemoteFailure.ACCOUNT_NOT_PROVISIONED)
+        run.session.value = Session("a")
+        runCurrent()
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.ACCOUNT_NOT_PROVISIONED), 15_000), run.scheduler.status.value)
+        run.until(105)
+        assertEquals(listOf(0L, 15L, 45L, 105L), run.syncs)
+        assertEquals(listOf("open a"), run.events)
+        run.sync = { SyncReport() }
+        run.until(225)
+        assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+    }
+
+    @Test fun theServiceSaysHowLongToStayAwayAndNothingHereBeatsIt() = runTest {
+        val run = Run(this)
+        run.until(100)
+        run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, retryAfterSeconds = 120) }
+        run.focus()
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.UNAVAILABLE, retryAfterSeconds = 120), 120_000), run.scheduler.status.value)
+        run.until(150)
+        run.focus()
+        run.write(LocalChange.EDIT)
+        run.online.value = false
+        runCurrent()
+        run.online.value = true
+        run.until(219)
+        assertEquals(listOf(0L, 100L), run.syncs)
+        run.sync = { SyncReport() }
+        run.until(220)
+        assertEquals(listOf(0L, 100L, 220L), run.syncs)
+        // It held for that answer only.
+        run.until(260)
+        run.focus()
+        assertEquals(260L, run.syncs.last())
+    }
+
+    @Test fun aShortRetryAfterKeepsTheDoublingAndALongOneHasALimit() = runTest {
+        for ((seconds, expected) in listOf(1L to 15L, 0L to 15L, 86_400L to 1800L, Long.MAX_VALUE to 1800L)) {
+            val start = currentTime / 1000
+            val run = Run(this, session = null)
+            run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, retryAfterSeconds = seconds) }
+            run.session.value = Session("a")
+            run.until(start + expected - 1)
+            assertEquals("$seconds", listOf(0L), run.syncs.map { it - start })
+            run.until(start + expected)
+            assertEquals("$seconds", listOf(0L, expected), run.syncs.map { it - start })
+            run.job.cancelAndJoin()
+        }
+    }
+
+    @Test fun aFullAccountSaysWhatIsFull() = runTest {
+        val run = Run(this, session = null)
+        run.sync = { throw SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "private words", quotaCode = "novels") }
+        run.session.value = Session("a")
+        runCurrent()
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "novels"), 1_800_000), run.scheduler.status.value)
+    }
+
+    @Test fun anotherAccountsLibraryIsAQuestionForTheUser() = runTest {
+        val run = Run(this, session = null)
+        val switch = AccountSwitch("a", "b", novels = 3, importedBooks = 1)
+        run.sync = { throw AccountChoiceRequiredException(switch) }
+        run.session.value = Session("b")
+        run.until(7200)
+        run.focus()
+        assertEquals(listOf(0L), run.syncs)
+        assertEquals(SyncStatus.ChoiceRequired(switch), run.scheduler.status.value)
+        assertEquals(0, run.published)
+
+        // The answer is given with sync paused, and sync starts over after it.
+        run.sync = { SyncReport() }
+        run.scheduler.paused {}
+        runCurrent()
+        assertEquals(listOf(0L, 7200L), run.syncs)
+        assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+    }
+
+    @Test fun whatWasShownEndsWithItsSessionAlsoInOfflineMode() = runTest {
+        val run = Run(this, session = null)
+        run.sync = { throw AccountChoiceRequiredException(AccountSwitch("a", "b", 1, 0)) }
+        run.session.value = Session("b")
+        runCurrent()
+        run.online.value = false
+        // The user answers offline: the question is gone, and its answer waits for the network.
+        run.scheduler.paused {}
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, run.scheduler.status.value)
+
+        run.fail(RemoteFailure.ACCOUNT_DELETING)
+        run.deleting = { run.accounts.end(it.accountId) }
+        run.online.value = true
+        runCurrent()
+        assertEquals(RemoteFailure.ACCOUNT_DELETING, (run.scheduler.status.value as SyncStatus.Failed).failure.reason)
+        run.online.value = false
+        run.session.value = Session("c")
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, run.scheduler.status.value)
+        run.sync = { SyncReport(pulled = 1) }
+        run.online.value = true
+        runCurrent()
+        assertEquals(SyncStatus.Synced(SyncReport(pulled = 1)), run.scheduler.status.value)
+        run.online.value = false
+        run.session.value = Session("d")
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, run.scheduler.status.value)
+    }
+
+    @Test fun nothingSyncsWhilePaused() = runTest {
+        val run = Run(this)
+        run.until(100)
+        var cut = false
+        run.sync = { try { awaitCancellation() } finally { cut = true } }
+        run.focus()
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        val order = ArrayList<String>()
+        launch { run.scheduler.paused { assertTrue(cut); order += "first"; first.await() } }
+        launch { run.scheduler.paused { order += "second"; second.await() } }
+        runCurrent()
+        run.sync = { SyncReport() }
+        run.session.value = Session("b")
+        run.focus()
+        run.until(1000)
+        assertEquals(listOf("first"), order)
+        first.complete(Unit)
+        run.until(2000)
+        // One after another, and nothing in between.
+        assertEquals(listOf("first", "second"), order)
+        assertEquals(listOf(0L, 100L), run.syncs)
+        second.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(0L, 100L, 2000L), run.syncs)
+        assertEquals("open b", run.events.last())
+
+        // One that fails does not leave sync stopped.
+        assertTrue(runCatching { run.scheduler.paused { error("private words") } }.isFailure)
+        runCurrent()
+        assertEquals(4, run.syncs.size)
     }
 
     // ---- What the library tells it ----

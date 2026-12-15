@@ -13,8 +13,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -126,7 +124,7 @@ fun main(args: Array<String>) {
 
     // No build has sign-in yet, so this waits for a session that never comes, unless a debug build
     // was pointed at a sync service on this computer.
-    val sync = desktopSyncScheduler(syncAccounts(System.getenv()), library, model, networkEnabled, options["--app-version"] ?: "dev")
+    val sync = DesktopSync(syncAccounts(System.getenv()), library, model, networkEnabled, options["--app-version"] ?: "dev")
     val syncJob = daemonScope.launch { sync.run() }
     // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
     fun stopSync() = runBlocking { withTimeoutOrNull(SYNC_SHUTDOWN_MS) { syncJob.cancelAndJoin() } }
@@ -208,20 +206,6 @@ internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Uni
         log("Local sync is off: ${refused.message}")
         NoSyncAccount
     }
-
-/** Sync for this install: the library, what the window shows of it, and the app's offline mode. */
-internal fun desktopSyncScheduler(
-    accounts: SyncAccounts, library: LocalLibrary, model: ReaderModel, networkEnabled: AtomicBoolean, appVersion: String,
-    times: SyncTimes = SyncTimes(),
-) = SyncScheduler(
-    accounts,
-    connect = { session -> DesktopSyncClient(library, session, syncDevice(appVersion), networkEnabled::get) },
-    online = model.state.map { !it.offline }.distinctUntilChanged(),
-    writes = library.writes,
-    waiting = { withContext(Dispatchers.IO) { library.localChange() } },
-    publish = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
-    times = times,
-)
 
 /** Source browser support: cookie import from the Tauri webview, per-source clearing and browser checks. */
 private fun dispatchSourceSession(method: String, params: JSONObject, model: ReaderModel, platform: DesktopHttpPlatform): Boolean {

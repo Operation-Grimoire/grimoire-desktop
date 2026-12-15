@@ -4,18 +4,24 @@ import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncAccountException
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
+import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Sync for one signed-in account, as [SyncScheduler] uses it. */
@@ -52,6 +58,31 @@ internal data class SyncTimes(
     val refused: Long = 30 * 60_000L,
 )
 
+/** Where sync stands, for the window to show. */
+internal sealed interface SyncStatus {
+    /** Nobody is signed in. */
+    data object Off : SyncStatus
+
+    /** Someone is signed in, and the first sync since then, or since the user's last choice, has yet to begin. In offline mode it waits. */
+    data object Waiting : SyncStatus
+
+    data object Syncing : SyncStatus
+
+    data class Synced(val report: SyncReport) : SyncStatus
+
+    /**
+     * The last sync failed and lost nothing. The next one is [retryInMillis] after it, or sooner if
+     * something asks for one. Null: none follows until the session changes.
+     *
+     * With [RemoteFailure.ACCOUNT_DELETING] the sync state here is gone and the session is over. It is
+     * shown until someone signs in again.
+     */
+    data class Failed(val failure: SyncFailure, val retryInMillis: Long?) : SyncStatus
+
+    /** The library was last synced with another account. Nothing syncs until the user chooses. */
+    data class ChoiceRequired(val switch: AccountSwitch) : SyncStatus
+}
+
 /**
  * Decides when to sync, for as long as someone is signed in. It syncs at the start, when the window
  * gets focus, a moment after the library changes, every few minutes, and as soon as offline mode
@@ -70,6 +101,11 @@ internal class SyncScheduler(
     private val waiting: suspend () -> LocalChange?,
     /** Shows what a sync wrote to the library. */
     private val publish: suspend () -> Unit,
+    /**
+     * The service says the account of this session is being deleted. Takes the library out of sync and
+     * ends the session. The library itself stays.
+     */
+    private val deleting: suspend (SyncSession) -> Unit,
     private val times: SyncTimes = SyncTimes(),
     /** Milliseconds from any fixed point, never going back. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
@@ -77,6 +113,16 @@ internal class SyncScheduler(
     private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.WARNING, "Sync failed ($it)") },
 ) {
     private val focus = MutableStateFlow(0L)
+    private val shown = MutableStateFlow<SyncStatus>(SyncStatus.Off)
+    val status: StateFlow<SyncStatus> = shown.asStateFlow()
+
+    /** Calls of [paused] under way, and how many there have been: after each, sync starts over. */
+    private data class Pauses(val now: Int = 0, val ever: Long = 0)
+
+    private val pauses = MutableStateFlow(Pauses())
+
+    /** Held while a session syncs, and by [paused]. */
+    private val turn = Mutex()
 
     /** A sync may have written to the library since [publish] last ran. */
     private var unpublished = false
@@ -98,24 +144,49 @@ internal class SyncScheduler(
     /** The window has focus again. */
     fun focused() = focus.update { it + 1 }
 
+    /**
+     * Runs [action] with no sync under way and none starting. One that is under way is cancelled, and
+     * loses nothing. Afterwards sync starts over with whoever is signed in by then. Never call it from
+     * what this scheduler was given to call: it would wait for itself.
+     */
+    suspend fun <T> paused(action: suspend () -> T): T {
+        pauses.update { it.copy(now = it.now + 1) }
+        try {
+            return turn.withLock { action() }
+        } finally {
+            pauses.update { Pauses(it.now - 1, it.ever + 1) }
+        }
+    }
+
     /** Runs until it is cancelled. A sync under way is cancelled with it, and loses nothing. */
     suspend fun run() {
-        accounts.session.collectLatest { session ->
-            // The last account's sync was cut short: what it had written is in the library all the same.
-            if (unpublished) show()
-            if (session == null) return@collectLatest
-            val client = try {
-                connect(session)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                // Making a client asks nobody, so it fails the same way again: an address sync refuses, say.
-                // Another session may have a better one.
-                log(name(failure))
-                return@collectLatest
-            }
-            client.use { coroutineScope { Turns(it, signals(this)).run(); coroutineContext.cancelChildren() } }
+        combine(accounts.session, pauses, ::Pair).collectLatest { (session, pauses) ->
+            turn.withLock { if (pauses.now == 0) run(session) }
         }
+    }
+
+    private suspend fun run(session: SyncSession?) {
+        // The last account's sync was cut short: what it had written is in the library all the same.
+        if (unpublished) show()
+        if (session == null) {
+            // That its account is being deleted is why nobody is signed in.
+            shown.update { it.takeIf { (it as? SyncStatus.Failed)?.failure?.reason == RemoteFailure.ACCOUNT_DELETING } ?: SyncStatus.Off }
+            return
+        }
+        // What was shown was about another session, or a question that may be answered by now.
+        shown.value = SyncStatus.Waiting
+        val client = try {
+            connect(session)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // Making a client asks nobody, so it fails the same way again: an address sync refuses, say.
+            // Another session may have a better one.
+            log(name(failure))
+            shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+            return
+        }
+        client.use { coroutineScope { Turns(session, it, signals(this)).run(); coroutineContext.cancelChildren() } }
     }
 
     private suspend fun show() {
@@ -136,7 +207,7 @@ internal class SyncScheduler(
     private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> = combine(online, focus, writes, ::Signals).stateIn(scope)
 
     /** The syncs of one session, one after another. */
-    private inner class Turns(private val client: SyncClient, private val signals: StateFlow<Signals>) {
+    private inner class Turns(private val session: SyncSession, private val client: SyncClient, private val signals: StateFlow<Signals>) {
         /** When the next sync is due if nothing asks for one sooner. The first is due now. */
         private var due = clock()
 
@@ -151,6 +222,9 @@ internal class SyncScheduler(
 
         /** It failed in a way that coming back to the window, or online, does not settle either. */
         private var refused = false
+
+        /** The service asked to be left alone until then, whatever happens here. */
+        private var heldUntil = Long.MIN_VALUE
 
         private var retryAfter = times.retry
         private val syncing = Failures()
@@ -168,8 +242,8 @@ internal class SyncScheduler(
                     else -> null
                 }
                 if (change != null) {
-                    if (change.online && !seen.online && !refused) due = clock()
-                    if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = clock()
+                    if (change.online && !seen.online && !refused) due = soonest()
+                    if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = soonest()
                     if (change.writes != seen.writes) look()
                     seen = change
                     continue
@@ -181,6 +255,8 @@ internal class SyncScheduler(
                 look()
             }
         }
+
+        private fun soonest() = maxOf(clock(), heldUntil)
 
         private suspend fun look() {
             val change = try {
@@ -205,24 +281,39 @@ internal class SyncScheduler(
             val owed = unpublished
             unpublished = true
             changesDue = null
+            shown.value = SyncStatus.Syncing
+            var report = SyncReport()
             val failure = try {
+                report = client.sync()
                 // Nothing moved, so this one left nothing to show.
-                if (client.sync() == SyncReport()) unpublished = owed
+                if (report == SyncReport()) unpublished = owed
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 failure
             }
-            if (failure is SyncAccountException) {
-                // Found before anything is written. Only another session can settle it.
+            if (failure is AccountChoiceRequiredException || failure is SyncAccountException) {
+                // Found before anything is written. Only the user, or another session, can settle it.
                 unpublished = owed
                 syncing.report(failure)
+                shown.value = if (failure is AccountChoiceRequiredException) SyncStatus.ChoiceRequired(failure.switch)
+                    else SyncStatus.Failed(SyncFailure(failure), null)
                 return false
             }
             // A sync that failed can have stored answers before it did.
             if (unpublished) show()
+            if ((failure as? SyncRemoteException)?.failure == RemoteFailure.ACCOUNT_DELETING) {
+                syncing.report(failure)
+                shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                // Ending the session cancels this very call, which must not stop half way.
+                withContext(NonCancellable) {
+                    try { deleting(session) } catch (failed: Exception) { log(name(failed)) }
+                }
+                return false
+            }
             settle(failure)
+            shown.value = if (failure == null) SyncStatus.Synced(report) else SyncStatus.Failed(SyncFailure(failure), due - clock())
             return true
         }
 
@@ -231,6 +322,7 @@ internal class SyncScheduler(
             ended = now
             failed = failure != null
             refused = false
+            heldUntil = Long.MIN_VALUE
             syncing.report(failure)
             if (failure == null) {
                 retryAfter = times.retry
@@ -245,7 +337,14 @@ internal class SyncScheduler(
                     refused = true
                     times.refused
                 }
+                // The network or the service, or an account that is not provisioned yet, which takes the
+                // service a moment after the first sign-in.
                 else -> retryAfter.also { retryAfter = minOf(it * 2, times.ordinary) }
+            }
+            // The service knows better than the doubling when to come back, but not to stay away for good.
+            (failure as? SyncRemoteException)?.retryAfterSeconds?.let { seconds ->
+                heldUntil = now + minOf(seconds.coerceAtLeast(0), times.refused / 1000) * 1000
+                due = maxOf(due, heldUntil)
             }
         }
     }

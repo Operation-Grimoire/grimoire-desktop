@@ -95,3 +95,19 @@ internal fun rekeyImportedBooks(db: Connection) {
                 ImportedBookIdentity::canonical)
         }
 }
+
+/**
+ * SQL12: an imported EPUB's chapters take the canonical, percent-encoded href ([ImportedBookIdentity]),
+ * which Android derives from the same file. Only the spelling changes, so everything kept for a
+ * chapter moves with it. Numbered chapters stay numbered until the same file is imported again.
+ */
+internal fun encodeImportedChapters(db: Connection) {
+    db.query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url LIKE 'epub:sha256:%'", ANDROID_LOCAL_SOURCE_ID) {
+        readBookRow(it, emptyList())
+    }.forEach { book ->
+        val encoded = book.chapters.associate { it.url to ImportedBookIdentity.encoded(book.key.url, it.url) }
+        // Two names that become one could not both be kept. Only a file name with a `#` can do that.
+        if (encoded.values.toSet().size < encoded.size || encoded.all { (from, to) -> from == to }) return@forEach
+        db.rekeyBook(book.key, book.key) { url -> encoded[url] ?: ImportedBookIdentity.encoded(book.key.url, url) }
+    }
+}

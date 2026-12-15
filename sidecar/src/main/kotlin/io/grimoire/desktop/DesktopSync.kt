@@ -1,0 +1,124 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.sync.RemoteFailure
+import io.grimoire.reading.sync.SyncRemoteException
+import io.grimoire.reading.sync.SyncSession
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Sync for this install: the library, what the window shows of it, the app's offline mode and who is
+ * signed in. It runs the [SyncScheduler], and does what an account screen asks for: signing out, the
+ * choice when another account signs in, and the account itself. Each of those stops sync first.
+ */
+internal class DesktopSync(
+    private val accounts: SyncAccounts,
+    private val library: LocalLibrary,
+    private val model: ReaderModel,
+    private val networkEnabled: AtomicBoolean,
+    appVersion: String,
+    times: SyncTimes = SyncTimes(),
+) {
+    private val device = syncDevice(appVersion)
+    private val database = DesktopSyncDatabase(library)
+    private val scheduler = SyncScheduler(
+        accounts,
+        connect = { session -> DesktopSyncClient(library, session, device, networkEnabled::get) },
+        online = model.state.map { !it.offline }.distinctUntilChanged(),
+        writes = library.writes,
+        waiting = { withContext(Dispatchers.IO) { library.localChange() } },
+        publish = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
+        deleting = { session -> leave(session) },
+        times = times,
+    )
+
+    val status: StateFlow<SyncStatus> get() = scheduler.status
+
+    /** Runs until it is cancelled. With nobody signed in it only waits. */
+    suspend fun run() = scheduler.run()
+
+    /** The window has focus again. */
+    fun focused() = scheduler.focused()
+
+    /**
+     * Signs out on this computer. The library stays, and stays known as this account's, so that another
+     * account's sign-in asks before it takes it. What was not sent yet is sent if the same account
+     * signs in again, because its first sync compares the whole library.
+     *
+     * With [unregisterBestEffort] the account forgets this computer, if the service can be reached.
+     */
+    suspend fun signOutCleanup(unregisterBestEffort: Boolean = true) = scheduler.paused {
+        val session = accounts.current()
+        if (session != null && unregisterBestEffort && networkEnabled.get()) client(session) { unregister() }
+        // Also with no session left, such as one the sign-in service ended: the user wants out of sync here.
+        if (session != null) leave(session) else database.transaction { LibraryAccount(it).leave() }
+    }
+
+    /**
+     * What the user chose when [SyncStatus.ChoiceRequired] asked about [switch]. Sync starts after it.
+     * Does nothing when the question is no longer open, such as when someone else signed in meanwhile.
+     */
+    suspend fun choose(switch: AccountSwitch, choice: AccountSwitchChoice) = scheduler.paused {
+        val accountId = accounts.current()?.accountId
+        val open = accountId?.let { id -> database.transaction { LibraryAccount(it).switchTo(id) } }
+        if (open == null || open.accountId != switch.accountId || open.previousAccountId != switch.previousAccountId) return@paused
+        when (choice) {
+            AccountSwitchChoice.REPLACE_LOCAL_LIBRARY -> replaceLocalLibrary(open.accountId)
+            AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT -> database.transaction { LibraryAccount(it).claim(open.accountId) }
+        }
+    }
+
+    /** Empties the library for the account, after everything that reads or writes it has stopped. The next sync fills it. */
+    private suspend fun replaceLocalLibrary(accountId: String) = model.replaceLibrary {
+        database.transaction { LibraryAccount(it).replaceLibrary(accountId) }
+        library.forgetPositions()
+    }
+
+    /**
+     * Asks the signed-in account something: its summary, its devices, an export. Sync goes on meanwhile.
+     * An account that turns out to be in deletion ends the session, as in sync.
+     */
+    suspend fun <T> account(request: suspend DesktopAccountClient.() -> T): T {
+        val session = accounts.current() ?: throw SyncRemoteException(RemoteFailure.SIGNED_OUT, "Nobody is signed in")
+        return try {
+            client(session, request)
+        } catch (failure: SyncRemoteException) {
+            if (failure.failure == RemoteFailure.ACCOUNT_DELETING) scheduler.paused { leave(session) }
+            throw failure
+        }
+    }
+
+    /** Deletes the account and signs out. The library on this computer stays. */
+    suspend fun deleteAccount() = scheduler.paused {
+        val session = accounts.current() ?: throw SyncRemoteException(RemoteFailure.SIGNED_OUT, "Nobody is signed in")
+        try {
+            client(session) { deleteAccount() }
+        } catch (failure: SyncRemoteException) {
+            // It was asked for before.
+            if (failure.failure != RemoteFailure.ACCOUNT_DELETING) throw failure
+        }
+        leave(session)
+    }
+
+    /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */
+    private suspend fun leave(session: SyncSession) {
+        try {
+            database.transaction { sql ->
+                val owner = LibraryAccount(sql)
+                // Another account's is not this session's to forget.
+                if (owner.syncing().let { it == null || it == session.accountId }) owner.leave()
+            }
+        } finally {
+            accounts.end(session.accountId)
+        }
+    }
+
+    private suspend fun <T> client(session: SyncSession, request: suspend DesktopAccountClient.() -> T): T =
+        CloudConnection(session, networkEnabled::get).use { connection ->
+            DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(session.accountId) } }.request()
+        }
+}

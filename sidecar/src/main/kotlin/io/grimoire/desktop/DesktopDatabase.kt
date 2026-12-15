@@ -75,6 +75,10 @@ internal class DesktopDatabase(
                 if (oldVersion < 9L) migrateToSyncSchema(connection)
                 if (oldVersion < 10L) rekeyImportedBooks(connection)
                 if (oldVersion < 11L) connection.execute(CREATE_SOURCE_PREFERENCES)
+                if (oldVersion < 12L) {
+                    DesktopSyncSchema.create(connection)
+                    encodeImportedChapters(connection)
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -288,7 +292,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 11L
+private const val DESKTOP_SCHEMA_VERSION = 12L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.
