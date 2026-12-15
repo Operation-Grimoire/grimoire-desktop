@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowDown,
@@ -163,6 +163,8 @@ export function LibraryView({
   const [draggingImport, setDraggingImport] = useState(false);
   const preview = state.bookImportPreview;
   const [newCategoryName, setNewCategoryName] = useState("");
+  // Counts create submissions, so a refused one gives its name back only if it is still the latest.
+  const categorySubmission = useRef(0);
   const [editingCatId, setEditingCatId] = useState<number | null>(null);
   const [editingCatName, setEditingCatName] = useState("");
   const [shelfPinPrompt, setShelfPinPrompt] = useState<{
@@ -1166,10 +1168,13 @@ export function LibraryView({
                   return;
                 }
                 setNewCategoryName("");
+                const submission = ++categorySubmission.current;
                 void rpc("createCategory", { name })
                   .then(() => showToast(`Created category "${name}"`, "success"))
                   // The sidecar has the last word on duplicates; its error is shown, and the name is kept to edit.
-                  .catch(() => setNewCategoryName((current) => current || name));
+                  .catch(() => {
+                    if (submission === categorySubmission.current) setNewCategoryName((current) => current || name);
+                  });
               }}
               className="flex gap-2"
             >
