@@ -39,9 +39,11 @@ import { BackupSection } from "../components/BackupSection";
 import { ReadAloudSection } from "../components/ReadAloudSection";
 import { SettingRow } from "../components/SettingRow";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
+import { GuidedToursSection } from "../components/GuidedToursSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/Toast";
 import { updateScopeSuffix } from "../utils/taskLog";
+import { UPDATE_CHANNEL_INFO, UPDATE_CHANNELS, type UpdateChannel } from "../utils/appUpdateChannel";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 
 /** Swatches mirror Android :shared-ui Color.kt primary / secondary / surface colors. */
@@ -242,6 +244,8 @@ export function SettingsView({
           {/* Data & storage */}
           <DataStorageSection />
 
+          <GuidedToursSection />
+
           {/* About, statistics & shortcuts */}
           <section className="border-t border-[var(--border-hairline)] pt-6 pb-4">
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
@@ -287,6 +291,9 @@ export function SettingsView({
                 offline={state.offline}
                 autoCheck={desktopPrefs.autoCheckAppUpdates}
                 onAutoCheckChange={(autoCheckAppUpdates) => updateDesktopPrefs({ autoCheckAppUpdates })}
+                skippedVersion={desktopPrefs.skippedUpdateVersion}
+                onSkippedVersionChange={(skippedUpdateVersion) => updateDesktopPrefs({ skippedUpdateVersion })}
+                onChannelChange={(updateChannel) => updateDesktopPrefs({ updateChannel })}
               />
             </div>
           </section>
@@ -309,22 +316,34 @@ function AppUpdateRows({
   offline,
   autoCheck,
   onAutoCheckChange,
+  skippedVersion,
+  onSkippedVersionChange,
+  onChannelChange,
 }: {
   update: AppUpdate;
   offline: boolean;
   autoCheck: boolean;
   onAutoCheckChange: (on: boolean) => void;
+  skippedVersion: string;
+  onSkippedVersionChange: (version: string) => void;
+  onChannelChange: (channel: UpdateChannel) => void;
 }) {
   const next = update.availableVersion;
+  const channelLabel = UPDATE_CHANNEL_INFO[update.channel].label;
+  const skipped = Boolean(next) && next === skippedVersion;
   const status = (() => {
     if (!update.version) return "The installed version could not be read.";
     if (!update.canUpdate) return "This build was not installed from a release, so it cannot update itself.";
     if (update.error) return update.error;
+    if (next && skipped) return `Version ${next} is available. You skipped it, so the sidebar doesn’t offer it.`;
     if (next) return `Version ${next} is ready to install.`;
     if (update.phase === "checking") return "Checking for updates…";
     if (offline) return "Turn off offline mode to check for updates.";
-    if (update.phase === "current") return "You have the latest version.";
-    return "Updates are checked against the alpha channel.";
+    if (update.phase === "current" && !update.channelPublished) {
+      return `Nothing has been published on the ${channelLabel} channel yet.`;
+    }
+    if (update.phase === "current") return `You have the latest ${channelLabel} version.`;
+    return `Updates come from the ${channelLabel} channel.`;
   })();
 
   return (
@@ -362,6 +381,51 @@ function AppUpdateRows({
           )}
         </div>
       </SettingRow>
+      <SettingRow
+        title="Update channel"
+        subtitle={`${UPDATE_CHANNEL_INFO[update.channel].description} A steadier channel never installs an older version; it takes over once it catches up.`}
+      >
+        <div
+          role="radiogroup"
+          aria-label="Update channel"
+          className="inline-flex shrink-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
+        >
+          {UPDATE_CHANNELS.map((channel) => {
+            const active = update.channel === channel;
+            return (
+              <button
+                key={channel}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={update.phase === "downloading" || update.phase === "installing"}
+                onClick={() => onChannelChange(channel)}
+                className={`h-7 rounded-lg px-3 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                  active
+                    ? "bg-[var(--bg-elevated)] text-[var(--accent)] shadow-xs"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {UPDATE_CHANNEL_INFO[channel].label}
+              </button>
+            );
+          })}
+        </div>
+      </SettingRow>
+      {skippedVersion && (
+        <SettingRow
+          title="Skipped version"
+          subtitle={`Version ${skippedVersion} is not offered in the sidebar. Newer versions still are.`}
+        >
+          <button
+            type="button"
+            onClick={() => onSkippedVersionChange("")}
+            className="inline-flex h-8 shrink-0 items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            Offer it again
+          </button>
+        </SettingRow>
+      )}
       <SettingRow
         title="Check for app updates automatically"
         subtitle="Looks shortly after launch and every 6 hours. Nothing installs until you choose to."

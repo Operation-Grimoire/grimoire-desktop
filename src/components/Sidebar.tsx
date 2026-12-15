@@ -259,6 +259,7 @@ function SidebarItem({
     <button
       ref={buttonRef}
       type="button"
+      data-tour={`nav-${label.toLowerCase()}`}
       title={tooltip}
       aria-label={compact ? compactAriaLabel : undefined}
       aria-current={active ? "page" : undefined}

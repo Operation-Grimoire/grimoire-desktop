@@ -42,3 +42,30 @@ test("a missing signature stops the release", () => {
     /Missing release file: .*\.deb\.sig/,
   );
 });
+
+test("each release joins its own feed and every less steady one", async () => {
+  const { feedsFor, releaseChannel } = await import("./release.mjs");
+  assert.equal(releaseChannel("0.2.0"), "stable");
+  assert.equal(releaseChannel("0.2.0-beta.1"), "beta");
+  assert.equal(releaseChannel("0.2.0-rc.2"), "beta");
+  assert.equal(releaseChannel("0.2.0-alpha.7"), "alpha");
+  assert.deepEqual(feedsFor("0.2.0"), ["stable", "beta", "alpha"]);
+  assert.deepEqual(feedsFor("0.2.0-rc.1"), ["beta", "alpha"]);
+  assert.deepEqual(feedsFor("0.2.0-alpha.1"), ["alpha"]);
+  assert.throws(() => releaseChannel("0.2.0-nightly.1"), /Invalid version/);
+});
+
+test("a feed only moves forward", async () => {
+  const { compareVersions, supersedes } = await import("./release.mjs");
+  assert.equal(compareVersions("0.2.0", "0.2.0-rc.1"), 1);
+  assert.equal(compareVersions("0.2.0-rc.1", "0.2.0-beta.9"), 1);
+  assert.equal(compareVersions("0.2.0-beta.1", "0.2.0-alpha.12"), 1);
+  assert.equal(compareVersions("0.1.0-alpha.10", "0.1.0-alpha.9"), 1);
+  assert.equal(compareVersions("0.10.0", "0.9.0"), 1);
+  assert.equal(compareVersions("0.2.0", "0.2.0"), 0);
+  assert.equal(supersedes("0.2.1", "0.3.0-alpha.1"), false);
+  assert.equal(supersedes("0.3.0-alpha.2", "0.3.0-alpha.1"), true);
+  assert.equal(supersedes("0.3.0-alpha.1", "0.3.0-alpha.1"), false);
+  assert.equal(supersedes("0.1.0", ""), true);
+  assert.equal(supersedes("0.1.0", "garbage"), true);
+});

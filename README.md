@@ -94,7 +94,7 @@ gh workflow run release.yml -f version=0.2.0-beta.1
 gh workflow run release.yml --ref my-branch -f publish=false   # test installers only
 ```
 
-It builds and checks every platform, publishes a prerelease, and then updates `alpha.json` on the `update-feed` release, which installed apps read. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
+It builds and checks every platform, publishes the release (a prerelease unless the version is stable), and then updates the channel feeds on the `update-feed` release, which installed apps read. Each channel has its own manifest (`stable.json`, `beta.json`, `alpha.json`); a release goes to its own channel and every less steady one (a stable release also reaches beta and alpha), and a feed is never moved back to an older version. Apps follow their build's channel until the user picks another in Settings → About; a channel with no feed yet just reports that nothing has been published. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
 
 Updates are signed with the `TAURI_SIGNING_PRIVATE_KEY` secret, and the app accepts only that key. It lives in the `release` environment, which only `main` can use. Test builds get a throwaway key instead. **If the key is lost, installed copies can no longer update**, so keep a backup outside GitHub.
 

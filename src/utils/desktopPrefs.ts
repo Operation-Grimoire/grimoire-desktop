@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { isUpdateChannel, type UpdateChannel } from "./appUpdateChannel";
 import { normalizeContentLanguages } from "./extensionFilters";
+import { normalizeCompletedTours } from "./guidedTours";
 import { clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudVoices";
 
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
@@ -47,6 +49,12 @@ export interface DesktopPrefs {
   ttsAutoAdvance: boolean;
   onboardingDismissed: boolean;
   autoCheckAppUpdates: boolean;
+  /** The app-update channel the user picked; null follows the running build's channel. */
+  updateChannel: UpdateChannel | null;
+  /** An available version the user chose to skip; it is not offered in the sidebar again. */
+  skippedUpdateVersion: string;
+  /** Guided tours finished or dismissed, by tour id, with the tour version that was seen. */
+  completedTours: Record<string, number>;
   /** Closing the window hides it to the system tray, so scheduled updates continue. The shell is told at launch. */
   closeToTray: boolean;
   /** Browse results as a cover grid or a list, as Android's browse display mode. */
@@ -78,6 +86,9 @@ const DEFAULT_PREFS: DesktopPrefs = {
   ttsAutoAdvance: true,
   onboardingDismissed: false,
   autoCheckAppUpdates: true,
+  updateChannel: null,
+  skippedUpdateVersion: "",
+  completedTours: {},
   closeToTray: false,
   browseView: "GRID",
 };
@@ -127,6 +138,9 @@ export function readDesktopPrefs(): DesktopPrefs {
       ttsAutoAdvance: rec.ttsAutoAdvance !== false,
       onboardingDismissed: rec.onboardingDismissed === true,
       autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
+      updateChannel: isUpdateChannel(rec.updateChannel) ? rec.updateChannel : null,
+      skippedUpdateVersion: typeof rec.skippedUpdateVersion === "string" ? rec.skippedUpdateVersion : "",
+      completedTours: normalizeCompletedTours(rec.completedTours),
       closeToTray: rec.closeToTray === true,
       browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
     };
