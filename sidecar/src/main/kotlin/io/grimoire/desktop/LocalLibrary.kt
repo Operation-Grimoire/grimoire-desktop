@@ -345,6 +345,13 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write { setSetting("library_update_last_full", at.toString()) }
     }
 
+    /** When the last automatic update that ended by itself started, also when it failed or was cancelled. */
+    @Synchronized internal fun lastScheduledLibraryUpdate(): Long? = setting("library_update_last_scheduled")?.toLongOrNull()
+
+    @Synchronized internal fun setLastScheduledLibraryUpdate(at: Long) {
+        write { setSetting("library_update_last_scheduled", at.toString()) }
+    }
+
     private fun setting(name: String): String? {
         database.verifyMarker()
         return db.query("SELECT value FROM settings WHERE name=?", name) { it.getString(1) }.singleOrNull()

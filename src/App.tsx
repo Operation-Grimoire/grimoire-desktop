@@ -2,13 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
-import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
+import { getInitialState, onRpcError, restartSidecar, rpc, setCloseToTray, subscribeDaemon } from "./api/client";
 import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
 import { useBrowsingRecorder } from "./utils/browsingHistory";
 import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
-import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
+import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
@@ -77,6 +77,12 @@ export default function App() {
   const appUpdate = useAppUpdate({
     autoCheck: desktopPrefs.autoCheckAppUpdates && !state?.offline,
   });
+
+  // The shell handles the close, so it needs the stored choice at launch. Settings tells it about changes.
+  useEffect(() => {
+    // Without a tray, closing quits the app as usual; the setting says so when it is turned on.
+    if (readDesktopPrefs().closeToTray) void setCloseToTray(true).catch(() => {});
+  }, []);
 
   // Track OS dark mode changes.
   useEffect(() => {

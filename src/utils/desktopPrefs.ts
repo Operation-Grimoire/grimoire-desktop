@@ -40,6 +40,8 @@ export interface DesktopPrefs {
   ttsVoiceUri: string;
   onboardingDismissed: boolean;
   autoCheckAppUpdates: boolean;
+  /** Closing the window hides it to the system tray, so scheduled updates continue. The shell is told at launch. */
+  closeToTray: boolean;
   /** Browse results as a cover grid or a list, as Android's browse display mode. */
   browseView: "GRID" | "LIST";
 }
@@ -66,6 +68,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   ttsVoiceUri: "",
   onboardingDismissed: false,
   autoCheckAppUpdates: true,
+  closeToTray: false,
   browseView: "GRID",
 };
 
@@ -111,6 +114,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
       onboardingDismissed: rec.onboardingDismissed === true,
       autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
+      closeToTray: rec.closeToTray === true,
       browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
     };
   } catch {

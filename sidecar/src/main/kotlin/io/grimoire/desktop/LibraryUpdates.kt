@@ -17,6 +17,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 
 /** One chapter that a library refresh found, matching Android's `LibraryUpdateEntity`. */
@@ -43,27 +46,38 @@ data class DesktopUpdateIssue(
     val occurredAt: Long,
 )
 
-/** The app only runs while open, so "scheduled" means while the window is open. */
+/** The app only runs while open, so "scheduled" means while the window is open or in the system tray. */
 data class LibraryUpdateSettings(
     val updateOnLaunch: Boolean = false,
     val autoUpdate: Boolean = false,
     val intervalHours: Int = 12,
     val concurrency: Int = 4,
     val skipCompleted: Boolean = true,
+    /** Minutes since local midnight that scheduled updates line up with, as on Android; null runs them at any time. */
+    val preferredMinutes: Int? = null,
+    /** When the user last changed the schedule; the next run counts from here, as Android re-anchors its work. */
+    val scheduledAt: Long = 0L,
 ) {
     fun normalized() = copy(
         intervalHours = intervalHours.coerceIn(1, MAX_INTERVAL_HOURS),
         concurrency = concurrency.coerceIn(1, MAX_CONCURRENCY),
+        preferredMinutes = preferredMinutes?.coerceIn(0, MINUTES_PER_DAY - 1),
     )
+
+    /** Whether [other] runs at different times than this. */
+    fun sameSchedule(other: LibraryUpdateSettings) = autoUpdate == other.autoUpdate &&
+        intervalHours == other.intervalHours && preferredMinutes == other.preferredMinutes
 
     fun encode(): String = JSONObject()
         .put("updateOnLaunch", updateOnLaunch).put("autoUpdate", autoUpdate)
         .put("intervalHours", intervalHours).put("concurrency", concurrency)
-        .put("skipCompleted", skipCompleted).toString()
+        .put("skipCompleted", skipCompleted).put("preferredMinutes", preferredMinutes ?: JSONObject.NULL)
+        .put("scheduledAt", scheduledAt).toString()
 
     companion object {
         const val MAX_CONCURRENCY = 8
         const val MAX_INTERVAL_HOURS = 24 * 7
+        const val MINUTES_PER_DAY = 24 * 60
 
         /** Unknown or broken values fall back to defaults, so a newer build's value never blocks startup. */
         fun decode(text: String?): LibraryUpdateSettings {
@@ -75,10 +89,59 @@ data class LibraryUpdateSettings(
                 intervalHours = root.optInt("intervalHours", d.intervalHours),
                 concurrency = root.optInt("concurrency", d.concurrency),
                 skipCompleted = root.optBoolean("skipCompleted", d.skipCompleted),
+                preferredMinutes = root.optionalInt("preferredMinutes"),
+                scheduledAt = root.optLong("scheduledAt", d.scheduledAt),
             ).normalized()
         }
     }
 }
+
+/** Null when [name] is missing, null or not a number. */
+internal fun JSONObject.optionalInt(name: String): Int? = optNumber(name)?.toInt()
+
+/**
+ * Category scope of an update that covers only novels without a category. It is never a stored
+ * category's id: SQLite numbers those from 1.
+ */
+internal const val UNCATEGORIZED_ID = -1L
+
+/**
+ * When the next scheduled library update is due, or null when automatic updates are off. A time in
+ * the past means it is overdue, for example because the app was closed; it runs as soon as it can.
+ *
+ * [lastRun] is the later of the last completed whole-library update and the last automatic attempt,
+ * 0 for none. Without a preferred time the next run is one interval after it. With one, runs line up
+ * with that wall-clock time like Android's: intervals under a day repeat from it every day, longer
+ * ones land on it, and a late run does not change the time of day. A changed schedule starts at the
+ * next preferred time.
+ */
+internal fun nextLibraryUpdateAt(
+    settings: LibraryUpdateSettings,
+    lastRun: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Long? {
+    if (!settings.autoUpdate) return null
+    val hours = settings.intervalHours.toLong()
+    val preferred = settings.preferredMinutes
+        ?: return if (lastRun == 0L) 0L else lastRun + hours * HOUR_MS
+    val changed = settings.scheduledAt > lastRun
+    val from = Instant.ofEpochMilli(maxOf(lastRun, settings.scheduledAt)).atZone(zone)
+    val time = LocalTime.of(preferred / 60, preferred % 60)
+    val today = from.toLocalDate().atTime(time).atZone(zone)
+    // The latest preferred time that is not after [from]. Local dates keep it there across clock changes.
+    val anchorDate = if (today.isAfter(from)) from.toLocalDate().minusDays(1) else from.toLocalDate()
+    fun preferredOn(days: Long) = anchorDate.plusDays(days).atTime(time).atZone(zone)
+    val tomorrow = preferredOn(1)
+    if (hours >= 24) {
+        val due = if (changed) tomorrow else preferredOn(hours / 24).plusHours(hours % 24)
+        return due.toInstant().toEpochMilli()
+    }
+    // Wall-clock steps from the preferred time, so a 23 or 25 hour day still ends at it.
+    val slot = generateSequence(anchorDate.atTime(time)) { it.plusHours(hours) }.map { it.atZone(zone) }.first { it.isAfter(from) }
+    return minOf(slot, tomorrow).toInstant().toEpochMilli()
+}
+
+private const val HOUR_MS = 3_600_000L
 
 data class LibraryUpdateSummary(
     val finishedAt: Long,
@@ -89,7 +152,7 @@ data class LibraryUpdateSummary(
     val cancelled: Boolean = false,
     /** The run stopped on an unexpected error, as opposed to a user or shutdown cancel. */
     val failed: Boolean = false,
-    /** Null for a whole-library run. */
+    /** Null for a whole-library run, [UNCATEGORIZED_ID] for the novels without a category. */
     val categoryId: Long? = null,
     /** Covered only chosen novels, such as those restored from a backup. */
     val targeted: Boolean = false,

@@ -105,6 +105,8 @@ data class ReaderState(
     /** Counts only, so it needs no hidden-shelf redaction. */
     val lastDownloadRun: DownloadRunSummary? = null,
     val libraryUpdateSettings: LibraryUpdateSettings = LibraryUpdateSettings(),
+    /** The run the schedule counts from: the last completed whole-library update or automatic attempt; 0 for none. */
+    val lastLibraryUpdateRun: Long = 0L,
     /** Novels whose single-novel retry is running from the issues list. */
     val retryingIssues: Set<NovelKey> = emptySet(),
     val autoBackup: AutoBackupSettings = AutoBackupSettings(),
@@ -239,6 +241,7 @@ class ReaderModel(
     private val cacheImages: suspend (List<NovelPage>) -> Unit = {},
     private val cachedImage: (String) -> EpubImage? = { null },
     private val challenges: BrowserChallenges? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val checkpoints = ReaderCheckpoints(checkpointDao)
@@ -273,6 +276,7 @@ class ReaderModel(
             updateIssues = library.updateIssues(),
             lastLibraryUpdate = library.lastLibraryUpdate(),
             libraryUpdateSettings = library.libraryUpdateSettings(),
+            lastLibraryUpdateRun = maxOf(library.lastFullLibraryUpdate() ?: 0L, library.lastScheduledLibraryUpdate() ?: 0L),
             autoBackup = library.autoBackupSettings(),
             lastAutoBackup = library.lastAutoBackup(),
         ),
@@ -286,7 +290,6 @@ class ReaderModel(
     private val updater = LibraryUpdater(library) { id -> extensionFor(id)?.source }
     private var libraryUpdateJob: Job? = null
     private val publishLock = Any()
-    @Volatile private var lastScheduledAttempt = 0L
     /** Outside-library novels already retried after a library update this session. */
     private val leftoverAttempts: MutableSet<NovelKey> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val alertIds = AtomicLong(0)
@@ -1583,17 +1586,20 @@ class ReaderModel(
         navigate { showSection(View.UPDATES) }
     }
 
-    /** Refreshes the whole library, or one category. Runs beside reading and browsing. */
-    fun updateLibrary(categoryId: Long?) {
+    /** Refreshes the whole library, one category, or the [UNCATEGORIZED_ID] novels. Runs beside reading and browsing. */
+    fun updateLibrary(categoryId: Long?) = startLibraryUpdate(categoryId, scheduled = false)
+
+    private fun startLibraryUpdate(categoryId: Long?, scheduled: Boolean) {
         synchronized(operationLock) {
             if (closing.get() || libraryUpdateJob?.isActive == true) return
             if (!state.value.hiddenShelvesUnlocked && categoryId in library.hiddenCategoryIds()) return
             if (state.value.offline) {
-                mutable.update { it.copy(error = "Go online to update your library") }
+                // A scheduled update stays due and runs once the app is online again.
+                if (!scheduled) mutable.update { it.copy(error = "Go online to update your library") }
                 return
             }
             mutable.update { it.copy(libraryUpdate = LibraryUpdateProgress(0, 0, null, categoryId), error = null) }
-            libraryUpdateJob = updaterScope.launch { runLibraryUpdate(categoryId) }
+            libraryUpdateJob = updaterScope.launch { runLibraryUpdate(categoryId, scheduled = scheduled) }
         }
     }
 
@@ -1642,7 +1648,8 @@ class ReaderModel(
         libraryUpdateJob?.cancel()
     }
 
-    private suspend fun runLibraryUpdate(categoryId: Long?, only: Set<NovelKey>? = null) {
+    private suspend fun runLibraryUpdate(categoryId: Long?, only: Set<NovelKey>? = null, scheduled: Boolean = false) {
+        val startedAt = clock()
         val checked = AtomicInteger()
         val found = AtomicInteger()
         val warnings = AtomicInteger()
@@ -1662,7 +1669,7 @@ class ReaderModel(
             else library.saved().filter { book ->
                 book.key.sourceId != ANDROID_LOCAL_SOURCE_ID &&
                     (book.key !in hidden || unlockedCategory != null && book.categoryId == unlockedCategory) &&
-                    (categoryId == null || book.categoryId == categoryId) &&
+                    (categoryId == null || book.categoryId == categoryId.takeUnless { it == UNCATEGORIZED_ID }) &&
                     !(settings.skipCompleted && book.effectiveNovel().status == NovelStatus.COMPLETED)
             }
             updater.run(
@@ -1703,14 +1710,21 @@ class ReaderModel(
             failed = true
             mutable.update { it.copy(error = "Library update failed: ${failure.message ?: failure.javaClass.simpleName}") }
         } finally {
-            val summary = LibraryUpdateSummary(System.currentTimeMillis(), checked.get(), found.get(), warnings.get(),
+            val summary = LibraryUpdateSummary(clock(), checked.get(), found.get(), warnings.get(),
                 errors.get(), cancelled = !finished && !failed, failed = failed, categoryId = categoryId,
                 targeted = only != null)
             // A targeted run (restored novels) is housekeeping; it keeps the library run's summary.
             if (!closing.get()) withContext(NonCancellable) {
                 if (only == null) runCatching { library.setLastLibraryUpdate(summary) }
                 // Only a completed whole-library run moves the schedule.
-                if (finished && categoryId == null && only == null) runCatching { library.setLastFullLibraryUpdate(summary.finishedAt) }
+                val full = finished && categoryId == null && only == null
+                if (full) runCatching { library.setLastFullLibraryUpdate(summary.finishedAt) }
+                // A cancelled or failed automatic update waits for its next turn too, instead of restarting every
+                // tick. One that closing the app cut short is not recorded, so the next launch runs it again.
+                if (scheduled) runCatching { library.setLastScheduledLibraryUpdate(startedAt) }
+                if (full || scheduled) mutable.update {
+                    it.copy(lastLibraryUpdateRun = maxOf(it.lastLibraryUpdateRun, if (full) summary.finishedAt else startedAt))
+                }
                 runCatching { publishUpdateResults(null) }
             }
             mutable.update { st -> st.copy(libraryUpdate = null, lastLibraryUpdate = if (only == null) summary else st.lastLibraryUpdate) }
@@ -1765,27 +1779,23 @@ class ReaderModel(
         }
     }
 
-    /** Checks on launch and then every interval while the app stays open. */
+    /** Checks shortly after launch, when asked to or when an update came due while the app was closed, and then on schedule. */
     private fun startLibraryUpdateScheduler() {
         updaterScope.launch {
             delay(LAUNCH_UPDATE_DELAY_MS)
-            if (state.value.libraryUpdateSettings.updateOnLaunch) startScheduledUpdate()
+            if (state.value.libraryUpdateSettings.updateOnLaunch || libraryUpdateDue()) startScheduledUpdate()
             while (isActive) {
                 delay(SCHEDULER_TICK_MS)
-                val settings = state.value.libraryUpdateSettings
-                if (!settings.autoUpdate) continue
-                // A cancelled or failed attempt waits a full interval too, instead of restarting every tick.
-                val completed = runCatching { library.lastFullLibraryUpdate() }.getOrNull() ?: 0L
-                val last = maxOf(completed, lastScheduledAttempt)
-                if (System.currentTimeMillis() - last >= settings.intervalHours * 3_600_000L) startScheduledUpdate()
+                if (libraryUpdateDue()) startScheduledUpdate()
             }
         }
     }
 
+    private fun libraryUpdateDue(): Boolean =
+        nextLibraryUpdateAt(state.value.libraryUpdateSettings, state.value.lastLibraryUpdateRun)?.let { clock() >= it } == true
+
     private fun startScheduledUpdate() {
-        if (state.value.offline || state.value.library.isEmpty() || libraryUpdateJob?.isActive == true) return
-        lastScheduledAttempt = System.currentTimeMillis()
-        updateLibrary(null)
+        if (state.value.library.isNotEmpty()) startLibraryUpdate(null, scheduled = true)
     }
 
     /**
@@ -1795,7 +1805,9 @@ class ReaderModel(
     fun changeLibraryUpdateSettings(change: (LibraryUpdateSettings) -> LibraryUpdateSettings) {
         val value = synchronized(operationLock) {
             if (closing.get()) return
-            val next = change(state.value.libraryUpdateSettings).normalized()
+            val current = state.value.libraryUpdateSettings
+            val next = change(current).normalized()
+                .let { if (it.sameSchedule(current)) it else it.copy(scheduledAt = clock()) }
             mutable.update { it.copy(libraryUpdateSettings = next) }
             next
         }

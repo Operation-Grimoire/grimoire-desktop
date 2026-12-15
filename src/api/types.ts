@@ -323,7 +323,7 @@ export interface LibraryUpdateSummary {
   errors: number;
   cancelled: boolean;
   failed: boolean;
-  /** Null for a whole-library run. */
+  /** Null for a whole-library run, `UNCATEGORIZED_ID` for novels without a category. */
   categoryId: number | null;
   /** Covered only chosen novels, such as those restored from a backup. */
   targeted: boolean;
@@ -335,7 +335,14 @@ export interface LibraryUpdateSettings {
   intervalHours: number;
   concurrency: number;
   skipCompleted: boolean;
+  /** Minutes since local midnight that scheduled updates line up with; null for any time. */
+  preferredMinutes: number | null;
+  /** Epoch ms when the next scheduled update is due; a past time means as soon as possible, null when off. */
+  nextAt: number | null;
 }
+
+/** `updateLibrary` scope, and `categoryId` of its progress and summary, for novels without a category. */
+export const UNCATEGORIZED_ID = -1;
 
 export interface NewChapterAlerts {
   notify: boolean;

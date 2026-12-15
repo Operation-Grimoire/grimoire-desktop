@@ -30,7 +30,7 @@ import type {
   ReaderTextAlign,
   ThemeMode,
 } from "../api/types";
-import { clearCoverCache, getStorageInfo, openDataFolder, openExternalUrl, rpc, type StorageInfo } from "../api/client";
+import { clearCoverCache, getStorageInfo, openDataFolder, openExternalUrl, rpc, setCloseToTray, type StorageInfo } from "../api/client";
 import { releaseNotesUrl, type AppUpdate } from "../api/appUpdate";
 import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
@@ -40,6 +40,7 @@ import { SettingRow } from "../components/SettingRow";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/Toast";
+import { updateScopeSuffix } from "../utils/taskLog";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 
 /** Swatches mirror Android :shared-ui Color.kt primary / secondary / surface colors. */
@@ -827,9 +828,37 @@ function InlineStepper({
   );
 }
 
+/** On the hour, plus the stored time when it is not. Times show in the system's format. */
+function preferredTimes(current: number | null): { minutes: number; label: string }[] {
+  const minutes = Array.from({ length: 24 }, (_, hour) => hour * 60);
+  if (current != null && !minutes.includes(current)) minutes.push(current);
+  return minutes
+    .sort((a, b) => a - b)
+    .map((m) => ({
+      minutes: m,
+      label: new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+    }));
+}
+
 function LibraryUpdatesSection({ state }: { state: ReaderState }) {
+  const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
+  const { showToast } = useToast();
+  const [switchingTray, setSwitchingTray] = useState(false);
+  const toggleTray = async (closeToTray: boolean) => {
+    if (switchingTray) return;
+    setSwitchingTray(true);
+    try {
+      await setCloseToTray(closeToTray);
+      updateDesktopPrefs({ closeToTray });
+    } catch (err) {
+      void setCloseToTray(false).catch(() => {});
+      showToast(typeof err === "string" ? err : "The system tray is not available.", "error");
+    } finally {
+      setSwitchingTray(false);
+    }
+  };
   const settings = state.libraryUpdateSettings;
-  const save = (change: Partial<LibraryUpdateSettings>) =>
+  const save = (change: Partial<Omit<LibraryUpdateSettings, "nextAt">>) =>
     void rpc("setLibraryUpdateSettings", change).catch(() => {});
   const intervals = INTERVALS.some((i) => i.hours === settings.intervalHours)
     ? INTERVALS
@@ -841,7 +870,7 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
         Library updates
       </h2>
       <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-        Checks run only while Grimoire is open.
+        Checks run while Grimoire is open or in the system tray. A missed scheduled update runs shortly after the next launch.
       </p>
 
       <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
@@ -852,20 +881,46 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
           <ToggleSwitch label="Automatic updates" checked={settings.autoUpdate} onChange={(v) => save({ autoUpdate: v })} />
         </SettingRow>
         {settings.autoUpdate && (
-          <SettingRow title="Frequency" subtitle="Counted from the later of the last completed whole-library update or the last automatic attempt. Category updates don't move it.">
-            <select
-              aria-label="Automatic update frequency"
-              value={settings.intervalHours}
-              onChange={(e) => save({ intervalHours: Number(e.target.value) })}
-              className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
+          <>
+            <SettingRow title="Frequency" subtitle="Counted from the later of the last completed whole-library update or the last automatic attempt. Category updates don't move it.">
+              <select
+                aria-label="Automatic update frequency"
+                value={settings.intervalHours}
+                onChange={(e) => save({ intervalHours: Number(e.target.value) })}
+                className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
+              >
+                {intervals.map((i) => (
+                  <option key={i.hours} value={i.hours}>
+                    {i.label}
+                  </option>
+                ))}
+              </select>
+            </SettingRow>
+            <SettingRow
+              title="Preferred time"
+              subtitle={
+                settings.preferredMinutes == null
+                  ? "Scheduled updates run as soon as they are due."
+                  : settings.intervalHours < 24
+                    ? "Scheduled updates repeat from this time of day."
+                    : "Scheduled updates run at this time of day."
+              }
             >
-              {intervals.map((i) => (
-                <option key={i.hours} value={i.hours}>
-                  {i.label}
-                </option>
-              ))}
-            </select>
-          </SettingRow>
+              <select
+                aria-label="Preferred update time"
+                value={settings.preferredMinutes ?? ""}
+                onChange={(e) => save({ preferredMinutes: e.target.value === "" ? null : Number(e.target.value) })}
+                className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
+              >
+                <option value="">Any time</option>
+                {preferredTimes(settings.preferredMinutes).map((t) => (
+                  <option key={t.minutes} value={t.minutes}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </SettingRow>
+          </>
         )}
         <SettingRow title="Skip completed novels" subtitle="Novels marked completed are not checked.">
           <ToggleSwitch label="Skip completed novels" checked={settings.skipCompleted} onChange={(v) => save({ skipCompleted: v })} />
@@ -896,21 +951,33 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
             })}
           </div>
         </SettingRow>
+        <SettingRow
+          title="Keep running in system tray when closed"
+          subtitle="Closing the window hides it, so scheduled updates and new-chapter notifications continue. Quit from the tray icon."
+        >
+          <ToggleSwitch
+            label="Keep running in system tray when closed"
+            checked={desktopPrefs.closeToTray}
+            onChange={(on) => void toggleTray(on)}
+          />
+        </SettingRow>
       </div>
 
-      {state.lastLibraryUpdate && (
-        <div className="mt-2.5 flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
-          <RefreshCw className="h-3 w-3" />
-          Last update
-          {state.lastLibraryUpdate.targeted
-            ? " (restored novels)"
-            : state.lastLibraryUpdate.categoryId != null
-              ? " (one category)"
-              : ""}{" "}
-          {new Date(state.lastLibraryUpdate.finishedAt).toLocaleString()} ·{" "}
-          {state.lastLibraryUpdate.newChapters} new
-          {state.lastLibraryUpdate.errors > 0 ? ` · ${state.lastLibraryUpdate.errors} failed` : ""}
-          {state.lastLibraryUpdate.failed ? " · failed" : state.lastLibraryUpdate.cancelled ? " · cancelled" : ""}
+      {(state.lastLibraryUpdate || settings.nextAt != null) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[var(--text-muted)]">
+          {state.lastLibraryUpdate && (
+            <span className="inline-flex items-center gap-1.5">
+              <RefreshCw className="h-3 w-3" />
+              Last update{updateScopeSuffix(state.lastLibraryUpdate)}{" "}
+              {new Date(state.lastLibraryUpdate.finishedAt).toLocaleString()} ·{" "}
+              {state.lastLibraryUpdate.newChapters} new
+              {state.lastLibraryUpdate.errors > 0 ? ` · ${state.lastLibraryUpdate.errors} failed` : ""}
+              {state.lastLibraryUpdate.failed ? " · failed" : state.lastLibraryUpdate.cancelled ? " · cancelled" : ""}
+            </span>
+          )}
+          {settings.nextAt != null && settings.nextAt > Date.now() && (
+            <span>Next {new Date(settings.nextAt).toLocaleString()}</span>
+          )}
         </div>
       )}
     </section>
