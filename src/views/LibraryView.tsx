@@ -93,7 +93,7 @@ function plural(count: number, noun: string): string {
  * bring a same-named category from another device; this check is for the user's own edits only.
  */
 function categoryNameTaken(categories: DesktopCategory[], name: string, except?: number): boolean {
-  // Locale-independent, like the sidecar's check.
+  // Locale-independent. A few characters (such as "İ") fold differently from the sidecar, which has the last word.
   const wanted = name.toLowerCase();
   return categories.some((c) => c.id !== except && c.name.toLowerCase() === wanted);
 }
@@ -1168,7 +1168,8 @@ export function LibraryView({
                 setNewCategoryName("");
                 void rpc("createCategory", { name })
                   .then(() => showToast(`Created category "${name}"`, "success"))
-                  .catch(() => {});
+                  // The sidecar has the last word on duplicates; its error is shown, and the name is kept to edit.
+                  .catch(() => setNewCategoryName((current) => current || name));
               }}
               className="flex gap-2"
             >

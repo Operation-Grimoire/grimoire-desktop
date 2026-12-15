@@ -10,8 +10,9 @@ import java.sql.Connection
  */
 internal object DesktopSyncSchema {
     val statements: List<String> = SyncSchema.statements + listOf(
-        // Library rows that changed and are not yet queued as edits. Append only. A row is named by
-        // its key, not a row id: `books` has a composite key, and chapters live in its metadata.
+        // Library rows that changed and are not yet queued as edits. Triggers only insert; sync
+        // deletes the rows it has queued. A row is named by its key, not a row id: `books` has a
+        // composite key, and chapters live in its metadata.
         """
         CREATE TABLE IF NOT EXISTS sync_changes (
             id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
