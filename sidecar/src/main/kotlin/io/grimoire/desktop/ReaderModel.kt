@@ -281,7 +281,8 @@ class ReaderModel(
     private var migrationJob: Job? = null
     private val migrationGeneration = AtomicLong(0)
     private val migrationPreviewGeneration = AtomicLong(0)
-    private var quickViewJob: Job? = null
+    internal var quickViewJob: Job? = null
+        private set
     private val quickViewIds = AtomicLong(0)
     // Installed extensions by package, plus at most one development manifest for this session.
     // Library updates read both from their own worker, so writes must be visible across threads.

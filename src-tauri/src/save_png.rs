@@ -55,6 +55,18 @@ fn with_extension(path: PathBuf) -> (PathBuf, bool) {
     (name.into(), true)
 }
 
+/// Plain wording for a failed write; the system's own text carries error codes.
+fn write_error(error: &std::io::Error) -> &'static str {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::PermissionDenied => "Grimoire may not write to that folder.",
+        ErrorKind::ReadOnlyFilesystem => "That folder is read-only.",
+        ErrorKind::StorageFull => "The disk is full.",
+        ErrorKind::NotFound => "That folder no longer exists.",
+        _ => "The file could not be written.",
+    }
+}
+
 /// Returns false when the user cancels.
 #[tauri::command]
 pub async fn save_png(
@@ -80,15 +92,18 @@ pub async fn save_png(
         let Some(picked) = dialog.blocking_save_file() else {
             return Ok(false);
         };
-        let (path, renamed) = with_extension(picked.into_path().map_err(|e| e.to_string())?);
+        let picked = picked
+            .into_path()
+            .map_err(|_| "Choose a folder on this computer.")?;
+        let (path, renamed) = with_extension(picked);
         if renamed && path.exists() {
             return Err(format!("{} already exists.", path.display()));
         }
-        std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+        std::fs::write(&path, bytes).map_err(|e| write_error(&e))?;
         Ok(true)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|_| "The file could not be written.")?
 }
 
 #[cfg(test)]
@@ -114,6 +129,19 @@ mod tests {
         assert!(png_bytes(&InvokeBody::Raw(png.clone())).is_ok());
         png.push(0);
         assert!(png_bytes(&InvokeBody::Raw(png)).is_err());
+    }
+
+    #[test]
+    fn write_errors_hide_system_codes() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(
+            write_error(&Error::from(ErrorKind::StorageFull)),
+            "The disk is full."
+        );
+        assert_eq!(
+            write_error(&Error::other("raw (os error 5)")),
+            "The file could not be written."
+        );
     }
 
     #[test]

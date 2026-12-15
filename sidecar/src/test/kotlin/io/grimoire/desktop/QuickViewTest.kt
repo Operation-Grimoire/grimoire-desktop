@@ -3,7 +3,6 @@ package io.grimoire.desktop
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -118,18 +117,18 @@ class QuickViewTest {
         assertEquals("This title is no longer listed", refused.message)
     }
 
-    /** Starts a preview whose source ignores cancellation, runs [meanwhile], then lets the source answer. */
+    /** Starts a preview whose source ignores cancellation, runs [meanwhile], then lets the source answer and waits for it. */
     private suspend fun answerLate(model: ReaderModel, url: String, meanwhile: suspend () -> Unit) {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         System.getProperties()[GATE] = arrayOf(started, release)
         try {
             model.openQuickView(sourceId, url)
+            val answering = checkNotNull(model.quickViewJob)
             assertTrue(started.await(5, TimeUnit.SECONDS))
             meanwhile()
             release.countDown()
-            // Nothing announces a dropped answer, so give it time to land.
-            delay(300)
+            withTimeout(5_000) { answering.join() }
         } finally {
             release.countDown()
             System.getProperties().remove(GATE)
@@ -167,6 +166,43 @@ class QuickViewTest {
             assertEquals("/blocked", retried.quickView?.key?.url)
             assertNull(retried.quickView?.error)
             assertNull(retried.error)
+        }
+    }
+
+    @Test
+    fun aSheetKeepsLoadingWhileBrowseRepublishes() = browsing { model, _ ->
+        answerLate(model, "/slow") {
+            model.showBrowse()
+            model.await { !it.busy }
+            // The fixture answers even when cancelled; most sources would not.
+            assertEquals(true, model.quickViewJob?.isActive)
+        }
+        val preview = checkNotNull(model.state.value.quickView)
+        assertEquals("/slow", preview.key.url)
+        assertFalse(preview.loading)
+        assertEquals(2, preview.chapters?.size)
+    }
+
+    @Test
+    fun aStoredNovelIsRefreshedBeforeItOpensOnline() = browsing { model, library ->
+        val listed = model.state.value.novels.first { it.url == "/story" }
+        library.remember(key, listed, listOf(io.grimoire.api.model.novel.Chapter("/c", "One")))
+        model.openQuickView(sourceId, "/story")
+        assertEquals(1, model.state.value.quickView?.chapters?.size)
+        model.openQuickViewDetails()
+        val opened = model.await { !it.busy && (it.view == View.BOOK || it.error != null) }
+        assertNull(opened.error)
+        assertTrue(opened.book?.chapters.orEmpty().map { it.url }.containsAll(listOf("/c/1", "/c/2")))
+    }
+
+    @Test
+    fun aSheetStillLoadingDoesNotOpenOffline() = browsing { model, _ ->
+        answerLate(model, "/slow") {
+            model.offline(true)
+            model.openQuickViewDetails()
+            val refused = model.await { !it.busy && it.error != null }
+            assertEquals("Novel refresh is unavailable offline", refused.error)
+            assertEquals(View.BROWSE, refused.view)
         }
     }
 
