@@ -38,8 +38,8 @@ struct Session {
     /// the next save was dropped in the browser (a sign-out), so the sidecar drops it too.
     known: HashSet<CookieId>,
     /// Cookie values when the visit started, to tell whether the visit changed anything (a solved
-    /// browser check sets a new clearance cookie).
-    visit_start: HashMap<CookieId, String>,
+    /// browser check sets a new clearance cookie). None when they could not be read.
+    visit_start: Option<HashMap<CookieId, String>>,
 }
 
 /// RFC 6265 identity of a cookie: name, domain (lowercase, no leading dot) and path.
@@ -67,8 +67,8 @@ pub struct OpenRequest {
 struct ClosedPayload {
     sites: Vec<String>,
     imported: usize,
-    /// Cookies that are new, or have a new value, since the visit started.
-    changed: usize,
+    /// Cookies that are new, or have a new value, since the visit started; None when unknown.
+    changed: Option<usize>,
     closed: bool,
     error: Option<String>,
 }
@@ -141,12 +141,15 @@ async fn site_cookies(window: WebviewWindow, sites: Vec<String>) -> Result<Vec<C
 /// Starts a visit: records what the browser already holds for `sites`, so a later save can tell
 /// what it dropped and what changed. Without it a save only adds cookies, the safe failure.
 async fn start_visit(app: &AppHandle, window: WebviewWindow, sites: Vec<String>) {
-    let Ok(cookies) = site_cookies(window, sites).await else { return };
+    let cookies = site_cookies(window, sites).await;
     let state = app.state::<SourceBrowser>();
     if let Ok(mut guard) = state.session.lock() {
         if let Some(session) = guard.as_mut() {
-            session.known.extend(cookies.iter().map(cookie_id));
-            session.visit_start = cookies.iter().map(|c| (cookie_id(c), c.value().to_string())).collect();
+            // A failed read leaves the start unknown rather than empty, so no cookie counts as new.
+            session.visit_start = cookies.ok().map(|cookies| {
+                session.known.extend(cookies.iter().map(cookie_id));
+                cookies.iter().map(|c| (cookie_id(c), c.value().to_string())).collect()
+            });
         }
     };
 }
@@ -225,7 +228,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         save_failed: false,
         reported: false,
         known: HashSet::new(),
-        visit_start: HashMap::new(),
+        visit_start: None,
     };
 
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -401,7 +404,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
                 let _ = app.emit_to(
                     "main",
                     CLOSED_EVENT,
-                    ClosedPayload { sites: session.sites, imported: 0, changed: 0, closed: true, error: None },
+                    ClosedPayload { sites: session.sites, imported: 0, changed: Some(0), closed: true, error: None },
                 );
             }
         }
@@ -461,10 +464,10 @@ fn capture(app: AppHandle, close: bool) {
             Ok((count, changed)) => (count, changed, None),
             Err(err) if close => (
                 0,
-                0,
+                Some(0),
                 Some(format!("{err} The browser window stays open: try Done again, or close it to discard the session.")),
             ),
-            Err(err) => (0, 0, Some(err)),
+            Err(err) => (0, Some(0), Some(err)),
         };
         let _ = app.emit_to(
             "main",
@@ -485,7 +488,7 @@ async fn import(
     app: &AppHandle,
     window: WebviewWindow,
     session: &Session,
-) -> Result<(usize, usize, HashSet<CookieId>), String> {
+) -> Result<(usize, Option<usize>, HashSet<CookieId>), String> {
     let cookies = site_cookies(window, session.sites.clone()).await?;
     let now: HashSet<CookieId> = cookies.iter().map(cookie_id).collect();
     let removed = dropped(&session.known, &now, &session.sites);
@@ -501,7 +504,8 @@ async fn import(
             json!({ "cookies": json, "userAgent": session.user_agent, "removed": removed }),
         )
         .await?;
-    Ok((json.len(), changed_since(&session.visit_start, &cookies), now))
+    let changed = session.visit_start.as_ref().map(|start| changed_since(start, &cookies));
+    Ok((json.len(), changed, now))
 }
 
 #[cfg(test)]

@@ -53,6 +53,12 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
           showToast(`No new cookies from ${label}, so the browser check is still needed.`, "info");
           return;
         }
+        // The starting cookies could not be read, so a solved check cannot be told apart: keep the card.
+        if (event.changed === null) {
+          const next = pending.retryable ? "choose Retry" : "close the card and try again";
+          showToast(`Saved the ${label} session. If you passed the check, ${next}.`, "info", 6000);
+          return;
+        }
         if (pending.retryable) {
           void rpc("retryBrowserChallenge").catch(() => {});
         } else {
@@ -63,10 +69,8 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         return;
       }
       if (closed?.purpose === "login") {
-        showToast(
-          event.changed > 0 ? `Saved your sign-in for ${label}` : `Nothing new was saved for ${label}`,
-          event.changed > 0 ? "success" : "info",
-        );
+        const saved = event.changed === null ? event.imported > 0 : event.changed > 0;
+        showToast(saved ? `Saved your sign-in for ${label}` : `Nothing new was saved for ${label}`, saved ? "success" : "info");
       } else if (event.imported > 0) {
         showToast(`Saved the ${label} session`, "success");
       }

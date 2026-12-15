@@ -8,8 +8,8 @@ export interface SourceBrowserClosed {
   sites: string[];
   /** Cookies handed to the engine. */
   imported: number;
-  /** Cookies that are new, or have a new value, since the visit started. */
-  changed: number;
+  /** Cookies that are new, or have a new value, since the visit started; null when unknown. */
+  changed: number | null;
   closed: boolean;
   error: string | null;
 }
