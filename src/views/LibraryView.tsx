@@ -28,7 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { DesktopCategory, ReaderState, SavedBook } from "../api/types";
+import { UNCATEGORIZED_ID, type DesktopCategory, type ReaderState, type SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -502,13 +502,13 @@ export function LibraryView({
               </button>
               <LibraryUpdateButton
                 state={state}
-                categoryId={typeof activeCategory === "number" ? activeCategory : null}
+                categoryId={activeCategory === "ALL" ? null : activeCategory === "NONE" ? UNCATEGORIZED_ID : activeCategory}
                 label={
-                  typeof activeCategory === "number"
-                    ? "Update category"
+                  activeCategory === "ALL"
+                    ? "Update"
                     : activeCategory === "NONE"
-                      ? "Update library"
-                      : "Update"
+                      ? "Update uncategorized"
+                      : "Update category"
                 }
               />
               <SearchPill

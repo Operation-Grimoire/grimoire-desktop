@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { ReaderState, UpdateEntry, UpdateIssue } from "../api/types";
+import { updateScopeSuffix } from "../utils/taskLog";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { EmptyState } from "../components/EmptyState";
@@ -455,7 +456,7 @@ function LastRunLine({
     <div className="mb-5 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
       <span>
         {summary.failed ? "Update failed" : summary.cancelled ? "Update cancelled" : "Last updated"}
-        {summary.targeted ? " (restored novels)" : summary.categoryId != null ? " (one category)" : ""}{" "}
+        {updateScopeSuffix(summary)}{" "}
         {relativeTime(summary.finishedAt)} ·{" "}
         {summary.checked} checked ·{" "}
         {summary.newChapters === 1 ? "1 new chapter" : `${summary.newChapters} new chapters`}

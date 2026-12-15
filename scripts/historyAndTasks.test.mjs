@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addBrowsingEntry, browsingKey, removeBrowsingEntries, visibleBrowsingEntries } from "../src/utils/browsingHistory.ts";
-import { addTaskLogEntry, backupSummary, downloadSummary, libraryUpdateSummary } from "../src/utils/taskLog.ts";
+import { addTaskLogEntry, backupSummary, downloadSummary, libraryUpdateSummary, updateScopeSuffix } from "../src/utils/taskLog.ts";
 
 const entry = (url, openedAt, sourceId = "7") => ({ sourceId, novelUrl: url, title: url, thumbnailUrl: null, openedAt });
 
@@ -39,6 +39,13 @@ test("library update summaries hold counts only", () => {
     summary: "Checked 1 novel · 1 new chapter, 2 warnings, 1 error · cancelled",
   });
   assert.deepEqual(libraryUpdateSummary({ ...run, failed: true }), { success: false, summary: "Library update failed" });
+});
+
+test("library update scopes are named without naming a category", () => {
+  assert.equal(updateScopeSuffix(run), "");
+  assert.equal(updateScopeSuffix({ ...run, categoryId: 4 }), " (one category)");
+  assert.equal(updateScopeSuffix({ ...run, categoryId: -1 }), " (uncategorized)");
+  assert.equal(updateScopeSuffix({ ...run, targeted: true }), " (restored novels)");
 });
 
 test("backup summaries keep the count but never a failure message", () => {

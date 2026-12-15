@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { AutoBackupStatus, DownloadRunSummary, LibraryUpdateSummary, ReaderState } from "../api/types";
+import { UNCATEGORIZED_ID, type AutoBackupStatus, type DownloadRunSummary, type LibraryUpdateSummary, type ReaderState } from "../api/types.ts";
 
 export type TaskKind = "LIBRARY_UPDATE" | "DOWNLOAD" | "BACKUP";
 
@@ -20,6 +20,13 @@ const STORAGE_KEY = "grimoire.task-log";
 const CHANGE_EVENT = "grimoire:task-log";
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+/** What a library update covered, as a suffix; empty for the whole library. */
+export function updateScopeSuffix(run: Pick<LibraryUpdateSummary, "targeted" | "categoryId">): string {
+  if (run.targeted) return " (restored novels)";
+  if (run.categoryId === UNCATEGORIZED_ID) return " (uncategorized)";
+  return run.categoryId != null ? " (one category)" : "";
+}
 
 export function libraryUpdateSummary(run: LibraryUpdateSummary): { success: boolean; summary: string } {
   if (run.failed) return { success: false, summary: "Library update failed" };
