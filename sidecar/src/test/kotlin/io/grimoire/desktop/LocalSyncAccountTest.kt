@@ -83,6 +83,11 @@ class LocalSyncAccountTest {
         refused(env("http://127.0.0.1:8080", file = tokenFile("")))
         refused(env("http://127.0.0.1:8080", file = tokenFile(" \n\t")))
         refused(env("http://127.0.0.1:8080", file = tokenFile("$token\nsecond")))
+        refused(env("http://127.0.0.1:8080", file = tokenFile("tok\u0000x")))
+        // 4096 bytes are the most a token file may hold.
+        refused(env("http://127.0.0.1:8080", file = tokenFile("x".repeat(4097))))
+        val longest = "x".repeat(4096)
+        assertEquals(longest, LocalSyncAccount.from(env("http://127.0.0.1:8080", tokenFile(longest))).session.value!!.token())
         refused(env("http://127.0.0.1:8080", file = temp.newFolder().toPath()))
         // A token in the environment itself is not read.
         refused(mapOf(LocalSyncAccount.ENDPOINT to "http://127.0.0.1:8080", "GRIMOIRE_DEV_SYNC_TOKEN" to token))
