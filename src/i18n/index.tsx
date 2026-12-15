@@ -25,18 +25,20 @@ type Active = ActiveLocale;
 
 const loaded = new Map<LocaleCode, Catalog>([["en", {}]]);
 
-async function loadCatalog(locale: LocaleCode): Promise<Catalog> {
+/** The catalog for [locale], or null when its chunk could not be loaded (tried again next time). */
+async function loadCatalog(locale: LocaleCode): Promise<Catalog | null> {
   const cached = loaded.get(locale);
   if (cached) return cached;
   const loader = loaders[`./locales/${locale}.json`];
-  let catalog: Catalog = {};
+  if (!loader) return null;
   try {
-    catalog = loader ? await loader() : {};
+    const catalog = await loader();
+    loaded.set(locale, catalog);
+    return catalog;
   } catch (err) {
-    console.warn(`Could not load the ${locale} translation; showing English`, err);
+    console.warn(`Could not load the ${locale} translation; keeping the current language`, err);
+    return null;
   }
-  loaded.set(locale, catalog);
-  return catalog;
 }
 
 function applyToDocument(locale: LocaleCode) {
@@ -52,7 +54,7 @@ let generation = 0;
 async function activate(locale: LocaleCode): Promise<Active> {
   const mine = ++generation;
   const catalog = await loadCatalog(locale);
-  if (mine === generation) {
+  if (catalog && mine === generation) {
     setActiveLocale({ locale, catalog });
     applyToDocument(locale);
   }

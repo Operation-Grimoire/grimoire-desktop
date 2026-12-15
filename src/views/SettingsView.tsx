@@ -904,7 +904,7 @@ function InlineStepper({
   );
 }
 
-/** On the hour, plus the stored time when it is not. Times show in the system's format. */
+/** On the hour, plus the stored time when it is not. Times show in the app language's format. */
 function preferredTimes(current: number | null, lang: string): { minutes: number; label: string }[] {
   const minutes = Array.from({ length: 24 }, (_, hour) => hour * 60);
   if (current != null && !minutes.includes(current)) minutes.push(current);
