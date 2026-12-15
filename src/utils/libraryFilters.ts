@@ -36,6 +36,42 @@ export function unreadOf(book: Counts, includeLocked: boolean): number {
   return includeLocked ? book.unreadCount + book.lockedCount : book.unreadCount;
 }
 
+export const LIBRARY_STATUSES = ["ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;
+export type LibraryStatus = (typeof LIBRARY_STATUSES)[number];
+/** A status filter chip, as Android's tri-state rows: ignored, required, or ruled out. */
+export type TriState = "ANY" | "INCLUDE" | "EXCLUDE";
+
+export const RATING_MIN = 1;
+export const RATING_MAX = 10;
+
+/** The full 1–10 range means "any rating"; once narrowed, only rated novels inside it show. */
+export function ratingRangeActive(min: number, max: number): boolean {
+  return min > RATING_MIN || max < RATING_MAX;
+}
+
+export function statusState(status: string, include: readonly string[], exclude: readonly string[]): TriState {
+  if (include.includes(status)) return "INCLUDE";
+  if (exclude.includes(status)) return "EXCLUDE";
+  return "ANY";
+}
+
+/** Any → include → exclude → any, like tapping Android's tri-state checkbox. */
+export function cycleStatus(
+  status: string,
+  include: readonly string[],
+  exclude: readonly string[],
+): { include: string[]; exclude: string[] } {
+  const without = (list: readonly string[]) => list.filter((s) => s !== status);
+  switch (statusState(status, include, exclude)) {
+    case "ANY":
+      return { include: [...without(include), status], exclude: without(exclude) };
+    case "INCLUDE":
+      return { include: without(include), exclude: [...without(exclude), status] };
+    case "EXCLUDE":
+      return { include: without(include), exclude: without(exclude) };
+  }
+}
+
 export interface LibraryFilterOptions {
   tab: LibraryTab;
   /** Ids of hidden shelves the client can see (only while unlocked). */
@@ -46,10 +82,15 @@ export interface LibraryFilterOptions {
   downloadedOnly: boolean;
   notifyOnly: boolean;
   autoDownloadOnly: boolean;
-  status: string;
+  /** When not empty, only these statuses show. */
+  statusInclude: readonly string[];
+  /** These statuses never show. */
+  statusExclude: readonly string[];
   type: LibraryTypeFilter;
   source: string;
-  minRating: number;
+  /** User rating range, 1–10 inclusive; the full range is off. */
+  ratingMin: number;
+  ratingMax: number;
   adult: LibraryAdultFilter;
   adultSourceIds: ReadonlySet<string>;
   query: string;
@@ -76,10 +117,17 @@ export function filterLibrary(books: readonly SavedBook[], o: LibraryFilterOptio
     if (o.downloadedOnly && b.downloadedCount <= 0) return false;
     if (o.notifyOnly && !(b.alerts?.notify || b.alerts?.notifyLocked)) return false;
     if (o.autoDownloadOnly && !b.alerts?.autoDownload) return false;
-    if (o.status !== "ALL" && b.novel.status !== o.status) return false;
+    const status = b.novel.status || "UNKNOWN";
+    if (o.statusInclude.length > 0 && !o.statusInclude.includes(status)) return false;
+    if (o.statusExclude.includes(status)) return false;
     if (o.type !== "ALL" && bookType(b) !== o.type) return false;
     if (o.source !== "ALL" && b.sourceId !== o.source) return false;
-    if (o.minRating > 0 && (b.userRating ?? 0) < o.minRating) return false;
+    if (
+      ratingRangeActive(o.ratingMin, o.ratingMax) &&
+      (b.userRating == null || b.userRating < o.ratingMin || b.userRating > o.ratingMax)
+    ) {
+      return false;
+    }
     if (o.adult === "HIDE" && o.adultSourceIds.has(b.sourceId)) return false;
     if (o.adult === "ONLY" && !o.adultSourceIds.has(b.sourceId)) return false;
     if (!q) return true;
