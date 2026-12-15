@@ -247,6 +247,53 @@ class SourceSettingsTest {
     }
 
     @Test
+    fun aRollbackTheSourceTakesSettlesAnOldReport() = library().use { lib ->
+        val settings = SourceSettings(lib)
+        val pkg = "io.grimoire.extension.fake"
+        lib.setSourcePreferences(pkg, mapOf("mirror" to "m.example"))
+        val source = FakeSource().apply { reject = { true } }
+        settings.apply(pkg, source)
+        assertNotNull(settings.panel(1L, pkg, "Fake", source).problem)
+        // It refuses the new value but takes the stored settings back, so it now runs with what is saved.
+        source.reject = { (it["mirror"] as? PrefValue.Str)?.value == "bad" }
+        assertThrows(IllegalStateException::class.java) { settings.set(pkg, source, "mirror", "bad") }
+        assertEquals(mapOf("mirror" to PrefValue.Str("m.example")), source.pushed.last())
+        assertNull(settings.panel(1L, pkg, "Fake", source).problem)
+    }
+
+    @Test
+    fun aFailedStoreRollbackIsReported() {
+        val pkg = "io.grimoire.extension.fake"
+        val failRollback = AtomicBoolean(false)
+        LocalLibrary(temp.root.toPath().resolve("data"), checkpoint = { boundary ->
+            if (boundary == StorageCheckpoint.BEFORE_COMMIT && failRollback.compareAndSet(true, false)) error("disk full")
+        }).use { lib ->
+            val settings = SourceSettings(lib)
+            val source = FakeSource()
+            settings.set(pkg, source, "mirror", "good.example")
+            source.reject = { values ->
+                // The refusal arms the failure of the next write: the store rollback.
+                ((values["mirror"] as? PrefValue.Str)?.value == "bad").also { if (it) failRollback.set(true) }
+            }
+            val refused = assertThrows(IllegalStateException::class.java) { settings.set(pkg, source, "mirror", "bad") }
+            assertEquals("disk full", refused.suppressed.single().message)
+            // The store kept the refused value while the source runs the previous one; the screen says so.
+            assertEquals(mapOf("mirror" to "bad"), lib.sourcePreferences(pkg))
+            assertEquals(mapOf("mirror" to PrefValue.Str("good.example")), source.pushed.last())
+            assertEquals("Could not apply the saved settings: mirror must be a domain", settings.panel(1L, pkg, "Fake", source).problem)
+        }
+    }
+
+    @Test
+    fun aReloadedPanelKeepsItsLastTestOnlyForTheSameSource() = library().use { lib ->
+        val settings = SourceSettings(lib)
+        val tested = settings.panel(1L, "io.grimoire.extension.fake", "Fake", FakeSource())
+            .copy(validation = SourceValidation(false, true, "Signed in"))
+        assertEquals(tested.validation, settings.panel(1L, "io.grimoire.extension.fake", "Fake", FakeSource(), tested).validation)
+        assertNull(settings.panel(2L, "io.grimoire.extension.other", "Other", FakeSource(), tested).validation)
+    }
+
+    @Test
     fun onlyReadableExtensionMessagesReachTheScreen() {
         assertEquals("mirror must be a domain", SourceSettings.readableMessage(IllegalArgumentException("mirror must be a domain")))
         assertEquals("Couldn't reach www.example.com", SourceSettings.readableMessage(java.io.IOException("Couldn't reach www.example.com")))

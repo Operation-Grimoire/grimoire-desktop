@@ -114,11 +114,15 @@ internal class SourceSettings(private val library: LocalLibrary) {
             return
         }
         val refused = IllegalStateException("The source did not accept this setting: ${reason(failure)}")
-        runCatching { library.setSourcePreferences(pkg, changes.keys.associateWith { before[it] }) }
-            .exceptionOrNull()?.let(refused::addSuppressed)
-        // If it refuses its previous settings too, the screen says so until a change works.
-        extensionCall { source.setPreferences(typed(declared, before)) }.exceptionOrNull()?.let {
-            applyFailures[pkg] = "Could not apply the saved settings: ${reason(it)}"
+        val storeKept = runCatching { library.setSourcePreferences(pkg, changes.keys.associateWith { before[it] }) }
+            .onFailure(refused::addSuppressed).isFailure
+        // The source goes back to the settings it ran with. Whenever that leaves it running something other
+        // than what is stored, the screen says so until a change works; otherwise an old report is settled.
+        val restored = extensionCall { source.setPreferences(typed(declared, before)) }.exceptionOrNull()
+        when {
+            restored != null -> applyFailures[pkg] = "Could not apply the saved settings: ${reason(restored)}"
+            storeKept -> applyFailures[pkg] = "Could not apply the saved settings: ${reason(failure)}"
+            else -> applyFailures.remove(pkg)
         }
         throw refused
     }
