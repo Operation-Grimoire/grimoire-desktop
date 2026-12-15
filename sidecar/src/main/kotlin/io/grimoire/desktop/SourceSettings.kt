@@ -64,7 +64,7 @@ internal class SourceSettings(private val library: LocalLibrary) {
         val failure = extensionCall { configurable.setPreferences(typed(declared(configurable), library.sourcePreferences(pkg))) }
             .exceptionOrNull()
         if (failure == null) applyFailures.remove(pkg)
-        else applyFailures[pkg] = "Could not apply the saved settings: ${failure.message ?: failure.javaClass.simpleName}"
+        else applyFailures[pkg] = "Could not apply the saved settings: ${reason(failure)}"
     }
 
     fun panel(sourceId: Long, pkg: String, name: String, source: Source, previous: SourceSettingsPanel? = null): SourceSettingsPanel {
@@ -72,7 +72,7 @@ internal class SourceSettings(private val library: LocalLibrary) {
         val listed = extensionCall { declared(configurable) }
         val stored = library.sourcePreferences(pkg)
         val fields = listed.getOrNull().orEmpty().map { field(it, stored[it.key]) }
-        val problem = listed.exceptionOrNull()?.let { "Could not read this source's settings: ${it.message ?: it.javaClass.simpleName}" }
+        val problem = listed.exceptionOrNull()?.let { "Could not read this source's settings: ${reason(it)}" }
             ?: applyFailures[pkg]
         // A reloaded extension keeps the screen's last test result; another source starts without one.
         val validation = previous?.takeIf { it.pkg == pkg }?.validation
@@ -113,12 +113,12 @@ internal class SourceSettings(private val library: LocalLibrary) {
             applyFailures.remove(pkg)
             return
         }
-        val refused = IllegalStateException("The source did not accept this setting: ${failure.message ?: failure.javaClass.simpleName}")
+        val refused = IllegalStateException("The source did not accept this setting: ${reason(failure)}")
         runCatching { library.setSourcePreferences(pkg, changes.keys.associateWith { before[it] }) }
             .exceptionOrNull()?.let(refused::addSuppressed)
         // If it refuses its previous settings too, the screen says so until a change works.
         extensionCall { source.setPreferences(typed(declared, before)) }.exceptionOrNull()?.let {
-            applyFailures[pkg] = "Could not apply the saved settings: ${it.message ?: it.javaClass.simpleName}"
+            applyFailures[pkg] = "Could not apply the saved settings: ${reason(it)}"
         }
         throw refused
     }
@@ -176,8 +176,28 @@ internal class SourceSettings(private val library: LocalLibrary) {
         fun validation(result: Result<ConfigValidationResult?>): SourceValidation = result.fold(
             onSuccess = { it?.let { r -> SourceValidation(false, r.success, r.message) }
                 ?: SourceValidation(false, true, "This source has nothing to validate.") },
-            onFailure = { SourceValidation(false, false, it.message?.takeIf(String::isNotBlank) ?: "Validation failed.") },
+            onFailure = { SourceValidation(false, false, readableMessage(it) ?: "Validation failed.") },
         )
+
+        /**
+         * What an extension's failure says, when it reads as a message for people: an Exception's own short,
+         * single-line text. Errors (linkage, initializers) and text that looks like code or class names are
+         * left out, so internals never reach the settings screen.
+         */
+        fun readableMessage(failure: Throwable): String? {
+            val message = failure.message?.trim()
+            if (failure !is Exception || message.isNullOrEmpty() || message.length > MAX_REASON_LENGTH) return null
+            if (message.any { it.isISOControl() } || INTERNAL_TEXT.containsMatchIn(message)) return null
+            return message
+        }
+
+        fun reason(failure: Throwable): String = readableMessage(failure) ?: "the extension failed unexpectedly"
+
+        private const val MAX_REASON_LENGTH = 200
+
+        /** Qualified class names (`java.io.IOException`, not `www.example.com`), JVM paths (`a/b/C`), exception type names and stack frames. */
+        private val INTERNAL_TEXT =
+            Regex("""\b[a-z][\w$]*(\.[a-z][\w$]*)+\.[A-Z][\w$]*\b|\w+/\w+/\w+|\w+(Exception|Error)\b|\bat\s+[\w$.]+\(""")
 
         /** Extension code can throw Errors (initializer or linkage failures); only VM failures propagate. */
         fun <T> extensionCall(action: () -> T): Result<T> = try { Result.success(action()) }

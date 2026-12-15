@@ -225,7 +225,44 @@ class SourceSettingsTest {
         val panel = settings.panel(2L, "io.grimoire.extension.broken", "Broken", unreadable)
         assertEquals(emptyList<SourceSettingField>(), panel.fields)
         assertFalse(panel.canValidate)
-        assertEquals("Could not read this source's settings: missing/Type", panel.problem)
+        assertEquals("Could not read this source's settings: the extension failed unexpectedly", panel.problem)
+    }
+
+    @Test
+    fun resavingAValueRetriesASourceThatFailedToTakeIt() = library().use { lib ->
+        val settings = SourceSettings(lib)
+        val pkg = "io.grimoire.extension.fake"
+        lib.setSourcePreferences(pkg, mapOf("mirror" to "m.example"))
+        val source = FakeSource().apply { reject = { true } }
+        settings.apply(pkg, source)
+        assertNotNull(settings.panel(1L, pkg, "Fake", source).problem)
+        // Saving the same value stores nothing new, but hands the settings to the source again.
+        source.reject = { false }
+        settings.set(pkg, source, "mirror", "m.example")
+        assertEquals(mapOf("mirror" to PrefValue.Str("m.example")), source.pushed.single())
+        assertNull(settings.panel(1L, pkg, "Fake", source).problem)
+        // Once it has them, an unchanged value is not pushed again.
+        settings.set(pkg, source, "mirror", "m.example")
+        assertEquals(1, source.pushed.size)
+    }
+
+    @Test
+    fun onlyReadableExtensionMessagesReachTheScreen() {
+        assertEquals("mirror must be a domain", SourceSettings.readableMessage(IllegalArgumentException("mirror must be a domain")))
+        assertEquals("Couldn't reach www.example.com", SourceSettings.readableMessage(java.io.IOException("Couldn't reach www.example.com")))
+        assertEquals("Error 404 from the mirror", SourceSettings.readableMessage(IllegalStateException("Error 404 from the mirror")))
+        // Errors, code-like text, long or multi-line text and blank messages are not shown.
+        assertNull(SourceSettings.readableMessage(NoClassDefFoundError("missing/Type")))
+        assertNull(SourceSettings.readableMessage(IllegalStateException("java.lang.NullPointerException: boom")))
+        assertNull(SourceSettings.readableMessage(IllegalStateException("io/grimoire/extension/Thing")))
+        assertNull(SourceSettings.readableMessage(IllegalStateException("caused by SocketTimeoutException")))
+        assertNull(SourceSettings.readableMessage(IllegalStateException("x at io.grimoire.Foo.bar(Foo.kt:3)")))
+        assertNull(SourceSettings.readableMessage(IllegalStateException("line one\nline two")))
+        assertNull(SourceSettings.readableMessage(IllegalStateException("x".repeat(201))))
+        assertNull(SourceSettings.readableMessage(IllegalStateException(" ")))
+        assertEquals("the extension failed unexpectedly", SourceSettings.reason(RuntimeException()))
+        assertEquals(SourceValidation(false, false, "Validation failed."),
+            SourceSettings.validation(Result.failure(IllegalStateException("java.net.UnknownHostException: x"))))
     }
 
     @Test
@@ -274,12 +311,22 @@ class SourceSettingsTest {
                 assertThrows(IllegalStateException::class.java) { model.setSourcePreference(sourceId, "mirror", "reject") }
                 assertEquals("m.example", model.state.value.sourceSettings!!.fields.first().value)
 
+                // Testing needs the source's screen open and the app online.
+                model.offline(true)
+                assertEquals("Go online to test this source's settings",
+                    assertThrows(IllegalStateException::class.java) { model.validateSourceSettings(sourceId) }.message)
+                model.offline(false)
+                assertEquals("Open this source's settings first",
+                    assertThrows(IllegalStateException::class.java) { model.validateSourceSettings(sourceId + 1) }.message)
+
                 model.validateSourceSettings(sourceId)
                 val validated = withTimeout(5_000) { model.state.first { it.sourceSettings?.validation?.running == false } }
                 assertEquals(SourceValidation(false, true, "Reached m.example"), validated.sourceSettings!!.validation)
 
                 model.closeSourceSettings()
                 assertNull(model.state.value.sourceSettings)
+                assertEquals("Open this source's settings first",
+                    assertThrows(IllegalStateException::class.java) { model.validateSourceSettings(sourceId) }.message)
             } finally {
                 model.close()
             }
