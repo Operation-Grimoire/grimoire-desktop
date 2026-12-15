@@ -2046,12 +2046,23 @@ class ReaderModel(
         }
     }
 
-    fun createCategory(name: String) = operate {
+    /** A duplicate name fails the call itself, before the operation starts, so the client hears it. */
+    fun createCategory(name: String) {
+        library.checkCategoryName(name, except = null)
+        createCategoryOperation(name)
+    }
+
+    private fun createCategoryOperation(name: String) = operate {
         val cats = library.createCategory(name)
         mutable.update { it.copy(categories = cats) }
     }
 
-    fun renameCategory(id: Long, name: String) = operate {
+    fun renameCategory(id: Long, name: String) {
+        library.checkCategoryName(name, except = id)
+        renameCategoryOperation(id, name)
+    }
+
+    private fun renameCategoryOperation(id: Long, name: String) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
         val cats = library.renameCategory(id, name)
         mutable.update { it.copy(categories = cats) }

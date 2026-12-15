@@ -94,6 +94,24 @@ class SyncSchemaMigrationTest {
         }
     }
 
+    /** The app's create and rename calls fail at once on a taken name, hidden shelves included, so the client hears the refusal. */
+    @Test
+    fun aTakenNameFailsTheCallItself() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val vault = library.createCategory("Vault").single().id
+            library.setCategoryHidden(vault, true)
+            val other = library.createCategory("Other").last().id
+            val model = desktopReaderModel(library, "test", java.util.concurrent.atomic.AtomicBoolean(false))
+            try {
+                assertThrows(IllegalArgumentException::class.java) { model.createCategory("vault") }
+                assertThrows(IllegalArgumentException::class.java) { model.renameCategory(other, " VAULT ") }
+                assertEquals(listOf("Vault", "Other"), library.categories().map { it.name })
+            } finally {
+                kotlinx.coroutines.runBlocking { model.close() }
+            }
+        }
+    }
+
     @Test
     fun aNewLibraryStartsWithTheSyncSchema() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->

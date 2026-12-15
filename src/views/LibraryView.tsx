@@ -1171,7 +1171,8 @@ export function LibraryView({
                 const submission = ++categorySubmission.current;
                 void rpc("createCategory", { name })
                   .then(() => showToast(`Created category "${name}"`, "success"))
-                  // The sidecar has the last word on duplicates; its error is shown, and the name is kept to edit.
+                  // The sidecar has the last word on duplicates (hidden shelves included): it refuses the call,
+                  // the error is shown, and the name is kept to edit.
                   .catch(() => {
                     if (submission === categorySubmission.current) setNewCategoryName((current) => current || name);
                   });
