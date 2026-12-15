@@ -68,7 +68,7 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  *   that of a novel from another device, is noted apart, so that it does not wait as reading does.
  * - There is no default-category row: a book in no category has `category_id` NULL. `is_default`
  *   only says where new books go on this computer, so that category syncs like any other and the
- *   flag itself stays here.
+ *   flag itself stays here. A category another device hides loses the flag, as one hidden here does.
  *
  * One mirror per store. Its calls come one transaction at a time.
  */
@@ -610,10 +610,12 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
             val order = record.order.takeIf { it != row.order && waiting.none { edit -> edit.order != null } }
             val hidden = record.hidden.takeIf { it != row.hidden && waiting.none { edit -> edit.hidden != null } }
             if (name != null || order != null || hidden != null) {
+                val flag = hidden?.let { if (it) 1L else 0L }
+                // A hidden shelf is never where new books go: hiding the default category here takes the mark off, as the app does.
                 sql.execute(
                     "UPDATE categories SET name = COALESCE(?, name), sort_order = COALESCE(?, sort_order), " +
-                        "is_hidden = COALESCE(?, is_hidden) WHERE id = ?",
-                    listOf(name, order?.toLong(), hidden?.let { if (it) 1L else 0L }, row.localId),
+                        "is_hidden = COALESCE(?, is_hidden), is_default = CASE WHEN ? = 1 THEN 0 ELSE is_default END WHERE id = ?",
+                    listOf(name, order?.toLong(), flag, flag, row.localId),
                 )
             }
         }
