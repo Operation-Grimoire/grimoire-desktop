@@ -28,12 +28,14 @@ try {
     return output;
   };
 
-  // The android and ios folders are left alone: the app does not ship them, and they need other margins.
+  // Both sets are generated before anything is copied, so a failure leaves the old icons as they were.
   const desktop = generate("desktop", svg);
+  const mac = generate("mac", svg.replace(VIEW_BOX, MAC_VIEW_BOX));
+
+  // The android and ios folders are left alone: the app does not ship them, and they need other margins.
   for (const file of readdirSync(desktop)) {
     if (/\.(png|ico)$/.test(file)) copyFileSync(join(desktop, file), join(icons, file));
   }
-  const mac = generate("mac", svg.replace(VIEW_BOX, MAC_VIEW_BOX));
   copyFileSync(join(mac, "icon.icns"), join(icons, "icon.icns"));
 } finally {
   rmSync(work, { recursive: true, force: true });
