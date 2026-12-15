@@ -1110,6 +1110,27 @@ class DesktopLibraryMirrorTest {
         a.assertQuiet()
     }
 
+    @Test fun aLongOverrideStaysWholeWhenAnotherDeviceChangesTheOther() {
+        val a = Device()
+        val long = "n".repeat(600)
+        val cut = long.take(500)
+        a.save(Book(1, author = long))
+        a.save(Book(2, title = long))
+        a.sent()
+        a.pull(
+            novelRecord(1, overrides = SyncOverrides("Theirs", cut)),
+            novelRecord(2, overrides = SyncOverrides(cut, "Them")),
+        )
+        assertEquals(listOf("1|1|null|null|Theirs|$long", "2|1|null|null|$long|Them"), a.novels())
+        // One that is taken away goes, and the other still stays.
+        a.pull(novelRecord(1, overrides = SyncOverrides(author = cut)), novelRecord(2, overrides = SyncOverrides(cut)))
+        assertEquals(listOf("1|1|null|null|null|$long", "2|1|null|null|$long|null"), a.novels())
+        // And one that differs is replaced.
+        a.pull(novelRecord(1, overrides = SyncOverrides(author = "Them")), novelRecord(2))
+        assertEquals(listOf("1|1|null|null|null|Them", "2|1|null|null|null|null"), a.novels())
+        a.assertQuiet()
+    }
+
     @Test fun whatTheServiceCouldNotAddressStaysOnThisComputer() {
         val a = Device()
         fun address(prefix: String, length: Int) = prefix + "x".repeat(length - prefix.length)

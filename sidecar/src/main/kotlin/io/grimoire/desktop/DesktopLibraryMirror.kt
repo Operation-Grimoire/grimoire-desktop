@@ -576,11 +576,14 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
             if (RATING !in waiting && row.rating != record.rating) {
                 sql.execute("UPDATE books SET user_rating = ? WHERE source_id = ? AND novel_url = ?", listOf(record.rating?.toLong()) + where)
             }
-            if (OVERRIDES !in waiting && row.overrides != overrides) {
-                sql.execute(
-                    "UPDATE books SET override_title = ?, override_author = ? WHERE source_id = ? AND novel_url = ?",
-                    listOf(overrides.title, overrides.author) + where,
-                )
+            if (OVERRIDES !in waiting) {
+                // Each by itself: the row can hold a longer text than [row] says, and only one that differs is replaced.
+                if (row.overrides.title != overrides.title) {
+                    sql.execute("UPDATE books SET override_title = ? WHERE source_id = ? AND novel_url = ?", listOf(overrides.title) + where)
+                }
+                if (row.overrides.author != overrides.author) {
+                    sql.execute("UPDATE books SET override_author = ? WHERE source_id = ? AND novel_url = ?", listOf(overrides.author) + where)
+                }
             }
         }
 
