@@ -106,21 +106,27 @@ class DesktopCookieStore(
 
     /**
      * Replaces every stored cookie for the domains in [imported] with the browser's copy; the source
-     * browser is authoritative for the sites it visited. Other domains keep their cookies.
-     * Returns how many cookies were stored.
+     * browser is authoritative for what it reported. With [sites], every cookie of those sites and
+     * their subdomains is replaced, so a sign-out or expiry in the browser carries over even when it
+     * left no cookie behind. Other domains keep their cookies. Returns how many cookies were stored.
      */
     fun importBrowserCookies(
         imported: List<SessionCookie>,
         userAgent: String?,
         /** Every domain the browser reported, including ones whose cookies could not be used here. */
         reportedDomains: Set<String> = emptySet(),
+        sites: Set<String> = emptySet(),
     ): Int {
         val ua = userAgent?.trim()?.takeIf(::validUserAgent)
         val count = synchronized(lock) {
             val live = imported.filterNot { it.expired() }
             val domains = imported.mapTo(HashSet()) { it.domain } +
                 reportedDomains.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
-            if (cookies.keys.removeAll { it.domain in domains }) changed()
+            val replaced = sites.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
+            val stale = cookies.keys.removeAll { key ->
+                key.domain in domains || replaced.any { key.domain == it || key.domain.endsWith(".$it") }
+            }
+            if (stale) changed()
             live.forEach { cookies[it.key()] = it }
             if (live.isNotEmpty()) changed()
             if (ua != null && ua != agent) {

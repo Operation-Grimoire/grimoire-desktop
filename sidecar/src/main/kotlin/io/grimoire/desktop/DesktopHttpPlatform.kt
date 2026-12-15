@@ -77,6 +77,8 @@ data class BrowserChallenge(
     val site: String,
     /** True when the failed action can be repeated with [BrowserChallenges.retry]. */
     val retryable: Boolean,
+    /** The error the failed action reported, so the UI can show the challenge in its place. */
+    val error: String? = null,
 )
 
 class BrowserChallenges {
@@ -106,7 +108,7 @@ class BrowserChallenges {
         val site = siteOf(check.url) ?: return true
         synchronized(lock) {
             retryAction = retry
-            mutable.value = BrowserChallenge(check.url, site, retryable = true)
+            mutable.value = BrowserChallenge(check.url, site, retryable = true, error = failure.message ?: failure.javaClass.simpleName)
         }
         return true
     }

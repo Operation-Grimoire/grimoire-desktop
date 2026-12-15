@@ -219,6 +219,11 @@ class SourceCookiesTest {
         store.importBrowserCookies(emptyList(), null, setOf(".example.com", "com"))
         assertEquals("", store.cookieHeader("https://example.com/".toHttpUrl()))
         assertThrows(IllegalArgumentException::class.java) { store.clearSite("github.io") }
+        // A site the browser visited and signed out of leaves no cookie behind: its stored session goes too.
+        store.setCookie("https://www.example.com/".toHttpUrl(), "session=1; Path=/")
+        store.setCookie("https://other.org/".toHttpUrl(), "keep=1; Path=/")
+        store.importBrowserCookies(emptyList(), null, sites = setOf("example.com"))
+        assertEquals(setOf("other.org"), store.domains())
         store.close()
     }
 
@@ -258,6 +263,7 @@ class SourceCookiesTest {
         assertTrue(challenges.failed(wrapped) { runs++; true })
         assertEquals("example.com", challenges.state.value!!.site)
         assertTrue(challenges.state.value!!.retryable)
+        assertEquals("Could not update book", challenges.state.value!!.error)
 
         assertTrue(challenges.retry())
         assertEquals(1, runs)

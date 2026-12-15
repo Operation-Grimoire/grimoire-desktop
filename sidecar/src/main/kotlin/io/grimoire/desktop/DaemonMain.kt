@@ -173,7 +173,9 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
             // still replace stale copies here: the browser is authoritative for what it reported.
             val cookies = entries.mapNotNull(DesktopCookieStore::browserCookie)
             val reported = entries.mapNotNullTo(HashSet()) { it.optString("domain", "").takeIf(String::isNotBlank) }
-            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, reported)
+            val sites = params.optJSONArray("sites")?.let { array -> (0 until minOf(array.length(), 16)).mapTo(HashSet()) { array.optString(it) } }
+            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, reported,
+                sites.orEmpty())
         }
         "clearSourceCookies" -> {
             val id = params.sourceId()
@@ -191,6 +193,7 @@ private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
     .put("url", url)
     .put("site", site)
     .put("retryable", retryable)
+    .put("error", error ?: JSONObject.NULL)
 
 private fun SourceWeb.toJson(): JSONObject = JSONObject()
     .put("baseUrl", baseUrl)
