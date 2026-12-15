@@ -946,6 +946,30 @@ class DesktopLibraryMirrorTest {
         assertEquals(listOf("1/1|0|null", "1/2|1|$T"), a.chapters())
     }
 
+    /** A block that suspends keeps the lock and its transaction until it ends, and commits or rolls back whole. */
+    @Test fun aTransactionThatSuspendsStaysOneTransaction() = runBlocking {
+        val a = Device()
+        a.database.transaction { sql ->
+            sql.execute("INSERT INTO categories (name, sort_order, is_default, is_hidden) VALUES ('Kept', 0, 0, 0)")
+            kotlinx.coroutines.delay(10)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { kotlinx.coroutines.yield() }
+            sql.execute("UPDATE categories SET sort_order = 1 WHERE name = 'Kept'")
+        }
+        assertEquals(listOf("1|Kept|1|0"), a.categories())
+        try {
+            a.database.transaction { sql ->
+                sql.execute("INSERT INTO categories (name, sort_order, is_default, is_hidden) VALUES ('Lost', 0, 0, 0)")
+                kotlinx.coroutines.delay(10)
+                throw IllegalStateException("stop")
+            }
+            fail("The failure was swallowed")
+        } catch (expected: IllegalStateException) {
+            assertEquals("stop", expected.message)
+        }
+        assertEquals(listOf("1|Kept|1|0"), a.categories())
+        assertEquals(listOf("category 1 changed", "category 1 changed"), a.notes())
+    }
+
     // ---- From sync to the app ----
 
     @Test fun aNovelFromTheServiceGetsARowAndItsChaptersWhenTheyCome() {

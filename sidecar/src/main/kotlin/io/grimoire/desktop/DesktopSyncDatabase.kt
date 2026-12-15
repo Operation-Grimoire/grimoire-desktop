@@ -3,20 +3,27 @@ package io.grimoire.desktop
 import io.grimoire.reading.sync.SyncSql
 import io.grimoire.reading.sync.SyncSqlDatabase
 import io.grimoire.reading.sync.SyncSqlRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.sql.Connection
 import java.sql.ResultSet
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.startCoroutine
 
 /**
  * Sync's view of the desktop database. A sync transaction is a [LocalLibrary] write transaction on
  * the library's one JDBC connection, so the records, the queue and the library rows change together
  * or not at all, and no other library call runs in between.
+ *
+ * The library lock is a JVM monitor, held by the thread that took it. The block runs to its end
+ * on that thread, inside [runBlocking]: if it suspends, the thread waits for it with the lock held
+ * and the transaction open, and it commits or rolls back only when the block is done. The block
+ * must not call [LocalLibrary] from another thread, which would wait for the lock; the store and
+ * the mirror only run SQL on the connection they are given.
  */
 internal class DesktopSyncDatabase(private val library: LocalLibrary) : SyncSqlDatabase {
-    override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T =
-        library.syncWrite { connection -> runNow { block(JdbcSyncSql(connection)) } }
+    override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = withContext(Dispatchers.IO) {
+        library.syncWrite { connection -> runBlocking { block(JdbcSyncSql(connection)) } }
+    }
 }
 
 /** Statements on one JDBC connection, inside the transaction that holds it. */
@@ -42,14 +49,4 @@ internal class JdbcSyncSql(private val connection: Connection) : SyncSql {
         override fun long(column: Int): Long? = rows.getLong(column + 1).takeUnless { rows.wasNull() }
         override fun double(column: Int): Double? = rows.getDouble(column + 1).takeUnless { rows.wasNull() }
     }
-}
-
-/**
- * Runs [block] to its end on this thread. The library lock is a JVM monitor and cannot be held
- * across a suspension; the store and the mirror only call SQL, so a block never suspends.
- */
-private fun <T> runNow(block: suspend () -> T): T {
-    var outcome: Result<T>? = null
-    block.startCoroutine(Continuation(EmptyCoroutineContext) { outcome = it })
-    return checkNotNull(outcome) { "A sync transaction suspended" }.getOrThrow()
 }

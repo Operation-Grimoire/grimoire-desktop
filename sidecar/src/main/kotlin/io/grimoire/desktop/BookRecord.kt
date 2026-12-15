@@ -122,7 +122,9 @@ internal const val BOOK_COLUMNS = "source_id,novel_url,metadata,favorite,categor
 
 /**
  * Writes a whole book: its synced fields as columns, the rest as metadata JSON. Every write of a
- * whole book goes through here. Moving books between categories updates `category_id` alone.
+ * whole book by the app goes through here. Moving books between categories updates `category_id`
+ * alone, and sync writes the columns it owns; a novel sync adds is inserted by
+ * `DesktopLibraryMirror` on its own connection, with the same columns.
  */
 internal fun Connection.putBook(book: SavedBook) {
     execute(
