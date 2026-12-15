@@ -33,6 +33,18 @@ export function removeBrowsingEntries(list: readonly BrowsingEntry[], keys: Read
   return list.filter((e) => !keys.has(browsingKey(e)));
 }
 
+/**
+ * What History may show: neither library novels, which leave this list, nor novels on a locked hidden shelf.
+ * The second kind stays stored and shows again once the shelves are unlocked, as reading history does.
+ */
+export function visibleBrowsingEntries(
+  list: readonly BrowsingEntry[],
+  library: ReadonlySet<string>,
+  locked: ReadonlySet<string>,
+): BrowsingEntry[] {
+  return list.filter((e) => !library.has(browsingKey(e)) && !locked.has(browsingKey(e)));
+}
+
 function isEntry(value: unknown): value is BrowsingEntry {
   if (!value || typeof value !== "object") return false;
   const e = value as Record<string, unknown>;

@@ -9,7 +9,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverImage } from "../components/CoverImage";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useScrollMemory } from "../utils/scrollMemory";
-import { browsingKey, removeBrowsingEntries, useBrowsingHistory, type BrowsingEntry } from "../utils/browsingHistory";
+import { browsingKey, removeBrowsingEntries, useBrowsingHistory, visibleBrowsingEntries, type BrowsingEntry } from "../utils/browsingHistory";
 
 type HistoryTab = "READING" | "BROWSING";
 const HISTORY_TAB_KEY = "grimoire.history-tab";
@@ -76,8 +76,8 @@ export function HistoryView({
     [state.library],
   );
   const visibleBrowsing = useMemo(
-    () => browsing.filter((e) => !libraryKeys.has(browsingKey(e))),
-    [browsing, libraryKeys],
+    () => visibleBrowsingEntries(browsing, libraryKeys, new Set(state.lockedNovels)),
+    [browsing, libraryKeys, state.lockedNovels],
   );
   const browsingGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -371,7 +371,8 @@ export function HistoryView({
           onCancel={() => setConfirmClear(false)}
           onConfirm={() => {
             setConfirmClear(false);
-            updateBrowsing(() => []);
+            // As with reading history, novels on a locked hidden shelf are not shown, so they are not cleared.
+            updateBrowsing((list) => removeBrowsingEntries(list, new Set(visibleBrowsing.map(browsingKey))));
           }}
         />
       )}

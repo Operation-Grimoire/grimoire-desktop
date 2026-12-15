@@ -104,6 +104,45 @@ class OfflineIllustrationsTest {
     }
 
     @Test
+    fun savingAnIllustrationWritesItsOriginalBytes() {
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        val origin = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        origin.createContext("/present.png") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "image/png")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        origin.start()
+        val online = AtomicBoolean(true)
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), online)
+        proxy.start()
+        try {
+            val folder = temp.newFolder().toPath()
+            val url = "http://127.0.0.1:${origin.address.port}/present.png"
+            saveImage(folder.resolve("a.png"), url, proxy::image)
+            assertArrayEquals(bytes, Files.readAllBytes(folder.resolve("a.png")))
+            // Shown once, it is stored, so it can be saved offline too, over an older file.
+            online.set(false)
+            Files.writeString(folder.resolve("b.png"), "old")
+            saveImage(folder.resolve("b.png"), url, proxy::image)
+            assertArrayEquals(bytes, Files.readAllBytes(folder.resolve("b.png")))
+            // An illustration of an imported book is inside the chapter itself.
+            saveImage(folder.resolve("c.png"), "data:image/png;base64,AQIDBA==", proxy::image)
+            assertArrayEquals(bytes, Files.readAllBytes(folder.resolve("c.png")))
+
+            val missing = runCatching { saveImage(folder.resolve("a.png"), "$url?missing", proxy::image) }.exceptionOrNull()
+            assertEquals("Could not load this image", missing?.message)
+            assertArrayEquals(bytes, Files.readAllBytes(folder.resolve("a.png")))
+            val unwritable = runCatching { saveImage(folder.resolve("gone/a.png"), url, proxy::image) }.exceptionOrNull()
+            assertEquals("Could not save the image to a.png", unwritable?.message)
+            assertEquals(setOf("a.png", "b.png", "c.png"), folder.toFile().list().orEmpty().toSet())
+        } finally {
+            proxy.stop()
+            origin.stop(0)
+        }
+    }
+
+    @Test
     fun readerSaveReleasesFailedAttemptsAndReopensAfterAnAmbiguousCommit() = runBlocking {
         val key = NovelKey(sourceIdFor("io.grimoire.extension.queuefixture"), "/story")
         val chapter = Chapter("/first", "First", 0L, 1f)

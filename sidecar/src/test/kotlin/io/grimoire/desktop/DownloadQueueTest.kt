@@ -422,6 +422,67 @@ class DownloadQueueTest {
         }
     }
 
+    @Test
+    fun movedEntriesGoFirstAndKeepTheirOrderAcrossRestart() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val many = (1..DOWNLOAD_QUEUE_PAGE_SIZE + 2).map { Chapter("/m/$it", "Chapter $it") }
+        fun LocalLibrary.urls(page: Int = 0) = downloadQueue(page, null, true).items.map { it.key.url }
+        fun LocalLibrary.id(url: String) = (0..1).flatMap { downloadQueue(it, null, true).items }.first { it.key.url == url }.id
+        val last = many.last().url
+        val ids: Map<String, Long>
+        LocalLibrary(dir).use { library ->
+            library.remember(key, Novel(key.url, "Story", Language.EN), many)
+            library.enqueueDownloads(mapOf(key to many.map { it.url }))
+            ids = many.associate { it.url to library.id(it.url) }
+            assertTrue(library.moveDownloadToTop(library.id("/m/3"), true))
+            assertTrue(library.moveDownloadToTop(library.id(last), true))
+            assertEquals(listOf(last, "/m/3", "/m/1", "/m/2", "/m/4"), library.urls().take(5))
+            assertEquals(last, library.nextDownload(sources, true)?.key?.url)
+        }
+        LocalLibrary(dir).use { library ->
+            assertEquals(listOf(last, "/m/3", "/m/1", "/m/2", "/m/4"), library.urls().take(5))
+            // A download that is running or on screen is known by its id, so moving must not change it.
+            assertEquals(ids, many.associate { it.url to library.id(it.url) })
+            assertTrue(library.moveDownloadToTop(library.id("/m/3"), true))
+            assertEquals(listOf("/m/3", last, "/m/1"), library.urls().take(3))
+
+            // New and cancelled entries leave the order of the others alone.
+            assertTrue(library.cancelDownload(library.id("/m/3"), true))
+            library.enqueueDownloads(mapOf(key to listOf("/m/3")))
+            assertEquals(listOf(last, "/m/1", "/m/2"), library.urls().take(3))
+            assertEquals("/m/3", library.urls(page = 1).last())
+
+            val attempted = CopyOnWriteArrayList<String>()
+            val worker = worker(library) { entry -> attempted.add(entry.key.url); pages }
+            worker.start()
+            try {
+                awaitUntil { attempted.size == many.size }
+                assertEquals(listOf(last, "/m/1", "/m/2"), attempted.take(3))
+                assertEquals("/m/3", attempted.last())
+            } finally {
+                worker.stop()?.join()
+                worker.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun onlyAWaitingEntryOnAnOpenShelfMovesToTheTop() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2", "/c/3")))
+            val (first, second, third) = library.downloadQueue(0, null, true).items
+            library.failQueuedDownload(second.id, "The source timed out")
+            assertFalse(library.moveDownloadToTop(second.id, true))
+            assertFalse(library.moveDownloadToTop(999L, true))
+            library.updateBooksCategory(listOf(key), library.ensureCategory("Private", hidden = true))
+            assertFalse(library.moveDownloadToTop(third.id, false))
+            assertEquals(listOf(second.id, first.id, third.id), library.downloadQueue(0, null, true).items.map { it.id })
+            assertTrue(library.moveDownloadToTop(third.id, true))
+            assertEquals(listOf(second.id, third.id, first.id), library.downloadQueue(0, null, true).items.map { it.id })
+        }
+    }
+
     private fun chapter(url: String) = ChapterKey(key, url)
 
     private fun remember(library: LocalLibrary) =

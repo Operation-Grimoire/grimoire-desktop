@@ -150,20 +150,32 @@ fun main(args: Array<String>) {
                 break
             }
 
-            try {
+            fun respond(action: () -> Unit) {
+                try {
+                    action()
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                } catch (failure: Exception) {
+                    if (id != null) {
+                        emit(
+                            JSONObject()
+                                .put("type", "response")
+                                .put("id", id)
+                                .put("ok", false)
+                                .put("error", failure.message ?: failure.javaClass.simpleName),
+                        )
+                    }
+                }
+            }
+            if (method == "saveImage") {
+                // It may download the image again or write to a slow drive, and other requests must not wait for that.
+                daemonScope.launch {
+                    respond { saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image) }
+                }
+                continue
+            }
+            respond {
                 if (!dispatchSourceSession(method, params, model, platform)) {
                     dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
-                }
-                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
-            } catch (failure: Exception) {
-                if (id != null) {
-                    emit(
-                        JSONObject()
-                            .put("type", "response")
-                            .put("id", id)
-                            .put("ok", false)
-                            .put("error", failure.message ?: failure.javaClass.simpleName),
-                    )
                 }
             }
         }
@@ -278,6 +290,7 @@ private fun dispatchMethod(
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
         "setDownloadConcurrency" -> model.setDownloadConcurrency(params.getInt("count"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
+        "moveQueuedDownloadToTop" -> model.moveQueuedDownloadToTop(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
         "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
         "clearFailedDownloads" -> model.clearFailedDownloads()
@@ -607,6 +620,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording)
     .put("hasHiddenShelves", hasHiddenShelves)
+    .put("lockedNovels", JSONArray(lockedNovels.map { "${it.sourceId}:${it.url}" }))
     .put("migration", migration?.let { m ->
         JSONObject()
             .put("sourceId", m.sourceKey.sourceId.toString())
@@ -1063,6 +1077,9 @@ internal class CoverProxyServer(
             hashes.forEach { h -> inFlightHashes.compute(h) { _, count -> if (count == null || count <= 1) null else count - 1 } }
         }
     }
+
+    /** The image the local endpoint serves for [url]: the stored copy, else a new download. */
+    fun image(url: String): EpubImage = readImage(url).let { EpubImage(it.bytes, it.mime) }
 
     fun cachedEpubImage(url: String): EpubImage? = try {
         val image = readImage(url, fetch = false)
