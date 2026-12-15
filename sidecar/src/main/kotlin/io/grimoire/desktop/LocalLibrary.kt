@@ -350,6 +350,28 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return db.query("SELECT value FROM settings WHERE name=?", name) { it.getString(1) }.singleOrNull()
     }
 
+    /** Stored values of the settings [pkg]'s source declares; a key with no row uses its declared default. */
+    @Synchronized internal fun sourcePreferences(pkg: String): Map<String, String> {
+        database.verifyMarker()
+        return db.query("SELECT pref_key, value FROM source_preferences WHERE pkg=? ORDER BY pref_key", pkg) {
+            it.getString(1) to it.getString(2)
+        }.toMap()
+    }
+
+    /** Stores [values] for [pkg] in one transaction; a null value removes the key, so it falls back to its default. */
+    @Synchronized internal fun setSourcePreferences(pkg: String, values: Map<String, String?>) = write {
+        values.forEach { (key, value) ->
+            if (value == null) db.execute("DELETE FROM source_preferences WHERE pkg=? AND pref_key=?", pkg, key)
+            else db.execute("""INSERT INTO source_preferences(pkg,pref_key,value) VALUES(?,?,?)
+                ON CONFLICT(pkg,pref_key) DO UPDATE SET value=excluded.value""", pkg, key, value)
+        }
+    }
+
+    /** Removes every stored value of [pkg], returning its sources to their declared defaults. */
+    @Synchronized internal fun clearSourcePreferences(pkg: String) {
+        write { db.execute("DELETE FROM source_preferences WHERE pkg=?", pkg) }
+    }
+
     @Synchronized internal fun autoBackupSettings(): AutoBackupSettings = AutoBackupSettings.decode(setting("auto_backup"))
 
     @Synchronized internal fun setAutoBackupSettings(settings: AutoBackupSettings) {

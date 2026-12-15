@@ -80,6 +80,41 @@ export interface BrowseSource {
   adult: boolean;
   /** The source's website; null when it has none. */
   web?: SourceWeb | null;
+  /** The extension package, which keys the source's stored settings. */
+  pkg?: string | null;
+  /** The source declares its own settings (a ConfigurableSource). */
+  configurable?: boolean;
+}
+
+/** How a per-source setting is drawn; a password never comes back from the engine. */
+export type SourceSettingType = "SWITCH" | "TEXT" | "PASSWORD";
+
+export interface SourceSettingField {
+  key: string;
+  type: SourceSettingType;
+  title: string;
+  summary: string | null;
+  /** The declared default, as text ("true"/"false" for a switch); blank for a password. */
+  default: string;
+  /** What the source runs with; blank for a password. */
+  value: string;
+  /** Nothing is stored, so the source uses its declared default. */
+  isDefault: boolean;
+  /** A password is set (for other fields: the value is not empty). */
+  hasValue: boolean;
+}
+
+/** The open per-source settings screen. */
+export interface SourceSettingsPanel {
+  sourceId: string;
+  pkg: string;
+  name: string;
+  fields: SourceSettingField[];
+  /** The source can run "Test configuration". */
+  canValidate: boolean;
+  /** Why the source could not list or apply its settings. */
+  problem: string | null;
+  validation: { running: boolean; success: boolean; message: string | null } | null;
 }
 
 export interface SourceWeb {
@@ -480,6 +515,8 @@ export interface ReaderState {
   chapterAlerts: ChapterAlert[];
   migration: MigrationState | null;
   browserChallenge?: BrowserChallenge | null;
+  /** The open per-source settings screen; null while none is open. */
+  sourceSettings?: SourceSettingsPanel | null;
 }
 
 export interface DaemonSnapshot {

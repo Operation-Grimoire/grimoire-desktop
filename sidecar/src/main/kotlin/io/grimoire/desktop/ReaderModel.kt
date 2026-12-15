@@ -8,6 +8,7 @@ import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.api.source.Source
+import io.grimoire.api.source.feature.ConfigurableSource
 import io.grimoire.api.source.feature.FilterSource
 import io.grimoire.api.source.feature.SearchSource
 import io.grimoire.api.source.web.ChapterListSource
@@ -115,6 +116,8 @@ data class ReaderState(
     val hiddenShelfPinConfigured: Boolean = false,
     val hasHiddenShelves: Boolean = false,
     val migration: MigrationState? = null,
+    /** The open per-source settings screen; null while none is open. */
+    val sourceSettings: SourceSettingsPanel? = null,
 )
 
 data class MigrationPreview(
@@ -183,6 +186,10 @@ data class BrowseSource(
     val adult: Boolean = false,
     /** What the source browser opens and Clear cookies removes; null when the source has no website. */
     val web: SourceWeb? = null,
+    /** The extension package, which keys the source's stored settings. */
+    val pkg: String? = null,
+    /** The source is a ConfigurableSource, so it has a settings screen. */
+    val configurable: Boolean = false,
 )
 
 data class ChapterDownloadProgress(
@@ -249,6 +256,10 @@ class ReaderModel(
     private val installed: MutableMap<String, LocalExtension> = java.util.concurrent.ConcurrentHashMap()
     @Volatile private var sessionExtension: LocalExtension? = null
     private var extensionFailures: Map<String, String> = emptyMap()
+    private val sourceSettings = SourceSettings(library)
+    // "Test configuration" may wait on the network; close cancels it instead of waiting.
+    private val validationScope = CoroutineScope(SupervisorJob() + operationDispatcher)
+    private var validationJob: Job? = null
     private val mutable = MutableStateFlow(
         ReaderState(
             library = library.saved(),
@@ -388,7 +399,7 @@ class ReaderModel(
         extensions?.let { manager ->
             try {
                 val (loaded, failures) = manager.loadInstalled()
-                installed.putAll(loaded)
+                installed.putAll(loaded.onEach { (_, extension) -> configure(extension) })
                 extensionFailures = failures
                 publishSources()
                 publishExtensions()
@@ -410,7 +421,8 @@ class ReaderModel(
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
         .map {
-            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source))
+            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source),
+                it.packageName, it.source is ConfigurableSource)
         }
         .sortedBy { it.name.lowercase() }
 
@@ -515,6 +527,7 @@ class ReaderModel(
         }
         syncBrowseFilters()
         downloadWorker.wake()
+        refreshSourceSettings()
     }
 
     private fun publishExtensions(notice: String? = null) {
@@ -534,6 +547,7 @@ class ReaderModel(
             loaded.close()
             error("${loaded.source.name} is installed. Remove it before opening a local copy.")
         }
+        configure(loaded)
         try { sessionExtension?.close() }
         catch (failure: Exception) { loaded.close(); throw failure }
         sessionExtension = loaded
@@ -560,7 +574,7 @@ class ReaderModel(
         val loaded = try { installTracked(manager, row) }
         finally { publishExtensions() }
         if (loaded == null) return@operate
-        val replaced = installed.put(row.pkg, loaded)
+        val replaced = installed.put(row.pkg, configure(loaded))
         extensionFailures = extensionFailures - row.pkg
         runCatching { replaced?.close() }
         publishSources()
@@ -613,7 +627,7 @@ class ReaderModel(
                 failedNames += row.name
                 continue
             }
-            val replaced = installed.put(row.pkg, loaded)
+            val replaced = installed.put(row.pkg, configure(loaded))
             extensionFailures = extensionFailures - row.pkg
             runCatching { replaced?.close() }
             updatedCount++
@@ -651,7 +665,7 @@ class ReaderModel(
         mutable.update { it.copy(pendingRepository = null) }
         // Packages it owns under this key load now instead of after a restart.
         val (loaded, failures) = manager.loadInstalled { it.repository == pending.trust.repository && it.pkg !in installed }
-        installed.putAll(loaded)
+        installed.putAll(loaded.onEach { (_, extension) -> configure(extension) })
         extensionFailures = extensionFailures.filterKeys { it !in loaded } + failures
         publishSources()
         publishExtensions("${pending.trust.repository} is trusted")
@@ -674,6 +688,79 @@ class ReaderModel(
         extensionFailures = extensionFailures + revoked.associateWith { "Repository $repository is no longer trusted" }
         publishSources()
         publishExtensions("$repository is removed")
+    }
+
+    /** Gives a newly loaded source its stored settings before anything else uses it. */
+    private fun configure(extension: LocalExtension): LocalExtension =
+        extension.also { sourceSettings.apply(it.packageName, it.source) }
+
+    /** Opens the settings screen of [sourceId], as Android's source settings route. */
+    fun openSourceSettings(sourceId: Long) {
+        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+        synchronized(operationLock) {
+            validationJob?.cancel()
+            val previous = state.value.sourceSettings?.takeIf { it.sourceId == sourceId }
+            val panel = sourceSettings.panel(sourceId, extension.packageName, extension.source.name, extension.source, previous)
+            mutable.update { it.copy(sourceSettings = panel.copy(validation = panel.validation?.takeUnless { v -> v.running })) }
+        }
+    }
+
+    fun closeSourceSettings() = synchronized(operationLock) {
+        validationJob?.cancel()
+        mutable.update { it.copy(sourceSettings = null) }
+    }
+
+    /** Stores one setting and hands the source its new settings; a refused value throws, leaving everything as it was. */
+    fun setSourcePreference(sourceId: Long, key: String, value: Any?) {
+        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+        try { sourceSettings.set(extension.packageName, extension.source, key, value) }
+        finally { refreshSourceSettings(clearValidation = true) }
+    }
+
+    /** Returns one setting, or all of them when [key] is null, to the source's declared defaults. */
+    fun resetSourcePreferences(sourceId: Long, key: String?) {
+        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+        try { sourceSettings.reset(extension.packageName, extension.source, key) }
+        finally { refreshSourceSettings(clearValidation = true) }
+    }
+
+    /** Runs the source's own check of its saved settings (usually a sign-in), as Android's "Test configuration". */
+    fun validateSourceSettings(sourceId: Long) = synchronized(operationLock) {
+        val panel = state.value.sourceSettings?.takeIf { it.sourceId == sourceId } ?: error("Open this source's settings first")
+        val source = extensionFor(sourceId)?.source as? ConfigurableSource ?: error("This source has no settings")
+        if (panel.validation?.running == true) return@synchronized
+        check(!state.value.offline) { "Go online to test this source's settings" }
+        fun publish(validation: SourceValidation) = mutable.update { current ->
+            val open = current.sourceSettings?.takeIf { it.sourceId == sourceId } ?: return@update current
+            current.copy(sourceSettings = open.copy(validation = validation))
+        }
+        publish(SourceValidation(running = true))
+        validationJob = validationScope.launch {
+            val result = withTimeoutOrNull(VALIDATION_TIMEOUT_MS) {
+                try { Result.success(source.validateConfiguration()) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (fatal: VirtualMachineError) { throw fatal }
+                catch (failure: Throwable) { Result.failure(failure) }
+            } ?: Result.failure(IllegalStateException("The source did not answer in time."))
+            synchronized(operationLock) { if (isActive) publish(SourceSettings.validation(result)) }
+        }
+    }
+
+    /** Rebuilds the open settings screen from the loaded source, or closes it once the source is gone. */
+    private fun refreshSourceSettings(clearValidation: Boolean = false) = synchronized(operationLock) {
+        val open = state.value.sourceSettings ?: return@synchronized
+        val extension = extensionFor(open.sourceId)
+        if (extension == null) {
+            validationJob?.cancel()
+            mutable.update { it.copy(sourceSettings = null) }
+            return@synchronized
+        }
+        if (clearValidation) validationJob?.cancel()
+        val panel = runCatching {
+            sourceSettings.panel(open.sourceId, extension.packageName, extension.source.name, extension.source,
+                open.takeUnless { clearValidation })
+        }.getOrElse { failure -> open.copy(problem = failure.message ?: failure.javaClass.simpleName) }
+        mutable.update { current -> if (current.sourceSettings?.sourceId == open.sourceId) current.copy(sourceSettings = panel) else current }
     }
 
     fun selectSource(sourceId: Long) = navigate {
@@ -2414,6 +2501,7 @@ class ReaderModel(
 
     suspend fun close() = closeWrites.withLock {
         synchronized(operationLock) { closing.set(true); checkpoints.retire() }
+        validationScope.coroutineContext.job.children.forEach { it.cancel() }
         val stoppingDownloads = downloadWorker.stop()
         // Extension network calls may not be cancellable; never let one hold up shutdown for long.
         updaterScope.coroutineContext.job.children.forEach { it.cancel() }
@@ -2512,6 +2600,8 @@ class ReaderModel(
 }
 
 private const val LAUNCH_UPDATE_DELAY_MS = 8_000L
+/** A settings test that runs longer than this reports a failure instead of spinning. */
+private const val VALIDATION_TIMEOUT_MS = 60_000L
 private const val LAUNCH_BACKUP_DELAY_MS = 20_000L
 /** Notifications waiting for the window; older ones drop off if it never shows them. */
 private const val MAX_PENDING_ALERTS = 50

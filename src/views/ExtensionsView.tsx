@@ -8,6 +8,7 @@ import {
   Puzzle,
   RefreshCw,
   SearchX,
+  Settings2,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -22,6 +23,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
 import { ToggleSwitch } from "./HistoryView";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
+import { configurableSourceFor } from "../utils/sourceSettings";
 import {
   groupExtensions,
   isInstalled,
@@ -66,6 +68,10 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
   const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<string | null>(null);
 
   const contentLanguages = prefs.contentLanguages;
+  // The development extension of this session is not an installed row; reach its settings here.
+  const localSettings = state.localExtension
+    ? (state.sources.find((s) => s.configurable && s.name === state.localExtension && !state.extensionRows.some((r) => r.pkg === s.pkg && isInstalled(r))) ?? null)
+    : null;
   const groups = useMemo(
     () => groupExtensions(state.extensionRows, { query, contentLanguages, adult: adultFilter }),
     [state.extensionRows, query, contentLanguages, adultFilter],
@@ -140,6 +146,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
               iconSrc={coverUrl(coverBaseUrl, row.iconUrl)}
               offline={state.offline}
               busy={state.busy}
+              settingsSourceId={isInstalled(row) ? (configurableSourceFor(state.sources, row.pkg)?.sourceId ?? null) : null}
               onRequestRemove={setConfirmRemoveExt}
             />
           ))}
@@ -382,6 +389,8 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                     </div>
                   </div>
                 </div>
+                <div className="flex shrink-0 items-center gap-2">
+                {localSettings && <SettingsButton name={localSettings.name} sourceId={localSettings.sourceId} />}
                 <button
                   type="button"
                   onClick={pickLocalExtension}
@@ -390,6 +399,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                   <FolderOpen className="h-3.5 w-3.5" />
                   Open manifest
                 </button>
+                </div>
               </div>
             </section>
           )}
@@ -563,6 +573,7 @@ function ExtensionRowCard({
   iconSrc,
   offline,
   busy,
+  settingsSourceId,
   onRequestRemove,
 }: {
   row: ExtensionRow;
@@ -571,6 +582,8 @@ function ExtensionRowCard({
   iconSrc: string | null;
   offline: boolean;
   busy: boolean;
+  /** The loaded source, when it has its own settings screen. */
+  settingsSourceId: string | null;
   onRequestRemove: (row: ExtensionRow) => void;
 }) {
   const version =
@@ -657,6 +670,9 @@ function ExtensionRowCard({
             {row.status === "UPDATE" ? "Update" : "Install"}
           </button>
         )}
+        {settingsSourceId && !downloading && (
+          <SettingsButton name={row.name} sourceId={settingsSourceId} />
+        )}
         {isInstalled(row) && !downloading && (
           <button
             type="button"
@@ -669,6 +685,20 @@ function ExtensionRowCard({
         )}
       </div>
     </div>
+  );
+}
+
+function SettingsButton({ name, sourceId }: { name: string; sourceId: string }) {
+  return (
+    <button
+      type="button"
+      title="Source settings"
+      aria-label={`${name} settings`}
+      onClick={() => void rpc("openSourceSettings", { sourceId }).catch(() => {})}
+      className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+    >
+      <Settings2 className="h-3.5 w-3.5" />
+    </button>
   );
 }
 

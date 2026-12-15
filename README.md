@@ -13,6 +13,7 @@ Grimoire checks for new versions shortly after launch and every 6 hours. When on
 ## Reading and moving your library
 
 - Choose **All sources** in Browse to search the installed extensions that support search.
+- A source with its own settings (a mirror domain, a login, a content switch) has a settings button on its Extensions row and in the Browse header. Settings are kept per source in the local library and take effect at once. **Test configuration** checks the saved settings. Passwords and tokens are stored in the local library, not shown again, and are not included in backups.
 - The top running task appears above Extensions with its progress. Click it to see all running tasks.
 - The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. Use the active task menu to manage downloads while they run, or open Downloads in the sidebar to manage the queue at any time.
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. Book details can export saved chapters as an EPUB with available illustrations.
