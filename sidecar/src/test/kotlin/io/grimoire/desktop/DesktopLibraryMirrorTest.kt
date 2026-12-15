@@ -923,6 +923,34 @@ class DesktopLibraryMirrorTest {
         a.assertQuiet()
     }
 
+    /** Desktop only: no write path renames a row in place today, and the trigger covers one that would. */
+    @Test fun aRowRenamedInPlaceLeavesAndEnters() {
+        val a = Device()
+        a.save(Book(1))
+        a.save(Book(2, favorite = false))
+        a.sent()
+
+        a.exec("UPDATE books SET novel_url = '/n/8' WHERE novel_url = '/n/2'")
+        assertEquals(emptyList<String>(), a.notes())
+        a.exec("UPDATE books SET novel_url = '/n/9' WHERE novel_url = '/n/1'")
+        assertEquals(listOf("novel 1 left", "novel 9 membership"), a.notes())
+        // Onto a local book, which does not sync: it only leaves.
+        a.exec("UPDATE books SET source_id = 0 WHERE novel_url = '/n/9'")
+        assertEquals(listOf("novel 1 left", "novel 9 membership", "novel 9 left"), a.notes())
+        assertEquals(listOf(put(1).copy(membership = Membership(false, 1))), a.sent())
+        a.assertQuiet()
+    }
+
+    /** Desktop only: a chapter exists when the book lists it, so state of any other goes nowhere. */
+    @Test fun stateOfAChapterTheBookDoesNotListIsNotSent() {
+        val a = Device()
+        a.save(Book(1, chapters = listOf(1)))
+        a.sent()
+        a.setRead(1, 5, read = true, firstReadAt = T)
+        assertTrue(a.notes().isNotEmpty())
+        a.assertQuiet()
+    }
+
     @Test fun aFailedTransactionKeepsTheNotes() {
         val a = Device()
         a.save(Book(1))
