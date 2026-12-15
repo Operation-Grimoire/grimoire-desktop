@@ -811,7 +811,7 @@ export const en = {
   "settings.coverCache": "Cover cache",
   "settings.extensions": "Extensions",
   "settings.clearCoverCache": "Clear cover cache",
-  "settings.clearCoverCacheFiles": "{count} cached files ({size}). Covers re-download online; downloaded chapter illustrations stay preserved.",
+  "settings.clearCoverCacheFiles": { one: "{count} cached file ({size}). Covers re-download online; downloaded chapter illustrations stay preserved.", other: "{count} cached files ({size}). Covers re-download online; downloaded chapter illustrations stay preserved." },
   "settings.clearCoverCacheHint": "Remove cached cover thumbnails while keeping downloaded chapter illustrations.",
   "settings.clearing": "Clearing…",
   "settings.clearCache": "Clear cache",

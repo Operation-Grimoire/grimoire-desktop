@@ -349,7 +349,7 @@
   "settings.autoUpdates": "Aktualizuj automatycznie",
   "settings.preferredTime": "Preferowana godzina",
   "settings.anyTime": "Dowolna pora",
-  "settings.skipCompleted": "Pomijaj ukończone powieści",
+  "settings.skipCompleted": "Pomijaj zakończone powieści",
   "settings.lastUpdate": "Ostatnia aktualizacja",
   "library.title": "Biblioteka",
   "library.sourceNamed": "Źródło {id}",
