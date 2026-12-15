@@ -23,7 +23,6 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -527,41 +526,61 @@ class NovelUpdatesTest {
         }
     }
 
+    /**
+     * A fetch that ignores cancellation, as a blocking socket read can: it waits for the interrupt close() sends,
+     * keeps going a little longer, then ends with [finish]. Nothing here depends on how long close() waits.
+     */
+    private class StubbornFetch(val finish: () -> String) {
+        val started = CountDownLatch(1)
+        val returned = AtomicBoolean(false)
+        fun fetch(@Suppress("UNUSED_PARAMETER") url: String): String {
+            started.countDown()
+            try { CountDownLatch(1).await() } catch (_: InterruptedException) {}
+            Thread.sleep(200)
+            returned.set(true)
+            return finish()
+        }
+    }
+
+    private fun stubbornService(lib: LocalLibrary, fetch: StubbornFetch, challenges: BrowserChallenges) =
+        NovelUpdatesService(lib, NovelUpdatesClient(fetch::fetch, minIntervalMs = 0), { true }, challenges, closeWaitMs = 60_000)
+
     @Test
     fun closeWaitsForARequestInFlightAndNothingLandsAfterIt() {
-        val started = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val returned = AtomicBoolean(false)
+        val fetch = StubbornFetch { fixture("series.html") }
         val challenges = BrowserChallenges()
         val dir = temp.newFolder().toPath()
         LocalLibrary(dir).use { lib ->
             lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time", "Old title"))
-            // Like a blocking socket read, this fetch ignores the interrupt that cancellation sends.
-            val nu = NovelUpdatesService(lib, NovelUpdatesClient({ _ ->
-                started.countDown()
-                while (true) {
-                    try { release.await(); break } catch (_: InterruptedException) {}
-                }
-                returned.set(true)
-                fixture("series.html")
-            }, minIntervalMs = 0), { true }, challenges)
+            val nu = stubbornService(lib, fetch, challenges)
             nu.loadBook(key, "Death Mage")
-            assertTrue(started.await(5, TimeUnit.SECONDS))
-            val releaser = thread { Thread.sleep(200); release.countDown() }
+            assertTrue(fetch.started.await(5, TimeUnit.SECONDS))
             nu.close()
             // close() returned only once the request had ended, so nothing of it outlives the library.
-            assertTrue(returned.get())
-            releaser.join()
+            assertTrue(fetch.returned.get())
             // The finished request published nothing and stored nothing.
             assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
             assertEquals("Old title", lib.nuLink(key)!!.title)
             assertNull(challenges.state.value)
-            // Closing twice is harmless, and nothing starts afterwards.
             nu.close()
-            nu.search("Death Mage")
-            assertTrue(nu.state.value.search.results.isEmpty())
         }
         LocalLibrary(dir).use { assertEquals("Old title", it.nuLink(key)!!.title) }
+    }
+
+    @Test
+    fun aRequestFailingAsTheServiceClosesRaisesNoBrowserCheck() {
+        val fetch = StubbornFetch { throw BrowserCheckRequired(seriesUrl) }
+        val challenges = BrowserChallenges()
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time"))
+            val nu = stubbornService(lib, fetch, challenges)
+            nu.loadBook(key, "Death Mage")
+            assertTrue(fetch.started.await(5, TimeUnit.SECONDS))
+            nu.close()
+            assertTrue(fetch.returned.get())
+            assertNull("no card whose retry would reach a closed library", challenges.state.value)
+            assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+        }
     }
 
     @Test

@@ -163,6 +163,8 @@ class NovelUpdatesService(
     private val checkVisible: (NovelKey) -> Unit = {},
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** How long [closeAndJoin] waits for a request that ignores cancellation. */
+    private val closeWaitMs: Long = CLOSE_WAIT_MS,
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val lock = Any()
@@ -353,8 +355,9 @@ class NovelUpdatesService(
         val result = try { Result.success(work()) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) {
-                // After Verify in browser, the same request runs again with the new cookies.
-                if (synchronized(lock) { !closed && isActive }) challenges?.failed(failure) { runCatching(retry).isSuccess }
+                // After Verify in browser, the same request runs again with the new cookies. Under the lock, so a
+                // request failing as the service closes never raises a card whose retry points at a closed library.
+                synchronized(lock) { if (!closed && isActive) challenges?.failed(failure) { runCatching(retry).isSuccess } }
                 Result.failure(failure)
             }
         // A fetch that ignored cancellation can still return after close; it must not touch the closed library.
@@ -364,7 +367,7 @@ class NovelUpdatesService(
     private fun message(failure: Throwable): String = novelUpdatesFailureMessage(failure)
 
     /**
-     * Cancels the requests in flight and waits for them to end, up to [CLOSE_WAIT_MS] for a fetch that ignores
+     * Cancels the requests in flight and waits for them to end, up to [closeWaitMs] for a fetch that ignores
      * cancellation. Once this returns nothing more is published or stored, so the library can be closed.
      */
     suspend fun closeAndJoin() {
@@ -373,7 +376,7 @@ class NovelUpdatesService(
             closed = true
             job.cancel()
         }
-        withTimeoutOrNull(CLOSE_WAIT_MS) { job.join() }
+        withTimeoutOrNull(closeWaitMs) { job.join() }
     }
 
     override fun close() = runBlocking { closeAndJoin() }
