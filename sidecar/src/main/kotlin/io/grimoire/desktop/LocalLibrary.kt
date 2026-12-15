@@ -494,8 +494,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long): RestoredLibrary {
         if (pendingPositions.isNotEmpty()) flush()
-        // Read before the transaction: an imported book's old numbering comes from parsing its kept file.
-        val numberings = contents.novels.filter { it.key.sourceId == ANDROID_LOCAL_SOURCE_ID && it.namesOnlyNumberedChapters() }
+        // Read before the transaction: an EPUB's old numbering comes from parsing its kept file. A TXT's never changed.
+        val numberings = contents.novels.filter {
+            it.key.sourceId == ANDROID_LOCAL_SOURCE_ID && it.key.url.startsWith("epub:") && it.namesOnlyNumberedChapters()
+        }
             .associate { it.key to importedNumbering(it.key) }
         return write(invalidatesPositionEligibility = true) {
             val defaultNames = contents.categories.filter { it.isDefault && !it.isHidden }.mapTo(HashSet()) { it.name }

@@ -112,6 +112,61 @@ class ImportedBookIdentityTest {
         assertEquals(listOf("${book.novel.url}/a.html#top", "${book.novel.url}/b.html"), book.chapterList().map { it.url })
     }
 
+    /**
+     * An empty table of contents in the nav document leaves the NCX to say the entries, not the
+     * landmarks. A document's first entry is its target; its label is the first one with text.
+     */
+    @Test
+    fun anEmptyNavFallsBackToTheNcxAndAnEmptyLabelToTheNext() {
+        val path = epub("Fallback.epub", mapOf(
+            "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""",
+            "book.opf" to """
+                <package><metadata/><manifest><item id="nav" href="nav.xhtml" properties="nav"/>
+                <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="a" href="a.xhtml"/></manifest>
+                <spine toc="ncx"><itemref idref="a"/></spine></package>""".trimIndent(),
+            "nav.xhtml" to """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+                <nav epub:type="landmarks"><a href="a.xhtml#mark">Landmark</a></nav><nav epub:type="toc"></nav></body></html>""",
+            "toc.ncx" to """<ncx><navMap>
+                <navPoint><navLabel><text></text></navLabel><content src="a.xhtml#top"/></navPoint>
+                <navPoint><navLabel><text>Alpha</text></navLabel><content src="a.xhtml#later"/></navPoint></navMap></ncx>""",
+            "a.xhtml" to "<p>A</p>",
+        ))
+        val book = parseLocalBook(path)
+        assertEquals(listOf("Alpha"), book.chapters.map { it.title })
+        assertEquals(listOf("${book.novel.url}/a.xhtml#top"), book.chapterList().map { it.url })
+    }
+
+    /**
+     * The other way round from [anUpgradeMatchesContentStoredWithoutItsHeading]: the old title was
+     * a landmark's, so the heading stayed in the content. The chapter takes its name from the
+     * table of contents.
+     */
+    @Test
+    fun anUpgradeMatchesContentStoredWithItsHeading() {
+        val path = epub("Landmark.epub", mapOf(
+            "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""",
+            "book.opf" to """
+                <package><metadata/><manifest><item id="nav" href="nav.xhtml" properties="nav"/><item id="a" href="a.xhtml"/></manifest>
+                <spine><itemref idref="a"/></spine></package>""".trimIndent(),
+            "nav.xhtml" to """<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+                <nav epub:type="landmarks"><a href="a.xhtml">Start</a></nav>
+                <nav epub:type="toc"><a href="a.xhtml">Part One</a></nav></body></html>""",
+            "a.xhtml" to "<h1>Part One</h1><p>A</p>",
+        ))
+        val book = parseLocalBook(path)
+        val dir = temp.root.toPath().resolve("library")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, book.novel.url)
+        LocalLibrary(dir).use { library -> library.importLocalBook(book, 1L) }
+        writeVersion9(dir, path, names = mapOf("a.xhtml" to "Start"))
+        LocalLibrary(dir).use { library ->
+            val chapter = library.importLocalBook(parseLocalBook(path), 2L).chapters.single()
+            assertEquals("${key.url}/a.xhtml", chapter.url)
+            assertEquals("Part One", chapter.name)
+            assertEquals(listOf("Part One", "A"), library.downloaded(ChapterKey(key, chapter.url))!!
+                .map { (it.content as io.grimoire.api.model.novel.PageContent.Text).text })
+        }
+    }
+
     /** `epub:type` is a list split by any whitespace, and `#id` points into the document that holds the link. */
     @Test
     fun navTokensAndFragmentOnlyLinksAreRead() {
@@ -230,7 +285,11 @@ class ImportedBookIdentityTest {
             }
             // A reader's position not yet saved when the chapters are renamed follows them.
             library.position(ChapterKey(current, numbered[0]), paragraph = 1, offset = 0)
+            // Progress in a listing that does not keep its rows still follows the document.
+            val progress = PortableChapterProgress(0.5, 1, 0)
+            library.updateBookMetadata(current) { it.copy(portableProgress = mapOf(numbered[0] to progress)) }
             val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
+            assertEquals(mapOf(tocUrls[0] to progress), upgraded.portableProgress)
             assertEquals(tocUrls, upgraded.chapters.map { it.url })
             // The new parse's chapters, numbered in its order: not the old entry of whichever listing kept its rows.
             assertEquals(listOf("Opening", "Second Part", "Afterword"), upgraded.chapters.map { it.name })

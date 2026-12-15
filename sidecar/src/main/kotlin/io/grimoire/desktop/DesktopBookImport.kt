@@ -179,13 +179,15 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     val spine = book.localElements("spine").firstOrNull()?.localElements("itemref").orEmpty()
     val metadata = book.localElements("metadata").firstOrNull()
     fun metadataText(tag: String) = metadata?.localElements(tag)?.firstOrNull()?.text()?.takeIf(String::isNotBlank)
-    // The first table-of-contents entry for each document: its label and its target, `path#fragment`.
+    // The first table-of-contents entry for each document gives its target, `path#fragment`, and the
+    // first one with text (a link can hold only an image) gives its label.
     val toc = LinkedHashMap<String, TocEntry>()
     fun tocEntry(from: String, href: String, label: String) {
         // `#section` points into the document that holds the link.
         val page = (if (href.startsWith("#")) from else archivePath(from, href)) ?: return
         val fragment = runCatching { URI(href.replace(" ", "%20")).fragment }.getOrNull()?.takeIf(String::isNotEmpty)
-        toc.putIfAbsent(page, TocEntry(label, if (fragment == null) page else "$page#$fragment"))
+        val first = toc.getOrPut(page) { TocEntry(label, if (fragment == null) page else "$page#$fragment") }
+        if (first.label.isEmpty()) toc[page] = TocEntry(label, first.target)
     }
     manifest.firstOrNull { "nav" in it.attr("properties").split(WHITESPACE) }?.let { item ->
         val entry = archivePath(rootFile, item.attr("href")) ?: return@let
