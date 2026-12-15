@@ -1663,8 +1663,11 @@ class ReaderModel(
                     book = if (open != null && st.book?.key == open.key) open else st.book)
             }
         }
-        // Another device may have hidden the shelf of a novel that is downloading here.
-        if (!state.value.hiddenShelvesUnlocked) interruptHiddenDownload()
+        // Another device may have hidden a shelf that is updating or downloading here. Locking it here stops both too.
+        if (!state.value.hiddenShelvesUnlocked) {
+            if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
+            interruptHiddenDownload()
+        }
     }
 
     /** Checks on launch and then every interval while the app stays open. */

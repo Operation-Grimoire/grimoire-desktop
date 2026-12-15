@@ -1,5 +1,10 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.api.source.sourceIdFor
+import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncAccountException
 import io.grimoire.reading.sync.SyncRemoteException
@@ -7,16 +12,23 @@ import io.grimoire.reading.sync.SyncReport
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -40,6 +52,7 @@ class SyncSchedulerTest {
         val online = MutableStateFlow(true)
         val writes = MutableStateFlow(0L)
         var waiting: LocalChange? = null
+        var look: () -> Unit = {}
 
         /** The seconds at which a sync began. */
         val syncs = ArrayList<Long>()
@@ -69,7 +82,7 @@ class SyncSchedulerTest {
                     override fun close() { events += "close ${on.account}" }
                 }
             },
-            online = online, writes = writes, waiting = { waiting }, publish = { show(); published++ },
+            online = online, writes = writes, waiting = { look(); waiting }, publish = { show(); published++ },
             clock = { scope.currentTime }, log = { logged += it },
         )
         val job: Job = scope.backgroundScope.launch { scheduler.run() }
@@ -329,6 +342,26 @@ class SyncSchedulerTest {
         assertEquals(listOf("UNAVAILABLE", "IOException"), run.logged)
     }
 
+    @Test fun aLookThatFailsKeepsWhatWasAlreadyDue() = runTest {
+        val run = Run(this)
+        run.until(100)
+        run.look = { error("private words") }
+        run.write(LocalChange.EDIT)
+        // Nothing is known of this one: it goes with the next ordinary sync.
+        run.until(300)
+        assertEquals(listOf(0L, 300L), run.syncs)
+        assertEquals(listOf("IllegalStateException"), run.logged)
+
+        run.look = {}
+        run.until(400)
+        run.write(LocalChange.EDIT)
+        run.look = { error("private words") }
+        run.until(402)
+        run.write(LocalChange.EDIT)
+        run.until(405)
+        assertEquals(listOf(0L, 300L, 405L), run.syncs)
+    }
+
     @Test fun aLibraryThatCannotBeShownIsShownByALaterSyncAndLoggedOnce() = runTest {
         val run = Run(this)
         run.sync = { SyncReport(pulled = 1) }
@@ -405,5 +438,64 @@ class SyncSchedulerTest {
         }
         // Too late to show anything, and the library is closed.
         model.publishSyncedLibrary()
+    }
+
+    @Test fun theOpenBookShowsWhatASyncWrote() = runBlocking {
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        val key = rows.save(Book(1, chapters = listOf(1, 2)))
+        val model = desktopReaderModel(rows.library, "test", AtomicBoolean(false))
+        try {
+            model.openSaved(checkNotNull(rows.library.book(key)))
+            withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+            rows.setRead(1, 2, read = true)
+            rows.exec("UPDATE books SET user_rating = 8")
+            model.publishSyncedLibrary()
+            val book = checkNotNull(model.state.value.book)
+            assertEquals(setOf("/c/2"), book.readChapters)
+            assertEquals(8, book.userRating)
+        } finally {
+            model.close()
+        }
+    }
+
+    @Test fun aShelfAnotherDeviceHidStopsUpdatingAndDownloading() = runBlocking {
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        val source = sourceIdFor("io.grimoire.extension.queuefixture")
+        val shelf = rows.category("Private")
+        val key = NovelKey(source, "/slow")
+        val chapter = Chapter("/c/1", "Chapter 1")
+        rows.library.remember(key, Novel(key.url, "Slow", Language.EN), listOf(chapter))
+        rows.exec("UPDATE books SET favorite = 1, category_id = ?", shelf)
+        val fetching = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val model = desktopReaderModel(rows.library, "1.6.0", AtomicBoolean(true), cacheImages = {
+            fetching.complete(Unit)
+            try { awaitCancellation() } finally { stopped.complete(Unit) }
+        })
+        try {
+            model.load(queueFixtureManifest(temp.newFolder().toPath()))
+            withTimeout(5_000) { model.state.first { st -> !st.busy && st.sources.any { it.sourceId == source } } }
+            model.updateLibrary(shelf)
+            model.bulkDownloadBooks(listOf(key))
+            withTimeout(5_000) {
+                fetching.await()
+                model.state.first { it.libraryUpdate?.current == "Slow" }
+            }
+            // A sync that hides nothing leaves both running.
+            model.publishSyncedLibrary()
+            delay(100)
+            assertFalse(stopped.isCompleted)
+            assertNotNull(model.state.value.libraryUpdate)
+
+            rows.exec("UPDATE categories SET is_hidden = 1")
+            model.publishSyncedLibrary()
+            withTimeout(5_000) {
+                stopped.await()
+                model.state.first { it.libraryUpdate == null }
+            }
+            assertEquals(true, model.state.value.lastLibraryUpdate?.cancelled)
+        } finally {
+            model.close()
+        }
     }
 }

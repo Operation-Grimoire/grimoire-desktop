@@ -78,8 +78,19 @@ internal class SyncScheduler(
     /** A sync may have written to the library since [publish] last ran. */
     private var unpublished = false
 
-    /** Why [publish] last failed, or null when it did not. */
-    private var unshown: String? = null
+    /** One thing that can fail again and again. The same failure again is not news. */
+    private inner class Failures {
+        private var last: String? = null
+
+        /** Takes how it went: null when it worked. */
+        fun report(failure: Exception?) {
+            val name = failure?.let(::name)
+            if (name != null && name != last) log(name)
+            last = name
+        }
+    }
+
+    private val showing = Failures()
 
     /** The window has focus again. */
     fun focused() = focus.update { it + 1 }
@@ -107,14 +118,12 @@ internal class SyncScheduler(
         try {
             publish()
             unpublished = false
-            unshown = null
+            showing.report(null)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            // The next sync tries again. The same failure again is not news.
-            val why = name(failure)
-            if (why != unshown) log(why)
-            unshown = why
+            // The next sync tries again.
+            showing.report(failure)
         }
     }
 
@@ -140,7 +149,8 @@ internal class SyncScheduler(
         private var refused = false
 
         private var retryAfter = times.retry
-        private var lastFailure: String? = null
+        private val syncing = Failures()
+        private val looking = Failures()
 
         /** Returns when no later sync of this session can work. */
         suspend fun run() {
@@ -170,13 +180,13 @@ internal class SyncScheduler(
 
         private suspend fun look() {
             val change = try {
-                waiting()
+                waiting().also { looking.report(null) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                // The next ordinary sync takes the changes along.
-                report(name(failure))
-                null
+                // The next sync takes the changes along. What was already due stays so.
+                looking.report(failure)
+                return
             }
             val at = clock() + when (change) {
                 null -> { changesDue = null; return }
@@ -203,7 +213,7 @@ internal class SyncScheduler(
             if (failure is SyncAccountException) {
                 // Found before anything is written. Only another session can settle it.
                 unpublished = owed
-                report(name(failure))
+                syncing.report(failure)
                 return false
             }
             // A sync that failed can have stored answers before it did.
@@ -217,7 +227,7 @@ internal class SyncScheduler(
             ended = now
             failed = failure != null
             refused = false
-            report(failure?.let(::name))
+            syncing.report(failure)
             if (failure == null) {
                 retryAfter = times.retry
                 due = now + times.ordinary
@@ -232,12 +242,6 @@ internal class SyncScheduler(
                 }
                 else -> retryAfter.also { retryAfter = minOf(it * 2, times.ordinary) }
             }
-        }
-
-        /** The same failure again is not news. */
-        private fun report(failure: String?) {
-            if (failure != null && failure != lastFailure) log(failure)
-            lastFailure = failure
         }
     }
 
