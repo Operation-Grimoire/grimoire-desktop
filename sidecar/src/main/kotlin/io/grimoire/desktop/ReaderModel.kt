@@ -92,6 +92,8 @@ data class ReaderState(
     val libraryUpdate: LibraryUpdateProgress? = null,
     val chapterDownload: ChapterDownloadProgress? = null,
     val downloadQueue: DownloadQueueSnapshot = DownloadQueueSnapshot(),
+    /** Chapters downloaded at once, 1..5 as Android's "Parallel downloads". */
+    val downloadConcurrency: Int = 1,
     /** Active per-chapter queue statuses for the currently open book (keyed by chapter URL, unpaginated). */
     val bookDownloadStatuses: Map<String, QueuedDownloadStatus> = emptyMap(),
     /** Queue changes invalidate the snapshot; clientState reads the page and totals with shelf visibility applied. */
@@ -230,6 +232,7 @@ class ReaderModel(
         ReaderState(
             library = library.saved(),
             historyRecording = library.historyRecording(),
+            downloadConcurrency = library.downloadConcurrency(),
             appearance = library.appearance(),
             readerSettings = library.readerSettings(),
             categories = library.categories(),
@@ -284,6 +287,7 @@ class ReaderModel(
         save = ::saveQueuedChapter,
         changed = ::publishDownloadQueue,
         reportError = { message -> mutable.update { it.copy(error = message) } },
+        concurrency = { state.value.downloadConcurrency },
     )
 
     internal fun startDownloads() = downloadWorker.start()
@@ -294,7 +298,7 @@ class ReaderModel(
         val hiddenIds = library.hiddenCategoryIds()
         val canSeeHidden = hiddenIds.isEmpty() || snapshot.hiddenShelvesUnlocked && state.value.hiddenShelvesUnlocked
         val sources = downloadSources()
-        val queue = library.downloadQueue(downloadPage, downloadWorker.activeId, canSeeHidden, sources)
+        val queue = library.downloadQueue(downloadPage, downloadWorker.activeIds, canSeeHidden, sources)
         val next = if (queue.active == null && queue.runnableQueued > 0 && downloadWorker.draining && networkEnabled.get()) {
             library.nextDownload(sources, canSeeHidden)
         } else null
@@ -1298,6 +1302,14 @@ class ReaderModel(
         downloadWorker.wake()
     }
 
+    fun setDownloadConcurrency(count: Int) {
+        require(count in DOWNLOAD_CONCURRENCY_RANGE) { "Parallel downloads must be between 1 and 5" }
+        library.setDownloadConcurrency(count)
+        // Lowering it lets running chapters finish; raising it starts more at once.
+        mutable.update { it.copy(downloadConcurrency = count) }
+        downloadWorker.wake()
+    }
+
     fun cancelQueuedDownload(id: Long) {
         if (library.cancelDownload(id, state.value.hiddenShelvesUnlocked)) downloadWorker.interrupt(id)
         publishDownloadQueue()
@@ -1322,9 +1334,8 @@ class ReaderModel(
     }
 
     fun cancelAllDownloads() {
-        val active = downloadWorker.activeEntry
-        if (active != null && (state.value.hiddenShelvesUnlocked || !library.isHiddenBook(active.key.novel))) {
-            downloadWorker.interrupt(active.id)
+        for (active in downloadWorker.activeEntries) {
+            if (state.value.hiddenShelvesUnlocked || !library.isHiddenBook(active.key.novel)) downloadWorker.interrupt(active.id)
         }
         library.cancelAllDownloads(state.value.hiddenShelvesUnlocked)
         publishDownloadQueue()
@@ -1335,8 +1346,9 @@ class ReaderModel(
     }
 
     private fun interruptHiddenDownload() {
-        val active = downloadWorker.activeEntry ?: return
-        if (library.isHiddenBook(active.key.novel)) downloadWorker.interrupt(active.id)
+        for (active in downloadWorker.activeEntries) {
+            if (library.isHiddenBook(active.key.novel)) downloadWorker.interrupt(active.id)
+        }
     }
 
     private suspend fun fetchQueuedChapter(entry: QueuedDownload): List<NovelPage>? {
@@ -1958,7 +1970,7 @@ class ReaderModel(
         chapterUrls.distinct().forEach { url ->
             library.deleteDownload(ChapterKey(book.key, url))
         }
-        downloadWorker.activeEntry?.takeIf { it.key.novel == book.key && it.key.url in chapterUrls }?.let {
+        downloadWorker.activeEntries.filter { it.key.novel == book.key && it.key.url in chapterUrls }.forEach {
             downloadWorker.interrupt(it.id)
         }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }

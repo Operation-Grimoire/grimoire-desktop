@@ -23,6 +23,7 @@ import java.nio.file.Files
 import java.sql.DriverManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class DownloadQueueTest {
     @get:Rule val temp = TemporaryFolder()
@@ -175,7 +176,7 @@ class DownloadQueueTest {
             next.start()
             try {
                 awaitUntil { library.downloaded(chapter("/c/2")) == pages && !next.draining }
-                assertEquals(listOf("/c/1", "/c/2"), attempted.toList())
+                assertEquals(setOf("/c/1", "/c/2"), attempted.toSet())
                 assertNull(library.activeAttempt(chapter("/c/1")))
                 val queue = library.downloadQueue(0, null, true)
                 assertEquals(1, queue.failed)
@@ -322,15 +323,80 @@ class DownloadQueueTest {
         }
     }
 
+    @Test
+    fun parallelDownloadsRunDistinctEntriesUpToTheSetting() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2", "/c/3")))
+            val limit = AtomicInteger(2)
+            val running = AtomicInteger()
+            val peak = AtomicInteger()
+            val release = CompletableDeferred<Unit>()
+            val attempted = CopyOnWriteArrayList<String>()
+            val parallel = worker(library, concurrency = { limit.get() }) { entry ->
+                attempted.add(entry.key.url)
+                peak.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+                try { release.await() } finally { running.decrementAndGet() }
+                pages
+            }
+            parallel.start()
+            try {
+                awaitUntil { parallel.activeIds.size == 2 }
+                assertEquals(setOf("/c/1", "/c/2"), attempted.toSet())
+                val queue = library.downloadQueue(0, parallel.activeIds, true, sources)
+                assertEquals(listOf("/c/1", "/c/2"), queue.actives.map { it.key.url })
+                assertEquals("/c/1", queue.active?.key?.url)
+                // Cancelling one running entry, as the Downloads screen does, frees its slot for the next one.
+                val cancelled = queue.actives.first().id
+                assertTrue(library.cancelDownload(cancelled, true))
+                parallel.interrupt(cancelled)
+                parallel.wake()
+                awaitUntil { attempted.size == 3 }
+                assertEquals("/c/3", attempted.last())
+                assertEquals(2, parallel.activeIds.size)
+                release.complete(Unit)
+                awaitUntil { parallel.activeIds.isEmpty() && !parallel.draining }
+                assertEquals(2, peak.get())
+                assertEquals(pages, library.downloaded(chapter("/c/2")))
+                assertEquals(pages, library.downloaded(chapter("/c/3")))
+                assertEquals(2, parallel.lastRun?.saved)
+            } finally {
+                parallel.stop()?.join()
+                parallel.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun nextDownloadSkipsEntriesAlreadyRunningAndTheSettingIsClamped() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2")))
+            val first = checkNotNull(library.nextDownload(sources, true))
+            assertEquals("/c/2", library.nextDownload(sources, true, exclude = setOf(first.id))?.key?.url)
+            val second = checkNotNull(library.nextDownload(sources, true, exclude = setOf(first.id)))
+            assertNull(library.nextDownload(sources, true, exclude = setOf(first.id, second.id)))
+
+            assertEquals(1, library.downloadConcurrency())
+            library.setDownloadConcurrency(3)
+            assertEquals(3, library.downloadConcurrency())
+            library.setDownloadConcurrency(99)
+            assertEquals(5, library.downloadConcurrency())
+        }
+    }
+
     private fun chapter(url: String) = ChapterKey(key, url)
 
     private fun remember(library: LocalLibrary) =
         library.remember(key, Novel(key.url, "Story", Language.EN), chapters)
 
-    private fun worker(library: LocalLibrary, fetch: suspend (QueuedDownload) -> List<NovelPage>) =
-        DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources }, fetch,
-            save = { repository, attempt, body -> check(repository.commit(attempt, body) is DownloadCommit.Committed) },
-            changed = {}, reportError = { error(it) })
+    private fun worker(
+        library: LocalLibrary,
+        concurrency: () -> Int = { 1 },
+        fetch: suspend (QueuedDownload) -> List<NovelPage>,
+    ) = DesktopDownloadWorker(library, Dispatchers.IO, { true }, { false }, { sources }, fetch,
+        save = { repository, attempt, body -> check(repository.commit(attempt, body) is DownloadCommit.Committed) },
+        changed = {}, reportError = { error(it) }, concurrency = concurrency)
 
     private suspend fun awaitUntil(check: () -> Boolean) = withTimeout(5_000) {
         while (!check()) delay(10)

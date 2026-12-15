@@ -183,6 +183,7 @@ private fun dispatchMethod(
         "showDownloads" -> model.showDownloads()
         "showDownloadPage" -> model.showDownloadPage(params.getInt("page"))
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
+        "setDownloadConcurrency" -> model.setDownloadConcurrency(params.getInt("count"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
         "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
@@ -558,7 +559,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("book", book?.toJson(
         includeChapters = true,
         downloadStatuses = bookDownloadStatuses,
-        activeChapterKey = downloadQueue.active?.key?.takeIf { !downloadQueue.paused && !offline },
+        activeChapterKeys = if (downloadQueue.paused || offline) emptySet() else downloadQueue.actives.mapTo(HashSet()) { it.key },
     ) ?: JSONObject.NULL)
     .put("chapter", chapter?.toJson() ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
@@ -660,6 +661,8 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
         .put("page", downloadQueue.page)
         .put("pageCount", downloadQueue.pageCount)
         .put("activeId", downloadQueue.active?.id?.toString() ?: JSONObject.NULL)
+        .put("activeIds", JSONArray(downloadQueue.actives.map { it.id.toString() }))
+        .put("concurrency", downloadConcurrency)
         .put("items", JSONArray(downloadQueue.items.map { item ->
             JSONObject()
                 .put("id", item.id.toString())
@@ -831,7 +834,7 @@ private fun Chapter.toJson(): JSONObject = JSONObject()
 private fun SavedBook.toJson(
     includeChapters: Boolean,
     downloadStatuses: Map<String, QueuedDownloadStatus> = emptyMap(),
-    activeChapterKey: ChapterKey? = null,
+    activeChapterKeys: Set<ChapterKey> = emptySet(),
 ): JSONObject {
     val chapterUrls = chapters.mapTo(HashSet(chapters.size)) { it.url }
     val readableUrls = chapters.asSequence().filter { !it.locked }.mapTo(HashSet(chapters.size)) { it.url }
@@ -879,7 +882,7 @@ private fun SavedBook.toJson(
         val ordered = readingOrder(chapters)
         obj.put("chapters", JSONArray(ordered.map { ch ->
             val queueStatus = when {
-                activeChapterKey != null && activeChapterKey.novel == key && activeChapterKey.url == ch.url -> "DOWNLOADING"
+                ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
                 else -> downloadStatuses[ch.url]?.name
             }
             ch.toJson()
