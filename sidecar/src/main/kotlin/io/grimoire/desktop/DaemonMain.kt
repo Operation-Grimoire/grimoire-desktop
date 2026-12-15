@@ -68,8 +68,8 @@ fun main(args: Array<String>) {
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
     SourceNetwork.install(platform)
 
-    // No cookies here: the proxy answers any local caller, so it must not carry source sessions.
-    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled) { platform.userAgent }
+    // The HTTP endpoint answers any local caller, so only the engine's own chapter-image caching uses source cookies.
+    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar) { platform.userAgent }
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
@@ -167,7 +167,7 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
     when (method) {
         "importBrowserCookies" -> {
             val list = params.optJSONArray("cookies") ?: JSONArray()
-            require(list.length() <= 5_000) { "Too many cookies" }
+            require(list.length() <= DesktopCookieStore.MAX_COOKIES) { "Too many cookies" }
             val entries = (0 until list.length()).mapNotNull(list::optJSONObject)
             // Cookies OkHttp cannot represent (partitioned, malformed) are skipped, but their domains
             // still replace stale copies here: the browser is authoritative for what it reported.
@@ -944,11 +944,14 @@ private fun SavedBook.toJson(
 internal class CoverProxyServer(
     private val cacheDir: Path,
     private val networkEnabled: AtomicBoolean,
+    /** Source sessions, for [cacheChapterImages] only; never for requests to the local endpoint. */
+    sessionCookies: okhttp3.CookieJar = okhttp3.CookieJar.NO_COOKIES,
     private val userAgent: () -> String = { "Grimoire-Desktop/0.1" },
 ) {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
         .build()
+    private val sessionClient = client.newBuilder().cookieJar(sessionCookies).build()
     private var server: HttpServer? = null
     private val locks = Array(32) { Any() }
     private val inFlightHashes = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -963,7 +966,7 @@ internal class CoverProxyServer(
         hashes.forEach { h -> inFlightHashes.merge(h, 1, Int::plus) }
         try {
             urls.forEach { url ->
-                try { runInterruptible(Dispatchers.IO) { readImage(url) } }
+                try { runInterruptible(Dispatchers.IO) { readImage(url, withSession = true) } }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) {
                     val reason = if (failure is ImageUnavailable) failure.message else failure.javaClass.simpleName
@@ -1024,7 +1027,7 @@ internal class CoverProxyServer(
         check(failed == 0) { "Could not remove $failed cached cover file${if (failed == 1) "" else "s"}" }
     }
 
-    private fun readImage(url: String, fetch: Boolean = true): Image {
+    private fun readImage(url: String, fetch: Boolean = true, withSession: Boolean = false): Image {
         val hash = sha256(url)
         return synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
             val bodyFile = cacheDir.resolve("$hash.bin")
@@ -1038,7 +1041,7 @@ internal class CoverProxyServer(
             if (!fetch || !networkEnabled.get()) throw ImageUnavailable(503)
             if (!url.startsWith("http://") && !url.startsWith("https://")) throw ImageUnavailable(400)
             val request = Request.Builder().url(url).header("User-Agent", userAgent()).build()
-            val image = client.newCall(request).execute().use { response ->
+            val image = (if (withSession) sessionClient else client).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw ImageUnavailable(response.code)
                 val body = response.body ?: throw ImageUnavailable(502)
                 val mime = body.contentType()?.toString() ?: "image/jpeg"

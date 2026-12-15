@@ -92,8 +92,9 @@ class BrowserChallenges {
     fun detected(url: String) = synchronized(lock) {
         val site = siteOf(url) ?: return
         val current = mutable.value
-        // Keep the retry of a failure already reported for the same site.
-        if (current?.site == site) return
+        // Keep a failure the user can retry (a background refresh must not replace it) and an
+        // existing notice for the same site.
+        if (current != null && (current.retryable || current.site == site)) return
         retryAction = null
         mutable.value = BrowserChallenge(url, site, retryable = false)
     }

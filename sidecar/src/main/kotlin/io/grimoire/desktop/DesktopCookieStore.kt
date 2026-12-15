@@ -134,7 +134,7 @@ class DesktopCookieStore(
                 changed()
             }
             trim()
-            live.size
+            live.count { cookies[it.key()] == it }
         }
         flush()
         return count
@@ -143,7 +143,8 @@ class DesktopCookieStore(
     /** Removes the cookies of [site] (a registrable domain) and its subdomains. Returns how many were removed. */
     fun clearSite(site: String): Int {
         val target = site.trim().trimStart('.').lowercase()
-        require(target.isNotEmpty() && acceptableDomain(target)) { "This site's cookies cannot be cleared" }
+        // Same rule as siteOf: a registrable domain, an IP, or a single-label host such as localhost.
+        require(target.isNotEmpty() && siteOf("https://$target/") == target) { "This site's cookies cannot be cleared" }
         val removed = synchronized(lock) {
             val before = cookies.size
             cookies.keys.removeAll { it.domain == target || it.domain.endsWith(".$target") }
@@ -233,7 +234,7 @@ class DesktopCookieStore(
     companion object {
         const val FILE_NAME = "source-cookies.json"
         private const val FORMAT_VERSION = 1
-        private const val MAX_COOKIES = 3_000
+        const val MAX_COOKIES = 3_000
         private const val MAX_FILE_BYTES = 8L * 1024 * 1024
 
         internal fun validUserAgent(value: String): Boolean =

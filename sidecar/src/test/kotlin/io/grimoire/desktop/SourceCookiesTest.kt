@@ -133,6 +133,7 @@ class SourceCookiesTest {
         store.setCookie("https://www.example.com/".toHttpUrl(), "b=1; Path=/")
         store.setCookie("https://notexample.com/".toHttpUrl(), "c=1; Path=/")
         assertEquals(2, store.clearSite("example.com"))
+        assertEquals(0, store.clearSite("localhost"))
         assertEquals(setOf("notexample.com"), store.domains())
         store.close()
         DesktopCookieStore(file).use { assertEquals(setOf("notexample.com"), it.domains()) }
@@ -273,6 +274,13 @@ class SourceCookiesTest {
         challenges.detected("https://www.example.com/novel")
         challenges.dismiss()
         assertNull(challenges.state.value)
+
+        // A background request on another site does not replace a failure the user can retry.
+        challenges.failed(BrowserCheckRequired("https://www.example.com/novel")) { true }
+        challenges.detected("https://other.org/feed")
+        assertEquals("example.com", challenges.state.value!!.site)
+        assertTrue(challenges.state.value!!.retryable)
+        challenges.dismiss()
 
         // While the app is still busy the retry cannot start; the challenge stays for another try.
         challenges.failed(BrowserCheckRequired("https://www.example.com/novel")) { false }
