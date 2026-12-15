@@ -48,9 +48,9 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       const label = closed?.label ?? event.sites[0] ?? "the source";
       const pending = challengeRef.current;
       if (closed?.purpose === "verify" && pending && event.sites.includes(pending.site)) {
-        // Closed without saving anything (a discarded session): keep the card.
-        if (event.imported === 0) {
-          showToast(`Nothing was saved for ${label}. The browser check is still needed.`, "info");
+        // Nothing changed (closed before the check was solved, or the session was discarded): keep the card.
+        if (event.changed === 0) {
+          showToast(`No new cookies from ${label}, so the browser check is still needed.`, "info");
           return;
         }
         if (pending.retryable) {
@@ -64,8 +64,8 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       }
       if (closed?.purpose === "login") {
         showToast(
-          event.imported > 0 ? `Saved your sign-in for ${label}` : `No sign-in was saved for ${label}`,
-          event.imported > 0 ? "success" : "info",
+          event.changed > 0 ? `Saved your sign-in for ${label}` : `Nothing new was saved for ${label}`,
+          event.changed > 0 ? "success" : "info",
         );
       } else if (event.imported > 0) {
         showToast(`Saved the ${label} session`, "success");

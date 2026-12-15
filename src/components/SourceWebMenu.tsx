@@ -21,17 +21,37 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
 
   useEffect(() => {
     if (!open) return;
-    panelRef.current?.querySelector<HTMLElement>("button")?.focus();
+    panelRef.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
     const onDown = (e: MouseEvent) => {
       if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
     };
     // Capture phase, so Escape closes only the menu and never reaches the app's "back" shortcut.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key === "Tab") {
+        // Focus moves on as usual; the menu closes behind it.
+        setOpen(false);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      const items = Array.from(panelRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+      if (items.length === 0) return;
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        e.key === "ArrowDown" ? (at + 1) % items.length
+        : e.key === "ArrowUp" ? (at <= 0 ? items.length - 1 : at - 1)
+        : e.key === "Home" ? 0
+        : e.key === "End" ? items.length - 1
+        : -1;
+      if (next < 0) return;
       e.preventDefault();
       e.stopPropagation();
-      setOpen(false);
-      triggerRef.current?.focus();
+      items[next].focus();
     };
     document.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey, true);

@@ -10,7 +10,7 @@
 use crate::sidecar::SidecarManager;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tauri::webview::{Cookie, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
@@ -37,6 +37,9 @@ struct Session {
     /// The browser's cookies for `sites` when the visit started or was last saved. One missing at
     /// the next save was dropped in the browser (a sign-out), so the sidecar drops it too.
     known: HashSet<CookieId>,
+    /// Cookie values when the visit started, to tell whether the visit changed anything (a solved
+    /// browser check sets a new clearance cookie).
+    visit_start: HashMap<CookieId, String>,
 }
 
 /// RFC 6265 identity of a cookie: name, domain (lowercase, no leading dot) and path.
@@ -64,6 +67,8 @@ pub struct OpenRequest {
 struct ClosedPayload {
     sites: Vec<String>,
     imported: usize,
+    /// Cookies that are new, or have a new value, since the visit started.
+    changed: usize,
     closed: bool,
     error: Option<String>,
 }
@@ -133,16 +138,22 @@ async fn site_cookies(window: WebviewWindow, sites: Vec<String>) -> Result<Vec<C
     .map_err(|e| format!("Could not read browser cookies: {e}"))?
 }
 
-/// Records what the browser already holds for `sites`, so a later save can tell what it dropped.
-/// Without it a save only adds cookies, which is the safe failure.
-async fn remember_known(app: &AppHandle, window: WebviewWindow, sites: Vec<String>) {
+/// Starts a visit: records what the browser already holds for `sites`, so a later save can tell
+/// what it dropped and what changed. Without it a save only adds cookies, the safe failure.
+async fn start_visit(app: &AppHandle, window: WebviewWindow, sites: Vec<String>) {
     let Ok(cookies) = site_cookies(window, sites).await else { return };
     let state = app.state::<SourceBrowser>();
     if let Ok(mut guard) = state.session.lock() {
         if let Some(session) = guard.as_mut() {
             session.known.extend(cookies.iter().map(cookie_id));
+            session.visit_start = cookies.iter().map(|c| (cookie_id(c), c.value().to_string())).collect();
         }
     };
+}
+
+/// How many of `cookies` are new or have a new value compared with `start`.
+fn changed_since(start: &HashMap<CookieId, String>, cookies: &[Cookie<'_>]) -> usize {
+    cookies.iter().filter(|c| start.get(&cookie_id(c)).map(String::as_str) != Some(c.value())).count()
 }
 
 /// Cookies the browser held before and no longer does: the sidecar removes its copies.
@@ -214,6 +225,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         save_failed: false,
         reported: false,
         known: HashSet::new(),
+        visit_start: HashMap::new(),
     };
 
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -242,7 +254,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
             }
         }
         let sites = state.session.lock().ok().and_then(|guard| guard.as_ref().map(|s| s.sites.clone()));
-        remember_known(&app, window.clone(), sites.unwrap_or_default()).await;
+        start_visit(&app, window.clone(), sites.unwrap_or_default()).await;
         let _ = window.set_title(&title);
         window.navigate(url).map_err(|e| format!("Could not open the page: {e}"))?;
         let _ = window.unminimize();
@@ -254,7 +266,9 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
     if let Ok(mut guard) = state.session.lock() {
         *guard = Some(session);
     }
-    let mut builder = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(url))
+    // The window starts blank, so the visit's starting cookies are read before the page can set any.
+    let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
+    let mut builder = WebviewWindowBuilder::new(&app, LABEL, WebviewUrl::External(blank))
         .title(title)
         .inner_size(1024.0, 768.0)
         .min_inner_size(480.0, 400.0)
@@ -263,7 +277,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         // shares this profile, so the session lands in the right cookie store.
         .on_new_window(|_, _| NewWindowResponse::Allow)
         .on_page_load(|window, payload| {
-            if payload.event() != PageLoadEvent::Finished {
+            if payload.event() != PageLoadEvent::Finished || !matches!(payload.url().scheme(), "http" | "https") {
                 return;
             }
             let app = window.app_handle().clone();
@@ -292,7 +306,11 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         }
         format!("Could not open the source browser: {e}")
     })?;
-    remember_known(&app, window, session_sites).await;
+    start_visit(&app, window.clone(), session_sites).await;
+    if let Err(e) = window.navigate(url) {
+        let _ = window.destroy();
+        return Err(format!("Could not open the page: {e}"));
+    }
     Ok(())
 }
 
@@ -383,7 +401,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
                 let _ = app.emit_to(
                     "main",
                     CLOSED_EVENT,
-                    ClosedPayload { sites: session.sites, imported: 0, closed: true, error: None },
+                    ClosedPayload { sites: session.sites, imported: 0, changed: 0, closed: true, error: None },
                 );
             }
         }
@@ -421,7 +439,7 @@ fn capture(app: AppHandle, close: bool) {
         // A failed save keeps the window open, so the session is not lost to a passing error.
         let closed = close && result.is_ok();
         let state = app.state::<SourceBrowser>();
-        let result = result.map(|(count, now)| {
+        let result = result.map(|(count, changed, now)| {
             if let Ok(mut guard) = state.session.lock() {
                 if let Some(current) = guard.as_mut() {
                     // The saved state is the new starting point; sites added meanwhile keep theirs.
@@ -429,7 +447,7 @@ fn capture(app: AppHandle, close: bool) {
                     current.known.extend(now);
                 }
             }
-            count
+            (count, changed)
         });
         if let Ok(mut guard) = state.session.lock() {
             if let Some(current) = guard.as_mut() {
@@ -439,18 +457,19 @@ fn capture(app: AppHandle, close: bool) {
                 current.reported = closed;
             }
         }
-        let (imported, error) = match result {
-            Ok(count) => (count, None),
+        let (imported, changed, error) = match result {
+            Ok((count, changed)) => (count, changed, None),
             Err(err) if close => (
+                0,
                 0,
                 Some(format!("{err} The browser window stays open: try Done again, or close it to discard the session.")),
             ),
-            Err(err) => (0, Some(err)),
+            Err(err) => (0, 0, Some(err)),
         };
         let _ = app.emit_to(
             "main",
             CLOSED_EVENT,
-            ClosedPayload { sites: session.sites.clone(), imported, closed, error },
+            ClosedPayload { sites: session.sites.clone(), imported, changed, closed, error },
         );
         if closed {
             if let Some(window) = window {
@@ -460,7 +479,13 @@ fn capture(app: AppHandle, close: bool) {
     });
 }
 
-async fn import(app: &AppHandle, window: WebviewWindow, session: &Session) -> Result<(usize, HashSet<CookieId>), String> {
+/// Saves the browser's cookies for the session's sites; returns how many were sent, how many
+/// changed during the visit, and the cookies the browser now holds.
+async fn import(
+    app: &AppHandle,
+    window: WebviewWindow,
+    session: &Session,
+) -> Result<(usize, usize, HashSet<CookieId>), String> {
     let cookies = site_cookies(window, session.sites.clone()).await?;
     let now: HashSet<CookieId> = cookies.iter().map(cookie_id).collect();
     let removed = dropped(&session.known, &now, &session.sites);
@@ -476,7 +501,7 @@ async fn import(app: &AppHandle, window: WebviewWindow, session: &Session) -> Re
             json!({ "cookies": json, "userAgent": session.user_agent, "removed": removed }),
         )
         .await?;
-    Ok((json.len(), now))
+    Ok((json.len(), changed_since(&session.visit_start, &cookies), now))
 }
 
 #[cfg(test)]
@@ -515,6 +540,16 @@ mod tests {
         assert_eq!(removed, vec![json!({ "name": "session", "domain": "example.com", "path": "/" })]);
         let cookie = Cookie::build(("sid", "1")).domain(".Example.com").build();
         assert_eq!(cookie_id(&cookie), id("sid", "example.com"));
+    }
+
+    #[test]
+    fn a_visit_changed_only_new_or_rewritten_cookies() {
+        let cookie = |name: &str, value: &str| Cookie::build((name.to_string(), value.to_string())).domain("example.com").path("/").build();
+        let start: HashMap<CookieId, String> =
+            [cookie("same", "1"), cookie("cf_clearance", "old")].iter().map(|c| (cookie_id(c), c.value().to_string())).collect();
+        assert_eq!(changed_since(&start, &[cookie("same", "1")]), 0);
+        assert_eq!(changed_since(&start, &[cookie("same", "1"), cookie("cf_clearance", "new")]), 1);
+        assert_eq!(changed_since(&start, &[cookie("login", "me")]), 1);
     }
 
     #[test]
