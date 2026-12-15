@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test scripts/release.test.mjs scripts/extensionFilters.test.mjs",
+    "test": "node --experimental-strip-types --test scripts/*.test.mjs",
     "tauri": "tauri",
     "sidecar": "cd sidecar && ./gradlew installDist"
   },
