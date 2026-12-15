@@ -460,6 +460,8 @@ export interface ReaderState {
   sourceName: string | null;
   historyRecording: boolean;
   hasHiddenShelves: boolean;
+  /** Novels on locked hidden shelves, as `sourceId:novelUrl`; empty while the shelves are unlocked. */
+  lockedNovels?: string[];
   hiddenShelvesUnlocked: boolean;
   hiddenShelfPinConfigured: boolean;
   browseSource: string | null;

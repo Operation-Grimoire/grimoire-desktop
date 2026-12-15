@@ -117,6 +117,11 @@ data class ReaderState(
     val hiddenShelvesUnlocked: Boolean = false,
     val hiddenShelfPinConfigured: Boolean = false,
     val hasHiddenShelves: Boolean = false,
+    /**
+     * Novels on locked hidden shelves, for the window to leave out of the browsing history it keeps itself.
+     * Set only by [hideShelves]; empty while the shelves are unlocked.
+     */
+    val lockedNovels: Set<NovelKey> = emptySet(),
     val migration: MigrationState? = null,
     /** The open per-source settings screen; null while none is open. */
     val sourceSettings: SourceSettingsPanel? = null,
@@ -226,6 +231,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
     val hideBook = book?.key in hidden
     return copy(
         hasHiddenShelves = true,
+        lockedNovels = hidden,
         categories = categories.filterNot { it.isHidden || it.id in hiddenIds },
         library = library.filterNot { it.key in hidden },
         history = history.filterNot { it.chapter.key.novel in hidden },
@@ -1336,11 +1342,7 @@ class ReaderModel(
             )
         }
         if (migrateChapters) {
-            preview.matchedReadUrls.distinct().forEach { url ->
-                val chKey = ChapterKey(targetKey, url)
-                readingStates.prepareExplicit(ReadingCompletionInput.MarkRead(chKey, now))
-                    ?.let { readingStates.submit(it) }
-            }
+            markChapters(preview.matchedReadUrls.map { ChapterKey(targetKey, it) }, read = true, now)
         }
         if (deleteOld && sourceBook.key != targetKey) {
             setMembership(sourceBook.key, false)
@@ -1532,14 +1534,16 @@ class ReaderModel(
         }
     }
 
+    /** One transaction for all of [chapters], so a failure or a cancelled operation leaves none of them marked. */
+    internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis()) =
+        withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            library.markChapters(chapters, read, now) { context.ensureActive() }
+        }
+
     fun markChaptersRead(chapterUrls: List<String>, read: Boolean) = operate {
         val book = state.value.book ?: error("Open a novel first")
-        val now = System.currentTimeMillis()
-        chapterUrls.distinct().forEach { url ->
-            val key = ChapterKey(book.key, url)
-            val input = if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key)
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-        }
+        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read)
         val updated = library.book(book.key)
         mutable.update { it.copy(book = updated ?: it.book, library = library.saved()) }
     }
@@ -1600,6 +1604,12 @@ class ReaderModel(
         if (library.cancelDownload(id, state.value.hiddenShelvesUnlocked)) downloadWorker.interrupt(id)
         publishDownloadQueue()
         downloadWorker.wake()
+    }
+
+    /** Downloads already running keep their slots; the moved entry takes the next free one. */
+    fun moveQueuedDownloadToTop(id: Long) {
+        library.moveDownloadToTop(id, state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
     }
 
     fun retryQueuedDownload(id: Long) {
@@ -2004,11 +2014,7 @@ class ReaderModel(
     }
 
     fun markUpdatesRead(ids: List<Long>, read: Boolean) = background("Could not update read state") {
-        val now = System.currentTimeMillis()
-        clientState().updates.filter { it.id in ids }.forEach { entry ->
-            val input = if (read) ReadingCompletionInput.MarkRead(entry.key, now) else ReadingCompletionInput.MarkUnread(entry.key)
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-        }
+        markChapters(clientState().updates.filter { it.id in ids }.map { it.key }, read)
         publishUpdateResults(null)
     }
 
@@ -2040,7 +2046,7 @@ class ReaderModel(
         library.flush()
         val books = library.allBooks()
         writeBackup(path, books, library.categories(), extensions?.repositoryViews().orEmpty(),
-            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(),
+            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(), library.nuBookmarks(),
             readPages = library::downloaded)
         return books.count(SavedBook::hasBackupData)
     }
@@ -2099,7 +2105,7 @@ class ReaderModel(
             check(Files.isDirectory(folder)) { "Backup folder not found: ${settings.folder}" }
             val books = library.allBooks()
             // An empty backup would only push older, useful ones out of the rotation.
-            if (books.none { it.favorite || it.readChapters.isNotEmpty() }) {
+            if (books.none { it.favorite || it.readChapters.isNotEmpty() } && library.nuBookmarks().isEmpty()) {
                 return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true)
             }
             val name = autoBackupFileName()
@@ -2376,19 +2382,14 @@ class ReaderModel(
     /** Android's library "Mark as read/unread": every readable chapter of each novel. */
     fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = operate {
         keys.forEach(::requireVisible)
-        val now = System.currentTimeMillis()
-        keys.distinct().forEach { key ->
-            val book = library.book(key) ?: return@forEach
-            // Each reading-state write reloads the novel, so chapters already in the target state are skipped.
+        val targets = keys.distinct().mapNotNull(library::book).flatMap { book ->
+            // Chapters already in the target state are left alone.
             // Locked chapters cannot be read; unread still clears a read mark they carry.
-            val targets = if (read) book.chapters.filter { !it.locked && it.url !in book.readChapters }
+            val chapters = if (read) book.chapters.filter { !it.locked && it.url !in book.readChapters }
             else book.chapters.filter { it.url in book.readChapters }
-            targets.forEach { chapter ->
-                val chapterKey = ChapterKey(key, chapter.url)
-                val input = if (read) ReadingCompletionInput.MarkRead(chapterKey, now) else ReadingCompletionInput.MarkUnread(chapterKey)
-                readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-            }
+            chapters.map { ChapterKey(book.key, it.url) }
         }
+        markChapters(targets, read)
         val activeBook = state.value.book?.let { library.book(it.key) }
         mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }

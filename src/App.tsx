@@ -17,6 +17,7 @@ import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
+import { GuidedTourHost } from "./components/GuidedTour";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
@@ -80,6 +81,7 @@ export default function App() {
   // Runs without engine state too, so an update can still rescue a build whose engine won't start.
   const appUpdate = useAppUpdate({
     autoCheck: desktopPrefs.autoCheckAppUpdates && !state?.offline,
+    channel: desktopPrefs.updateChannel,
   });
 
   // The shell handles the close, so it needs the stored choice at launch. Settings tells it about changes.
@@ -620,6 +622,8 @@ export default function App() {
             onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
           />
         )}
+
+      <GuidedTourHost view={state.view} onNavigate={navigate} />
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (

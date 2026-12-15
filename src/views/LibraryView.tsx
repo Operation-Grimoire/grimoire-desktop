@@ -466,7 +466,7 @@ export function LibraryView({
         right={
           <div className="flex items-center gap-1.5">
             <HiddenShelvesButton state={state} />
-            <button type="button" title="Import EPUB or TXT" aria-label="Import EPUB or TXT"
+            <button type="button" title="Import EPUB or TXT" aria-label="Import EPUB or TXT" data-tour="library-import"
               disabled={state.busy} onClick={() => void chooseBook()}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] hover:bg-[var(--row-hover)] disabled:opacity-50">
               <FileUp className="h-3.5 w-3.5" />
@@ -486,6 +486,7 @@ export function LibraryView({
                 title={selectMode ? "Exit selection mode" : "Select multiple books"}
                 aria-label={selectMode ? "Exit selection mode" : "Select multiple books"}
                 aria-pressed={selectMode}
+                data-tour="library-select"
                 onClick={() => {
                   setSelectMode((v) => {
                     if (v) setSelectedBookKeys(new Set());
@@ -500,6 +501,7 @@ export function LibraryView({
               >
                 <CheckSquare className="h-3.5 w-3.5" />
               </button>
+              <span data-tour="library-update" className="inline-flex">
               <LibraryUpdateButton
                 state={state}
                 categoryId={activeCategory === "ALL" ? null : activeCategory === "NONE" ? UNCATEGORIZED_ID : activeCategory}
@@ -511,15 +513,18 @@ export function LibraryView({
                       : "Update category"
                 }
               />
+              </span>
               <SearchPill
                 value={query}
                 onChange={setQuery}
                 placeholder="Search library…"
                 className="w-[210px]"
+                tourTarget="library-search"
               />
               <button
                 type="button"
                 title="Filter & sort"
+                data-tour="library-filter"
                 onClick={() => setShowFilters((v) => !v)}
                 className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
                   showFilters || activeFilterCount > 0
@@ -569,6 +574,7 @@ export function LibraryView({
             type="button"
             onClick={() => setShowCategoriesModal(true)}
             title="Manage categories"
+            data-tour="library-categories"
             className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-[var(--border-hairline)] px-2.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <FolderPlus className="h-3 w-3" />

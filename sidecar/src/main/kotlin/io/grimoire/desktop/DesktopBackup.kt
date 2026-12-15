@@ -103,7 +103,25 @@ internal data class BackupContents(
     val categories: List<BackupCategory>,
     val repositories: List<BackupRepository>,
     val readerPreferences: List<BackupPreference> = emptyList(),
+    /** Android's saved NovelUpdates series, as written ([restorableNuBookmarks]). */
+    val nuBookmarks: List<JSONObject> = emptyList(),
 )
+
+/**
+ * The entries of a `nuBookmarks` list that Android can read back. Desktop has no NovelUpdates screen; it keeps
+ * each entry as it came, with fields a newer Android may add. Android rejects a whole backup for one entry
+ * without these fields, so an entry that lacks one is left out.
+ */
+internal fun restorableNuBookmarks(entries: JSONArray?): List<JSONObject> =
+    (0 until (entries?.length() ?: 0)).mapNotNull { entries!!.optJSONObject(it) }.filter { b ->
+        listOf("slug", "url", "title").all { b.opt(it) is String } &&
+            (b.isNull("coverUrl") || b.opt("coverUrl") is String) &&
+            b.opt("addedAt").let { it is Int || it is Long }
+    }
+
+/** One entry per slug, newest first. An [incoming] entry replaces a stored one, as Android's restore does. */
+internal fun mergeNuBookmarks(stored: List<JSONObject>, incoming: List<JSONObject>): List<JSONObject> =
+    (stored + incoming).associateBy { it.getString("slug") }.values.sortedByDescending { it.getLong("addedAt") }
 
 internal fun readBackup(path: Path): BackupContents {
     val text = BufferedInputStream(Files.newInputStream(path)).use { raw ->
@@ -133,6 +151,7 @@ internal fun readBackup(path: Path): BackupContents {
             val value = it.opt("value") as? String ?: return@mapNotNull null
             BackupPreference(it.optString("key"), it.optString("type"), value)
         }.filter { isPortableReaderPreference(it) },
+        nuBookmarks = restorableNuBookmarks(root.optJSONArray("nuBookmarks")),
     )
 }
 
@@ -258,6 +277,7 @@ internal fun writeBackup(
     appVersion: String,
     now: Long,
     readerSettings: DesktopReaderSettings? = null,
+    nuBookmarks: List<JSONObject> = emptyList(),
     readPages: (ChapterKey) -> List<NovelPage>? = { null },
 ) {
     val categoryNames = categories.associate { it.id to it.name }
@@ -276,7 +296,7 @@ internal fun writeBackup(
         .put("preferences", JSONArray(readerSettings?.toBackupPreferences().orEmpty().map {
             JSONObject().put("key", it.key).put("type", it.type).put("value", it.value)
         }))
-        .put("nuBookmarks", JSONArray())
+        .put("nuBookmarks", JSONArray(nuBookmarks))
         .put("novels", JSONArray(books.filter(SavedBook::hasBackupData).map { book ->
             encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages)
         }))

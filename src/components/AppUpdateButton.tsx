@@ -1,6 +1,8 @@
 import { CircleArrowUp, Loader2 } from "lucide-react";
 import { useState } from "react";
 import type { AppUpdate } from "../api/appUpdate";
+import { shouldOfferUpdate } from "../utils/appUpdateChannel";
+import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 export function updateProgressLabel(update: AppUpdate): string {
@@ -8,7 +10,7 @@ export function updateProgressLabel(update: AppUpdate): string {
   return update.percent == null ? "Downloading…" : `Downloading ${update.percent}%`;
 }
 
-/** Offers a waiting app update. Renders nothing when there is none. */
+/** Offers a waiting app update. Renders nothing when there is none, or in the sidebar when it was skipped. */
 export function AppUpdateButton({
   update,
   variant,
@@ -17,8 +19,14 @@ export function AppUpdateButton({
   variant: "sidebar" | "sidebar-compact" | "pill";
 }) {
   const [confirming, setConfirming] = useState(false);
+  const [prefs, updatePrefs] = useDesktopPrefs();
   const working = update.phase === "downloading" || update.phase === "installing";
   if (!update.availableVersion) return null;
+  // A skipped version stays out of the sidebar; Settings still offers it.
+  if (variant !== "pill" && !working && !shouldOfferUpdate(update.availableVersion, prefs.skippedUpdateVersion)) {
+    return null;
+  }
+  const skippable = update.availableVersion !== prefs.skippedUpdateVersion;
 
   const label = working
     ? updateProgressLabel(update)
@@ -55,6 +63,17 @@ export function AppUpdateButton({
           confirmLabel="Update and restart"
           tone="accent"
           onCancel={() => setConfirming(false)}
+          extraAction={
+            skippable
+              ? {
+                  label: "Skip this version",
+                  onClick: () => {
+                    setConfirming(false);
+                    updatePrefs({ skippedUpdateVersion: update.availableVersion ?? "" });
+                  },
+                }
+              : undefined
+          }
           onConfirm={() => {
             setConfirming(false);
             void update.install();

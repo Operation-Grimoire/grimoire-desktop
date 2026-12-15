@@ -44,6 +44,7 @@ import { WindowControls } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
@@ -290,7 +291,7 @@ export function ReaderView({
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; url: string; alt: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const effectiveTheme: ReaderColorTheme = resolveReaderTheme(
@@ -780,6 +781,7 @@ export function ReaderView({
               onClick={toggleReadAloud}
               title="Read aloud (R)"
               aria-label="Read aloud"
+              data-tour="reader-read-aloud"
               aria-pressed={ttsOpen}
               className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                 ttsOpen ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
@@ -797,6 +799,7 @@ export function ReaderView({
             }}
             title="Chapters (C)"
             aria-label="Chapters"
+            data-tour="reader-chapters"
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
               showToc ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
             }`}
@@ -809,6 +812,7 @@ export function ReaderView({
             disabled={state.busy}
             title={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
             aria-label={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
+            data-tour="reader-mark-read"
             onClick={() => {
               const nextRead = !ordered[currentIdx]?.read;
               autoMarkedFor.current = chapterKey;
@@ -851,6 +855,7 @@ export function ReaderView({
               setShowToc(false);
             }}
             title="Typography & reader settings (T)"
+            data-tour="reader-settings"
             className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
               showSettings ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
             }`}
@@ -1313,7 +1318,7 @@ export function ReaderView({
                               aria-label="View illustration full size"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setLightboxImage({ src, alt: chapter.name });
+                                setLightboxImage({ src, url: page.url, alt: chapter.name });
                               }}
                               className="group rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                             >
@@ -1377,6 +1382,7 @@ export function ReaderView({
               <button
                 type="button"
                 disabled={!nextChapter || state.busy}
+                data-tour="reader-next"
                 onClick={() => navigateChapter("readNext")}
                 className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-30"
               >
@@ -1392,6 +1398,10 @@ export function ReaderView({
           src={lightboxImage.src}
           alt={lightboxImage.alt}
           onClose={() => setLightboxImage(null)}
+          onSave={async () => {
+            // The app shows why a save failed.
+            if (await saveImage(lightboxImage).catch(() => false)) showToast("Image saved", "success");
+          }}
         />
       )}
     </div>
