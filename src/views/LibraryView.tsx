@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowDown,
@@ -28,7 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ReaderState, SavedBook } from "../api/types";
+import type { DesktopCategory, ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -86,6 +86,16 @@ function bookRefs(books: readonly SavedBook[]) {
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The user cannot give two categories one name. The library itself allows it, because sync can
+ * bring a same-named category from another device; this check is for the user's own edits only.
+ */
+function categoryNameTaken(categories: DesktopCategory[], name: string, except?: number): boolean {
+  // Locale-independent. A few characters (such as "İ") fold differently from the sidecar, which has the last word.
+  const wanted = name.toLowerCase();
+  return categories.some((c) => c.id !== except && c.name.toLowerCase() === wanted);
 }
 
 function readLibraryView() {
@@ -153,6 +163,8 @@ export function LibraryView({
   const [draggingImport, setDraggingImport] = useState(false);
   const preview = state.bookImportPreview;
   const [newCategoryName, setNewCategoryName] = useState("");
+  // Counts create submissions, so a refused one gives its name back only if it is still the latest.
+  const categorySubmission = useRef(0);
   const [editingCatId, setEditingCatId] = useState<number | null>(null);
   const [editingCatName, setEditingCatName] = useState("");
   const [shelfPinPrompt, setShelfPinPrompt] = useState<{
@@ -1151,10 +1163,19 @@ export function LibraryView({
                 e.preventDefault();
                 const name = newCategoryName.trim();
                 if (!name) return;
+                if (categoryNameTaken(state.categories, name)) {
+                  showToast(`A category named "${name}" already exists`, "error");
+                  return;
+                }
                 setNewCategoryName("");
+                const submission = ++categorySubmission.current;
                 void rpc("createCategory", { name })
                   .then(() => showToast(`Created category "${name}"`, "success"))
-                  .catch(() => {});
+                  // The sidecar has the last word on duplicates (hidden shelves included): it refuses the call,
+                  // the error is shown, and the name is kept to edit.
+                  .catch(() => {
+                    if (submission === categorySubmission.current) setNewCategoryName((current) => current || name);
+                  });
               }}
               className="flex gap-2"
             >
@@ -1197,6 +1218,10 @@ export function LibraryView({
                           onSubmit={(e) => {
                             e.preventDefault();
                             const n = editingCatName.trim();
+                            if (n && categoryNameTaken(state.categories, n, cat.id)) {
+                              showToast(`A category named "${n}" already exists`, "error");
+                              return;
+                            }
                             if (n) void rpc("renameCategory", { id: cat.id, name: n }).catch(() => {});
                             setEditingCatId(null);
                           }}

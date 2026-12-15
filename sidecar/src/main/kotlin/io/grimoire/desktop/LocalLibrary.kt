@@ -79,7 +79,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     private fun readBooks(): List<SavedBook> {
         database.verifyMarker()
-        return db.query("SELECT source_id,novel_url,metadata FROM books ORDER BY rowid") { row ->
+        return db.query("SELECT $BOOK_COLUMNS FROM books ORDER BY rowid") { row ->
             readBook(row)
         }
     }
@@ -91,9 +91,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             key.sourceId, key.url) { r ->
             r.getString(1) to runCatching { decodeReadingStateRecord(r.getString(2)).value.status == ReadStatus.READ }.getOrDefault(false)
         }.filter { it.second }.mapTo(LinkedHashSet()) { it.first }
-        return decodeBook(JSONObject(row.getString(3)).put("downloaded", JSONArray(downloaded))).also {
-            require(it.key == key) { "Desktop novel identity mismatch" }
-        }.let { it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters) }
+        return readBookRow(row, downloaded).let { it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters) }
     }
     private fun refresh(): List<SavedBook> = readBooks().also { positionBooks = it.associateBy { b -> b.key } }
     private fun <T> write(beforeCommit: () -> Unit = {}, invalidatesPositionEligibility: Boolean = false, action: () -> T): T = try {
@@ -117,7 +115,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized fun saved(): List<SavedBook> = refresh().filter { it.favorite }
     @Synchronized fun book(key: NovelKey): SavedBook? {
         database.verifyMarker()
-        val current = db.query("SELECT source_id,novel_url,metadata FROM books WHERE source_id=? AND novel_url=?",
+        val current = db.query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?",
             key.sourceId, key.url, read = ::readBook).singleOrNull()
         positionBooks = if (current == null) positionBooks - key else positionBooks + (key to current)
         return current
@@ -154,8 +152,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             alerts = old?.alerts ?: NewChapterAlerts(),
             portableProgress = old?.portableProgress.orEmpty().filterKeys { it in urls },
         )
-        db.execute("INSERT INTO books VALUES(?,?,?) ON CONFLICT(source_id,novel_url) DO UPDATE SET metadata=excluded.metadata",
-            key.sourceId, key.url, encodeBook(metadata).apply { remove("downloaded") }.toString())
+        db.putBook(metadata)
         db.query("SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=?", key.sourceId, key.url) { it.getString(1) }
             .filter { it !in urls }.forEach { url ->
                 db.execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", key.sourceId, key.url, url)
@@ -284,7 +281,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     private val visibleUpdate = """NOT EXISTS (
-        SELECT 1 FROM books JOIN categories ON categories.id=json_extract(metadata,'$.categoryId')
+        SELECT 1 FROM books JOIN categories ON categories.id=books.category_id
         WHERE categories.is_hidden=1 AND books.source_id=library_updates.source_id
         AND books.novel_url=library_updates.novel_url)"""
 
@@ -351,16 +348,13 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             if (old != null) {
                 if (!old.favorite) {
                     val catId = old.categoryId ?: defaultCategoryId()
-                    db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                        encodeBook(old.copy(favorite = true, addedAt = now, categoryId = catId)).apply { remove("downloaded") }.toString(),
-                        key.sourceId, key.url)
+                    db.putBook(old.copy(favorite = true, addedAt = now, categoryId = catId))
                 }
                 return@write
             }
             val chapters = imported.chapterList()
             val book = SavedBook(key, imported.novel, chapters, favorite = true, categoryId = defaultCategoryId(), addedAt = now, lastReadAt = now)
-            db.execute("INSERT INTO books VALUES(?,?,?)", key.sourceId, key.url,
-                encodeBook(book).apply { remove("downloaded") }.toString())
+            db.putBook(book)
             chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
                 val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
                 val payload = encodeChapterContent(pages)
@@ -388,7 +382,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val nextOrder = db.query("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories") { it.getInt(1) }.single()
         db.execute("INSERT INTO categories(name,sort_order,is_default,is_hidden) VALUES(?,?,0,?)",
             clean, nextOrder, if (hidden) 1 else 0)
-        return categories().first { it.name == clean }.id
+        return db.query("SELECT last_insert_rowid()") { it.getLong(1) }.single()
     }
 
     @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long): RestoredLibrary {
@@ -518,8 +512,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             readChapters = old?.readChapters.orEmpty(),
             portableProgress = progress,
         )
-        db.execute("INSERT INTO books VALUES(?,?,?) ON CONFLICT(source_id,novel_url) DO UPDATE SET metadata=excluded.metadata",
-            key.sourceId, key.url, encodeBook(merged).apply { remove("downloaded") }.toString())
+        db.putBook(merged)
         return merged
     }
 
@@ -608,8 +601,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         require(eligibility(key) == null) { "Chapter is unavailable or locked" }
         val current = requireNotNull(book(key.novel))
         val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = System.currentTimeMillis())
-        db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-            encodeBook(updated).apply { remove("downloaded") }.toString(), key.novel.sourceId, key.novel.url)
+        db.putBook(updated)
         requireNotNull(book(key.novel))
     }
     @Synchronized internal fun updateMembership(key: NovelKey, value: Boolean): SavedBook? {
@@ -628,17 +620,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     private fun storeMembership(book: SavedBook, favorite: Boolean) {
         val addedAt = if (favorite && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
         val categoryId = if (favorite && book.categoryId == null) defaultCategoryId() else book.categoryId
-        db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-            encodeBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId)).apply { remove("downloaded") }.toString(),
-            book.key.sourceId, book.key.url)
+        db.putBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId))
     }
 
     @Synchronized internal fun updateBookMetadata(key: NovelKey, transform: (SavedBook) -> SavedBook): SavedBook? {
         write {
             val current = book(key) ?: return@write
             val updated = transform(current)
-            db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                encodeBook(updated).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+            db.putBook(updated)
         }
         return book(key)
     }
@@ -659,14 +648,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun hiddenBookKeys(): Set<NovelKey> {
         if (closed) return emptySet()
         return db.query("""SELECT source_id,novel_url FROM books
-            JOIN categories ON categories.id=json_extract(metadata,'$.categoryId') WHERE categories.is_hidden=1""") {
+            JOIN categories ON categories.id=books.category_id WHERE categories.is_hidden=1""") {
             NovelKey(it.getLong(1), it.getString(2))
         }.toHashSet()
     }
 
     @Synchronized internal fun isHiddenBook(key: NovelKey): Boolean {
         if (closed) return false
-        return db.query("""SELECT 1 FROM books JOIN categories ON categories.id=json_extract(metadata,'$.categoryId')
+        return db.query("""SELECT 1 FROM books JOIN categories ON categories.id=books.category_id
             WHERE categories.is_hidden=1 AND source_id=? AND novel_url=?""", key.sourceId, key.url) { true }.isNotEmpty()
     }
 
@@ -681,6 +670,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val clean = name.trim()
         require(clean.isNotEmpty()) { "Category name cannot be empty" }
         write {
+            requireUniqueCategoryName(clean, except = null)
             val nextOrder = db.query("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM categories") { it.getInt(1) }.single()
             db.execute("INSERT INTO categories(name,sort_order,is_default,is_hidden) VALUES(?,?,0,0)", clean, nextOrder)
         }
@@ -691,20 +681,27 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val clean = name.trim()
         require(clean.isNotEmpty()) { "Category name cannot be empty" }
         write {
+            requireUniqueCategoryName(clean, except = id)
             db.execute("UPDATE categories SET name=? WHERE id=?", clean, id)
         }
         return categories()
+    }
+
+    /**
+     * The user cannot make two categories with one name, hidden ones included, ignoring case. The
+     * database allows it (SQL9): sync can bring a same-named category from another device, and both
+     * are kept, as on Android.
+     */
+    private fun requireUniqueCategoryName(name: String, except: Long?) {
+        val taken = categories().any { it.id != except && it.name.equals(name, ignoreCase = true) }
+        require(!taken) { "A category named \"$name\" already exists" }
     }
 
     @Synchronized fun deleteCategory(id: Long): List<DesktopCategory> {
         write {
             db.execute("DELETE FROM categories WHERE id=?", id)
             // Detach books that belonged to the deleted category.
-            readBooks().filter { it.categoryId == id }.forEach { book ->
-                db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(book.copy(categoryId = null)).apply { remove("downloaded") }.toString(),
-                    book.key.sourceId, book.key.url)
-            }
+            db.execute("UPDATE books SET category_id=NULL WHERE category_id=?", id)
         }
         return categories()
     }
@@ -756,13 +753,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         if (keys.isEmpty()) return
         write {
             keys.distinct().forEach { key ->
-                val book = book(key) ?: return@forEach
-                db.execute(
-                    "UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(book.copy(categoryId = categoryId)).apply { remove("downloaded") }.toString(),
-                    book.key.sourceId,
-                    book.key.url,
-                )
+                db.execute("UPDATE books SET category_id=? WHERE source_id=? AND novel_url=?", categoryId, key.sourceId, key.url)
             }
         }
     }
@@ -1076,7 +1067,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     private val downloadColumns = "q.id,q.source_id,q.novel_url,q.chapter_url,q.book_title,q.chapter_title,q.status,q.error"
     private val publicDownload = """NOT EXISTS (SELECT 1 FROM books b
-        JOIN categories c ON c.id=json_extract(b.metadata,'$.categoryId')
+        JOIN categories c ON c.id=b.category_id
         WHERE b.source_id=q.source_id AND b.novel_url=q.novel_url AND c.is_hidden=1)"""
 
     private fun readQueuedDownload(row: ResultSet) =
@@ -1209,8 +1200,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
                 val progress = pendingPortableProgress[key]
                 val updated = if (progress == null) book else book.copy(
                     portableProgress = book.portableProgress + (position.chapterUrl to progress))
-                db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?",
-                    encodeBook(updated).apply { remove("downloaded") }.toString(), key.sourceId, key.url)
+                db.putBook(updated)
                 positionBooks = positionBooks + (key to updated)
             }
         }

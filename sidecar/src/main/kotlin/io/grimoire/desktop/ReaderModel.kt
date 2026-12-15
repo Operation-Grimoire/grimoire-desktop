@@ -369,16 +369,8 @@ class ReaderModel(
                 check(library.categories().any { it.id == categoryId }) { "Category not found" }
             }
         }
-        val cats = if (categoryId != null && categoryHidden != null) {
-            library.setCategoryHidden(categoryId, categoryHidden)
-        } else null
-        mutable.update {
-            it.copy(
-                hiddenShelvesUnlocked = true,
-                hiddenShelfPinConfigured = true,
-                categories = cats ?: it.categories,
-            )
-        }
+        if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
+        publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
         downloadWorker.wake()
     }
 
@@ -2046,30 +2038,46 @@ class ReaderModel(
         }
     }
 
-    fun createCategory(name: String) = operate {
-        val cats = library.createCategory(name)
-        mutable.update { it.copy(categories = cats) }
+    /**
+     * Publishes the stored categories, with any other [change] they come with. They are read and
+     * published under one lock, so a slower call cannot put an older list over a newer one.
+     */
+    private fun publishCategories(change: (ReaderState) -> ReaderState = { it }) = synchronized(publishLock) {
+        val categories = library.categories()
+        mutable.update { change(it).copy(categories = categories) }
     }
 
-    fun renameCategory(id: Long, name: String) = operate {
+    /**
+     * Written in the call itself, not through [operate], which drops an action while another runs:
+     * the client hears every refusal (an empty or taken name), and success means it is stored.
+     */
+    fun createCategory(name: String) {
+        check(!closing.get()) { "Grimoire is closing" }
+        library.createCategory(name)
+        publishCategories()
+    }
+
+    /** Written in the call itself, as [createCategory]. */
+    fun renameCategory(id: Long, name: String) {
+        check(!closing.get()) { "Grimoire is closing" }
         check(clientState().categories.any { it.id == id }) { "Category not found" }
-        val cats = library.renameCategory(id, name)
-        mutable.update { it.copy(categories = cats) }
+        library.renameCategory(id, name)
+        publishCategories()
     }
 
     fun deleteCategory(id: Long) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
-        val cats = library.deleteCategory(id)
+        library.deleteCategory(id)
         val activeBook = state.value.book?.let { library.book(it.key) }
-        mutable.update { it.copy(categories = cats, library = library.saved(), book = activeBook ?: it.book) }
+        publishCategories { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }
 
     fun setCategoryHidden(id: Long, hidden: Boolean) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
         check(library.hiddenShelfPin() != null) { "Set a hidden shelf PIN before hiding a shelf" }
         check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
-        val cats = library.setCategoryHidden(id, hidden)
-        mutable.update { it.copy(categories = cats) }
+        library.setCategoryHidden(id, hidden)
+        publishCategories()
     }
 
     fun setDefaultCategory(id: Long?) = operate {
@@ -2078,15 +2086,15 @@ class ReaderModel(
                 ?: error("Category not found")
             check(!target.isHidden) { "A hidden shelf cannot be the default category" }
         }
-        val cats = library.setDefaultCategory(id)
-        mutable.update { it.copy(categories = cats) }
+        library.setDefaultCategory(id)
+        publishCategories()
     }
 
     fun reorderCategories(orderedIds: List<Long>) = operate {
         val visibleIds = clientState().categories.mapTo(HashSet()) { it.id }
         val safeIds = orderedIds.filter { it in visibleIds }
-        val cats = library.reorderCategories(safeIds)
-        mutable.update { it.copy(categories = cats) }
+        library.reorderCategories(safeIds)
+        publishCategories()
     }
 
     fun bulkSetBookCategory(keys: List<NovelKey>, categoryId: Long?) = operate {
