@@ -106,7 +106,14 @@ data class ExtensionRow(
     val availableVersion: String?,
     val status: ExtensionStatus,
     val reason: String? = null,
+    /** The index lists the source as serving adult content (PARTIAL or FULL); drives the 18+ badge and filter. */
+    val adult: Boolean = false,
 )
+
+private val ADULT_RATINGS = setOf("PARTIAL", "FULL")
+
+/** An index `adultContent` value that earns the 18+ badge. As on Android, unknown values count as NONE. */
+internal fun isAdultRating(raw: String) = raw.trim().uppercase() in ADULT_RATINGS
 
 /**
  * Repository trust, catalogs and installed artifacts (docs/desktop-extensions.md).
@@ -280,6 +287,10 @@ class ExtensionManager(
     fun rows(failures: Map<String, String>): List<ExtensionRow> {
         val installed = installed().associateBy { it.pkg }
         val repositories = repositories()
+        // Installed artifacts do not keep the rating; any listing of the package still describes the same source.
+        fun adult(pkg: String, preferred: CatalogExtension?) = (preferred
+            ?: repositories.firstNotNullOfOrNull { repo -> repo.catalog?.extensions?.firstOrNull { it.pkg == pkg } })
+            ?.let(::isAdult) ?: false
         val rows = mutableListOf<ExtensionRow>()
         for (record in installed.values) {
             val owner = repositories.firstOrNull { it.owns(record) }
@@ -294,7 +305,7 @@ class ExtensionManager(
                 else -> ExtensionStatus.INSTALLED
             }
             rows += ExtensionRow(record.pkg, current.name, current.lang, record.repository, current.metadata.versionName,
-                offered?.versionName, status, failures[record.pkg])
+                offered?.versionName, status, failures[record.pkg], adult(record.pkg, offered))
         }
         for (repository in repositories.filter { it.enabled }) {
             val catalog = repository.catalog ?: continue
@@ -304,17 +315,19 @@ class ExtensionManager(
                     val sameVersion = existing.current.metadata.versionCode == entry.versionCode
                     if (repository.owns(existing) && sameVersion && existing.current.sha256 != entry.artifact.sha256) {
                         rows += ExtensionRow(entry.pkg, entry.name, entry.lang, repository.trust.repository, existing.current.metadata.versionName,
-                            entry.versionName, ExtensionStatus.CONFLICT, "Same version with different contents")
+                            entry.versionName, ExtensionStatus.CONFLICT, "Same version with different contents", isAdult(entry))
                     }
                     continue
                 }
                 val problem = catalog.compatibilityProblem(entry, hostApi)
                 rows += ExtensionRow(entry.pkg, entry.name, entry.lang, repository.trust.repository, null, entry.versionName,
-                    if (problem == null) ExtensionStatus.AVAILABLE else ExtensionStatus.INCOMPATIBLE, problem)
+                    if (problem == null) ExtensionStatus.AVAILABLE else ExtensionStatus.INCOMPATIBLE, problem, isAdult(entry))
             }
         }
         return rows
     }
+
+    private fun isAdult(entry: CatalogExtension) = isAdultRating(entry.adultContent)
 
     private fun load(artifact: InstalledArtifact): LocalExtension {
         val source = readArtifact(artifact.sha256)

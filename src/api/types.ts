@@ -181,6 +181,8 @@ export interface ExtensionRow {
   repository: string;
   status: ExtensionStatus;
   reason: string | null;
+  /** The repository index rates the source PARTIAL or FULL adult content. */
+  adult: boolean;
 }
 
 export interface RepositoryView {

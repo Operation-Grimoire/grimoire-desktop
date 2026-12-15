@@ -7,7 +7,9 @@ import {
   Info,
   Puzzle,
   RefreshCw,
+  SearchX,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   WifiOff,
 } from "lucide-react";
@@ -17,57 +19,93 @@ import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { ModalDialog } from "../components/ModalDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { EmptyState } from "../components/EmptyState";
 import { ToggleSwitch } from "./HistoryView";
+import { useDesktopPrefs } from "../utils/desktopPrefs";
+import {
+  groupExtensions,
+  isInstalled,
+  languageLabel,
+  toggleContentLanguage,
+  type AdultFilter,
+  type ExtensionSection,
+} from "../utils/extensionFilters";
 
-const INSTALLED_STATUSES = new Set(["INSTALLED", "UPDATE", "UNAVAILABLE"]);
+const SECTIONS: readonly [ExtensionSection, string][] = [
+  ["ALL", "All"],
+  ["INSTALLED", "Installed"],
+  ["AVAILABLE", "Available"],
+  ["UPDATES", "Updates"],
+];
+
+const ADULT_FILTERS: readonly [AdultFilter, string][] = [
+  ["ALL", "All"],
+  ["HIDE", "Hide 18+"],
+  ["ONLY", "Only 18+"],
+];
+
+const EMPTY_SECTION: Record<ExtensionSection, { title: string; subtitle: string }> = {
+  ALL: { title: "No extensions found", subtitle: "Add a repository to discover extensions." },
+  INSTALLED: { title: "No installed extensions", subtitle: "Install one from the Available list." },
+  AVAILABLE: { title: "No available extensions", subtitle: "Add or enable a repository to discover extensions." },
+  UPDATES: { title: "Everything’s up to date", subtitle: "Installed extensions have no pending updates." },
+};
 
 export function ExtensionsView({ state }: { state: ReaderState }) {
   const [query, setQuery] = useState("");
-  const [langFilter, setLangFilter] = useState<string | null>(null);
+  const [section, setSection] = useState<ExtensionSection>("ALL");
+  const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
+  const [showFilters, setShowFilters] = useState(false);
+  const [prefs, updatePrefs] = useDesktopPrefs();
   const [showRepos, setShowRepos] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
   const [repoKey, setRepoKey] = useState("");
   const [confirmRemoveExt, setConfirmRemoveExt] = useState<ExtensionRow | null>(null);
   const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<string | null>(null);
 
-  const availableLangs = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of state.extensionRows) {
-      if (r.lang) set.add(r.lang.toUpperCase());
-    }
-    return Array.from(set).sort();
-  }, [state.extensionRows]);
+  const contentLanguages = prefs.contentLanguages;
+  const groups = useMemo(
+    () => groupExtensions(state.extensionRows, { query, contentLanguages, adult: adultFilter }),
+    [state.extensionRows, query, contentLanguages, adultFilter],
+  );
+  const { installed, updates, available, languages, updateCount } = groups;
+  const installedWithoutUpdates = useMemo(
+    () => installed.filter((r) => r.status !== "UPDATE"),
+    [installed],
+  );
+  const activeFilterCount = (contentLanguages.length > 0 ? 1 : 0) + (adultFilter !== "ALL" ? 1 : 0);
+  const narrowed = activeFilterCount > 0 || query.trim() !== "";
 
   useEffect(() => {
-    if (langFilter !== null && !availableLangs.includes(langFilter)) {
-      setLangFilter(null);
-    }
-  }, [availableLangs, langFilter]);
+    if (!showFilters) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setShowFilters(false);
+    };
+    const close = () => setShowFilters(false);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("click", close);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("click", close);
+    };
+  }, [showFilters]);
 
-  const updateCount = useMemo(
-    () => state.extensionRows.filter((r) => r.status === "UPDATE").length,
-    [state.extensionRows],
-  );
-
-  const matchesRow = (r: ExtensionRow) => {
-    if (langFilter !== null && r.lang.toUpperCase() !== langFilter) return false;
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      r.name.toLowerCase().includes(q) ||
-      r.lang.toLowerCase() === q ||
-      r.pkg.toLowerCase().includes(q)
-    );
+  const resetFilters = () => {
+    setQuery("");
+    setAdultFilter("ALL");
+    updatePrefs({ contentLanguages: [] });
   };
 
-  const installed = useMemo(
-    () => state.extensionRows.filter((r) => INSTALLED_STATUSES.has(r.status)).filter(matchesRow),
-    [state.extensionRows, query, langFilter],
-  );
-  const available = useMemo(
-    () => state.extensionRows.filter((r) => !INSTALLED_STATUSES.has(r.status)).filter(matchesRow),
-    [state.extensionRows, query, langFilter],
-  );
+  const sectionCount: Record<ExtensionSection, number> = {
+    ALL: installed.length + available.length,
+    INSTALLED: installed.length,
+    AVAILABLE: available.length,
+    UPDATES: updates.length,
+  };
+  const visibleCount = sectionCount[section];
 
   const pickLocalExtension = async () => {
     const selected = await open({
@@ -80,8 +118,30 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
     }
   };
 
+  const renderGroup = (title: string | null, rows: ExtensionRow[]) =>
+    rows.length === 0 ? null : (
+      <section key={title ?? "list"}>
+        {title && (
+          <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            {title} ({rows.length})
+          </h2>
+        )}
+        <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+          {rows.map((row) => (
+            <ExtensionRowCard
+              key={`${row.repository}:${row.pkg}`}
+              row={row}
+              offline={state.offline}
+              busy={state.busy}
+              onRequestRemove={setConfirmRemoveExt}
+            />
+          ))}
+        </div>
+      </section>
+    );
+
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
       <HeaderBar
         left={
           <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
@@ -109,6 +169,28 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
             />
             <button
               type="button"
+              title="Filter extensions"
+              aria-label="Filter extensions"
+              aria-expanded={showFilters}
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowFilters((v) => !v);
+              }}
+              className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
+                showFilters || activeFilterCount > 0
+                  ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {activeFilterCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--accent)] text-[9px] font-bold text-[var(--accent-fg)]">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               title="Refresh repositories"
               disabled={state.offline || state.busy}
               onClick={() => rpc("refreshRepositories")}
@@ -128,6 +210,107 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
         }
       />
 
+      {/* Section tabs */}
+      <div
+        role="tablist"
+        aria-label="Show extensions"
+        className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-6 py-2"
+      >
+        {SECTIONS.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={section === key}
+            onClick={() => setSection(key)}
+            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
+              section === key
+                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <span>{label}</span>
+            <span className="text-[10.5px] opacity-70 tabular-nums">{sectionCount[key]}</span>
+          </button>
+        ))}
+        {activeFilterCount > 0 && (
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="ml-auto shrink-0 text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+          >
+            Clear filters
+          </button>
+        )}
+      </div>
+
+      {/* Filter popover */}
+      {showFilters && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          role="dialog"
+          aria-label="Extension filters"
+          className="absolute right-5 top-[58px] z-30 max-h-[calc(100vh-84px)] w-[328px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl animate-modal-enter"
+        >
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Adult content
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {ADULT_FILTERS.map(([key, label]) => (
+              <FilterChip
+                key={key}
+                label={label}
+                active={adultFilter === key}
+                onClick={() => setAdultFilter(key)}
+              />
+            ))}
+          </div>
+
+          {languages.length > 1 && (
+            <>
+              <div className="mt-4 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  Content languages
+                </span>
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  {contentLanguages.length === 0 ? "All" : `${contentLanguages.length} selected`}
+                </span>
+              </div>
+              <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-secondary)]">
+                Saved. Also filters sources in Browse. Multi-language sources always show.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <FilterChip
+                  label="All languages"
+                  active={contentLanguages.length === 0}
+                  onClick={() => updatePrefs({ contentLanguages: [] })}
+                />
+                {languages.map((code) => (
+                  <FilterChip
+                    key={code}
+                    label={languageLabel(code)}
+                    active={contentLanguages.length === 0 || contentLanguages.includes(code)}
+                    onClick={() =>
+                      updatePrefs({ contentLanguages: toggleContentLanguage(code, contentLanguages, languages) })
+                    }
+                  />
+                ))}
+              </div>
+            </>
+          )}
+
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="mt-3 text-[12px] font-medium text-[var(--accent)] hover:underline"
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[820px] px-6 py-5 flex flex-col gap-6">
           {state.extensionNotice && (
@@ -144,124 +327,63 @@ export function ExtensionsView({ state }: { state: ReaderState }) {
             </div>
           )}
 
-          {/* Language filter pills when multiple languages are available or a filter is active */}
-          {(availableLangs.length > 1 || langFilter !== null) && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                aria-pressed={langFilter === null}
-                onClick={() => setLangFilter(null)}
-                className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors ${
-                  langFilter === null
-                    ? "border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                All languages
-              </button>
-              {availableLangs.map((lang) => (
-                <button
-                  key={lang}
-                  type="button"
-                  aria-pressed={langFilter === lang}
-                  onClick={() => setLangFilter(lang)}
-                  className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors ${
-                    langFilter === lang
-                      ? "border-[var(--accent)]/60 bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {lang}
-                </button>
-              ))}
-            </div>
+          {visibleCount === 0 ? (
+            narrowed ? (
+              <EmptyState
+                icon={SearchX}
+                title="No extensions match"
+                subtitle={
+                  query.trim()
+                    ? `Nothing matches "${query.trim()}" with the current filters.`
+                    : "Nothing matches the current filters."
+                }
+                actionLabel="Clear search and filters"
+                onAction={resetFilters}
+              />
+            ) : (
+              <EmptyState icon={Puzzle} {...EMPTY_SECTION[section]} />
+            )
+          ) : section === "ALL" ? (
+            <>
+              {renderGroup("Updates", updates)}
+              {renderGroup("Installed", installedWithoutUpdates)}
+              {renderGroup("Available", available)}
+            </>
+          ) : (
+            renderGroup(null, section === "INSTALLED" ? installed : section === "AVAILABLE" ? available : updates)
           )}
 
-          {/* Installed */}
-          <section>
-            <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Installed {installed.length > 0 ? `(${installed.length})` : ""}
-            </h2>
-            {installed.length === 0 ? (
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-5 text-[13px] text-[var(--text-secondary)]">
-                {query.trim()
-                  ? `No installed extensions match "${query.trim()}".`
-                  : langFilter !== null
-                    ? `No installed extensions for language ${langFilter}.`
-                    : "No extensions installed yet. Install one from the catalog below."}
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
-                {installed.map((row) => (
-                  <ExtensionRowCard
-                    key={row.pkg}
-                    row={row}
-                    offline={state.offline}
-                    busy={state.busy}
-                    onRequestRemove={setConfirmRemoveExt}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Available */}
-          <section>
-            <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Available {available.length > 0 ? `(${available.length})` : ""}
-            </h2>
-            {available.length === 0 ? (
-              <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-5 text-[13px] text-[var(--text-secondary)]">
-                {query.trim()
-                  ? `No extensions match "${query.trim()}".`
-                  : langFilter !== null
-                    ? `No available extensions for language ${langFilter}.`
-                    : "No other extensions available."}
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
-                {available.map((row) => (
-                  <ExtensionRowCard
-                    key={`${row.repository}:${row.pkg}`}
-                    row={row}
-                    offline={state.offline}
-                    busy={state.busy}
-                    onRequestRemove={setConfirmRemoveExt}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-
           {/* Local developer extension */}
-          <section>
-            <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Local extension
-            </h2>
-            <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-3.5">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                  <Puzzle className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
-                    {state.localExtension ?? "No local extension open"}
+          {(section === "ALL" || section === "INSTALLED") && (
+            <section>
+              <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Local extension
+              </h2>
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-3.5">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                    <Puzzle className="h-4 w-4" />
                   </div>
-                  <div className="text-[12px] text-[var(--text-secondary)]">
-                    For development: load a trusted local manifest for this session only.
+                  <div className="min-w-0">
+                    <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+                      {state.localExtension ?? "No local extension open"}
+                    </div>
+                    <div className="text-[12px] text-[var(--text-secondary)]">
+                      For development: load a trusted local manifest for this session only.
+                    </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={pickLocalExtension}
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" />
+                  Open manifest
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={pickLocalExtension}
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-              >
-                <FolderOpen className="h-3.5 w-3.5" />
-                Open manifest
-              </button>
-            </div>
-          </section>
+            </section>
+          )}
         </div>
       </div>
 
@@ -448,12 +570,21 @@ function ExtensionRowCard({
         {row.lang}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
-          {row.name}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{row.name}</span>
+          {row.adult && (
+            <span
+              title="Adult content"
+              className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--danger)]"
+            >
+              18+
+            </span>
+          )}
         </div>
         <div className="truncate text-[12px] text-[var(--text-secondary)]">
-          {version ? `${version} · ` : ""}
-          {row.pkg}
+          {languageLabel(row.lang)}
+          {version ? ` · ${version}` : ""}
+          <span className="text-[var(--text-muted)]"> · {row.pkg}</span>
         </div>
         {row.reason && (
           <div className="mt-0.5 text-[11.5px] text-[var(--warn)]">{row.reason}</div>
@@ -471,7 +602,7 @@ function ExtensionRowCard({
             {row.status === "UPDATE" ? "Update" : "Install"}
           </button>
         )}
-        {INSTALLED_STATUSES.has(row.status) && (
+        {isInstalled(row) && (
           <button
             type="button"
             disabled={busy}
@@ -483,5 +614,22 @@ function ExtensionRowCard({
         )}
       </div>
     </div>
+  );
+}
+
+function FilterChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors ${
+        active
+          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+          : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      }`}
+    >
+      {label}
+    </button>
   );
 }

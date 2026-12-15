@@ -597,6 +597,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             .put("repository", r.repository)
             .put("status", r.status.name)
             .put("reason", r.reason ?: JSONObject.NULL)
+            .put("adult", r.adult)
     }))
     .put("repositories", JSONArray(repositories.map { repo ->
         JSONObject()

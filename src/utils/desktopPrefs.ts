@@ -25,6 +25,8 @@ export interface DesktopPrefs {
   showDownloadedBadge: boolean;
   showRatingBadge: boolean;
   pinnedSources: string[];
+  /** Content languages (lowercase codes) that filter Extensions and Browse; empty means every language. */
+  contentLanguages: string[];
   ttsRate: number;
   ttsVoiceUri: string;
   onboardingDismissed: boolean;
@@ -43,6 +45,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   showDownloadedBadge: true,
   showRatingBadge: true,
   pinnedSources: [],
+  contentLanguages: [],
   ttsRate: 1.0,
   ttsVoiceUri: "",
   onboardingDismissed: false,
@@ -67,6 +70,15 @@ export function readDesktopPrefs(): DesktopPrefs {
     const pinnedSources = Array.isArray(rec.pinnedSources)
       ? rec.pinnedSources.filter((s): s is string => typeof s === "string")
       : [];
+    const contentLanguages = Array.isArray(rec.contentLanguages)
+      ? Array.from(
+          new Set(
+            rec.contentLanguages
+              .filter((s): s is string => typeof s === "string" && s.trim() !== "")
+              .map((s) => s.trim().toLowerCase()),
+          ),
+        )
+      : [];
     const ttsRate =
       typeof rec.ttsRate === "number" && Number.isFinite(rec.ttsRate) && rec.ttsRate >= 0.5 && rec.ttsRate <= 2.5
         ? rec.ttsRate
@@ -80,6 +92,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       showDownloadedBadge: rec.showDownloadedBadge !== false,
       showRatingBadge: rec.showRatingBadge !== false,
       pinnedSources,
+      contentLanguages,
       ttsRate,
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
       onboardingDismissed: rec.onboardingDismissed === true,
