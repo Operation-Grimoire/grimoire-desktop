@@ -40,6 +40,28 @@ npm install
 npm run tauri dev
 ```
 
+## Sync
+
+Sync will keep a signed-in person's library, categories and read state the same on every device. **It is off in every build**: the app has no sign-in yet, so nothing starts a sync, sends a request or adds anything to the library for it.
+
+How it works is described in Android's [account sync](https://github.com/Operation-Grimoire/grimoire/blob/master/docs/sync.md). The engine, the store and the service's HTTP API come from `reading-core`. These parts in `sidecar/` are the desktop's own:
+
+| Part | Role |
+| --- | --- |
+| `SyncAccounts` | Who is signed in, the service's address, and the token. Sign-in will implement it. Until then every build uses `NoSyncAccount`. |
+| `DesktopSyncClient` | Sync for one signed-in account. It has an HTTP client of its own, so no source's cookies or headers reach the service. It sends nothing in offline mode. |
+| `DesktopLibraryMirror` | Notes what changed in the library, and writes what came from other devices to it. |
+| `DesktopSyncDatabase` | Makes a sync transaction a transaction of the library. |
+
+**Tests.** `./gradlew test` in `sidecar/` needs no service: `DesktopSyncClientTest` answers for it. `DesktopSyncServiceTest` runs two installs against the service itself. The service is not in this repository, so that test is skipped unless `GRIMOIRE_SYNC_SERVICE` names the service's local build:
+
+```bash
+cd sidecar
+GRIMOIRE_SYNC_SERVICE=/absolute/path/to/the/service ./gradlew test --tests '*DesktopSyncServiceTest'
+```
+
+The test starts the service on a free port, with an empty store, and stops it afterwards. Sync accepts plain HTTP only for this computer's own address.
+
 ## Releasing
 
 Run the **Release Desktop** workflow from `main`:

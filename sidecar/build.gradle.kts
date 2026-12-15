@@ -53,3 +53,11 @@ tasks.processResources {
         expand("apiVersion" to api, "jsonCoordinate" to jsonCoord)
     }
 }
+
+// The tests against the sync service itself run only where this names its local build (README, "Sync").
+// It is an input, so naming another binary, or building it again, runs the tests again.
+tasks.withType<Test>().configureEach {
+    val service = providers.environmentVariable("GRIMOIRE_SYNC_SERVICE").orElse("")
+    inputs.property("syncService", service)
+    inputs.files(service.map { if (it.isBlank()) emptyList() else listOf(it) }).withPropertyName("syncServiceBinary")
+}
