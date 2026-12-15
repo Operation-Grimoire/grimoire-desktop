@@ -882,7 +882,14 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
         </SettingRow>
         {settings.autoUpdate && (
           <>
-            <SettingRow title="Frequency" subtitle="Counted from the later of the last completed whole-library update or the last automatic attempt. Category updates don't move it.">
+            <SettingRow
+              title="Frequency"
+              subtitle={
+                settings.preferredMinutes == null
+                  ? "Counted from the later of the last completed whole-library update or the last automatic attempt. Category updates don't move it."
+                  : "Lined up with the preferred time below. Category updates don't move it."
+              }
+            >
               <select
                 aria-label="Automatic update frequency"
                 value={settings.intervalHours}

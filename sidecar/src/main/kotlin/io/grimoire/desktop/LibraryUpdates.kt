@@ -64,7 +64,7 @@ data class LibraryUpdateSettings(
         preferredMinutes = preferredMinutes?.coerceIn(0, MINUTES_PER_DAY - 1),
     )
 
-    /** Whether [other] runs at different times than this. */
+    /** Whether [other] runs at the same times as this, whatever its other settings are. */
     fun sameSchedule(other: LibraryUpdateSettings) = autoUpdate == other.autoUpdate &&
         intervalHours == other.intervalHours && preferredMinutes == other.preferredMinutes
 
