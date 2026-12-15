@@ -91,7 +91,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const wanted = resolveLocale(prefs.appLocale, systemLanguages());
     const current = getActiveLocale();
-    if (wanted === current.locale && current === state) return;
+    if (wanted === current.locale && current === state) {
+      // Already showing it, but a switch to another language may still be loading: overtake it.
+      generation++;
+      return;
+    }
     let cancelled = false;
     // The old language stays up until the new one has loaded.
     void activate(wanted).then((next) => {

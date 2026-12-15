@@ -79,7 +79,7 @@ export function NewChapterAlertsButton({ book }: { book: SavedBook }) {
 
               </div>
               <ToggleSwitch
-                label={row.title}
+                label={t(row.title)}
                 checked={alerts[row.key]}
                 onChange={(v) =>
                   rpc("setNewChapterAlerts", { sourceId: book.sourceId, novelUrl: book.novelUrl, [row.key]: v })
