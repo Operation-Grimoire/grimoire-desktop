@@ -6,7 +6,8 @@ import java.io.IOException
 
 /**
  * Who is signed in to sync on this computer. Sign-in implements this; until it exists every build
- * uses [NoSyncAccount], and sync makes no request and writes nothing to the library.
+ * uses [NoSyncAccount], and sync makes no request and writes nothing to the library. Only a debug
+ * build given a service on this computer uses [LocalSyncAccount], for testing.
  */
 internal interface SyncAccounts {
     /** The signed-in account, or null. It changes when someone signs in or out, not when a token does. */

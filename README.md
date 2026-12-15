@@ -45,19 +45,19 @@ To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`.
 
 ## Sync
 
-Sync will keep a signed-in person's library, categories and read state the same on every device. **It is off in every build**: the app has no sign-in yet, so nothing starts a sync, sends a request or adds anything to the library for it.
+Sync will keep a signed-in person's library, categories and read state the same on every device. **It is off in every build**: the app has no sign-in yet, so nothing starts a sync, sends a request or adds anything to the library for it. Only a debug build can be pointed at a service on this computer, for testing (see below).
 
 How it works is described in Android's [account sync](https://github.com/Operation-Grimoire/grimoire/blob/master/docs/sync.md). The engine, the store and the service's HTTP API come from `reading-core`. These parts in `sidecar/` are the desktop's own:
 
 | Part | Role |
 | --- | --- |
-| `SyncAccounts` | Who is signed in, the service's address, and the token. Sign-in will implement it. Until then every build uses `NoSyncAccount`. |
+| `SyncAccounts` | Who is signed in, the service's address, and the token. Sign-in will implement it. Until then every build uses `NoSyncAccount`, except a debug build given a local service (`LocalSyncAccount`). |
 | `SyncScheduler` | When to sync, for as long as someone is signed in. |
 | `DesktopSyncClient` | Sync for one signed-in account. It has an HTTP client of its own, so no source's cookies or headers reach the service. It sends nothing in offline mode. |
 | `DesktopLibraryMirror` | Notes what changed in the library, and writes what came from other devices to it. |
 | `DesktopSyncDatabase` | Makes a sync transaction a transaction of the library. |
 
-**When it syncs.** At the start, when the window gets focus (at most every 30 seconds), and 5 minutes after the last sync. A change here goes out after 5 seconds, and chapters one minute after the first, so that a reading session does not sync for each of them. Nothing syncs in offline mode, and the end of it starts a sync at once.
+**When it syncs.** At the start, when the window gets focus (at most every 30 seconds), and 5 minutes after the last sync. A change here goes out after 5 seconds, and chapters one minute after the first, so that a reading session does not sync for each of them. A novel added on another device shows no chapters until its source is refreshed here; its first chapter list is a change of the 5-second kind, so the read state that waited for it arrives soon after. Nothing syncs in offline mode, and the end of it starts a sync at once.
 
 A service that cannot be reached is asked again after 15 seconds, then less and less often, down to every 5 minutes. A full account, or a request the service refuses, waits half an hour. The log has the name of a failure and nothing else about it.
 
@@ -69,6 +69,19 @@ GRIMOIRE_SYNC_SERVICE=/absolute/path/to/the/service ./gradlew test --tests '*Des
 ```
 
 The test starts the service on a free port, with an empty store, and stops it afterwards. Sync accepts plain HTTP only for this computer's own address.
+
+**Trying it in the app.** A debug build (`npm run tauri dev`, or `cargo build` in `src-tauri/`) syncs with a service on this computer when two variables are set where it starts. Release builds remove both before the sidecar starts, so they stay off.
+
+```bash
+GRIMOIRE_DEV_SYNC_ENDPOINT=http://127.0.0.1:8080 \
+GRIMOIRE_DEV_SYNC_TOKEN_FILE=/path/to/token \
+GRIMOIRE_DATA_DIR=/tmp/grimoire-a \
+npm run tauri dev
+```
+
+- The address must be `127.0.0.1`, `localhost` or `[::1]`, with no path. Any other address turns sync off, and the log says why.
+- The token is read from its file before each request: never from the command line or the environment, and it is never logged. A file that is missing or empty turns sync off.
+- Each install with its own `GRIMOIRE_DATA_DIR` is another device of the same account, `local-dev`.
 
 ## Releasing
 

@@ -64,7 +64,8 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  *   unread with no first read. The mirror's own write moves the record to a new intent revision, so
  *   a reader still bound to the old one has to prepare again.
  * - A new chapter has no row to note. A change to a library book's chapter list is noted instead,
- *   and each chapter of it with no read state here takes what sync knows.
+ *   and each chapter of it with no read state here takes what sync knows. A first list, such as
+ *   that of a novel from another device, is noted apart, so that it does not wait as reading does.
  * - There is no default-category row: a book in no category has `category_id` NULL. `is_default`
  *   only says where new books go on this computer, so that category syncs like any other and the
  *   flag itself stays here.
@@ -430,7 +431,7 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
                 }
             }
             if (edit != nothing) sync.queue(edit, at)
-            if (entering || CHAPTERS in fields) weighChapters(key, id, entering, at)
+            if (entering || CHAPTERS in fields || LISTED in fields) weighChapters(key, id, entering, at)
         }
 
         /**
@@ -656,6 +657,12 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
         /** The book's chapter list changed. */
         private const val CHAPTERS = "chapters"
 
+        /**
+         * The book had no chapter list, and now has one: a novel from another device whose source was
+         * opened here. Its chapters take what sync knows at once, not with the next reading session.
+         */
+        private const val LISTED = "listed"
+
         /** The novel is in the library and sync has not weighed its row yet. */
         private const val ENTERED = "entered"
 
@@ -715,7 +722,8 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
             // New chapters have no row of their own: the chapter list is compared instead.
             "novel_chapters" to "AFTER UPDATE OF metadata ON books WHEN NEW.favorite = 1 AND NEW.$SYNCED " +
                 "AND json_extract(OLD.metadata, '$.chapters') IS NOT json_extract(NEW.metadata, '$.chapters') " +
-                "BEGIN ${note(NOVEL, CHAPTERS, "NEW")} END",
+                "BEGIN $NOTE SELECT '$NOVEL', CASE WHEN IFNULL(json_array_length(OLD.metadata, '$.chapters'), 0) = 0 " +
+                "THEN '$LISTED' ELSE '$CHAPTERS' END, $NOW, NEW.source_id, NEW.novel_url, NULL, NULL; END",
             // The row names another novel now: the one it was leaves, the one it is enters.
             "novel_moved" to "AFTER UPDATE OF source_id, novel_url ON books " +
                 "WHEN OLD.source_id != NEW.source_id OR OLD.novel_url != NEW.novel_url BEGIN " +
