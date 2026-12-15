@@ -677,6 +677,11 @@ class DesktopLibraryMirrorTest {
         a.library.favorite(a.key(2), true)
         assertEquals(listOf(entered(2).copy(category = Choice.Set(id))), a.sent())
 
+        // Another device renames and moves it, and says it is shown: it stays where new books go here.
+        a.pull(categoryRecord(id, "Fiction", order = 2))
+        assertEquals(listOf(DesktopCategory(fantasy, "Fiction", 2, isDefault = true, isHidden = false)), a.library.categories())
+        a.assertQuiet()
+
         // Another device hides it. A hidden shelf is never where new books go: the mark goes, as when it is hidden here.
         a.pull(categoryRecord(id, "Fantasy", hidden = true))
         assertEquals(listOf(DesktopCategory(fantasy, "Fantasy", 0, isDefault = false, isHidden = true)), a.library.categories())
