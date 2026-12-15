@@ -36,6 +36,13 @@ class LoopbackAuthServerTest {
         return Reply(status, body.orEmpty(), connection.headerFields)
     }
 
+    /** For a target that no URL class takes. */
+    private fun rawRequest(port: Int, target: String): String = Socket("127.0.0.1", port).use {
+        it.soTimeout = 5_000
+        it.getOutputStream().apply { write("GET $target HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray()); flush() }
+        it.getInputStream().bufferedReader().readLine().orEmpty()
+    }
+
     private fun portOf(uri: String) = URI(uri).port
 
     private fun bind(port: Int) = ServerSocket().apply {
@@ -111,6 +118,7 @@ class LoopbackAuthServerTest {
         assertEquals(400, request("$callback?code=1&state=other").status)
         assertEquals(400, request("$callback?error=access_denied&state=other").status)
         assertEquals(400, request("$callback?error=access_denied").status)
+        assertTrue(rawRequest(portOf(callback), "/callback?code=%zz&state=mine").startsWith("HTTP/1.1 400"))
         assertEquals(200, request("$callback?code=real&state=mine").status)
         assertEquals(400, request("$callback?code=again&state=mine").status)
         assertEquals("real", (listener.await(5.seconds) as SignInCallback.Authorized).code)

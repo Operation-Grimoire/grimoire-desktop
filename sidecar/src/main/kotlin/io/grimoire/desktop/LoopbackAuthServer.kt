@@ -133,8 +133,9 @@ private class LoopbackServer<T : Any>(
     private val answer: (rawQuery: String?) -> Pair<Page, T?>,
     private val done: LoopbackServer<T>.(T) -> Unit,
 ) : Closeable {
-    // As many as there are connections: one that never finishes its request keeps its thread, and must not hold up the browser's.
-    private val threads = Executors.newCachedThreadPool(::thread)
+    // A connection that never finishes its request keeps its thread, so there are some to spare for the browser's,
+    // and the timeout has its own.
+    private val threads = Executors.newFixedThreadPool(16, ::thread)
     private val timer = ScheduledThreadPoolExecutor(1, ::thread)
     private val closed = AtomicBoolean(false)
     private val server: HttpServer = try {
@@ -221,17 +222,13 @@ private enum class Page(val status: Int, message: String) {
     }
 }
 
-/** Null for a query that is not valid, or that has a name twice, which OAuth forbids. */
+/** Null for a query that has a name twice, which OAuth forbids. The server itself refuses a malformed escape. */
 private fun parseQuery(raw: String?): Map<String, String>? {
     val values = HashMap<String, String>()
     for (part in raw.orEmpty().split('&')) {
         if (part.isEmpty()) continue
-        try {
-            val name = URLDecoder.decode(part.substringBefore('='), Charsets.UTF_8)
-            if (values.put(name, URLDecoder.decode(part.substringAfter('=', ""), Charsets.UTF_8)) != null) return null
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
+        val name = URLDecoder.decode(part.substringBefore('='), Charsets.UTF_8)
+        if (values.put(name, URLDecoder.decode(part.substringAfter('=', ""), Charsets.UTF_8)) != null) return null
     }
     return values
 }

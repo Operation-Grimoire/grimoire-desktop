@@ -68,6 +68,8 @@ tasks.processResources {
 tasks.withType<Test>().configureEach {
     val service = providers.environmentVariable("GRIMOIRE_SYNC_SERVICE").orElse("")
     inputs.property("syncService", service)
+    // A test that could not run here has to show in the log, or it looks like one that passed.
+    testLogging.events("skipped", "failed")
     systemProperty("grimoire.cloudAuth", cloudAuth.get())
     inputs.files(service.map { if (it.isBlank()) emptyList() else listOf(it) }).withPropertyName("syncServiceBinary")
 }
