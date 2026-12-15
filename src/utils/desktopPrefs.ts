@@ -25,12 +25,12 @@ export interface DesktopPrefs {
   showDownloadedBadge: boolean;
   showRatingBadge: boolean;
   pinnedSources: string[];
-  /** Browse results as a cover grid or a list, as Android's browse display mode. */
-  browseView: "GRID" | "LIST";
   ttsRate: number;
   ttsVoiceUri: string;
   onboardingDismissed: boolean;
   autoCheckAppUpdates: boolean;
+  /** Browse results as a cover grid or a list, as Android's browse display mode. */
+  browseView: "GRID" | "LIST";
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -45,11 +45,11 @@ const DEFAULT_PREFS: DesktopPrefs = {
   showDownloadedBadge: true,
   showRatingBadge: true,
   pinnedSources: [],
-  browseView: "GRID",
   ttsRate: 1.0,
   ttsVoiceUri: "",
   onboardingDismissed: false,
   autoCheckAppUpdates: true,
+  browseView: "GRID",
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -83,11 +83,11 @@ export function readDesktopPrefs(): DesktopPrefs {
       showDownloadedBadge: rec.showDownloadedBadge !== false,
       showRatingBadge: rec.showRatingBadge !== false,
       pinnedSources,
-      browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
       ttsRate,
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
       onboardingDismissed: rec.onboardingDismissed === true,
       autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
+      browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
     };
   } catch {
     return DEFAULT_PREFS;
