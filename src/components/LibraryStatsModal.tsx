@@ -24,7 +24,6 @@ export function LibraryStatsModal({
 }) {
   const stats = useMemo(() => {
     const books = state.library;
-    let totalChapters = 0;
     let readableChapters = 0;
     let readChapters = 0;
     let downloadedChapters = 0;
@@ -43,7 +42,6 @@ export function LibraryStatsModal({
     }
 
     for (const b of books) {
-      totalChapters += b.totalChapters;
       const readable = totalOf(b, includeLockedInTotals);
       readableChapters += readable;
       readChapters += b.readCount;
@@ -92,7 +90,6 @@ export function LibraryStatsModal({
     return {
       totalBooks: books.length,
       completedBooks,
-      totalChapters,
       readableChapters,
       readChapters,
       downloadedChapters,
@@ -132,8 +129,8 @@ export function LibraryStatsModal({
             label="Saved offline"
             value={stats.downloadedChapters.toLocaleString()}
             sub={
-              stats.totalChapters > 0
-                ? `${Math.round((stats.downloadedChapters / stats.totalChapters) * 100)}% of chapters`
+              stats.readableChapters > 0
+                ? `${Math.min(100, Math.round((stats.downloadedChapters / stats.readableChapters) * 100))}% of chapters`
                 : "0%"
             }
           />
