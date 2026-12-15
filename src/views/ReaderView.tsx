@@ -49,6 +49,7 @@ import { registerReaderFlush } from "../utils/readerFlush";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
 import { readAloudShortcut } from "../utils/readAloudVoices";
+import { t as translate, useI18n, type MessageKey } from "../i18n";
 
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 const GRIMOIRE_RE = /\b(grimoires?)\b/gi;
@@ -227,7 +228,7 @@ function highlightGrimoireNode(
           key={`${keyPrefix}-${idx}`}
           type="button"
           className="grimoire-word"
-          title="Grimoire easter egg — click to toggle"
+          title={translate("reader.easterEgg")}
           onClick={(e) => {
             e.stopPropagation();
             onToggle();
@@ -251,6 +252,13 @@ function highlightGrimoireNode(
   return node;
 }
 
+const READER_THEME_LABELS: Record<ReaderColorTheme, MessageKey> = {
+  LIGHT: "settings.readerLight",
+  SEPIA: "settings.readerSepia",
+  DARK: "settings.readerDark",
+  BLACK: "settings.readerBlack",
+};
+
 export function ReaderView({
   state,
   coverBaseUrl,
@@ -268,6 +276,7 @@ export function ReaderView({
   const chapter = state.chapter;
   const settings = state.readerSettings;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
+  const { t } = useI18n();
   const { showToast } = useToast();
 
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -343,8 +352,8 @@ export function ReaderView({
         }
       }
     }
-    return "The grimoire lay open upon the desk, its ink catching the quiet lamplight as the next chapter began.";
-  }, [state.pages]);
+    return t("reader.previewSample");
+  }, [state.pages, t]);
 
   // Per-novel text alignment with RTL language awareness matching Android ReaderTextLayout.
   const effectiveAlign: ReaderTextAlign =
@@ -393,7 +402,7 @@ export function ReaderView({
   }, [speaking, spokenOrdinal]);
 
   const toggleReadAloud = useCallback(() => {
-    if (!readAloud) showToast("Read aloud is unavailable on this system", "info");
+    if (!readAloud) showToast(t("reader.readAloudUnavailable"), "info");
     else if (readAloud.getSnapshot().open) readAloud.close();
     else readAloud.open();
   }, [showToast]);
@@ -625,8 +634,8 @@ export function ReaderView({
       : null;
 
   const progressLabel = [
-    settings.showChapterPercent ? `${chapterPercent}%` : null,
-    settings.showBookPercent && bookPercent != null ? `Book ${bookPercent}%` : null,
+    settings.showChapterPercent ? t("reader.chapterProgress", { percent: chapterPercent }) : null,
+    settings.showBookPercent && bookPercent != null ? t("reader.bookProgress", { percent: bookPercent }) : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -646,7 +655,7 @@ export function ReaderView({
   const toggleGrimoireEgg = () => {
     const next = !settings.grimoireEasterEgg;
     updateSettings({ grimoireEasterEgg: next });
-    showToast(next ? "Grimoire word shimmer enabled" : "Grimoire word shimmer disabled", "info");
+    showToast(next ? t("reader.shimmerOn") : t("reader.shimmerOff"), "info");
   };
 
   const toggleFullscreen = async () => {
@@ -714,8 +723,8 @@ export function ReaderView({
       >
         <button
           type="button"
-          title="Back to book (Esc)"
-          aria-label="Back to book"
+          title={t("reader.backToBookShortcut")}
+          aria-label={t("reader.backToBook")}
           onClick={() => {
             flushPendingPosition();
             void rpc("back").catch(() => {});
@@ -740,8 +749,8 @@ export function ReaderView({
           {settings.hideInlineImages && imageOrdinals.length > 0 && (
             <button
               type="button"
-              title={allImagesRevealed ? "Hide chapter images" : "Reveal all chapter images"}
-              aria-label={allImagesRevealed ? "Hide chapter images" : "Reveal all chapter images"}
+              title={allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
+              aria-label={allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
               onClick={() => {
                 setRevealedImages(allImagesRevealed ? new Set() : new Set(imageOrdinals));
               }}
@@ -765,8 +774,8 @@ export function ReaderView({
                 });
               }
             }}
-            title="Find in chapter (Ctrl+F)"
-            aria-label="Find in chapter"
+            title={t("reader.findShortcut")}
+            aria-label={t("reader.find")}
             aria-pressed={showFind}
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
               showFind ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
@@ -779,8 +788,8 @@ export function ReaderView({
             <button
               type="button"
               onClick={toggleReadAloud}
-              title="Read aloud (R)"
-              aria-label="Read aloud"
+              title={t("reader.readAloudShortcut")}
+              aria-label={t("reader.readAloud")}
               data-tour="reader-read-aloud"
               aria-pressed={ttsOpen}
               className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
@@ -797,8 +806,8 @@ export function ReaderView({
               setShowToc((v) => !v);
               setShowSettings(false);
             }}
-            title="Chapters (C)"
-            aria-label="Chapters"
+            title={t("reader.chaptersShortcut")}
+            aria-label={t("reader.chapters")}
             data-tour="reader-chapters"
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
               showToc ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
@@ -810,14 +819,14 @@ export function ReaderView({
           <button
             type="button"
             disabled={state.busy}
-            title={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
-            aria-label={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
+            title={ordered[currentIdx]?.read ? t("reader.markUnread") : t("reader.markRead")}
+            aria-label={ordered[currentIdx]?.read ? t("reader.markUnread") : t("reader.markRead")}
             data-tour="reader-mark-read"
             onClick={() => {
               const nextRead = !ordered[currentIdx]?.read;
               autoMarkedFor.current = chapterKey;
               void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: nextRead })
-                .then(() => showToast(nextRead ? "Marked chapter as read" : "Marked chapter as unread", "success"))
+                .then(() => showToast(nextRead ? t("reader.markedRead") : t("reader.markedUnread"), "success"))
                 .catch(() => {});
             }}
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-55 ${hoverBtnClass}`}
@@ -834,11 +843,11 @@ export function ReaderView({
             disabled={saved || state.busy || state.offline}
             onClick={() => {
               void rpc("download")
-                .then(() => showToast("Queued chapter for offline reading", "success"))
+                .then(() => showToast(t("reader.queuedOffline"), "success"))
                 .catch(() => {});
             }}
-            title={saved ? "Saved offline" : "Save chapter offline"}
-            aria-label={saved ? "Saved offline" : "Save chapter offline"}
+            title={saved ? t("reader.savedOffline") : t("reader.saveOffline")}
+            aria-label={saved ? t("reader.savedOffline") : t("reader.saveOffline")}
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-55 ${hoverBtnClass}`}
           >
             {saved ? (
@@ -854,21 +863,21 @@ export function ReaderView({
               setShowSettings((v) => !v);
               setShowToc(false);
             }}
-            title="Typography & reader settings (T)"
+            title={t("reader.typographyShortcut")}
             data-tour="reader-settings"
             className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
               showSettings ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
             }`}
           >
             <Type className="h-3.5 w-3.5" />
-            Aa
+            {t("reader.fontSample")}
           </button>
 
           <button
             type="button"
             onClick={() => void toggleFullscreen()}
-            title={isFullscreen ? "Exit fullscreen (F11)" : "Fullscreen (F11)"}
-            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            title={isFullscreen ? t("reader.exitFullscreenShortcut") : t("reader.fullscreenShortcut")}
+            aria-label={isFullscreen ? t("reader.exitFullscreen") : t("reader.fullscreen")}
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${hoverBtnClass}`}
           >
             {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -894,7 +903,7 @@ export function ReaderView({
       {showFind && (
         <div
           role="search"
-          aria-label="Find in chapter"
+          aria-label={t("reader.find")}
           className="absolute right-5 top-[60px] z-30 flex items-center gap-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-2.5 py-1.5 text-[var(--text-primary)] shadow-2xl animate-modal-enter"
         >
           <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
@@ -902,7 +911,7 @@ export function ReaderView({
             ref={findInputRef}
             data-reader-find-input="true"
             type="text"
-            aria-label="Find in chapter"
+            aria-label={t("reader.find")}
             value={findQuery}
             onChange={(e) => {
               setFindQuery(e.target.value);
@@ -914,7 +923,7 @@ export function ReaderView({
                 setFindActiveIdx((idx) => (e.shiftKey ? idx - 1 : idx + 1));
               }
             }}
-            placeholder="Find in chapter…"
+            placeholder={t("reader.findPlaceholder")}
             className="h-7 w-[180px] bg-transparent text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
           {findQuery.trim() && (
@@ -925,8 +934,8 @@ export function ReaderView({
           <button
             type="button"
             disabled={findMatchCount === 0}
-            aria-label="Previous match"
-            title="Previous match (Shift+Enter)"
+            aria-label={t("reader.previousMatch")}
+            title={t("reader.previousMatchShortcut")}
             onClick={() => setFindActiveIdx((idx) => idx - 1)}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
           >
@@ -935,8 +944,8 @@ export function ReaderView({
           <button
             type="button"
             disabled={findMatchCount === 0}
-            aria-label="Next match"
-            title="Next match (Enter)"
+            aria-label={t("reader.nextMatch")}
+            title={t("reader.nextMatchShortcut")}
             onClick={() => setFindActiveIdx((idx) => idx + 1)}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30"
           >
@@ -944,8 +953,8 @@ export function ReaderView({
           </button>
           <button
             type="button"
-            aria-label="Close find bar"
-            title="Close (Esc)"
+            aria-label={t("reader.closeFind")}
+            title={t("reader.closeShortcut")}
             onClick={() => setShowFind(false)}
             className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
@@ -959,7 +968,7 @@ export function ReaderView({
         <div
           ref={settingsDialogRef}
           role="dialog"
-          aria-label="Typography & reader settings"
+          aria-label={t("reader.typography")}
           tabIndex={-1}
           className="absolute right-5 top-[60px] z-30 max-h-[calc(100vh-80px)] w-[356px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 text-[var(--text-primary)] shadow-2xl outline-none animate-modal-enter"
         >
@@ -985,7 +994,7 @@ export function ReaderView({
           </div>
 
           <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Theme
+            {t("onboarding.theme")}
           </div>
           <div className="mt-2 grid grid-cols-5 gap-1.5">
             <button
@@ -995,37 +1004,37 @@ export function ReaderView({
                 settings.colorTheme === null ? "ring-2 ring-[var(--accent)]" : ""
               }`}
             >
-              Auto
+              {t("settings.auto")}
             </button>
-            {(["LIGHT", "SEPIA", "DARK", "BLACK"] as ReaderColorTheme[]).map((t) => {
-              const th = READER_THEMES[t];
-              const active = settings.colorTheme === t;
+            {(["LIGHT", "SEPIA", "DARK", "BLACK"] as ReaderColorTheme[]).map((theme) => {
+              const th = READER_THEMES[theme];
+              const active = settings.colorTheme === theme;
               return (
                 <button
-                  key={t}
+                  key={theme}
                   type="button"
-                  onClick={() => updateSettings({ colorTheme: t })}
+                  onClick={() => updateSettings({ colorTheme: theme })}
                   className={`flex h-9 items-center justify-center rounded-lg border text-[11.5px] font-medium transition-transform active:scale-95 ${
                     active ? "ring-2 ring-[var(--accent)]" : ""
                   }`}
                   style={{ backgroundColor: th.bg, color: th.fg, borderColor: th.border }}
                 >
-                  {t[0] + t.slice(1).toLowerCase()}
+                  {t(READER_THEME_LABELS[theme])}
                 </button>
               );
             })}
           </div>
 
           <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Typeface
+            {t("settings.typeface")}
           </div>
           <div className="mt-2 grid grid-cols-3 gap-1.5">
             {(
               [
-                ["DEFAULT", "Sans"],
-                ["SERIF", "Serif"],
-                ["MONOSPACE", "Mono"],
-              ] as [ReaderFont, string][]
+                ["DEFAULT", "settings.fontSans"],
+                ["SERIF", "settings.fontSerif"],
+                ["MONOSPACE", "settings.fontMono"],
+              ] as [ReaderFont, MessageKey][]
             ).map(([f, label]) => (
               <button
                 key={f}
@@ -1038,13 +1047,13 @@ export function ReaderView({
                     : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {label}
+                {t(label)}
               </button>
             ))}
           </div>
 
           <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Reading width
+            {t("settings.readingWidth")}
           </div>
           <div className="mt-2 grid grid-cols-4 gap-1.5">
             {(Object.keys(READER_WIDTH_PX) as ReaderWidthPreset[]).map((preset) => (
@@ -1058,22 +1067,22 @@ export function ReaderView({
                     : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {READER_WIDTH_PX[preset].label}
+                {t(READER_WIDTH_PX[preset].label)}
               </button>
             ))}
           </div>
 
           <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Alignment (this novel)
+            {t("reader.alignmentNovel")}
           </div>
           <div className="mt-2 grid grid-cols-5 gap-1">
             {(
               [
-                ["AUTO", "Auto", null],
-                ["LEFT", "Left", AlignLeft],
-                ["CENTER", "Center", AlignCenter],
-                ["RIGHT", "Right", AlignRight],
-                ["JUSTIFY", "Justify", AlignJustify],
+                ["AUTO", t("settings.auto"), null],
+                ["LEFT", t("settings.alignLeft"), AlignLeft],
+                ["CENTER", t("settings.alignCenter"), AlignCenter],
+                ["RIGHT", t("settings.alignRight"), AlignRight],
+                ["JUSTIFY", t("settings.alignJustify"), AlignJustify],
               ] as const
             ).map(([a, label, Icon]) => (
               <button
@@ -1094,13 +1103,13 @@ export function ReaderView({
 
           <div className="mt-4 flex flex-col gap-3">
             <Stepper
-              label="Font size"
+              label={t("settings.fontSize")}
               value={`${settings.fontSize}px`}
               onDec={() => updateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
               onInc={() => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })}
             />
             <Stepper
-              label="Line height"
+              label={t("settings.lineHeight")}
               value={(settings.lineHeightTimes10 / 10).toFixed(1)}
               onDec={() =>
                 updateSettings({ lineHeightTimes10: Math.max(10, settings.lineHeightTimes10 - 1) })
@@ -1110,7 +1119,7 @@ export function ReaderView({
               }
             />
             <Stepper
-              label="Paragraph gap"
+              label={t("settings.paragraphSpacing")}
               value={`${settings.paragraphSpacing}px`}
               onDec={() =>
                 updateSettings({ paragraphSpacing: Math.max(0, settings.paragraphSpacing - 2) })
@@ -1123,14 +1132,14 @@ export function ReaderView({
 
           <div className="mt-4 border-t border-[var(--border-hairline)] pt-3">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Auto mark as read
+              {t("settings.autoMark")}
             </div>
             <div className="mt-2 grid grid-cols-3 gap-1">
               {(
                 [
                   ["PERCENT", `${settings.markAsReadThreshold}%`],
-                  ["PARAGRAPHS_FROM_END", "Near end"],
-                  ["AT_END", "At end"],
+                  ["PARAGRAPHS_FROM_END", t("settings.markNearEnd")],
+                  ["AT_END", t("settings.markAtEnd")],
                 ] as [MarkAsReadStrategy, string][]
               ).map(([s, label]) => (
                 <button
@@ -1152,7 +1161,7 @@ export function ReaderView({
           {settings.markAsReadStrategy === "PERCENT" && (
             <div className="mt-2.5">
               <Stepper
-                label="Read threshold"
+                label={t("settings.readThreshold")}
                 value={`${settings.markAsReadThreshold}%`}
                 onDec={() =>
                   updateSettings({ markAsReadThreshold: Math.max(50, settings.markAsReadThreshold - 5) })
@@ -1167,7 +1176,7 @@ export function ReaderView({
           {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
             <div className="mt-2.5">
               <Stepper
-                label="Paragraphs from end"
+                label={t("settings.paragraphsFromEnd")}
                 value={String(settings.markAsReadParagraphsFromEnd)}
                 onDec={() =>
                   updateSettings({
@@ -1194,7 +1203,7 @@ export function ReaderView({
                   updateSettings({ hideInlineImages: e.target.checked });
                 }}
               />
-              Hide chapter images (privacy)
+              {t("reader.hideImagesPrivacy")}
             </label>
             <label className="flex cursor-pointer items-center gap-2">
               <input
@@ -1204,7 +1213,7 @@ export function ReaderView({
                 onChange={(e) => updateSettings({ grimoireEasterEgg: e.target.checked })}
               />
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Grimoire word shimmer
+              {t("settings.shimmer")}
             </label>
             <div className="mt-0.5 flex items-center justify-between">
               <label className="flex cursor-pointer items-center gap-2">
@@ -1214,7 +1223,7 @@ export function ReaderView({
                   onChange={(e) => updateSettings({ showChapterPercent: e.target.checked })}
                   className="accent-[var(--accent)]"
                 />
-                Chapter %
+                {t("reader.showChapterPercent")}
               </label>
               <label className="flex cursor-pointer items-center gap-2">
                 <input
@@ -1223,7 +1232,7 @@ export function ReaderView({
                   onChange={(e) => updateSettings({ showBookPercent: e.target.checked })}
                   className="accent-[var(--accent)]"
                 />
-                Book %
+                {t("reader.showBookPercent")}
               </label>
             </div>
           </div>
@@ -1309,13 +1318,13 @@ export function ReaderView({
                             }}
                           >
                             <Eye className="h-4 w-4" />
-                            Reveal illustration
+                            {t("reader.revealIllustration")}
                           </button>
                         ) : (
                           src && (
                             <button
                               type="button"
-                              aria-label="View illustration full size"
+                              aria-label={t("reader.viewIllustration")}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setLightboxImage({ src, url: page.url, alt: chapter.name });
@@ -1372,11 +1381,11 @@ export function ReaderView({
                 style={{ borderColor: palette.border }}
               >
                 <ChevronLeft className="h-4 w-4" />
-                Previous
+                {t("common.previous")}
               </button>
               {!nextChapter && (
                 <span className="text-[12.5px]" style={{ color: palette.muted }}>
-                  End of available chapters
+                  {t("reader.endOfChapters")}
                 </span>
               )}
               <button
@@ -1386,7 +1395,7 @@ export function ReaderView({
                 onClick={() => navigateChapter("readNext")}
                 className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-30"
               >
-                Next chapter
+                {t("reader.nextChapter")}
                 <ChevronRight className="h-4 w-4" />
               </button>
             </div>
@@ -1400,7 +1409,7 @@ export function ReaderView({
           onClose={() => setLightboxImage(null)}
           onSave={async () => {
             // The app shows why a save failed.
-            if (await saveImage(lightboxImage).catch(() => false)) showToast("Image saved", "success");
+            if (await saveImage(lightboxImage).catch(() => false)) showToast(t("reader.imageSaved"), "success");
           }}
         />
       )}
@@ -1423,6 +1432,7 @@ function TocDrawer({
   onSelect: (chapterUrl: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const [filter, setFilter] = useState("");
   const drawerRef = useRef<HTMLElement>(null);
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -1463,20 +1473,23 @@ function TocDrawer({
     <aside
       ref={drawerRef}
       role="dialog"
-      aria-label="Chapters"
+      aria-label={t("reader.chapters")}
       tabIndex={-1}
       className="absolute bottom-0 right-0 top-[52px] z-30 flex w-[348px] max-w-full flex-col border-l border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xl outline-none animate-modal-enter"
     >
       <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-4 py-3">
         <div>
-          <div className="text-[13.5px] font-semibold">Chapters</div>
+          <div className="text-[13.5px] font-semibold">{t("reader.chapters")}</div>
           <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
-            {chapters.length} chapters · {readCount} read
+            {t("reader.tocSummary", {
+              chapters: t("common.chapterCount", { count: chapters.length }),
+              read: t("reader.tocRead", { count: readCount }),
+            })}
           </div>
         </div>
         <button
           type="button"
-          aria-label="Close chapters"
+          aria-label={t("reader.closeChapters")}
           onClick={onClose}
           className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
         >
@@ -1490,7 +1503,7 @@ function TocDrawer({
             type="search"
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter chapters…"
+            placeholder={t("reader.filterChapters")}
             className="h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:border-[var(--accent)] focus:outline-none"
           />
         </div>
@@ -1560,13 +1573,14 @@ function Stepper({
   onDec: () => void;
   onInc: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center justify-between">
       <span className="text-[12.5px] text-[var(--text-secondary)]">{label}</span>
       <div className="flex items-center gap-2">
         <button
           type="button"
-          aria-label={`Decrease ${label}`}
+          aria-label={t("settings.decreaseNamed", { name: label })}
           onClick={onDec}
           className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:bg-[var(--bg-surface-hover)]"
         >
@@ -1575,7 +1589,7 @@ function Stepper({
         <span className="w-12 text-center text-[12.5px] font-medium tabular-nums">{value}</span>
         <button
           type="button"
-          aria-label={`Increase ${label}`}
+          aria-label={t("settings.increaseNamed", { name: label })}
           onClick={onInc}
           className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:bg-[var(--bg-surface-hover)]"
         >

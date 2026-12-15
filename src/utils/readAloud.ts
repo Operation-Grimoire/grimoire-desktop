@@ -1,4 +1,5 @@
 import type { SpeechOptions, Utterance } from "./readAloudVoices";
+import { t } from "../i18n/runtime.ts";
 
 export interface ChapterTarget {
   key: string;
@@ -286,7 +287,7 @@ export class ReadAloudController {
       // An illustrations-only chapter has nothing to hear; it is passed over and stays unread.
     } else {
       this.set({ phase: "idle" });
-      if (pending.play) this.report("This chapter has no readable text");
+      if (pending.play) this.report(t("readAloud.noReadableText"));
     }
   }
 
@@ -312,7 +313,8 @@ export class ReadAloudController {
     };
     const failed = current(() => {
       onError();
-      this.report("The system voice could not read this text");
+      this.report(t("readAloud.systemVoiceFailed"));
+
     });
     try {
       this.deps.engine.speak(text, options, { onEnd: current(onEnd), onError: failed });

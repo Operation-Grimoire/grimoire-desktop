@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { ViewName } from "../api/types";
+import { useI18n } from "../i18n";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import {
   findTour,
@@ -137,6 +138,7 @@ function TourPopover({
   onMove: (delta: 1 | -1) => void;
   onDismiss: () => void;
 }) {
+  const { t } = useI18n();
   const step = tour.steps[index];
   const titleId = useId();
   const bodyId = useId();
@@ -235,16 +237,16 @@ function TourPopover({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              {tour.title} · {index + 1}/{tour.steps.length}
+              {t(tour.title)} · {t("tours.progress", { current: index + 1, total: tour.steps.length })}
             </div>
             <h3 id={titleId} className="mt-1 text-[14px] font-semibold text-[var(--text-primary)]">
-              {step.title}
+              {t(step.title)}
             </h3>
           </div>
           <button
             type="button"
-            aria-label="End tour"
-            title="End tour (Esc)"
+            aria-label={t("tours.end")}
+            title={t("tours.endEsc")}
             onClick={onDismiss}
             className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
@@ -252,7 +254,7 @@ function TourPopover({
           </button>
         </div>
         <p id={bodyId} className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-          {step.body}
+          {t(step.body)}
         </p>
         <div className="mt-3.5 flex items-center justify-between gap-2">
           <button
@@ -260,7 +262,7 @@ function TourPopover({
             onClick={onDismiss}
             className="h-8 rounded-full px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
           >
-            {last ? "Close" : "Skip tour"}
+            {last ? t("common.close") : t("tours.skip")}
           </button>
           <div className="flex items-center gap-1.5">
             {index > 0 && (
@@ -269,7 +271,7 @@ function TourPopover({
                 onClick={() => onMove(-1)}
                 className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                Back
+                {t("common.back")}
               </button>
             )}
             <button
@@ -278,7 +280,8 @@ function TourPopover({
               onClick={() => onMove(1)}
               className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
             >
-              {last ? "Done" : "Next"}
+              {last ? t("common.done") : t("common.next")}
+
             </button>
           </div>
         </div>

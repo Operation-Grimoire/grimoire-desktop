@@ -7,6 +7,7 @@ import { quickViewActions } from "../utils/quickView";
 import { renderRichText } from "../utils/safeHtml";
 import { CoverImage } from "./CoverImage";
 import { ModalDialog } from "./ModalDialog";
+import { useI18n } from "../i18n";
 
 const CHIP =
   "rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5 text-[12px] text-[var(--text-secondary)]";
@@ -24,6 +25,7 @@ export function NovelQuickViewSheet({
   libraryKeys: ReadonlySet<string>;
   busy: boolean;
 }) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const { novel } = view;
   const actions = quickViewActions(view, libraryKeys, busy);
@@ -32,7 +34,7 @@ export function NovelQuickViewSheet({
 
   return (
     <ModalDialog
-      title="Quick view"
+      title={t("quickView.title")}
       onClose={() => void rpc("closeQuickView").catch(() => {})}
       widthClass="w-[560px] max-w-[calc(100vw-32px)]"
       footer={
@@ -53,7 +55,7 @@ export function NovelQuickViewSheet({
             }`}
           >
             <Bookmark className={`h-3.5 w-3.5 ${actions.inLibrary ? "fill-current" : ""}`} />
-            {actions.inLibrary ? "Remove from library" : "Add to library"}
+            {actions.inLibrary ? t("quickView.removeFromLibrary") : t("quickView.addToLibrary")}
           </button>
           <button
             type="button"
@@ -64,7 +66,7 @@ export function NovelQuickViewSheet({
             className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-45"
           >
             <BookOpen className="h-3.5 w-3.5" />
-            Open full details
+            {t("quickView.openDetails")}
           </button>
         </>
       }
@@ -105,14 +107,14 @@ export function NovelQuickViewSheet({
               className="inline-flex shrink-0 items-center gap-1.5 font-medium text-[var(--accent)] hover:underline"
             >
               <RotateCw className="h-3 w-3" />
-              Try again
+              {t("common.tryAgain")}
             </button>
           </div>
         )}
         {view.loading && (
           <p className="mt-4 flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {novel.description ? "Loading chapters…" : "Loading details…"}
+            {novel.description ? t("quickView.loadingChapters") : t("quickView.loadingDetails")}
           </p>
         )}
       </div>
@@ -133,7 +135,8 @@ export function NovelQuickViewSheet({
               onClick={() => setExpanded((v) => !v)}
               className="mt-2 text-[12px] font-medium text-[var(--accent)] hover:underline"
             >
-              {expanded ? "Show less" : "Read more"}
+              {expanded ? t("quickView.showLess") : t("quickView.readMore")}
+
             </button>
           )}
         </div>

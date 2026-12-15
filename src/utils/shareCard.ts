@@ -2,6 +2,8 @@
  * Layout of the shareable novel card, after Android's NovelShareCard: a portrait card whose colours come
  * from the cover. Everything here is pure, so it can be tested without a canvas; shareCardCanvas.ts draws it.
  */
+import { currentLang, t } from "../i18n/runtime.ts";
+
 export const CARD_WIDTH = 1080;
 export const CARD_HEIGHT = 1620;
 
@@ -203,7 +205,7 @@ export function layoutShareCard(
     if (lines.length > 0) blocks.push({ role, gap: blocks.length > 0 ? gap : 0, lines });
   };
   const measured = (role: TextRole) => (text: string) => measure(text, STYLES[role]);
-  add("title", 0, wrapText(data.title || "Untitled", TEXT_WIDTH, 2, measured("title")));
+  add("title", 0, wrapText(data.title || t("share.untitled"), TEXT_WIDTH, 2, measured("title")));
   if (data.author?.trim()) add("author", 10, wrapText(`by ${data.author}`, TEXT_WIDTH, 1, measured("author")));
   const meta = [data.source, data.status].filter((part) => part?.trim()).join(" · ");
   if (meta) add("meta", 12, wrapText(meta, TEXT_WIDTH, 1, measured("meta")));
@@ -236,7 +238,11 @@ export function layoutShareCard(
       bar: { x: MARGIN, y: barTop, width: TEXT_WIDTH, height: BAR_HEIGHT },
       // A started novel shows at least a round dot.
       fill: data.progress.read > 0 ? Math.max(BAR_HEIGHT, (TEXT_WIDTH * data.progress.percent) / 100) : 0,
-      label: `${data.progress.read.toLocaleString()} / ${data.progress.total.toLocaleString()} chapters`,
+      label: t("share.chapters", {
+        read: data.progress.read.toLocaleString(currentLang()),
+        total: data.progress.total.toLocaleString(currentLang()),
+      }),
+
       labelTop,
     },
     left: MARGIN,

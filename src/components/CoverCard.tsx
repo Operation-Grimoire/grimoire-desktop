@@ -1,5 +1,6 @@
 import type { MouseEvent } from "react";
 import { Bookmark, Check, Download, Eye, Lock, Play, Star } from "lucide-react";
+import { useI18n } from "../i18n";
 import { CoverImage } from "./CoverImage";
 
 interface CoverCardProps {
@@ -47,6 +48,7 @@ export function CoverCard({
   onQuickView,
   onContextMenu,
 }: CoverCardProps) {
+  const { t } = useI18n();
   const readableTotal =
     typeof totalChapters === "number"
       ? includeLockedInTotals ? totalChapters : Math.max(0, totalChapters - lockedCount)
@@ -106,7 +108,7 @@ export function CoverCard({
               {inLibrary && (
                 <span className="flex items-center gap-0.5 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs">
                   <Bookmark className="h-2.5 w-2.5 fill-current" />
-                  In library
+                  {t("cover.inLibrary")}
                 </span>
               )}
               {typeof unreadCount === "number" && unreadCount > 0 && (
@@ -139,7 +141,7 @@ export function CoverCard({
               downloadedCount === 0 &&
               !unreadCount ? (
               <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-                {readableTotal} ch
+                {t("cover.chapterShort", { count: readableTotal })}
               </span>
             ) : null}
             {showLockedBadge && lockedCount > 0 && (
@@ -169,8 +171,8 @@ export function CoverCard({
       {onQuickView && (
         <button
           type="button"
-          title="Quick view"
-          aria-label={`Quick view of ${title}`}
+          title={t("cover.quickView")}
+          aria-label={t("cover.quickViewOf", { title })}
           onClick={onQuickView}
           className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/72 text-white opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-150 hover:bg-black/88 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
@@ -182,8 +184,9 @@ export function CoverCard({
       {onQuickPlay && !selectable && (
         <button
           type="button"
-          title={`Resume ${title}`}
-          aria-label={`Resume ${title}`}
+          title={t("cover.resume", { title })}
+          aria-label={t("cover.resume", { title })}
+
           onClick={onQuickPlay}
           className="absolute right-2.5 bottom-[46px] flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] opacity-0 shadow-lg transition-all duration-150 hover:scale-105 focus-visible:opacity-100 group-hover:opacity-100"
         >

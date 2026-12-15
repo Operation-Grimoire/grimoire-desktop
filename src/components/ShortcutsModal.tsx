@@ -1,3 +1,4 @@
+import { useI18n } from "../i18n";
 import { ModalDialog } from "./ModalDialog";
 
 const IS_MAC =
@@ -11,42 +12,42 @@ export function ShortcutsModal({
   hasDownloads: boolean;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const groups: { title: string; items: { keys: string[]; label: string }[] }[] = [
     {
-      title: "Navigation",
+      title: t("shortcuts.navigation"),
       items: [
-        { keys: [MOD_KEY, hasDownloads ? "1–7" : "1–6"], label: "Switch sidebar sections" },
-        { keys: ["Esc"], label: "Close dialog or go back" },
+        { keys: [MOD_KEY, hasDownloads ? "1–7" : "1–6"], label: t("shortcuts.switchSections") },
+        { keys: ["Esc"], label: t("shortcuts.closeOrBack") },
         {
           keys: IS_MAC ? ["Cmd", "["] : ["Alt", "←"],
-          label: IS_MAC
-            ? "Go back (also Option+← or Mouse Back)"
-            : "Go back (also Mouse Back button)",
+          label: IS_MAC ? t("shortcuts.backMac") : t("shortcuts.back"),
         },
-        { keys: [MOD_KEY, "F"], label: "Focus search in current view (or /)" },
-        { keys: ["F11"], label: "Toggle fullscreen window" },
-        { keys: ["?"], label: "Show or hide keyboard shortcuts" },
+        { keys: [MOD_KEY, "F"], label: t("shortcuts.focusSearch") },
+        { keys: ["F11"], label: t("shortcuts.fullscreen") },
+        { keys: ["?"], label: t("shortcuts.toggleHelp") },
       ],
     },
     {
-      title: "Reader",
+      title: t("shortcuts.reader"),
       items: [
-        { keys: ["←", "→"], label: "Previous / next chapter" },
-        { keys: [MOD_KEY, "F"], label: "Find in chapter" },
-        { keys: ["R"], label: "Toggle read-aloud controls" },
-        { keys: ["P"], label: "Play / pause read-aloud (controls open)" },
-        { keys: [",", "."], label: "Previous / next spoken paragraph (controls open)" },
-        { keys: ["C"], label: "Toggle chapters drawer" },
-        { keys: ["T"], label: "Toggle typography & reader settings" },
-        { keys: ["M"], label: "Toggle distraction-free top bar" },
-        { keys: ["J", "K"], label: "Scroll down / up smoothly" },
+        { keys: ["←", "→"], label: t("shortcuts.prevNextChapter") },
+        { keys: [MOD_KEY, "F"], label: t("shortcuts.findInChapter") },
+        { keys: ["R"], label: t("shortcuts.toggleReadAloud") },
+        { keys: ["P"], label: t("shortcuts.playPause") },
+        { keys: [",", "."], label: t("shortcuts.prevNextParagraph") },
+        { keys: ["C"], label: t("shortcuts.chaptersDrawer") },
+        { keys: ["T"], label: t("shortcuts.readerSettings") },
+        { keys: ["M"], label: t("shortcuts.distractionFree") },
+        { keys: ["J", "K"], label: t("shortcuts.scroll") },
       ],
     },
   ];
 
   return (
     <ModalDialog
-      title="Keyboard shortcuts"
+      title={t("shortcuts.title")}
+
       onClose={onClose}
       widthClass="w-[460px] max-w-[calc(100vw-32px)]"
     >

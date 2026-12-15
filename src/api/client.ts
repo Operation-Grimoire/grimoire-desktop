@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DaemonSnapshot, ReaderState } from "./types";
+import { t } from "../i18n/runtime.ts";
 
 type RpcErrorListener = (message: string) => void;
 const rpcErrorListeners = new Set<RpcErrorListener>();
@@ -32,12 +33,12 @@ const INTERNAL_ERROR_PATTERNS = [
 
 function formatUserError(err: unknown): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
-  if (!raw) return "Something went wrong. Please try again.";
+  if (!raw) return t("errors.generic");
   if (/lock poisoned|failed to write to sidecar|closed before replying|exited unexpectedly/i.test(raw)) {
-    return "The Grimoire engine is unavailable right now. Try restarting it.";
+    return t("errors.engineUnavailable");
   }
   if (INTERNAL_ERROR_PATTERNS.some((pattern) => pattern.test(raw))) {
-    return "Something went wrong completing that action.";
+    return t("errors.actionFailed");
   }
   return raw;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Download, X, ZoomIn, ZoomOut } from "lucide-react";
+import { useI18n } from "../i18n";
 
 interface ImageLightboxProps {
   src: string;
@@ -13,6 +14,7 @@ interface ImageLightboxProps {
 export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps) {
   const [zoomed, setZoomed] = useState(false);
   const [saving, setSaving] = useState(false);
+  const { t } = useI18n();
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,7 +73,7 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      aria-label={alt || "Image preview"}
+      aria-label={alt || t("lightbox.preview")}
       tabIndex={-1}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -81,8 +83,8 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
       <div className="fixed right-5 top-5 z-10 flex items-center gap-2">
         <button
           type="button"
-          aria-label={zoomed ? "Zoom out" : "Zoom in"}
-          title={zoomed ? "Zoom out (-)" : "Zoom in (+)"}
+          aria-label={zoomed ? t("lightbox.zoomOut") : t("lightbox.zoomIn")}
+          title={zoomed ? t("lightbox.zoomOutKey") : t("lightbox.zoomInKey")}
           onClick={() => setZoomed((z) => !z)}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85"
         >
@@ -91,8 +93,8 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
         {onSave && (
           <button
             type="button"
-            aria-label="Save image"
-            title="Save image"
+            aria-label={t("lightbox.save")}
+            title={t("lightbox.save")}
             aria-disabled={saving}
             onClick={() => void save()}
             className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85 aria-disabled:opacity-50"
@@ -102,8 +104,9 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
         )}
         <button
           type="button"
-          aria-label="Close image preview"
-          title="Close (Esc)"
+          aria-label={t("lightbox.close")}
+          title={t("lightbox.closeKey")}
+
           onClick={onClose}
           className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85"
         >

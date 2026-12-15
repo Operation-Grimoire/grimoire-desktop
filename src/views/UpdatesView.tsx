@@ -25,6 +25,8 @@ import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { CoverImage } from "../components/CoverImage";
 import { useScrollMemory } from "../utils/scrollMemory";
+import { dayLabel, relativeTime } from "../utils/timeLabels";
+import { useI18n } from "../i18n";
 
 type Tab = "UPDATES" | "ISSUES";
 
@@ -37,24 +39,6 @@ interface NovelGroup {
   entries: UpdateEntry[];
 }
 
-function dayLabel(millis: number, today: number, yesterday: number): string {
-  const d = new Date(millis);
-  d.setHours(0, 0, 0, 0);
-  if (d.getTime() === today) return "Today";
-  if (d.getTime() === yesterday) return "Yesterday";
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function relativeTime(millis: number): string {
-  const diff = Date.now() - millis;
-  const minutes = Math.round(diff / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(millis).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
 export function UpdatesView({
   state,
   coverBaseUrl,
@@ -62,6 +46,7 @@ export function UpdatesView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
+  const { t, lang } = useI18n();
   const [tab, setTab] = useState<Tab>("UPDATES");
   const scrollRef = useScrollMemory(`updates:${tab}`);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -108,7 +93,7 @@ export function UpdatesView({
       group.entries.push(entry);
     }
     return out;
-  }, [visible]);
+  }, [visible, lang]);
 
   const unreadIds = useMemo(
     () => state.updates.filter((u) => !u.read && !u.locked).map((u) => u.id),
@@ -123,12 +108,12 @@ export function UpdatesView({
         left={
           <div className="flex items-center gap-1" data-tauri-drag-region>
             <TabButton active={tab === "UPDATES"} onClick={() => setTab("UPDATES")}>
-              Updates
+              {t("updates.title")}
               {unreadIds.length > 0 && <Count>{unreadIds.length}</Count>}
             </TabButton>
             {state.updateIssues.length > 0 && (
               <TabButton active={tab === "ISSUES"} onClick={() => setTab("ISSUES")}>
-                Issues
+                {t("updates.issues")}
                 <Count tone={errorCount > 0 ? "danger" : "warn"}>{state.updateIssues.length}</Count>
               </TabButton>
             )}
@@ -139,20 +124,20 @@ export function UpdatesView({
             {tab === "UPDATES" && state.updates.length > 0 && (
               <>
                 <IconButton
-                  title={unreadOnly ? "Show all updates" : "Show unread only"}
+                  title={unreadOnly ? t("updates.showAll") : t("updates.showUnread")}
                   active={unreadOnly}
                   onClick={() => setUnreadOnly((v) => !v)}
                 >
                   {unreadOnly ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                 </IconButton>
                 <IconButton
-                  title="Mark all as read"
+                  title={t("updates.markAllRead")}
                   disabled={unreadIds.length === 0}
                   onClick={() => rpc("markUpdatesRead", { ids: unreadIds, read: true })}
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                 </IconButton>
-                <IconButton title="Clear updates" danger onClick={() => setConfirmClear(true)}>
+                <IconButton title={t("updates.clear")} danger onClick={() => setConfirmClear(true)}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </IconButton>
               </>
@@ -160,13 +145,13 @@ export function UpdatesView({
             {tab === "ISSUES" && (
               <>
                 <IconButton
-                  title="Retry all failed updates"
+                  title={t("updates.retryAll")}
                   disabled={state.offline || state.updateIssues.every((i) => i.retrying)}
                   onClick={() => void rpc("retryAllUpdateIssues").catch(() => {})}
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </IconButton>
-                <IconButton title="Dismiss all issues" danger onClick={() => setConfirmClearIssues(true)}>
+                <IconButton title={t("updates.dismissAllIssues")} danger onClick={() => setConfirmClearIssues(true)}>
                   <Trash2 className="h-3.5 w-3.5" />
                 </IconButton>
               </>
@@ -189,14 +174,14 @@ export function UpdatesView({
             days.length === 0 ? (
               <EmptyState
                 icon={BellDot}
-                title={unreadOnly && state.updates.length > 0 ? "All caught up" : "No new chapters yet"}
+                title={unreadOnly && state.updates.length > 0 ? t("updates.caughtUp") : t("updates.noneYet")}
                 subtitle={
                   state.library.length === 0
-                    ? "Add novels to your library and new chapters will appear here."
-                    : "Update your library to check sources for new chapters."
+                    ? t("updates.emptyNoLibrary")
+                    : t("updates.emptyHint")
                 }
                 actionLabel={
-                  state.library.length > 0 && !state.libraryUpdate && !state.offline ? "Update library" : undefined
+                  state.library.length > 0 && !state.libraryUpdate && !state.offline ? t("updates.updateLibrary") : undefined
                 }
                 onAction={() => rpc("updateLibrary", { categoryId: null })}
               />
@@ -230,9 +215,9 @@ export function UpdatesView({
 
       {confirmClear && (
         <ConfirmDialog
-          title="Clear updates?"
-          message="This empties the list. Chapters, read state and downloads stay as they are."
-          confirmLabel="Clear"
+          title={t("updates.clearTitle")}
+          message={t("updates.clearMessage")}
+          confirmLabel={t("common.clear")}
           onCancel={() => setConfirmClear(false)}
           onConfirm={() => {
             setConfirmClear(false);
@@ -242,9 +227,9 @@ export function UpdatesView({
       )}
       {confirmClearIssues && (
         <ConfirmDialog
-          title="Dismiss all update issues?"
-          message="All current refresh warnings and errors will be cleared until the next library update."
-          confirmLabel="Dismiss all"
+          title={t("updates.dismissAllTitle")}
+          message={t("updates.dismissAllMessage")}
+          confirmLabel={t("updates.dismissAll")}
           onCancel={() => setConfirmClearIssues(false)}
           onConfirm={() => {
             setConfirmClearIssues(false);
@@ -267,6 +252,7 @@ function NovelBlock({
   busy: boolean;
   offline: boolean;
 }) {
+  const { t } = useI18n();
   const img = coverUrl(coverBaseUrl, group.thumbnailUrl);
   const unread = group.entries.filter((e) => !e.read && !e.locked).map((e) => e.id);
   const downloadable = group.entries.filter((e) => !e.downloaded && !e.locked).map((e) => e.id);
@@ -291,18 +277,18 @@ function NovelBlock({
               {group.novelTitle}
             </div>
             <div className="text-[12px] text-[var(--text-secondary)]">
-              {group.entries.length === 1 ? "1 new chapter" : `${group.entries.length} new chapters`}
+              {t("updates.newChapters", { count: group.entries.length })}
             </div>
           </div>
         </button>
         <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/header:opacity-100 group-focus-within/header:opacity-100">
           {downloadable.length > 1 && (
-            <RowAction title="Download all" disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: downloadable })}>
+            <RowAction title={t("updates.downloadAll")} disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: downloadable })}>
               <Download className="h-3.5 w-3.5" />
             </RowAction>
           )}
           {unread.length > 1 && (
-            <RowAction title="Mark all read" onClick={() => rpc("markUpdatesRead", { ids: unread, read: true })}>
+            <RowAction title={t("updates.markAllReadShort")} onClick={() => rpc("markUpdatesRead", { ids: unread, read: true })}>
               <CheckCheck className="h-3.5 w-3.5" />
             </RowAction>
           )}
@@ -327,12 +313,12 @@ function NovelBlock({
             {expanded ? (
               <>
                 <ChevronUp className="h-3.5 w-3.5" />
-                Show fewer chapters
+                {t("updates.showFewer")}
               </>
             ) : (
               <>
                 <ChevronDown className="h-3.5 w-3.5" />
-                Show {hiddenCount} more {hiddenCount === 1 ? "chapter" : "chapters"}
+                {t("updates.showMore", { count: hiddenCount })}
               </>
             )}
           </button>
@@ -343,6 +329,7 @@ function NovelBlock({
 }
 
 function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolean; offline: boolean }) {
+  const { t, lang } = useI18n();
   const canOpen = !entry.locked && (!offline || entry.downloaded);
   return (
     <div className="group flex items-center gap-2 px-3.5 py-1 pl-[60px] transition-colors hover:bg-[var(--row-hover)]">
@@ -353,7 +340,7 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
         className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50"
       >
         {!entry.read && !entry.locked && (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-label="Unread" />
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-label={t("library.filterUnread")} />
         )}
         <span
           className={`truncate text-[13px] ${
@@ -362,28 +349,28 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
         >
           {entry.chapterName}
         </span>
-        {entry.locked && <Badge icon={Lock} tone="gold">Locked</Badge>}
-        {entry.unlocked && !entry.locked && <Badge icon={LockOpen} tone="gold">Unlocked</Badge>}
-        {entry.downloaded && <Badge icon={Download} tone="accent">Saved</Badge>}
+        {entry.locked && <Badge icon={Lock} tone="gold">{t("updates.locked")}</Badge>}
+        {entry.unlocked && !entry.locked && <Badge icon={LockOpen} tone="gold">{t("updates.unlocked")}</Badge>}
+        {entry.downloaded && <Badge icon={Download} tone="accent">{t("updates.saved")}</Badge>}
       </button>
       <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--text-muted)]">
-        {new Date(entry.foundAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+        {new Date(entry.foundAt).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })}
       </span>
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
         {!entry.locked && !entry.downloaded && (
-          <RowAction title="Download" disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: [entry.id] })}>
+          <RowAction title={t("updates.download")} disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: [entry.id] })}>
             <Download className="h-3.5 w-3.5" />
           </RowAction>
         )}
         {!entry.locked && (
           <RowAction
-            title={entry.read ? "Mark unread" : "Mark read"}
+            title={entry.read ? t("updates.markUnread") : t("updates.markRead")}
             onClick={() => rpc("markUpdatesRead", { ids: [entry.id], read: !entry.read })}
           >
             {entry.read ? <EyeOff className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
           </RowAction>
         )}
-        <RowAction title="Remove from list" danger onClick={() => rpc("removeUpdates", { ids: [entry.id] })}>
+        <RowAction title={t("updates.removeFromList")} danger onClick={() => rpc("removeUpdates", { ids: [entry.id] })}>
           <X className="h-3.5 w-3.5" />
         </RowAction>
       </div>
@@ -392,9 +379,10 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
 }
 
 function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boolean }) {
+  const { t } = useI18n();
   if (issues.length === 0) {
     return (
-      <EmptyState icon={CheckCheck} title="No update issues" subtitle="Every novel refreshed cleanly last time." />
+      <EmptyState icon={CheckCheck} title={t("updates.noIssues")} subtitle={t("updates.noIssuesHint")} />
     );
   }
   return (
@@ -428,10 +416,10 @@ function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boole
                 className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] px-2.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3 w-3 ${issue.retrying ? "animate-spin" : ""}`} />
-                {issue.retrying ? "Retrying" : "Retry"}
+                {issue.retrying ? t("updates.retrying") : t("updates.retry")}
               </button>
               <RowAction
-                title="Dismiss"
+                title={t("updates.dismiss")}
                 onClick={() => rpc("dismissUpdateIssue", { sourceId: issue.sourceId, novelUrl: issue.novelUrl })}
               >
                 <X className="h-3.5 w-3.5" />
@@ -451,15 +439,16 @@ function LastRunLine({
   summary: NonNullable<ReaderState["lastLibraryUpdate"]>;
   onShowIssues?: () => void;
 }) {
+  const { t } = useI18n();
   const problems = summary.warnings + summary.errors;
   return (
     <div className="mb-5 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
       <span>
-        {summary.failed ? "Update failed" : summary.cancelled ? "Update cancelled" : "Last updated"}
+        {summary.failed ? t("updates.failed") : summary.cancelled ? t("updates.cancelled") : t("updates.lastUpdated")}
         {updateScopeSuffix(summary)}{" "}
         {relativeTime(summary.finishedAt)} ·{" "}
-        {summary.checked} checked ·{" "}
-        {summary.newChapters === 1 ? "1 new chapter" : `${summary.newChapters} new chapters`}
+        {t("updates.checked", { count: summary.checked })} ·{" "}
+        {t("updates.newChapters", { count: summary.newChapters })}
       </span>
       {problems > 0 && onShowIssues && (
         <button
@@ -469,7 +458,8 @@ function LastRunLine({
             summary.errors > 0 ? "text-[var(--danger)]" : "text-[var(--warn)]"
           }`}
         >
-          · {problems} {problems === 1 ? "issue" : "issues"}
+          · {t("updates.issueCount", { count: problems })}
+
         </button>
       )}
     </div>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { useI18n } from "../i18n";
 
 interface ModalDialogProps {
   title: string;
@@ -23,6 +24,7 @@ export function ModalDialog({
   widthClass = "w-[460px] max-w-[calc(100vw-32px)]",
   dataAttributes,
 }: ModalDialogProps) {
+  const { t } = useI18n();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -78,7 +80,8 @@ export function ModalDialog({
           </h3>
           <button
             type="button"
-            aria-label={`Close ${title}`}
+            aria-label={t("common.closeNamed", { name: title })}
+
             onClick={onClose}
             className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >

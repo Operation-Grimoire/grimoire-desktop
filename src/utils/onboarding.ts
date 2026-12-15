@@ -1,13 +1,14 @@
 import { isMultiLanguage, normalizeLanguage } from "./extensionFilters.ts";
+import type { MessageKey } from "../i18n/en.ts";
 
 /** First-run steps, in order. */
 export const ONBOARDING_STEPS = ["welcome", "languages", "appearance"] as const;
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
-export const ONBOARDING_STEP_TITLES: Record<OnboardingStep, string> = {
-  welcome: "Welcome to Grimoire Desktop",
-  languages: "What languages do you read?",
-  appearance: "Make it yours",
+export const ONBOARDING_STEP_TITLES: Record<OnboardingStep, MessageKey> = {
+  welcome: "onboarding.welcomeTitle",
+  languages: "onboarding.languagesTitle",
+  appearance: "onboarding.appearanceTitle",
 };
 
 /** Offered before any repository has loaded, so a new install still has something to pick from. */

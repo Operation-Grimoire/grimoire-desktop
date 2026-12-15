@@ -10,6 +10,7 @@ import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
+import { useI18n } from "./i18n";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
@@ -33,6 +34,7 @@ import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
 
 export default function App() {
+  const { t } = useI18n();
   const [state, setState] = useState<ReaderState | null>(null);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
   const [hostApi, setHostApi] = useState<string | null>(null);
@@ -412,14 +414,14 @@ export default function App() {
         </div>
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
-          <h1 className="mt-3 text-[16px] font-semibold">Could not start Grimoire engine</h1>
+          <h1 className="mt-3 text-[16px] font-semibold">{t("engine.couldNotStart")}</h1>
           <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
             {fatalError}
           </p>
           {errorDetails && (
             <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)]">
               <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                Technical details
+                {t("engine.technicalDetails")}
               </summary>
               <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[11px] text-[var(--text-muted)]">
                 {errorDetails}
@@ -433,7 +435,7 @@ export default function App() {
             className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-            {restarting ? "Restarting…" : "Retry startup"}
+            {restarting ? t("engine.restarting") : t("engine.retryStartup")}
           </button>
           {appUpdate.availableVersion && (
             <div className="mt-3 flex flex-col items-center gap-2">
@@ -466,7 +468,7 @@ export default function App() {
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
             <BookOpen className="h-5 w-5" />
           </div>
-          <div className="mt-3 text-[13px] font-medium">Starting Grimoire…</div>
+          <div className="mt-3 text-[13px] font-medium">{t("engine.starting")}</div>
         </div>
       </div>
     );
@@ -640,7 +642,7 @@ export default function App() {
             <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
             <div className="min-w-0 flex-1">
               <div className="font-medium">
-                {restarting ? "Restarting Grimoire engine…" : "Grimoire engine stopped"}
+                {restarting ? t("engine.restartingEngine") : t("engine.stopped")}
               </div>
               {engineExited && (
                 <div className="select-text truncate text-[12px] text-[var(--text-secondary)]">
@@ -655,13 +657,13 @@ export default function App() {
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-              {restarting ? "Restarting…" : "Restart"}
+              {restarting ? t("engine.restarting") : t("engine.restart")}
             </button>
           </div>
           {errorDetails && !restarting && (
             <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
               <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                Technical details
+                {t("engine.technicalDetails")}
               </summary>
               <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[10.5px] text-[var(--text-muted)]">
                 {errorDetails}
@@ -683,7 +685,8 @@ export default function App() {
           <span className="flex-1 select-text">{activeError}</span>
           <button
             type="button"
-            aria-label="Dismiss error"
+            aria-label={t("engine.dismissError")}
+
             onClick={() => {
               setRpcError(null);
               if (state.error) void rpc("clearError").catch(() => {});

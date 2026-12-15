@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isUpdateChannel, type UpdateChannel } from "./appUpdateChannel";
+import type { MessageKey } from "../i18n/en.ts";
+import { normalizeAppLocale, type AppLocalePref } from "../i18n/locales.ts";
 import { normalizeContentLanguages } from "./extensionFilters";
 import { normalizeCompletedTours } from "./guidedTours";
 import { clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudVoices";
@@ -7,17 +9,17 @@ import { clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudV
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
 export type CardSizePreset = "COMPACT" | "COMFORTABLE" | "LARGE";
 
-export const READER_WIDTH_PX: Record<ReaderWidthPreset, { px: number; label: string }> = {
-  NARROW: { px: 580, label: "Narrow" },
-  STANDARD: { px: 700, label: "Standard" },
-  WIDE: { px: 860, label: "Wide" },
-  FULL: { px: 1040, label: "Full" },
+export const READER_WIDTH_PX: Record<ReaderWidthPreset, { px: number; label: MessageKey }> = {
+  NARROW: { px: 580, label: "settings.widthNarrow" },
+  STANDARD: { px: 700, label: "settings.widthStandard" },
+  WIDE: { px: 860, label: "settings.widthWide" },
+  FULL: { px: 1040, label: "settings.widthFull" },
 };
 
-export const CARD_SIZE_MIN_PX: Record<CardSizePreset, { px: number; label: string }> = {
-  COMPACT: { px: 122, label: "Compact" },
-  COMFORTABLE: { px: 146, label: "Default" },
-  LARGE: { px: 178, label: "Large" },
+export const CARD_SIZE_MIN_PX: Record<CardSizePreset, { px: number; label: MessageKey }> = {
+  COMPACT: { px: 122, label: "cardSize.compact" },
+  COMFORTABLE: { px: 146, label: "cardSize.default" },
+  LARGE: { px: 178, label: "cardSize.large" },
 };
 
 export interface DesktopPrefs {
@@ -59,6 +61,8 @@ export interface DesktopPrefs {
   closeToTray: boolean;
   /** Browse results as a cover grid or a list, as Android's browse display mode. */
   browseView: "GRID" | "LIST";
+  /** UI language: "system" follows the OS's preferred languages, as Android's App language. */
+  appLocale: AppLocalePref;
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -91,6 +95,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   completedTours: {},
   closeToTray: false,
   browseView: "GRID",
+  appLocale: "system",
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -143,6 +148,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       completedTours: normalizeCompletedTours(rec.completedTours),
       closeToTray: rec.closeToTray === true,
       browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
+      appLocale: normalizeAppLocale(rec.appLocale),
     };
   } catch {
     return DEFAULT_PREFS;

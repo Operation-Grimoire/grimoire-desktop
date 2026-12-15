@@ -1,4 +1,5 @@
 import type { QuickView } from "../api/types";
+import { t } from "../i18n/runtime.ts";
 
 export interface QuickViewActions {
   inLibrary: boolean;
@@ -17,6 +18,8 @@ export function quickViewActions(view: QuickView, libraryKeys: ReadonlySet<strin
     inLibrary,
     canToggleLibrary: !busy && (inLibrary || (count ?? 0) > 0),
     canOpen: !busy,
-    chapters: count == null ? null : `${count.toLocaleString()} ${count === 1 ? "chapter" : "chapters"}`,
+    chapters: count == null ? null : t("common.chapterCount", { count }),
+
+
   };
 }

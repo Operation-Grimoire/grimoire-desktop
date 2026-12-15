@@ -1,17 +1,19 @@
 import { Download, RefreshCw, X } from "lucide-react";
 import type { ReaderState } from "../api/types";
 import { rpc } from "../api/client";
+import { useI18n } from "../i18n";
 
 /** Starts a library refresh, or shows its progress with a cancel control while it runs. */
 export function LibraryUpdateButton({
   state,
   categoryId = null,
-  label = "Update",
+  label,
 }: {
   state: ReaderState;
   categoryId?: number | null;
   label?: string;
 }) {
+  const { t } = useI18n();
   const progress = state.libraryUpdate;
 
   if (progress) {
@@ -20,10 +22,12 @@ export function LibraryUpdateButton({
       <div
         title={
           progress.downloading
-            ? `Downloading new chapters${progress.current ? `: ${progress.current}` : ""}`
+            ? progress.current
+              ? t("libraryUpdate.downloadingNewNamed", { title: progress.current })
+              : t("libraryUpdate.downloadingNew")
             : progress.current
-              ? `Checking ${progress.current}`
-              : "Updating library"
+              ? t("libraryUpdate.checking", { title: progress.current })
+              : t("libraryUpdate.updating")
         }
         className="relative inline-flex h-8 items-center gap-2 overflow-hidden rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] pl-3 pr-1 text-[12px] font-medium text-[var(--accent)]"
       >
@@ -37,11 +41,11 @@ export function LibraryUpdateButton({
           <RefreshCw className="relative h-3.5 w-3.5 animate-spin" />
         )}
         <span className="relative tabular-nums">
-          {progress.total > 0 ? `${progress.done}/${progress.total}` : "Starting…"}
+          {progress.total > 0 ? `${progress.done}/${progress.total}` : t("libraryUpdate.starting")}
         </span>
         <button
           type="button"
-          aria-label="Cancel library update"
+          aria-label={t("libraryUpdate.cancel")}
           onClick={() => rpc("cancelLibraryUpdate")}
           className="relative flex h-6 w-6 items-center justify-center rounded-full text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20"
         >
@@ -55,12 +59,13 @@ export function LibraryUpdateButton({
     <button
       type="button"
       disabled={state.offline}
-      title={state.offline ? "Go online to update your library" : "Check sources for new chapters"}
+      title={state.offline ? t("libraryUpdate.goOnline") : t("libraryUpdate.checkSources")}
       onClick={() => rpc("updateLibrary", { categoryId })}
       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
     >
       <RefreshCw className="h-3.5 w-3.5" />
-      {label}
+      {label ?? t("libraryUpdate.update")}
+
     </button>
   );
 }

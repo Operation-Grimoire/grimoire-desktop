@@ -17,21 +17,23 @@ import {
 import { startGuidedTour } from "./GuidedTour";
 import { ModalDialog } from "./ModalDialog";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { AppLanguageSelect } from "./AppLanguageSelect";
+import { useI18n, type MessageKey } from "../i18n";
 
-const PALETTES: { id: ColorTheme; label: string; darkDot: string; lightDot: string }[] = [
-  { id: "DEFAULT", label: "Default", darkDot: "#d0bcff", lightDot: "#6650a4" },
-  { id: "GRIMOIRE", label: "Grimoire", darkDot: "#7cffb2", lightDot: "#006c44" },
-  { id: "OCEAN", label: "Ocean", darkDot: "#82cfff", lightDot: "#00658e" },
-  { id: "SUNSET", label: "Sunset", darkDot: "#ffb59a", lightDot: "#b1400d" },
-  { id: "FOREST", label: "Forest", darkDot: "#8fd587", lightDot: "#276a2a" },
-  { id: "ROSE", label: "Rose", darkDot: "#ffb1c5", lightDot: "#b3265d" },
-  { id: "MIDNIGHT", label: "Midnight", darkDot: "#bbc3ff", lightDot: "#3c4aba" },
+const PALETTES: { id: ColorTheme; label: MessageKey; darkDot: string; lightDot: string }[] = [
+  { id: "DEFAULT", label: "palette.default", darkDot: "#d0bcff", lightDot: "#6650a4" },
+  { id: "GRIMOIRE", label: "palette.grimoire", darkDot: "#7cffb2", lightDot: "#006c44" },
+  { id: "OCEAN", label: "palette.ocean", darkDot: "#82cfff", lightDot: "#00658e" },
+  { id: "SUNSET", label: "palette.sunset", darkDot: "#ffb59a", lightDot: "#b1400d" },
+  { id: "FOREST", label: "palette.forest", darkDot: "#8fd587", lightDot: "#276a2a" },
+  { id: "ROSE", label: "palette.rose", darkDot: "#ffb1c5", lightDot: "#b3265d" },
+  { id: "MIDNIGHT", label: "palette.midnight", darkDot: "#bbc3ff", lightDot: "#3c4aba" },
 ];
 
-const THEME_MODES: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
-  { id: "SYSTEM", label: "System", icon: Monitor },
-  { id: "LIGHT", label: "Light", icon: Sun },
-  { id: "DARK", label: "Dark", icon: Moon },
+const THEME_MODES: { id: ThemeMode; label: MessageKey; icon: typeof Sun }[] = [
+  { id: "SYSTEM", label: "theme.system", icon: Monitor },
+  { id: "LIGHT", label: "theme.light", icon: Sun },
+  { id: "DARK", label: "theme.dark", icon: Moon },
 ];
 
 export function WelcomeModal({
@@ -44,6 +46,7 @@ export function WelcomeModal({
   /** Ends onboarding for good, whether finished or skipped. */
   onDismiss: () => void;
 }) {
+  const { t } = useI18n();
   const [index, setIndex] = useState(0);
   const step = ONBOARDING_STEPS[index];
   const last = isLastOnboardingStep(index);
@@ -85,7 +88,7 @@ export function WelcomeModal({
 
   return (
     <ModalDialog
-      title={ONBOARDING_STEP_TITLES[step]}
+      title={t(ONBOARDING_STEP_TITLES[step])}
       onClose={onDismiss}
       widthClass="w-[560px] max-w-[calc(100vw-32px)]"
       dataAttributes={{ "data-onboarding": step }}
@@ -103,7 +106,7 @@ export function WelcomeModal({
               ))}
             </div>
             <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
-              Step {index + 1} of {ONBOARDING_STEPS.length}
+              {t("onboarding.stepProgress", { current: index + 1, total: ONBOARDING_STEPS.length })}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -113,17 +116,17 @@ export function WelcomeModal({
                 onClick={onDismiss}
                 className="h-8.5 rounded-full px-3 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               >
-                Skip
+                {t("onboarding.skip")}
               </button>
             )}
             {index > 0 && (
               <button
                 type="button"
                 onClick={goBack}
-                title="Back (Alt+←)"
+                title={t("onboarding.backKey")}
                 className="h-8.5 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                Back
+                {t("common.back")}
               </button>
             )}
             {last && (
@@ -135,16 +138,16 @@ export function WelcomeModal({
                 }}
                 className="h-8.5 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
-                Take a quick tour
+                {t("onboarding.takeTour")}
               </button>
             )}
             <button
               type="button"
               onClick={goNext}
-              title={last ? undefined : "Next (Alt+→)"}
+              title={last ? undefined : t("onboarding.nextKey")}
               className="h-8.5 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
             >
-              {last ? "Start reading" : "Next"}
+              {last ? t("onboarding.startReading") : t("common.next")}
             </button>
           </div>
         </>
@@ -164,13 +167,14 @@ const actionCard =
   "flex flex-col items-start gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3 text-left transition-colors hover:border-[var(--accent)]/60 hover:bg-[var(--bg-surface-hover)] disabled:opacity-45";
 
 function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () => void }) {
+  const { t } = useI18n();
   const handleRestoreBackup = async () => {
     if (state.busy) return;
     const selected = await open({
-      title: "Select Grimoire backup",
+      title: t("onboarding.selectBackup"),
       multiple: false,
       directory: false,
-      filters: [{ name: "Grimoire backup", extensions: ["gz", "json"] }],
+      filters: [{ name: t("backup.fileType"), extensions: ["gz", "json"] }],
     });
     if (typeof selected === "string" && selected) {
       onDismiss();
@@ -183,10 +187,10 @@ function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () =
   const handleImportBook = async () => {
     if (state.busy) return;
     const selected = await open({
-      title: "Import EPUB or TXT",
+      title: t("onboarding.importTitle"),
       multiple: false,
       directory: false,
-      filters: [{ name: "Books", extensions: ["epub", "txt"] }],
+      filters: [{ name: t("onboarding.booksFilter"), extensions: ["epub", "txt"] }],
     });
     if (typeof selected === "string" && selected) {
       onDismiss();
@@ -201,21 +205,28 @@ function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () =
           <BookOpen className="h-5 w-5" />
         </div>
         <div>
-          <div className="text-[14px] font-semibold text-[var(--text-primary)]">Your local-first novel library</div>
+          <div className="text-[14px] font-semibold text-[var(--text-primary)]">{t("onboarding.heroTitle")}</div>
           <p className="mt-0.5 text-[12.5px] leading-snug text-[var(--text-secondary)]">
-            Read web novels from community extensions, import local EPUB &amp; TXT books, and listen with built-in
-            read-aloud. Two quick choices next: the languages you read and how Grimoire looks.
+            {t("onboarding.heroBody")}
           </p>
         </div>
       </div>
 
+      <section className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 px-3.5 py-3">
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium text-[var(--text-primary)]">{t("onboarding.appLanguage")}</div>
+          <div className="text-[11.5px] text-[var(--text-secondary)]">{t("onboarding.appLanguageHint")}</div>
+        </div>
+        <AppLanguageSelect />
+      </section>
+
       <section>
-        <div className={`mb-2 ${sectionLabel}`}>Already using Grimoire?</div>
+        <div className={`mb-2 ${sectionLabel}`}>{t("onboarding.alreadyUsing")}</div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <button type="button" disabled={state.busy} onClick={() => void handleRestoreBackup()} className={actionCard}>
             <Download className="h-4 w-4 text-[var(--accent)]" />
-            <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">Restore backup</div>
-            <div className="text-[11.5px] text-[var(--text-secondary)]">Bring your library over from Android</div>
+            <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">{t("onboarding.restoreBackup")}</div>
+            <div className="text-[11.5px] text-[var(--text-secondary)]">{t("onboarding.restoreHint")}</div>
           </button>
           <button
             type="button"
@@ -228,26 +239,28 @@ function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () =
             className={actionCard}
           >
             <Puzzle className="h-4 w-4 text-[var(--accent)]" />
-            <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">Add sources</div>
-            <div className="text-[11.5px] text-[var(--text-secondary)]">Install extensions from repositories</div>
+            <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">{t("onboarding.addSources")}</div>
+            <div className="text-[11.5px] text-[var(--text-secondary)]">{t("onboarding.addSourcesHint")}</div>
           </button>
           <button type="button" disabled={state.busy} onClick={() => void handleImportBook()} className={actionCard}>
             <FileUp className="h-4 w-4 text-[var(--accent)]" />
-            <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">Import EPUB/TXT</div>
-            <div className="text-[11.5px] text-[var(--text-secondary)]">Read local books offline</div>
+            <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">{t("onboarding.importBook")}</div>
+            <div className="text-[11.5px] text-[var(--text-secondary)]">{t("onboarding.importHint")}</div>
           </button>
         </div>
       </section>
 
       <p className="text-[11.5px] text-[var(--text-muted)]">
-        Press <kbd className="rounded border border-[var(--border-strong)] px-1 font-mono text-[10.5px]">?</kbd> from
-        the main screen for keyboard shortcuts.
+        {t("onboarding.shortcutsBefore")}{" "}
+        <kbd className="rounded border border-[var(--border-strong)] px-1 font-mono text-[10.5px]">?</kbd>{" "}
+        {t("onboarding.shortcutsAfter")}
       </p>
     </div>
   );
 }
 
 function LanguagesStep({ state }: { state: ReaderState }) {
+  const { t } = useI18n();
   const [prefs, updatePrefs] = useDesktopPrefs();
   const selected = prefs.contentLanguages;
   const languages = onboardingLanguages(
@@ -265,13 +278,12 @@ function LanguagesStep({ state }: { state: ReaderState }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-[12.5px] leading-snug text-[var(--text-secondary)]">
-        Extensions and Browse are filtered to these. Leave everything unticked to show every language. Multi-language
-        sources always show, and you can change this later from the Extensions filter.
+        {t("onboarding.languagesHelper")}
       </p>
       <div className="flex items-center justify-between">
-        <span className={sectionLabel}>Content languages</span>
+        <span className={sectionLabel}>{t("onboarding.contentLanguages")}</span>
         <span className="text-[11.5px] text-[var(--text-muted)]">
-          {selected.length === 0 ? "All languages" : `${selected.length} selected`}
+          {selected.length === 0 ? t("onboarding.allLanguages") : t("common.selectedCount", { count: selected.length })}
         </span>
       </div>
       <div className="flex max-h-[260px] flex-wrap gap-1.5 overflow-y-auto pr-1">
@@ -282,7 +294,7 @@ function LanguagesStep({ state }: { state: ReaderState }) {
           className={chip(selected.length === 0)}
         >
           {selected.length === 0 && <Check className="h-3 w-3" />}
-          All languages
+          {t("onboarding.allLanguages")}
         </button>
         {languages.map((code) => {
           const active = selected.includes(code);
@@ -305,17 +317,18 @@ function LanguagesStep({ state }: { state: ReaderState }) {
 }
 
 function AppearanceStep({ state, resolvedDark }: { state: ReaderState; resolvedDark: boolean }) {
+  const { t } = useI18n();
   const [prefs, updatePrefs] = useDesktopPrefs();
   const { appearance } = state;
 
   return (
     <div className="flex flex-col gap-5">
       <p className="text-[12.5px] leading-snug text-[var(--text-secondary)]">
-        Choose light or dark mode and your favourite palette. You can change this anytime in Settings.
+        {t("onboarding.appearanceHelper")}
       </p>
 
       <section>
-        <div className={`mb-2 ${sectionLabel}`}>Theme</div>
+        <div className={`mb-2 ${sectionLabel}`}>{t("onboarding.theme")}</div>
         <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
           {THEME_MODES.map(({ id, label, icon: Icon }) => (
             <button
@@ -330,14 +343,14 @@ function AppearanceStep({ state, resolvedDark }: { state: ReaderState; resolvedD
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
-              {label}
+              {t(label)}
             </button>
           ))}
         </div>
       </section>
 
       <section>
-        <div className={`mb-2 ${sectionLabel}`}>Palette</div>
+        <div className={`mb-2 ${sectionLabel}`}>{t("onboarding.palette")}</div>
         <div className="flex flex-wrap gap-1.5">
           {PALETTES.map((p) => {
             const active = appearance.colorTheme === p.id;
@@ -354,7 +367,7 @@ function AppearanceStep({ state, resolvedDark }: { state: ReaderState; resolvedD
                 }`}
               >
                 <span className="h-3 w-3 rounded-full" style={{ backgroundColor: resolvedDark ? p.darkDot : p.lightDot }} />
-                <span>{p.label}</span>
+                <span>{t(p.label)}</span>
                 {active && <Check className="h-3 w-3" />}
               </button>
             );
@@ -364,11 +377,11 @@ function AppearanceStep({ state, resolvedDark }: { state: ReaderState; resolvedD
 
       <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 px-3.5 py-3">
         <div>
-          <div className="text-[13px] font-medium text-[var(--text-primary)]">Pure black dark mode</div>
-          <div className="text-[11.5px] text-[var(--text-secondary)]">True black surfaces while in dark mode.</div>
+          <div className="text-[13px] font-medium text-[var(--text-primary)]">{t("onboarding.pureBlack")}</div>
+          <div className="text-[11.5px] text-[var(--text-secondary)]">{t("onboarding.pureBlackHint")}</div>
         </div>
         <ToggleSwitch
-          label="Pure black dark mode"
+          label={t("onboarding.pureBlack")}
           checked={prefs.amoledBlack}
           onChange={(amoledBlack) => updatePrefs({ amoledBlack })}
         />
@@ -383,12 +396,13 @@ function AppearanceStep({ state, resolvedDark }: { state: ReaderState; resolvedD
           <Compass className="h-4 w-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">Chronicles of the Astral Archive</div>
-          <div className="text-[11.5px] text-[var(--text-secondary)]">Chapter 42 of 64 · Reading</div>
+          <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">{t("onboarding.previewTitle")}</div>
+          <div className="text-[11.5px] text-[var(--text-secondary)]">{t("onboarding.previewMeta")}</div>
         </div>
         <span className="rounded-full bg-[var(--accent)] px-3 py-1 text-[11.5px] font-medium text-[var(--accent-fg)]">
-          Resume
+          {t("onboarding.previewResume")}
         </span>
+
       </div>
     </div>
   );

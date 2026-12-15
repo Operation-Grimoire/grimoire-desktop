@@ -1,11 +1,13 @@
+import type { MessageKey } from "../i18n/en.ts";
+
 /** Update channels, from the most to the least tested. The shell accepts only these names. */
 export const UPDATE_CHANNELS = ["stable", "beta", "alpha"] as const;
 export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
 
-export const UPDATE_CHANNEL_INFO: Record<UpdateChannel, { label: string; description: string }> = {
-  stable: { label: "Stable", description: "Finished releases only." },
-  beta: { label: "Beta", description: "Beta builds, release candidates and stable releases." },
-  alpha: { label: "Alpha", description: "Every new build, including beta and stable releases." },
+export const UPDATE_CHANNEL_INFO: Record<UpdateChannel, { label: MessageKey; description: MessageKey }> = {
+  stable: { label: "settings.channelStable", description: "settings.channelStableHint" },
+  beta: { label: "settings.channelBeta", description: "settings.channelBetaHint" },
+  alpha: { label: "settings.channelAlpha", description: "settings.channelAlphaHint" },
 };
 
 export function isUpdateChannel(value: unknown): value is UpdateChannel {

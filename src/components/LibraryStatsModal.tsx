@@ -3,13 +3,14 @@ import { BookOpen, CheckCircle2, Download, Library, Star } from "lucide-react";
 import type { ReaderState } from "../api/types";
 import { ModalDialog } from "./ModalDialog";
 import { totalOf } from "../utils/libraryFilters";
+import { useI18n, type MessageKey } from "../i18n";
 
-const STATUS_META: Record<string, { label: string; color: string }> = {
-  ONGOING: { label: "Ongoing", color: "var(--accent)" },
-  COMPLETED: { label: "Completed", color: "#22c55e" },
-  ON_HIATUS: { label: "On hiatus", color: "var(--warn)" },
-  CANCELLED: { label: "Cancelled", color: "var(--danger)" },
-  UNKNOWN: { label: "Unknown", color: "var(--text-muted)" },
+const STATUS_META: Record<string, { label: MessageKey; color: string }> = {
+  ONGOING: { label: "status.ongoing", color: "var(--accent)" },
+  COMPLETED: { label: "status.completed", color: "#22c55e" },
+  ON_HIATUS: { label: "status.onHiatus", color: "var(--warn)" },
+  CANCELLED: { label: "status.cancelled", color: "var(--danger)" },
+  UNKNOWN: { label: "status.unknown", color: "var(--text-muted)" },
 };
 
 export function LibraryStatsModal({
@@ -22,6 +23,7 @@ export function LibraryStatsModal({
   includeLockedInTotals: boolean;
   onClose: () => void;
 }) {
+  const { t, lang } = useI18n();
   const stats = useMemo(() => {
     const books = state.library;
     let readableChapters = 0;
@@ -36,7 +38,7 @@ export function LibraryStatsModal({
     const sourceCounts = new Map<string, number>();
 
     const sourceNames = new Map<string, string>();
-    sourceNames.set("0", "Local books");
+    sourceNames.set("0", t("stats.localBooks"));
     for (const s of state.sources) {
       sourceNames.set(s.sourceId, s.name);
     }
@@ -54,7 +56,7 @@ export function LibraryStatsModal({
       const st = b.novel.status || "UNKNOWN";
       statusCounts.set(st, (statusCounts.get(st) ?? 0) + 1);
 
-      const sName = sourceNames.get(b.sourceId) ?? `Source ${b.sourceId.slice(0, 6)}`;
+      const sName = sourceNames.get(b.sourceId) ?? t("stats.sourceFallback", { id: b.sourceId.slice(0, 6) });
       sourceCounts.set(sName, (sourceCounts.get(sName) ?? 0) + 1);
 
       const seenGenres = new Set<string>();
@@ -101,11 +103,11 @@ export function LibraryStatsModal({
       extraSourceCount,
       byStatus,
     };
-  }, [state.library, state.sources, includeLockedInTotals]);
+  }, [state.library, state.sources, includeLockedInTotals, t]);
 
   return (
     <ModalDialog
-      title="Library statistics"
+      title={t("stats.title")}
       onClose={onClose}
       widthClass="w-[560px] max-w-[calc(100vw-32px)]"
     >
@@ -114,31 +116,31 @@ export function LibraryStatsModal({
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
           <StatCard
             icon={Library}
-            label="Novels"
-            value={stats.totalBooks.toLocaleString()}
-            sub={`${stats.completedBooks} caught up`}
+            label={t("stats.novels")}
+            value={stats.totalBooks.toLocaleString(lang)}
+            sub={t("stats.caughtUp", { count: stats.completedBooks })}
           />
           <StatCard
             icon={BookOpen}
-            label="Chapters read"
-            value={stats.readChapters.toLocaleString()}
-            sub={`of ${stats.readableChapters.toLocaleString()} (${stats.completionPct}%)`}
+            label={t("stats.chaptersRead")}
+            value={stats.readChapters.toLocaleString(lang)}
+            sub={t("stats.ofTotal", { total: stats.readableChapters.toLocaleString(lang), percent: stats.completionPct })}
           />
           <StatCard
             icon={Download}
-            label="Saved offline"
-            value={stats.downloadedChapters.toLocaleString()}
+            label={t("stats.savedOffline")}
+            value={stats.downloadedChapters.toLocaleString(lang)}
             sub={
               stats.readableChapters > 0
-                ? `${Math.min(100, Math.round((stats.downloadedChapters / stats.readableChapters) * 100))}% of chapters`
+                ? t("stats.percentOfChapters", { percent: Math.min(100, Math.round((stats.downloadedChapters / stats.readableChapters) * 100)) })
                 : "0%"
             }
           />
           <StatCard
             icon={Star}
-            label="Avg rating"
-            value={stats.avgRating ? `${stats.avgRating}/10` : "—"}
-            sub={stats.ratedCount > 0 ? `${stats.ratedCount} rated` : "No ratings yet"}
+            label={t("stats.avgRating")}
+            value={stats.avgRating ? t("stats.ratingValue", { rating: stats.avgRating }) : "—"}
+            sub={stats.ratedCount > 0 ? t("stats.ratedCount", { count: stats.ratedCount }) : t("stats.noRatings")}
           />
         </div>
 
@@ -148,7 +150,7 @@ export function LibraryStatsModal({
             <div className="flex items-center justify-between text-[12px]">
               <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
                 <CheckCircle2 className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Overall reading progress
+                {t("stats.overallProgress")}
               </span>
               <span className="font-semibold tabular-nums text-[var(--accent)]">
                 {stats.completionPct}%
@@ -167,7 +169,7 @@ export function LibraryStatsModal({
         {stats.byStatus.length > 0 && (
           <section>
             <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              By publication status
+              {t("stats.byStatus")}
             </h4>
             <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[var(--bg-surface)]">
               {stats.byStatus.map(([status, count]) => {
@@ -176,7 +178,7 @@ export function LibraryStatsModal({
                 return (
                   <div
                     key={status}
-                    title={`${meta.label}: ${count}`}
+                    title={`${t(meta.label)}: ${count}`}
                     style={{ width: `${pct}%`, backgroundColor: meta.color }}
                     className="h-full first:rounded-l-full last:rounded-r-full"
                   />
@@ -192,7 +194,7 @@ export function LibraryStatsModal({
                       className="h-2 w-2 rounded-full"
                       style={{ backgroundColor: meta.color }}
                     />
-                    <span>{meta.label}</span>
+                    <span>{t(meta.label)}</span>
                     <span className="font-medium tabular-nums text-[var(--text-primary)]">{count}</span>
                   </span>
                 );
@@ -205,20 +207,20 @@ export function LibraryStatsModal({
         {stats.bySource.length > 0 && (
           <section>
             <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Sources
+              {t("stats.sources")}
             </h4>
             <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
               {stats.bySource.map(([name, count]) => (
                 <div key={name} className="flex items-center justify-between gap-3 px-3.5 py-2 text-[12.5px]">
                   <span className="truncate text-[var(--text-primary)]">{name}</span>
                   <span className="shrink-0 tabular-nums text-[var(--text-secondary)]">
-                    {count} {count === 1 ? "novel" : "novels"}
+                    {t("common.novelCount", { count })}
                   </span>
                 </div>
               ))}
               {stats.extraSourceCount > 0 && (
                 <div className="px-3.5 py-2 text-[12px] text-[var(--text-muted)]">
-                  +{stats.extraSourceCount} more {stats.extraSourceCount === 1 ? "source" : "sources"}
+                  {t("stats.moreSources", { count: stats.extraSourceCount })}
                 </div>
               )}
             </div>
@@ -229,7 +231,8 @@ export function LibraryStatsModal({
         {stats.topGenres.length > 0 && (
           <section>
             <h4 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Top genres
+              {t("stats.topGenres")}
+
             </h4>
             <div className="flex flex-wrap gap-1.5">
               {stats.topGenres.map(([genre, count]) => (

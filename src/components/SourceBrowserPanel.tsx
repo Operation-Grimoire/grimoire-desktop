@@ -10,6 +10,7 @@ import {
   subscribeSourceBrowser,
 } from "../api/sourceBrowser";
 import { useToast } from "./Toast";
+import { t as translate, useI18n } from "../i18n";
 
 const CARD =
   "fixed bottom-4 right-4 z-40 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-xl border bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl animate-modal-enter";
@@ -29,6 +30,7 @@ export function challengeLabel(state: ReaderState, site: string): string {
  */
 export function SourceBrowserPanel({ state }: { state: ReaderState }) {
   const { showToast } = useToast();
+  const { t } = useI18n();
   const session = useSyncExternalStore(subscribeSourceBrowser, getSourceBrowserSession);
   const challenge = state.browserChallenge ?? null;
   const challengeRef = useRef(challenge);
@@ -45,18 +47,18 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         showToast(event.error, "error", 6000);
         return;
       }
-      const label = closed?.label ?? event.sites[0] ?? "the source";
+      const t = translate;
+      const label = closed?.label ?? event.sites[0] ?? t("sourceBrowser.theSource");
       const pending = challengeRef.current;
       if (closed?.purpose === "verify" && pending && event.sites.includes(pending.site)) {
         // Nothing changed (closed before the check was solved, or the session was discarded): keep the card.
         if (event.changed === 0) {
-          showToast(`No new cookies from ${label}, so the browser check is still needed.`, "info");
+          showToast(t("sourceBrowser.noNewCookies", { source: label }), "info");
           return;
         }
         // The starting cookies could not be read, so a solved check cannot be told apart: keep the card.
         if (event.changed === null) {
-          const next = pending.retryable ? "choose Retry" : "close the card and try again";
-          showToast(`Saved the ${label} session. If you passed the check, ${next}.`, "info", 6000);
+          showToast(t(pending.retryable ? "sourceBrowser.savedRetry" : "sourceBrowser.savedTryAgain", { source: label }), "info", 6000);
           return;
         }
         if (pending.retryable) {
@@ -64,15 +66,15 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         } else {
           void rpc("dismissBrowserChallenge").catch(() => {});
           if (errorRef.current && errorRef.current === pending.error) void rpc("clearError").catch(() => {});
-          showToast(`Browser check saved for ${label}. Try again.`, "success");
+          showToast(t("sourceBrowser.checkSaved", { source: label }), "success");
         }
         return;
       }
       if (closed?.purpose === "login") {
         const saved = event.changed === null ? event.imported > 0 : event.changed > 0;
-        showToast(saved ? `Saved your sign-in for ${label}` : `Nothing new was saved for ${label}`, saved ? "success" : "info");
+        showToast(t(saved ? "sourceBrowser.signInSaved" : "sourceBrowser.nothingSaved", { source: label }), saved ? "success" : "info");
       } else if (event.imported > 0) {
-        showToast(`Saved the ${label} session`, "success");
+        showToast(t("sourceBrowser.sessionSaved", { source: label }), "success");
       }
     });
   }, [showToast]);
@@ -87,11 +89,11 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
             <div className="text-[12px] text-[var(--text-secondary)]">
               {session.purpose === "verify"
                 ? challenge?.retryable
-                  ? "Complete the check in the browser window. Grimoire tries again when you close it."
-                  : "Complete the check in the browser window, then close it and try again."
+                  ? t("sourceBrowser.verifyRetry")
+                  : t("sourceBrowser.verifyManual")
                 : session.purpose === "login"
-                  ? "Sign in using the browser window. Grimoire saves your sign-in when you close it."
-                  : "Grimoire saves this site's cookies when you close the browser window."}
+                  ? t("sourceBrowser.loginHint")
+                  : t("sourceBrowser.browseHint")}
             </div>
           </div>
         </div>
@@ -109,7 +111,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
             }}
           >
             <Check className="h-3.5 w-3.5" />
-            {finishing ? "Saving…" : "Done"}
+            {finishing ? t("sourceBrowser.saving") : t("common.done")}
           </button>
         </div>
       </div>
@@ -123,17 +125,17 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       <div className="flex items-start gap-3">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
         <div className="min-w-0 flex-1">
-          <div className="font-medium">Browser check</div>
+          <div className="font-medium">{t("sourceBrowser.checkTitle")}</div>
           <div className="text-[12px] text-[var(--text-secondary)]">
-            {label} is protected by a Cloudflare check that Grimoire couldn't pass on its own.{" "}
+            {t("sourceBrowser.checkDescription", { source: label })}{" "}
             {challenge.retryable
-              ? "Verify in the browser window, and Grimoire tries again when you close it."
-              : "Verify in the browser window, then try again."}
+              ? t("sourceBrowser.checkRetry")
+              : t("sourceBrowser.checkManual")}
           </div>
         </div>
         <button
           type="button"
-          aria-label="Dismiss browser check"
+          aria-label={t("sourceBrowser.dismissCheck")}
           onClick={() => {
             void rpc("dismissBrowserChallenge").catch(() => {});
             // Only the error this check replaced; an unrelated one stays.
@@ -148,7 +150,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         {challenge.retryable && (
           <button type="button" className={SECONDARY} onClick={() => void rpc("retryBrowserChallenge").catch(() => {})}>
             <RotateCw className="h-3.5 w-3.5" />
-            Retry
+            {t("common.retry")}
           </button>
         )}
         <button
@@ -159,7 +161,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
             setOpening(true);
             openSourceBrowser({
               url: challenge.url,
-              title: `Verify ${label}`,
+              title: t("sourceBrowser.verifyTitle", { source: label }),
               sites: [challenge.site],
               purpose: "verify",
               label,
@@ -169,7 +171,8 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
           }}
         >
           <Globe className="h-3.5 w-3.5" />
-          Verify in browser
+          {t("sourceBrowser.verifyInBrowser")}
+
         </button>
       </div>
     </div>
