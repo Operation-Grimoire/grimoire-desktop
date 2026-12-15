@@ -780,6 +780,7 @@ export function ReaderView({
               onClick={toggleReadAloud}
               title="Read aloud (R)"
               aria-label="Read aloud"
+              data-tour="reader-read-aloud"
               aria-pressed={ttsOpen}
               className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                 ttsOpen ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
@@ -797,6 +798,7 @@ export function ReaderView({
             }}
             title="Chapters (C)"
             aria-label="Chapters"
+            data-tour="reader-chapters"
             className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
               showToc ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
             }`}
@@ -809,6 +811,7 @@ export function ReaderView({
             disabled={state.busy}
             title={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
             aria-label={ordered[currentIdx]?.read ? "Mark as unread" : "Mark as read"}
+            data-tour="reader-mark-read"
             onClick={() => {
               const nextRead = !ordered[currentIdx]?.read;
               autoMarkedFor.current = chapterKey;
@@ -851,6 +854,7 @@ export function ReaderView({
               setShowToc(false);
             }}
             title="Typography & reader settings (T)"
+            data-tour="reader-settings"
             className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
               showSettings ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
             }`}
@@ -1377,6 +1381,7 @@ export function ReaderView({
               <button
                 type="button"
                 disabled={!nextChapter || state.busy}
+                data-tour="reader-next"
                 onClick={() => navigateChapter("readNext")}
                 className="inline-flex h-10 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-30"
               >

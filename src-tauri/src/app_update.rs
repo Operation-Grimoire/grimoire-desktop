@@ -14,6 +14,41 @@ use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 const STATE_ERROR: &str = "Update state is unavailable.";
 
+/// Every channel feed lives on the `update-feed` release, one manifest per channel.
+const FEED_BASE: &str = "https://github.com/Operation-Grimoire/grimoire-desktop/releases/download/update-feed";
+
+/// The update channels a user can follow. Names arrive from the webview, so only these are accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateChannel {
+    Stable,
+    Beta,
+    Alpha,
+}
+
+impl UpdateChannel {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "stable" => Some(Self::Stable),
+            "beta" => Some(Self::Beta),
+            "alpha" => Some(Self::Alpha),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+            Self::Alpha => "alpha",
+        }
+    }
+
+    fn feed_url(self) -> tauri::Url {
+        tauri::Url::parse(&format!("{FEED_BASE}/{}.json", self.name()))
+            .expect("channel feed URLs are static and valid")
+    }
+}
+
 #[derive(Default)]
 pub struct AppUpdates {
     available: Mutex<Option<Update>>,
@@ -26,6 +61,15 @@ pub struct AppVersion {
     version: String,
     /// False for development builds and bare binaries, which have no installer to replace them.
     can_update: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateCheck {
+    /// The newer version on the channel, if any.
+    version: Option<String>,
+    /// False when the channel has no feed yet, which is reported as "nothing to install".
+    channel_published: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -70,14 +114,16 @@ pub fn get_app_version(app: AppHandle) -> AppVersion {
     }
 }
 
-/// Returns the newer version on the update feed, if any.
+/// Looks for a newer version on the chosen channel's feed.
 #[tauri::command]
 pub async fn check_app_update(
     app: AppHandle,
     updates: State<'_, AppUpdates>,
-) -> Result<Option<String>, String> {
+    channel: String,
+) -> Result<AppUpdateCheck, String> {
+    let channel = UpdateChannel::parse(&channel).ok_or("Unknown update channel.")?;
     if !can_update() {
-        return Ok(None);
+        return Ok(AppUpdateCheck { version: None, channel_published: true });
     }
     let hook_app = app.clone();
     let update = app
@@ -97,15 +143,22 @@ pub async fn check_app_update(
             }
             hook_app.cleanup_before_exit();
         })
+        .endpoints(vec![channel.feed_url()])
+        .map_err(|e| describe(&e))?
         .build()
         .map_err(|e| describe(&e))?
         .check()
-        .await
-        .map_err(|e| describe(&e))?;
+        .await;
 
+    let (update, channel_published) = match update {
+        Ok(update) => (update, true),
+        // The feed answered without a manifest: the channel has no release yet.
+        Err(Error::ReleaseNotFound) => (None, false),
+        Err(error) => return Err(describe(&error)),
+    };
     let version = update.as_ref().map(|u| u.version.clone());
     *updates.available.lock().map_err(|_| STATE_ERROR)? = update;
-    Ok(version)
+    Ok(AppUpdateCheck { version, channel_published })
 }
 
 /// Downloads the update found by the last check and verifies its signature.
@@ -196,5 +249,25 @@ mod tests {
         assert!(describe(&mismatch).contains("signature"));
         assert!(describe(&Error::MissingSignedVersion).contains("signature"));
         assert!(describe(&Error::ReleaseNotFound).contains("connection"));
+    }
+
+    #[test]
+    fn only_known_channels_are_accepted() {
+        assert_eq!(UpdateChannel::parse("stable"), Some(UpdateChannel::Stable));
+        assert_eq!(UpdateChannel::parse("beta"), Some(UpdateChannel::Beta));
+        assert_eq!(UpdateChannel::parse("alpha"), Some(UpdateChannel::Alpha));
+        for bad in ["", "Alpha", "nightly", "alpha/../stable", "../alpha", "alpha.json", " alpha"] {
+            assert_eq!(UpdateChannel::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn each_channel_reads_its_own_feed() {
+        for (name, file) in [("stable", "stable.json"), ("beta", "beta.json"), ("alpha", "alpha.json")] {
+            let url = UpdateChannel::parse(name).unwrap().feed_url();
+            assert_eq!(url.as_str(), format!("{FEED_BASE}/{file}"));
+            assert_eq!(url.host_str(), Some("github.com"));
+            assert_eq!(url.scheme(), "https");
+        }
     }
 }

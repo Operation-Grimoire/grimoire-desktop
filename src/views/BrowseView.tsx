@@ -103,6 +103,7 @@ export function BrowseView({
                   title="Pin source to top"
                   aria-label="Pin source to top"
                   aria-pressed={currentSourcePinned}
+                  data-tour="browse-pin"
                   onClick={togglePinCurrentSource}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
                     currentSourcePinned
@@ -113,7 +114,7 @@ export function BrowseView({
                   {currentSourcePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                 </button>
               )}
-              <div className="relative flex items-center">
+              <div className="relative flex items-center" data-tour="browse-sources">
                 <select
                   aria-label="Select source"
                   value={state.globalSearch ? "all" : state.browseSource ?? ""}
@@ -427,7 +428,7 @@ function GlobalSearchPanel({
   const results = search.results.filter((result) => result.novels.length > 0 || result.error);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3"
+      <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3" data-tour="browse-search"
         onSubmit={(event) => {
           event.preventDefault();
           if (query.trim()) void rpc("searchAllSources", { query: query.trim(), languages: contentLanguages });
