@@ -1,0 +1,37 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.sync.SyncSchema
+import java.sql.Connection
+
+/**
+ * The tables sync adds to the desktop database: reading-core's store ([SyncSchema]) and two
+ * the desktop mirror keeps. Nothing reads or writes them until sync is set up on this computer.
+ * Every statement is `IF NOT EXISTS`, so running them again changes nothing.
+ */
+internal object DesktopSyncSchema {
+    val statements: List<String> = SyncSchema.statements + listOf(
+        // Library rows that changed and are not yet queued as edits. Append only. A row is named by
+        // its key, not a row id: `books` has a composite key, and chapters live in its metadata.
+        """
+        CREATE TABLE IF NOT EXISTS sync_changes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+            kind TEXT NOT NULL,
+            field TEXT NOT NULL,
+            at INTEGER NOT NULL,
+            source_id INTEGER,
+            novel_url TEXT,
+            chapter_url TEXT,
+            category_id INTEGER
+        )
+        """,
+        // The sync id (cat_…) of each category row that has one. Row ids differ between devices.
+        """
+        CREATE TABLE IF NOT EXISTS sync_category_rows (
+            local_id INTEGER PRIMARY KEY NOT NULL,
+            id TEXT NOT NULL UNIQUE
+        )
+        """,
+    ).map { it.trimIndent() }
+
+    fun create(db: Connection) = statements.forEach { db.execute(it) }
+}

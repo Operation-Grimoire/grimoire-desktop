@@ -1,0 +1,166 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.SyncSchema
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Path
+import java.sql.Connection
+import java.sql.DriverManager
+
+class SyncSchemaMigrationTest {
+    @get:Rule
+    val temp = TemporaryFolder()
+
+    private val first = NovelKey(7L, "/novel/1")
+    private val second = NovelKey(7L, "/novel/2")
+    private val chapters = listOf(Chapter("/c/1", "One", 1L, 1f), Chapter("/c/2", "Two", 2L, 2f))
+
+    @Test
+    fun versionEightMovesSyncedFieldsIntoColumnsAndKeepsEverythingElse() {
+        val dir = temp.newFolder().toPath()
+        val before = LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN, author = "A"), chapters)
+            library.remember(second, Novel(second.url, "Second", Language.EN), chapters)
+            val shelf = library.createCategory("Shelf").single().id
+            library.deleteCategory(library.createCategory("Doomed").last().id)
+            library.favorite(first, true)
+            library.updateBookMetadata(first) {
+                it.copy(categoryId = shelf, userRating = 8, overrides = it.overrides.copy(
+                    title = "Mine", author = "Me", description = "Kept in JSON"))
+            }
+            library.allBooks().associateBy { it.key }
+        }
+        downgradeToVersionEight(dir)
+
+        LocalLibrary(dir).use { library ->
+            val after = library.allBooks().associateBy { it.key }
+            assertEquals(before, after)
+            val book = after.getValue(first)
+            assertTrue(book.favorite)
+            assertEquals(8, book.userRating)
+            assertEquals("Mine", book.overrides.title)
+            assertEquals("Me", book.overrides.author)
+            assertEquals("Kept in JSON", book.overrides.description)
+            assertFalse(after.getValue(second).favorite)
+
+            library.extensionRead { db ->
+                assertEquals(9L, db.scalar("PRAGMA user_version"))
+                val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
+                    "FROM books WHERE novel_url=?", first.url) { r ->
+                    listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
+                }.single()
+                assertEquals(listOf(1L, book.categoryId, 8L, "Mine", "Me"), row.take(5))
+                // One home for each synced value: the JSON no longer carries them.
+                val metadata = JSONObject(row[5] as String)
+                for (field in listOf("favorite", "categoryId", "userRating")) assertFalse(field, metadata.has(field))
+                val overrides = metadata.getJSONObject("overrides")
+                assertFalse(overrides.has("title") || overrides.has("author"))
+                assertEquals("Kept in JSON", overrides.getString("description"))
+                assertSyncTables(db)
+            }
+            // The rebuilt table keeps its ids and never reuses a deleted one.
+            val shelf = library.categories().single()
+            assertEquals(book.categoryId, shelf.id)
+            assertEquals(shelf.id + 2, library.createCategory("Fresh").last().id)
+        }
+    }
+
+    @Test
+    fun theUserCannotNameTwoCategoriesAlikeButSyncCan() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val shelf = library.createCategory("Shelf").single().id
+            val other = library.createCategory("Other").last().id
+            assertThrows(IllegalArgumentException::class.java) { library.createCategory(" shelf ") }
+            assertThrows(IllegalArgumentException::class.java) { library.renameCategory(other, "SHELF") }
+            assertEquals("SHELF", library.renameCategory(shelf, "SHELF").first { it.id == shelf }.name)
+            // What sync does: a second category with the same name, from another device.
+            library.extensionWrite { db ->
+                db.execute("INSERT INTO categories(name,sort_order,is_default,is_hidden) VALUES('SHELF',5,0,0)")
+            }
+            assertEquals(2, library.categories().count { it.name == "SHELF" })
+            // The user can still rename one of them, to anything not taken.
+            assertEquals("Mine", library.renameCategory(shelf, "Mine").first { it.id == shelf }.name)
+        }
+    }
+
+    @Test
+    fun aNewLibraryStartsWithTheSyncSchema() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.extensionRead { db ->
+                assertSyncTables(db)
+                val books = db.query("PRAGMA table_info(books)") { it.getString(2) }
+                assertTrue(books.containsAll(listOf("favorite", "category_id", "user_rating", "override_title", "override_author")))
+            }
+        }
+    }
+
+    @Test
+    fun aDeletedCategoryDetachesItsBooksThroughTheColumn() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            val shelf = library.createCategory("Shelf").single().id
+            library.updateBooksCategory(listOf(first, NovelKey(9L, "/missing")), shelf)
+            assertEquals(shelf, library.book(first)!!.categoryId)
+            assertEquals(setOf(first), library.allBooks().filter { it.categoryId == shelf }.map { it.key }.toSet())
+            library.deleteCategory(shelf)
+            assertNull(library.book(first)!!.categoryId)
+        }
+    }
+
+    private fun assertSyncTables(db: Connection) {
+        val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
+        val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
+            listOf("sync_changes", "sync_category_rows")
+        assertTrue("$tables", tables.containsAll(expected))
+        val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
+        assertFalse(categories, categories.contains("UNIQUE"))
+    }
+
+    /** Rewrites a version 9 store into the exact shape version 8 wrote. */
+    private fun downgradeToVersionEight(dir: Path) {
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            val legacy = db.query("SELECT $BOOK_COLUMNS FROM books") { row ->
+                val book = readBookRow(row, emptyList())
+                val json = encodeBook(book).apply { remove("downloaded") }.put("favorite", book.favorite)
+                book.categoryId?.let { json.put("categoryId", it) }
+                book.userRating?.let { json.put("userRating", it) }
+                val overrides = json.optJSONObject("overrides") ?: JSONObject()
+                book.overrides.title?.let { overrides.put("title", it) }
+                book.overrides.author?.let { overrides.put("author", it) }
+                if (!overrides.isEmpty) json.put("overrides", overrides)
+                book.key to json.toString()
+            }
+            db.execute("DROP INDEX books_category")
+            for (column in listOf("favorite", "category_id", "user_rating", "override_title", "override_author")) {
+                db.execute("ALTER TABLE books DROP COLUMN $column")
+            }
+            legacy.forEach { (key, json) ->
+                db.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?", json, key.sourceId, key.url)
+            }
+            val sequence = db.scalar("SELECT seq FROM sqlite_sequence WHERE name='categories'")
+            db.execute("ALTER TABLE categories RENAME TO categories_v9")
+            db.execute("""CREATE TABLE categories(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+                sort_order INTEGER NOT NULL DEFAULT 0, is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
+                is_hidden INTEGER NOT NULL DEFAULT 0 CHECK(is_hidden IN (0,1)))""")
+            db.execute("INSERT INTO categories SELECT * FROM categories_v9")
+            db.execute("DROP TABLE categories_v9")
+            db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='categories'", sequence)
+            for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states",
+                "sync_changes", "sync_category_rows")) db.execute("DROP TABLE $table")
+            db.execute("PRAGMA user_version=8")
+        }
+    }
+
+    private fun Connection.scalar(sql: String): Long = query(sql) { it.getLong(1) }.single()
+}

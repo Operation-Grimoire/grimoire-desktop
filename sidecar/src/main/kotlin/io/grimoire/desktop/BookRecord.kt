@@ -5,11 +5,17 @@ import io.grimoire.api.model.novel.*
 import io.grimoire.reading.NovelKey
 import org.json.JSONArray
 import org.json.JSONObject
+import java.sql.Connection
+import java.sql.ResultSet
 
+/**
+ * The `metadata` JSON of a book. Fields that sync reads and writes (membership, category, rating,
+ * title and author overrides) are columns of `books` since schema 9 and are not in it; see [putBook].
+ */
 internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
     .put("sourceId", book.key.sourceId).put("url", book.key.url).put("title", book.novel.title)
     .put("language", book.novel.language.name).put("author", book.novel.author)
-    .put("description", book.novel.description).put("favorite", book.favorite)
+    .put("description", book.novel.description)
     .put("thumbnailUrl", book.novel.thumbnailUrl).put("genres", JSONArray(book.novel.genres)).put("status", book.novel.status.name)
     .put("downloaded", JSONArray(book.downloaded.toList()))
     .put("chapters", JSONArray(book.chapters.map { chapter -> JSONObject()
@@ -27,11 +33,9 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
             }
         })
     }
-    .apply { book.categoryId?.let { put("categoryId", it) } }
     .put("lastReadAt", book.lastReadAt)
     .put("lastUpdated", book.lastUpdated)
     .put("addedAt", book.addedAt)
-    .apply { book.userRating?.let { put("userRating", it) } }
     .put("readerTextAlign", book.readerTextAlign.name)
     .put("chapterSortOrder", book.chapterSortOrder.name)
     .apply { if (book.chaptersIncomplete) put("chaptersIncomplete", true) }
@@ -40,16 +44,12 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
         if (a.any) put("alerts", JSONObject().put("notify", a.notify).put("notifyLocked", a.notifyLocked).put("autoDownload", a.autoDownload))
     }
     .apply {
-        if (!book.overrides.isEmpty) {
-            val ov = JSONObject()
-            book.overrides.title?.let { ov.put("title", it) }
-            book.overrides.author?.let { ov.put("author", it) }
-            book.overrides.description?.let { ov.put("description", it) }
-            book.overrides.status?.let { ov.put("status", it.name) }
-            book.overrides.genres?.let { ov.put("genres", JSONArray(it)) }
-            book.overrides.customCoverUrl?.let { ov.put("customCoverUrl", it) }
-            put("overrides", ov)
-        }
+        val ov = JSONObject()
+        book.overrides.description?.let { ov.put("description", it) }
+        book.overrides.status?.let { ov.put("status", it.name) }
+        book.overrides.genres?.let { ov.put("genres", JSONArray(it)) }
+        book.overrides.customCoverUrl?.let { ov.put("customCoverUrl", it) }
+        if (!ov.isEmpty) put("overrides", ov)
     }
 
 internal fun decodeBook(root: JSONObject): SavedBook {
@@ -88,7 +88,8 @@ internal fun decodeBook(root: JSONObject): SavedBook {
         key = key,
         novel = novel,
         chapters = chapters,
-        favorite = root.getBoolean("favorite"),
+        // Before schema 9, and in the legacy library.json, these five fields were in the JSON.
+        favorite = root.optBoolean("favorite", false),
         downloaded = downloaded,
         position = position,
         resumeChapterUrl = if (root.isNull("resumeChapterUrl")) null else root.getString("resumeChapterUrl"),
@@ -115,3 +116,34 @@ internal fun decodeBook(root: JSONObject): SavedBook {
         }.orEmpty(),
     )
 }
+
+/** The columns [readBookRow] reads, in order. */
+internal const val BOOK_COLUMNS = "source_id,novel_url,metadata,favorite,category_id,user_rating,override_title,override_author"
+
+/**
+ * Writes a whole book: its synced fields as columns, the rest as metadata JSON. Every write to
+ * `books` goes through here, so the columns sync watches always hold the book's current values.
+ */
+internal fun Connection.putBook(book: SavedBook) {
+    execute(
+        """INSERT INTO books($BOOK_COLUMNS) VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(source_id,novel_url) DO UPDATE SET metadata=excluded.metadata, favorite=excluded.favorite,
+        category_id=excluded.category_id, user_rating=excluded.user_rating,
+        override_title=excluded.override_title, override_author=excluded.override_author""",
+        book.key.sourceId, book.key.url, encodeBook(book).apply { remove("downloaded") }.toString(),
+        if (book.favorite) 1 else 0, book.categoryId, book.userRating?.coerceIn(1, 10),
+        book.overrides.title, book.overrides.author,
+    )
+}
+
+/** A `books` row selected with [BOOK_COLUMNS]. */
+internal fun readBookRow(row: ResultSet, downloaded: Collection<String>): SavedBook {
+    val book = decodeBook(JSONObject(row.getString(3)).put("downloaded", JSONArray(downloaded)))
+    require(book.key == NovelKey(row.getLong(1), row.getString(2))) { "Desktop novel identity mismatch" }
+    return book.withColumns(row.getInt(4) == 1, row.getLong(5).takeUnless { row.wasNull() },
+        row.getInt(6).takeUnless { row.wasNull() }, row.getString(7), row.getString(8))
+}
+
+private fun SavedBook.withColumns(favorite: Boolean, categoryId: Long?, userRating: Int?, title: String?, author: String?) =
+    copy(favorite = favorite, categoryId = categoryId, userRating = userRating,
+        overrides = overrides.copy(title = title, author = author))

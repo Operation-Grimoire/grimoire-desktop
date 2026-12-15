@@ -28,7 +28,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ReaderState, SavedBook } from "../api/types";
+import type { DesktopCategory, ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -86,6 +86,15 @@ function bookRefs(books: readonly SavedBook[]) {
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/**
+ * The user cannot give two categories one name. The library itself allows it, because sync can
+ * bring a same-named category from another device; this check is for the user's own edits only.
+ */
+function categoryNameTaken(categories: DesktopCategory[], name: string, except?: number): boolean {
+  const wanted = name.toLocaleLowerCase();
+  return categories.some((c) => c.id !== except && c.name.toLocaleLowerCase() === wanted);
 }
 
 function readLibraryView() {
@@ -1151,6 +1160,10 @@ export function LibraryView({
                 e.preventDefault();
                 const name = newCategoryName.trim();
                 if (!name) return;
+                if (categoryNameTaken(state.categories, name)) {
+                  showToast(`A category named "${name}" already exists`, "error");
+                  return;
+                }
                 setNewCategoryName("");
                 void rpc("createCategory", { name })
                   .then(() => showToast(`Created category "${name}"`, "success"))
@@ -1197,6 +1210,10 @@ export function LibraryView({
                           onSubmit={(e) => {
                             e.preventDefault();
                             const n = editingCatName.trim();
+                            if (n && categoryNameTaken(state.categories, n, cat.id)) {
+                              showToast(`A category named "${n}" already exists`, "error");
+                              return;
+                            }
                             if (n) void rpc("renameCategory", { id: cat.id, name: n }).catch(() => {});
                             setEditingCatId(null);
                           }}

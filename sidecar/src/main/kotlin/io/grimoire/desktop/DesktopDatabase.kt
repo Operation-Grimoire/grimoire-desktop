@@ -72,6 +72,7 @@ internal class DesktopDatabase(
                 if (oldVersion < 6L) connection.execute(CREATE_CATEGORIES)
                 if (oldVersion < 7L) createUpdateTables(connection)
                 if (oldVersion < 8L) createDownloadQueue(connection)
+                if (oldVersion < 9L) migrateToSyncSchema(connection)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -141,7 +142,7 @@ internal class DesktopDatabase(
                 }
                 db.autoCommit = false
                 db.execute("CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
-                db.execute("CREATE TABLE books(source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, metadata TEXT NOT NULL, PRIMARY KEY(source_id,novel_url))")
+                db.execute(CREATE_BOOKS)
                 db.execute("""CREATE TABLE contents(
                     source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, chapter_url TEXT NOT NULL,
                     has_content INTEGER NOT NULL DEFAULT 0 CHECK(has_content IN (0,1)),
@@ -157,9 +158,9 @@ internal class DesktopDatabase(
                 db.execute(CREATE_CATEGORIES)
                 createUpdateTables(db)
                 createDownloadQueue(db)
+                createSyncTables(db)
                 db.execute("INSERT INTO settings VALUES('id',?),('phase','imported')", UUID.randomUUID().toString())
-                books.forEach { book -> db.execute("INSERT INTO books VALUES(?,?,?)", book.key.sourceId, book.key.url,
-                    encodeBook(book).apply { remove("downloaded") }.toString()) }
+                books.forEach { book -> db.putBook(book) }
                 // Keep only one chapter payload alive, even for libraries larger than the JVM heap.
                 books.forEach { book -> book.downloaded.forEach { url ->
                     val key = ChapterKey(book.key, url)
@@ -283,7 +284,56 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 8L
+private const val DESKTOP_SCHEMA_VERSION = 9L
+
+/**
+ * SQL9. Synced fields (membership, category, rating, title and author overrides) are columns, so
+ * sync can watch them with triggers as Android does. The rest of a book stays in `metadata`.
+ */
+private const val CREATE_BOOKS = """CREATE TABLE books(
+    source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, metadata TEXT NOT NULL,
+    favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+    category_id INTEGER,
+    user_rating INTEGER CHECK(user_rating BETWEEN 1 AND 10),
+    override_title TEXT, override_author TEXT,
+    PRIMARY KEY(source_id,novel_url))"""
+
+private fun createSyncTables(db: Connection) {
+    db.execute("CREATE INDEX IF NOT EXISTS books_category ON books(category_id)")
+    DesktopSyncSchema.create(db)
+}
+
+/**
+ * SQL9, all sync columns in one migration: the synced fields move from `metadata` into columns of
+ * `books`, `categories.name` is no longer unique (sync can bring two categories with one name),
+ * and the sync tables are created. Safe to run again on a database that already has any of it.
+ */
+private fun migrateToSyncSchema(db: Connection) {
+    val columns = db.query("PRAGMA table_info(books)") { it.getString(2) }.toSet()
+    if ("favorite" !in columns) {
+        db.execute("ALTER TABLE books ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1))")
+        db.execute("ALTER TABLE books ADD COLUMN category_id INTEGER")
+        db.execute("ALTER TABLE books ADD COLUMN user_rating INTEGER CHECK(user_rating BETWEEN 1 AND 10)")
+        db.execute("ALTER TABLE books ADD COLUMN override_title TEXT")
+        db.execute("ALTER TABLE books ADD COLUMN override_author TEXT")
+        // Decode with the same rules the app read them with, then write columns and the slimmer JSON.
+        db.query("SELECT metadata FROM books") { decodeBook(JSONObject(it.getString(1)).put("downloaded", JSONArray())) }
+            .forEach { db.putBook(it) }
+    }
+    val categories = db.query("SELECT sql FROM sqlite_master WHERE type='table' AND name='categories'") { it.getString(1) }.single()
+    if (categories.contains("UNIQUE", ignoreCase = true)) {
+        val sequence = db.query("SELECT seq FROM sqlite_sequence WHERE name='categories'") { it.getLong(1) }.singleOrNull()
+        db.execute(CREATE_CATEGORIES.replace("categories(", "categories_v9("))
+        db.execute("INSERT INTO categories_v9(id,name,sort_order,is_default,is_hidden) SELECT id,name,sort_order,is_default,is_hidden FROM categories")
+        db.execute("DROP TABLE categories")
+        db.execute("ALTER TABLE categories_v9 RENAME TO categories")
+        // Never hand out the id of a deleted category again.
+        if (sequence != null && db.execute("UPDATE sqlite_sequence SET seq=MAX(seq,?) WHERE name='categories'", sequence) == 0) {
+            db.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('categories',?)", sequence)
+        }
+    }
+    createSyncTables(db)
+}
 
 private fun createDownloadQueue(db: Connection) {
     db.execute("""CREATE TABLE download_queue(
@@ -316,9 +366,10 @@ private fun createUpdateTables(db: Connection) {
         FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
+/** Names are not unique (SQL9): the app refuses a duplicate name, but sync may bring two. */
 private const val CREATE_CATEGORIES = """CREATE TABLE IF NOT EXISTS categories(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)),
     is_hidden INTEGER NOT NULL DEFAULT 0 CHECK(is_hidden IN (0,1)))"""
