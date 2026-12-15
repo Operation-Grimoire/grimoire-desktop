@@ -177,6 +177,18 @@ test("pausing while the next chapter loads keeps it silent until played", () => 
   assert.equal(t.log.resumes, 0, "nothing was held to resume");
 });
 
+test("resuming while the next chapter loads speaks it on arrival", () => {
+  const t = playing();
+  t.end();
+  t.end();
+  t.controller.pause();
+  t.controller.play();
+  assert.equal(t.state.phase, "loading");
+  t.load(chapter(1));
+  t.show(chapter(2));
+  assert.deepEqual([t.state.phase, t.log.spoken.at(-1)], ["playing", "2a"]);
+});
+
 test("stopping while the next chapter loads does not speak it", () => {
   const t = playing();
   t.end();
@@ -278,6 +290,17 @@ test("a chapter without text is skipped, unread, or reported when it is the last
   assert.deepEqual(t.log.read, []);
 });
 
+test("skipping back passes over a chapter without text, with auto-advance off too", () => {
+  const t = playing({ autoAdvance: false }, chapter(3));
+  t.controller.skipChapter(-1);
+  t.load(chapter(3));
+  t.show(chapter(2, 3, []));
+  assert.deepEqual(t.log.opened, [["k2", false], ["k1", false]]);
+  t.load(chapter(2, 3, []));
+  t.show(chapter(1));
+  assert.equal(t.log.spoken.at(-1), "1a");
+});
+
 test("pause resumes mid-paragraph, or repeats it when nothing is held", () => {
   const t = playing();
   t.controller.toggle();
@@ -362,6 +385,17 @@ test("chapter skips keep playing and leave the skipped chapter unread", () => {
   for (let i = 0; i < 3; i++) late.controller.step(1);
   late.controller.skipChapter(-1);
   assert.deepEqual([late.log.opened, late.state.index], [[], 0], "well into a chapter, previous restarts it");
+
+  const third = playing({}, chapter(2, 3, ["a", "b", "c", "d"]));
+  third.controller.step(1);
+  third.controller.step(1);
+  third.controller.skipChapter(-1);
+  assert.deepEqual(third.log.opened, [["k1", false]], "the third paragraph still goes back");
+
+  const first = playing();
+  first.controller.step(1);
+  first.controller.skipChapter(-1);
+  assert.deepEqual([first.log.opened, first.state.index, first.log.spoken.at(-1)], [[], 0, "1a"]);
 
   const last = playing({}, chapter(3));
   last.controller.skipChapter(1);

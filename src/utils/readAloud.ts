@@ -74,6 +74,8 @@ export interface ReadAloudDeps {
 /** A chapter change that read-aloud asked for and continues after. */
 interface PendingChapter {
   target: ChapterTarget;
+  /** Which way to go on if the chapter has nothing to speak. */
+  direction: 1 | -1;
   /** The current chapter was heard to its end. */
   finished: boolean;
   requested: boolean;
@@ -198,8 +200,7 @@ export class ReadAloudController {
       if (chapter.utterances.length > 0) this.speakAt(0);
       return;
     }
-    const target = delta > 0 ? chapter.next : chapter.previous;
-    if (target) this.moveTo(target, false);
+    this.moveTo(chapter, delta, false);
   }
 
   /** Applies a changed voice, rate or pitch to the current paragraph. */
@@ -281,9 +282,8 @@ export class ReadAloudController {
         this.stale = true;
         this.set({ phase: "paused" });
       }
-    } else if (pending.play && chapter.next && this.deps.autoAdvance()) {
-      // An illustrations-only chapter has nothing to hear; it stays unread.
-      this.moveTo(chapter.next, false);
+    } else if (pending.play && this.moveTo(chapter, pending.direction, false)) {
+      // An illustrations-only chapter has nothing to hear; it is passed over and stays unread.
     } else {
       this.set({ phase: "idle" });
       if (pending.play) this.report("This chapter has no readable text");
@@ -327,19 +327,21 @@ export class ReadAloudController {
     if (!chapter) return;
     if (index + 1 < chapter.utterances.length) {
       this.speakAt(index + 1);
-    } else if (chapter.next && this.deps.autoAdvance()) {
-      this.moveTo(chapter.next, true);
-    } else {
+    } else if (!this.deps.autoAdvance() || !this.moveTo(chapter, 1, true)) {
       this.deps.markRead(chapter);
       this.stop();
     }
   }
 
-  private moveTo(target: ChapterTarget, finished: boolean) {
+  /** Continues in the chapter next to [from]; false when there is none to open. */
+  private moveTo(from: ReadAloudChapter, direction: 1 | -1, finished: boolean): boolean {
+    const target = direction > 0 ? from.next : from.previous;
+    if (!target) return false;
     this.silence();
-    this.pending = { target, finished, requested: false, sawBusy: false, play: true };
+    this.pending = { target, direction, finished, requested: false, sawBusy: false, play: true };
     this.set({ phase: "loading", previewKey: null });
     this.requestPending();
+    return true;
   }
 
   /** Asks for the pending chapter, or waits for [observe] to report the engine free. */
