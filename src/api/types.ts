@@ -78,6 +78,26 @@ export interface BrowseSource {
   lang: string;
   /** The source's `@SourceInfo` declares PARTIAL or FULL adult content. */
   adult: boolean;
+  /** The source's website; null when it has none. */
+  web?: SourceWeb | null;
+}
+
+export interface SourceWeb {
+  baseUrl: string;
+  /** Registrable domain whose cookies belong to the source, e.g. "example.com". */
+  site: string;
+  /** Set when the source supports signing in. */
+  loginUrl: string | null;
+  /** Reaching a URL containing this ends the login; null means the user closes the window. */
+  loginSuccessUrl: string | null;
+}
+
+/** A Cloudflare check a source request hit, until it is verified in the source browser or dismissed. */
+export interface BrowserChallenge {
+  url: string;
+  site: string;
+  /** True when retryBrowserChallenge repeats the failed action. */
+  retryable: boolean;
 }
 
 export interface DesktopCategory {
@@ -436,6 +456,7 @@ export interface ReaderState {
   autoBackupRunning: boolean;
   chapterAlerts: ChapterAlert[];
   migration: MigrationState | null;
+  browserChallenge?: BrowserChallenge | null;
 }
 
 export interface DaemonSnapshot {

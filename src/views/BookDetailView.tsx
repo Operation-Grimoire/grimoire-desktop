@@ -14,6 +14,7 @@ import {
   Crosshair,
   Download,
   ExternalLink,
+  Globe,
   Eye,
   EyeOff,
   FileDown,
@@ -43,6 +44,7 @@ import { CoverImage } from "../components/CoverImage";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { MigrateModal } from "../components/MigrateModal";
 import { useToast } from "../components/Toast";
+import { openSourceBrowser } from "../api/sourceBrowser";
 
 const CHAPTER_SORTS: { id: ChapterSort; label: string }[] = [
   { id: "NUMBER_ASC", label: "Chapter # ↑" },
@@ -232,6 +234,7 @@ export function BookDetailView({
   const genres = uniqueGenres(book.novel.genres);
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
+  const bookSource = state.sources.find((s) => s.sourceId === book.sourceId);
   const sourceName = isLocal ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB") : sourceInfo?.name ?? "Source uninstalled";
   const cover = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
   const resumeChapter = orderedChapters.find((c) => c.url === book.resumeChapterUrl && !c.locked);
@@ -623,6 +626,27 @@ export function BookDetailView({
                 {/* External source URL actions for web novels */}
                 {!isLocal && /^https?:\/\//i.test(book.novelUrl) && (
                   <>
+                    {bookSource?.web && (
+                      <button
+                        type="button"
+                        title="Open in browser window"
+                        aria-label="Open in browser window"
+                        disabled={state.offline}
+                        onClick={() => {
+                          const web = bookSource.web!;
+                          openSourceBrowser({
+                            url: book.novelUrl,
+                            title: book.novel.title,
+                            sites: [web.site],
+                            purpose: "browse",
+                            label: bookSource.name,
+                          }).catch((err) => showToast(String(err), "error"));
+                        }}
+                        className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                      >
+                        <Globe className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       title="Open in browser"

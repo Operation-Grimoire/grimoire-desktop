@@ -8,6 +8,7 @@ import { CoverCard } from "../components/CoverCard";
 import { CoverImage } from "../components/CoverImage";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
+import { SourceWebMenu } from "../components/SourceWebMenu";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
@@ -40,6 +41,7 @@ export function BrowseView({
     () => groupSourcesByLanguage(state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource),
     [state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource],
   );
+  const currentSource = state.globalSearch ? undefined : state.sources.find((s) => s.sourceId === state.browseSource);
   const currentSourcePinned = Boolean(
     !state.globalSearch && state.browseSource && pinnedSet.has(state.browseSource),
   );
@@ -83,6 +85,7 @@ export function BrowseView({
         right={
           state.sources.length > 0 ? (
             <div className="flex items-center gap-1.5">
+              {currentSource && <SourceWebMenu source={currentSource} offline={state.offline} />}
               {!state.globalSearch && state.browseSource && (
                 <button
                   type="button"

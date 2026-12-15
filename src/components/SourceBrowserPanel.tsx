@@ -1,0 +1,169 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Check, Globe, RotateCw, ShieldAlert, X } from "lucide-react";
+import type { ReaderState } from "../api/types";
+import { rpc } from "../api/client";
+import {
+  finishSourceBrowser,
+  getSourceBrowserSession,
+  onSourceBrowserClosed,
+  openSourceBrowser,
+  subscribeSourceBrowser,
+} from "../api/sourceBrowser";
+import { useToast } from "./Toast";
+
+const CARD =
+  "fixed bottom-4 right-4 z-40 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-2.5 rounded-xl border bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl animate-modal-enter";
+const PRIMARY =
+  "inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50";
+const SECONDARY =
+  "inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50";
+
+/** Display name for a challenged site: the installed source that uses it, else the site. */
+export function challengeLabel(state: ReaderState, site: string): string {
+  return state.sources.find((s) => s.web?.site === site)?.name ?? site;
+}
+
+/**
+ * Android's CloudflareBlocked card plus the open source browser's Done bar. Closing the browser
+ * saves its cookies to the engine; a failed action behind a browser check then runs again.
+ */
+export function SourceBrowserPanel({ state }: { state: ReaderState }) {
+  const { showToast } = useToast();
+  const session = useSyncExternalStore(subscribeSourceBrowser, getSourceBrowserSession);
+  const challenge = state.browserChallenge ?? null;
+  const challengeRef = useRef(challenge);
+  challengeRef.current = challenge;
+  const [opening, setOpening] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void onSourceBrowserClosed((event, closed) => {
+      setFinishing(false);
+      if (event.error) {
+        showToast(event.error, "error", 6000);
+        return;
+      }
+      const label = closed?.label ?? event.sites[0] ?? "the source";
+      const pending = challengeRef.current;
+      if (pending && event.sites.includes(pending.site)) {
+        if (pending.retryable) {
+          void rpc("retryBrowserChallenge").catch(() => {});
+        } else {
+          void rpc("dismissBrowserChallenge").catch(() => {});
+          showToast(`Browser check saved for ${label}. Try again.`, "success");
+        }
+        return;
+      }
+      if (closed?.purpose === "login") {
+        showToast(
+          event.imported > 0 ? `Saved your sign-in for ${label}` : `No sign-in was saved for ${label}`,
+          event.imported > 0 ? "success" : "info",
+        );
+      } else if (event.imported > 0) {
+        showToast(`Saved the ${label} session`, "success");
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [showToast]);
+
+  if (session) {
+    return (
+      <div role="status" className={`${CARD} border-[var(--border-strong)]`}>
+        <div className="flex items-start gap-3">
+          <Globe className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent)]" />
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium">{session.title}</div>
+            <div className="text-[12px] text-[var(--text-secondary)]">
+              {session.purpose === "verify"
+                ? "Complete the check in the browser window. Grimoire tries again when you close it."
+                : session.purpose === "login"
+                  ? "Sign in using the browser window. Grimoire saves your sign-in when you close it."
+                  : "Grimoire saves this site's cookies when you close the browser window."}
+            </div>
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={finishing}
+            className={PRIMARY}
+            onClick={() => {
+              setFinishing(true);
+              finishSourceBrowser().catch((err) => {
+                setFinishing(false);
+                showToast(String(err), "error");
+              });
+            }}
+          >
+            <Check className="h-3.5 w-3.5" />
+            {finishing ? "Saving…" : "Done"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!challenge || state.offline) return null;
+  const label = challengeLabel(state, challenge.site);
+  return (
+    <div role="alert" className={`${CARD} border-[var(--danger)]/35`}>
+      <div className="flex items-start gap-3">
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
+        <div className="min-w-0 flex-1">
+          <div className="font-medium">Browser check</div>
+          <div className="text-[12px] text-[var(--text-secondary)]">
+            {label} is protected by a Cloudflare check that Grimoire couldn't pass on its own. Verify in the browser
+            window, and Grimoire tries again when you close it.
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Dismiss browser check"
+          onClick={() => {
+            void rpc("dismissBrowserChallenge").catch(() => {});
+            if (state.error) void rpc("clearError").catch(() => {});
+          }}
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div className="flex justify-end gap-2">
+        {challenge.retryable && (
+          <button type="button" className={SECONDARY} onClick={() => void rpc("retryBrowserChallenge").catch(() => {})}>
+            <RotateCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={opening}
+          className={PRIMARY}
+          onClick={() => {
+            setOpening(true);
+            openSourceBrowser({
+              url: challenge.url,
+              title: `Verify ${label}`,
+              sites: [challenge.site],
+              purpose: "verify",
+              label,
+            })
+              .catch((err) => showToast(String(err), "error"))
+              .finally(() => setOpening(false));
+          }}
+        >
+          <Globe className="h-3.5 w-3.5" />
+          Verify in browser
+        </button>
+      </div>
+    </div>
+  );
+}
