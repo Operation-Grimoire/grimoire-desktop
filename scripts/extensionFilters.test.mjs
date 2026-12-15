@@ -82,6 +82,17 @@ test("a conflict warns on the installed row instead of listing the package again
   assert.deepEqual(groups.available.map((r) => r.pkg), ["b"]);
 });
 
+test("an installed row keeps its own reason over a conflict warning", () => {
+  const rows = [
+    { ...row("a", "Alpha", "en", "UNAVAILABLE"), reason: "Could not load" },
+    { ...row("a", "Alpha", "en", "CONFLICT"), reason: "Same version with different contents" },
+  ];
+  const groups = groupExtensions(rows, { query: "", contentLanguages: [], adult: "ALL" });
+  // The load failure explains why the source is missing, so it is the one shown; the package is still listed once.
+  assert.deepEqual(groups.installed.map((r) => [r.pkg, r.reason]), [["a", "Could not load"]]);
+  assert.deepEqual(groups.available, []);
+});
+
 test("saved content languages are trimmed, lowercased and deduplicated", () => {
   assert.deepEqual(normalizeContentLanguages([" EN", "en", "", "  ", 4, null, "Ja"]), ["en", "ja"]);
   assert.deepEqual(normalizeContentLanguages("en"), []);
