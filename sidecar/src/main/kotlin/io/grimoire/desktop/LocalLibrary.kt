@@ -117,6 +117,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     @Synchronized internal fun <T> extensionWrite(action: (Connection) -> T): T = write { action(db) }
 
+    /** One sync transaction ([DesktopSyncDatabase]): a write on the library's connection, under its lock. */
+    @Synchronized internal fun <T> syncWrite(action: (Connection) -> T): T = write { action(db) }
+
     @Synchronized fun saved(): List<SavedBook> = refresh().filter { it.favorite }
     @Synchronized fun book(key: NovelKey): SavedBook? {
         database.verifyMarker()
