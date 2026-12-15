@@ -108,6 +108,15 @@ mod tests {
     }
 
     #[test]
+    fn oversized_images_are_refused() {
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.resize(MAX_BYTES, 0);
+        assert!(png_bytes(&InvokeBody::Raw(png.clone())).is_ok());
+        png.push(0);
+        assert!(png_bytes(&InvokeBody::Raw(png)).is_err());
+    }
+
+    #[test]
     fn suggested_names_stay_in_the_chosen_folder() {
         assert_eq!(
             file_name("%E8%AF%A1%E7%A7%98%20%26%20%2B1.png"),

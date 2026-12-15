@@ -1054,10 +1054,13 @@ class ReaderModel(
         mutable.update { it.copy(library = library.saved()) }
     }
 
-    /** Opens the full details with what the sheet already loaded; otherwise as a click on the result does. */
+    /**
+     * Opens the full details with what the sheet loaded from the source. A stored copy is refreshed first,
+     * as a click on the result does, unless the app is offline.
+     */
     fun openQuickViewDetails() = navigate {
         val preview = state.value.quickView ?: error("This title is no longer listed")
-        if (preview.fetched != null && preview.chapters != null) {
+        if (preview.chapters != null && (preview.fetched != null || state.value.offline)) {
             requireVisible(preview.key)
             val book = storeQuickView(preview)
             publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = View.BROWSE) }

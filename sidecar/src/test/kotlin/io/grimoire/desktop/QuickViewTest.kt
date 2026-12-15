@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -11,6 +12,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class QuickViewTest {
@@ -20,9 +23,9 @@ class QuickViewTest {
     private val key = NovelKey(sourceId, "/story")
 
     /** A model on Browse with the fixture's popular list loaded. */
-    private fun browsing(test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+    private fun browsing(challenges: BrowserChallenges? = null, test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
-            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), challenges = challenges)
             try {
                 model.load(quickViewFixture(temp.newFolder().toPath()))
                 model.await { !it.busy && it.sources.isNotEmpty() }
@@ -111,7 +114,72 @@ class QuickViewTest {
         val preview = checkNotNull(model.await { it.quickView?.loading == false }.quickView)
         assertEquals(NovelKey(sourceId, "/found"), preview.key)
         assertEquals("A synopsis", preview.novel.description)
-        assertThrows(IllegalStateException::class.java) { model.openQuickView(sourceId + 1, "/found") }
+        val refused = assertThrows(IllegalStateException::class.java) { model.openQuickView(sourceId + 1, "/found") }
+        assertEquals("This title is no longer listed", refused.message)
+    }
+
+    /** Starts a preview whose source ignores cancellation, runs [meanwhile], then lets the source answer. */
+    private suspend fun answerLate(model: ReaderModel, url: String, meanwhile: suspend () -> Unit) {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        System.getProperties()[GATE] = arrayOf(started, release)
+        try {
+            model.openQuickView(sourceId, url)
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            meanwhile()
+            release.countDown()
+            // Nothing announces a dropped answer, so give it time to land.
+            delay(300)
+        } finally {
+            release.countDown()
+            System.getProperties().remove(GATE)
+        }
+    }
+
+    @Test
+    fun aLateAnswerNeverReopensOrReplacesASheet() = browsing { model, _ ->
+        for (url in listOf("/slow", "/slow-failure")) {
+            answerLate(model, url) { model.closeQuickView() }
+            assertNull(model.state.value.quickView)
+
+            answerLate(model, url) {
+                model.openQuickView(sourceId, "/story")
+                model.await { it.quickView?.loading == false }
+            }
+            val shown = checkNotNull(model.state.value.quickView)
+            assertEquals("/story", shown.key.url)
+            assertNull(shown.error)
+            assertNull(model.state.value.error)
+            model.closeQuickView()
+        }
+    }
+
+    @Test
+    fun aBrowserCheckClosesTheSheetAndRetryOpensItAgain() {
+        val challenges = BrowserChallenges()
+        browsing(challenges) { model, _ ->
+            model.openQuickView(sourceId, "/blocked")
+            val blocked = model.await { it.quickView == null && it.error != null }
+            assertEquals(View.BROWSE, blocked.view)
+            assertEquals(true, challenges.state.value?.retryable)
+            assertTrue(challenges.retry())
+            val retried = model.await { it.quickView?.loading == false }
+            assertEquals("/blocked", retried.quickView?.key?.url)
+            assertNull(retried.quickView?.error)
+            assertNull(retried.error)
+        }
+    }
+
+    @Test
+    fun aStoredNovelOpensOffline() = browsing { model, library ->
+        val listed = model.state.value.novels.first { it.url == "/story" }
+        library.remember(key, listed, listOf(io.grimoire.api.model.novel.Chapter("/c", "One")))
+        model.openQuickView(sourceId, "/story")
+        model.offline(true)
+        model.openQuickViewDetails()
+        val opened = model.await { !it.busy && (it.view == View.BOOK || it.error != null) }
+        assertNull(opened.error)
+        assertEquals(listOf("/c"), opened.book?.chapters?.map { it.url })
     }
 
     @Test
@@ -128,14 +196,19 @@ class QuickViewTest {
     }
 }
 
+/** System property holding the latches of [QuickViewTest.answerLate]; the fixture has its own class loader. */
+private const val GATE = "quickview.test.gate"
 private const val PKG = "io.grimoire.extension.quickviewfixture"
 
-/** Lists `/story`, which has details and two chapters, and `/empty`, which has none; a search finds `/found`. */
+/** Lists `/story`, which has details and two chapters, and `/empty`, which has none; a search finds `/found`.
+ * `/slow` and `/slow-failure` wait for the gate; `/blocked` meets a browser check the first time. */
 private fun quickViewFixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "QuickViewSource", """
     package $PKG;
     import java.util.List;
+    import java.util.concurrent.CountDownLatch;
     import io.grimoire.api.model.lang.Language;
     import io.grimoire.api.model.novel.*;
+    import io.grimoire.api.network.CloudflareException;
     import io.grimoire.api.source.SourceInfo;
     import io.grimoire.api.model.filter.Filter;
     import io.grimoire.api.source.feature.PopularSource;
@@ -145,18 +218,30 @@ private fun quickViewFixture(directory: Path): Path = sourceFixtureManifest(dire
 
     @SourceInfo(name = "Quick View Fixture", lang = Language.EN, baseUrl = "https://example.test")
     public final class QuickViewSource implements PopularSource, SearchSource, ChapterListSource {
+        private volatile boolean checked = false;
         public String getName() { return "Quick View Fixture"; }
         public Language getLang() { return Language.EN; }
         private static Novel novel(String url, String description, NovelStatus status) {
             return new Novel(url, "Title " + url, Language.EN, null, "Author", description, List.of("Fantasy"), status);
         }
         public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) {
-            return page == 1 ? List.of(novel("/story", null, NovelStatus.UNKNOWN), novel("/empty", null, NovelStatus.UNKNOWN)) : List.of();
+            return page == 1 ? List.of(novel("/story", null, NovelStatus.UNKNOWN), novel("/empty", null, NovelStatus.UNKNOWN),
+                novel("/slow", null, NovelStatus.UNKNOWN), novel("/slow-failure", null, NovelStatus.UNKNOWN), novel("/blocked", null, NovelStatus.UNKNOWN)) : List.of();
         }
         public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
             return List.of(novel("/found", null, NovelStatus.UNKNOWN));
         }
         public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+            if (novel.getUrl().startsWith("/slow")) {
+                CountDownLatch[] gate = (CountDownLatch[]) System.getProperties().get("$GATE");
+                gate[0].countDown();
+                try { gate[1].await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
+                if (novel.getUrl().equals("/slow-failure")) throw new IllegalStateException("Too late");
+            }
+            if (novel.getUrl().equals("/blocked") && !checked) {
+                checked = true;
+                throw new RuntimeException("Blocked", new CloudflareException("https://example.test/blocked"));
+            }
             return novel(novel.getUrl(), "A synopsis", NovelStatus.ONGOING);
         }
         public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
