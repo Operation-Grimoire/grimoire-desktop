@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { X, ZoomIn, ZoomOut } from "lucide-react";
+import { Download, X, ZoomIn, ZoomOut } from "lucide-react";
 
 interface ImageLightboxProps {
   src: string;
   alt: string;
   onClose: () => void;
+  /** Shows a "Save image" button. */
+  onSave?: () => Promise<void>;
 }
 
 /** Full-window cover & chapter illustration viewer with Escape-to-close, focus trapping, and zoom. */
-export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
+export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps) {
   const [zoomed, setZoomed] = useState(false);
+  const [saving, setSaving] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -53,6 +56,16 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
+  const save = async () => {
+    if (!onSave || saving) return;
+    setSaving(true);
+    try {
+      await onSave();
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div
       ref={dialogRef}
@@ -75,6 +88,18 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         >
           {zoomed ? <ZoomOut className="h-4 w-4" /> : <ZoomIn className="h-4 w-4" />}
         </button>
+        {onSave && (
+          <button
+            type="button"
+            aria-label="Save image"
+            title="Save image"
+            aria-disabled={saving}
+            onClick={() => void save()}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85 aria-disabled:opacity-50"
+          >
+            <Download className="h-4 w-4" />
+          </button>
+        )}
         <button
           type="button"
           aria-label="Close image preview"

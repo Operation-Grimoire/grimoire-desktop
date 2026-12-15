@@ -27,6 +27,8 @@ import java.sql.Connection
 import java.sql.ResultSet
 
 internal const val UPDATE_FEED_LIMIT = 500
+/** The setting that lists the ids of downloads moved to the top, first one first. */
+private const val DOWNLOADS_FIRST = "download_queue_first"
 
 data class DesktopAppearance(val themeMode: ThemeMode = ThemeMode.SYSTEM, val colorTheme: ColorTheme = ColorTheme.DEFAULT)
 
@@ -391,6 +393,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write { setSetting("auto_backup_owned", encodeOwnedBackups(names)) }
     }
 
+    /** Android's saved NovelUpdates series, kept from restored backups so that a backup made here returns them. */
+    @Synchronized internal fun nuBookmarks(): List<JSONObject> =
+        restorableNuBookmarks(setting("nu_bookmarks")?.let(::JSONArray))
+
     /** Every stored novel, in or out of the library. */
     @Synchronized internal fun allBooks(): List<SavedBook> = refresh()
 
@@ -582,6 +588,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             if (contents.readerPreferences.isNotEmpty()) {
                 val settings = readerSettings().withBackupPreferences(contents.readerPreferences)
                 setSetting("reader", settings.encode())
+            }
+            if (contents.nuBookmarks.isNotEmpty()) {
+                setSetting("nu_bookmarks", JSONArray(mergeNuBookmarks(nuBookmarks(), contents.nuBookmarks)).toString())
             }
             RestoredLibrary(restored.mapTo(HashSet()) { it.key }, added, marked, contents.novels.size - restored.size)
         }
@@ -1036,12 +1045,35 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun prepareReadingState(key: ChapterKey, beforeCommit: () -> Unit): PreparedReadingState? {
         if (closed) return null
         return write(beforeCommit) {
-            if (!hasReadingStateChapter(key)) return@write null
-            val r = stateRecord(key) ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, ReadingCompletionState(key, ReadStatus.UNKNOWN, null)).also {
-                db.execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", key.novel.sourceId, key.novel.url, key.url)
-                putStateRecord(it)
+            if (!hasReadingStateChapter(key)) null else prepareStateRecord(key)
+        }
+    }
+
+    /** Callers hold a transaction and know that the chapter exists. */
+    private fun prepareStateRecord(key: ChapterKey): PreparedReadingState {
+        val r = stateRecord(key) ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, ReadingCompletionState(key, ReadStatus.UNKNOWN, null)).also {
+            db.execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", key.novel.sourceId, key.novel.url, key.url)
+            putStateRecord(it)
+        }
+        return PreparedReadingState(ReadingStateBinding(key, owner, r.incarnation, r.intentRevision), r.value)
+    }
+
+    /**
+     * Marks many chapters read or unread in one transaction: all of them, or none. Each chapter takes the steps
+     * of a single explicit command, so reading state and what sync notes are the same as for one at a time.
+     * A chapter its novel does not list is skipped.
+     */
+    @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long, beforeCommit: () -> Unit = {}) {
+        if (closed || chapters.isEmpty()) return
+        write(beforeCommit) {
+            chapters.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
+                val listed = book(novel)?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
+                keys.filter { it.url in listed }.forEach { key ->
+                    val input = if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key)
+                    val binding = prepareStateRecord(key).binding
+                    applyReadingState(ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0), stateRecord(key))
+                }
             }
-            PreparedReadingState(ReadingStateBinding(key, owner, r.incarnation, r.intentRevision), r.value)
         }
     }
     @Synchronized internal fun registerStateWriter(binding: ReadingStateBinding, content: ChapterStorageObservation, document: CanonicalDocument,
@@ -1068,19 +1100,24 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         if (closed) return ReadingStateCommit.NotApplied(ReadingStateRejection.STALE)
         return write(beforeCommit) {
             val key = command.binding.key
-            val r = if (hasReadingStateChapter(key)) stateRecord(key) else null
-            val receipt = if (r?.incarnation == command.binding.incarnation) db.query(
-                "SELECT receipt FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=? AND command_id=?",
-                key.novel.sourceId, key.novel.url, key.url, command.id) { decodeReadingStateReceipt(it.getString(1)) }.singleOrNull() else null
-            val transition = decideReadingState(command, r, receipt, command.binding.scope == owner,
-                command.session?.let { observationCurrent(it.content) } ?: false)
-            transition.record?.let {
-                putStateRecord(it)
-                db.execute("INSERT INTO reading_state_receipts VALUES(?,?,?,?,?)", key.novel.sourceId, key.novel.url, key.url,
-                    command.id, encodeReadingStateReceipt(requireNotNull(transition.receipt)))
-            }
-            transition.result
+            applyReadingState(command, if (hasReadingStateChapter(key)) stateRecord(key) else null)
         }
+    }
+
+    /** Decides [command] against the stored record [r] and writes the result with its receipt. Callers hold a transaction. */
+    private fun applyReadingState(command: ReadingStateCommand, r: ReadingStateRecord?): ReadingStateCommit {
+        val key = command.binding.key
+        val receipt = if (r?.incarnation == command.binding.incarnation) db.query(
+            "SELECT receipt FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=? AND command_id=?",
+            key.novel.sourceId, key.novel.url, key.url, command.id) { decodeReadingStateReceipt(it.getString(1)) }.singleOrNull() else null
+        val transition = decideReadingState(command, r, receipt, command.binding.scope == owner,
+            command.session?.let { observationCurrent(it.content) } ?: false)
+        transition.record?.let {
+            putStateRecord(it)
+            db.execute("INSERT INTO reading_state_receipts VALUES(?,?,?,?,?)", key.novel.sourceId, key.novel.url, key.url,
+                command.id, encodeReadingStateReceipt(requireNotNull(transition.receipt)))
+        }
+        return transition.result
     }
     @Synchronized internal fun readReadingState(key: ChapterKey): ReadingCompletionState? {
         database.verifyMarker()
@@ -1109,7 +1146,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         setSetting("download_queue_paused", paused.toString())
     }
 
-    /** The oldest runnable entry, skipping [exclude]: the entries already downloading. */
+    /** The next runnable entry in queue order, skipping [exclude]: the entries already downloading. */
     @Synchronized internal fun nextDownload(
         sources: Set<Long>, includeHidden: Boolean, exclude: Set<Long> = emptySet(),
     ): QueuedDownload? {
@@ -1119,7 +1156,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val skip = if (exclude.isEmpty()) "" else "AND q.id NOT IN (${exclude.joinToString(",") { "?" }})"
         val args = arrayOf<Any>(*sources.toTypedArray(), *exclude.toTypedArray())
         return db.query("""SELECT $downloadColumns FROM download_queue q WHERE q.status='QUEUED'
-            AND q.source_id IN (${sources.joinToString(",") { "?" }}) $skip $inScope ORDER BY q.id LIMIT 1""",
+            AND q.source_id IN (${sources.joinToString(",") { "?" }}) $skip $inScope ORDER BY $downloadOrder LIMIT 1""",
             *args, read = ::readQueuedDownload).singleOrNull()
     }
 
@@ -1148,7 +1185,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val pages = ((queued + failed - 1) / DOWNLOAD_QUEUE_PAGE_SIZE + 1).coerceAtLeast(1)
         val currentPage = page.coerceIn(0, pages - 1)
         val items = db.query("""SELECT $downloadColumns FROM download_queue q WHERE $where AND q.status<>'SAVED'
-            ORDER BY (q.status='FAILED') DESC,q.id LIMIT ? OFFSET ?""",
+            ORDER BY (q.status='FAILED') DESC,$downloadOrder LIMIT ? OFFSET ?""",
             DOWNLOAD_QUEUE_PAGE_SIZE, currentPage * DOWNLOAD_QUEUE_PAGE_SIZE, read = ::readQueuedDownload)
         // Visible entries still queued, in the worker's claim order.
         val actives = if (activeIds.isEmpty()) emptyList() else {
@@ -1180,6 +1217,18 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun retryDownload(id: Long, includeHidden: Boolean) = write {
         val where = if (includeHidden) "1=1" else publicDownload
         db.execute("UPDATE download_queue AS q SET status='QUEUED',error=NULL WHERE $where AND id=? AND status='FAILED'", id)
+    }
+
+    /** Puts a waiting entry ahead of every other one. False when it is not waiting, or is on a locked shelf. */
+    @Synchronized internal fun moveDownloadToTop(id: Long, includeHidden: Boolean): Boolean = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        val queued = db.query("SELECT q.id FROM download_queue q WHERE $where AND q.status='QUEUED' AND q.id=?", id) { true }
+        if (queued.isEmpty()) return@write false
+        // Entries that have left the queue are dropped here; their ids are never used again.
+        val moved = db.query("""SELECT j.value FROM settings s, json_each(s.value) j
+            WHERE s.name='$DOWNLOADS_FIRST' AND j.value IN (SELECT id FROM download_queue) ORDER BY j.key""") { it.getLong(1) }
+        setSetting(DOWNLOADS_FIRST, JSONArray(listOf(id) + (moved - id)).toString())
+        true
     }
 
     @Synchronized internal fun cancelDownload(id: Long, includeHidden: Boolean): Boolean = write {
@@ -1228,6 +1277,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     private fun downloadsPaused(): Boolean = setting("download_queue_paused") == "true"
 
+    /** Entries moved to the top, the last one moved first, then the rest as they were added. */
+    private val downloadOrder = """(SELECT j.key FROM settings s, json_each(s.value) j
+        WHERE s.name='$DOWNLOADS_FIRST' AND j.value=q.id) NULLS LAST,q.id"""
     private val downloadColumns = "q.id,q.source_id,q.novel_url,q.chapter_url,q.book_title,q.chapter_title,q.status,q.error"
     private val publicDownload = """NOT EXISTS (SELECT 1 FROM books b
         JOIN categories c ON c.id=b.category_id

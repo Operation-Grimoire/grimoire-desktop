@@ -17,7 +17,9 @@ import io.grimoire.reading.storage.DownloadCommit
 import io.grimoire.reading.storage.DownloadRepository
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -25,6 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPOutputStream
 
 class BackupTest {
@@ -435,5 +438,76 @@ class BackupTest {
         assertEquals(Language.EN, languageOf("en"))
         assertEquals(Language.EN, languageOf("EN"))
         assertEquals(Language.UNKNOWN, languageOf(null))
+    }
+
+    /** The bookmarks as a backup file lists them, by slug. */
+    private fun bookmarksIn(file: Path): Map<String, Map<String, Any?>> {
+        val root = JSONObject(String(java.util.zip.GZIPInputStream(Files.newInputStream(file)).readBytes()))
+        return root.getJSONArray("nuBookmarks").map { (it as JSONObject).toMap() }.associateBy { it["slug"] as String }
+    }
+
+    private fun bookmarkBackup(dir: Path, name: String, entries: String): Path = dir.resolve(name).also { file ->
+        GZIPOutputStream(Files.newOutputStream(file)).use {
+            it.write("""{"version":2,"createdAt":1,"novels":[],"nuBookmarks":[$entries]}""".toByteArray(Charsets.UTF_8))
+        }
+    }
+
+    @Test
+    fun androidNuBookmarksSurviveRestoreRestartAndExport() {
+        val dir = temp.newFolder().toPath()
+        val first = bookmarkBackup(dir, "first.json.gz", """
+            {"slug":"sea","url":"https://nu.example/series/sea/","title":"海 Sea","coverUrl":"https://nu.example/sea.jpg","addedAt":1700000000000},
+            {"slug":"sky","url":"https://nu.example/series/sky/","title":"Sky","coverUrl":null,"addedAt":1700000000500,"laterField":{"x":1}}""")
+        val second = bookmarkBackup(dir, "second.json.gz", """
+            {"slug":"sky","url":"https://nu.example/series/sky/","title":"Sky, renamed","coverUrl":null,"addedAt":1700000000600},
+            {"slug":"moon","url":"https://nu.example/series/moon/","title":"Moon","addedAt":1700000000700}""")
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            lib.restoreBackup(readBackup(first), 1L)
+            lib.restoreBackup(readBackup(first), 2L)
+        }
+        val exported = dir.resolve("exported.json.gz")
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            writeBackup(exported, lib.allBooks(), lib.categories(), emptyList(), "test", 3L, nuBookmarks = lib.nuBookmarks())
+            assertEquals(bookmarksIn(first), bookmarksIn(exported))
+            assertEquals(listOf("sky", "sea"), lib.nuBookmarks().map { it.getString("slug") })
+
+            // Android's merge: an entry in the backup replaces the one with its slug, and the rest stay.
+            lib.restoreBackup(readBackup(second), 4L)
+            assertEquals(listOf("moon", "sky", "sea"), lib.nuBookmarks().map { it.getString("slug") })
+            assertEquals("Sky, renamed", lib.nuBookmarks()[1].getString("title"))
+            // A backup without bookmarks removes none.
+            lib.restoreBackup(readBackup(androidBackup(dir)), 5L)
+            assertEquals(3, lib.nuBookmarks().size)
+        }
+    }
+
+    @Test
+    fun nuBookmarksAndroidCouldNotReadAreLeftOut() {
+        val dir = temp.newFolder().toPath()
+        val file = bookmarkBackup(dir, "bad.json.gz", """
+            "text", {"slug":"no-date","url":"u","title":"t"}, {"slug":"bad-date","url":"u","title":"t","addedAt":"soon"},
+            {"url":"u","title":"no slug","addedAt":1}, {"slug":"bad-cover","url":"u","title":"t","coverUrl":5,"addedAt":1},
+            {"slug":"good","url":"u","title":"t","addedAt":1}""")
+        assertEquals(listOf("good"), readBackup(file).nuBookmarks.map { it.getString("slug") })
+    }
+
+    @Test
+    fun theAppsOwnBackupWritesRestoredNuBookmarks() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val source = bookmarkBackup(dir, "source.json.gz",
+            """{"slug":"sea","url":"https://nu.example/series/sea/","title":"Sea","coverUrl":null,"addedAt":1700000000000}""")
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                model.restoreBackup(source)
+                withTimeout(5_000) { model.state.first { !it.busy } }
+                val out = dir.resolve("out.json.gz")
+                model.createBackup(out)
+                assertNull(withTimeout(5_000) { model.state.first { !it.busy } }.error)
+                assertEquals(bookmarksIn(source), bookmarksIn(out))
+            } finally {
+                model.close()
+            }
+        }
     }
 }

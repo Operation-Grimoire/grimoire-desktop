@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Minus, Pause, Play, Plus, RotateCcw, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsUp, Download, Minus, Pause, Play, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { coverUrl, rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { EmptyState } from "./EmptyState";
@@ -65,6 +65,11 @@ export function DownloadQueuePanel({
     queue.saved ? `${queue.saved} saved` : "",
   ].filter(Boolean);
   const totalPending = queue.queued + queue.failed;
+  const activeIds = queue.paused || state.offline ? [] : queue.activeIds ?? [queue.activeId];
+  // The entry that already starts next has nowhere to move.
+  const nextId = queue.page === 0
+    ? queueItems.find((i) => i.status === "QUEUED" && !activeIds.includes(i.id))?.id
+    : undefined;
 
   return (
     <div className="space-y-3">
@@ -168,7 +173,7 @@ export function DownloadQueuePanel({
         <ul aria-label="Download queue" className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55">
           {filteredItems.map(item => {
             const failed = item.status === "FAILED";
-            const active = !queue.paused && !state.offline && (queue.activeIds ?? [queue.activeId]).includes(item.id);
+            const active = activeIds.includes(item.id);
             const rawThumb = item.novelUrl ? coverByNovel.get(`${item.sourceId}:${item.novelUrl}`) ?? null : null;
             const thumb = coverUrl(coverBaseUrl, rawThumb);
             return (
@@ -190,6 +195,12 @@ export function DownloadQueuePanel({
                     disabled={state.offline}
                     onClick={() => send("retryQueuedDownload", { id: item.id })}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
+                {!compact && !failed && !active && item.id !== nextId && (
+                  <button type="button" className={iconControl} title="Move to top" aria-label={`Move ${item.chapterTitle} to top`}
+                    onClick={() => send("moveQueuedDownloadToTop", { id: item.id })}>
+                    <ChevronsUp className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
                 <button type="button" className={iconControl} title={failed ? "Remove from queue" : "Cancel download"}

@@ -12,6 +12,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class LibraryBulkActionsTest {
     @get:Rule val temp = TemporaryFolder()
@@ -64,6 +65,41 @@ class LibraryBulkActionsTest {
                 val queue = lib.downloadQueue(0, null, true)
                 assertEquals(2, queue.queued)
                 assertEquals(setOf("/first/c/1", "/first/c/2"), queue.items.map { it.key.url }.toSet())
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun markReadIsOneTransactionAndAFailureMarksNothing() = runBlocking {
+        val commits = AtomicInteger()
+        val fail = AtomicBoolean(false)
+        LocalLibrary(temp.newFolder().toPath()) { boundary ->
+            if (boundary == StorageCheckpoint.AFTER_COMMIT) commits.incrementAndGet()
+            if (boundary == StorageCheckpoint.BEFORE_COMMIT && fail.getAndSet(false)) error("Disk full")
+        }.use { lib ->
+            lib.add(first)
+            lib.add(second)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                fail.set(true)
+                assertEquals("Disk full", model.settle { bulkMarkBooksRead(listOf(first, second), true) }.error)
+                assertTrue(lib.allBooks().all { it.readChapters.isEmpty() })
+
+                commits.set(0)
+                assertNull(model.settle { bulkMarkBooksRead(listOf(first, second), true) }.error)
+                assertEquals(1, commits.get())
+                assertEquals(listOf(2, 2), lib.allBooks().map { it.readChapters.size })
+
+                // The same for chapters selected on the novel's own page.
+                model.openSaved(checkNotNull(lib.book(first)))
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+                commits.set(0)
+                val state = model.settle { markChaptersRead(listOf("/first/c/1", "/first/c/2", "/gone"), false) }
+                assertNull(state.error)
+                assertEquals(1, commits.get())
+                assertTrue(checkNotNull(state.book).readChapters.isEmpty())
             } finally {
                 model.close()
             }

@@ -44,6 +44,7 @@ import { WindowControls } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
@@ -290,7 +291,7 @@ export function ReaderView({
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{ src: string; url: string; alt: string } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   const effectiveTheme: ReaderColorTheme = resolveReaderTheme(
@@ -1313,7 +1314,7 @@ export function ReaderView({
                               aria-label="View illustration full size"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setLightboxImage({ src, alt: chapter.name });
+                                setLightboxImage({ src, url: page.url, alt: chapter.name });
                               }}
                               className="group rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
                             >
@@ -1392,6 +1393,10 @@ export function ReaderView({
           src={lightboxImage.src}
           alt={lightboxImage.alt}
           onClose={() => setLightboxImage(null)}
+          onSave={async () => {
+            // The app shows why a save failed.
+            if (await saveImage(lightboxImage).catch(() => false)) showToast("Image saved", "success");
+          }}
         />
       )}
     </div>

@@ -269,6 +269,7 @@ private fun dispatchMethod(
         "confirmBookImport" -> model.confirmBookImport()
         "cancelBookImport" -> model.cancelBookImport()
         "exportEpub" -> model.exportEpub(Paths.get(params.getString("path")))
+        "saveImage" -> saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image)
         "showLibrary" -> model.showLibrary()
         "createBackup" -> model.createBackup(Paths.get(params.getString("path")))
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
@@ -278,6 +279,7 @@ private fun dispatchMethod(
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
         "setDownloadConcurrency" -> model.setDownloadConcurrency(params.getInt("count"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
+        "moveQueuedDownloadToTop" -> model.moveQueuedDownloadToTop(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
         "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
         "clearFailedDownloads" -> model.clearFailedDownloads()
@@ -605,6 +607,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording)
     .put("hasHiddenShelves", hasHiddenShelves)
+    .put("lockedNovels", JSONArray(lockedNovels.map { "${it.sourceId}:${it.url}" }))
     .put("migration", migration?.let { m ->
         JSONObject()
             .put("sourceId", m.sourceKey.sourceId.toString())
@@ -1059,6 +1062,9 @@ internal class CoverProxyServer(
             hashes.forEach { h -> inFlightHashes.compute(h) { _, count -> if (count == null || count <= 1) null else count - 1 } }
         }
     }
+
+    /** The image the local endpoint serves for [url]: the stored copy, else a new download. */
+    fun image(url: String): EpubImage = readImage(url).let { EpubImage(it.bytes, it.mime) }
 
     fun cachedEpubImage(url: String): EpubImage? = try {
         val image = readImage(url, fetch = false)
