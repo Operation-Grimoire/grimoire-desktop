@@ -170,6 +170,44 @@ class QuickViewTest {
     }
 
     @Test
+    fun aRetryAfterLeavingBrowseOpensNothing() {
+        val challenges = BrowserChallenges()
+        browsing(challenges) { model, _ ->
+            model.openQuickView(sourceId, "/blocked")
+            model.await { it.quickView == null && it.error != null }
+            model.showLibrary()
+            assertTrue(challenges.retry())
+            assertEquals(View.LIBRARY, model.state.value.view)
+            assertNull(model.state.value.quickView)
+        }
+    }
+
+    @Test
+    fun aMovedNovelIsStoredUnderItsNewAddress() = browsing { model, library ->
+        model.openQuickView(sourceId, "/moved")
+        val preview = checkNotNull(model.await { it.quickView?.loading == false }.quickView)
+        assertEquals(key, preview.key)
+        model.setQuickViewLibrary(true)
+        model.await { !it.busy && it.library.isNotEmpty() }
+        assertTrue(library.book(key) != null)
+        assertNull(library.book(NovelKey(sourceId, "/moved")))
+    }
+
+    @Test
+    fun aNovelMovedToAHiddenOneIsNotPreviewed() = browsing { model, library ->
+        val listed = model.state.value.novels.first { it.url == "/story" }
+        library.remember(key, listed, listOf(io.grimoire.api.model.novel.Chapter("/c", "One")))
+        library.favorite(key, true)
+        val shelf = library.ensureCategory("Secret", hidden = true)
+        library.updateBookMetadata(key) { it.copy(categoryId = shelf) }
+        model.openQuickView(sourceId, "/moved")
+        val preview = checkNotNull(model.await { it.quickView?.loading == false }.quickView)
+        assertTrue(preview.error != null)
+        assertNull(preview.fetched)
+        assertEquals("/moved", preview.key.url)
+    }
+
+    @Test
     fun aSheetKeepsLoadingWhileBrowseRepublishes() = browsing { model, _ ->
         answerLate(model, "/slow") {
             model.showBrowse()
@@ -237,7 +275,7 @@ private const val GATE = "quickview.test.gate"
 private const val PKG = "io.grimoire.extension.quickviewfixture"
 
 /** Lists `/story`, which has details and two chapters, and `/empty`, which has none; a search finds `/found`.
- * `/slow` and `/slow-failure` wait for the gate; `/blocked` meets a browser check the first time. */
+ * `/slow` and `/slow-failure` wait for the gate; `/blocked` meets a browser check the first time; `/moved` is now `/story`. */
 private fun quickViewFixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "QuickViewSource", """
     package $PKG;
     import java.util.List;
@@ -262,7 +300,8 @@ private fun quickViewFixture(directory: Path): Path = sourceFixtureManifest(dire
         }
         public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) {
             return page == 1 ? List.of(novel("/story", null, NovelStatus.UNKNOWN), novel("/empty", null, NovelStatus.UNKNOWN),
-                novel("/slow", null, NovelStatus.UNKNOWN), novel("/slow-failure", null, NovelStatus.UNKNOWN), novel("/blocked", null, NovelStatus.UNKNOWN)) : List.of();
+                novel("/slow", null, NovelStatus.UNKNOWN), novel("/slow-failure", null, NovelStatus.UNKNOWN), novel("/blocked", null, NovelStatus.UNKNOWN),
+                novel("/moved", null, NovelStatus.UNKNOWN)) : List.of();
         }
         public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
             return List.of(novel("/found", null, NovelStatus.UNKNOWN));
@@ -278,7 +317,7 @@ private fun quickViewFixture(directory: Path): Path = sourceFixtureManifest(dire
                 checked = true;
                 throw new RuntimeException("Blocked", new CloudflareException("https://example.test/blocked"));
             }
-            return novel(novel.getUrl(), "A synopsis", NovelStatus.ONGOING);
+            return novel(novel.getUrl().equals("/moved") ? "/story" : novel.getUrl(), "A synopsis", NovelStatus.ONGOING);
         }
         public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
             return novel.getUrl().equals("/empty") ? List.of()
