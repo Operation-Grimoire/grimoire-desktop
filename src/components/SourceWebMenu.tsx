@@ -89,6 +89,8 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
             role="menuitem"
             className={ITEM}
             onClick={() => {
+              // Keep focus on a mounted control, so the dialog returns it to the menu button.
+              triggerRef.current?.focus();
               setOpen(false);
               setConfirmClear(true);
             }}

@@ -33,13 +33,13 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
   const challenge = state.browserChallenge ?? null;
   const challengeRef = useRef(challenge);
   challengeRef.current = challenge;
+  const errorRef = useRef(state.error);
+  errorRef.current = state.error;
   const [opening, setOpening] = useState(false);
   const [finishing, setFinishing] = useState(false);
 
   useEffect(() => {
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void onSourceBrowserClosed((event, closed) => {
+    return onSourceBrowserClosed((event, closed) => {
       setFinishing(false);
       if (event.error) {
         showToast(event.error, "error", 6000);
@@ -47,11 +47,12 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       }
       const label = closed?.label ?? event.sites[0] ?? "the source";
       const pending = challengeRef.current;
-      if (pending && event.sites.includes(pending.site)) {
+      if (closed?.purpose === "verify" && pending && event.sites.includes(pending.site)) {
         if (pending.retryable) {
           void rpc("retryBrowserChallenge").catch(() => {});
         } else {
           void rpc("dismissBrowserChallenge").catch(() => {});
+          if (errorRef.current) void rpc("clearError").catch(() => {});
           showToast(`Browser check saved for ${label}. Try again.`, "success");
         }
         return;
@@ -64,14 +65,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       } else if (event.imported > 0) {
         showToast(`Saved the ${label} session`, "success");
       }
-    }).then((fn) => {
-      if (disposed) fn();
-      else unlisten = fn;
     });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
   }, [showToast]);
 
   if (session) {
@@ -83,7 +77,9 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
             <div className="truncate font-medium">{session.title}</div>
             <div className="text-[12px] text-[var(--text-secondary)]">
               {session.purpose === "verify"
-                ? "Complete the check in the browser window. Grimoire tries again when you close it."
+                ? challenge?.retryable
+                  ? "Complete the check in the browser window. Grimoire tries again when you close it."
+                  : "Complete the check in the browser window, then close it and try again."
                 : session.purpose === "login"
                   ? "Sign in using the browser window. Grimoire saves your sign-in when you close it."
                   : "Grimoire saves this site's cookies when you close the browser window."}
@@ -120,8 +116,10 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         <div className="min-w-0 flex-1">
           <div className="font-medium">Browser check</div>
           <div className="text-[12px] text-[var(--text-secondary)]">
-            {label} is protected by a Cloudflare check that Grimoire couldn't pass on its own. Verify in the browser
-            window, and Grimoire tries again when you close it.
+            {label} is protected by a Cloudflare check that Grimoire couldn't pass on its own.{" "}
+            {challenge.retryable
+              ? "Verify in the browser window, and Grimoire tries again when you close it."
+              : "Verify in the browser window, then try again."}
           </div>
         </div>
         <button

@@ -487,8 +487,8 @@ export default function App() {
   const activeSection: ViewName =
     state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view;
 
-  // The browser check card already explains a challenge failure.
-  const challengeError = Boolean(state.browserChallenge && state.error?.includes(state.browserChallenge.site));
+  // The browser check card already explains the failure it came from.
+  const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
   const activeError = (challengeError ? null : state.error) || rpcError;
 
   return (

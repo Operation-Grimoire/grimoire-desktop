@@ -50,17 +50,25 @@ export async function openSourceBrowser(options: {
   label: string;
   successUrl?: string | null;
 }): Promise<void> {
-  await invoke<void>("open_source_browser", {
-    request: {
-      url: options.url,
-      title: options.title,
-      sites: options.sites,
-      // The engine sends this user agent with the cookies; Cloudflare ties clearance to it.
-      userAgent: navigator.userAgent,
-      successUrl: options.successUrl ?? null,
-    },
-  });
+  ensureCloseListener();
+  // Set first: a window closed before invoke resolves must still clear this session.
+  const previous = session;
   setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label });
+  try {
+    await invoke<void>("open_source_browser", {
+      request: {
+        url: options.url,
+        title: options.title,
+        sites: options.sites,
+        // The engine sends this user agent with the cookies; Cloudflare ties clearance to it.
+        userAgent: navigator.userAgent,
+        successUrl: options.successUrl ?? null,
+      },
+    });
+  } catch (err) {
+    setSession(previous);
+    throw err;
+  }
 }
 
 export function sourceLoginOptions(source: BrowseSource) {
@@ -82,21 +90,37 @@ export async function finishSourceBrowser(): Promise<void> {
   await invoke<void>("capture_source_browser", { close: true });
 }
 
-/** Removes a source's cookies from the engine and from the source browser's profile. */
+/**
+ * Removes a source's cookies from the source browser's profile, then from the engine. The profile
+ * goes first: if it kept them, a later browser save would bring them back.
+ */
 export async function clearSourceCookies(source: BrowseSource): Promise<void> {
   const site = source.web?.site;
   if (!site) return;
-  await rpc("clearSourceCookies", { sourceId: source.sourceId });
   await invoke<number>("clear_source_browser_site", { site });
+  await rpc("clearSourceCookies", { sourceId: source.sourceId });
+}
+
+type CloseHandler = (event: SourceBrowserClosed, session: SourceBrowserSession | null) => void;
+const closeHandlers = new Set<CloseHandler>();
+let closeListener: Promise<unknown> | null = null;
+
+/** One app-wide subscription, so the session clears even while no panel is mounted. */
+function ensureCloseListener() {
+  closeListener ??= listen<SourceBrowserClosed>("source-browser://closed", (event) => {
+    const current = session;
+    if (event.payload.closed) setSession(null);
+    for (const handler of closeHandlers) handler(event.payload, current);
+  }).catch(() => {
+    closeListener = null;
+  });
 }
 
 /** [listener] also gets the session that was open, so it can say what was saved. */
-export function onSourceBrowserClosed(
-  listener: (event: SourceBrowserClosed, session: SourceBrowserSession | null) => void,
-): Promise<() => void> {
-  return listen<SourceBrowserClosed>("source-browser://closed", (event) => {
-    const current = session;
-    if (event.payload.closed) setSession(null);
-    listener(event.payload, current);
-  });
+export function onSourceBrowserClosed(listener: CloseHandler): () => void {
+  ensureCloseListener();
+  closeHandlers.add(listener);
+  return () => {
+    closeHandlers.delete(listener);
+  };
 }

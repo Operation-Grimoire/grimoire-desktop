@@ -98,6 +98,8 @@ export interface BrowserChallenge {
   site: string;
   /** True when retryBrowserChallenge repeats the failed action. */
   retryable: boolean;
+  /** The error the failed action reported; the check card replaces it. */
+  error?: string | null;
 }
 
 export interface DesktopCategory {

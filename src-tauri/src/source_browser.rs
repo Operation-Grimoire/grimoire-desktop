@@ -29,11 +29,17 @@ struct Session {
     capturing: bool,
     /// Set once the cookies were captured, so the close request may proceed.
     closing: bool,
+    /// The last save failed; closing again discards the session instead of trapping the window.
+    save_failed: bool,
+    /// The app was told this window closed.
+    reported: bool,
 }
 
 #[derive(Default)]
 pub struct SourceBrowser {
     session: Mutex<Option<Session>>,
+    /// Serializes opening, so two quick requests cannot both build the window.
+    open_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +156,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         .filter(|s| !s.is_empty() && s.len() <= 2048);
 
     let state = app.state::<SourceBrowser>();
+    let _opening = state.open_lock.lock().await;
     let session = Session {
         sites,
         user_agent: user_agent.clone(),
@@ -157,16 +164,21 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         success_url,
         capturing: false,
         closing: false,
+        save_failed: false,
+        reported: false,
     };
 
     if let Some(window) = app.get_webview_window(LABEL) {
         // Reuse the open window: its user agent and profile stay the same.
         if let Ok(mut guard) = state.session.lock() {
             if let Some(current) = guard.as_mut() {
-                let mut sites = current.sites.clone();
-                sites.extend(session.sites.iter().cloned());
-                sites.sort();
-                sites.dedup();
+                // The newly opened source's sites come first, so the cap never drops them.
+                let mut sites = session.sites.clone();
+                for site in &current.sites {
+                    if !sites.contains(site) {
+                        sites.push(site.clone());
+                    }
+                }
                 sites.truncate(MAX_SITES);
                 current.sites = sites;
                 current.login_url = session.login_url.clone();
@@ -271,11 +283,11 @@ pub async fn clear_source_browser_site(app: AppHandle, site: String) -> Result<u
         Ok(removed)
     })
     .await
-    .map_err(|e| format!("Could not clear browser cookies: {e}"))?;
+    .map_err(|e| format!("Could not clear browser cookies: {e}"));
     if temporary {
         let _ = window.destroy();
     }
-    removed
+    removed?
 }
 
 /// Handles the source browser's window events; returns true when the event belonged to it.
@@ -288,21 +300,33 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
     let app = window.app_handle().clone();
     match event {
         WindowEvent::CloseRequested { api, .. } => {
-            let closing = app
+            let may_close = app
                 .state::<SourceBrowser>()
                 .session
                 .lock()
                 .ok()
-                .and_then(|guard| guard.as_ref().map(|s| s.closing))
+                .and_then(|guard| guard.as_ref().map(|s| s.closing || s.save_failed))
                 .unwrap_or(true);
-            if !closing {
+            if !may_close {
                 api.prevent_close();
                 capture(app, true);
             }
         }
         WindowEvent::Destroyed => {
-            if let Ok(mut guard) = app.state::<SourceBrowser>().session.lock() {
-                *guard = None;
+            let unreported = app
+                .state::<SourceBrowser>()
+                .session
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.take())
+                .filter(|session| !session.reported);
+            // Closed without a save (after a failed one): the app still has to drop its Done card.
+            if let Some(session) = unreported {
+                let _ = app.emit_to(
+                    "main",
+                    CLOSED_EVENT,
+                    ClosedPayload { sites: session.sites, imported: 0, closed: true, error: None },
+                );
             }
         }
         _ => {}
@@ -336,23 +360,31 @@ fn capture(app: AppHandle, close: bool) {
             Some(window) => import(&app, window, &session).await,
             None => Err("The source browser closed before its session was saved.".into()),
         };
+        // A failed save keeps the window open, so the session is not lost to a passing error.
+        let closed = close && result.is_ok();
         let state = app.state::<SourceBrowser>();
         if let Ok(mut guard) = state.session.lock() {
             if let Some(current) = guard.as_mut() {
                 current.capturing = false;
-                current.closing = close;
+                current.closing = closed;
+                current.save_failed = result.is_err();
+                current.reported = closed;
             }
         }
         let (imported, error) = match result {
             Ok(count) => (count, None),
+            Err(err) if close => (
+                0,
+                Some(format!("{err} The browser window stays open: try Done again, or close it to discard the session.")),
+            ),
             Err(err) => (0, Some(err)),
         };
         let _ = app.emit_to(
             "main",
             CLOSED_EVENT,
-            ClosedPayload { sites: session.sites.clone(), imported, closed: close, error },
+            ClosedPayload { sites: session.sites.clone(), imported, closed, error },
         );
-        if close {
+        if closed {
             if let Some(window) = window {
                 let _ = window.destroy();
             }
@@ -382,7 +414,8 @@ async fn import(app: &AppHandle, window: WebviewWindow, session: &Session) -> Re
     sidecar
         .call(
             "importBrowserCookies",
-            json!({ "cookies": cookies, "userAgent": session.user_agent }),
+            // The browser is authoritative for these sites, including cookies it no longer has.
+            json!({ "cookies": cookies, "userAgent": session.user_agent, "sites": session.sites }),
         )
         .await?;
     Ok(count)
