@@ -84,7 +84,7 @@ class LoopbackAuthServerTest {
         listener.expect("mine")
         val waiting = async { listener.await(5.seconds) }
         val reply = withContext(Dispatchers.IO) {
-            request("${listener.redirectUri}?error=access_denied&error_description=%3Cb%3ENo+thanks%3C%2Fb%3E")
+            request("${listener.redirectUri}?error=access_denied&error_description=%3Cb%3ENo+thanks%3C%2Fb%3E&state=mine")
         }
         val callback = waiting.await() as SignInCallback.Refused
         assertEquals("access_denied", callback.error)
@@ -110,19 +110,31 @@ class LoopbackAuthServerTest {
         assertEquals(400, request("$callback?code=1&code=2&state=mine").status)
         assertEquals(400, request("$callback?code=1&state=other").status)
         assertEquals(400, request("$callback?error=access_denied&state=other").status)
+        assertEquals(400, request("$callback?error=access_denied").status)
         assertEquals(200, request("$callback?code=real&state=mine").status)
         assertEquals(400, request("$callback?code=again&state=mine").status)
         assertEquals("real", (listener.await(5.seconds) as SignInCallback.Authorized).code)
     }
 
-    @Test fun `a connection that sends nothing does not hold up the browser`() = runBlocking {
+    /** Connections that begin a request and never finish it. */
+    private fun stall(port: Int) = List(4) {
+        Socket("127.0.0.1", port).apply { getOutputStream().apply { write("GET /call".toByteArray()); flush() } }
+    }
+
+    @Test fun `unfinished requests do not hold up the browser or the timeout`() = runBlocking {
         val listener = LoopbackAuthServer.signIn()
-        Socket("127.0.0.1", portOf(listener.redirectUri)).use { stalled ->
-            stalled.getOutputStream().apply { write("GET /call".toByteArray()); flush() }
-            assertEquals(200, request("${listener.redirectUri}?code=1&state=2").status)
-            assertNotNull(listener.await(5.seconds))
-        }
-        assertFree(portOf(listener.redirectUri))
+        val signIn = portOf(listener.redirectUri)
+        val waiting = stall(signIn)
+        assertEquals(200, request("${listener.redirectUri}?code=1&state=2").status)
+        assertNotNull(listener.await(5.seconds))
+        assertFree(signIn)
+        waiting.forEach(Socket::close)
+
+        val signOut = freePort()
+        LoopbackAuthServer.signOut(signOut, timeout = 500.milliseconds)
+        val lingering = stall(signOut)
+        assertFreeSoon(signOut)
+        lingering.forEach(Socket::close)
     }
 
     @Test fun `a timeout, a cancelled wait and a close free the port`() = runBlocking {

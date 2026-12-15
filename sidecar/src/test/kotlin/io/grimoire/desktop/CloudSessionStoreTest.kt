@@ -132,11 +132,15 @@ class CloudSessionStoreTest {
         val protection = if (windows) DpapiProtection else FakeProtection
         val store = fileStore(protection)
         Files.createDirectories(file.parent)
-        for (damaged in listOf(ByteArray(0), secret.toByteArray(), ByteArray(2_000_000), protection.protect(byteArrayOf(-1, -2)))) {
+        for (damaged in listOf(ByteArray(0), secret.toByteArray(), protection.protect(byteArrayOf(-1, -2)))) {
             Files.write(file, damaged)
             assertSilent(assertThrows(CloudSessionStoreException.Unreadable::class.java) { store.read() })
             assertArrayEquals(damaged, Files.readAllBytes(file))
         }
+        // Whole, but more than any session: refused before it is decrypted.
+        Files.write(file, protection.protect(ByteArray(2_000_000) { 'x'.code.toByte() }))
+        val tooLarge = assertThrows(CloudSessionStoreException.Unreadable::class.java) { store.read() }
+        assertTrue(tooLarge.message!!.contains("too large"))
         store.clear()
         assertNull(store.read())
         Files.write(file, secret.toByteArray())

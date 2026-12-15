@@ -11,6 +11,7 @@ import java.net.InetSocketAddress
 import java.net.URLDecoder
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -63,8 +64,9 @@ internal class SignInListener : Closeable {
     val redirectUri: String = server.uri
 
     /**
-     * Ignores callbacks that are not for this sign-in, so that another page cannot end the wait. Call it
-     * before opening the browser. The caller still has to check the state it gets.
+     * Ignores callbacks without this state, errors too, so that another page cannot end the wait. OAuth has
+     * the service send the state back with both. Call it before opening the browser. The caller still has
+     * to check the state it gets.
      */
     fun expect(state: String) {
         expectedState = state
@@ -88,9 +90,8 @@ internal class SignInListener : Closeable {
         val query = parseQuery(rawQuery) ?: return null
         val state = query["state"]
         val expected = expectedState
-        if (expected != null && state != null && state != expected) return null
+        if (expected != null && state != expected) return null
         val error = query["error"]
-        // Some services leave the state out of an error, and a person who refused should not have to wait for the timeout.
         if (!error.isNullOrBlank()) return SignInCallback.Refused(error, query["error_description"])
         val code = query["code"]
         if (code.isNullOrBlank() || state.isNullOrBlank()) return null
@@ -132,8 +133,9 @@ private class LoopbackServer<T : Any>(
     private val answer: (rawQuery: String?) -> Pair<Page, T?>,
     private val done: LoopbackServer<T>.(T) -> Unit,
 ) : Closeable {
-    // Two, so that one connection that never finishes its request does not hold up the browser's.
-    private val threads = ScheduledThreadPoolExecutor(2) { task -> Thread(task, "loopback-auth").apply { isDaemon = true } }
+    // As many as there are connections: one that never finishes its request keeps its thread, and must not hold up the browser's.
+    private val threads = Executors.newCachedThreadPool(::thread)
+    private val timer = ScheduledThreadPoolExecutor(1, ::thread)
     private val closed = AtomicBoolean(false)
     private val server: HttpServer = try {
         HttpServer.create(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port), 0)
@@ -151,14 +153,17 @@ private class LoopbackServer<T : Any>(
     }
 
     fun closeAfter(timeout: Duration) {
-        threads.schedule(::close, timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+        timer.schedule(::close, timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         server.stop(0)
         threads.shutdownNow()
+        timer.shutdownNow()
     }
+
+    private fun thread(task: Runnable) = Thread(task, "loopback-auth").apply { isDaemon = true }
 
     private fun handle(exchange: HttpExchange) {
         var value: T? = null
