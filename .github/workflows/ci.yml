@@ -36,6 +36,42 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Keeps a session in the real Keychain, DPAPI and Secret Service, which the job above has none of.
+  cloud-auth:
+    name: Cloud sign-in platform (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install a keyring
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus gnome-keyring libsecret-1-0
+      - name: Test the session store and the loopback server
+        shell: bash
+        working-directory: sidecar
+        run: |
+          chmod +x gradlew
+          test=(./gradlew test --tests '*CloudSessionStoreTest' --tests '*LoopbackAuthServerTest' --console=plain)
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- bash -c 'printf test | gnome-keyring-daemon --unlock --components=secrets && exec "$@"' bash "${test[@]}"
+          else
+            "${test[@]}"
+          fi
+        env:
+          GRIMOIRE_TEST_SECRET_STORAGE: 'true'
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   frontend:
     name: Frontend (TypeScript + Vite)
     runs-on: ubuntu-latest
