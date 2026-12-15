@@ -1,11 +1,14 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.anchor.ProjectedPage
 import io.grimoire.reading.anchor.ReadingProjection
 import io.grimoire.reading.storage.CheckpointCommand
 import io.grimoire.reading.storage.CheckpointCommit
+import io.grimoire.reading.storage.downloadDigest
+import io.grimoire.reading.encodeChapterContent
 import io.grimoire.reading.state.ReadStatus
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
@@ -15,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -149,6 +153,25 @@ class ImportedBookIdentityTest {
         }
     }
 
+    /** A move that would write over another book, or merge two chapters, fails and changes nothing. */
+    @Test
+    fun aMoveOntoStoredRowsIsRefused() {
+        LocalLibrary(temp.root.toPath().resolve("library")).use { library ->
+            val books = listOf("One", "Two").map { name ->
+                val path = temp.root.toPath().resolve("$name.txt")
+                Files.writeString(path, "Chapter 1\n\n$name.\n\nChapter 2\n\nMore.")
+                library.importLocalBook(parseLocalBook(path), 1L)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                library.extensionWrite { db -> db.rekeyBook(books[0].key, books[1].key) { it } }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                library.extensionWrite { db -> db.rekeyBook(books[0].key, books[0].key) { books[0].chapters[0].url } }
+            }
+            assertEquals(books, books.map { library.book(it.key) })
+        }
+    }
+
     @Test
     fun txtKeepsNumberedChaptersUnderTheNewScheme() {
         val path = temp.root.toPath().resolve("Plain.txt")
@@ -198,9 +221,11 @@ class ImportedBookIdentityTest {
             assertEquals(ChapterKey(current, numbered[3]), library.readReadingCheckpoint(ChapterKey(current, numbered[3]))!!.key)
             assertNull(library.importedOriginal(current))
 
-            // Read at its second listing only: the one chapter it becomes is read.
+            // Read at its second listing only: the one chapter it becomes is read. The first listing
+            // was opened, so it has a state row, but not a read one.
             runBlocking {
                 val facade = ReadingStateFacade(DesktopReadingStateDao(library), backfill = null)
+                assertNotNull(library.prepareReadingState(ChapterKey(current, numbered[0])) {})
                 facade.prepareExplicit(ReadingCompletionInput.MarkRead(ChapterKey(current, numbered[2]), 10L))?.let { facade.submit(it) }
             }
             // A reader's position not yet saved when the chapters are renamed follows them.
@@ -252,6 +277,60 @@ class ImportedBookIdentityTest {
         }
     }
 
+    /** No listing of a repeated document is read: the one with a reading checkpoint keeps its rows. */
+    @Test
+    fun aRepeatedDocumentKeepsItsReadingCheckpoint() {
+        val path = navEpub()
+        val dir = temp.root.toPath().resolve("library")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:sha256:${sha256(path)}")
+        LocalLibrary(dir).use { library -> library.importLocalBook(parseLocalBook(path), 1L) }
+        writeVersion9(dir, path)
+        LocalLibrary(dir).use { library ->
+            commitCheckpoint(library, ChapterKey(key, "${key.url}/3"))
+            val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
+            assertNotNull(library.readReadingCheckpoint(ChapterKey(key, upgraded.chapters[0].url)))
+        }
+    }
+
+    /**
+     * EPUB 2 whose NCX words a heading differently: the old parser, which had no NCX, took the
+     * heading as the title and left it out of the content. The stored content is still this file's.
+     */
+    @Test
+    fun anUpgradeMatchesContentStoredWithoutItsHeading() {
+        val path = epub("Heading.epub", mapOf(
+            "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""",
+            "book.opf" to """
+                <package><metadata/><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                <item id="a" href="a.html"/><item id="b" href="b.html"/></manifest>
+                <spine toc="ncx"><itemref idref="a"/><itemref idref="b"/></spine></package>""".trimIndent(),
+            "toc.ncx" to """<ncx><navMap>
+                <navPoint><navLabel><text>Chapter 1</text></navLabel><content src="a.html"/></navPoint>
+                <navPoint><navLabel><text>Chapter 2</text></navLabel><content src="b.html"/></navPoint></navMap></ncx>""",
+            "a.html" to "<h1>Chapter 1: Beginnings</h1><p>A</p>",
+            "b.html" to "<p>B</p>",
+        ))
+        val book = parseLocalBook(path)
+        val text = { value: String -> io.grimoire.api.model.novel.PageContent.Text(value) }
+        assertEquals(listOf(text("Chapter 1: Beginnings"), text("A")), book.chapters[0].content)
+        assertEquals(listOf(text("A")), book.chapters[0].oldContent)
+        assertNull(book.chapters[1].oldContent)
+
+        val dir = temp.root.toPath().resolve("library")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, book.novel.url)
+        LocalLibrary(dir).use { library -> library.importLocalBook(book, 1L) }
+        writeVersion9(dir, path, names = mapOf("a.html" to "Chapter 1: Beginnings"))
+        LocalLibrary(dir).use { library ->
+            commitCheckpoint(library, ChapterKey(key, "${key.url}/1"))
+            val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
+            assertEquals(book.chapterList().map { it.url }, upgraded.chapters.map { it.url })
+            // The heading is not in the stored content, so the chapter still says it.
+            assertEquals(listOf("Chapter 1: Beginnings", "Chapter 2"), upgraded.chapters.map { it.name })
+            assertEquals(listOf(text("A")), library.downloaded(ChapterKey(key, upgraded.chapters[0].url))!!.map { it.content })
+            assertNotNull(library.readReadingCheckpoint(ChapterKey(key, upgraded.chapters[0].url)))
+        }
+    }
+
     /** A stored chapter whose content is not the new parse's: the chapters cannot be matched, and stay numbered. */
     @Test
     fun anImportWhoseChaptersDoNotMatchKeepsItsNumbers() {
@@ -272,8 +351,9 @@ class ImportedBookIdentityTest {
     /**
      * Rewrites the library at [dir], which holds [path] imported by this version, the way version 9
      * stored it: keyed `epub:<hex>`, a numbered chapter for each spine listing, no kept original.
+     * [names] are the titles that version gave, by chapter id, where they differ.
      */
-    private fun writeVersion9(dir: Path, path: Path, change: (java.sql.Connection) -> Unit = {}) {
+    private fun writeVersion9(dir: Path, path: Path, names: Map<String, String> = emptyMap(), change: (java.sql.Connection) -> Unit = {}) {
         val parsed = parseLocalBook(path)
         val current = NovelKey(ANDROID_LOCAL_SOURCE_ID, parsed.novel.url)
         val legacy = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:${parsed.sha256}")
@@ -291,8 +371,14 @@ class ImportedBookIdentityTest {
             val chapters = numbering.mapIndexed { index, id ->
                 val first = numbering.indexOf(id)
                 book.chapters.single { it.url == "${legacy.url}/${first + 1}" }.copy(url = "${legacy.url}/${index + 1}", chapterNumber = index + 1f)
+                    .let { chapter -> names[id]?.let { chapter.copy(name = it) } ?: chapter }
             }
             db.putBook(book.copy(chapters = chapters))
+            for (chapter in parsed.chapters) {
+                val stored = encodeChapterContent(chapter.oldContent?.mapIndexed(::NovelPage) ?: continue)
+                db.execute("UPDATE contents SET content=?, digest=? WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                    stored.content, downloadDigest(stored), legacy.sourceId, legacy.url, "${legacy.url}/${numbering.indexOf(chapter.id) + 1}")
+            }
             numbering.forEachIndexed { index, id ->
                 val first = numbering.indexOf(id)
                 if (first == index) return@forEachIndexed
@@ -367,11 +453,13 @@ class ImportedBookIdentityTest {
                 novel = saved.novel.copy(url = legacyUrl),
                 chapters = saved.chapters.mapIndexed { i, c -> c.copy(url = "$legacyUrl/${i + 1}") },
                 readChapters = setOf("$legacyUrl/1"),
+                resumeChapterUrl = "$legacyUrl/2",
             )), emptyList(), emptyList(), "test", 1L)
             val contents = readBackup(backup)
             val novel = contents.novels.single()
             assertEquals(saved.key, novel.key)
             assertEquals(setOf("${saved.key.url}/1"), novel.readChapters)
+            assertEquals("${saved.key.url}/2", novel.resumeChapterUrl)
             assertFalse(ImportedBookIdentity.isLegacy(novel.key.url))
             assertTrue(ImportedBookIdentity.isLegacy(legacyUrl))
         }

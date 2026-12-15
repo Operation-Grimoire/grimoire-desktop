@@ -379,12 +379,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /**
      * An EPUB imported before schema 10 has numbered chapters. Importing the same file again gives
      * each chapter its table-of-contents URL, carrying its state over, when the book has one chapter
-     * for each old number and each one's stored content is the same as the new parse's. Otherwise
-     * the book stays as it is. A document the spine listed twice was two chapters and is one now:
-     * the first listing with read state keeps its rows (else the first with a reading checkpoint,
+     * for each old number and each one's stored content is what the old parser made of this file.
+     * Otherwise the book stays as it is. A document the spine listed twice was two chapters and is
+     * one now: the first read listing keeps its rows (else the first with a reading checkpoint,
      * else the first), and the book's position, resume chapter and progress follow the document
      * from any listing. The chapter list becomes the new parse's, and a chapter the old parser
-     * found empty, so no number named, gets its content.
+     * found empty, so no number named, gets its content. Stored content is kept, because reading
+     * checkpoints point into it; where the old parser left out a heading that the new one keeps,
+     * the chapter also keeps its old name, which is that heading.
      */
     private fun upgradeNumberedChapters(old: SavedBook, imported: ImportedBook) {
         val chapters = imported.chapterList()
@@ -393,21 +395,25 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             urls != urls.indices.map { "${old.key.url}/${it + 1}" } || urls.size != imported.numbering.size) return
         val byId = imported.chapters.indices.associateBy { imported.chapters[it].id }
         val targets = imported.numbering.map { id -> id?.let(byId::get) ?: return }
-        val same = urls.indices.all { number ->
+        fun digest(content: List<PageContent>) =
+            downloadDigest(encodeChapterContent(content.mapIndexed { page, part -> NovelPage(page, part) }))
+        val oldNames = HashMap<Int, String>()
+        for (number in urls.indices) {
             val stored = db.query("SELECT digest FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=? AND has_content=1",
-                old.key.sourceId, old.key.url, urls[number]) { it.getString(1) }.singleOrNull()
-            val pages = imported.chapters[targets[number]].content.mapIndexed { page, content -> NovelPage(page, content) }
-            stored != null && stored == downloadDigest(encodeChapterContent(pages))
+                old.key.sourceId, old.key.url, urls[number]) { it.getString(1) }.singleOrNull() ?: return
+            val chapter = imported.chapters[targets[number]]
+            if (stored == digest(chapter.content)) continue
+            if (stored != chapter.oldContent?.let(::digest)) return
+            // Shorter only by the heading its old name says.
+            if (chapter.oldContent.size < chapter.content.size) oldNames[targets[number]] = old.chapters[number].name
         }
-        if (!same) return
-        // Of the listings of one document, the first with read state keeps its rows, else the first
-        // with a reading checkpoint, else the first; the others drop theirs.
-        fun urlsIn(table: String) = db.query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?",
+        // Of the listings of one document, the first that is read keeps its rows, else the first
+        // with a reading checkpoint, else the first; the others drop theirs. A listing that was
+        // only opened has a state row too, so the row alone does not count.
+        val anchored = db.query("SELECT chapter_url FROM reading_checkpoints WHERE source_id=? AND novel_url=?",
             old.key.sourceId, old.key.url) { it.getString(1) }.toSet()
-        val stated = urlsIn("reading_states")
-        val anchored = urlsIn("reading_checkpoints")
         val keeper = urls.indices.groupBy { targets[it] }.mapValues { (_, numbers) ->
-            numbers.firstOrNull { urls[it] in stated } ?: numbers.firstOrNull { urls[it] in anchored } ?: numbers.first()
+            numbers.firstOrNull { urls[it] in old.readChapters } ?: numbers.firstOrNull { urls[it] in anchored } ?: numbers.first()
         }
         val renamed = urls.indices.associate { number ->
             urls[number] to chapters[targets[number]].url.takeIf { keeper[targets[number]] == number }
@@ -420,7 +426,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         chapters.indices.filter { it !in named }.forEach { insertImportedContent(old.key, chapters[it], imported.chapters[it]) }
         book(old.key)?.let { book ->
             db.putBook(book.copy(
-                chapters = chapters,
+                chapters = chapters.mapIndexed { index, chapter -> oldNames[index]?.let { chapter.copy(name = it) } ?: chapter },
                 position = old.position?.let { p -> document(p.chapterUrl)?.let { p.copy(chapterUrl = it) } } ?: book.position,
                 resumeChapterUrl = old.resumeChapterUrl?.let(::document) ?: book.resumeChapterUrl,
                 portableProgress = old.portableProgress.mapNotNull { (url, progress) -> document(url)?.let { it to progress } }.toMap() +

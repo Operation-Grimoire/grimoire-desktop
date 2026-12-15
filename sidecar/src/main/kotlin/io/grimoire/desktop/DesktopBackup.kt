@@ -226,7 +226,9 @@ internal fun BackupNovel.namesOnlyNumberedChapters(): Boolean =
  * chapters are numbered still (a TXT, or an EPUB not imported again since) matches such a backup
  * as it is. A book whose chapters are keyed by the table of contents takes a backup that names
  * only numbered chapters by [numbering] ([ImportedBook.numbering] as URLs, from the kept file):
- * without it, those chapters cannot be placed and are left out.
+ * without it, those chapters cannot be placed and are left out. So are table-of-contents chapters
+ * for a book still numbered here: only its file says which number each one is, and it has no kept
+ * file. Importing the file again and restoring again places them.
  */
 internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?>?): BackupNovel {
     val urls = book.chapters.map { it.url }

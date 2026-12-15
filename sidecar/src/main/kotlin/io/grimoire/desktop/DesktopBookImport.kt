@@ -28,7 +28,16 @@ import javax.imageio.stream.MemoryCacheImageInputStream
 data class BookImportPreview(val title: String, val author: String?, val chapterCount: Int)
 
 /** [id] names the chapter inside the book; its URL is `<novel URL>/<id>`. */
-internal data class ImportedChapter(val title: String, val content: List<PageContent>, val id: String)
+internal data class ImportedChapter(
+    val title: String,
+    val content: List<PageContent>,
+    val id: String,
+    /**
+     * The content the parser before schema 10 stored, when it was not [content]. It left out the
+     * heading that said its own title, which the table of contents may word differently.
+     */
+    val oldContent: List<PageContent>? = null,
+)
 
 /**
  * A parsed book file. [original] is the file as imported; the library keeps it, because the
@@ -298,11 +307,15 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
             require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
             PageContent.Image(inlineImages.getOrPut(imagePath) { art.inlineUrl() })
         }
-        val chapter = content.takeIf { it.readable() }?.let { ImportedChapter(title, it, toc[entry]?.target ?: entry) }
-        chapterOf[entry] = chapter?.id
         val legacyTitle = titleFrom(legacyTitles[entry])
-        legacyReadable[entry] = if (legacyTitle == title) chapter != null
-            else pages(doc, heading, legacyTitle, entry) { path -> image(path)?.let { PageContent.Image("") } }.readable()
+        // The same images, so each is already inlined and counted.
+        val legacyContent = if (legacyTitle == title) content
+            else pages(doc, heading, legacyTitle, entry) { path -> inlineImages[path]?.let { PageContent.Image(it) } }
+        legacyReadable[entry] = legacyContent.readable()
+        val chapter = content.takeIf { it.readable() }?.let {
+            ImportedChapter(title, it, toc[entry]?.target ?: entry, legacyContent.takeIf { old -> old != content })
+        }
+        chapterOf[entry] = chapter?.id
         if (legacyReadable[entry] == true) numbering += chapter?.id
         chapter
     }
