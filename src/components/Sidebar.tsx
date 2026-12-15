@@ -9,6 +9,7 @@ import {
   PanelLeftOpen,
   Puzzle,
   Settings,
+  VenetianMask,
   WifiOff,
   Library,
   RefreshCw,
@@ -32,6 +33,7 @@ interface SidebarProps {
   onToggleCompact: () => void;
   onOpenShortcuts: () => void;
   onNavigate: (view: ViewName) => void;
+  onToggleIncognito: () => void;
   onGoOnline: () => void;
 }
 
@@ -43,6 +45,7 @@ export function Sidebar({
   onToggleCompact,
   onOpenShortcuts,
   onNavigate,
+  onToggleIncognito,
   onGoOnline,
 }: SidebarProps) {
   const extensionsButton = useRef<HTMLButtonElement>(null);
@@ -190,6 +193,19 @@ export function Sidebar({
       {/* Footer sections */}
       <div className="flex flex-col gap-0.5 border-t border-[var(--border-hairline)] pt-2.5">
         <SidebarItem
+          icon={VenetianMask}
+          label="Incognito"
+          tooltip={
+            state.historyRecording
+              ? "Incognito: pause reading and browsing history"
+              : "Incognito is on: history is paused"
+          }
+          compact={compact}
+          active={false}
+          pressed={!state.historyRecording}
+          onClick={onToggleIncognito}
+        />
+        <SidebarItem
           icon={Puzzle}
           label="Extensions"
           shortcut={state.downloadQueue ? `${MOD_KEY}+6` : `${MOD_KEY}+5`}
@@ -225,10 +241,12 @@ function SidebarItem({
   icon: Icon,
   label,
   shortcut,
+  tooltip = shortcut ? `${label} (${shortcut})` : label,
   compact,
   count,
   highlightCount = false,
   active,
+  pressed,
   onClick,
   spinning = false,
   alert = false,
@@ -237,16 +255,18 @@ function SidebarItem({
   icon: typeof Library;
   label: string;
   shortcut?: string;
+  tooltip?: string;
   compact: boolean;
   count?: number;
   highlightCount?: boolean;
   active: boolean;
+  /** Set for a switch instead of a section. */
+  pressed?: boolean;
   spinning?: boolean;
   alert?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
   onClick: () => void;
 }) {
-  const tooltip = shortcut ? `${label} (${shortcut})` : label;
   const compactAriaLabel = [
     label,
     typeof count === "number" && count > 0 ? `${count}` : null,
@@ -262,6 +282,8 @@ function SidebarItem({
       title={tooltip}
       aria-label={compact ? compactAriaLabel : undefined}
       aria-current={active ? "page" : undefined}
+      role={pressed === undefined ? undefined : "switch"}
+      aria-checked={pressed}
       onClick={onClick}
       className={`group relative flex h-9 w-full items-center rounded-lg text-[13px] transition-colors duration-75 ${
         compact ? "justify-center px-0" : "gap-2.5 px-2.5"
@@ -279,12 +301,17 @@ function SidebarItem({
       )}
       <Icon
         className={`h-[17px] w-[17px] shrink-0 stroke-[1.75] transition-colors ${
-          active ? "text-[var(--accent)]" : "text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
+          active || pressed ? "text-[var(--accent)]" : "text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
         }`}
       />
       {!compact && (
         <>
           <span className="flex-1 truncate text-left">{label}</span>
+          {pressed !== undefined && (
+            <span className={`text-[11px] ${pressed ? "font-medium text-[var(--accent)]" : "text-[var(--text-muted)]"}`}>
+              {pressed ? "On" : "Off"}
+            </span>
+          )}
           {spinning && <RefreshCw className="h-3 w-3 animate-spin text-[var(--accent)]" aria-label="Updating" />}
           {alert && !spinning && <span className="h-1.5 w-1.5 rounded-full bg-[var(--danger)]" aria-label="Issues" />}
           {typeof count === "number" && count > 0 && (

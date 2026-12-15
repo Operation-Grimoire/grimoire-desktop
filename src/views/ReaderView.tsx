@@ -684,7 +684,7 @@ export function ReaderView({
       style={{ backgroundColor: palette.bg, color: palette.fg }}
     >
       {/* Subtle live reading progress hairline */}
-      <div className="pointer-events-none fixed left-0 right-0 top-0 z-30 h-[2px]">
+      <div className="pointer-events-none absolute left-0 right-0 top-0 z-30 h-[2px]">
         <div
           className="h-full bg-[var(--accent)] transition-[width] duration-150"
           style={{ width: `${chapterPercent}%` }}
@@ -696,7 +696,7 @@ export function ReaderView({
         <div
           onMouseEnter={() => setChromeVisible(true)}
           aria-hidden="true"
-          className="fixed inset-x-0 top-0 z-20 h-3"
+          className="absolute inset-x-0 top-0 z-20 h-3"
         />
       )}
 

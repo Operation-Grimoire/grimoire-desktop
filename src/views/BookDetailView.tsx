@@ -26,6 +26,7 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  Share2,
   Square,
   Star,
   Trash2,
@@ -34,6 +35,7 @@ import {
 } from "lucide-react";
 import type { Chapter, ChapterSort, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
+import { uniqueGenres } from "../utils/novelMeta";
 import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -43,6 +45,7 @@ import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { MigrateModal } from "../components/MigrateModal";
+import { ShareNovelModal } from "../components/ShareNovelModal";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
 
@@ -80,6 +83,7 @@ export function BookDetailView({
   const [showBulkMenu, setShowBulkMenu] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMigrateModal, setShowMigrateModal] = useState(false);
+  const [showShareCard, setShowShareCard] = useState(false);
   const [chapterMenu, setChapterMenu] = useState<{
     x: number;
     y: number;
@@ -114,6 +118,7 @@ export function BookDetailView({
     setShowJumpPopover(false);
     setJumpInput("");
     setShowMigrateModal(false);
+    setShowShareCard(false);
   }, [bookIdentity]);
 
   // Reset shift-range anchor whenever the visible chapter list order or membership changes.
@@ -129,7 +134,7 @@ export function BookDetailView({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       // Let active modals/confirmations handle Escape first.
-      if (showEditModal || showMigrateModal || confirmDeleteUrls || confirmResetOverrides || showCoverLightbox) return;
+      if (showEditModal || showMigrateModal || showShareCard || confirmDeleteUrls || confirmResetOverrides || showCoverLightbox) return;
       if (chapterMenu || showRatingPicker || showCategoryPicker || showBulkMenu || showJumpPopover) {
         e.preventDefault();
         e.stopPropagation();
@@ -163,6 +168,7 @@ export function BookDetailView({
     selectMode,
     showEditModal,
     showMigrateModal,
+    showShareCard,
     confirmDeleteUrls,
     confirmResetOverrides,
     showCoverLightbox,
@@ -641,6 +647,16 @@ export function BookDetailView({
                     Migrate
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  title="Share card"
+                  aria-label="Share card"
+                  onClick={() => setShowShareCard(true)}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
 
                 {/* External source URL actions for web novels */}
                 {!isLocal && /^https?:\/\//i.test(book.novelUrl) && (
@@ -1471,6 +1487,16 @@ export function BookDetailView({
         />
       )}
 
+      {showShareCard && (
+        <ShareNovelModal
+          book={book}
+          sourceName={isLocal || sourceInfo ? sourceName : null}
+          coverBaseUrl={coverBaseUrl}
+          offline={state.offline}
+          onClose={() => setShowShareCard(false)}
+        />
+      )}
+
       {showMigrateModal && (
         <MigrateModal
           book={book}
@@ -1599,18 +1625,6 @@ export function BookDetailView({
       )}
     </div>
   );
-}
-
-function uniqueGenres(genres: string[]): string[] {
-  const seen = new Set<string>();
-  return genres
-    .map((g) => g.trim())
-    .filter((g) => {
-      const key = g.toLowerCase();
-      if (!g || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
 }
 
 /** Estimated chapter row height; rows are measured after mount, so this only seeds the layout. */

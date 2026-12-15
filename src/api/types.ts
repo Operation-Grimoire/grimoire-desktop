@@ -524,6 +524,22 @@ export interface ReaderState {
   browserChallenge?: BrowserChallenge | null;
   /** The open per-source settings screen; null while none is open. */
   sourceSettings?: SourceSettingsPanel | null;
+  quickView?: QuickView | null;
+}
+
+/** A Browse result previewed without leaving the listing. */
+export interface QuickView {
+  id: number;
+  sourceId: string;
+  novelUrl: string;
+  /** The address the listing uses; the source's details may correct it. */
+  listingUrl: string;
+  sourceName: string;
+  novel: Novel;
+  /** Null until the chapter list is loaded. */
+  chapterCount: number | null;
+  loading: boolean;
+  error: string | null;
 }
 
 export interface DaemonSnapshot {

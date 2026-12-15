@@ -217,10 +217,7 @@ class OfflineIllustrationsTest {
 /** A source for a model to load: a chapter is two paragraphs, and the details of the novel at `/slow` never come. */
 internal fun queueFixtureManifest(directory: Path): Path {
     val pkg = "io.grimoire.extension.queuefixture"
-    val className = "$pkg.QueueSource"
-    val classEntry = className.replace('.', '/') + ".class"
-    val source = directory.resolve("QueueSource.java")
-    Files.writeString(source, """
+    return sourceFixtureManifest(directory, pkg, "QueueSource", """
         package $pkg;
         import java.util.List;
         import io.grimoire.api.model.lang.Language;
@@ -246,6 +243,13 @@ internal fun queueFixtureManifest(directory: Path): Path {
             }
         }
     """.trimIndent())
+}
+
+/** Compiles one Java source class and packs it as an extension a model can load. */
+internal fun sourceFixtureManifest(directory: Path, pkg: String, simpleName: String, code: String): Path {
+    val className = "$pkg.$simpleName"
+    val classEntry = className.replace('.', '/') + ".class"
+    val source = Files.writeString(directory.resolve("$simpleName.java"), code)
     val compilerPath = listOf(PageListSource::class.java, Continuation::class.java, kotlinx.coroutines.Job::class.java)
         .joinToString(File.pathSeparator) { Path.of(it.protectionDomain.codeSource.location.toURI()).toString() }
     assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,

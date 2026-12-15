@@ -1,4 +1,5 @@
 mod app_update;
+mod save_png;
 mod sidecar;
 mod source_browser;
 mod tray;
@@ -240,6 +241,7 @@ pub fn run() {
             get_storage_info,
             open_data_folder,
             tray::set_close_to_tray,
+            save_png::save_png,
             source_browser::open_source_browser,
             source_browser::capture_source_browser,
             source_browser::clear_source_browser_site,

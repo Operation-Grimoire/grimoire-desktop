@@ -103,6 +103,13 @@ export async function setCloseToTray(enabled: boolean): Promise<void> {
   return invoke<void>("set_close_to_tray", { enabled });
 }
 
+/** Asks where to save a PNG and writes it there. Returns false when the user cancels. */
+export async function savePng(png: Blob, fileName: string): Promise<boolean> {
+  return invoke<boolean>("save_png", new Uint8Array(await png.arrayBuffer()), {
+    headers: { "x-file-name": encodeURIComponent(fileName) },
+  });
+}
+
 export async function rpc(method: string, params?: Record<string, unknown>): Promise<void> {
   try {
     await invoke<void>("rpc_call", { method, params: params ?? {} });

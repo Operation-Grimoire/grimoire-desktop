@@ -120,6 +120,26 @@ data class ReaderState(
     val migration: MigrationState? = null,
     /** The open per-source settings screen; null while none is open. */
     val sourceSettings: SourceSettingsPanel? = null,
+    /** The quick-view sheet open over Browse; null while none is open. */
+    val quickView: QuickView? = null,
+)
+
+/** A Browse result previewed without leaving the listing. Nothing is stored until it is added or opened. */
+data class QuickView(
+    /** Tells a late answer for an earlier preview from this one. */
+    val id: Long,
+    /** The result as the source listed it. */
+    val listing: Novel,
+    val key: NovelKey,
+    val sourceName: String,
+    /** What the sheet shows: the stored copy, or the listing until the source's details arrive. */
+    val novel: Novel,
+    /** The source's own details, stored when the novel is added or opened; null for a stored copy. */
+    val fetched: Novel? = null,
+    /** Null until the chapter list is loaded. */
+    val chapters: List<Chapter>? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
 )
 
 data class MigrationPreview(
@@ -224,6 +244,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         positionNotice = positionNotice.takeUnless { hideBook },
         exportNotice = exportNotice.takeUnless { hideBook },
         migration = migration?.takeUnless { hideBook || it.sourceKey in hidden },
+        quickView = quickView?.takeUnless { it.key in hidden },
     )
 }
 
@@ -254,6 +275,8 @@ class ReaderModel(
     private var migrationJob: Job? = null
     private val migrationGeneration = AtomicLong(0)
     private val migrationPreviewGeneration = AtomicLong(0)
+    private var quickViewJob: Job? = null
+    private val quickViewIds = AtomicLong(0)
     // Installed extensions by package, plus at most one development manifest for this session.
     // Library updates read both from their own worker, so writes must be visible across threads.
     private val installed: MutableMap<String, LocalExtension> = java.util.concurrent.ConcurrentHashMap()
@@ -946,6 +969,110 @@ class ReaderModel(
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
     }
 
+    /** Previews a listed novel without leaving Browse. A stored copy is shown as it is; any other is loaded from its source. */
+    fun openQuickView(sourceId: Long, url: String) = synchronized(operationLock) {
+        if (closing.get()) return@synchronized
+        val current = state.value
+        check(current.view == View.BROWSE) { "This title is no longer listed" }
+        val search = current.globalSearch
+        val listed = when {
+            search != null -> search.results.firstOrNull { it.source.sourceId == sourceId }?.novels.orEmpty()
+            current.browseSource == sourceId -> current.novels
+            else -> emptyList()
+        }
+        startQuickView(sourceId, listed.firstOrNull { it.url == url } ?: error("This title is no longer listed"))
+    }
+
+    fun closeQuickView() = synchronized(operationLock) {
+        quickViewJob?.cancel()
+        mutable.update { it.copy(quickView = null) }
+    }
+
+    /** Callers hold [operationLock]. */
+    private fun startQuickView(sourceId: Long, listing: Novel) {
+        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+        val key = NovelKey(sourceId, listing.url)
+        requireVisible(key)
+        val stored = library.book(key)?.takeUnless { it.chaptersIncomplete || it.chapters.isEmpty() }
+        check(stored != null || !state.value.offline) { "Go online to preview this novel" }
+        val preview = QuickView(
+            id = quickViewIds.incrementAndGet(), listing = listing, key = key, sourceName = extension.source.name,
+            novel = stored?.effectiveNovel() ?: listing, chapters = stored?.chapters, loading = stored == null,
+        )
+        quickViewJob?.cancel()
+        mutable.update { it.copy(quickView = preview) }
+        if (stored == null) quickViewJob = updaterScope.launch { loadQuickView(preview, extension.source) }
+    }
+
+    private suspend fun loadQuickView(preview: QuickView, source: Source) {
+        fun show(change: (QuickView) -> QuickView?) = mutable.update { st ->
+            val open = st.quickView?.takeIf { it.id == preview.id } ?: return@update st
+            st.copy(quickView = change(open))
+        }
+        try {
+            val details = source.getNovelDetails(preview.listing)
+            val key = NovelKey(preview.key.sourceId, details.url)
+            requireVisible(key)
+            val fetched = mergeNovelMetadata(preview.listing, details).copy(url = details.url)
+            val shown = library.book(key)?.copy(novel = fetched)?.effectiveNovel() ?: fetched
+            show { it.copy(key = key, novel = shown, fetched = fetched) }
+            val chapters = sourceChapters(source, fetched).distinctBy { it.url }
+            check(chapters.isNotEmpty()) { "The source returned no chapters" }
+            show { it.copy(chapters = chapters, loading = false) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fatal: VirtualMachineError) {
+            throw fatal
+        } catch (failure: Throwable) {
+            val message = failure.message ?: failure.javaClass.simpleName
+            synchronized(operationLock) {
+                // Closed or replaced while the source was still answering.
+                if (closing.get() || state.value.quickView?.id != preview.id) return
+                // The browser check card explains itself behind the sheet, so the sheet makes way for it.
+                if (challenges?.failed(failure) { retryQuickView(preview) } == true) {
+                    mutable.update { it.copy(quickView = null, error = message) }
+                } else show { it.copy(loading = false, error = message) }
+            }
+        }
+    }
+
+    /** After Verify in browser. Off Browse there is no listing to preview over, so the retry is spent. */
+    private fun retryQuickView(preview: QuickView): Boolean = synchronized(operationLock) {
+        if (!closing.get() && state.value.view == View.BROWSE) {
+            mutable.update { it.copy(error = null) }
+            startQuickView(preview.key.sourceId, preview.listing)
+        }
+        true
+    }
+
+    /** Adds the previewed novel to the library, or removes it, leaving the sheet open. */
+    fun setQuickViewLibrary(inLibrary: Boolean) = operate {
+        val preview = state.value.quickView ?: return@operate
+        requireVisible(preview.key)
+        if (inLibrary) storeQuickView(preview)
+        setMembership(preview.key, inLibrary)
+        mutable.update { it.copy(library = library.saved()) }
+    }
+
+    /** Opens the full details with what the sheet already loaded; otherwise as a click on the result does. */
+    fun openQuickViewDetails() = navigate {
+        val preview = state.value.quickView ?: error("This title is no longer listed")
+        if (preview.fetched != null && preview.chapters != null) {
+            requireVisible(preview.key)
+            val book = storeQuickView(preview)
+            publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = View.BROWSE) }
+        } else {
+            check(!state.value.offline) { "Novel refresh is unavailable offline" }
+            openCatalogNovel(preview.key.sourceId, preview.listing)
+        }
+    }
+
+    private fun storeQuickView(preview: QuickView): SavedBook {
+        val chapters = checkNotNull(preview.chapters) { "The chapter list is still loading" }
+        return preview.fetched?.let { library.remember(preview.key, it, chapters) }
+            ?: library.book(preview.key) ?: error("Novel is no longer stored")
+    }
+
     fun showLibrary() {
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
@@ -1030,7 +1157,10 @@ class ReaderModel(
         migrationPreviewGeneration.incrementAndGet()
         migrationJob?.cancel()
         migrationJob = null
+        // Another page of the same listing may land while the sheet is open over it.
+        if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
+            quickView = quickView.takeIf { view == View.BROWSE },
             view = view, book = null, chapter = null, pages = emptyList(), projection = null,
             observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null,
             exportNotice = null, migration = null,
