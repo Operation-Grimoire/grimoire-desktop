@@ -115,7 +115,7 @@ export function NovelUpdatesSection({
           <p className="text-[13px] text-[var(--text-secondary)]">No matching series was found on NovelUpdates. Link one manually.</p>
         ) : info?.status === "ERROR" ? (
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
-            <span role="alert" className="mr-auto text-[var(--danger)]">NovelUpdates is unavailable: {info.error}</span>
+            <span role="alert" className="mr-auto text-[var(--danger)]">{info.error}</span>
             <button type="button" className={buttonClass} disabled={state.offline} onClick={load}>
               <RefreshCw className="h-3.5 w-3.5" />
               Retry

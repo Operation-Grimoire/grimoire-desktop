@@ -3,7 +3,9 @@ package io.grimoire.desktop
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -184,6 +186,34 @@ class NovelUpdatesTest {
     }
 
     @Test
+    fun requestsWaitForTheRestOfTheIntervalAfterThePreviousOne() = runTest {
+        val fetchedAt = CopyOnWriteArrayList<Long>()
+        val client = NovelUpdatesClient({ fetchedAt += testScheduler.currentTime; "<html></html>" },
+            minIntervalMs = 1_200, clock = { testScheduler.currentTime })
+        client.search("first title")
+        delay(500)
+        client.search("second title")
+        delay(5_000)
+        client.search("third title")
+        // The first request goes at once, the second waits the remaining 700 ms, the third needs no wait.
+        assertEquals(listOf(0L, 1_200L, 6_200L), fetchedAt)
+    }
+
+    @Test
+    fun failuresAreToldInPlainWords() {
+        assertEquals("NovelUpdates is refusing requests right now. Try again later.", novelUpdatesFailureMessage(NovelUpdatesHttpException(403)))
+        assertEquals("NovelUpdates could not be loaded (error 418).", novelUpdatesFailureMessage(NovelUpdatesHttpException(418)))
+        assertEquals("Could not reach NovelUpdates. Check your connection.",
+            novelUpdatesFailureMessage(IOException("wrapped", java.net.UnknownHostException("www.novelupdates.com"))))
+        assertEquals("NovelUpdates did not respond in time. Try again.", novelUpdatesFailureMessage(java.net.SocketTimeoutException("Read timed out")))
+        assertEquals("NovelUpdates did not respond in time. Try again.", novelUpdatesFailureMessage(java.io.InterruptedIOException("timeout")))
+        assertEquals("Go online to use NovelUpdates", novelUpdatesFailureMessage(IOException("Offline mode is enabled")))
+        assertEquals("NovelUpdates could not be loaded. Try again.", novelUpdatesFailureMessage(IllegalStateException("JSONObject[x] not found")))
+        val check = BrowserCheckRequired("https://www.novelupdates.com/series/x/")
+        assertEquals(check.message, novelUpdatesFailureMessage(check))
+    }
+
+    @Test
     fun httpClientReportsRefusedPages() {
         val server = MockWebServer()
         server.start()
@@ -192,7 +222,7 @@ class NovelUpdatesTest {
             server.enqueue(MockResponse().setBody("<html>ok</html>"))
             val fetch = NovelUpdatesClient.httpFetcher { OkHttpClient() }
             val refused = assertThrows(IOException::class.java) { fetch(server.url("/").toString()) }
-            assertEquals("NovelUpdates answered HTTP 503", refused.message)
+            assertEquals(503, (refused as NovelUpdatesHttpException).code)
             assertEquals("<html>ok</html>", fetch(server.url("/").toString()))
         } finally {
             server.shutdown()
@@ -219,9 +249,9 @@ class NovelUpdatesTest {
             nu.closeSeries()
             assertNull(nu.state.value.series)
 
-            site.failure = IOException("NovelUpdates answered HTTP 500")
+            site.failure = NovelUpdatesHttpException(500)
             nu.openSeries("other-series")
-            assertEquals("NovelUpdates answered HTTP 500", nu.await { it.series?.loading == false }.series!!.error)
+            assertEquals("NovelUpdates is having trouble right now. Try again later.", nu.await { it.series?.loading == false }.series!!.error)
             nu.close()
         }
     }
@@ -346,6 +376,69 @@ class NovelUpdatesTest {
             nu.loadBook(NovelKey(key.sourceId, "https://example.com/novel/9"), "Nothing like it")
             assertEquals(NuMatchStatus.NOT_FOUND, nu.await { it.book?.key?.url?.endsWith("/9") == true && it.book?.status != NuMatchStatus.LOADING }.book!!.status)
             nu.close()
+        }
+    }
+
+    @Test
+    fun aCloseButUnconfirmedHitIsOfferedNotLinked() {
+        val site = FakeSite()
+        fun card(title: String, slug: String) =
+            """<div class="search_main_box_nu"><div class="search_title"><a href="https://www.novelupdates.com/series/$slug/">$title</a></div></div>"""
+        site.pages[NovelUpdatesUrls.searchUrl("Lord of Mysteries")] = card("Lord of Mysteries X", "lom-x")
+        site.pages[NovelUpdatesUrls.seriesUrl("lom-x")] = """<div class="seriestitlenu">A Different Story</div>
+            <div id="editassociated">Another Name<br>Yet Another</div>"""
+        site.pages[NovelUpdatesUrls.searchUrl("Broken Page Novel")] = card("Broken Page Novel X", "broken")
+        site.pages[NovelUpdatesUrls.searchUrl("Quiet Harbor Tales")] = card("Completely Unrelated Saga", "unrelated")
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            val nu = service(lib, site)
+            fun settle(novel: NovelKey, title: String): NuBookInfo {
+                nu.loadBook(novel, title)
+                return nu.await { it.book?.key == novel && it.book?.status != NuMatchStatus.LOADING }.book!!
+            }
+            // Strong and clear, but neither the series title nor its other names confirm it.
+            val unconfirmed = settle(key, "Lord of Mysteries")
+            assertEquals(NuMatchStatus.AMBIGUOUS, unconfirmed.status)
+            assertEquals(listOf("lom-x"), unconfirmed.candidates.map { it.slug })
+            assertTrue(site.requested.contains(NovelUpdatesUrls.seriesUrl("lom-x")))
+            // The series page of the best hit could not be read.
+            val broken = NovelKey(key.sourceId, "https://example.com/novel/broken")
+            assertEquals(NuMatchStatus.AMBIGUOUS, settle(broken, "Broken Page Novel").status)
+            // Results, but none close enough.
+            val far = NovelKey(key.sourceId, "https://example.com/novel/far")
+            assertEquals(NuMatchStatus.NOT_FOUND, settle(far, "Quiet Harbor Tales").status)
+            assertTrue(lib.nuLinks().isEmpty())
+            nu.close()
+        }
+    }
+
+    @Test
+    fun actionsOnANovelOnALockedHiddenShelfAreRefused() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            lib.remember(key, io.grimoire.api.model.novel.Novel(key.url, "Secret", io.grimoire.api.model.lang.Language.EN),
+                listOf(io.grimoire.api.model.novel.Chapter("/c/1", "One")))
+            lib.favorite(key, true)
+            lib.updateBooksCategory(listOf(key), lib.ensureCategory("Private", hidden = true))
+            val site = FakeSite()
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(true), novelUpdatesClient = NovelUpdatesClient(site::fetch, minIntervalMs = 0))
+            fun call(method: String, vararg extra: Pair<String, Any>) = dispatchNovelUpdates(method,
+                JSONObject(mapOf("sourceId" to key.sourceId.toString(), "novelUrl" to key.url, *extra)), model)
+            try {
+                withTimeout(5_000) { model.state.first { !it.busy } }
+                for ((method, extra) in listOf("nuLink" to arrayOf("slug" to "abc"), "nuUnlink" to arrayOf(), "nuLoadBook" to arrayOf("title" to "Secret"))) {
+                    val refused = assertThrows(method, IllegalStateException::class.java) { call(method, *extra) }
+                    assertEquals("Unlock hidden shelves to open this book", refused.message)
+                }
+                assertTrue(lib.nuLinks().isEmpty())
+                assertTrue("nothing about the novel left this computer", site.requested.isEmpty())
+
+                model.unlockHiddenShelves("123456", create = true)
+                withTimeout(5_000) { model.state.first { it.hiddenShelvesUnlocked && !it.busy } }
+                assertTrue(call("nuLink", "slug" to "abc", "title" to "ABC"))
+                assertEquals("abc", lib.nuLink(key)!!.slug)
+            } finally {
+                model.close()
+            }
         }
     }
 

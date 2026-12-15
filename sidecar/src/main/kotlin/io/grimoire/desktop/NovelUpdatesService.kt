@@ -33,7 +33,8 @@ class NovelUpdatesClient(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val gate = Mutex()
-    private var lastRequestAt = 0L
+    /** When the previous request ended; null before the first one. */
+    private var lastRequestAt: Long? = null
 
     /** Tries ever simpler forms of [query] ([nuSearchVariants]) and returns the first results found. */
     suspend fun search(query: String): List<NuSearchResult> {
@@ -47,14 +48,14 @@ class NovelUpdatesClient(
     suspend fun series(slugOrUrl: String): NuSeries {
         val url = NovelUpdatesUrls.seriesUrl(slugOrUrl)
         val series = NovelUpdatesParser.parseSeries(Jsoup.parse(get(url), url), url)
-        if (series.title.isBlank()) throw IOException("NovelUpdates did not return this series")
+        if (series.title.isBlank()) throw IOException(SERIES_MISSING)
         return series
     }
 
     private suspend fun get(url: String): String {
         gate.withLock {
-            val since = clock() - lastRequestAt
-            if (since in 0 until minIntervalMs) delay(minIntervalMs - since)
+            val since = lastRequestAt?.let { clock() - it }
+            if (since != null && since in 0 until minIntervalMs) delay(minIntervalMs - since)
             try { return runInterruptible(Dispatchers.IO) { fetch(url) } }
             finally { lastRequestAt = clock() }
         }
@@ -68,12 +69,41 @@ class NovelUpdatesClient(
 
         internal fun httpFetcher(client: () -> OkHttpClient): (String) -> String = { url ->
             client().newCall(Request.Builder().url(url).get().build()).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("NovelUpdates answered HTTP ${response.code}")
+                if (!response.isSuccessful) throw NovelUpdatesHttpException(response.code)
                 response.body?.string().orEmpty()
             }
         }
     }
 }
+
+/** NovelUpdates answered a request with an error status. */
+class NovelUpdatesHttpException(val code: Int) : IOException("NovelUpdates answered HTTP $code")
+
+/** What the window says about a failed NovelUpdates request, instead of exception names, hosts or bare codes. */
+internal fun novelUpdatesFailureMessage(failure: Throwable): String {
+    val chain = generateSequence(failure) { it.cause }.take(8).toList()
+    // A browser check already explains itself and names "Verify in browser".
+    chain.filterIsInstance<io.grimoire.api.network.CloudflareException>().firstOrNull()?.message?.let { return it }
+    chain.filterIsInstance<NovelUpdatesHttpException>().firstOrNull()?.let {
+        return when (it.code) {
+            403, 429 -> "NovelUpdates is refusing requests right now. Try again later."
+            404 -> "NovelUpdates has no page for this series."
+            in 500..599 -> "NovelUpdates is having trouble right now. Try again later."
+            else -> "NovelUpdates could not be loaded (error ${it.code})."
+        }
+    }
+    return when {
+        chain.any { it.message == "Offline mode is enabled" } -> "Go online to use NovelUpdates"
+        chain.any { it is java.net.SocketTimeoutException || (it is java.io.InterruptedIOException && it.message == "timeout") } ->
+            "NovelUpdates did not respond in time. Try again."
+        chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException || it is java.net.NoRouteToHostException } ->
+            "Could not reach NovelUpdates. Check your connection."
+        chain.any { it.message == SERIES_MISSING } -> SERIES_MISSING
+        else -> "NovelUpdates could not be loaded. Try again."
+    }
+}
+
+private const val SERIES_MISSING = "NovelUpdates did not return this series"
 
 enum class NuTab { SEARCH, BOOKMARKS }
 
@@ -313,7 +343,7 @@ class NovelUpdatesService(
         synchronized(lock) { publish(result) }
     }
 
-    private fun message(failure: Throwable): String = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+    private fun message(failure: Throwable): String = novelUpdatesFailureMessage(failure)
 
     fun close() = scope.cancel()
 }

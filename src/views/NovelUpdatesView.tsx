@@ -187,7 +187,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
   if (!page.series) {
     return (
       <div className="flex flex-wrap items-center gap-2 py-6 text-[13px]">
-        <span role="alert" className="mr-auto text-[var(--danger)]">Could not load this series: {page.error}</span>
+        <span role="alert" className="mr-auto text-[var(--danger)]">{page.error}</span>
         <button type="button" className={pillClass} disabled={state.offline} onClick={() => openSeries(page.slug)}>
           <RefreshCw className="h-3.5 w-3.5" />
           Retry
