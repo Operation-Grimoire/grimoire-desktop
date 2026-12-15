@@ -147,7 +147,7 @@ export const en = {
   "backup.restoreTitle": "Restore this backup?",
   "backup.restoreNovels": { one: "{file} has {count} novel to merge.", other: "{file} has {count} novels to merge." },
   "backup.restoreHidden": { one: "{count} hidden shelf stays locked.", other: "{count} hidden shelves stay locked." },
-  "backup.restoreReaderPrefs": "{count} supported reader settings will be applied.",
+  "backup.restoreReaderPrefs": { one: "{count} supported reader setting will be applied.", other: "{count} supported reader settings will be applied." },
   "backup.restoreLocalBooks": { one: "{count} local book needs its original file.", other: "{count} local books need their original file." },
   "backup.restoreAction": "Restore",
   "backup.everyHours": { one: "Every {count} hour", other: "Every {count} hours" },
@@ -1193,6 +1193,8 @@ export const en = {
   "reader.imageSaved": "Image saved",
   "reader.closeChapters": "Close chapters",
   "reader.filterChapters": "Filter chapters…",
+  "reader.tocSummary": "{chapters} · {read}",
+  "reader.tocRead": "{count} read",
 } as const;
 
 export type MessageKey = keyof typeof en;

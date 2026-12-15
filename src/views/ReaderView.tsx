@@ -1481,7 +1481,10 @@ function TocDrawer({
         <div>
           <div className="text-[13.5px] font-semibold">{t("reader.chapters")}</div>
           <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
-            {chapters.length} chapters · {readCount} read
+            {t("reader.tocSummary", {
+              chapters: t("common.chapterCount", { count: chapters.length }),
+              read: t("reader.tocRead", { count: readCount }),
+            })}
           </div>
         </div>
         <button

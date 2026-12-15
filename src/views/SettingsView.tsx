@@ -46,7 +46,7 @@ import { updateScopeSuffix } from "../utils/taskLog";
 import { UPDATE_CHANNEL_INFO, UPDATE_CHANNELS, type UpdateChannel } from "../utils/appUpdateChannel";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { AppLanguageSelect } from "../components/AppLanguageSelect";
-import { useI18n, type MessageKey, type Translate } from "../i18n";
+import { t as translate, useI18n, type MessageKey, type Translate } from "../i18n";
 
 /** Swatches mirror Android :shared-ui Color.kt primary / secondary / surface colors. */
 const PALETTES: {
@@ -476,10 +476,10 @@ function DataStorageSection() {
         setLoadError(null);
       })
       .catch((err) => {
-        setLoadError(err instanceof Error ? err.message : String(err || t("settings.storageUnreadable")));
+        setLoadError(err instanceof Error ? err.message : String(err || translate("settings.storageUnreadable")));
       })
       .finally(() => setLoading(false));
-  }, [t]);
+  }, []);
 
   useEffect(() => {
     refresh();

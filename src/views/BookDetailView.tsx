@@ -1550,7 +1550,7 @@ export function BookDetailView({
             className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] shadow-2xl animate-modal-enter"
           >
             <span className="px-1.5 font-semibold tabular-nums text-[var(--accent)]">
-              {urls.length} selected
+              {t("common.selectedCount", { count: urls.length })}
             </span>
             <div className="mx-1 h-4 w-px bg-[var(--border-hairline)]" />
             <button
