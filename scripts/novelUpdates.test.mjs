@@ -87,3 +87,23 @@ test("only NovelUpdates https pages are opened", () => {
   assert.equal(isNovelUpdatesUrl("javascript:alert(1)"), false);
   assert.equal(isNovelUpdatesUrl("not a url"), false);
 });
+
+test("ratings and series facts follow the active language", async () => {
+  const { getActiveLocale, setActiveLocale } = await import("../src/i18n/runtime.ts");
+  const before = getActiveLocale();
+  try {
+    setActiveLocale({
+      locale: "de",
+      catalog: { "nu.votes": { one: "{count} Stimme", other: "{count} Stimmen" }, "nu.factYear": "Jahr", "nu.no": "Nein", "nu.factLicensed": "Lizenziert" },
+    });
+    assert.equal(formatRating(4.1, 2345), "4,1 / 5 · 2.345 Stimmen");
+    assert.equal(formatRating(4, 1), "4,0 / 5 · 1 Stimme");
+    const facts = seriesFacts({
+      type: null, language: null, authors: [], artists: [], year: "2015", status: null, releaseFrequency: null,
+      licensed: false, completelyTranslated: null, originalPublishers: [], englishPublishers: [], readingListCount: 30657,
+    });
+    assert.deepEqual(facts, [["Jahr", "2015"], ["Lizenziert", "Nein"], ["Reading lists", "30.657"]]);
+  } finally {
+    setActiveLocale(before);
+  }
+});

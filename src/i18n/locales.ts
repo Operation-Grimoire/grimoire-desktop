@@ -69,9 +69,12 @@ export function matchLocale(tag: string): LocaleCode | null {
   let language = parts[0]?.toLowerCase();
   if (!language) return null;
   if (language === "id") language = "in";
-  const rest = parts.slice(1);
-  const script = rest.find((p) => p.length === 4)?.toLowerCase();
-  const region = rest.find((p) => p.length === 2 || /^\d{3}$/.test(p))?.toUpperCase();
+  // Script and region belong to the language part, which ends at the first single-letter singleton
+  // (`-u-nu-latn`, `-t-…`, `-x-…`); a 4-letter extension value such as `latn` is not a script.
+  const singleton = parts.findIndex((p, i) => i > 0 && p.length === 1);
+  const rest = parts.slice(1, singleton === -1 ? undefined : singleton);
+  const script = rest.find((p) => /^[a-z]{4}$/i.test(p))?.toLowerCase();
+  const region = rest.find((p) => /^[a-z]{2}$/i.test(p) || /^\d{3}$/.test(p))?.toUpperCase();
   if (language === "zh") {
     const traditional = script ? script === "hant" : region === "TW" || region === "HK" || region === "MO";
     return traditional ? "zh-TW" : "zh";

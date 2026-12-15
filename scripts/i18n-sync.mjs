@@ -95,6 +95,23 @@ function samePlaceholders(a, b) {
   return JSON.stringify(placeholdersOf(a)) === JSON.stringify(placeholdersOf(b));
 }
 
+/**
+ * Why a Desktop-only translation of [key] can't ship, or null when it can: it must translate a key
+ * in en.ts, have English's shape (text or plural forms) and use exactly English's `{placeholders}`.
+ */
+export function desktopTranslationProblem(key, value, english = en) {
+  if (!(key in english)) return "Desktop translation for a key not in en.ts";
+  const ours = english[key];
+  const plural = (v) => typeof v === "object" && v !== null && typeof v.other === "string";
+  if (typeof value === "string" ? typeof ours !== "string" : !plural(value) || typeof ours === "string") {
+    return "Desktop translation's shape differs from English";
+  }
+  if (!samePlaceholders(value, ours)) {
+    return `placeholders ${JSON.stringify(placeholdersOf(value))} differ from English ${JSON.stringify(placeholdersOf(ours))}`;
+  }
+  return null;
+}
+
 function sameText(a, b) {
   const norm = (v) => (typeof v === "string" ? v : v.other).replace(/\.\.\./g, "…").replace(/[’‘]/g, "'").replace(/[“”]/g, '"');
   return norm(a) === norm(b);
@@ -129,6 +146,7 @@ function main() {
   });
 
   let stale = 0;
+  const pending = [];
   for (const { code } of LOCALES) {
     if (code === "en") continue;
     const android = readFolder(join(resDir, androidFolder(code)));
@@ -154,7 +172,8 @@ function main() {
     const desktopFile = join(i18nDir, `sources/desktop/${code}.json`);
     const desktop = existsSync(desktopFile) ? JSON.parse(readFileSync(desktopFile, "utf8")) : {};
     for (const [key, value] of Object.entries(desktop)) {
-      if (!(key in en)) problems.push(`${code} ${key}: Desktop translation for a key not in en.ts`);
+      const problem = desktopTranslationProblem(key, value);
+      if (problem) problems.push(`${code} ${key}: ${problem}`);
       else if (key in map) problems.push(`${code} ${key}: comes from Android; remove it from sources/desktop`);
       else catalog[key] = value;
     }
@@ -164,7 +183,7 @@ function main() {
     const current = existsSync(out) ? readFileSync(out, "utf8") : "";
     if (current !== text) {
       stale++;
-      if (!check) writeFileSync(out, text);
+      pending.push({ out, text });
     }
     const total = Object.keys(en).length;
     console.log(`${code.padEnd(5)} ${String(Object.keys(ordered).length).padStart(4)} / ${total}`);
@@ -172,7 +191,9 @@ function main() {
   if (args.includes("--verbose")) for (const note of notes) console.log(`note: ${note}`);
   else if (notes.length) console.log(`${notes.length} notes (run with --verbose to list)`);
   for (const problem of problems) console.error(`error: ${problem}`);
+  // Nothing is written unless every catalog is valid.
   if (problems.length) process.exit(1);
+  if (!check) for (const { out, text } of pending) writeFileSync(out, text);
   if (check && stale) {
     console.error(`${stale} catalog(s) out of date; run npm run i18n:sync`);
     process.exit(1);

@@ -166,7 +166,7 @@ export function Sidebar({
         />
         <SidebarItem
           icon={Newspaper}
-          label="NovelUpdates"
+          label={t("nu.title")}
           tourId="novelupdates"
           compact={compact}
           active={activeSection === "NOVEL_UPDATES"}
