@@ -209,6 +209,15 @@ private fun canonicalImportedNovel(n: JSONObject): JSONObject {
     return copy
 }
 
+private fun BackupNovel.namedChapters() = chapters.map { it.url } + readChapters + progress.keys + listOfNotNull(resumeChapterUrl)
+
+private fun BackupNovel.numberedChapter(url: String): Int? =
+    url.takeIf { it.startsWith("${key.url}/") }?.substring(key.url.length + 1)?.takeIf { Regex("[1-9][0-9]{0,8}").matches(it) }?.toInt()
+
+/** Whether the entry names chapters, all as `<url>/<n>`: written by a version that numbered EPUB chapters, or a TXT's. */
+internal fun BackupNovel.namesOnlyNumberedChapters(): Boolean =
+    namedChapters().let { named -> named.isNotEmpty() && named.all { numberedChapter(it) != null } }
+
 /**
  * A backup entry for an imported book that is stored here, in the chapters the book has here. The
  * file gives an imported book its chapters, so a backup never adds one.
@@ -216,17 +225,16 @@ private fun canonicalImportedNovel(n: JSONObject): JSONObject {
  * Before schema 10 an EPUB's chapters were `<url>/<n>`, numbered by the spine. A book whose
  * chapters are numbered still (a TXT, or an EPUB not imported again since) matches such a backup
  * as it is. A book whose chapters are keyed by the table of contents takes a backup that names
- * only numbered chapters by [numbering]: the chapter URL each number named, from the kept file.
+ * only numbered chapters by [numbering] ([ImportedBook.numbering] as URLs, from the kept file):
+ * without it, those chapters cannot be placed and are left out.
  */
-internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: () -> List<String>?): BackupNovel {
+internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?>?): BackupNovel {
     val urls = book.chapters.map { it.url }
     val known = urls.toHashSet()
-    val number = Regex(Regex.escape(book.key.url) + "/([1-9][0-9]{0,8})")
-    val named = chapters.map { it.url } + readChapters + progress.keys + listOfNotNull(resumeChapterUrl)
     val bookNumbered = urls == urls.indices.map { "${book.key.url}/${it + 1}" }
-    val order = if (!bookNumbered && named.isNotEmpty() && named.all(number::matches)) numbering().orEmpty() else null
-    fun chapter(url: String): String? = if (order == null) url.takeIf { it in known }
-        else number.matchEntire(url)?.let { order.getOrNull(it.groupValues[1].toInt() - 1) }?.takeIf { it in known }
+    val byNumber = !bookNumbered && namesOnlyNumberedChapters()
+    fun chapter(url: String): String? = if (!byNumber) url.takeIf { it in known }
+        else numberedChapter(url)?.let { numbering?.getOrNull(it - 1) }?.takeIf { it in known }
     return copy(
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
         readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),

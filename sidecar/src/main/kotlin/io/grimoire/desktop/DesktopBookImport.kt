@@ -33,8 +33,9 @@ internal data class ImportedChapter(val title: String, val content: List<PageCon
 /**
  * A parsed book file. [original] is the file as imported; the library keeps it, because the
  * novel is keyed by its hash and a later upload or re-parse needs the same bytes. [numbering] is
- * the chapter id each number named before schema 10, when chapters were `<url>/<n>`: an EPUB
- * listed a document again for each time the spine did.
+ * what each number named before schema 10, when chapters were `<url>/<n>`: that parser made a
+ * chapter of each readable spine item, a document again each time the spine listed it, and
+ * judged readability with its own titles.
  */
 internal class ImportedBook(
     val novel: Novel,
@@ -42,7 +43,8 @@ internal class ImportedBook(
     val format: String,
     val sha256: String,
     val original: ByteArray,
-    val numbering: List<String> = chapters.map { it.id },
+    /** One entry per old number: the chapter id it names now, or null when that chapter has none now. */
+    val numbering: List<String?>,
 ) {
     fun chapterList(): List<Chapter> = chapters.mapIndexed { index, chapter ->
         Chapter("${novel.url}/${chapter.id}", chapter.title, 0L, (index + 1).toFloat())
@@ -93,7 +95,7 @@ internal fun parseLocalBook(path: Path): ImportedBook {
     val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     val url = ImportedBookIdentity.novelUrl(extension, hash)
     val (novel, chapters, numbering) = if (extension == "txt") {
-        readTxt(bytes, url, fallback).let { (novel, chapters) -> Triple(novel, chapters, chapters.map { it.id }) }
+        readTxt(bytes, url, fallback).let { (novel, chapters) -> Triple(novel, chapters, chapters.map<ImportedChapter, String?> { it.id }) }
     } else {
         val staged = Files.createTempFile("grimoire-import-", ".epub")
         try {
@@ -149,7 +151,7 @@ private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, L
     return localNovel(url, title) to chapters
 }
 
-private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, List<ImportedChapter>, List<String>> = ZipFile(path.toFile()).use { zip ->
+private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, List<ImportedChapter>, List<String?>> = ZipFile(path.toFile()).use { zip ->
     var remaining = MAX_BOOK_BYTES
     fun readEntry(entry: String): ByteArray? {
         val member = zip.getEntry(entry) ?: return null
@@ -183,6 +185,18 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
         val links = tocNav?.select("a[href]") ?: nav.select("nav a[href]")
         links.forEach { link -> tocEntry(entry, link.attr("href"), link.text().trim()) }
     }
+    // The titles versions before schema 10 gave: the first label any nav link gives a document. A
+    // chapter's title decides whether its heading is left out, and so whether it has any content.
+    val legacyTitles = HashMap<String, String>()
+    manifest.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { item ->
+        val entry = archivePath(rootFile, item.attr("href")) ?: return@let
+        val html = readEntry(entry) ?: return@let
+        parseEpubMarkup(html).select("nav a[href]").forEach { link ->
+            val label = link.text().trim()
+            val page = archivePath(entry, link.attr("href"))
+            if (page != null && label.isNotEmpty()) legacyTitles.putIfAbsent(page, label)
+        }
+    }
     if (toc.isEmpty()) {
         // EPUB 2: the NCX the spine names, or any NCX in the manifest.
         val ncx = items[book.localElements("spine").firstOrNull()?.attr("toc")]
@@ -214,24 +228,12 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     }
     val inlineImages = mutableMapOf<String, String>()
     var imageBudget = MAX_BOOK_BYTES
-    // The chapter each spine document became, and the old numbering: one number per readable spine item.
-    val chapterOf = HashMap<String, String?>()
-    val numbering = ArrayList<String>()
-    val chapters = spine.mapIndexedNotNull { index, ref ->
-        val item = items[ref.attr("idref")] ?: return@mapIndexedNotNull null
-        val entry = archivePath(rootFile, item.attr("href")) ?: return@mapIndexedNotNull null
-        // A document listed twice in the spine is one chapter: its id is its path.
-        if (entry in chapterOf) {
-            chapterOf[entry]?.let(numbering::add)
-            return@mapIndexedNotNull null
-        }
-        chapterOf[entry] = null
-        val html = readEntry(entry) ?: return@mapIndexedNotNull null
-        val doc = parseEpubMarkup(html)
-        doc.select("script,style,noscript").remove()
-        val heading = doc.selectFirst("h1,h2,h3")
-        val title = toc[entry]?.label?.takeIf(String::isNotEmpty) ?: heading?.text()?.takeIf(String::isNotBlank)
-            ?: doc.title().ifBlank { "Chapter ${index + 1}" }
+    /**
+     * A chapter's content: its first heading is left out when it says the title. [illustration]
+     * turns an image path into content, or null when the archive has no image there.
+     */
+    fun pages(doc: org.jsoup.nodes.Document, heading: Element?, title: String, entry: String,
+              illustration: (String) -> PageContent?): List<PageContent> {
         val content = mutableListOf<PageContent>()
         val paragraph = StringBuilder()
         fun flushParagraph() {
@@ -249,12 +251,9 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
                 if (node.isBlock) flushParagraph()
                 when (node.normalName()) {
                     "br" -> paragraph.append('\n')
-                    "img" -> archivePath(entry, node.attr("src"))?.let { imagePath ->
-                        val art = image(imagePath) ?: return@let
+                    "img" -> archivePath(entry, node.attr("src"))?.let(illustration)?.let {
                         flushParagraph()
-                        imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
-                        require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
-                        content += PageContent.Image(inlineImages.getOrPut(imagePath) { art.inlineUrl() })
+                        content += it
                     }
                     "hr" -> content += PageContent.Separator()
                 }
@@ -267,9 +266,42 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
             }
         }, doc.body())
         flushParagraph()
-        content.takeIf { list -> list.any { it is PageContent.Text || it is PageContent.Image } }
-            ?.let { ImportedChapter(title, it, toc[entry]?.target ?: entry) }
-            ?.also { chapterOf[entry] = it.id; numbering += it.id }
+        return content
+    }
+    fun List<PageContent>.readable() = any { it is PageContent.Text || it is PageContent.Image }
+    // The chapter each spine document became, and whether the old parser found it readable.
+    val chapterOf = HashMap<String, String?>()
+    val legacyReadable = HashMap<String, Boolean>()
+    val numbering = ArrayList<String?>()
+    val chapters = spine.mapIndexedNotNull { index, ref ->
+        val item = items[ref.attr("idref")] ?: return@mapIndexedNotNull null
+        val entry = archivePath(rootFile, item.attr("href")) ?: return@mapIndexedNotNull null
+        // A document listed twice in the spine is one chapter: its id is its path.
+        if (entry in chapterOf) {
+            if (legacyReadable[entry] == true) numbering += chapterOf[entry]
+            return@mapIndexedNotNull null
+        }
+        chapterOf[entry] = null
+        val html = readEntry(entry) ?: return@mapIndexedNotNull null
+        val doc = parseEpubMarkup(html)
+        doc.select("script,style,noscript").remove()
+        val heading = doc.selectFirst("h1,h2,h3")
+        fun titleFrom(label: String?) = label ?: heading?.text()?.takeIf(String::isNotBlank)
+            ?: doc.title().ifBlank { "Chapter ${index + 1}" }
+        val title = titleFrom(toc[entry]?.label?.takeIf(String::isNotEmpty))
+        val content = pages(doc, heading, title, entry) { imagePath ->
+            val art = image(imagePath) ?: return@pages null
+            imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
+            require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
+            PageContent.Image(inlineImages.getOrPut(imagePath) { art.inlineUrl() })
+        }
+        val chapter = content.takeIf { it.readable() }?.let { ImportedChapter(title, it, toc[entry]?.target ?: entry) }
+        chapterOf[entry] = chapter?.id
+        val legacyTitle = titleFrom(legacyTitles[entry])
+        legacyReadable[entry] = if (legacyTitle == title) chapter != null
+            else pages(doc, heading, legacyTitle, entry) { path -> image(path)?.let { PageContent.Image("") } }.readable()
+        if (legacyReadable[entry] == true) numbering += chapter?.id
+        chapter
     }
     Triple(
         localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),

@@ -161,8 +161,10 @@ class ImportedBookIdentityTest {
 
     /**
      * A store from before schema 10: the EPUB is keyed `epub:<hex>` with numbered chapters, and no
-     * original was kept. The migration renames it with everything attached; importing the same file
-     * again keeps the original and gives the chapters their table-of-contents URLs.
+     * original was kept. That parser made a chapter of each spine listing, so navEpub was four
+     * chapters, the third a second copy of the first. The migration renames the book with
+     * everything attached; importing the same file again keeps the original and gives the
+     * chapters their table-of-contents URLs, the two copies becoming one chapter.
      */
     @Test
     fun existingImportsAreRekeyedAndUpgradeWhenTheFileIsImportedAgain() {
@@ -182,33 +184,31 @@ class ImportedBookIdentityTest {
             commitCheckpoint(library, ChapterKey(saved.key, saved.chapters[2].url))
             saved.chapters.map { it.url }
         }
-        // Write it back the way version 9 stored it.
-        Files.delete(dir.resolve("books/$hash.epub"))
-        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
-            db.autoCommit = false
-            db.rekeyBook(current, legacy) { url -> "${legacy.url}/${tocUrls.indexOf(url) + 1}" }
-            db.execute("PRAGMA user_version=9")
-            db.commit()
-        }
+        writeVersion9(dir, path)
 
         LocalLibrary(dir).use { library ->
             assertNull(library.book(legacy))
             val migrated = library.book(current)!!
-            val numbered = (1..3).map { "${current.url}/$it" }
+            val numbered = (1..4).map { "${current.url}/$it" }
             assertEquals(numbered, migrated.chapters.map { it.url })
             assertEquals(numbered.toSet(), migrated.downloaded)
             assertEquals(setOf(numbered[1]), migrated.readChapters)
             assertEquals(numbered[1], migrated.resumeChapterUrl)
             assertEquals(ReadStatus.READ, library.readReadingState(ChapterKey(current, numbered[1]))!!.status)
-            assertEquals(ChapterKey(current, numbered[2]), library.readReadingCheckpoint(ChapterKey(current, numbered[2]))!!.key)
+            assertEquals(ChapterKey(current, numbered[3]), library.readReadingCheckpoint(ChapterKey(current, numbered[3]))!!.key)
             assertNull(library.importedOriginal(current))
 
+            // Read at its second listing only: the one chapter it becomes is read.
+            runBlocking {
+                val facade = ReadingStateFacade(DesktopReadingStateDao(library), backfill = null)
+                facade.prepareExplicit(ReadingCompletionInput.MarkRead(ChapterKey(current, numbered[2]), 10L))?.let { facade.submit(it) }
+            }
             // A reader's position not yet saved when the chapters are renamed follows them.
             library.position(ChapterKey(current, numbered[0]), paragraph = 1, offset = 0)
             val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
             assertEquals(tocUrls, upgraded.chapters.map { it.url })
             assertEquals(tocUrls.toSet(), upgraded.downloaded)
-            assertEquals(setOf(tocUrls[1]), upgraded.readChapters)
+            assertEquals(setOf(tocUrls[0], tocUrls[1]), upgraded.readChapters)
             assertEquals(tocUrls[1], upgraded.resumeChapterUrl)
             assertEquals(tocUrls[0], upgraded.position?.chapterUrl)
             assertEquals(ReadStatus.READ, library.readReadingState(ChapterKey(current, tocUrls[1]))!!.status)
@@ -217,12 +217,12 @@ class ImportedBookIdentityTest {
 
             // A backup written before the upgrade names the numbered chapters: they are the same chapters.
             val backup = temp.root.toPath().resolve("numbered.json.gz")
-            writeBackup(backup, listOf(migrated.copy(readChapters = setOf(numbered[0], numbered[1]), resumeChapterUrl = numbered[2])),
+            writeBackup(backup, listOf(migrated.copy(readChapters = setOf(numbered[1], numbered[3]), resumeChapterUrl = numbered[3])),
                 emptyList(), emptyList(), "test", 3L)
             library.restoreBackup(readBackup(backup), 4L)
             val restored = library.book(current)!!
             assertEquals(tocUrls, restored.chapters.map { it.url })
-            assertEquals(setOf(tocUrls[0], tocUrls[1]), restored.readChapters)
+            assertEquals(tocUrls.toSet(), restored.readChapters)
         }
     }
 
@@ -257,20 +257,73 @@ class ImportedBookIdentityTest {
         val dir = temp.root.toPath().resolve("library")
         val current = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:sha256:$hash")
         val legacy = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:$hash")
-        val tocUrls = LocalLibrary(dir).use { library -> library.importLocalBook(parseLocalBook(path), 1L).chapters.map { it.url } }
-        Files.delete(dir.resolve("books/$hash.epub"))
-        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
-            db.autoCommit = false
-            db.rekeyBook(current, legacy) { url -> "${legacy.url}/${tocUrls.indexOf(url) + 1}" }
-            db.execute("UPDATE contents SET digest='other' WHERE chapter_url=?", "${legacy.url}/2")
-            db.execute("PRAGMA user_version=9")
-            db.commit()
-        }
+        LocalLibrary(dir).use { library -> library.importLocalBook(parseLocalBook(path), 1L) }
+        writeVersion9(dir, path) { db -> db.execute("UPDATE contents SET digest='other' WHERE chapter_url=?", "${legacy.url}/2") }
         LocalLibrary(dir).use { library ->
-            val numbered = (1..3).map { "${current.url}/$it" }
+            val numbered = (1..4).map { "${current.url}/$it" }
             assertEquals(numbered, library.importLocalBook(parseLocalBook(path), 2L).chapters.map { it.url })
             assertEquals(numbered, library.book(current)!!.chapters.map { it.url })
         }
+    }
+
+    /**
+     * Rewrites the library at [dir], which holds [path] imported by this version, the way version 9
+     * stored it: keyed `epub:<hex>`, a numbered chapter for each spine listing, no kept original.
+     */
+    private fun writeVersion9(dir: Path, path: Path, change: (java.sql.Connection) -> Unit = {}) {
+        val parsed = parseLocalBook(path)
+        val current = NovelKey(ANDROID_LOCAL_SOURCE_ID, parsed.novel.url)
+        val legacy = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:${parsed.sha256}")
+        val numbering = parsed.numbering.map { checkNotNull(it) }
+        Files.delete(dir.resolve("books/${parsed.sha256}.epub"))
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.autoCommit = false
+            // Each chapter takes the first number that named it; a later listing is a copy.
+            db.rekeyBook(current, legacy) { url -> "${legacy.url}/${numbering.indexOf(url.removePrefix("${current.url}/")) + 1}" }
+            val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?", legacy.sourceId, legacy.url) {
+                readBookRow(it, emptyList())
+            }.single()
+            val chapters = numbering.mapIndexed { index, id ->
+                val first = numbering.indexOf(id)
+                book.chapters.single { it.url == "${legacy.url}/${first + 1}" }.copy(url = "${legacy.url}/${index + 1}", chapterNumber = index + 1f)
+            }
+            db.putBook(book.copy(chapters = chapters))
+            numbering.forEachIndexed { index, id ->
+                val first = numbering.indexOf(id)
+                if (first == index) return@forEachIndexed
+                db.execute("CREATE TEMP TABLE copied AS SELECT * FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                    legacy.sourceId, legacy.url, "${legacy.url}/${first + 1}")
+                db.execute("UPDATE copied SET chapter_url=?", "${legacy.url}/${index + 1}")
+                db.execute("INSERT INTO contents SELECT * FROM copied")
+                db.execute("DROP TABLE copied")
+            }
+            change(db)
+            db.execute("PRAGMA user_version=9")
+            db.commit()
+        }
+    }
+
+    /** EPUB 2 whose divider page is only a heading its NCX names differently: the old parser found it empty. */
+    @Test
+    fun theOldNumberingJudgesChaptersByTheOldTitles() {
+        val path = epub("Divider.epub", mapOf(
+            "META-INF/container.xml" to """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""",
+            "book.opf" to """
+                <package><metadata/><manifest><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                <item id="d" href="divider.html"/><item id="a" href="a.html"/></manifest>
+                <spine toc="ncx"><itemref idref="d"/><itemref idref="a"/><itemref idref="d"/></spine></package>""".trimIndent(),
+            "toc.ncx" to """<ncx><navMap>
+                <navPoint><navLabel><text>Part 1</text></navLabel><content src="divider.html"/></navPoint>
+                <navPoint><navLabel><text>Alpha</text></navLabel><content src="a.html"/></navPoint></navMap></ncx>""",
+            "divider.html" to "<h1>Part One</h1>",
+            "a.html" to "<p>A</p>",
+        ))
+        val book = parseLocalBook(path)
+        assertEquals(listOf("divider.html", "a.html"), book.chapters.map { it.id })
+        assertEquals(listOf("a.html"), book.numbering)
+        // navEpub: one, two, one again, untitled.
+        val nav = parseLocalBook(navEpub())
+        assertEquals(nav.chapters.map { it.id }.let { listOf(it[0], it[1], it[0], it[2]) }, nav.numbering)
     }
 
     private fun commitCheckpoint(library: LocalLibrary, chapter: ChapterKey) {

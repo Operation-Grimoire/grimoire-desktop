@@ -378,29 +378,53 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     /**
      * An EPUB imported before schema 10 has numbered chapters. Importing the same file again gives
-     * each chapter its table-of-contents URL, carrying its state over, when every chapter's stored
-     * content is the same as the new parse's, in the same order. Otherwise the book stays as it is.
+     * each chapter its table-of-contents URL, carrying its state over, when the book has one chapter
+     * for each old number and each one's stored content is the same as the new parse's. Otherwise
+     * the book stays as it is. A document the spine listed twice was two chapters and is one now:
+     * the first listing with read state keeps its rows (the first listing when none has any), and
+     * the book's position, resume chapter and progress follow the document from any listing.
      */
     private fun upgradeNumberedChapters(old: SavedBook, imported: ImportedBook) {
         val chapters = imported.chapterList()
-        if (imported.format != "epub" || old.chapters.map { it.url } == chapters.map { it.url } ||
-            old.chapters.size != chapters.size) return
-        val same = old.chapters.indices.all { index ->
+        val urls = old.chapters.map { it.url }
+        if (imported.format != "epub" || urls == chapters.map { it.url } ||
+            urls != urls.indices.map { "${old.key.url}/${it + 1}" } || urls.size != imported.numbering.size) return
+        val byId = imported.chapters.indices.associateBy { imported.chapters[it].id }
+        val targets = imported.numbering.map { id -> id?.let(byId::get) ?: return }
+        val same = urls.indices.all { number ->
             val stored = db.query("SELECT digest FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=? AND has_content=1",
-                old.key.sourceId, old.key.url, old.chapters[index].url) { it.getString(1) }.singleOrNull()
-            val pages = imported.chapters[index].content.mapIndexed { page, content -> NovelPage(page, content) }
+                old.key.sourceId, old.key.url, urls[number]) { it.getString(1) }.singleOrNull()
+            val pages = imported.chapters[targets[number]].content.mapIndexed { page, content -> NovelPage(page, content) }
             stored != null && stored == downloadDigest(encodeChapterContent(pages))
         }
         if (!same) return
-        val renamed = old.chapters.indices.associate { old.chapters[it].url to chapters[it].url }
-        db.rekeyBook(old.key, old.key) { url -> renamed[url] ?: url }
+        // Of the listings of one document, the first with read state keeps its rows; the others drop theirs.
+        val stated = db.query("SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=?",
+            old.key.sourceId, old.key.url) { it.getString(1) }.toSet()
+        val keeper = urls.indices.groupBy { targets[it] }.mapValues { (_, numbers) -> numbers.firstOrNull { urls[it] in stated } ?: numbers.first() }
+        val renamed = urls.indices.associate { number ->
+            urls[number] to chapters[targets[number]].url.takeIf { keeper[targets[number]] == number }
+        }
+        db.rekeyBook(old.key, old.key) { url -> if (url in renamed) renamed[url] else url }
+        // In the order of the new parse. What the book itself points at follows the document, from whichever listing.
+        fun document(url: String) = urls.indexOf(url).takeIf { it >= 0 }?.let { chapters[targets[it]].url }
+        book(old.key)?.let { book ->
+            val moved = book.chapters.associateBy { it.url }
+            db.putBook(book.copy(
+                chapters = chapters.map { moved[it.url] ?: it },
+                position = old.position?.let { p -> document(p.chapterUrl)?.let { p.copy(chapterUrl = it) } } ?: book.position,
+                resumeChapterUrl = old.resumeChapterUrl?.let(::document) ?: book.resumeChapterUrl,
+                portableProgress = old.portableProgress.mapNotNull { (url, progress) -> document(url)?.let { it to progress } }.toMap() +
+                    book.portableProgress,
+            ))
+        }
     }
 
     /** The chapter URL each number named before schema 10, read again from the kept file. */
-    private fun importedNumbering(key: NovelKey): List<String>? = importedOriginal(key)
+    private fun importedNumbering(key: NovelKey): List<String?>? = importedOriginal(key)
         ?.let { runCatching { parseLocalBook(it) }.getOrNull() }
         ?.takeIf { it.novel.url == key.url }
-        ?.let { book -> book.numbering.map { "${key.url}/$it" } }
+        ?.let { book -> book.numbering.map { id -> id?.let { "${key.url}/$it" } } }
 
     @Synchronized internal fun importLocalBook(imported: ImportedBook, now: Long): SavedBook {
         // The chapters may be renamed: a reader's unsaved position names them as they are now.
@@ -453,6 +477,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long): RestoredLibrary {
         if (pendingPositions.isNotEmpty()) flush()
+        // Read before the transaction: an imported book's old numbering comes from parsing its kept file.
+        val numberings = contents.novels.filter { it.key.sourceId == ANDROID_LOCAL_SOURCE_ID && it.namesOnlyNumberedChapters() }
+            .associate { it.key to importedNumbering(it.key) }
         return write(invalidatesPositionEligibility = true) {
             val defaultNames = contents.categories.filter { it.isDefault && !it.isHidden }.mapTo(HashSet()) { it.name }
             val categoryIds = HashMap<String, Long>()
@@ -469,7 +496,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             for (backup in restored) {
                 val old = book(backup.key)
                 val entry = if (backup.key.sourceId != ANDROID_LOCAL_SOURCE_ID) backup else {
-                    backup.onImportedBook(checkNotNull(old)) { importedNumbering(backup.key) }
+                    backup.onImportedBook(checkNotNull(old), numberings[backup.key])
                 }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
