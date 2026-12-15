@@ -233,44 +233,70 @@ internal fun customCoverDataUrl(path: Path): String {
     require(Files.size(path) in 1..MAX_CUSTOM_COVER_FILE_BYTES) { "The image must be smaller than 20 MB" }
     val bytes = Files.readAllBytes(path)
     val mime = requireNotNull(imageMime(bytes)) { "Use a JPEG, PNG or GIF image" }
-    // Decoding catches truncated or corrupt files, which a small file would otherwise skip by being kept as is.
-    val decoded = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
-    requireNotNull(decoded) { "This image could not be read" }
-    require(decoded.width.toLong() * decoded.height <= 64_000_000L) { "The image is too large; use one under 64 megapixels" }
-    val cover = requireNotNull(coverThumbnail(EpubImage(bytes, mime))) { "This image could not be shrunk to a cover" }
-    return cover.inlineUrl()
+    // The size comes from the header, so an image that only claims huge dimensions is never decoded.
+    val (width, height) = requireNotNull(imageSize(bytes)) { "This image could not be read" }
+    require(width.toLong() * height <= MAX_COVER_SOURCE_PIXELS) { "The image is too large; use one under 64 megapixels" }
+    val image = EpubImage(bytes, mime)
+    if (bytes.size <= MAX_COVER_BYTES) {
+        // A small file is kept as is, so decode it (shrunk) to catch truncated or corrupt data.
+        requireNotNull(readShrunk(bytes)) { "This image could not be read" }
+        return image.inlineUrl()
+    }
+    return requireNotNull(coverThumbnail(image)) { "This image could not be shrunk to a cover" }.inlineUrl()
 }
 
-/** Keep full-resolution chapter art out of the metadata sent with every library snapshot. */
-private fun coverThumbnail(image: EpubImage): EpubImage? {
-    if (image.bytes.size <= MAX_COVER_BYTES) return image
+private const val MAX_COVER_SOURCE_PIXELS = 64_000_000L
+
+/** Width and height from the image header, without decoding pixels. */
+private fun imageSize(bytes: ByteArray): Pair<Int, Int>? = withImageReader(bytes) { reader ->
+    reader.getWidth(0) to reader.getHeight(0)
+}
+
+/**
+ * Decodes at most about 256×384 pixels by subsampling, so memory stays small whatever the source size.
+ * Null when the image is unreadable or over 64 megapixels.
+ */
+private fun readShrunk(bytes: ByteArray): BufferedImage? = withImageReader(bytes) { reader ->
+    val width = reader.getWidth(0)
+    val height = reader.getHeight(0)
+    if (width.toLong() * height > MAX_COVER_SOURCE_PIXELS) return@withImageReader null
+    val sample = maxOf((width + 255) / 256, (height + 383) / 384)
+    reader.read(0, reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) })
+}
+
+private fun <T> withImageReader(bytes: ByteArray, use: (javax.imageio.ImageReader) -> T?): T? {
     return try {
-        MemoryCacheImageInputStream(ByteArrayInputStream(image.bytes)).use { input ->
+        MemoryCacheImageInputStream(ByteArrayInputStream(bytes)).use { input ->
             val readers = ImageIO.getImageReaders(input)
             if (!readers.hasNext()) return null
             val reader = readers.next()
             try {
                 reader.setInput(input, true, true)
-                val width = reader.getWidth(0)
-                val height = reader.getHeight(0)
-                if (width.toLong() * height > 64_000_000L) return null
-                val sample = maxOf((width + 255) / 256, (height + 383) / 384)
-                val params = reader.defaultReadParam.apply { setSourceSubsampling(sample, sample, 0, 0) }
-                val source = reader.read(0, params)
-                val rgb = BufferedImage(source.width, source.height, BufferedImage.TYPE_INT_RGB)
-                val graphics = rgb.createGraphics()
-                try {
-                    graphics.drawImage(source, 0, 0, java.awt.Color.WHITE, null)
-                } finally {
-                    graphics.dispose()
-                }
-                val output = ByteArrayOutputStream()
-                if (!ImageIO.write(rgb, "jpeg", output) || output.size() > MAX_COVER_BYTES) return null
-                EpubImage(output.toByteArray(), "image/jpeg")
+                use(reader)
             } finally {
                 reader.dispose()
             }
         }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** Keep full-resolution chapter art out of the metadata sent with every library snapshot. */
+private fun coverThumbnail(image: EpubImage): EpubImage? {
+    if (image.bytes.size <= MAX_COVER_BYTES) return image
+    val source = readShrunk(image.bytes) ?: return null
+    return try {
+        val rgb = BufferedImage(source.width, source.height, BufferedImage.TYPE_INT_RGB)
+        val graphics = rgb.createGraphics()
+        try {
+            graphics.drawImage(source, 0, 0, java.awt.Color.WHITE, null)
+        } finally {
+            graphics.dispose()
+        }
+        val output = ByteArrayOutputStream()
+        if (!ImageIO.write(rgb, "jpeg", output) || output.size() > MAX_COVER_BYTES) null
+        else EpubImage(output.toByteArray(), "image/jpeg")
     } catch (_: Exception) {
         null
     }

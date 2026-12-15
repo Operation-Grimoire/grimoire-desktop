@@ -15,6 +15,8 @@ test("browsing history keeps one row per novel, newest first, capped", () => {
   // The same path on another source is another novel.
   const both = addBrowsingEntry(list, entry("/a", 5, "8"));
   assert.deepEqual(both.map((e) => [e.sourceId, e.novelUrl]), [["8", "/a"], ["7", "/a"], ["7", "/b"]]);
+  const removed = removeBrowsingEntries(both, new Set([browsingKey(entry("/a", 0, "7"))]));
+  assert.deepEqual(removed.map((e) => [e.sourceId, e.novelUrl]), [["8", "/a"], ["7", "/b"]]);
   assert.deepEqual(removeBrowsingEntries(list, new Set([browsingKey(entry("/a", 0))])).map((e) => e.novelUrl), ["/b"]);
 });
 

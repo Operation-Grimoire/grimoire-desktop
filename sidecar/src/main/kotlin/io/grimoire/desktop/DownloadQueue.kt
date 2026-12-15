@@ -37,9 +37,10 @@ data class DownloadQueueSnapshot(
 internal const val DOWNLOAD_QUEUE_PAGE_SIZE = 40
 internal class ChapterDownloadUnavailable(message: String) : Exception(message)
 
-/** A single drainer owns network work. Pending entries stay durable until the body commits. */
 /** Totals of one drain of the queue, from its first chapter until the queue empties, pauses or goes offline. */
 data class DownloadRunSummary(val finishedAt: Long, val saved: Int, val failed: Int)
+
+/** A single drainer owns network work. Pending entries stay durable until the body commits. */
 
 internal class DesktopDownloadWorker(
     private val library: LocalLibrary,
@@ -99,7 +100,9 @@ internal class DesktopDownloadWorker(
                         draining = false
                         val saved = runSaved.get()
                         val failed = runFailed.get()
-                        if (saved + failed > 0) lastRun = DownloadRunSummary(System.currentTimeMillis(), saved, failed)
+                        // The client tells runs apart by finishedAt, so two runs in the same millisecond still differ.
+                        val finishedAt = maxOf(System.currentTimeMillis(), (lastRun?.finishedAt ?: 0L) + 1)
+                        if (saved + failed > 0) lastRun = DownloadRunSummary(finishedAt, saved, failed)
                         changed()
                     }
                 }

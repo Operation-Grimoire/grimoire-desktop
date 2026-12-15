@@ -9,6 +9,8 @@ import org.junit.rules.TemporaryFolder
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
 import java.nio.file.Files
 import java.util.Base64
 import java.util.Random
@@ -58,6 +60,18 @@ class CustomCoverTest {
         val truncated = temp.newFile("cut.png").toPath().also { Files.write(it, whole.copyOf(whole.size / 2)) }
         val failure = assertThrows(IllegalArgumentException::class.java) { customCoverDataUrl(truncated) }
         assertEquals("This image could not be read", failure.message)
+    }
+
+    @Test
+    fun hugeDimensionsAreRejectedFromTheHeader() {
+        // Only a header claiming 10000×10000: decoding it would need ~400 MB, so the size must come first.
+        val header = ByteBuffer.allocate(13).putInt(10_000).putInt(10_000).put(byteArrayOf(8, 2, 0, 0, 0)).array()
+        val crc = CRC32().apply { update("IHDR".toByteArray()); update(header) }.value.toInt()
+        val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) +
+            ByteBuffer.allocate(4).putInt(13).array() + "IHDR".toByteArray() + header + ByteBuffer.allocate(4).putInt(crc).array()
+        val path = temp.newFile("huge.png").toPath().also { Files.write(it, bytes) }
+        val failure = assertThrows(IllegalArgumentException::class.java) { customCoverDataUrl(path) }
+        assertEquals("The image is too large; use one under 64 megapixels", failure.message)
     }
 
     @Test
