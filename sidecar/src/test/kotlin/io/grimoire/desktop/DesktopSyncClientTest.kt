@@ -202,6 +202,45 @@ class DesktopSyncClientTest {
         assertEquals(listOf("1|1|null|null|null|null"), rows.novels())
     }
 
+    @Test fun whatTheServiceRefusedIsAskedAgainOnceInTheNextRun() {
+        val pushed = ArrayList<String>()
+        serve { push ->
+            pushed += push.getJSONArray("mutations").toString()
+            MockResponse().setResponseCode(400).setBody("""{"__type":"ValidationException","fieldList":[{"name":"mutations/0/putNovel/snapshot","message":"No"}]}""")
+        }
+        val rows = library()
+        rows.save(Book(1))
+        val first = client(rows)
+        assertEquals(1, runBlocking { first.sync() }.rejected)
+        // In the same run the answer stands.
+        runBlocking { first.sync() }
+        assertEquals(1, pushed.size)
+        first.close()
+
+        val next = client(rows)
+        assertEquals(1, runBlocking { next.sync() }.rejected)
+        assertEquals(2, pushed.size)
+        assertEquals(pushed[0], pushed[1])
+        runBlocking { next.sync() }
+        assertEquals(2, pushed.size)
+    }
+
+    @Test fun anAddressThatWouldCarryTheTokenInTheClearIsRefused() {
+        val rows = library()
+        for (address in listOf("http://sync.test", "http://192.168.0.2:8080", "ftp://localhost")) {
+            val session = object : SyncSession {
+                override val account = "acct_a"
+                override val endpoint = address
+                override suspend fun token(): String? = error("Nobody may ask for it")
+            }
+            try {
+                client(rows, session)
+                fail("Took $address")
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+    }
+
     @Test fun aLibraryThatBelongsToAnotherAccountIsLeftAlone() {
         serve { error("Nothing to push") }
         val rows = library()
@@ -215,5 +254,17 @@ class DesktopSyncClientTest {
         }
         assertEquals(asked, server.requestCount)
         assertEquals("acct_a", rows.text("SELECT account FROM sync_state"))
+
+        // Nor does it start noting changes in a library that did not yet.
+        val bare = library()
+        bare.save(Book(1))
+        bare.exec("INSERT INTO sync_state (id, account, deviceId, fullResync, generation) VALUES (1, 'acct_a', 'dev_a', 0, 0)")
+        try {
+            runBlocking { client(bare, Session("acct_b")).sync() }
+            fail("Synced another account's library")
+        } catch (_: SyncAccountException) {
+        }
+        assertEquals(0L, bare.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'"))
+        assertEquals(emptyList<String>(), bare.notes())
     }
 }
