@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
+import io.grimoire.api.source.web.ChapterListSource
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.Choice
 import io.grimoire.reading.sync.EditResult
@@ -1031,9 +1032,47 @@ class DesktopLibraryMirrorTest {
         // The chapter list is fetched later: each new chapter takes the state sync holds for it.
         a.library.applyRefresh(a.key(1), Novel("/n/1", "Novel 1", Language.EN, initialized = true),
             (1..3).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }, requireFavorite = true, now = 1L)
-        assertEquals(listOf("novel 1 chapters"), a.notes())
+        assertEquals(listOf("novel 1 listed"), a.notes())
         a.assertQuiet()
         assertEquals(listOf("1/1|1|$T", "1/2|0|${T + 1}", "1/3|0|null"), a.chapters())
+    }
+
+    @Test fun aLibraryUpdateListsANovelFromTheServiceAndItsChaptersTakeWhatSyncKnowsAtOnce() = runBlocking {
+        val a = Device()
+        a.pull(novelRecord(1), chapterRecord(1, 1, firstReadAt = T), chapterRecord(1, 3, read = false, firstReadAt = T + 1))
+        a.assertQuiet()
+        var listed = 3
+        val source = object : ChapterListSource {
+            override val name = "Source"
+            override val lang = Language.EN
+            override suspend fun getNovelDetails(novel: Novel) = novel.copy(title = "Novel 1", language = Language.EN)
+            override suspend fun getChapterList(novel: Novel) = (1..listed).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        }
+        val updater = LibraryUpdater(a.library) { if (it == SOURCE) source else null }
+        suspend fun update() = updater.run(a.library.saved(), 1, { _, _, _ -> }, { _, _ -> })
+
+        // The first list is not news, and its chapters take the read state that waited in sync.
+        val first = update()
+        assertEquals(listOf(1, 0, 0, 0), listOf(first.checked, first.newChapters, first.warnings, first.errors))
+        assertEquals(emptyList<DesktopUpdateEntry>(), a.library.libraryUpdates())
+        assertEquals(emptyList<DesktopUpdateIssue>(), a.library.updateIssues())
+        val book = a.library.book(a.key(1))!!
+        assertTrue(!book.chaptersIncomplete && book.chapters.size == 3 && book.novel.language == Language.EN)
+        assertEquals(listOf("novel 1 listed"), a.notes())
+        // Sync takes it up with the next edit, not a reading session later.
+        assertEquals(LocalChange.EDIT, a.library.localChange())
+        a.assertQuiet()
+        assertNull(a.library.localChange())
+        assertEquals(listOf("1/1|1|$T", "1/2|0|null", "1/3|0|${T + 1}"), a.chapters())
+
+        // A later chapter is news, and waits as reading does.
+        listed = 4
+        assertEquals(1, update().newChapters)
+        assertEquals(listOf("/c/4"), a.library.libraryUpdates().map { it.key.url })
+        assertEquals(listOf("novel 1 chapters"), a.notes())
+        assertEquals(LocalChange.CHAPTERS, a.library.localChange())
+        a.assertQuiet()
+        assertEquals(listOf("1/1|1|$T", "1/2|0|null", "1/3|0|${T + 1}", "1/4|0|null"), a.chapters())
     }
 
     @Test fun aRecordIsWrittenOverTheRow() {
