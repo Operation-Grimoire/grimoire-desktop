@@ -13,6 +13,9 @@ Grimoire checks for new versions shortly after launch and every 6 hours. When on
 ## Reading and moving your library
 
 - Choose **All sources** in Browse to search the installed extensions that support search.
+- To preview a title in Browse or All sources, use the eye button on it, or right-click it. You can add it to the library from there.
+- **Share card** in book details draws an image of the novel to copy or save as a PNG. You choose whether it shows the synopsis, your rating and your progress.
+- **Incognito** in the sidebar pauses reading and browsing history. It is the same setting as **Record history** in History. A banner stays at the top of the window while it is on, and it stays on after a restart. A new install starts with it on.
 - A source with its own settings (a mirror domain, a login, a content switch) has a settings button on its Extensions row and in the Browse header. Settings are kept per source in the local library and take effect at once. **Test configuration** checks the saved settings. Passwords and tokens are stored in the local library, not shown again, and are not included in backups.
 - The top running task appears above Extensions with its progress. Click it to see all running tasks.
 - Library updates can run on a schedule, at a preferred time of day. One that was missed while Grimoire was closed runs shortly after the next launch, or once offline mode ends. Turn on **Keep running in system tray when closed** in Settings → Library updates to keep them and new-chapter notifications going with the window closed. The tray menu opens the window, checks for new chapters, or quits. On GNOME the tray needs the AppIndicator extension; without a tray, closing the window quits as usual.
@@ -95,7 +98,7 @@ gh workflow run release.yml -f version=0.2.0-beta.1
 gh workflow run release.yml --ref my-branch -f publish=false   # test installers only
 ```
 
-It builds and checks every platform, publishes a prerelease, and then updates `alpha.json` on the `update-feed` release, which installed apps read. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
+It builds and checks every platform, publishes the release (a prerelease unless the version is stable), and then updates the channel feeds on the `update-feed` release, which installed apps read. Each channel has its own manifest (`stable.json`, `beta.json`, `alpha.json`); a release goes to its own channel and every less steady one (a stable release also reaches beta and alpha), and a feed is never moved back to an older version. Apps follow their build's channel until the user picks another in Settings → About; a channel with no feed yet just reports that nothing has been published. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
 
 Updates are signed with the `TAURI_SIGNING_PRIVATE_KEY` secret, and the app accepts only that key. It lives in the `release` environment, which only `main` can use. Test builds get a throwaway key instead. **If the key is lost, installed copies can no longer update**, so keep a backup outside GitHub.
 

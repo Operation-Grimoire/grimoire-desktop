@@ -12,10 +12,12 @@ import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desk
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
+import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
+import { GuidedTourHost } from "./components/GuidedTour";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
@@ -80,6 +82,7 @@ export default function App() {
   // Runs without engine state too, so an update can still rescue a build whose engine won't start.
   const appUpdate = useAppUpdate({
     autoCheck: desktopPrefs.autoCheckAppUpdates && !state?.offline,
+    channel: desktopPrefs.updateChannel,
   });
 
   // The shell handles the close, so it needs the stored choice at launch. Settings tells it about changes.
@@ -498,6 +501,8 @@ export default function App() {
     }
   };
 
+  const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
+
   const activeSection: ViewName =
     state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view;
 
@@ -506,7 +511,7 @@ export default function App() {
   const activeError = (challengeError ? null : state.error) || rpcError;
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+    <div className="relative flex h-full w-full flex-col overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
       {/* Smooth indeterminate debounced loading hairline */}
       {showBusyBar && (
         <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-[var(--accent-soft)]">
@@ -514,80 +519,85 @@ export default function App() {
         </div>
       )}
 
-      {state.view === "READER" ? (
-        <main className="h-full w-full">
-          <ReaderView
-            state={state}
-            coverBaseUrl={coverBaseUrl}
-            appDark={resolvedDark}
-            onChapterSwitchStart={beginChapterSwitch}
-            onChapterSwitchFail={endChapterSwitch}
-          />
-        </main>
-      ) : showChapterSwitchShell ? (
-        (() => {
-          const readerTheme = resolveReaderTheme(
-            state.readerSettings.colorTheme,
-            resolvedDark,
-            desktopPrefs.amoledBlack,
-          );
-          const palette = READER_THEMES[readerTheme];
-          return (
-            <main
-              className="h-full w-full px-6 pb-12 pt-[88px]"
-              style={{ backgroundColor: palette.bg, color: palette.fg }}
-            >
-              {showChapterSwitchSkeleton && (
-                <ReaderSkeleton maxWidth={READER_WIDTH_PX[desktopPrefs.readerWidth].px} />
+      {!state.historyRecording && <IncognitoBanner onTurnOff={() => setIncognito(false)} />}
+
+      <div className="relative flex min-h-0 flex-1">
+        {state.view === "READER" ? (
+          <main className="h-full w-full">
+            <ReaderView
+              state={state}
+              coverBaseUrl={coverBaseUrl}
+              appDark={resolvedDark}
+              onChapterSwitchStart={beginChapterSwitch}
+              onChapterSwitchFail={endChapterSwitch}
+            />
+          </main>
+        ) : showChapterSwitchShell ? (
+          (() => {
+            const readerTheme = resolveReaderTheme(
+              state.readerSettings.colorTheme,
+              resolvedDark,
+              desktopPrefs.amoledBlack,
+            );
+            const palette = READER_THEMES[readerTheme];
+            return (
+              <main
+                className="h-full w-full px-6 pb-12 pt-[88px]"
+                style={{ backgroundColor: palette.bg, color: palette.fg }}
+              >
+                {showChapterSwitchSkeleton && (
+                  <ReaderSkeleton maxWidth={READER_WIDTH_PX[desktopPrefs.readerWidth].px} />
+                )}
+              </main>
+            );
+          })()
+        ) : (
+          <>
+            <Sidebar
+              state={state}
+              appUpdate={appUpdate}
+              activeSection={activeSection}
+              compact={desktopPrefs.sidebarCompact}
+              onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
+              onOpenShortcuts={() => setShowShortcuts(true)}
+              onNavigate={navigate}
+              onToggleIncognito={() => setIncognito(state.historyRecording)}
+              onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
+            />
+            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+              {state.view === "LIBRARY" && (
+                <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "UPDATES" && (
+                <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "DOWNLOADS" && (
+                <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "BROWSE" && (
+                <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "BOOK" && (
+                <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "HISTORY" && (
+                <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
+              {state.view === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
+              {state.view === "SETTINGS" && (
+                <SettingsView
+                  state={state}
+                  appUpdate={appUpdate}
+                  resolvedDark={resolvedDark}
+                  hostApi={hostApi}
+                  onOpenShortcuts={() => setShowShortcuts(true)}
+                />
               )}
             </main>
-          );
-        })()
-      ) : (
-        <>
-          <Sidebar
-            state={state}
-            appUpdate={appUpdate}
-            activeSection={activeSection}
-            compact={desktopPrefs.sidebarCompact}
-            onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
-            onOpenShortcuts={() => setShowShortcuts(true)}
-            onNavigate={navigate}
-            onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
-          />
-          <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-            {state.view === "LIBRARY" && (
-              <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "UPDATES" && (
-              <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "DOWNLOADS" && (
-              <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "BROWSE" && (
-              <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "BOOK" && (
-              <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "HISTORY" && (
-              <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
-            {state.view === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
-            {state.view === "SETTINGS" && (
-              <SettingsView
-                state={state}
-                appUpdate={appUpdate}
-                resolvedDark={resolvedDark}
-                hostApi={hostApi}
-                onOpenShortcuts={() => setShowShortcuts(true)}
-              />
-            )}
-          </main>
-        </>
-      )}
+          </>
+        )}
+      </div>
 
       <ReadAloudBar lang={state.book?.novel.lang ?? ""} />
 
@@ -617,6 +627,8 @@ export default function App() {
             onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
           />
         )}
+
+      <GuidedTourHost view={state.view} onNavigate={navigate} />
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (

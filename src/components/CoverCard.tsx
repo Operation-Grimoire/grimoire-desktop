@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Bookmark, Check, Download, Lock, Play, Star } from "lucide-react";
+import { Bookmark, Check, Download, Eye, Lock, Play, Star } from "lucide-react";
 import { CoverImage } from "./CoverImage";
 
 interface CoverCardProps {
@@ -22,6 +22,8 @@ interface CoverCardProps {
   selected?: boolean;
   onClick: () => void;
   onQuickPlay?: () => void;
+  /** Adds a preview button over the cover; a right-click opens the preview too. */
+  onQuickView?: () => void;
   onContextMenu?: (e: MouseEvent) => void;
 }
 
@@ -42,6 +44,7 @@ export function CoverCard({
   selected = false,
   onClick,
   onQuickPlay,
+  onQuickView,
   onContextMenu,
 }: CoverCardProps) {
   const readableTotal =
@@ -59,7 +62,14 @@ export function CoverCard({
         type="button"
         aria-pressed={selectable ? selected : undefined}
         onClick={onClick}
-        onContextMenu={onContextMenu}
+        onContextMenu={
+          onContextMenu ??
+          (onQuickView &&
+            ((e) => {
+              e.preventDefault();
+              onQuickView();
+            }))
+        }
         className="flex flex-col rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
       >
         <div
@@ -155,6 +165,18 @@ export function CoverCard({
           {title}
         </span>
       </button>
+
+      {onQuickView && (
+        <button
+          type="button"
+          title="Quick view"
+          aria-label={`Quick view of ${title}`}
+          onClick={onQuickView}
+          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/72 text-white opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-150 hover:bg-black/88 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+        >
+          <Eye className="h-4 w-4" />
+        </button>
+      )}
 
       {/* Hover quick-resume Play button (sibling button so HTML stays valid) */}
       {onQuickPlay && !selectable && (
