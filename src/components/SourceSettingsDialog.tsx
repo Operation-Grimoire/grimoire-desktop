@@ -55,6 +55,16 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
   const validation = panel.validation;
   const testing = validation?.running === true;
 
+  // A control that held focus can be disabled or removed (Save, Test configuration). Keep focus in the
+  // dialog then, so Escape and Tab still work.
+  useEffect(() => {
+    if (confirmReset) return;
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      document.querySelector<HTMLElement>(`[role="dialog"][data-source-settings="${sourceId}"]`)?.focus();
+    }
+  }, [pending, testing, panel.fields, confirmReset, sourceId]);
+
   const footer = (
     <>
       <button
@@ -83,7 +93,9 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
 
   return (
     <>
-      <ModalDialog title={`${panel.name} settings`} onClose={close} footer={footer} widthClass="w-[520px] max-w-[calc(100vw-32px)]">
+      <ModalDialog title={`${panel.name} settings`} onClose={close} footer={footer} widthClass="w-[520px] max-w-[calc(100vw-32px)]"
+        dataAttributes={{ "data-source-settings": sourceId }}
+      >
         <div className="flex flex-col gap-4">
           {panel.problem && (
             <div role="alert" className="flex items-start gap-2 rounded-xl border border-[var(--warn)]/40 bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12.5px] text-[var(--warn)]">
@@ -185,10 +197,12 @@ function SettingRow({
   );
 
   const meta = (
-    <div id={noteId} className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-[var(--text-secondary)]">
-      {field.summary && <span>{field.summary}</span>}
-      {note && <span className="text-[var(--text-muted)]">{field.summary ? `· ${note}` : note}</span>}
-      {resetButton}
+    <div id={noteId} className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+      {field.summary && <p>{field.summary}</p>}
+      <div className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-[var(--text-muted)]">
+        {note && <span>{note}</span>}
+        {resetButton}
+      </div>
     </div>
   );
 
