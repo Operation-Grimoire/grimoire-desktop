@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X } from "lucide-react";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { CoverCard } from "../components/CoverCard";
+import { CoverImage } from "../components/CoverImage";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
@@ -266,9 +267,19 @@ export function BrowseView({
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              title={desktopPrefs.browseView === "GRID" ? "Show as list" : "Show as grid"}
+              aria-label={desktopPrefs.browseView === "GRID" ? "Show as list" : "Show as grid"}
+              onClick={() => updateDesktopPrefs({ browseView: desktopPrefs.browseView === "GRID" ? "LIST" : "GRID" })}
+              className="ml-auto flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              {desktopPrefs.browseView === "GRID" ? <List className="h-3.5 w-3.5" /> : <LayoutGrid className="h-3.5 w-3.5" />}
+            </button>
           </div>
 
-          {/* Grid */}
+          {/* Results */}
           <div ref={gridScrollRef} className="flex-1 overflow-y-auto px-6 py-5">
             {showSkeleton ? (
               <CoverGridSkeleton />
@@ -294,19 +305,48 @@ export function BrowseView({
               />
             ) : (
               <>
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6">
-                  {state.novels.map((novel) => (
-                    <CoverCard
-                      key={novel.url}
-                      title={novel.title}
-                      imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
-                      inLibrary={Boolean(
-                        state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`),
-                      )}
-                      onClick={() => rpc("details", { novelUrl: novel.url })}
-                    />
-                  ))}
-                </div>
+                {desktopPrefs.browseView === "LIST" ? (
+                  <div className="mx-auto max-w-[900px] divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+                    {state.novels.map((novel) => (
+                      <button
+                        key={novel.url}
+                        type="button"
+                        onClick={() => rpc("details", { novelUrl: novel.url })}
+                        className="flex w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--row-hover)]"
+                      >
+                        <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                          <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{novel.title}</div>
+                          {novel.author && (
+                            <div className="mt-0.5 truncate text-[12px] text-[var(--text-secondary)]">{novel.author}</div>
+                          )}
+                        </div>
+                        {state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`) && (
+                          <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                            <Bookmark className="h-3 w-3 fill-current" />
+                            In library
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6">
+                    {state.novels.map((novel) => (
+                      <CoverCard
+                        key={novel.url}
+                        title={novel.title}
+                        imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
+                        inLibrary={Boolean(
+                          state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`),
+                        )}
+                        onClick={() => rpc("details", { novelUrl: novel.url })}
+                      />
+                    ))}
+                  </div>
+                )}
 
                 {state.browseHasMore && (
                   <div className="mt-8 flex justify-center pb-4">

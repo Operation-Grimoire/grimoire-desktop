@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.api.model.filter.Filter
+import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelPage
@@ -697,6 +698,21 @@ class ReaderModel(
         val novel = current.globalSearch?.results?.firstOrNull { it.source.sourceId == sourceId }
             ?.novels?.firstOrNull { it.url == url } ?: error("This search result is no longer available")
         openCatalogNovel(sourceId, novel)
+    }
+
+    /**
+     * Android's browsing history: reopens a novel seen in Browse. The copy stored when it was opened
+     * is shown, so this works offline; only a novel no longer stored is fetched from its source again.
+     */
+    fun openBrowsedNovel(key: NovelKey, title: String) = navigate {
+        requireVisible(key)
+        val stored = library.book(key)
+        if (stored != null) {
+            publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.HISTORY) }
+        } else {
+            check(!state.value.offline) { "Go online to open this novel again" }
+            openCatalogNovel(key.sourceId, Novel(key.url, title, Language.UNKNOWN))
+        }
     }
 
     fun setBrowseMode(mode: BrowseMode) = navigate {
@@ -2032,6 +2048,13 @@ class ReaderModel(
 
     fun setBookOverrides(key: NovelKey, overrides: NovelOverrides) = mutateBook(key) {
         it.copy(overrides = overrides)
+    }
+
+    /** Android's "cover from file": the image is read here and kept inline in the override. */
+    fun setCustomCoverFromFile(key: NovelKey, path: Path) = background("Could not use that image") {
+        requireVisible(key)
+        val cover = customCoverDataUrl(path)
+        mutateBook(key) { it.copy(overrides = it.overrides.copy(customCoverUrl = cover)) }
     }
 
     private fun mutateBook(key: NovelKey, transform: (SavedBook) -> SavedBook) {

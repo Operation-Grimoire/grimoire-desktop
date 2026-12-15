@@ -211,6 +211,34 @@ private fun parseEpubMarkup(bytes: ByteArray, parser: Parser = Parser.htmlParser
 
 private fun EpubImage.inlineUrl(): String = "data:$mime;base64,${Base64.getEncoder().encodeToString(bytes)}"
 
+private const val MAX_CUSTOM_COVER_FILE_BYTES = 20L * 1024 * 1024
+
+/** The image formats a cover may use, by their leading bytes. */
+private fun imageMime(bytes: ByteArray): String? {
+    fun starts(vararg prefix: Int) = bytes.size >= prefix.size && prefix.indices.all { bytes[it] == prefix[it].toByte() }
+    return when {
+        starts(0xFF, 0xD8, 0xFF) -> "image/jpeg"
+        starts(0x89, 0x50, 0x4E, 0x47) -> "image/png"
+        starts(0x47, 0x49, 0x46, 0x38) -> "image/gif"
+        bytes.size >= 12 && starts(0x52, 0x49, 0x46, 0x46) &&
+            String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+        else -> null
+    }
+}
+
+/**
+ * A local image as an inline custom cover, like Android's cover-from-file. It is stored the way an
+ * imported EPUB's cover is: shrunk to a thumbnail, because it travels with every library snapshot.
+ */
+internal fun customCoverDataUrl(path: Path): String {
+    require(Files.isRegularFile(path)) { "Choose an image file" }
+    require(Files.size(path) in 1..MAX_CUSTOM_COVER_FILE_BYTES) { "The image must be smaller than 20 MB" }
+    val bytes = Files.readAllBytes(path)
+    val mime = requireNotNull(imageMime(bytes)) { "Use a JPEG, PNG, GIF or WebP image" }
+    val cover = requireNotNull(coverThumbnail(EpubImage(bytes, mime))) { "This image could not be read" }
+    return cover.inlineUrl()
+}
+
 /** Keep full-resolution chapter art out of the metadata sent with every library snapshot. */
 private fun coverThumbnail(image: EpubImage): EpubImage? {
     if (image.bytes.size <= MAX_COVER_BYTES) return image

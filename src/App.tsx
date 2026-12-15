@@ -5,6 +5,8 @@ import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
 import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
+import { useBrowsingRecorder } from "./utils/browsingHistory";
+import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
 import { AppUpdateButton } from "./components/AppUpdateButton";
@@ -66,6 +68,8 @@ export default function App() {
 
   // New-chapter notifications from library updates.
   useChapterAlerts(state?.chapterAlerts);
+  useBrowsingRecorder(state);
+  useTaskLogRecorder(state);
 
   // Runs without engine state too, so an update can still rescue a build whose engine won't start.
   const appUpdate = useAppUpdate({

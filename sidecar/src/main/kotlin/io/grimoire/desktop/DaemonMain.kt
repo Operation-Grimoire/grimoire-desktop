@@ -340,10 +340,19 @@ private fun dispatchMethod(
             )
         }
 
+        "setCustomCoverFromFile" -> model.setCustomCoverFromFile(
+            NovelKey(params.sourceId(), params.getString("novelUrl")),
+            Paths.get(params.getString("path")),
+        )
+
         "selectSource" -> model.selectSource(params.sourceId())
         "showGlobalSearch" -> model.showGlobalSearch()
         "searchAllSources" -> model.searchAllSources(params.getString("query"))
         "openSearchResult" -> model.openSearchResult(params.sourceId(), params.getString("novelUrl"))
+        "openBrowsedNovel" -> model.openBrowsedNovel(
+            NovelKey(params.sourceId(), params.getString("novelUrl")),
+            params.optString("title", ""),
+        )
         "setBrowseMode" -> model.setBrowseMode(BrowseMode.valueOf(params.getString("mode")))
         "search" -> model.search(params.getString("query"))
         "loadFilterOptions" -> model.loadFilterOptions()
