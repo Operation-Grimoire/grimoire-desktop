@@ -398,6 +398,25 @@ class NovelUpdatesTest {
     }
 
     @Test
+    fun anAutoMatchNeverReplacesALinkChosenWhileItRan() {
+        val site = FakeSite()
+        site.pages[NovelUpdatesUrls.searchUrl("The Death Mage that doesn't want a fourth time")] = fixture("search.html")
+        site.pages[seriesUrl] = fixture("series.html")
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            // The user links another series by hand while the match reads the series page.
+            val racing = FakeSite(site.pages)
+            val nu = NovelUpdatesService(lib, NovelUpdatesClient({ url ->
+                if (url == seriesUrl) lib.setNuLink(NuLink(key, "chosen-by-hand", "Chosen"))
+                racing.fetch(url)
+            }, minIntervalMs = 0), { true })
+            nu.loadBook(key, "The Death Mage that doesn't want a fourth time")
+            nu.await { it.book?.status != null && it.book?.status != NuMatchStatus.LOADING }
+            assertEquals("chosen-by-hand", lib.nuLink(key)!!.slug)
+            nu.close()
+        }
+    }
+
+    @Test
     fun aCloseButUnconfirmedHitIsOfferedNotLinked() {
         val site = FakeSite()
         fun card(title: String, slug: String) =
