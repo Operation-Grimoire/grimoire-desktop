@@ -86,16 +86,14 @@ internal class DesktopDownloadWorker(
     @Synchronized fun start() {
         if (drain?.isActive == true) return
         drain = scope.launch {
-            supervisorScope {
-                try {
+            try {
+                supervisorScope {
                     for (signal in wakeups) fill(this)
-                } finally {
-                    // Stopping cancels every download with the drainer; close the run it leaves behind.
-                    withContext(NonCancellable) {
-                        coroutineContext[Job]?.children?.forEach { it.join() }
-                        finishRun()
-                    }
                 }
+            } finally {
+                // Stopping cancels every download with the drainer. supervisorScope returns only after they have all
+                // finished, so the run they leave behind closes with its final counts.
+                withContext(NonCancellable) { finishRun() }
             }
         }
         wake()
@@ -144,8 +142,11 @@ internal class DesktopDownloadWorker(
     fun wake() { wakeups.trySend(Unit) }
 
     /** Cancels the download of entry [id], or every download when null. */
-    fun interrupt(id: Long? = null) {
-        val jobs = synchronized(active) { active.values.filter { id == null || it.entry.id == id }.map { it.job } }
+    fun interrupt(id: Long? = null) = interruptWhere { id == null || it.id == id }
+
+    /** Cancels every running download whose entry matches [matches]. */
+    fun interruptWhere(matches: (QueuedDownload) -> Boolean) {
+        val jobs = synchronized(active) { active.values.filter { matches(it.entry) }.map { it.job } }
         jobs.forEach { it.cancel() }
     }
 
@@ -159,6 +160,10 @@ internal class DesktopDownloadWorker(
                 download(entry)
             } catch (_: CancellationException) {
                 // Pausing or cancelling one entry must not tear down the queue.
+            } catch (failure: Exception) {
+                // download() records source failures itself; this is the queue's own storage failing.
+                log("Download queue stopped", failure)
+                reportError("Could not continue downloads")
             } finally {
                 active.remove(entry.id)
                 changed()

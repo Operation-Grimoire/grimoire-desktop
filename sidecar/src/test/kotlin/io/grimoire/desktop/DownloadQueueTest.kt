@@ -176,7 +176,7 @@ class DownloadQueueTest {
             next.start()
             try {
                 awaitUntil { library.downloaded(chapter("/c/2")) == pages && !next.draining }
-                assertEquals(setOf("/c/1", "/c/2"), attempted.toSet())
+                assertEquals(listOf("/c/1", "/c/2"), attempted.toList())
                 assertNull(library.activeAttempt(chapter("/c/1")))
                 val queue = library.downloadQueue(0, null, true)
                 assertEquals(1, queue.failed)
@@ -360,6 +360,40 @@ class DownloadQueueTest {
                 assertEquals(pages, library.downloaded(chapter("/c/2")))
                 assertEquals(pages, library.downloaded(chapter("/c/3")))
                 assertEquals(2, parallel.lastRun?.saved)
+            } finally {
+                parallel.stop()?.join()
+                parallel.dispose()
+            }
+        }
+    }
+
+    @Test
+    fun interruptWhereCancelsOnlyTheMatchingRunningEntries() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2", "/c/3")))
+            val started = CopyOnWriteArrayList<String>()
+            val cancelled = CopyOnWriteArrayList<String>()
+            val release = CompletableDeferred<Unit>()
+            val parallel = worker(library, concurrency = { 3 }) { entry ->
+                started.add(entry.key.url)
+                try { release.await() } catch (stop: kotlinx.coroutines.CancellationException) {
+                    cancelled.add(entry.key.url)
+                    throw stop
+                }
+                pages
+            }
+            parallel.start()
+            try {
+                awaitUntil { parallel.activeIds.size == 3 }
+                // As a chapter deletion does: the rows leave the queue, then only the matching downloads stop.
+                parallel.activeEntries.filter { it.key.url != "/c/2" }.forEach { library.cancelDownload(it.id, true) }
+                parallel.interruptWhere { it.key.url != "/c/2" }
+                awaitUntil { parallel.activeIds.size == 1 }
+                assertEquals(setOf("/c/1", "/c/3"), cancelled.toSet())
+                assertEquals("/c/2", parallel.activeEntry?.key?.url)
+                release.complete(Unit)
+                awaitUntil { library.downloaded(chapter("/c/2")) == pages }
             } finally {
                 parallel.stop()?.join()
                 parallel.dispose()

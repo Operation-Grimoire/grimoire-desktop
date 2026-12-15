@@ -1334,9 +1334,8 @@ class ReaderModel(
     }
 
     fun cancelAllDownloads() {
-        for (active in downloadWorker.activeEntries) {
-            if (state.value.hiddenShelvesUnlocked || !library.isHiddenBook(active.key.novel)) downloadWorker.interrupt(active.id)
-        }
+        val unlocked = state.value.hiddenShelvesUnlocked
+        downloadWorker.interruptWhere { unlocked || !library.isHiddenBook(it.key.novel) }
         library.cancelAllDownloads(state.value.hiddenShelvesUnlocked)
         publishDownloadQueue()
     }
@@ -1346,9 +1345,7 @@ class ReaderModel(
     }
 
     private fun interruptHiddenDownload() {
-        for (active in downloadWorker.activeEntries) {
-            if (library.isHiddenBook(active.key.novel)) downloadWorker.interrupt(active.id)
-        }
+        downloadWorker.interruptWhere { library.isHiddenBook(it.key.novel) }
     }
 
     private suspend fun fetchQueuedChapter(entry: QueuedDownload): List<NovelPage>? {
@@ -1970,9 +1967,7 @@ class ReaderModel(
         chapterUrls.distinct().forEach { url ->
             library.deleteDownload(ChapterKey(book.key, url))
         }
-        downloadWorker.activeEntries.filter { it.key.novel == book.key && it.key.url in chapterUrls }.forEach {
-            downloadWorker.interrupt(it.id)
-        }
+        downloadWorker.interruptWhere { it.key.novel == book.key && it.key.url in chapterUrls }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }
         publishDownloadQueue()
     }
