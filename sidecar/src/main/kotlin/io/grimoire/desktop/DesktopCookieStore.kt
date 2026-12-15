@@ -1,0 +1,322 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.network.SourceCookieStore
+import io.grimoire.sessions.BrowserCookieStore
+import io.grimoire.sessions.CookiePriority
+import io.grimoire.sessions.SameSite
+import io.grimoire.sessions.SessionCookie
+import okhttp3.Cookie
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.Closeable
+import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * The sidecar's source cookie profile. Desktop has no browser engine in the JVM, so this store
+ * owns persistence, and the Tauri source browser hands it the cookies a login or Cloudflare check
+ * produced ([importBrowserCookies]). Cookies use browser-sessions' [SessionCookie] model, so
+ * SameSite and priority survive the round trip.
+ *
+ * The file stays in the app data folder with owner-only permissions where the file system
+ * supports them. Values are never logged, and backups do not include it.
+ */
+class DesktopCookieStore(
+    private val file: Path,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val saveDelayMillis: Long = 1_000,
+) : BrowserCookieStore, SourceCookieStore, Closeable {
+    /** RFC 6265 identity: a cookie with the same name, domain and path replaces the old one, whatever its scope. */
+    private data class Key(val name: String, val domain: String, val path: String)
+
+    private val lock = Any()
+    /** Serializes file writes; always taken before [lock]. */
+    private val writeLock = Any()
+    private val cookies = LinkedHashMap<Key, SessionCookie>()
+    private var agent: String? = null
+    private var dirty = false
+    private var pendingSave: ScheduledFuture<*>? = null
+    private val saver = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "cookie-store").apply { isDaemon = true }
+    }
+
+    init {
+        load()
+    }
+
+    /** The user agent of the browser that produced the stored session, or null before one was imported. */
+    val browserUserAgent: String? get() = synchronized(lock) { agent }
+
+    override fun cookiesForRequest(url: HttpUrl): List<Cookie> = synchronized(lock) {
+        purgeExpired()
+        cookies.values.map { it.toCookie() }.filter { it.matches(url) }
+    }
+
+    override fun setCookie(url: HttpUrl, header: String) {
+        val cookie = SessionCookie.parse(url, header) ?: return
+        synchronized(lock) {
+            val key = cookie.key()
+            if (cookie.expired()) {
+                if (cookies.remove(key) != null) changed()
+            } else if (cookies[key] != cookie) {
+                cookies.remove(key)
+                cookies[key] = cookie
+                trim()
+                changed()
+            }
+        }
+    }
+
+    override fun snapshot(url: HttpUrl): List<SessionCookie> = synchronized(lock) {
+        purgeExpired()
+        cookies.values.filter { it.toCookie().matches(url) }
+    }
+
+    override fun cookieHeader(url: HttpUrl): String =
+        cookiesForRequest(url).sortedByDescending { it.path.length }.joinToString("; ") { "${it.name}=${it.value}" }
+
+    override fun flush() = synchronized(writeLock) {
+        val payload = synchronized(lock) {
+            pendingSave?.cancel(false)
+            pendingSave = null
+            if (!dirty) return
+            dirty = false
+            encode()
+        }
+        try {
+            write(payload)
+        } catch (failure: Exception) {
+            synchronized(lock) { dirty = true }
+            throw failure
+        }
+    }
+
+    /** True when [url] would send a cookie called [name]. */
+    fun has(url: HttpUrl, name: String): Boolean = cookiesForRequest(url).any { it.name == name }
+
+    /**
+     * Replaces every stored cookie for the domains in [imported] with the browser's copy; the source
+     * browser is authoritative for what it reported. With [sites], every cookie of those sites and
+     * their subdomains is replaced, so a sign-out or expiry in the browser carries over even when it
+     * left no cookie behind. Other domains keep their cookies. Returns how many cookies were stored.
+     */
+    fun importBrowserCookies(
+        imported: List<SessionCookie>,
+        userAgent: String?,
+        /** Every domain the browser reported, including ones whose cookies could not be used here. */
+        reportedDomains: Set<String> = emptySet(),
+        sites: Set<String> = emptySet(),
+    ): Int {
+        val ua = userAgent?.trim()?.takeIf(::validUserAgent)
+        val count = synchronized(lock) {
+            val live = imported.filterNot { it.expired() }
+            val domains = imported.mapTo(HashSet()) { it.domain } +
+                reportedDomains.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
+            val replaced = sites.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
+            val stale = cookies.keys.removeAll { key ->
+                key.domain in domains || replaced.any { key.domain == it || key.domain.endsWith(".$it") }
+            }
+            if (stale) changed()
+            live.forEach { cookies[it.key()] = it }
+            if (live.isNotEmpty()) changed()
+            if (ua != null && ua != agent) {
+                agent = ua
+                changed()
+            }
+            trim()
+            live.count { cookies[it.key()] == it }
+        }
+        flush()
+        return count
+    }
+
+    /** Removes the cookies of [site] (a registrable domain) and its subdomains. Returns how many were removed. */
+    fun clearSite(site: String): Int {
+        val target = site.trim().trimStart('.').lowercase()
+        // Same rule as siteOf: a registrable domain, an IP, or a single-label host such as localhost.
+        require(target.isNotEmpty() && siteOf("https://$target/") == target) { "This site's cookies cannot be cleared" }
+        val removed = synchronized(lock) {
+            val before = cookies.size
+            cookies.keys.removeAll { it.domain == target || it.domain.endsWith(".$target") }
+            (before - cookies.size).also { if (it > 0) changed() }
+        }
+        flush()
+        return removed
+    }
+
+    /** Domains that hold at least one live cookie, for diagnostics without values. */
+    fun domains(): Set<String> = synchronized(lock) {
+        purgeExpired()
+        cookies.keys.mapTo(sortedSetOf()) { it.domain }
+    }
+
+    override fun close() {
+        try { flush() } finally { saver.shutdownNow() }
+    }
+
+    private fun SessionCookie.key() = Key(name, domain, path)
+
+    private fun SessionCookie.expired() = expiresAt?.let { it <= clock() } == true
+
+    private fun purgeExpired() {
+        if (cookies.values.removeAll { it.expired() }) changed()
+    }
+
+    /** Drops the oldest insertions beyond the cap, like a browser's per-profile limit. */
+    private fun trim() {
+        val excess = cookies.size - MAX_COOKIES
+        if (excess <= 0) return
+        cookies.keys.take(excess).forEach(cookies::remove)
+        changed()
+    }
+
+    private fun changed() {
+        dirty = true
+        if (pendingSave == null && !saver.isShutdown) {
+            pendingSave = saver.schedule({ runCatching { flush() }.onFailure(::reportFailure) }, saveDelayMillis, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun encode(): String = JSONObject()
+        .put("version", FORMAT_VERSION)
+        .put("userAgent", agent ?: JSONObject.NULL)
+        .put("cookies", JSONArray(cookies.values.filterNot { it.expired() }.map { it.toJson() }))
+        .toString()
+
+    private fun write(payload: String) {
+        Files.createDirectories(file.toAbsolutePath().parent)
+        val temp = file.resolveSibling("${file.fileName}.tmp")
+        Files.deleteIfExists(temp)
+        val posix = runCatching { "posix" in file.fileSystem.supportedFileAttributeViews() }.getOrDefault(false)
+        if (posix) Files.createFile(temp, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        Files.write(temp, payload.toByteArray(StandardCharsets.UTF_8))
+        try {
+            Files.move(temp, file, ATOMIC_MOVE, REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp, file, REPLACE_EXISTING)
+        }
+    }
+
+    private fun load() {
+        if (!Files.isRegularFile(file)) return
+        val root = try {
+            require(Files.size(file) <= MAX_FILE_BYTES) { "too large" }
+            JSONObject(String(Files.readAllBytes(file), StandardCharsets.UTF_8))
+        } catch (failure: Exception) {
+            // Never include the content: it holds session values.
+            System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Ignoring unreadable cookie store (${failure.javaClass.simpleName})")
+            return
+        }
+        synchronized(lock) {
+            agent = root.optString("userAgent", "").trim().takeIf(::validUserAgent)
+            val list = root.optJSONArray("cookies") ?: JSONArray()
+            for (index in 0 until minOf(list.length(), MAX_COOKIES)) {
+                val cookie = list.optJSONObject(index)?.let(::storedCookie) ?: continue
+                if (!cookie.expired()) cookies[cookie.key()] = cookie
+            }
+        }
+    }
+
+    private fun reportFailure(failure: Throwable) {
+        System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Could not save cookies (${failure.javaClass.simpleName})")
+    }
+
+    companion object {
+        const val FILE_NAME = "source-cookies.json"
+        private const val FORMAT_VERSION = 1
+        const val MAX_COOKIES = 3_000
+        private const val MAX_FILE_BYTES = 8L * 1024 * 1024
+
+        internal fun validUserAgent(value: String): Boolean =
+            value.isNotEmpty() && value.length <= 512 && value.all { it.code in 0x20..0x7e }
+
+        private fun SessionCookie.toJson(): JSONObject = JSONObject()
+            .put("name", name)
+            .put("value", value)
+            .put("domain", domain)
+            .put("path", path)
+            .put("hostOnly", hostOnly)
+            .put("secure", secure)
+            .put("httpOnly", httpOnly)
+            .put("expiresAt", expiresAt ?: JSONObject.NULL)
+            .put("sameSite", sameSite?.name ?: JSONObject.NULL)
+            .put("priority", priority?.name ?: JSONObject.NULL)
+
+        private fun storedCookie(json: JSONObject): SessionCookie? = runCatching {
+            SessionCookie(
+                name = json.getString("name"),
+                value = json.getString("value"),
+                domain = json.getString("domain"),
+                path = json.getString("path"),
+                hostOnly = json.getBoolean("hostOnly"),
+                secure = json.getBoolean("secure"),
+                httpOnly = json.getBoolean("httpOnly"),
+                expiresAt = if (json.isNull("expiresAt")) null else json.getLong("expiresAt"),
+                sameSite = json.optString("sameSite", "").takeIf { it.isNotEmpty() }?.let(SameSite::valueOf),
+                priority = json.optString("priority", "").takeIf { it.isNotEmpty() }?.let(CookiePriority::valueOf),
+            ).takeIf { acceptableDomain(it.domain) }
+        }.getOrNull()
+
+        /**
+         * A cookie handed over by the source browser. `domain` may carry the leading dot browsers use
+         * for domain cookies; that, or an explicit `hostOnly: false`, makes it a domain cookie.
+         * `expires` is seconds since the epoch (browser style), `expiresAt` milliseconds; neither means a session cookie.
+         */
+        fun browserCookie(json: JSONObject): SessionCookie? = runCatching {
+            val rawDomain = json.getString("domain").trim().lowercase()
+            val dotted = rawDomain.startsWith(".")
+            val domain = rawDomain.trimStart('.')
+            val hostOnly = if (json.has("hostOnly") && !json.isNull("hostOnly")) json.getBoolean("hostOnly") else !dotted
+            val expiresAt = when {
+                json.has("expiresAt") && !json.isNull("expiresAt") -> json.getLong("expiresAt")
+                json.has("expires") && !json.isNull("expires") -> (json.getDouble("expires") * 1000).toLong()
+                else -> null
+            }
+            val sameSite = json.optString("sameSite", "").takeIf { it.isNotEmpty() }
+                ?.let { value -> SameSite.entries.firstOrNull { it.name.equals(value, true) || it.headerValue.equals(value, true) } }
+            val priority = json.optString("priority", "").takeIf { it.isNotEmpty() }
+                ?.let { value -> CookiePriority.entries.firstOrNull { it.name.equals(value, true) } }
+            SessionCookie(
+                name = json.getString("name"),
+                value = json.optString("value", ""),
+                domain = domain,
+                path = json.optString("path", "/").ifEmpty { "/" },
+                hostOnly = hostOnly,
+                secure = json.optBoolean("secure", false),
+                httpOnly = json.optBoolean("httpOnly", false),
+                expiresAt = expiresAt,
+                sameSite = sameSite,
+                priority = priority,
+            ).takeIf { acceptableDomain(it.domain) }
+        }.getOrNull()
+
+        /** Rejects cookies scoped to a public suffix such as `com` or `co.uk`. */
+        internal fun acceptableDomain(domain: String): Boolean {
+            val url = "https://$domain/".toHttpUrlOrNull() ?: return false
+            return isIpHost(domain) || url.topPrivateDomain() != null
+        }
+    }
+}
+
+private fun isIpHost(host: String) = host.contains(':') || (host.isNotEmpty() && host.all { it.isDigit() || it == '.' })
+
+/**
+ * The registrable domain of [url] (`www.example.co.uk` gives `example.co.uk`). IP addresses and
+ * single-label hosts such as `localhost` are their own site; a public suffix such as `github.io` is none.
+ */
+fun siteOf(url: String?): String? {
+    val parsed = url?.trim()?.toHttpUrlOrNull() ?: return null
+    parsed.topPrivateDomain()?.let { return it }
+    val host = parsed.host
+    return host.takeIf { isIpHost(it) || '.' !in it }
+}

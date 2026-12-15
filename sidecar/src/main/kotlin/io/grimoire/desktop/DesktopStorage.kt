@@ -49,10 +49,12 @@ fun desktopReaderModel(
     startScheduler: Boolean = false,
     cacheImages: suspend (List<io.grimoire.api.model.novel.NovelPage>) -> Unit = {},
     cachedImage: (String) -> EpubImage? = { null },
+    challenges: BrowserChallenges? = null,
 ): ReaderModel =
     ReaderModel(library, hostApi, networkEnabled, ChapterLoader(SavedChapterRepository(DesktopSavedChapterDao(library))),
         LibraryRepository(DesktopLibraryDao(library)), extensions = extensions,
-        startScheduler = startScheduler, cacheImages = cacheImages, cachedImage = cachedImage).also { it.startDownloads() }
+        startScheduler = startScheduler, cacheImages = cacheImages, cachedImage = cachedImage,
+        challenges = challenges).also { it.startDownloads() }
 
 class DesktopDownloadDao(private val library: LocalLibrary, private val queueId: Long? = null) : DownloadDao {
     override suspend fun claim(key: ChapterKey): DownloadAttempt? = withContext(Dispatchers.IO) {
