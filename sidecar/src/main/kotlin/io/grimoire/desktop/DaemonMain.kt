@@ -652,6 +652,12 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             .put("status", r.status.name)
             .put("reason", r.reason ?: JSONObject.NULL)
             .put("adult", r.adult)
+            .put("iconUrl", r.iconUrl ?: JSONObject.NULL)
+    }))
+    .put("extensionInstalls", JSONArray(extensionInstalls.map { install ->
+        JSONObject().put("repository", install.repository).put("pkg", install.pkg)
+            .put("bytesRead", install.bytesRead).put("totalBytes", install.totalBytes)
+            .put("error", install.error ?: JSONObject.NULL)
     }))
     .put("repositories", JSONArray(repositories.map { repo ->
         JSONObject()

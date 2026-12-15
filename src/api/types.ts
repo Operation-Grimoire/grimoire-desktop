@@ -207,6 +207,17 @@ export interface ExtensionRow {
   reason: string | null;
   /** The repository index rates the source PARTIAL or FULL adult content. */
   adult: boolean;
+  /** HTTPS icon from the repository index; the screen falls back to a language badge. */
+  iconUrl: string | null;
+}
+
+/** An extension download in flight (bytes of the index's total), or the error that stopped it. */
+export interface ExtensionInstallProgress {
+  repository: string;
+  pkg: string;
+  bytesRead: number;
+  totalBytes: number;
+  error: string | null;
 }
 
 export interface RepositoryView {
@@ -445,6 +456,8 @@ export interface ReaderState {
   restoreViewport: RestoreViewport | null;
   history: HistoryEntry[];
   extensionRows: ExtensionRow[];
+  /** Installs and updates in flight or failed, one per repository and package. */
+  extensionInstalls: ExtensionInstallProgress[];
   repositories: RepositoryView[];
   pendingRepository: PendingRepository | null;
   appearance: DesktopAppearance;

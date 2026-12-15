@@ -560,7 +560,7 @@ export default function App() {
             {state.view === "HISTORY" && (
               <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
             )}
-            {state.view === "EXTENSIONS" && <ExtensionsView state={state} />}
+            {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
             {state.view === "SETTINGS" && (
               <SettingsView
                 state={state}
