@@ -57,7 +57,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
           void rpc("retryBrowserChallenge").catch(() => {});
         } else {
           void rpc("dismissBrowserChallenge").catch(() => {});
-          if (errorRef.current) void rpc("clearError").catch(() => {});
+          if (errorRef.current && errorRef.current === pending.error) void rpc("clearError").catch(() => {});
           showToast(`Browser check saved for ${label}. Try again.`, "success");
         }
         return;
@@ -132,7 +132,8 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
           aria-label="Dismiss browser check"
           onClick={() => {
             void rpc("dismissBrowserChallenge").catch(() => {});
-            if (state.error) void rpc("clearError").catch(() => {});
+            // Only the error this check replaced; an unrelated one stays.
+            if (state.error && state.error === challenge.error) void rpc("clearError").catch(() => {});
           }}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
         >

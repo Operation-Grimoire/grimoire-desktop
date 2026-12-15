@@ -448,6 +448,9 @@ mod tests {
         assert!(!is_success_url("https://example.com/login", login, "example.com/"));
         assert!(is_success_url("https://example.com/account", login, "example.com/"));
         assert!(!is_success_url("https://example.com/account", login, ""));
+        // A fragment or trailing slash is still the login page.
+        assert!(!is_success_url("https://example.com/login/#form", "https://example.com/login", "example.com/"));
+        assert!(!is_success_url("https://example.com/login#x", "https://example.com/login/", "example.com/"));
     }
 
     #[test]
@@ -482,5 +485,12 @@ mod tests {
         assert!(valid_site("example.co.uk"));
         assert!(!valid_site(".example.com"));
         assert!(!valid_site("exa mple.com"));
+        assert!(!valid_site(""));
+        assert!(valid_site("localhost:8080"));
+        assert!(valid_site(&"a".repeat(253)));
+        assert!(!valid_site(&"a".repeat(254)));
+        assert!(!valid_user_agent(""));
+        assert!(valid_user_agent(&"a".repeat(512)));
+        assert!(!valid_user_agent(&"a".repeat(513)));
     }
 }
