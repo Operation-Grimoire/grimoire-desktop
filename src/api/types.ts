@@ -430,8 +430,7 @@ export interface ReaderState {
   restoreViewport: RestoreViewport | null;
   history: HistoryEntry[];
   extensionRows: ExtensionRow[];
-  /** Installs and updates in flight or failed, by package. */
-  /** Installs in flight or failed, one per repository and package. */
+  /** Installs and updates in flight or failed, one per repository and package. */
   extensionInstalls: ExtensionInstallProgress[];
   repositories: RepositoryView[];
   pendingRepository: PendingRepository | null;

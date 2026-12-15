@@ -29,11 +29,11 @@ class ExtensionInstallProgressTest {
     private val jar = ByteArray(300_000) { (it % 251).toByte() }
     private val api = HostRuntime.apiVersion.split('.').take(2).joinToString(".")
 
-    private fun catalog(): ByteArray {
+    private fun catalog(versionCode: Int = 1): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256").digest(jar).joinToString("") { "%02x".format(it) }
         val entry = JSONObject()
             .put("pkg", pkg).put("name", "Sample").put("lang", "en").put("sourceClass", "$pkg.Source")
-            .put("versionCode", 1).put("versionName", "1.0").put("sourceVersionCode", 1).put("coreApi", api)
+            .put("versionCode", versionCode).put("versionName", "$versionCode.0").put("sourceVersionCode", 1).put("coreApi", api)
             .put("hostLibraries", JSONArray()).put("file", "sample.jar").put("sha256", digest).put("size", jar.size)
             .put("iconUrl", "https://example.invalid/repo/sample.png")
         return JSONObject().put("format", 1).put("repository", repo.repository).put("sequence", 1)
@@ -53,11 +53,11 @@ class ExtensionInstallProgressTest {
         }
     }
 
-    private fun manager(library: LocalLibrary, fetcher: ArtifactFetcher = ArtifactFetcher { _, _ -> jar }) =
+    private fun manager(library: LocalLibrary, fetcher: ArtifactFetcher = ArtifactFetcher { _, _ -> jar }, versionCode: Int = 1) =
         ExtensionManager(library, HostRuntime.apiVersion, fetcher, listOf(repo)).also {
             library.extensionWrite { db ->
                 db.execute("UPDATE extension_repositories SET catalog=?, sequence=1, index_sha256=? WHERE repository=?",
-                    catalog(), "a".repeat(64), repo.repository)
+                    catalog(versionCode), "a".repeat(64), repo.repository)
             }
         }
 
@@ -102,6 +102,38 @@ class ExtensionInstallProgressTest {
                 model.setRepositoryEnabled(repo.repository, false)
                 val revoked = withTimeout(5_000) { model.state.first { !it.busy && it.extensionInstalls.isEmpty() } }
                 assertTrue(revoked.extensionInstalls.isEmpty())
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun updateAllKeepsEachFailureOnItsRow() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val manager = manager(library, versionCode = 2)
+            // Version 1 is installed; the catalog offers 2, so the row is an UPDATE.
+            val installed = InstalledArtifact(
+                ExtensionMetadata(pkg, "$pkg.Source", 1, "1.0", 1, HostRuntime.apiVersion, emptyList()),
+                "Sample", "en", "b".repeat(64), null, null,
+            )
+            library.extensionWrite { db ->
+                db.execute("INSERT INTO installed_extensions VALUES(?,?,?,?,?,?,?,?,?)",
+                    pkg, repo.repository, repo.publicKey, manager.encode(installed).toString(), "b".repeat(64), null, null, null, 0L)
+            }
+            val model = desktopReaderModel(library, HostRuntime.apiVersion, AtomicBoolean(true), manager)
+            try {
+                model.showExtensions()
+                val row = withTimeout(5_000) { model.state.first { !it.busy && it.extensionRows.isNotEmpty() } }
+                    .extensionRows.single { it.pkg == pkg }
+                assertEquals(ExtensionStatus.UPDATE, row.status)
+                model.updateAllExtensions()
+                val state = withTimeout(5_000) {
+                    model.state.first { s -> !s.busy && s.extensionInstalls.any { it.isFor(row) && it.error != null } }
+                }
+                assertNull(state.error)
+                assertEquals("Could not update Sample", state.extensionNotice)
+                assertEquals(1, state.extensionInstalls.size)
             } finally {
                 model.close()
             }

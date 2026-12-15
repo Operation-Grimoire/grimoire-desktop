@@ -74,8 +74,7 @@ data class ReaderState(
     val browseFilters: BrowseFilterPanel? = null,
     val globalSearch: GlobalSearch? = null,
     val extensionRows: List<ExtensionRow> = emptyList(),
-    /** Installs and updates in flight or failed, by package, for the per-row progress and Retry. */
-    /** Installs in flight or failed, one per repository and package. */
+    /** Installs and updates in flight or failed, one per repository and package, for per-row progress and Retry. */
     val extensionInstalls: List<ExtensionInstallProgress> = emptyList(),
     val repositories: List<RepositoryView> = emptyList(),
     val pendingRepository: PendingRepository? = null,
