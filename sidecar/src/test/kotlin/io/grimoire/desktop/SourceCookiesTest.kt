@@ -229,6 +229,44 @@ class SourceCookiesTest {
     }
 
     @Test
+    fun siteReplacementNeverSpansAPublicSuffix() {
+        val store = DesktopCookieStore(file)
+        store.setCookie("https://other.com/".toHttpUrl(), "keep=1; Path=/")
+        store.setCookie("https://shop.co.uk/".toHttpUrl(), "keep=1; Path=/")
+        store.importBrowserCookies(emptyList(), null, sites = setOf("com", ".co.uk", "co.uk"))
+        assertEquals(setOf("other.com", "shop.co.uk"), store.domains())
+        store.close()
+    }
+
+    @Test
+    fun onlyTheEngineImageCacheSendsSourceCookies() = kotlinx.coroutines.runBlocking {
+        val store = DesktopCookieStore(file)
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+        store.setCookie(url("/"), "sid=1; Path=/")
+        val png = okio.Buffer().write(byteArrayOf(1, 2, 3, 4))
+        repeat(2) { server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(png.copy())) }
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), platform.cookieJar) { "Agent/1" }
+        val base = proxy.start()
+        try {
+            proxy.cacheChapterImages(listOf(io.grimoire.api.model.novel.NovelPage(0,
+                io.grimoire.api.model.novel.PageContent.Image(url("/chapter.png").toString()))))
+            val cached = server.takeRequest()
+            assertEquals("sid=1", cached.getHeader("Cookie"))
+            assertEquals("Agent/1", cached.getHeader("User-Agent"))
+
+            val cover = url("/cover.png").toString()
+            OkHttpClient().newCall(Request.Builder().url("$base/cover?url=${java.net.URLEncoder.encode(cover, "UTF-8")}").build())
+                .execute().use { assertTrue(it.isSuccessful) }
+            val public = server.takeRequest()
+            assertEquals("/cover.png", public.path)
+            assertNull(public.getHeader("Cookie"))
+        } finally {
+            proxy.stop()
+            store.close()
+        }
+    }
+
+    @Test
     fun aFailedOperationBehindABrowserCheckRunsAgain() = kotlinx.coroutines.runBlocking {
         val challenges = BrowserChallenges()
         LocalLibrary(temp.newFolder().toPath()).use { library ->
