@@ -40,6 +40,8 @@ npm install
 npm run tauri dev
 ```
 
+To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`. It rebuilds the Windows and Linux icons, and the macOS icon with the wider margin macOS expects.
+
 ## Releasing
 
 Run the **Release Desktop** workflow from `main`:
