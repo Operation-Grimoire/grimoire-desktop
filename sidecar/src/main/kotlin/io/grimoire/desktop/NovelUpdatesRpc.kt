@@ -7,8 +7,8 @@ import org.json.JSONObject
 /** The NovelUpdates daemon methods. Returns false for any other method. */
 internal fun dispatchNovelUpdates(method: String, params: JSONObject, model: ReaderModel): Boolean {
     val nu = model.novelUpdates
+    // The service refuses novels on locked hidden shelves itself, so a later retry is checked too.
     fun novel(): NovelKey = NovelKey(params.getString("sourceId").toLong(), params.getString("novelUrl"))
-        .also(model::checkNovelVisible)
     when (method) {
         "showNovelUpdates" -> {
             params.optString("tab").takeIf { it.isNotEmpty() }?.let { nu.showTab(NuTab.valueOf(it)) }

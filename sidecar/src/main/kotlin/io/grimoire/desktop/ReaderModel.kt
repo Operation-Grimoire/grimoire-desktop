@@ -316,7 +316,7 @@ class ReaderModel(
     val state = mutable.asStateFlow()
     /** NovelUpdates search, series pages, saved series and links; its state is published beside [state]. */
     val novelUpdates = NovelUpdatesService(library, novelUpdatesClient, online = { networkEnabled.get() && !closing.get() },
-        challenges, pkgOf = { extensionFor(it)?.packageName }, operationDispatcher, clock)
+        challenges, pkgOf = { extensionFor(it)?.packageName }, checkVisible = ::requireVisible, dispatcher = operationDispatcher, clock = clock)
     // Installed sources publish their filters during initialization.
     private val filterLock = Any()
     @Volatile private var filterSource: Source? = null
@@ -372,9 +372,6 @@ class ReaderModel(
     private fun requireVisible(key: NovelKey) {
         check(state.value.hiddenShelvesUnlocked || !library.isHiddenBook(key)) { "Unlock hidden shelves to open this book" }
     }
-
-    /** Fails for a novel on a locked hidden shelf, so NovelUpdates actions cannot reveal or change it. */
-    internal fun checkNovelVisible(key: NovelKey) = requireVisible(key)
 
     fun unlockHiddenShelves(
         pin: String,

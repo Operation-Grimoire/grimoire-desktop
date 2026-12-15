@@ -154,6 +154,8 @@ class NovelUpdatesService(
     private val challenges: BrowserChallenges? = null,
     /** The extension package of a source, recorded with a link because Android keys links by package. */
     private val pkgOf: (Long) -> String? = { null },
+    /** Fails for a novel on a locked hidden shelf; checked on every call, including a retry after a browser check. */
+    private val checkVisible: (NovelKey) -> Unit = {},
     dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -235,6 +237,7 @@ class NovelUpdatesService(
 
     /** Pins [key] to a series; works offline and loads the series when online. */
     fun link(key: NovelKey, slug: String, title: String?) {
+        checkVisible(key)
         val url = NovelUpdatesUrls.seriesUrl(slug)
         val clean = NovelUpdatesUrls.slugFromUrl(url)
         val pkg = if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) ANDROID_LOCAL_PKG else pkgOf(key.sourceId)
@@ -247,6 +250,7 @@ class NovelUpdatesService(
     }
 
     fun unlink(key: NovelKey) {
+        checkVisible(key)
         library.removeNuLink(key)
         synchronized(lock) {
             if (state.value.book?.key == key) {
@@ -262,6 +266,7 @@ class NovelUpdatesService(
      * `NovelUpdatesMatcher` finds one. A clear match is linked; several close ones are offered to choose from.
      */
     fun loadBook(key: NovelKey, title: String) {
+        checkVisible(key)
         requireOnline()
         val linked = library.nuLink(key)
         require(linked != null || title.isNotBlank()) { "This novel has no title to look for" }

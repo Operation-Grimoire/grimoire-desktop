@@ -338,6 +338,13 @@ class NovelUpdatesTest {
             nu.loadBook(key, "Anything")
             nu.await { it.book?.status == NuMatchStatus.MATCHED }
             assertEquals(listOf(seriesUrl), site.requested)
+
+            // Unlinking another novel keeps this one's section; unlinking this one clears it.
+            nu.unlink(NovelKey(key.sourceId, "https://example.com/other"))
+            assertEquals(NuMatchStatus.MATCHED, nu.state.value.book?.status)
+            nu.unlink(key)
+            assertNull(nu.state.value.book)
+            nu.link(key, "the-death-mage-that-doesnt-want-a-fourth-time", null)
             nu.close()
         }
         LocalLibrary(dir).use { lib ->
@@ -387,7 +394,7 @@ class NovelUpdatesTest {
         site.pages[NovelUpdatesUrls.searchUrl("Lord of Mysteries")] = card("Lord of Mysteries X", "lom-x")
         site.pages[NovelUpdatesUrls.seriesUrl("lom-x")] = """<div class="seriestitlenu">A Different Story</div>
             <div id="editassociated">Another Name<br>Yet Another</div>"""
-        site.pages[NovelUpdatesUrls.searchUrl("Broken Page Novel")] = card("Broken Page Novel X", "broken")
+        site.pages[NovelUpdatesUrls.searchUrl("Broken Page Story")] = card("Broken Page Story X", "broken")
         site.pages[NovelUpdatesUrls.searchUrl("Quiet Harbor Tales")] = card("Completely Unrelated Saga", "unrelated")
         LocalLibrary(temp.newFolder().toPath()).use { lib ->
             val nu = service(lib, site)
@@ -402,7 +409,12 @@ class NovelUpdatesTest {
             assertTrue(site.requested.contains(NovelUpdatesUrls.seriesUrl("lom-x")))
             // The series page of the best hit could not be read.
             val broken = NovelKey(key.sourceId, "https://example.com/novel/broken")
-            assertEquals(NuMatchStatus.AMBIGUOUS, settle(broken, "Broken Page Novel").status)
+            val brokenInfo = settle(broken, "Broken Page Story")
+            assertEquals(NuMatchStatus.AMBIGUOUS, brokenInfo.status)
+            assertEquals(listOf("broken"), brokenInfo.candidates.map { it.slug })
+            // Its series page was asked for and came back without a series, so the strong hit was not linked.
+            assertTrue(site.requested.contains(NovelUpdatesUrls.seriesUrl("broken")))
+            assertThrows(IOException::class.java) { runBlocking { NovelUpdatesClient(site::fetch, 0).series("broken") } }
             // Results, but none close enough.
             val far = NovelKey(key.sourceId, "https://example.com/novel/far")
             assertEquals(NuMatchStatus.NOT_FOUND, settle(far, "Quiet Harbor Tales").status)
@@ -439,6 +451,29 @@ class NovelUpdatesTest {
             } finally {
                 model.close()
             }
+        }
+    }
+
+    @Test
+    fun aRetryAfterABrowserCheckIsRefusedOnceTheNovelIsHidden() {
+        val hidden = AtomicBoolean(false)
+        val site = FakeSite()
+        site.failure = BrowserCheckRequired(seriesUrl)
+        val challenges = BrowserChallenges()
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time"))
+            val nu = NovelUpdatesService(lib, NovelUpdatesClient(site::fetch, minIntervalMs = 0), { true }, challenges,
+                checkVisible = { check(!hidden.get()) { "Unlock hidden shelves to open this book" } })
+            nu.loadBook(key, "Death Mage")
+            nu.await { it.book?.status == NuMatchStatus.ERROR }
+            assertTrue(challenges.state.value!!.retryable)
+            site.failure = null
+            site.pages[seriesUrl] = fixture("series.html")
+            site.requested.clear()
+            hidden.set(true)
+            challenges.retry()
+            assertTrue("the hidden novel's series was not fetched again", site.requested.isEmpty())
+            nu.close()
         }
     }
 
