@@ -78,6 +78,9 @@ internal class SyncScheduler(
     /** A sync may have written to the library since [publish] last ran. */
     private var unpublished = false
 
+    /** Why [publish] last failed, or null when it did not. */
+    private var unshown: String? = null
+
     /** The window has focus again. */
     fun focused() = focus.update { it + 1 }
 
@@ -104,11 +107,14 @@ internal class SyncScheduler(
         try {
             publish()
             unpublished = false
+            unshown = null
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            // The next sync tries again.
-            log(name(failure))
+            // The next sync tries again. The same failure again is not news.
+            val why = name(failure)
+            if (why != unshown) log(why)
+            unshown = why
         }
     }
 

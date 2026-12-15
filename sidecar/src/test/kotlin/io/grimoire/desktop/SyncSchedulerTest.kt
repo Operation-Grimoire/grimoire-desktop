@@ -46,6 +46,7 @@ class SyncSchedulerTest {
         val events = ArrayList<String>()
         val logged = ArrayList<String>()
         var published = 0
+        var show: () -> Unit = {}
 
         /** What a sync does, after its notes were taken. */
         var sync: suspend () -> SyncReport = { SyncReport() }
@@ -68,7 +69,7 @@ class SyncSchedulerTest {
                     override fun close() { events += "close ${on.account}" }
                 }
             },
-            online = online, writes = writes, waiting = { waiting }, publish = { published++ },
+            online = online, writes = writes, waiting = { waiting }, publish = { show(); published++ },
             clock = { scope.currentTime }, log = { logged += it },
         )
         val job: Job = scope.backgroundScope.launch { scheduler.run() }
@@ -328,7 +329,44 @@ class SyncSchedulerTest {
         assertEquals(listOf("UNAVAILABLE", "IOException"), run.logged)
     }
 
+    @Test fun aLibraryThatCannotBeShownIsShownByALaterSyncAndLoggedOnce() = runTest {
+        val run = Run(this)
+        run.sync = { SyncReport(pulled = 1) }
+        run.show = { error("private words") }
+        run.until(900)
+        assertEquals(listOf("IllegalStateException"), run.logged)
+        // The next sync moves nothing, and what the earlier ones wrote is still to be shown.
+        run.sync = { SyncReport() }
+        run.show = {}
+        run.until(1200)
+        assertEquals(1, run.published)
+        run.until(1500)
+        assertEquals(1, run.published)
+        // After it worked, a failure is news again.
+        run.sync = { SyncReport(pulled = 1) }
+        run.show = { error("private words") }
+        run.until(1800)
+        assertEquals(2, run.logged.size)
+    }
+
     // ---- What the library tells it ----
+
+    @Test fun aWriteThatFailsAfterItWasCommittedIsStillSignalled() {
+        var fail = false
+        val library = LocalLibrary(temp.newFolder().toPath()) { if (fail && it == StorageCheckpoint.AFTER_COMMIT) throw IOException("Lost") }
+        library.use {
+            val before = library.writes.value
+            fail = true
+            try {
+                library.createCategory("Kept")
+                throw AssertionError("The write did not fail")
+            } catch (_: IOException) {
+            }
+            fail = false
+            assertEquals(listOf("Kept"), library.categories().map { it.name })
+            assertTrue(library.writes.value > before)
+        }
+    }
 
     @Test fun theLibrarySaysWhatWaitsForSync() = runTest {
         val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))

@@ -104,15 +104,20 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
     private fun refresh(): List<SavedBook> = readBooks().also { positionBooks = it.associateBy { b -> b.key } }
     private val writeCount = MutableStateFlow(0L)
-    /** Goes up with every committed write except sync's own, so that sync can look whether one left it something. */
+    /**
+     * Goes up after every write except sync's own, so that sync can look whether one left it something.
+     * Also after one that failed: it can fail when it is already committed, and a look that finds nothing costs little.
+     */
     internal val writes: StateFlow<Long> = writeCount.asStateFlow()
     private fun <T> write(beforeCommit: () -> Unit = {}, invalidatesPositionEligibility: Boolean = false, action: () -> T): T = try {
-        database.transaction(beforeCommit, action).also { writeCount.update { it + 1 } }
+        database.transaction(beforeCommit, action)
     } catch (failure: Throwable) {
         // Only chapter-list changes can make cached scroll eligibility stale after a lost reply.
         // Autosave/content/membership failures must keep accepting the next scroll position.
         if (invalidatesPositionEligibility) positionBooks = emptyMap()
         throw failure
+    } finally {
+        writeCount.update { it + 1 }
     }
     /** Extension artifacts live beside the store and share its process lease. */
     internal val extensionDirectory: Path = directory.resolve("extensions")
