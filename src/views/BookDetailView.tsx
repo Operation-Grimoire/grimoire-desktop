@@ -98,6 +98,10 @@ export function BookDetailView({
   const [editCover, setEditCover] = useState("");
   // Saving while a picked file is still being read would write the previous cover back.
   const [readingCoverFile, setReadingCoverFile] = useState(false);
+  // A picked file is saved by the engine at once, so Cancel puts back the cover the editor opened with.
+  const [coverAtOpen, setCoverAtOpen] = useState<string | null>(null);
+  // Set when a file pick succeeds: its state event can arrive after the RPC resolves, so book may not show it yet.
+  const [coverPicked, setCoverPicked] = useState(false);
 
   // Reset per-book local UI state when switching to a different novel.
   const bookIdentity = book ? `${book.sourceId}:${book.novelUrl}` : "";
@@ -253,7 +257,21 @@ export function BookDetailView({
     setEditGenres(book.overrides.genres?.join(", ") ?? "");
     setEditDesc(book.overrides.description ?? "");
     setEditCover(book.overrides.customCoverUrl ?? "");
+    setCoverAtOpen(book.overrides.customCoverUrl ?? null);
+    setCoverPicked(false);
     setShowEditModal(true);
+  };
+
+  const cancelEdit = () => {
+    // Closing mid-read would let the pick land after the restore.
+    if (readingCoverFile) return;
+    setShowEditModal(false);
+    if (!coverPicked && (book.overrides.customCoverUrl ?? null) === coverAtOpen) return;
+    void rpc("setBookOverrides", {
+      sourceId: book.sourceId,
+      novelUrl: book.novelUrl,
+      overrides: { ...book.overrides, customCoverUrl: coverAtOpen },
+    }).catch(() => {});
   };
 
   const chooseCoverFile = async () => {
@@ -267,6 +285,7 @@ export function BookDetailView({
     setReadingCoverFile(true);
     try {
       await rpc("setCustomCoverFromFile", { sourceId: book.sourceId, novelUrl: book.novelUrl, path });
+      setCoverPicked(true);
     } catch {
       // The RPC layer already reported the error.
     } finally {
@@ -1291,7 +1310,7 @@ export function BookDetailView({
       {showEditModal && (
         <ModalDialog
           title="Edit book metadata"
-          onClose={() => setShowEditModal(false)}
+          onClose={cancelEdit}
           widthClass="w-[500px] max-w-[calc(100vw-32px)]"
           footer={
             <>
@@ -1305,8 +1324,9 @@ export function BookDetailView({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowEditModal(false)}
-                  className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] hover:bg-[var(--row-hover)]"
+                  onClick={cancelEdit}
+                  disabled={readingCoverFile}
+                  className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] hover:bg-[var(--row-hover)] disabled:opacity-40"
                 >
                   Cancel
                 </button>
