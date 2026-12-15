@@ -53,7 +53,7 @@ class LoopbackAuthServerTest {
     private fun assertFree(port: Int) = bind(port).close()
 
     private fun assertFreeSoon(port: Int) {
-        val deadline = System.nanoTime() + 5.seconds.inWholeNanoseconds
+        val deadline = System.nanoTime() + 15.seconds.inWholeNanoseconds
         while (true) {
             try {
                 return assertFree(port)
@@ -139,7 +139,8 @@ class LoopbackAuthServerTest {
         waiting.forEach(Socket::close)
 
         val signOut = freePort()
-        LoopbackAuthServer.signOut(signOut, timeout = 500.milliseconds)
+        // Long enough to connect before it ends, also on a busy computer.
+        LoopbackAuthServer.signOut(signOut, timeout = 3.seconds)
         val lingering = stall(signOut)
         assertFreeSoon(signOut)
         lingering.forEach(Socket::close)

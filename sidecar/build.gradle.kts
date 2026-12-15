@@ -70,6 +70,7 @@ tasks.withType<Test>().configureEach {
     inputs.property("syncService", service)
     // A test that could not run here has to show in the log, or it looks like one that passed.
     testLogging.events("skipped", "failed")
+    inputs.property("testSecretStorage", providers.environmentVariable("GRIMOIRE_TEST_SECRET_STORAGE").orElse(""))
     systemProperty("grimoire.cloudAuth", cloudAuth.get())
     inputs.files(service.map { if (it.isBlank()) emptyList() else listOf(it) }).withPropertyName("syncServiceBinary")
 }
