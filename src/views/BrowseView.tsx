@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Eye, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -8,11 +8,15 @@ import { CoverCard } from "../components/CoverCard";
 import { CoverImage } from "../components/CoverImage";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
+import { NovelQuickViewSheet } from "../components/NovelQuickViewSheet";
 import { SourceWebMenu } from "../components/SourceWebMenu";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { groupSourcesByLanguage } from "../utils/extensionFilters";
+
+const openQuickView = (sourceId: string, novelUrl: string) =>
+  void rpc("openQuickView", { sourceId, novelUrl }).catch(() => {});
 
 const MODE_META: Record<BrowseMode, { label: string; icon: typeof Flame }> = {
   POPULAR: { label: "Popular", icon: Flame },
@@ -322,28 +326,42 @@ export function BrowseView({
                 {desktopPrefs.browseView === "LIST" ? (
                   <div className="mx-auto max-w-[900px] divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
                     {state.novels.map((novel) => (
-                      <button
-                        key={novel.url}
-                        type="button"
-                        onClick={() => rpc("details", { novelUrl: novel.url })}
-                        className="flex w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--row-hover)]"
-                      >
-                        <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                          <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{novel.title}</div>
-                          {novel.author && (
-                            <div className="mt-0.5 truncate text-[12px] text-[var(--text-secondary)]">{novel.author}</div>
+                      <div key={novel.url} className="flex items-center transition-colors hover:bg-[var(--row-hover)]">
+                        <button
+                          type="button"
+                          onClick={() => rpc("details", { novelUrl: novel.url })}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            if (state.browseSource) openQuickView(state.browseSource, novel.url);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-3.5 px-3.5 py-2.5 text-left"
+                        >
+                          <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                            <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{novel.title}</div>
+                            {novel.author && (
+                              <div className="mt-0.5 truncate text-[12px] text-[var(--text-secondary)]">{novel.author}</div>
+                            )}
+                          </div>
+                          {state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`) && (
+                            <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                              <Bookmark className="h-3 w-3 fill-current" />
+                              In library
+                            </span>
                           )}
-                        </div>
-                        {state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`) && (
-                          <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                            <Bookmark className="h-3 w-3 fill-current" />
-                            In library
-                          </span>
-                        )}
-                      </button>
+                        </button>
+                        <button
+                          type="button"
+                          title="Quick view"
+                          aria-label={`Quick view of ${novel.title}`}
+                          onClick={() => state.browseSource && openQuickView(state.browseSource, novel.url)}
+                          className="mr-2.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -357,6 +375,7 @@ export function BrowseView({
                           state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`),
                         )}
                         onClick={() => rpc("details", { novelUrl: novel.url })}
+                        onQuickView={() => state.browseSource && openQuickView(state.browseSource, novel.url)}
                       />
                     ))}
                   </div>
@@ -378,6 +397,15 @@ export function BrowseView({
             )}
           </div>
         </div>
+      )}
+      {state.quickView && (
+        <NovelQuickViewSheet
+          key={state.quickView.id}
+          view={state.quickView}
+          coverBaseUrl={coverBaseUrl}
+          libraryKeys={libraryKeys}
+          busy={state.busy}
+        />
       )}
       {filtersOpen && filters && (
         <FilterDrawer
@@ -476,6 +504,7 @@ function GlobalSearchPanel({
                   onClick={() => {
                     if (!busy) void rpc("openSearchResult", { sourceId: result.sourceId, novelUrl: novel.url });
                   }}
+                  onQuickView={() => openQuickView(result.sourceId, novel.url)}
                 />
               ))}
             </div>
