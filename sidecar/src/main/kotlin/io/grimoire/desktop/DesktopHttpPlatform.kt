@@ -68,7 +68,7 @@ class DesktopHttpPlatform(
 /** A site answered with a browser check (Cloudflare) that only the source browser can pass. */
 class BrowserCheckRequired(url: String) : CloudflareException(
     url,
-    "${siteOf(url) ?: "This site"} wants to check your browser. Choose Verify in browser, then try again.",
+    "${siteOf(url) ?: "This site"} is asking for a browser check (Cloudflare), so Grimoire could not load it.",
 )
 
 /** The latest browser check a source request hit, shown as "Verify in browser" until it is solved or dismissed. */
@@ -82,7 +82,7 @@ data class BrowserChallenge(
 class BrowserChallenges {
     private val lock = Any()
     private val mutable = MutableStateFlow<BrowserChallenge?>(null)
-    private var retryAction: (() -> Unit)? = null
+    private var retryAction: (() -> Boolean)? = null
 
     val state: StateFlow<BrowserChallenge?> = mutable.asStateFlow()
 
@@ -100,7 +100,7 @@ class BrowserChallenges {
      * Records [retry] when [failure] was caused by a browser check, so the action can run again
      * once the user verified in the source browser. Returns whether it was a browser check.
      */
-    fun failed(failure: Throwable, retry: () -> Unit): Boolean {
+    fun failed(failure: Throwable, retry: () -> Boolean): Boolean {
         val check = generateSequence(failure) { it.cause }.take(8).filterIsInstance<CloudflareException>().firstOrNull()
             ?: return false
         val site = siteOf(check.url) ?: return true
@@ -111,16 +111,26 @@ class BrowserChallenges {
         return true
     }
 
-    /** Clears the challenge and repeats the failed action, when there is one. */
+    /**
+     * Clears the challenge and repeats the failed action, when there is one. When the action cannot
+     * start yet (the app is still busy), the challenge stays so the user can retry again.
+     */
     fun retry(): Boolean {
-        val action = synchronized(lock) {
-            val action = retryAction
+        val (action, challenge) = synchronized(lock) {
+            val pending = retryAction to mutable.value
             retryAction = null
             mutable.value = null
-            action
-        } ?: return false
-        action()
-        return true
+            pending
+        }
+        if (action == null) return false
+        if (action()) return true
+        synchronized(lock) {
+            if (mutable.value == null) {
+                retryAction = action
+                mutable.value = challenge
+            }
+        }
+        return false
     }
 
     fun dismiss() = synchronized(lock) {

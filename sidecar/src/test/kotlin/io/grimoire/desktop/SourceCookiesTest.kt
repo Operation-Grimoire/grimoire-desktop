@@ -7,6 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -36,6 +37,9 @@ class SourceCookiesTest {
     @After
     fun stop() = server.shutdown()
 
+    /** MockWebServer names its host canonically (`localhost` on Linux), which has no registrable domain. */
+    private fun url(path: String) = server.url(path).newBuilder().host("127.0.0.1").build()
+
     /** Mirrors extensions-core's buildSourceHttpClient, which is internal to that module. */
     private fun client(platform: DesktopHttpPlatform): OkHttpClient = OkHttpClient.Builder()
         .cookieJar(platform.cookieJar)
@@ -47,7 +51,7 @@ class SourceCookiesTest {
         .build()
 
     private fun get(client: OkHttpClient, path: String = "/", userAgent: String? = null): String =
-        client.newCall(Request.Builder().url(server.url(path)).apply { userAgent?.let { header("User-Agent", it) } }.build())
+        client.newCall(Request.Builder().url(url(path)).apply { userAgent?.let { header("User-Agent", it) } }.build())
             .execute().use { it.body!!.string() }
 
     private fun browserCookie(vararg pairs: Pair<String, Any?>) = DesktopCookieStore.browserCookie(JSONObject(mapOf(*pairs)))
@@ -67,7 +71,7 @@ class SourceCookiesTest {
         val text = String(Files.readAllBytes(file))
         assertTrue(text.contains("\"httpOnly\":true"))
         val restarted = DesktopCookieStore(file)
-        assertEquals("session=abc", restarted.cookieHeader(server.url("/")))
+        assertEquals("session=abc", restarted.cookieHeader(url("/")))
         restarted.close()
     }
 
@@ -148,8 +152,8 @@ class SourceCookiesTest {
         val failure = assertThrows(IOException::class.java) { get(client(platform), "/novel/1") }
         assertTrue(failure is CloudflareException)
         val challenge = platform.challenges.state.value!!
-        assertEquals(server.url("/novel/1").toString(), challenge.url)
-        assertEquals(siteOf(server.url("/").toString()), challenge.site)
+        assertEquals(url("/novel/1").toString(), challenge.url)
+        assertEquals(siteOf(url("/").toString()), challenge.site)
         assertFalse(challenge.retryable)
         platform.store.close()
     }
@@ -173,7 +177,7 @@ class SourceCookiesTest {
         get(client)
         assertEquals(DesktopHttpPlatform.DEFAULT_USER_AGENT, server.takeRequest().getHeader("User-Agent"))
 
-        val clearance = browserCookie("name" to "cf_clearance", "value" to "x", "domain" to server.url("/").host, "path" to "/")!!
+        val clearance = browserCookie("name" to "cf_clearance", "value" to "x", "domain" to url("/").host, "path" to "/")!!
         store.importBrowserCookies(listOf(clearance), "Mozilla/5.0 Browser")
         get(client)
         assertEquals("Mozilla/5.0 Browser", server.takeRequest().getHeader("User-Agent"))
@@ -188,21 +192,70 @@ class SourceCookiesTest {
     @Test
     fun offlineModeBlocksRequests() {
         val platform = DesktopHttpPlatform(AtomicBoolean(false), DesktopCookieStore(file))
-        assertThrows(IOException::class.java) { get(client(platform)) }
+        server.enqueue(MockResponse().setBody("reached"))
+        val failure = assertThrows(IOException::class.java) { get(client(platform)) }
+        assertEquals("Offline mode is enabled", failure.message)
+        assertEquals(0, server.requestCount)
         platform.store.close()
+    }
+
+    @Test
+    fun aCookieReplacesTheOldOneWhateverItsScope() {
+        val store = DesktopCookieStore(file)
+        val url = "https://example.com/".toHttpUrl()
+        store.setCookie(url, "sid=host; Path=/")
+        store.setCookie(url, "sid=domain; Domain=example.com; Path=/")
+        assertEquals("sid=domain", store.cookieHeader(url))
+        store.close()
+    }
+
+    @Test
+    fun browserImportKeepsPriorityAndReplacesReportedDomains() {
+        val store = DesktopCookieStore(file)
+        store.setCookie("https://example.com/".toHttpUrl(), "stale=1; Path=/")
+        val cookie = browserCookie("name" to "a", "value" to "1", "domain" to "example.com", "priority" to "HIGH")!!
+        assertEquals(io.grimoire.sessions.CookiePriority.HIGH, cookie.priority)
+        // The browser reported example.com, but none of its cookies were usable: the stale copy still goes.
+        store.importBrowserCookies(emptyList(), null, setOf(".example.com", "com"))
+        assertEquals("", store.cookieHeader("https://example.com/".toHttpUrl()))
+        assertThrows(IllegalArgumentException::class.java) { store.clearSite("github.io") }
+        store.close()
+    }
+
+    @Test
+    fun aFailedOperationBehindABrowserCheckRunsAgain() = kotlinx.coroutines.runBlocking {
+        val challenges = BrowserChallenges()
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), challenges = challenges)
+            try {
+                var runs = 0
+                model.operate {
+                    runs++
+                    throw IllegalStateException("Could not load", BrowserCheckRequired("https://www.example.com/novel"))
+                }
+                kotlinx.coroutines.withTimeout(5_000) { challenges.state.first { it != null } }
+                assertTrue(challenges.state.value!!.retryable)
+                kotlinx.coroutines.withTimeout(5_000) { model.state.first { !it.busy } }
+                assertTrue(challenges.retry())
+                kotlinx.coroutines.withTimeout(5_000) { challenges.state.first { it != null } }
+                assertEquals(2, runs)
+            } finally {
+                model.close()
+            }
+        }
     }
 
     @Test
     fun browserCheckFailureCanBeRetried() {
         val challenges = BrowserChallenges()
         var runs = 0
-        assertFalse(challenges.failed(IllegalStateException("other")) { runs++ })
+        assertFalse(challenges.failed(IllegalStateException("other")) { runs++; true })
         assertNull(challenges.state.value)
 
         challenges.detected("https://www.example.com/novel")
         assertFalse(challenges.state.value!!.retryable)
         val wrapped = RuntimeException("Could not update book", BrowserCheckRequired("https://www.example.com/novel"))
-        assertTrue(challenges.failed(wrapped) { runs++ })
+        assertTrue(challenges.failed(wrapped) { runs++; true })
         assertEquals("example.com", challenges.state.value!!.site)
         assertTrue(challenges.state.value!!.retryable)
 
@@ -214,6 +267,11 @@ class SourceCookiesTest {
         challenges.detected("https://www.example.com/novel")
         challenges.dismiss()
         assertNull(challenges.state.value)
+
+        // While the app is still busy the retry cannot start; the challenge stays for another try.
+        challenges.failed(BrowserCheckRequired("https://www.example.com/novel")) { false }
+        assertFalse(challenges.retry())
+        assertTrue(challenges.state.value!!.retryable)
     }
 
     @Test
@@ -221,6 +279,9 @@ class SourceCookiesTest {
         assertEquals("example.co.uk", siteOf("https://www.example.co.uk/path"))
         assertEquals("example.com", siteOf("https://example.com"))
         assertEquals("localhost", siteOf("http://localhost:8080/"))
+        assertEquals("127.0.0.1", siteOf("http://127.0.0.1:8080/"))
+        assertNull(siteOf("https://github.io/"))
+        assertEquals("me.github.io", siteOf("https://me.github.io/"))
         assertNull(siteOf("not a url"))
     }
 }

@@ -68,7 +68,8 @@ fun main(args: Array<String>) {
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
     SourceNetwork.install(platform)
 
-    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar) { platform.userAgent }
+    // No cookies here: the proxy answers any local caller, so it must not carry source sessions.
+    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled) { platform.userAgent }
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
@@ -167,8 +168,12 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
         "importBrowserCookies" -> {
             val list = params.optJSONArray("cookies") ?: JSONArray()
             require(list.length() <= 5_000) { "Too many cookies" }
-            val cookies = (0 until list.length()).mapNotNull { index -> list.optJSONObject(index)?.let(DesktopCookieStore::browserCookie) }
-            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() })
+            val entries = (0 until list.length()).mapNotNull(list::optJSONObject)
+            // Cookies OkHttp cannot represent (partitioned, malformed) are skipped, but their domains
+            // still replace stale copies here: the browser is authoritative for what it reported.
+            val cookies = entries.mapNotNull(DesktopCookieStore::browserCookie)
+            val reported = entries.mapNotNullTo(HashSet()) { it.optString("domain", "").takeIf(String::isNotBlank) }
+            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, reported)
         }
         "clearSourceCookies" -> {
             val id = params.sourceId()
@@ -936,13 +941,10 @@ private fun SavedBook.toJson(
 internal class CoverProxyServer(
     private val cacheDir: Path,
     private val networkEnabled: AtomicBoolean,
-    /** The source cookie profile, so covers behind a login or Cloudflare check load too. */
-    cookieJar: okhttp3.CookieJar = okhttp3.CookieJar.NO_COOKIES,
     private val userAgent: () -> String = { "Grimoire-Desktop/0.1" },
 ) {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
-        .cookieJar(cookieJar)
         .build()
     private var server: HttpServer? = null
     private val locks = Array(32) { Any() }

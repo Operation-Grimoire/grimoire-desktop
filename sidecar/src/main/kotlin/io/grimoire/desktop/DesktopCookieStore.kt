@@ -36,7 +36,8 @@ class DesktopCookieStore(
     private val clock: () -> Long = System::currentTimeMillis,
     private val saveDelayMillis: Long = 1_000,
 ) : BrowserCookieStore, SourceCookieStore, Closeable {
-    private data class Key(val name: String, val domain: String, val path: String, val hostOnly: Boolean)
+    /** RFC 6265 identity: a cookie with the same name, domain and path replaces the old one, whatever its scope. */
+    private data class Key(val name: String, val domain: String, val path: String)
 
     private val lock = Any()
     /** Serializes file writes; always taken before [lock]. */
@@ -108,11 +109,17 @@ class DesktopCookieStore(
      * browser is authoritative for the sites it visited. Other domains keep their cookies.
      * Returns how many cookies were stored.
      */
-    fun importBrowserCookies(imported: List<SessionCookie>, userAgent: String?): Int {
+    fun importBrowserCookies(
+        imported: List<SessionCookie>,
+        userAgent: String?,
+        /** Every domain the browser reported, including ones whose cookies could not be used here. */
+        reportedDomains: Set<String> = emptySet(),
+    ): Int {
         val ua = userAgent?.trim()?.takeIf(::validUserAgent)
         val count = synchronized(lock) {
             val live = imported.filterNot { it.expired() }
-            val domains = imported.mapTo(HashSet()) { it.domain }
+            val domains = imported.mapTo(HashSet()) { it.domain } +
+                reportedDomains.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
             if (cookies.keys.removeAll { it.domain in domains }) changed()
             live.forEach { cookies[it.key()] = it }
             if (live.isNotEmpty()) changed()
@@ -130,7 +137,7 @@ class DesktopCookieStore(
     /** Removes the cookies of [site] (a registrable domain) and its subdomains. Returns how many were removed. */
     fun clearSite(site: String): Int {
         val target = site.trim().trimStart('.').lowercase()
-        require(target.isNotEmpty()) { "No site to clear" }
+        require(target.isNotEmpty() && acceptableDomain(target)) { "This site's cookies cannot be cleared" }
         val removed = synchronized(lock) {
             val before = cookies.size
             cookies.keys.removeAll { it.domain == target || it.domain.endsWith(".$target") }
@@ -150,7 +157,7 @@ class DesktopCookieStore(
         try { flush() } finally { saver.shutdownNow() }
     }
 
-    private fun SessionCookie.key() = Key(name, domain, path, hostOnly)
+    private fun SessionCookie.key() = Key(name, domain, path)
 
     private fun SessionCookie.expired() = expiresAt?.let { it <= clock() } == true
 
@@ -270,6 +277,8 @@ class DesktopCookieStore(
             }
             val sameSite = json.optString("sameSite", "").takeIf { it.isNotEmpty() }
                 ?.let { value -> SameSite.entries.firstOrNull { it.name.equals(value, true) || it.headerValue.equals(value, true) } }
+            val priority = json.optString("priority", "").takeIf { it.isNotEmpty() }
+                ?.let { value -> CookiePriority.entries.firstOrNull { it.name.equals(value, true) } }
             SessionCookie(
                 name = json.getString("name"),
                 value = json.optString("value", ""),
@@ -280,20 +289,27 @@ class DesktopCookieStore(
                 httpOnly = json.optBoolean("httpOnly", false),
                 expiresAt = expiresAt,
                 sameSite = sameSite,
+                priority = priority,
             ).takeIf { acceptableDomain(it.domain) }
         }.getOrNull()
 
         /** Rejects cookies scoped to a public suffix such as `com` or `co.uk`. */
-        private fun acceptableDomain(domain: String): Boolean {
+        internal fun acceptableDomain(domain: String): Boolean {
             val url = "https://$domain/".toHttpUrlOrNull() ?: return false
-            val ip = domain.contains(':') || domain.all { it.isDigit() || it == '.' }
-            return ip || url.topPrivateDomain() != null
+            return isIpHost(domain) || url.topPrivateDomain() != null
         }
     }
 }
 
-/** The registrable domain of [url] (`www.example.co.uk` gives `example.co.uk`), or its host when it has none. */
+private fun isIpHost(host: String) = host.contains(':') || (host.isNotEmpty() && host.all { it.isDigit() || it == '.' })
+
+/**
+ * The registrable domain of [url] (`www.example.co.uk` gives `example.co.uk`). IP addresses and
+ * single-label hosts such as `localhost` are their own site; a public suffix such as `github.io` is none.
+ */
 fun siteOf(url: String?): String? {
     val parsed = url?.trim()?.toHttpUrlOrNull() ?: return null
-    return parsed.topPrivateDomain() ?: parsed.host
+    parsed.topPrivateDomain()?.let { return it }
+    val host = parsed.host
+    return host.takeIf { isIpHost(it) || '.' !in it }
 }
