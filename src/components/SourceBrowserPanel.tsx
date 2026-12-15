@@ -48,6 +48,11 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       const label = closed?.label ?? event.sites[0] ?? "the source";
       const pending = challengeRef.current;
       if (closed?.purpose === "verify" && pending && event.sites.includes(pending.site)) {
+        // Closed without saving anything (a discarded session): keep the card.
+        if (event.imported === 0) {
+          showToast(`Nothing was saved for ${label}. The browser check is still needed.`, "info");
+          return;
+        }
         if (pending.retryable) {
           void rpc("retryBrowserChallenge").catch(() => {});
         } else {

@@ -172,6 +172,12 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         // Reuse the open window: its user agent and profile stay the same.
         if let Ok(mut guard) = state.session.lock() {
             if let Some(current) = guard.as_mut() {
+                if current.capturing || current.closing {
+                    return Err("The source browser is saving its session. Try again in a moment.".into());
+                }
+                // A new visit: an earlier failed save must not let this one close unsaved.
+                current.save_failed = false;
+                current.reported = false;
                 // The newly opened source's sites come first, so the cap never drops them.
                 let mut sites = session.sites.clone();
                 for site in &current.sites {
