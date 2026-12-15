@@ -601,13 +601,15 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
                 return
             }
             val waiting = queued.filterIsInstance<SyncEdit.PutCategory>()
-            val name = if (waiting.any { it.name != null }) row.name else record.name
-            val order = if (waiting.any { it.order != null }) row.order else record.order
-            val hidden = if (waiting.any { it.hidden != null }) row.hidden else record.hidden
-            if (name != row.name || order != row.order || hidden != row.hidden) {
+            // Null for what stays. The row can hold a longer name than [row] says, and only a name that differs replaces it.
+            val name = record.name.takeIf { it != row.name && waiting.none { edit -> edit.name != null } }
+            val order = record.order.takeIf { it != row.order && waiting.none { edit -> edit.order != null } }
+            val hidden = record.hidden.takeIf { it != row.hidden && waiting.none { edit -> edit.hidden != null } }
+            if (name != null || order != null || hidden != null) {
                 sql.execute(
-                    "UPDATE categories SET name = ?, sort_order = ?, is_hidden = ? WHERE id = ?",
-                    listOf(name, order.toLong(), if (hidden) 1L else 0L, row.localId),
+                    "UPDATE categories SET name = COALESCE(?, name), sort_order = COALESCE(?, sort_order), " +
+                        "is_hidden = COALESCE(?, is_hidden) WHERE id = ?",
+                    listOf(name, order?.toLong(), hidden?.let { if (it) 1L else 0L }, row.localId),
                 )
             }
         }

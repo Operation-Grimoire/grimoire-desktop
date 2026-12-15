@@ -1092,6 +1092,24 @@ class DesktopLibraryMirrorTest {
         assertEquals(listOf(put(1).copy(overrides = SyncOverrides("Mine", cut))), a.sent())
     }
 
+    @Test fun aLongCategoryNameStaysWholeWhenAnotherDeviceChangesSomethingElse() {
+        val a = Device()
+        val row = a.category("Fantasy")
+        a.sent()
+        val id = a.categoryId(row)!!
+        val long = "n".repeat(600)
+        // The rename still waits for its answer.
+        a.exec("UPDATE categories SET name = ? WHERE id = ?", long, row)
+        assertEquals(listOf(SyncEdit.PutCategory(id, name = long.take(500))), a.edits())
+        a.pull(categoryRecord(id, "Fantasy", order = 4))
+        assertEquals(listOf("$row|$long|4|0"), a.categories())
+        // And after it was answered.
+        a.sent()
+        a.pull(categoryRecord(id, long.take(500), order = 4, hidden = true))
+        assertEquals(listOf("$row|$long|4|1"), a.categories())
+        a.assertQuiet()
+    }
+
     @Test fun whatTheServiceCouldNotAddressStaysOnThisComputer() {
         val a = Device()
         fun address(prefix: String, length: Int) = prefix + "x".repeat(length - prefix.length)
