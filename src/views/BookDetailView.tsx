@@ -98,6 +98,8 @@ export function BookDetailView({
   const [readingCoverFile, setReadingCoverFile] = useState(false);
   // A picked file is saved by the engine at once, so Cancel puts back the cover the editor opened with.
   const [coverAtOpen, setCoverAtOpen] = useState<string | null>(null);
+  // Set when a file pick succeeds: its state event can arrive after the RPC resolves, so book may not show it yet.
+  const [coverPicked, setCoverPicked] = useState(false);
 
   // Reset per-book local UI state when switching to a different novel.
   const bookIdentity = book ? `${book.sourceId}:${book.novelUrl}` : "";
@@ -253,6 +255,7 @@ export function BookDetailView({
     setEditDesc(book.overrides.description ?? "");
     setEditCover(book.overrides.customCoverUrl ?? "");
     setCoverAtOpen(book.overrides.customCoverUrl ?? null);
+    setCoverPicked(false);
     setShowEditModal(true);
   };
 
@@ -260,7 +263,7 @@ export function BookDetailView({
     // Closing mid-read would let the pick land after the restore.
     if (readingCoverFile) return;
     setShowEditModal(false);
-    if ((book.overrides.customCoverUrl ?? null) === coverAtOpen) return;
+    if (!coverPicked && (book.overrides.customCoverUrl ?? null) === coverAtOpen) return;
     void rpc("setBookOverrides", {
       sourceId: book.sourceId,
       novelUrl: book.novelUrl,
@@ -279,6 +282,7 @@ export function BookDetailView({
     setReadingCoverFile(true);
     try {
       await rpc("setCustomCoverFromFile", { sourceId: book.sourceId, novelUrl: book.novelUrl, path });
+      setCoverPicked(true);
     } catch {
       // The RPC layer already reported the error.
     } finally {
