@@ -2046,26 +2046,22 @@ class ReaderModel(
         }
     }
 
-    /** A duplicate name fails the call itself, before the operation starts, so the client hears it. */
+    /**
+     * Written in the call itself, not through [operate], which drops an action while another runs:
+     * the client hears every refusal (an empty or taken name), and success means it is stored.
+     */
     fun createCategory(name: String) {
-        library.checkCategoryName(name, except = null)
-        createCategoryOperation(name)
+        check(!closing.get()) { "Grimoire is closing" }
+        library.createCategory(name)
+        mutable.update { it.copy(categories = library.categories()) }
     }
 
-    private fun createCategoryOperation(name: String) = operate {
-        val cats = library.createCategory(name)
-        mutable.update { it.copy(categories = cats) }
-    }
-
+    /** Written in the call itself, as [createCategory]. */
     fun renameCategory(id: Long, name: String) {
-        library.checkCategoryName(name, except = id)
-        renameCategoryOperation(id, name)
-    }
-
-    private fun renameCategoryOperation(id: Long, name: String) = operate {
+        check(!closing.get()) { "Grimoire is closing" }
         check(clientState().categories.any { it.id == id }) { "Category not found" }
-        val cats = library.renameCategory(id, name)
-        mutable.update { it.copy(categories = cats) }
+        library.renameCategory(id, name)
+        mutable.update { it.copy(categories = library.categories()) }
     }
 
     fun deleteCategory(id: Long) = operate {

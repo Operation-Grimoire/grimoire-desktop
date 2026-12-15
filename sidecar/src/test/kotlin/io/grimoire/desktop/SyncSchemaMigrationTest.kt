@@ -5,6 +5,8 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.SyncSchema
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,6 +19,7 @@ import org.junit.rules.TemporaryFolder
 import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SyncSchemaMigrationTest {
     @get:Rule
@@ -101,13 +104,37 @@ class SyncSchemaMigrationTest {
             val vault = library.createCategory("Vault").single().id
             library.setCategoryHidden(vault, true)
             val other = library.createCategory("Other").last().id
-            val model = desktopReaderModel(library, "test", java.util.concurrent.atomic.AtomicBoolean(false))
+            val model = desktopReaderModel(library, "test", AtomicBoolean(false))
             try {
                 assertThrows(IllegalArgumentException::class.java) { model.createCategory("vault") }
                 assertThrows(IllegalArgumentException::class.java) { model.renameCategory(other, " VAULT ") }
+                assertThrows(IllegalArgumentException::class.java) { model.createCategory("  ") }
+                assertThrows(IllegalArgumentException::class.java) { model.renameCategory(other, "") }
                 assertEquals(listOf("Vault", "Other"), library.categories().map { it.name })
             } finally {
-                kotlinx.coroutines.runBlocking { model.close() }
+                runBlocking { model.close() }
+            }
+        }
+    }
+
+    /** A call that returns has stored the category, also while another operation runs. */
+    @Test
+    fun aCategoryIsStoredWhileAnotherOperationRuns() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val model = desktopReaderModel(library, "test", AtomicBoolean(false))
+            val finish = CompletableDeferred<Unit>()
+            try {
+                model.operate { finish.await() }
+                assertTrue(model.state.value.busy)
+                model.createCategory("Shelf")
+                assertThrows(IllegalArgumentException::class.java) { model.createCategory("shelf") }
+                model.renameCategory(library.categories().single().id, "Renamed")
+                assertTrue(model.state.value.busy)
+                assertEquals(listOf("Renamed"), library.categories().map { it.name })
+                assertEquals(library.categories(), model.state.value.categories)
+            } finally {
+                finish.complete(Unit)
+                model.close()
             }
         }
     }

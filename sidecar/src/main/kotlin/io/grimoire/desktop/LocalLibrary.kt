@@ -688,14 +688,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     /**
-     * The user cannot make two categories with one name. The database allows it (SQL9): sync can
-     * bring a same-named category from another device, and both are kept, as on Android.
+     * The user cannot make two categories with one name, hidden ones included, ignoring case. The
+     * database allows it (SQL9): sync can bring a same-named category from another device, and both
+     * are kept, as on Android.
      */
-    /** Fails when another category, hidden ones included, already has [name] (trimmed, ignoring case). */
-    @Synchronized internal fun checkCategoryName(name: String, except: Long?) {
-        name.trim().takeIf(String::isNotEmpty)?.let { requireUniqueCategoryName(it, except) }
-    }
-
     private fun requireUniqueCategoryName(name: String, except: Long?) {
         val taken = categories().any { it.id != except && it.name.equals(name, ignoreCase = true) }
         require(!taken) { "A category named \"$name\" already exists" }
