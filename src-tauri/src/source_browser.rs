@@ -10,6 +10,7 @@
 use crate::sidecar::SidecarManager;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use tauri::webview::{Cookie, NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
@@ -33,7 +34,13 @@ struct Session {
     save_failed: bool,
     /// The app was told this window closed.
     reported: bool,
+    /// The browser's cookies for `sites` when the visit started or was last saved. One missing at
+    /// the next save was dropped in the browser (a sign-out), so the sidecar drops it too.
+    known: HashSet<CookieId>,
 }
+
+/// RFC 6265 identity of a cookie: name, domain (lowercase, no leading dot) and path.
+type CookieId = (String, String, String);
 
 #[derive(Default)]
 pub struct SourceBrowser {
@@ -105,6 +112,46 @@ fn cookie_json(cookie: &Cookie<'_>) -> Value {
     })
 }
 
+fn cookie_id(cookie: &Cookie<'_>) -> CookieId {
+    (
+        cookie.name().to_string(),
+        cookie.domain().unwrap_or_default().trim_start_matches('.').to_ascii_lowercase(),
+        cookie.path().unwrap_or("/").to_string(),
+    )
+}
+
+/// The browser's cookies for `sites`. WebView2 deadlocks when cookies are read on the event-loop
+/// thread, so this reads them on a blocking thread.
+async fn site_cookies(window: WebviewWindow, sites: Vec<String>) -> Result<Vec<Cookie<'static>>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        window
+            .cookies()
+            .map(|all| all.into_iter().filter(|c| in_sites(c.domain().unwrap_or_default(), &sites)).collect())
+            .map_err(|e| format!("Could not read browser cookies: {e}"))
+    })
+    .await
+    .map_err(|e| format!("Could not read browser cookies: {e}"))?
+}
+
+/// Records what the browser already holds for `sites`, so a later save can tell what it dropped.
+/// Without it a save only adds cookies, which is the safe failure.
+async fn remember_known(app: &AppHandle, window: WebviewWindow, sites: Vec<String>) {
+    let Ok(cookies) = site_cookies(window, sites).await else { return };
+    let state = app.state::<SourceBrowser>();
+    if let Ok(mut guard) = state.session.lock() {
+        if let Some(session) = guard.as_mut() {
+            session.known.extend(cookies.iter().map(cookie_id));
+        }
+    };
+}
+
+/// Cookies the browser held before and no longer does: the sidecar removes its copies.
+fn dropped(known: &HashSet<CookieId>, now: &HashSet<CookieId>, sites: &[String]) -> Vec<Value> {
+    let mut gone: Vec<&CookieId> = known.difference(now).filter(|(_, domain, _)| in_sites(domain, sites)).collect();
+    gone.sort();
+    gone.into_iter().map(|(name, domain, path)| json!({ "name": name, "domain": domain, "path": path })).collect()
+}
+
 fn strip_query(url: &str) -> &str {
     let end = url.find(['?', '#']).unwrap_or(url.len());
     url[..end].trim_end_matches('/')
@@ -166,6 +213,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         closing: false,
         save_failed: false,
         reported: false,
+        known: HashSet::new(),
     };
 
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -193,6 +241,8 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
                 *guard = Some(session);
             }
         }
+        let sites = state.session.lock().ok().and_then(|guard| guard.as_ref().map(|s| s.sites.clone()));
+        remember_known(&app, window.clone(), sites.unwrap_or_default()).await;
         let _ = window.set_title(&title);
         window.navigate(url).map_err(|e| format!("Could not open the page: {e}"))?;
         let _ = window.unminimize();
@@ -200,6 +250,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         return Ok(());
     }
 
+    let session_sites = session.sites.clone();
     if let Ok(mut guard) = state.session.lock() {
         *guard = Some(session);
     }
@@ -235,12 +286,13 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         builder = builder.user_agent(ua);
     }
     builder = with_profile(builder, &app);
-    builder.build().map_err(|e| {
+    let window = builder.build().map_err(|e| {
         if let Ok(mut guard) = state.session.lock() {
             *guard = None;
         }
         format!("Could not open the source browser: {e}")
     })?;
+    remember_known(&app, window, session_sites).await;
     Ok(())
 }
 
@@ -369,6 +421,16 @@ fn capture(app: AppHandle, close: bool) {
         // A failed save keeps the window open, so the session is not lost to a passing error.
         let closed = close && result.is_ok();
         let state = app.state::<SourceBrowser>();
+        let result = result.map(|(count, now)| {
+            if let Ok(mut guard) = state.session.lock() {
+                if let Some(current) = guard.as_mut() {
+                    // The saved state is the new starting point; sites added meanwhile keep theirs.
+                    current.known.retain(|(_, domain, _)| !in_sites(domain, &session.sites));
+                    current.known.extend(now);
+                }
+            }
+            count
+        });
         if let Ok(mut guard) = state.session.lock() {
             if let Some(current) = guard.as_mut() {
                 current.capturing = false;
@@ -398,33 +460,23 @@ fn capture(app: AppHandle, close: bool) {
     });
 }
 
-async fn import(app: &AppHandle, window: WebviewWindow, session: &Session) -> Result<usize, String> {
-    let sites = session.sites.clone();
-    let cookies = tauri::async_runtime::spawn_blocking(move || {
-        window
-            .cookies()
-            .map(|all| {
-                all.iter()
-                    .filter(|c| in_sites(c.domain().unwrap_or_default(), &sites))
-                    .map(cookie_json)
-                    .collect::<Vec<_>>()
-            })
-            .map_err(|e| format!("Could not read browser cookies: {e}"))
-    })
-    .await
-    .map_err(|e| format!("Could not read browser cookies: {e}"))??;
-    let count = cookies.len();
+async fn import(app: &AppHandle, window: WebviewWindow, session: &Session) -> Result<(usize, HashSet<CookieId>), String> {
+    let cookies = site_cookies(window, session.sites.clone()).await?;
+    let now: HashSet<CookieId> = cookies.iter().map(cookie_id).collect();
+    let removed = dropped(&session.known, &now, &session.sites);
+    let json: Vec<Value> = cookies.iter().map(cookie_json).collect();
     let sidecar = app
         .try_state::<Arc<SidecarManager>>()
         .ok_or("The Grimoire engine is not running.")?;
+    // A merge: cookies the engine set through its own requests never reached the browser, so only
+    // the ones the browser dropped are removed.
     sidecar
         .call(
             "importBrowserCookies",
-            // The browser is authoritative for these sites, including cookies it no longer has.
-            json!({ "cookies": cookies, "userAgent": session.user_agent, "sites": session.sites }),
+            json!({ "cookies": json, "userAgent": session.user_agent, "removed": removed }),
         )
         .await?;
-    Ok(count)
+    Ok((json.len(), now))
 }
 
 #[cfg(test)]
@@ -451,6 +503,18 @@ mod tests {
         // A fragment or trailing slash is still the login page.
         assert!(!is_success_url("https://example.com/login/#form", "https://example.com/login", "example.com/"));
         assert!(!is_success_url("https://example.com/login#x", "https://example.com/login/", "example.com/"));
+    }
+
+    #[test]
+    fn only_cookies_the_browser_dropped_are_removed() {
+        let id = |name: &str, domain: &str| (name.to_string(), domain.to_string(), "/".to_string());
+        let sites = vec!["example.com".to_string()];
+        let known: HashSet<CookieId> = [id("session", "example.com"), id("kept", "www.example.com"), id("other", "other.org")].into();
+        let now: HashSet<CookieId> = [id("kept", "www.example.com"), id("new", "example.com")].into();
+        let removed = dropped(&known, &now, &sites);
+        assert_eq!(removed, vec![json!({ "name": "session", "domain": "example.com", "path": "/" })]);
+        let cookie = Cookie::build(("sid", "1")).domain(".Example.com").build();
+        assert_eq!(cookie_id(&cookie), id("sid", "example.com"));
     }
 
     #[test]

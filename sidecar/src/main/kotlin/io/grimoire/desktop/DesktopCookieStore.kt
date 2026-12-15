@@ -22,6 +22,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
+/** RFC 6265 identity: a cookie with the same name, domain and path replaces the old one, whatever its scope. */
+data class BrowserCookieKey(val name: String, val domain: String, val path: String) {
+    /** The store's spelling (lowercase domain without a leading dot), or null for a domain it never holds. */
+    internal fun normalized(): BrowserCookieKey? {
+        val host = domain.trim().trimStart('.').lowercase()
+        if (name.isEmpty() || !DesktopCookieStore.acceptableDomain(host)) return null
+        return BrowserCookieKey(name, host, path.ifEmpty { "/" })
+    }
+}
+
 /**
  * The sidecar's source cookie profile. Desktop has no browser engine in the JVM, so this store
  * owns persistence, and the Tauri source browser hands it the cookies a login or Cloudflare check
@@ -36,13 +46,11 @@ class DesktopCookieStore(
     private val clock: () -> Long = System::currentTimeMillis,
     private val saveDelayMillis: Long = 1_000,
 ) : BrowserCookieStore, SourceCookieStore, Closeable {
-    /** RFC 6265 identity: a cookie with the same name, domain and path replaces the old one, whatever its scope. */
-    private data class Key(val name: String, val domain: String, val path: String)
 
     private val lock = Any()
     /** Serializes file writes; always taken before [lock]. */
     private val writeLock = Any()
-    private val cookies = LinkedHashMap<Key, SessionCookie>()
+    private val cookies = LinkedHashMap<BrowserCookieKey, SessionCookie>()
     private var agent: String? = null
     private var dirty = false
     private var pendingSave: ScheduledFuture<*>? = null
@@ -105,28 +113,22 @@ class DesktopCookieStore(
     fun has(url: HttpUrl, name: String): Boolean = cookiesForRequest(url).any { it.name == name }
 
     /**
-     * Replaces every stored cookie for the domains in [imported] with the browser's copy; the source
-     * browser is authoritative for what it reported. With [sites], every cookie of those sites and
-     * their subdomains is replaced, so a sign-out or expiry in the browser carries over even when it
-     * left no cookie behind. Other domains keep their cookies. Returns how many cookies were stored.
+     * Merges the source browser's cookies into the store. Each imported cookie replaces the stored one
+     * with the same name, domain and path; [removed] lists cookies the browser had and then dropped
+     * (a sign-out, or a page deleting them), which go too. Nothing else is touched: cookies the engine
+     * got from its own requests never reached the browser, so their absence there means nothing.
+     * Returns how many cookies were stored.
      */
     fun importBrowserCookies(
         imported: List<SessionCookie>,
         userAgent: String?,
-        /** Every domain the browser reported, including ones whose cookies could not be used here. */
-        reportedDomains: Set<String> = emptySet(),
-        sites: Set<String> = emptySet(),
+        removed: Collection<BrowserCookieKey> = emptyList(),
     ): Int {
         val ua = userAgent?.trim()?.takeIf(::validUserAgent)
         val count = synchronized(lock) {
             val live = imported.filterNot { it.expired() }
-            val domains = imported.mapTo(HashSet()) { it.domain } +
-                reportedDomains.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
-            val replaced = sites.map { it.trim().trimStart('.').lowercase() }.filter(::acceptableDomain)
-            val stale = cookies.keys.removeAll { key ->
-                key.domain in domains || replaced.any { key.domain == it || key.domain.endsWith(".$it") }
-            }
-            if (stale) changed()
+            val gone = removed.mapNotNullTo(HashSet()) { it.normalized() } + imported.filter { it.expired() }.map { it.key() }
+            if (cookies.keys.removeAll(gone)) changed()
             live.forEach { cookies[it.key()] = it }
             if (live.isNotEmpty()) changed()
             if (ua != null && ua != agent) {
@@ -164,7 +166,7 @@ class DesktopCookieStore(
         try { flush() } finally { saver.shutdownNow() }
     }
 
-    private fun SessionCookie.key() = Key(name, domain, path)
+    private fun SessionCookie.key() = BrowserCookieKey(name, domain, path)
 
     private fun SessionCookie.expired() = expiresAt?.let { it <= clock() } == true
 

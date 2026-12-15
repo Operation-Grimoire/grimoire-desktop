@@ -167,15 +167,16 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
     when (method) {
         "importBrowserCookies" -> {
             val list = params.optJSONArray("cookies") ?: JSONArray()
-            require(list.length() <= DesktopCookieStore.MAX_COOKIES) { "Too many cookies" }
-            val entries = (0 until list.length()).mapNotNull(list::optJSONObject)
-            // Cookies OkHttp cannot represent (partitioned, malformed) are skipped, but their domains
-            // still replace stale copies here: the browser is authoritative for what it reported.
-            val cookies = entries.mapNotNull(DesktopCookieStore::browserCookie)
-            val reported = entries.mapNotNullTo(HashSet()) { it.optString("domain", "").takeIf(String::isNotBlank) }
-            val sites = params.optJSONArray("sites")?.let { array -> (0 until minOf(array.length(), 16)).mapTo(HashSet()) { array.optString(it) } }
-            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, reported,
-                sites.orEmpty())
+            val dropped = params.optJSONArray("removed") ?: JSONArray()
+            require(list.length() <= DesktopCookieStore.MAX_COOKIES && dropped.length() <= DesktopCookieStore.MAX_COOKIES) {
+                "Too many cookies"
+            }
+            // Cookies OkHttp cannot represent (partitioned, malformed) are skipped.
+            val cookies = (0 until list.length()).mapNotNull(list::optJSONObject).mapNotNull(DesktopCookieStore::browserCookie)
+            val removed = (0 until dropped.length()).mapNotNull(dropped::optJSONObject).map {
+                BrowserCookieKey(it.optString("name", ""), it.optString("domain", ""), it.optString("path", "/"))
+            }
+            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
         }
         "clearSourceCookies" -> {
             val id = params.sourceId()
