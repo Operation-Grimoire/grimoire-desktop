@@ -2676,7 +2676,7 @@ class ReaderModel(
 
     suspend fun close() = closeWrites.withLock {
         synchronized(operationLock) { closing.set(true); checkpoints.retire() }
-        novelUpdates.close()
+        novelUpdates.closeAndJoin()
         validationScope.coroutineContext.job.children.forEach { it.cancel() }
         val stoppingDownloads = downloadWorker.stop()
         // Extension network calls may not be cancellable; never let one hold up shutdown for long.

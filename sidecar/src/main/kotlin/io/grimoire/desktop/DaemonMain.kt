@@ -106,9 +106,12 @@ fun main(args: Array<String>) {
 
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
-        combine(model.state, platform.challenges.state, model.novelUpdates.state, ::Triple).collectLatest { (state, challenge, nu) ->
+        // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
+        combine(model.state, platform.challenges.state, model.novelUpdates.state, cookieStore.sessionDomains) { state, challenge, nu, _ ->
+            Triple(state, challenge, nu)
+        }.collectLatest { (state, challenge, nu) ->
             val client = model.clientState(state)
-            val json = client.toJson().put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+            val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                 .put("novelUpdates", nu.toJson(client.lockedNovels))
             val payload = JSONObject().put("type", "state").put("state", json).toString()
             if (payload != lastStatePayload) {
@@ -236,17 +239,36 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
             }
             platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
         }
-        "clearSourceCookies" -> {
-            val id = params.sourceId()
-            val web = model.state.value.sources.firstOrNull { it.sourceId == id }?.web ?: error("This source has no website")
-            platform.store.clearSite(web.site)
-        }
+        "clearSourceCookies" -> clearSourceCookies(model.state.value.sources, platform.store, params.sourceId())
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
         else -> return false
     }
     return true
 }
+
+/**
+ * Removes the cookies of source [sourceId]'s site and its subdomains, and so its sign-in. Other sites keep theirs;
+ * a source sharing the site loses its session too, as the browser would. The store's [DesktopCookieStore.sessionDomains]
+ * changes with it, which republishes the window's state. Returns how many cookies were removed.
+ */
+internal fun clearSourceCookies(sources: List<BrowseSource>, store: DesktopCookieStore, sourceId: Long): Int {
+    val source = sources.firstOrNull { it.sourceId == sourceId } ?: error("Source not found")
+    val web = source.web ?: error("This source has no website")
+    return store.clearSite(web.site)
+}
+
+/**
+ * The window's source list. `hasSessionCookies` says whether the source's site holds live cookies (a sign-in or a
+ * passed browser check); only that flag leaves the sidecar, never a cookie's name or value.
+ */
+internal fun sourcesJson(sources: List<BrowseSource>, hasSessionCookies: (String) -> Boolean): JSONArray =
+    JSONArray(sources.map { s ->
+        JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
+            .put("web", s.web?.toJson() ?: JSONObject.NULL)
+            .put("hasSessionCookies", s.web?.let { hasSessionCookies(it.site) } ?: false)
+            .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
+    })
 
 private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
     .put("url", url)
@@ -629,7 +651,7 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
 
-private fun ReaderState.toJson(): JSONObject = JSONObject()
+private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
@@ -703,11 +725,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     } ?: JSONObject.NULL)
     .put("exportNotice", exportNotice ?: JSONObject.NULL)
     .put("positionNotice", positionNotice ?: JSONObject.NULL)
-    .put("sources", JSONArray(sources.map { s ->
-        JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
-            .put("web", s.web?.toJson() ?: JSONObject.NULL)
-            .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
-    }))
+    .put("sources", sourcesJson(sources, hasSessionCookies))
     .put("sourceSettings", sourceSettings?.toJson() ?: JSONObject.NULL)
     .put("quickView", quickView?.toJson() ?: JSONObject.NULL)
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))

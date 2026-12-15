@@ -21,6 +21,9 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
@@ -317,7 +320,7 @@ class NovelUpdatesTest {
             assertTrue(stored.get("addedAt") is Long || stored.get("addedAt") is Int)
             nu.close()
         }
-        LocalLibrary(dir).use { lib -> assertEquals(1, service(lib, site).state.value.bookmarks.size) }
+        LocalLibrary(dir).use { lib -> service(lib, site).use { assertEquals(1, it.state.value.bookmarks.size) } }
     }
 
     @Test
@@ -522,6 +525,43 @@ class NovelUpdatesTest {
             assertEquals(listOf(seriesUrl), site.requested)
             nu.close()
         }
+    }
+
+    @Test
+    fun closeWaitsForARequestInFlightAndNothingLandsAfterIt() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val returned = AtomicBoolean(false)
+        val challenges = BrowserChallenges()
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            lib.setNuLink(NuLink(key, "the-death-mage-that-doesnt-want-a-fourth-time", "Old title"))
+            // Like a blocking socket read, this fetch ignores the interrupt that cancellation sends.
+            val nu = NovelUpdatesService(lib, NovelUpdatesClient({ _ ->
+                started.countDown()
+                while (true) {
+                    try { release.await(); break } catch (_: InterruptedException) {}
+                }
+                returned.set(true)
+                fixture("series.html")
+            }, minIntervalMs = 0), { true }, challenges)
+            nu.loadBook(key, "Death Mage")
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val releaser = thread { Thread.sleep(200); release.countDown() }
+            nu.close()
+            // close() returned only once the request had ended, so nothing of it outlives the library.
+            assertTrue(returned.get())
+            releaser.join()
+            // The finished request published nothing and stored nothing.
+            assertEquals(NuMatchStatus.LOADING, nu.state.value.book?.status)
+            assertEquals("Old title", lib.nuLink(key)!!.title)
+            assertNull(challenges.state.value)
+            // Closing twice is harmless, and nothing starts afterwards.
+            nu.close()
+            nu.search("Death Mage")
+            assertTrue(nu.state.value.search.results.isEmpty())
+        }
+        LocalLibrary(dir).use { assertEquals("Old title", it.nuLink(key)!!.title) }
     }
 
     @Test
