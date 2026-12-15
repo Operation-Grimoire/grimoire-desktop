@@ -28,7 +28,8 @@ class SourceCookiesTest {
 
     @Before
     fun start() {
-        server.start()
+        // An IP host keeps cookie scoping the same on every OS; `localhost` has no registrable domain.
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         file = temp.root.toPath().resolve(DesktopCookieStore.FILE_NAME)
     }
 
