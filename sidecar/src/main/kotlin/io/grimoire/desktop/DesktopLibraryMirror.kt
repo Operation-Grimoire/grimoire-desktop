@@ -19,6 +19,7 @@ import io.grimoire.reading.sync.RecordKind
 import io.grimoire.reading.sync.RecordRef
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncLimits
 import io.grimoire.reading.sync.SyncMirror
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncRecords
@@ -41,6 +42,12 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  * the user gave it; each category; each chapter's read flag and first read. Only novels in the
  * library, never an imported book (source 0) and never a record with a negative source id, which no
  * desktop key can hold.
+ *
+ * **Text is read as the service takes it** ([SyncLimits]): a title, an author or a name of more than
+ * 500 characters is read as its first 500, and an empty author, cover or override as none. So is a
+ * cover whose address is too long, such as an image kept in a `data:` address. The row keeps what it
+ * holds until sync next writes it. A novel or a chapter whose address the service would refuse is not
+ * synced, as an imported book is not.
  *
  * **From the app to sync.** [install] adds triggers that note which row changed, and when, in
  * `sync_changes`. [collect] compares each noted row with what sync knows of it (the stored record
@@ -195,6 +202,7 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
     private class NovelRow(
         val key: NovelKey,
         val inLibrary: Boolean,
+        /** The address when there is no title. */
         val title: String,
         val author: String?,
         val cover: String?,
@@ -205,6 +213,7 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
         val overrides: SyncOverrides,
     )
 
+    /** A category with an empty name has a space for one: the service takes no empty name. */
     private class CategoryRow(val localId: Long, val name: String, val order: Int, val hidden: Boolean)
 
     /** A chapter's read state here. A chapter with no `reading_states` row is unread with no first read. */
@@ -241,15 +250,21 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
             listOf(key.sourceId, key.url),
         ) {
             NovelRow(
-                key = key, inLibrary = it.long(0) == 1L, title = it.text(1) ?: key.url, author = it.text(2), cover = it.text(3),
+                key = key, inLibrary = it.long(0) == 1L,
+                title = SyncLimits.text(it.text(1)) ?: SyncLimits.text(key.url).orEmpty(),
+                author = SyncLimits.text(it.text(2)), cover = SyncLimits.url(it.text(3)),
                 category = it.long(4), rating = it.long(5)?.takeIf { rating -> rating in 1..10 }?.toInt(),
-                overrides = SyncOverrides(it.text(6), it.text(7)),
+                overrides = SyncOverrides(SyncLimits.text(it.text(6)), SyncLimits.text(it.text(7))),
             )
         }.firstOrNull()
 
         private fun categoryRow(localId: Long): CategoryRow? = sql.query(
             "SELECT id, name, sort_order, is_hidden FROM categories WHERE id = ?", listOf(localId),
-        ) { CategoryRow(it.long(0)!!, it.text(1)!!, it.long(2)!!.coerceIn(0, MAX_ORDER).toInt(), it.long(3) != 0L) }.firstOrNull()
+        ) {
+            CategoryRow(
+                it.long(0)!!, SyncLimits.text(it.text(1)) ?: NO_NAME, it.long(2)!!.coerceIn(0, MAX_ORDER).toInt(), it.long(3) != 0L,
+            )
+        }.firstOrNull()
 
         /** The row of the category with this sync id, if it has one here. */
         private fun categoryRowOf(id: String?): Long? = if (id == null) null else sql.query(
@@ -364,7 +379,7 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
 
         /** [fields] can say the book left: its row is gone, or no longer in the library. */
         suspend fun novelChanged(key: NovelKey, fields: Set<String>, at: Long) {
-            if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) return
+            if (!synced(key)) return
             val id = SyncIds.novelId(key.sourceId, key.url)
             val row = novelRow(key)
             val known = known(id, weighing = true)
@@ -473,7 +488,7 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
         }
 
         suspend fun chapterChanged(key: ChapterKey, changed: Boolean, at: Long) {
-            if (key.novel.sourceId == ANDROID_LOCAL_SOURCE_ID) return
+            if (!synced(key.novel)) return
             if (novelRow(key.novel)?.inLibrary != true || key.url !in chapterList(key.novel)) return
             chapterChanged(SyncIds.novelId(key.novel.sourceId, key.novel.url), chapterRow(key), changed, at)
         }
@@ -483,6 +498,7 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
          * chapter: one nobody has read here takes what sync knows.
          */
         private suspend fun chapterChanged(novelId: String, row: ChapterRow, changed: Boolean, at: Long) {
+            if (SyncLimits.url(row.key.url) == null) return
             val id = SyncIds.chapterId(novelId, row.key.url)
             val record = records.chapterState(id)
             var read = record?.read ?: false
@@ -560,11 +576,14 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
             if (RATING !in waiting && row.rating != record.rating) {
                 sql.execute("UPDATE books SET user_rating = ? WHERE source_id = ? AND novel_url = ?", listOf(record.rating?.toLong()) + where)
             }
-            if (OVERRIDES !in waiting && row.overrides != overrides) {
-                sql.execute(
-                    "UPDATE books SET override_title = ?, override_author = ? WHERE source_id = ? AND novel_url = ?",
-                    listOf(overrides.title, overrides.author) + where,
-                )
+            if (OVERRIDES !in waiting) {
+                // Each by itself: the row can hold a longer text than [row] says, and only one that differs is replaced.
+                if (row.overrides.title != overrides.title) {
+                    sql.execute("UPDATE books SET override_title = ? WHERE source_id = ? AND novel_url = ?", listOf(overrides.title) + where)
+                }
+                if (row.overrides.author != overrides.author) {
+                    sql.execute("UPDATE books SET override_author = ? WHERE source_id = ? AND novel_url = ?", listOf(overrides.author) + where)
+                }
             }
         }
 
@@ -585,13 +604,15 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
                 return
             }
             val waiting = queued.filterIsInstance<SyncEdit.PutCategory>()
-            val name = if (waiting.any { it.name != null }) row.name else record.name
-            val order = if (waiting.any { it.order != null }) row.order else record.order
-            val hidden = if (waiting.any { it.hidden != null }) row.hidden else record.hidden
-            if (name != row.name || order != row.order || hidden != row.hidden) {
+            // Null for what stays. The row can hold a longer name than [row] says, and only a name that differs replaces it.
+            val name = record.name.takeIf { it != row.name && waiting.none { edit -> edit.name != null } }
+            val order = record.order.takeIf { it != row.order && waiting.none { edit -> edit.order != null } }
+            val hidden = record.hidden.takeIf { it != row.hidden && waiting.none { edit -> edit.hidden != null } }
+            if (name != null || order != null || hidden != null) {
                 sql.execute(
-                    "UPDATE categories SET name = ?, sort_order = ?, is_hidden = ? WHERE id = ?",
-                    listOf(name, order.toLong(), if (hidden) 1L else 0L, row.localId),
+                    "UPDATE categories SET name = COALESCE(?, name), sort_order = COALESCE(?, sort_order), " +
+                        "is_hidden = COALESCE(?, is_hidden) WHERE id = ?",
+                    listOf(name, order?.toLong(), hidden?.let { if (it) 1L else 0L }, row.localId),
                 )
             }
         }
@@ -647,6 +668,9 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
         // Of a chapter's read state: it changed, or it is one sync has not seen.
         private const val READ = "read"
         private const val NEW = "new"
+
+        /** What an empty category name is read as. */
+        private const val NO_NAME = " "
 
         /** The highest order the service takes for a category. */
         private const val MAX_ORDER = 10_000L
@@ -716,6 +740,9 @@ class DesktopLibraryMirror(private val random: Random = SecureRandom()) : SyncMi
                 "WHEN (OLD.source_id != NEW.source_id OR OLD.novel_url != NEW.novel_url OR OLD.chapter_url != NEW.chapter_url) " +
                 "AND $OF_LIBRARY_BOOK BEGIN ${note(CHAPTER, NEW, "NEW", chapter = "NEW.chapter_url")} END",
         ).mapKeys { PREFIX + it.key }
+
+        /** An imported book stays on this computer, and so does a novel whose address the service would refuse. */
+        private fun synced(key: NovelKey) = key.sourceId != ANDROID_LOCAL_SOURCE_ID && SyncLimits.url(key.url) != null
 
         private fun earliest(a: Long?, b: Long?): Long? = if (a == null || (b != null && b < a)) b else a
     }
