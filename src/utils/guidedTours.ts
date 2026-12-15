@@ -45,7 +45,7 @@ export const GUIDED_TOURS: GuidedTour[] = [
       {
         target: "nav-settings",
         title: "Everything else",
-        body: "Appearance, backups, sync, read-aloud and app updates are in Settings.",
+        body: "Appearance, reader defaults, read-aloud, backups and app updates are in Settings.",
       },
       { target: null, title: "You’re all set", body: "Replay any tour from Settings → Guided tours." },
     ],

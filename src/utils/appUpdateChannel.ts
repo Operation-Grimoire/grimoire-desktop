@@ -4,8 +4,8 @@ export type UpdateChannel = (typeof UPDATE_CHANNELS)[number];
 
 export const UPDATE_CHANNEL_INFO: Record<UpdateChannel, { label: string; description: string }> = {
   stable: { label: "Stable", description: "Finished releases only." },
-  beta: { label: "Beta", description: "Release candidates and stable releases." },
-  alpha: { label: "Alpha", description: "Every new build, as soon as it is published." },
+  beta: { label: "Beta", description: "Beta builds, release candidates and stable releases." },
+  alpha: { label: "Alpha", description: "Every new build, including beta and stable releases." },
 };
 
 export function isUpdateChannel(value: unknown): value is UpdateChannel {

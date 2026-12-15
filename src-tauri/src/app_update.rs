@@ -5,6 +5,7 @@
 use crate::sidecar::SidecarManager;
 use crate::window_state;
 use serde::Serialize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -52,6 +53,8 @@ impl UpdateChannel {
 #[derive(Default)]
 pub struct AppUpdates {
     available: Mutex<Option<Update>>,
+    /// Numbers each check, so only the most recently started one decides what `available` holds.
+    latest_check: AtomicU64,
     downloaded: Mutex<Option<(Update, Vec<u8>)>>,
 }
 
@@ -125,6 +128,7 @@ pub async fn check_app_update(
     if !can_update() {
         return Ok(AppUpdateCheck { version: None, channel_published: true });
     }
+    let check_id = updates.latest_check.fetch_add(1, Ordering::SeqCst) + 1;
     let hook_app = app.clone();
     let update = app
         .updater_builder()
@@ -150,21 +154,55 @@ pub async fn check_app_update(
         .check()
         .await;
 
-    let (update, channel_published) = match update {
-        Ok(update) => (update, true),
-        // The feed answered without a manifest: the channel has no release yet.
-        Err(Error::ReleaseNotFound) => (None, false),
-        Err(error) => return Err(describe(&error)),
+    // The updater answers ReleaseNotFound for any unsuccessful status, so ask the feed itself
+    // whether it is missing (404) or failing (5xx, rate limits), which is still an error.
+    let feed_missing = match update {
+        Err(Error::ReleaseNotFound) => feed_is_missing(channel).await,
+        _ => false,
     };
+    let (update, channel_published) = classify_check(update, feed_missing)?;
+    // A check for another channel started meanwhile; its answer is the one the webview shows.
+    if updates.latest_check.load(Ordering::SeqCst) != check_id {
+        return Err("A newer update check replaced this one.".into());
+    }
     let version = update.as_ref().map(|u| u.version.clone());
     *updates.available.lock().map_err(|_| STATE_ERROR)? = update;
     Ok(AppUpdateCheck { version, channel_published })
+}
+
+/// The channel's feed answers 404: nothing has been published there yet.
+async fn feed_is_missing(channel: UpdateChannel) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(30))
+        .build()
+    else {
+        return false;
+    };
+    match client.head(channel.feed_url()).send().await {
+        Ok(response) => response.status() == reqwest::StatusCode::NOT_FOUND,
+        Err(error) => {
+            eprintln!("[updater] {error}");
+            false
+        }
+    }
+}
+
+/// Turns an updater check into (update, channel published). Only a feed known to be missing
+/// counts as "nothing published"; every other failure is reported.
+fn classify_check<T>(result: Result<Option<T>, Error>, feed_missing: bool) -> Result<(Option<T>, bool), String> {
+    match result {
+        Ok(update) => Ok((update, true)),
+        Err(Error::ReleaseNotFound) if feed_missing => Ok((None, false)),
+        Err(error) => Err(describe(&error)),
+    }
 }
 
 /// Downloads the update found by the last check and verifies its signature.
 #[tauri::command]
 pub async fn download_app_update(
     updates: State<'_, AppUpdates>,
+    version: String,
     on_progress: Channel<DownloadProgress>,
 ) -> Result<(), String> {
     let update = updates
@@ -173,6 +211,10 @@ pub async fn download_app_update(
         .map_err(|_| STATE_ERROR)?
         .clone()
         .ok_or("No update is ready to download.")?;
+    // Install only the version the user agreed to.
+    if update.version != version {
+        return Err("The available update changed. Check for updates and try again.".into());
+    }
 
     let mut downloaded = 0u64;
     let mut last_reported = 0u64;
@@ -249,6 +291,19 @@ mod tests {
         assert!(describe(&mismatch).contains("signature"));
         assert!(describe(&Error::MissingSignedVersion).contains("signature"));
         assert!(describe(&Error::ReleaseNotFound).contains("connection"));
+    }
+
+    #[test]
+    fn only_a_missing_feed_means_nothing_published() {
+        let found: Result<Option<String>, Error> = Ok(Some("0.2.0".into()));
+        assert_eq!(classify_check(found, false), Ok((Some("0.2.0".into()), true)));
+        assert_eq!(classify_check::<String>(Ok(None), false), Ok((None, true)));
+        assert_eq!(classify_check::<String>(Err(Error::ReleaseNotFound), true), Ok((None, false)));
+        // A failing feed (5xx, rate limit) or the network is still an error.
+        let failing = classify_check::<String>(Err(Error::ReleaseNotFound), false).unwrap_err();
+        assert!(failing.contains("connection"));
+        let offline = Error::Network("offline".into());
+        assert!(classify_check::<String>(Err(offline), true).is_err());
     }
 
     #[test]

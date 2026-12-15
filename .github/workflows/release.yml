@@ -250,11 +250,15 @@ jobs:
           fi
           # Each channel keeps its newest version: an older stable hotfix never replaces a newer alpha.
           current=$(mktemp -d)
+          # A failed listing stops the step here rather than reading as "no feeds yet".
+          published=$(gh release view update-feed --json assets --jq '.assets[].name')
           for manifest in manifest/*.json; do
             feed=$(basename "$manifest")
             existing=""
-            if gh release download update-feed --pattern "$feed" --dir "$current" --clobber 2>/dev/null; then
-              existing=$(jq -r '.version // empty' "$current/$feed")
+            # Only a feed that is not on the release counts as new; any other failure stops the step.
+            if printf '%s\n' "$published" | grep -qxF "$feed"; then
+              gh release download update-feed --pattern "$feed" --dir "$current" --clobber
+              existing=$(jq -er '.version' "$current/$feed")
             fi
             if node scripts/release.mjs supersedes "${TAG#v}" "$existing"; then
               gh release upload update-feed "$manifest" --clobber

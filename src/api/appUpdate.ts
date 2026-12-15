@@ -54,6 +54,8 @@ export function useAppUpdate({
   const [phase, setPhase] = useState<AppUpdatePhase>("idle");
   const [availableVersion, setAvailableVersion] = useState<string | null>(null);
   const [channelPublished, setChannelPublished] = useState(true);
+  const availableRef = useRef(availableVersion);
+  availableRef.current = availableVersion;
   const [percent, setPercent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const channel = effectiveUpdateChannel(chosenChannel, version);
@@ -77,8 +79,8 @@ export function useAppUpdate({
     if (!background) setError(null);
     // Keep offering a known update while looking for a newer one.
     setPhase((prev) => (prev === "available" ? prev : "checking"));
+    const channel = channelRef.current;
     try {
-      const channel = channelRef.current;
       if (checkRef.current?.channel !== channel) {
         const pending = {
           channel,
@@ -96,7 +98,8 @@ export function useAppUpdate({
       setPhase(next ? "available" : "current");
       setError(null);
     } catch (err) {
-      if (installingRef.current) return;
+      // A check for another channel replaced this one; that check reports instead.
+      if (installingRef.current || channel !== channelRef.current) return;
       setPhase((prev) => (prev === "checking" ? "idle" : prev));
       // A failed background check is retried later; only a check the user asked for reports it.
       if (!background) setError(messageOf(err));
@@ -130,7 +133,8 @@ export function useAppUpdate({
       const onProgress = new Channel<{ downloaded: number; total: number | null }>();
       onProgress.onmessage = ({ downloaded, total }) =>
         setPercent(total ? Math.min(100, Math.round((downloaded / total) * 100)) : null);
-      await invoke<void>("download_app_update", { onProgress });
+      // The shell installs only this version, so a check that changed it meanwhile cannot slip in another.
+      await invoke<void>("download_app_update", { version: availableRef.current, onProgress });
       setPhase("installing");
       // Installing stops the engine, so hand it the latest reading position first.
       await flushReaderBeforeNavigate();
