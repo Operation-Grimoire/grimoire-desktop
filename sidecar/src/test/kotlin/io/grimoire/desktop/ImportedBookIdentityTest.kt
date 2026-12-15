@@ -207,6 +207,9 @@ class ImportedBookIdentityTest {
             library.position(ChapterKey(current, numbered[0]), paragraph = 1, offset = 0)
             val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
             assertEquals(tocUrls, upgraded.chapters.map { it.url })
+            // The new parse's chapters, numbered in its order: not the old entry of whichever listing kept its rows.
+            assertEquals(listOf("Opening", "Second Part", "Afterword"), upgraded.chapters.map { it.name })
+            assertEquals(listOf(1f, 2f, 3f), upgraded.chapters.map { it.chapterNumber })
             assertEquals(tocUrls.toSet(), upgraded.downloaded)
             assertEquals(setOf(tocUrls[0], tocUrls[1]), upgraded.readChapters)
             assertEquals(tocUrls[1], upgraded.resumeChapterUrl)
@@ -279,7 +282,9 @@ class ImportedBookIdentityTest {
         DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
             db.autoCommit = false
             // Each chapter takes the first number that named it; a later listing is a copy.
-            db.rekeyBook(current, legacy) { url -> "${legacy.url}/${numbering.indexOf(url.removePrefix("${current.url}/")) + 1}" }
+            db.rekeyBook(current, legacy) { url ->
+                numbering.indexOf(url.removePrefix("${current.url}/")).takeIf { it >= 0 }?.let { "${legacy.url}/${it + 1}" }
+            }
             val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?", legacy.sourceId, legacy.url) {
                 readBookRow(it, emptyList())
             }.single()
@@ -324,6 +329,19 @@ class ImportedBookIdentityTest {
         // navEpub: one, two, one again, untitled.
         val nav = parseLocalBook(navEpub())
         assertEquals(nav.chapters.map { it.id }.let { listOf(it[0], it[1], it[0], it[2]) }, nav.numbering)
+
+        // Version 9 stored only the chapter it found readable. Imported again, the book gains the divider, readable.
+        val dir = temp.root.toPath().resolve("library")
+        LocalLibrary(dir).use { library -> library.importLocalBook(book, 1L) }
+        writeVersion9(dir, path)
+        LocalLibrary(dir).use { library ->
+            val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, book.novel.url)
+            assertEquals(listOf("${key.url}/1"), library.book(key)!!.chapters.map { it.url })
+            val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
+            assertEquals(book.chapterList().map { it.url }, upgraded.chapters.map { it.url })
+            assertEquals(upgraded.chapters.map { it.url }.toSet(), upgraded.downloaded)
+            assertNotNull(library.downloaded(ChapterKey(key, upgraded.chapters[0].url)))
+        }
     }
 
     private fun commitCheckpoint(library: LocalLibrary, chapter: ChapterKey) {

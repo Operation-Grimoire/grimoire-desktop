@@ -159,6 +159,9 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
         return zip.getInputStream(member).use { it.readLimited(remaining) }.also { remaining -= it.size }
     }
     fun xml(entry: String) = parseEpubMarkup(readEntry(entry) ?: error("EPUB is missing $entry"), Parser.xmlParser())
+    // The nav document is read for the table of contents and for the old titles: unpacked once.
+    val navBytes = HashMap<String, ByteArray?>()
+    fun readNav(entry: String): ByteArray? = navBytes.getOrPut(entry) { readEntry(entry) }
     val rootFile = xml("META-INF/container.xml").localElements("rootfile").firstOrNull()
         ?.attr("full-path")?.takeIf(String::isNotBlank) ?: error("EPUB has no package document")
     val book = xml(rootFile)
@@ -177,7 +180,7 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     }
     manifest.firstOrNull { "nav" in it.attr("properties").split(WHITESPACE) }?.let { item ->
         val entry = archivePath(rootFile, item.attr("href")) ?: return@let
-        val html = readEntry(entry) ?: return@let
+        val html = readNav(entry) ?: return@let
         val nav = parseEpubMarkup(html)
         // The table of contents, not the landmarks or page list, when the document marks it.
         val tocNav = nav.select("nav").firstOrNull { "toc" in it.attr("epub:type").split(WHITESPACE) }
@@ -190,7 +193,7 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     val legacyTitles = HashMap<String, String>()
     manifest.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { item ->
         val entry = archivePath(rootFile, item.attr("href")) ?: return@let
-        val html = readEntry(entry) ?: return@let
+        val html = readNav(entry) ?: return@let
         parseEpubMarkup(html).select("nav a[href]").forEach { link ->
             val label = link.text().trim()
             val page = archivePath(entry, link.attr("href"))

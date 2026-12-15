@@ -381,8 +381,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
      * each chapter its table-of-contents URL, carrying its state over, when the book has one chapter
      * for each old number and each one's stored content is the same as the new parse's. Otherwise
      * the book stays as it is. A document the spine listed twice was two chapters and is one now:
-     * the first listing with read state keeps its rows (the first listing when none has any), and
-     * the book's position, resume chapter and progress follow the document from any listing.
+     * the first listing with read state keeps its rows (else the first with a reading checkpoint,
+     * else the first), and the book's position, resume chapter and progress follow the document
+     * from any listing. The chapter list becomes the new parse's, and a chapter the old parser
+     * found empty, so no number named, gets its content.
      */
     private fun upgradeNumberedChapters(old: SavedBook, imported: ImportedBook) {
         val chapters = imported.chapterList()
@@ -398,20 +400,27 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             stored != null && stored == downloadDigest(encodeChapterContent(pages))
         }
         if (!same) return
-        // Of the listings of one document, the first with read state keeps its rows; the others drop theirs.
-        val stated = db.query("SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=?",
+        // Of the listings of one document, the first with read state keeps its rows, else the first
+        // with a reading checkpoint, else the first; the others drop theirs.
+        fun urlsIn(table: String) = db.query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?",
             old.key.sourceId, old.key.url) { it.getString(1) }.toSet()
-        val keeper = urls.indices.groupBy { targets[it] }.mapValues { (_, numbers) -> numbers.firstOrNull { urls[it] in stated } ?: numbers.first() }
+        val stated = urlsIn("reading_states")
+        val anchored = urlsIn("reading_checkpoints")
+        val keeper = urls.indices.groupBy { targets[it] }.mapValues { (_, numbers) ->
+            numbers.firstOrNull { urls[it] in stated } ?: numbers.firstOrNull { urls[it] in anchored } ?: numbers.first()
+        }
         val renamed = urls.indices.associate { number ->
             urls[number] to chapters[targets[number]].url.takeIf { keeper[targets[number]] == number }
         }
         db.rekeyBook(old.key, old.key) { url -> if (url in renamed) renamed[url] else url }
         // In the order of the new parse. What the book itself points at follows the document, from whichever listing.
         fun document(url: String) = urls.indexOf(url).takeIf { it >= 0 }?.let { chapters[targets[it]].url }
+        // A chapter no old number named (the old parser found it empty) gets its content now.
+        val named = targets.toSet()
+        chapters.indices.filter { it !in named }.forEach { insertImportedContent(old.key, chapters[it], imported.chapters[it]) }
         book(old.key)?.let { book ->
-            val moved = book.chapters.associateBy { it.url }
             db.putBook(book.copy(
-                chapters = chapters.map { moved[it.url] ?: it },
+                chapters = chapters,
                 position = old.position?.let { p -> document(p.chapterUrl)?.let { p.copy(chapterUrl = it) } } ?: book.position,
                 resumeChapterUrl = old.resumeChapterUrl?.let(::document) ?: book.resumeChapterUrl,
                 portableProgress = old.portableProgress.mapNotNull { (url, progress) -> document(url)?.let { it to progress } }.toMap() +
@@ -445,16 +454,18 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             val chapters = imported.chapterList()
             val book = SavedBook(key, imported.novel, chapters, favorite = true, categoryId = defaultCategoryId(), addedAt = now, lastReadAt = now)
             db.putBook(book)
-            chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
-                val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
-                val payload = encodeChapterContent(pages)
-                db.execute("""INSERT INTO contents
-                    (source_id,novel_url,chapter_url,has_content,content,content_version,digest,revision,word_count)
-                    VALUES(?,?,?,1,?,?,?,?,?)""", key.sourceId, key.url, chapter.url, payload.content,
-                    payload.version, downloadDigest(payload), UUID.randomUUID().toString(), chapterWordCount(pages))
-            }
+            chapters.zip(imported.chapters).forEach { (chapter, parsed) -> insertImportedContent(key, chapter, parsed) }
         }
         return checkNotNull(book(key))
+    }
+
+    private fun insertImportedContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
+        val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
+        val payload = encodeChapterContent(pages)
+        db.execute("""INSERT INTO contents
+            (source_id,novel_url,chapter_url,has_content,content,content_version,digest,revision,word_count)
+            VALUES(?,?,?,1,?,?,?,?,?)""", key.sourceId, key.url, chapter.url, payload.content,
+            payload.version, downloadDigest(payload), UUID.randomUUID().toString(), chapterWordCount(pages))
     }
 
     /** Returns the id of the category with [name], creating it when missing. */
