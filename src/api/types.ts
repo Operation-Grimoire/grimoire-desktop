@@ -191,6 +191,8 @@ export interface ExtensionRow {
 
 /** An extension download in flight (bytes of the index's total), or the error that stopped it. */
 export interface ExtensionInstallProgress {
+  repository: string;
+  pkg: string;
   bytesRead: number;
   totalBytes: number;
   error: string | null;
@@ -429,7 +431,8 @@ export interface ReaderState {
   history: HistoryEntry[];
   extensionRows: ExtensionRow[];
   /** Installs and updates in flight or failed, by package. */
-  extensionInstalls: Record<string, ExtensionInstallProgress>;
+  /** Installs in flight or failed, one per repository and package. */
+  extensionInstalls: ExtensionInstallProgress[];
   repositories: RepositoryView[];
   pendingRepository: PendingRepository | null;
   appearance: DesktopAppearance;

@@ -75,7 +75,8 @@ data class ReaderState(
     val globalSearch: GlobalSearch? = null,
     val extensionRows: List<ExtensionRow> = emptyList(),
     /** Installs and updates in flight or failed, by package, for the per-row progress and Retry. */
-    val extensionInstalls: Map<String, ExtensionInstallProgress> = emptyMap(),
+    /** Installs in flight or failed, one per repository and package. */
+    val extensionInstalls: List<ExtensionInstallProgress> = emptyList(),
     val repositories: List<RepositoryView> = emptyList(),
     val pendingRepository: PendingRepository? = null,
     val extensionNotice: String? = null,
@@ -163,7 +164,15 @@ internal fun matchMigratedReadChapters(source: SavedBook, targetChapters: List<C
 }
 
 /** One extension download: bytes so far of the index's total, or the error that stopped it. */
-data class ExtensionInstallProgress(val bytesRead: Long, val totalBytes: Long, val error: String? = null)
+data class ExtensionInstallProgress(
+    val repository: String,
+    val pkg: String,
+    val bytesRead: Long,
+    val totalBytes: Long,
+    val error: String? = null,
+) {
+    fun isFor(row: ExtensionRow) = row.repository == repository && row.pkg == pkg
+}
 
 /** [adult]: the source's `@SourceInfo` declares PARTIAL or FULL adult content, as Android reads it. */
 data class BrowseSource(val sourceId: Long, val name: String, val lang: String, val adult: Boolean = false)
@@ -507,7 +516,11 @@ class ReaderModel(
         val manager = extensions ?: return
         val rows = manager.rows(extensionFailures)
         val repositories = manager.repositoryViews()
-        mutable.update { it.copy(extensionRows = rows, repositories = repositories, extensionNotice = notice) }
+        mutable.update { current ->
+            // A failure only stays while its row does, so a removed repository or package leaves no stale Retry.
+            val installs = current.extensionInstalls.filter { install -> install.error == null || rows.any(install::isFor) }
+            current.copy(extensionRows = rows, repositories = repositories, extensionNotice = notice, extensionInstalls = installs)
+        }
     }
 
     fun load(manifest: Path) = navigate {
@@ -554,22 +567,28 @@ class ReaderModel(
      * stays on the row with its message, for Retry, instead of becoming the app-wide error; null then.
      */
     private fun installTracked(manager: ExtensionManager, row: ExtensionRow): LocalExtension? {
-        fun publish(progress: ExtensionInstallProgress?) = mutable.update {
-            it.copy(extensionInstalls = if (progress == null) it.extensionInstalls - row.pkg else it.extensionInstalls + (row.pkg to progress))
+        fun publish(bytesRead: Long, totalBytes: Long, error: String? = null, done: Boolean = false) = mutable.update {
+            val others = it.extensionInstalls.filterNot { install -> install.isFor(row) }
+            it.copy(extensionInstalls = if (done) others
+                else others + ExtensionInstallProgress(row.repository, row.pkg, bytesRead, totalBytes, error))
         }
         var shownPercent = -1
-        publish(ExtensionInstallProgress(0, 0))
+        publish(0, 0)
         return try {
             manager.install(row.repository, row.pkg) { read, total ->
                 // One update per percent keeps a fast download from flooding the client with states.
                 val percent = if (total > 0) (read * 100 / total).toInt() else 0
                 if (percent != shownPercent) {
                     shownPercent = percent
-                    publish(ExtensionInstallProgress(read, total))
+                    publish(read, total)
                 }
-            }.also { publish(null) }
-        } catch (failure: Exception) {
-            publish(ExtensionInstallProgress(0, 0, failure.message ?: failure.javaClass.simpleName))
+            }.also { publish(0, 0, done = true) }
+        } catch (fatal: VirtualMachineError) {
+            throw fatal
+        } catch (failure: Throwable) {
+            // A cancelled install clears its row; anything else stays on it for Retry.
+            if (failure is CancellationException) { publish(0, 0, done = true); throw failure }
+            publish(0, 0, failure.message ?: failure.javaClass.simpleName)
             null
         }
     }
@@ -607,6 +626,7 @@ class ReaderModel(
         val manager = extensions ?: return@operate
         manager.remove(row.pkg)
         extensionFailures = extensionFailures - row.pkg
+        mutable.update { it.copy(extensionInstalls = it.extensionInstalls.filterNot { install -> install.pkg == row.pkg }) }
         installed.remove(row.pkg)?.let { runCatching { it.close() } }
         publishSources()
         publishExtensions("${row.name} is removed. Its library entries and saved chapters are kept.")
@@ -642,6 +662,7 @@ class ReaderModel(
     fun removeRepository(repository: String) = operate {
         val manager = extensions ?: return@operate
         manager.removeRepository(repository)
+        mutable.update { it.copy(extensionInstalls = it.extensionInstalls.filterNot { install -> install.repository == repository }) }
         // Revoked trust stops its extensions now, not only after a restart.
         val revoked = manager.installed().filter { it.repository == repository }.map { it.pkg }
         revoked.forEach { pkg -> installed.remove(pkg)?.let { runCatching { it.close() } } }

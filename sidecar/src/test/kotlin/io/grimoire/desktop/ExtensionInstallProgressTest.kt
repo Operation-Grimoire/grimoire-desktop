@@ -40,8 +40,21 @@ class ExtensionInstallProgressTest {
             .put("libraries", JSONArray()).put("extensions", JSONArray(listOf(entry))).toString().toByteArray()
     }
 
-    private fun manager(library: LocalLibrary) =
-        ExtensionManager(library, HostRuntime.apiVersion, { _, _ -> jar }, listOf(repo)).also {
+    /** Streams the artifact in [chunk]-byte reads, as the HTTP fetcher does. */
+    private class ChunkedFetcher(private val body: ByteArray, private val chunk: Int) : ArtifactFetcher {
+        override fun fetch(url: String, limit: Long) = body
+        override fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray {
+            var read = 0
+            while (read < body.size) {
+                read = minOf(body.size, read + chunk)
+                onProgress(read.toLong())
+            }
+            return body
+        }
+    }
+
+    private fun manager(library: LocalLibrary, fetcher: ArtifactFetcher = ArtifactFetcher { _, _ -> jar }) =
+        ExtensionManager(library, HostRuntime.apiVersion, fetcher, listOf(repo)).also {
             library.extensionWrite { db ->
                 db.execute("UPDATE extension_repositories SET catalog=?, sequence=1, index_sha256=? WHERE repository=?",
                     catalog(), "a".repeat(64), repo.repository)
@@ -59,6 +72,17 @@ class ExtensionInstallProgressTest {
     }
 
     @Test
+    fun chunkedDownloadsReportEachRead() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val events = CopyOnWriteArrayList<Pair<Long, Long>>()
+            val fetcher = ChunkedFetcher(jar, 100_000)
+            runCatching { manager(library, fetcher).install(repo.repository, pkg) { read, total -> events += read to total } }
+            val total = jar.size.toLong()
+            assertEquals(listOf(0L, 100_000L, 200_000L, 300_000L).map { it to total }, events.toList())
+        }
+    }
+
+    @Test
     fun aFailedInstallStaysOnItsRowNotTheApp() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val model = desktopReaderModel(library, HostRuntime.apiVersion, AtomicBoolean(true), manager(library))
@@ -68,10 +92,16 @@ class ExtensionInstallProgressTest {
                     .extensionRows.single { it.pkg == pkg }
                 assertEquals("https://example.invalid/repo/sample.png", row.iconUrl)
                 model.installExtension(row)
-                val state = withTimeout(5_000) { model.state.first { !it.busy && pkg in it.extensionInstalls } }
+                val state = withTimeout(5_000) { model.state.first { s -> !s.busy && s.extensionInstalls.any { it.isFor(row) } } }
                 assertNull(state.error)
-                val progress = state.extensionInstalls.getValue(pkg)
+                val progress = state.extensionInstalls.single()
+                assertEquals(repo.repository to pkg, progress.repository to progress.pkg)
                 assertNotNull(progress.error)
+
+                // Disabling the repository drops its row, and with it the failure and its Retry.
+                model.setRepositoryEnabled(repo.repository, false)
+                val revoked = withTimeout(5_000) { model.state.first { !it.busy && it.extensionInstalls.isEmpty() } }
+                assertTrue(revoked.extensionInstalls.isEmpty())
             } finally {
                 model.close()
             }

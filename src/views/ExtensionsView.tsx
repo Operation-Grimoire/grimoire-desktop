@@ -136,7 +136,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             <ExtensionRowCard
               key={`${row.repository}:${row.pkg}`}
               row={row}
-              install={state.extensionInstalls?.[row.pkg] ?? null}
+              install={state.extensionInstalls?.find((i) => i.repository === row.repository && i.pkg === row.pkg) ?? null}
               iconSrc={coverUrl(coverBaseUrl, row.iconUrl)}
               offline={state.offline}
               busy={state.busy}
