@@ -1,7 +1,24 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Archive, Download, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
+import { Archive, Download, ListChecks, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
 import type { ReaderState } from "../api/types";
+import { clearTaskLog, useTaskLog, type TaskKind, type TaskLogEntry } from "../utils/taskLog";
 import { DownloadQueuePanel } from "./DownloadQueuePanel";
+
+const TASK_LOG_ICONS: Record<TaskKind, LucideIcon> = { LIBRARY_UPDATE: RefreshCw, DOWNLOAD: Download, BACKUP: Archive };
+const TASK_LOG_TITLES: Record<TaskKind, string> = {
+  LIBRARY_UPDATE: "Library update",
+  DOWNLOAD: "Downloads",
+  BACKUP: "Backup",
+};
+
+function finishedAgo(at: number, now: number): string {
+  const minutes = Math.round((now - at) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
 
 interface Progress {
   done: number;
@@ -60,9 +77,12 @@ export function TaskMenu({ state, fallbackFocus, compact = false, onOpenDownload
   onOpenDownloads: () => void;
 }) {
   const tasks = runningTasks(state);
-  return tasks.length ? (
+  const log = useTaskLog();
+  // Idle, the menu stays reachable for the log of finished runs, as Android's Tasks screen does.
+  return tasks.length || log.length ? (
     <ActiveTaskMenu
       tasks={tasks}
+      log={log}
       state={state}
       fallbackFocus={fallbackFocus}
       compact={compact}
@@ -71,8 +91,9 @@ export function TaskMenu({ state, fallbackFocus, compact = false, onOpenDownload
   ) : null;
 }
 
-function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads }: {
+function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownloads }: {
   tasks: RunningTask[];
+  log: TaskLogEntry[];
   state: ReaderState;
   fallbackFocus: RefObject<HTMLButtonElement | null>;
   compact: boolean;
@@ -83,7 +104,8 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads 
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
-  const { label, icon: Icon, progress } = tasks[0];
+  const idle = tasks.length === 0;
+  const { label, icon: Icon, progress } = tasks[0] ?? { label: "Recent tasks", icon: ListChecks };
 
   useLayoutEffect(() => {
     const menu = root.current;
@@ -124,7 +146,7 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads 
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-haspopup="dialog"
-        aria-label={`${label}${progress ? `, ${progress.done} of ${progress.total}` : ""}, show all tasks`}
+        aria-label={idle ? "Recent tasks" : `${label}${progress ? `, ${progress.done} of ${progress.total}` : ""}, show all tasks`}
         onClick={() => setOpen(!open)}
         className={
           compact
@@ -138,22 +160,24 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads 
       >
         {compact ? (
           <>
-            <Icon aria-hidden="true" className="h-[17px] w-[17px] shrink-0 text-[var(--accent)]" />
-            <span
-              aria-hidden="true"
-              className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse motion-reduce:animate-none"
-            />
+            <Icon aria-hidden="true" className={`h-[17px] w-[17px] shrink-0 ${idle ? "" : "text-[var(--accent)]"}`} />
+            {!idle && (
+              <span
+                aria-hidden="true"
+                className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse motion-reduce:animate-none"
+              />
+            )}
           </>
         ) : (
           <>
             <span className="flex w-full items-center gap-1.5">
-              <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-              <span className="min-w-0 flex-1 truncate text-left font-medium">{label}</span>
+              <Icon aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${idle ? "" : "text-[var(--accent)]"}`} />
+              <span className={`min-w-0 flex-1 truncate text-left ${idle ? "" : "font-medium"}`}>{label}</span>
               {progress && (
                 <span className="shrink-0 text-[11px] tabular-nums">{progress.done} / {progress.total}</span>
               )}
             </span>
-            <ProgressBar progress={progress} />
+            {!idle && <ProgressBar progress={progress} />}
           </>
         )}
       </button>
@@ -183,9 +207,13 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads 
             </button>
           </div>
           <div className="max-h-[calc(100vh-13rem)] overflow-y-auto">
-            <ul className="divide-y divide-[var(--border-hairline)]">
-              {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
-            </ul>
+            {idle ? (
+              <p className="px-3 py-2.5 text-[12px] text-[var(--text-secondary)]">No tasks running.</p>
+            ) : (
+              <ul className="divide-y divide-[var(--border-hairline)]">
+                {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
+              </ul>
+            )}
             {state.downloadQueue && (state.downloadQueue.queued > 0 || state.downloadQueue.failed > 0) && (
               <div className="space-y-2 border-t border-[var(--border-hairline)] px-3 py-2.5">
                 <DownloadQueuePanel state={state} compact />
@@ -195,9 +223,46 @@ function ActiveTaskMenu({ tasks, state, fallbackFocus, compact, onOpenDownloads 
                 </button>
               </div>
             )}
+            {log.length > 0 && <TaskLogList log={log} />}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function TaskLogList({ log }: { log: TaskLogEntry[] }) {
+  const now = Date.now();
+  return (
+    <div className="border-t border-[var(--border-hairline)]">
+      <div className="flex items-center justify-between px-3 pt-2.5">
+        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Recent</h3>
+        <button type="button" onClick={clearTaskLog} className="text-[11.5px] text-[var(--accent)] hover:underline">
+          Clear log
+        </button>
+      </div>
+      <ul className="pb-1.5">
+        {log.map((entry) => {
+          const Icon = TASK_LOG_ICONS[entry.kind];
+          return (
+            <li key={entry.id} className="flex items-start gap-2 px-3 py-1.5">
+              <Icon
+                aria-hidden="true"
+                className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${entry.success ? "text-[var(--text-muted)]" : "text-[var(--danger)]"}`}
+              />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[12px] font-medium text-[var(--text-primary)]">{TASK_LOG_TITLES[entry.kind]}</span>
+                  <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">{finishedAgo(entry.completedAt, now)}</span>
+                </div>
+                <p className={`text-[11.5px] ${entry.success ? "text-[var(--text-secondary)]" : "text-[var(--danger)]"}`}>
+                  {entry.summary}
+                </p>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

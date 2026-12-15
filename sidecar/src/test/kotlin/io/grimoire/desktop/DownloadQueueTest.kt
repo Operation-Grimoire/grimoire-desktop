@@ -191,6 +191,36 @@ class DownloadQueueTest {
     }
 
     @Test
+    fun eachRunReportsItsOwnSavedAndFailedTotals() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            remember(library)
+            library.enqueueDownloads(mapOf(key to listOf("/c/1", "/c/2", "/c/3")))
+            val next = worker(library) { entry ->
+                if (entry.key.url == "/c/2") throw java.io.IOException("offline")
+                pages
+            }
+            next.start()
+            try {
+                awaitUntil { next.lastRun != null && !next.draining }
+                // The queue drops SAVED rows once nothing is queued, so only the worker still knows the last save.
+                assertEquals(0, library.downloadQueue(0, null, true).saved)
+                assertEquals(2, next.lastRun!!.saved)
+                assertEquals(1, next.lastRun!!.failed)
+
+                val first = next.lastRun
+                library.retryAllFailedDownloads(true)
+                next.wake()
+                awaitUntil { next.lastRun !== first && !next.draining }
+                assertEquals(0, next.lastRun!!.saved)
+                assertEquals(1, next.lastRun!!.failed)
+            } finally {
+                next.stop()?.join()
+                next.dispose()
+            }
+        }
+    }
+
+    @Test
     fun onlyRunnableChaptersContributeToProgress() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             remember(library)

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open as openFileDialog, save } from "@tauri-apps/plugin-dialog";
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -94,6 +94,8 @@ export function BookDetailView({
   const [editGenres, setEditGenres] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editCover, setEditCover] = useState("");
+  // Saving while a picked file is still being read would write the previous cover back.
+  const [readingCoverFile, setReadingCoverFile] = useState(false);
 
   // Reset per-book local UI state when switching to a different novel.
   const bookIdentity = book ? `${book.sourceId}:${book.novelUrl}` : "";
@@ -218,6 +220,12 @@ export function BookDetailView({
     getItemKey: (index) => displayedChapters[index]?.url ?? index,
   });
 
+  // A cover chosen from a file is read and saved by the engine; mirror it into the open editor.
+  const savedCover = book?.overrides.customCoverUrl;
+  useEffect(() => {
+    if (showEditModal && savedCover?.startsWith("data:")) setEditCover(savedCover);
+  }, [savedCover, showEditModal]);
+
   if (!book) return null;
 
   // Sources often repeat genres, sometimes with different casing.
@@ -243,6 +251,24 @@ export function BookDetailView({
     setEditDesc(book.overrides.description ?? "");
     setEditCover(book.overrides.customCoverUrl ?? "");
     setShowEditModal(true);
+  };
+
+  const chooseCoverFile = async () => {
+    const path = await openFileDialog({
+      title: "Choose a cover image",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "gif"] }],
+    });
+    if (typeof path !== "string") return;
+    setReadingCoverFile(true);
+    try {
+      await rpc("setCustomCoverFromFile", { sourceId: book.sourceId, novelUrl: book.novelUrl, path });
+    } catch {
+      // The RPC layer already reported the error.
+    } finally {
+      setReadingCoverFile(false);
+    }
   };
 
   const saveOverrides = () => {
@@ -1263,7 +1289,8 @@ export function BookDetailView({
                 <button
                   type="button"
                   onClick={saveOverrides}
-                  className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] hover:opacity-90"
+                  disabled={readingCoverFile}
+                  className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-40"
                 >
                   Save
                 </button>
@@ -1319,15 +1346,42 @@ export function BookDetailView({
                 className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[var(--text-secondary)]">Custom cover URL</span>
-              <input
-                value={editCover}
-                onChange={(e) => setEditCover(e.target.value)}
-                placeholder={book.sourceNovel.thumbnailUrl ?? "https://…"}
-                className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
-              />
-            </label>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="custom-cover-url" className="text-[var(--text-secondary)]">Custom cover</label>
+              <div className="flex gap-2">
+                {editCover.startsWith("data:") ? (
+                  <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2">
+                    <img src={editCover} alt="" className="h-7 w-5 shrink-0 rounded-sm object-cover" />
+                    <span className="truncate text-[var(--text-secondary)]">Image from a file</span>
+                  </div>
+                ) : (
+                  <input
+                    id="custom-cover-url"
+                    value={editCover}
+                    onChange={(e) => setEditCover(e.target.value)}
+                    placeholder={book.sourceNovel.thumbnailUrl ?? "https://…"}
+                    className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
+                  />
+                )}
+                <button
+                  type="button"
+                  disabled={state.busy || readingCoverFile}
+                  onClick={() => void chooseCoverFile()}
+                  className="h-9 shrink-0 rounded-lg border border-[var(--border-strong)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+                >
+                  {readingCoverFile ? "Reading…" : "Choose file…"}
+                </button>
+                {editCover && (
+                  <button
+                    type="button"
+                    onClick={() => setEditCover("")}
+                    className="h-9 shrink-0 rounded-lg px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
             <label className="flex flex-col gap-1">
               <span className="text-[var(--text-secondary)]">Synopsis</span>
               <textarea

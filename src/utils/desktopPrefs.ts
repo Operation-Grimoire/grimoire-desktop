@@ -40,6 +40,8 @@ export interface DesktopPrefs {
   ttsVoiceUri: string;
   onboardingDismissed: boolean;
   autoCheckAppUpdates: boolean;
+  /** Browse results as a cover grid or a list, as Android's browse display mode. */
+  browseView: "GRID" | "LIST";
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -64,6 +66,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   ttsVoiceUri: "",
   onboardingDismissed: false,
   autoCheckAppUpdates: true,
+  browseView: "GRID",
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -108,6 +111,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",
       onboardingDismissed: rec.onboardingDismissed === true,
       autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
+      browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
     };
   } catch {
     return DEFAULT_PREFS;

@@ -331,10 +331,19 @@ private fun dispatchMethod(
             )
         }
 
+        "setCustomCoverFromFile" -> model.setCustomCoverFromFile(
+            NovelKey(params.sourceId(), params.getString("novelUrl")),
+            Paths.get(params.getString("path")),
+        )
+
         "selectSource" -> model.selectSource(params.sourceId())
         "showGlobalSearch" -> model.showGlobalSearch()
         "searchAllSources" -> model.searchAllSources(params.getString("query"))
         "openSearchResult" -> model.openSearchResult(params.sourceId(), params.getString("novelUrl"))
+        "openBrowsedNovel" -> model.openBrowsedNovel(
+            NovelKey(params.sourceId(), params.getString("novelUrl")),
+            params.optString("title", ""),
+        )
         "setBrowseMode" -> model.setBrowseMode(BrowseMode.valueOf(params.getString("mode")))
         "search" -> model.search(params.getString("query"))
         "loadFilterOptions" -> model.loadFilterOptions()
@@ -674,6 +683,9 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             .put("categoryId", s.categoryId ?: JSONObject.NULL)
             .put("targeted", s.targeted)
     } ?: JSONObject.NULL)
+    .put("lastDownloadRun", lastDownloadRun?.let { r ->
+        JSONObject().put("finishedAt", r.finishedAt).put("saved", r.saved).put("failed", r.failed)
+    } ?: JSONObject.NULL)
     .put("libraryUpdateSettings", JSONObject()
         .put("updateOnLaunch", libraryUpdateSettings.updateOnLaunch)
         .put("autoUpdate", libraryUpdateSettings.autoUpdate)
@@ -691,6 +703,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
             .put("success", s.success)
             .put("message", s.message)
             .put("fileName", s.fileName ?: JSONObject.NULL)
+            .put("skipped", s.skipped)
     } ?: JSONObject.NULL)
     .put("autoBackupRunning", autoBackupRunning)
     .put("chapterAlerts", JSONArray(chapterAlerts.map { a ->
