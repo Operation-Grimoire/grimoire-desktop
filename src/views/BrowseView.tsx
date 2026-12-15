@@ -126,7 +126,7 @@ export function BrowseView({
                     </optgroup>
                   ))}
                   {hiddenSourceCount > 0 && (
-                    <option disabled value="" className="bg-[var(--bg-canvas)]">
+                    <option disabled value="__hidden-by-language__" className="bg-[var(--bg-canvas)]">
                       {hiddenSourceCount} hidden by content languages (set in Extensions)
                     </option>
                   )}
