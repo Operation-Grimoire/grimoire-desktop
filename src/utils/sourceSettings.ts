@@ -1,4 +1,5 @@
 import type { BrowseSource, SourceSettingField } from "../api/types";
+import { t } from "../i18n/runtime.ts";
 
 /** The loaded source of an installed extension that has a settings screen, or null. */
 export function configurableSourceFor(sources: readonly BrowseSource[], pkg: string): BrowseSource | null {
@@ -33,12 +34,13 @@ export function pruneDrafts(
 export function defaultNote(field: SourceSettingField): string | null {
   if (field.type === "PASSWORD") {
     // A secret the source declares as its default is not one the user saved, and Clear cannot remove it.
-    if (field.isDefault) return field.hasValue ? "Default" : "Not set";
-    return field.hasValue ? "Saved" : "Saved as empty";
+    if (field.isDefault) return field.hasValue ? t("sourceSettings.default") : t("sourceSettings.notSet");
+    return field.hasValue ? t("sourceSettings.saved") : t("sourceSettings.savedEmpty");
   }
-  if (field.isDefault) return "Default";
-  if (field.type === "SWITCH") return `Default: ${field.default === "true" ? "On" : "Off"}`;
-  return field.default ? `Default: ${field.default}` : "Default: empty";
+  if (field.isDefault) return t("sourceSettings.default");
+  if (field.type === "SWITCH") return t("sourceSettings.defaultValue", { value: field.default === "true" ? t("common.on") : t("common.off") });
+  return field.default ? t("sourceSettings.defaultValue", { value: field.default }) : t("sourceSettings.defaultEmpty");
+
 }
 
 /** Whether "Reset all" would change anything. */

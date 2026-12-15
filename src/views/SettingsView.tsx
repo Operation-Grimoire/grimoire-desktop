@@ -45,44 +45,45 @@ import { useToast } from "../components/Toast";
 import { updateScopeSuffix } from "../utils/taskLog";
 import { UPDATE_CHANNEL_INFO, UPDATE_CHANNELS, type UpdateChannel } from "../utils/appUpdateChannel";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
+import { AppLanguageSelect } from "../components/AppLanguageSelect";
+import { useI18n, type MessageKey, type Translate } from "../i18n";
 
 /** Swatches mirror Android :shared-ui Color.kt primary / secondary / surface colors. */
 const PALETTES: {
   id: ColorTheme;
-  label: string;
+  label: MessageKey;
   darkDots: [string, string, string];
   lightDots: [string, string, string];
 }[] = [
-  { id: "DEFAULT", label: "Default", darkDots: ["#d0bcff", "#ccc2dc", "#efb8c8"], lightDots: ["#6650a4", "#625b71", "#7d5260"] },
-  { id: "GRIMOIRE", label: "Grimoire", darkDots: ["#7cffb2", "#0b1610", "#a8f0c6"], lightDots: ["#006c44", "#3c6a52", "#8af8b8"] },
-  { id: "OCEAN", label: "Ocean", darkDots: ["#82cfff", "#004c6c", "#cbc1ea"], lightDots: ["#00658e", "#4f616e", "#c4e7ff"] },
-  { id: "SUNSET", label: "Sunset", darkDots: ["#ffb59a", "#872800", "#d9c68b"], lightDots: ["#b1400d", "#77574a", "#ffdbcd"] },
-  { id: "FOREST", label: "Forest", darkDots: ["#8fd587", "#075213", "#a1ced3"], lightDots: ["#276a2a", "#53634f", "#aaf2a1"] },
-  { id: "ROSE", label: "Rose", darkDots: ["#ffb1c5", "#8c0846", "#efbd94"], lightDots: ["#b3265d", "#74565f", "#ffd9e2"] },
-  { id: "MIDNIGHT", label: "Midnight", darkDots: ["#bbc3ff", "#2333a1", "#ebb8cd"], lightDots: ["#3c4aba", "#5c5d72", "#dee0ff"] },
+  { id: "DEFAULT", label: "palette.default", darkDots: ["#d0bcff", "#ccc2dc", "#efb8c8"], lightDots: ["#6650a4", "#625b71", "#7d5260"] },
+  { id: "GRIMOIRE", label: "palette.grimoire", darkDots: ["#7cffb2", "#0b1610", "#a8f0c6"], lightDots: ["#006c44", "#3c6a52", "#8af8b8"] },
+  { id: "OCEAN", label: "palette.ocean", darkDots: ["#82cfff", "#004c6c", "#cbc1ea"], lightDots: ["#00658e", "#4f616e", "#c4e7ff"] },
+  { id: "SUNSET", label: "palette.sunset", darkDots: ["#ffb59a", "#872800", "#d9c68b"], lightDots: ["#b1400d", "#77574a", "#ffdbcd"] },
+  { id: "FOREST", label: "palette.forest", darkDots: ["#8fd587", "#075213", "#a1ced3"], lightDots: ["#276a2a", "#53634f", "#aaf2a1"] },
+  { id: "ROSE", label: "palette.rose", darkDots: ["#ffb1c5", "#8c0846", "#efbd94"], lightDots: ["#b3265d", "#74565f", "#ffd9e2"] },
+  { id: "MIDNIGHT", label: "palette.midnight", darkDots: ["#bbc3ff", "#2333a1", "#ebb8cd"], lightDots: ["#3c4aba", "#5c5d72", "#dee0ff"] },
 ];
 
-const INTERVALS: { hours: number; label: string }[] = [
-  { hours: 1, label: "Every hour" },
-  { hours: 3, label: "Every 3 hours" },
-  { hours: 6, label: "Every 6 hours" },
-  { hours: 12, label: "Every 12 hours" },
-  { hours: 24, label: "Daily" },
-  { hours: 48, label: "Every 2 days" },
-  { hours: 168, label: "Weekly" },
+const INTERVAL_HOURS = [1, 3, 6, 12, 24, 48, 168];
+
+function intervalLabel(hours: number, t: Translate): string {
+  if (hours === 24) return t("settings.daily");
+  if (hours === 48) return t("settings.everyTwoDays");
+  if (hours === 168) return t("settings.weekly");
+  return t("settings.everyHours", { count: hours });
+}
+
+const THEME_MODES: { id: ThemeMode; label: MessageKey; icon: typeof Sun }[] = [
+  { id: "SYSTEM", label: "theme.system", icon: Monitor },
+  { id: "LIGHT", label: "theme.light", icon: Sun },
+  { id: "DARK", label: "theme.dark", icon: Moon },
 ];
 
-const THEME_MODES: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
-  { id: "SYSTEM", label: "System", icon: Monitor },
-  { id: "LIGHT", label: "Light", icon: Sun },
-  { id: "DARK", label: "Dark", icon: Moon },
-];
-
-const READER_THEME_SWATCHES: { id: ReaderColorTheme; label: string; bg: string; fg: string }[] = [
-  { id: "LIGHT", label: "Light", bg: "#ffffff", fg: "#1a1a1f" },
-  { id: "SEPIA", label: "Sepia", bg: "#fbf0d9", fg: "#4a3728" },
-  { id: "DARK", label: "Dark", bg: "#16161d", fg: "#d8dae6" },
-  { id: "BLACK", label: "Black", bg: "#000000", fg: "#cccccc" },
+const READER_THEME_SWATCHES: { id: ReaderColorTheme; label: MessageKey; bg: string; fg: string }[] = [
+  { id: "LIGHT", label: "settings.readerLight", bg: "#ffffff", fg: "#1a1a1f" },
+  { id: "SEPIA", label: "settings.readerSepia", bg: "#fbf0d9", fg: "#4a3728" },
+  { id: "DARK", label: "settings.readerDark", bg: "#16161d", fg: "#d8dae6" },
+  { id: "BLACK", label: "settings.readerBlack", bg: "#000000", fg: "#cccccc" },
 ];
 
 export function SettingsView({
@@ -98,6 +99,7 @@ export function SettingsView({
   hostApi: string | null;
   onOpenShortcuts: () => void;
 }) {
+  const { t } = useI18n();
   const { appearance } = state;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [showStats, setShowStats] = useState(false);
@@ -107,7 +109,7 @@ export function SettingsView({
       <HeaderBar
         left={
           <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
-            Settings
+            {t("settings.title")}
           </h1>
         }
       />
@@ -117,11 +119,11 @@ export function SettingsView({
           {/* Appearance */}
           <section>
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              Appearance
+              {t("settings.appearance")}
             </h2>
 
             <div className="mt-4">
-              <div className="text-[13.5px] font-medium text-[var(--text-primary)]">Theme</div>
+              <div className="text-[13.5px] font-medium text-[var(--text-primary)]">{t("onboarding.theme")}</div>
               <div className="mt-2 inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
                 {THEME_MODES.map(({ id, label, icon: Icon }) => {
                   const active = appearance.themeMode === id;
@@ -137,7 +139,7 @@ export function SettingsView({
                       }`}
                     >
                       <Icon className={`h-3.5 w-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
-                      {label}
+                      {t(label)}
                     </button>
                   );
                 })}
@@ -146,23 +148,26 @@ export function SettingsView({
 
             <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
               <SettingRow
-                title="Pure black dark mode"
-                subtitle="Use true #000000 canvas and sidebar surfaces while in dark mode."
+                title={t("settings.pureBlack")}
+                subtitle={t("settings.pureBlackHint")}
               >
                 <ToggleSwitch
-                  label="Pure black dark mode"
+                  label={t("settings.pureBlack")}
                   checked={desktopPrefs.amoledBlack}
                   onChange={(amoledBlack) => updateDesktopPrefs({ amoledBlack })}
                 />
+              </SettingRow>
+              <SettingRow title={t("settings.appLanguage")} subtitle={t("settings.appLanguageHint")}>
+                <AppLanguageSelect />
               </SettingRow>
             </div>
 
             <div className="mt-6">
               <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                Color palette
+                {t("settings.colorPalette")}
               </div>
               <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                Pick the palette and surface tint used across Grimoire.
+                {t("settings.colorPaletteHint")}
               </p>
 
               <div className="mt-3 grid grid-cols-4 gap-2.5 sm:grid-cols-7">
@@ -196,7 +201,7 @@ export function SettingsView({
                         ))}
                       </div>
                       <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                        {p.label}
+                        {t(p.label)}
                       </span>
                     </button>
                   );
@@ -218,7 +223,7 @@ export function SettingsView({
           {/* Network */}
           <section className="border-t border-[var(--border-hairline)] pt-6">
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              Network
+              {t("settings.network")}
             </h2>
 
             <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 px-4 py-3.5">
@@ -226,15 +231,15 @@ export function SettingsView({
                 <WifiOff className="h-4 w-4 text-[var(--text-secondary)]" />
                 <div>
                   <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                    Offline mode
+                    {t("settings.offlineMode")}
                   </div>
                   <div className="text-[12px] text-[var(--text-secondary)]">
-                    Disable source requests. Saved chapters and cached covers stay available.
+                    {t("settings.offlineModeHint")}
                   </div>
                 </div>
               </div>
               <ToggleSwitch
-                label="Offline mode"
+                label={t("settings.offlineMode")}
                 checked={state.offline}
                 onChange={(offline) => void rpc("offline", { offline }).catch(() => {})}
               />
@@ -249,7 +254,7 @@ export function SettingsView({
           {/* About, statistics & shortcuts */}
           <section className="border-t border-[var(--border-hairline)] pt-6 pb-4">
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              About
+              {t("settings.about")}
             </h2>
             <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
               <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
@@ -259,11 +264,11 @@ export function SettingsView({
                   </div>
                   <div>
                     <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      Grimoire Desktop
+                      {t("settings.appName")}
                     </div>
                     <div className="select-text text-[12px] text-[var(--text-secondary)] tabular-nums">
-                      {appUpdate.version ? `Version ${appUpdate.version}` : "Version unavailable"}
-                      {hostApi ? ` · Extensions API ${hostApi}` : ""}
+                      {appUpdate.version ? t("settings.versionNamed", { version: appUpdate.version }) : t("settings.versionUnavailable")}
+                      {hostApi ? ` · ${t("settings.extensionsApi", { version: hostApi })}` : ""}
                     </div>
                   </div>
                 </div>
@@ -274,7 +279,7 @@ export function SettingsView({
                     className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
                   >
                     <BarChart3 className="h-3.5 w-3.5" />
-                    Statistics
+                    {t("settings.statistics")}
                   </button>
                   <button
                     type="button"
@@ -282,7 +287,7 @@ export function SettingsView({
                     className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
                   >
                     <Keyboard className="h-3.5 w-3.5" />
-                    Shortcuts
+                    {t("settings.shortcuts")}
                   </button>
                 </div>
               </div>
@@ -328,28 +333,29 @@ function AppUpdateRows({
   onSkippedVersionChange: (version: string) => void;
   onChannelChange: (channel: UpdateChannel) => void;
 }) {
+  const { t } = useI18n();
   const next = update.availableVersion;
-  const channelLabel = UPDATE_CHANNEL_INFO[update.channel].label;
+  const channel = t(UPDATE_CHANNEL_INFO[update.channel].label);
   const skipped = Boolean(next) && next === skippedVersion;
   const status = (() => {
-    if (!update.version) return "The installed version could not be read.";
-    if (!update.canUpdate) return "This build was not installed from a release, so it cannot update itself.";
+    if (!update.version) return t("settings.versionUnreadable");
+    if (!update.canUpdate) return t("settings.cannotUpdate");
     if (update.error) return update.error;
-    if (next && skipped) return `Version ${next} is available. You skipped it, so the sidebar doesn’t offer it.`;
-    if (next) return `Version ${next} is ready to install.`;
-    if (update.phase === "checking") return "Checking for updates…";
-    if (offline) return "Turn off offline mode to check for updates.";
+    if (next && skipped) return t("settings.skippedAvailable", { version: next });
+    if (next) return t("settings.readyToInstall", { version: next });
+    if (update.phase === "checking") return t("settings.checkingUpdates");
+    if (offline) return t("settings.offlineUpdates");
     if (update.phase === "current" && !update.channelPublished) {
-      return `Nothing has been published on the ${channelLabel} channel yet.`;
+      return t("settings.nothingPublished", { channel });
     }
-    if (update.phase === "current") return `You have the latest ${channelLabel} version.`;
-    return `Updates come from the ${channelLabel} channel.`;
+    if (update.phase === "current") return t("settings.latestOnChannel", { channel });
+    return t("settings.updatesFromChannel", { channel });
   })();
 
   return (
     <>
       <SettingRow
-        title="App updates"
+        title={t("settings.appUpdates")}
         subtitle={
           <span role="status" className={update.error ? "text-[var(--danger)]" : undefined}>
             {status}
@@ -363,7 +369,7 @@ function AppUpdateRows({
               onClick={() => void openExternalUrl(releaseNotesUrl(next)).catch(() => {})}
               className="h-8 rounded-full px-2.5 text-[12px] font-medium text-[var(--accent)] hover:underline"
             >
-              What’s new
+              {t("settings.whatsNew")}
             </button>
           )}
           {next ? (
@@ -376,37 +382,37 @@ function AppUpdateRows({
               className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${update.phase === "checking" ? "animate-spin" : ""}`} />
-              Check now
+              {t("settings.checkNow")}
             </button>
           )}
         </div>
       </SettingRow>
       <SettingRow
-        title="Update channel"
-        subtitle={`${UPDATE_CHANNEL_INFO[update.channel].description} A steadier channel never installs an older version; it takes over once it catches up.`}
+        title={t("settings.updateChannel")}
+        subtitle={`${t(UPDATE_CHANNEL_INFO[update.channel].description)} ${t("settings.channelSteadier")}`}
       >
         <div
           role="radiogroup"
-          aria-label="Update channel"
+          aria-label={t("settings.updateChannel")}
           className="inline-flex shrink-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1"
         >
-          {UPDATE_CHANNELS.map((channel) => {
-            const active = update.channel === channel;
+          {UPDATE_CHANNELS.map((option) => {
+            const active = update.channel === option;
             return (
               <button
-                key={channel}
+                key={option}
                 type="button"
                 role="radio"
                 aria-checked={active}
                 disabled={update.phase === "downloading" || update.phase === "installing"}
-                onClick={() => onChannelChange(channel)}
+                onClick={() => onChannelChange(option)}
                 className={`h-7 rounded-lg px-3 text-[12px] font-medium transition-colors disabled:opacity-50 ${
                   active
                     ? "bg-[var(--bg-elevated)] text-[var(--accent)] shadow-xs"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {UPDATE_CHANNEL_INFO[channel].label}
+                {t(UPDATE_CHANNEL_INFO[option].label)}
               </button>
             );
           })}
@@ -414,24 +420,24 @@ function AppUpdateRows({
       </SettingRow>
       {skippedVersion && (
         <SettingRow
-          title="Skipped version"
-          subtitle={`Version ${skippedVersion} is not offered in the sidebar. Newer versions still are.`}
+          title={t("settings.skippedVersion")}
+          subtitle={t("settings.skippedVersionHint", { version: skippedVersion })}
         >
           <button
             type="button"
             onClick={() => onSkippedVersionChange("")}
             className="inline-flex h-8 shrink-0 items-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
           >
-            Offer it again
+            {t("settings.offerAgain")}
           </button>
         </SettingRow>
       )}
       <SettingRow
-        title="Check for app updates automatically"
-        subtitle="Looks shortly after launch and every 6 hours. Nothing installs until you choose to."
+        title={t("settings.autoCheck")}
+        subtitle={t("settings.autoCheckHint")}
       >
         <ToggleSwitch
-          label="Check for app updates automatically"
+          label={t("settings.autoCheck")}
           checked={autoCheck}
           onChange={onAutoCheckChange}
         />
@@ -453,6 +459,7 @@ function formatBytes(bytes: number): string {
 }
 
 function DataStorageSection() {
+  const { t } = useI18n();
   const { showToast } = useToast();
   const [info, setInfo] = useState<StorageInfo | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -469,10 +476,10 @@ function DataStorageSection() {
         setLoadError(null);
       })
       .catch((err) => {
-        setLoadError(err instanceof Error ? err.message : String(err || "Could not read storage usage."));
+        setLoadError(err instanceof Error ? err.message : String(err || t("settings.storageUnreadable")));
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     refresh();
@@ -484,10 +491,10 @@ function DataStorageSection() {
       .then((res) => {
         setInfo(res);
         setLoadError(null);
-        showToast("Cover cache cleared", "success");
+        showToast(t("settings.coverCacheCleared"), "success");
       })
       .catch((err) => {
-        showToast(err instanceof Error ? err.message : "Could not clear cover cache", "error");
+        showToast(err instanceof Error ? err.message : t("settings.coverCacheClearFailed"), "error");
       })
       .finally(() => setClearing(false));
   };
@@ -501,18 +508,18 @@ function DataStorageSection() {
     <section className="border-t border-[var(--border-hairline)] pt-6">
       <div className="flex items-center justify-between">
         <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-          Data & storage
+          {t("settings.dataStorage")}
         </h2>
         <button
           type="button"
           disabled={loading}
           onClick={refresh}
-          title="Recalculate storage usage"
-          aria-label="Recalculate storage usage"
+          title={t("settings.recalculate")}
+          aria-label={t("settings.recalculate")}
           className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
         >
           <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
-          Refresh
+          {t("settings.refresh")}
         </button>
       </div>
 
@@ -521,10 +528,10 @@ function DataStorageSection() {
           <div className="flex items-center justify-between text-[13px]">
             <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
               <HardDrive className="h-4 w-4 text-[var(--accent)]" />
-              Local storage used
+              {t("settings.storageUsed")}
             </span>
             <span className="font-semibold tabular-nums text-[var(--text-primary)]">
-              {info ? formatBytes(info.totalBytes) : loadError ? "Unavailable" : "…"}
+              {info ? formatBytes(info.totalBytes) : loadError ? t("settings.unavailable") : "…"}
             </span>
           </div>
 
@@ -536,7 +543,7 @@ function DataStorageSection() {
                 onClick={refresh}
                 className="shrink-0 font-medium text-[var(--accent)] hover:underline"
               >
-                Retry
+                {t("common.retry")}
               </button>
             </div>
           )}
@@ -547,19 +554,19 @@ function DataStorageSection() {
                 {dbPct > 0 && (
                   <div
                     style={{ width: `${dbPct}%`, backgroundColor: "var(--accent)" }}
-                    title={`Library database: ${formatBytes(info.databaseBytes)}`}
+                    title={t("settings.libraryDatabaseSize", { size: formatBytes(info.databaseBytes) })}
                   />
                 )}
                 {cachePct > 0 && (
                   <div
                     style={{ width: `${cachePct}%`, backgroundColor: "var(--premium-gold)" }}
-                    title={`Cover cache: ${formatBytes(info.coverCacheBytes)}`}
+                    title={t("settings.coverCacheSize", { size: formatBytes(info.coverCacheBytes) })}
                   />
                 )}
                 {extPct > 0 && (
                   <div
                     style={{ width: `${extPct}%`, backgroundColor: "var(--chart-extensions)" }}
-                    title={`Extensions: ${formatBytes(info.extensionsBytes)}`}
+                    title={t("settings.extensionsSize", { size: formatBytes(info.extensionsBytes) })}
                   />
                 )}
               </div>
@@ -567,15 +574,15 @@ function DataStorageSection() {
               <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-[var(--text-secondary)]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
-                  Database: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.databaseBytes)}</strong>
+                  {t("settings.database")}: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.databaseBytes)}</strong>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-[var(--premium-gold)]" />
-                  Cover cache: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.coverCacheBytes)}</strong>
+                  {t("settings.coverCache")}: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.coverCacheBytes)}</strong>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full" style={{ backgroundColor: "var(--chart-extensions)" }} />
-                  Extensions: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.extensionsBytes)}</strong>
+                  {t("settings.extensions")}: <strong className="font-medium tabular-nums text-[var(--text-primary)]">{formatBytes(info.extensionsBytes)}</strong>
                 </span>
               </div>
 
@@ -587,11 +594,11 @@ function DataStorageSection() {
         </div>
 
         <SettingRow
-          title="Clear cover cache"
+          title={t("settings.clearCoverCache")}
           subtitle={
             info
-              ? `${info.coverCacheFiles.toLocaleString()} cached files (${formatBytes(info.coverCacheBytes)}). Covers re-download online; downloaded chapter illustrations stay preserved.`
-              : "Remove cached cover thumbnails while keeping downloaded chapter illustrations."
+              ? t("settings.clearCoverCacheFiles", { count: info.coverCacheFiles, size: formatBytes(info.coverCacheBytes) })
+              : t("settings.clearCoverCacheHint")
           }
         >
           <button
@@ -601,13 +608,13 @@ function DataStorageSection() {
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--danger)] hover:text-[var(--danger)] disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            {clearing ? "Clearing…" : "Clear cache"}
+            {clearing ? t("settings.clearing") : t("settings.clearCache")}
           </button>
         </SettingRow>
 
         <SettingRow
-          title="Data folder"
-          subtitle="Open the folder containing your SQLite library, backups, and installed extensions."
+          title={t("settings.dataFolder")}
+          subtitle={t("settings.dataFolderHint")}
         >
           <button
             type="button"
@@ -616,16 +623,16 @@ function DataStorageSection() {
             className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            Open folder
+            {t("settings.openFolder")}
           </button>
         </SettingRow>
       </div>
 
       {confirmClearCache && (
         <ConfirmDialog
-          title="Clear cached covers?"
-          message="Cached cover thumbnails will be removed and re-downloaded automatically when online. Illustrations used by downloaded chapters stay preserved."
-          confirmLabel="Clear cache"
+          title={t("settings.clearCoversTitle")}
+          message={t("settings.clearCoversMessage")}
+          confirmLabel={t("settings.clearCache")}
           onCancel={() => setConfirmClearCache(false)}
           onConfirm={() => {
             setConfirmClearCache(false);
@@ -638,6 +645,7 @@ function DataStorageSection() {
 }
 
 function ReaderDefaultsSection({ state }: { state: ReaderState }) {
+  const { t } = useI18n();
   const settings = state.readerSettings;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const patch = (change: Record<string, unknown>) =>
@@ -646,14 +654,14 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
   return (
     <section className="border-t border-[var(--border-hairline)] pt-6">
       <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-        Reader defaults
+        {t("settings.readerDefaults")}
       </h2>
       <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-        Synced in Android-compatible backups where supported.
+        {t("settings.readerDefaultsHint")}
       </p>
 
       <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-        <SettingRow title="Reader theme" subtitle="Auto follows the app light or dark theme.">
+        <SettingRow title={t("settings.readerTheme")} subtitle={t("settings.readerThemeHint")}>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
@@ -663,32 +671,32 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
                 settings.colorTheme === null ? "ring-2 ring-[var(--accent)]" : ""
               }`}
             >
-              Auto
+              {t("settings.auto")}
             </button>
-            {READER_THEME_SWATCHES.map((t) => (
+            {READER_THEME_SWATCHES.map((swatch) => (
               <button
-                key={t.id}
+                key={swatch.id}
                 type="button"
-                aria-pressed={settings.colorTheme === t.id}
-                onClick={() => patch({ colorTheme: t.id })}
-                style={{ backgroundColor: t.bg, color: t.fg }}
+                aria-pressed={settings.colorTheme === swatch.id}
+                onClick={() => patch({ colorTheme: swatch.id })}
+                style={{ backgroundColor: swatch.bg, color: swatch.fg }}
                 className={`h-7 rounded-lg border border-black/15 px-2.5 text-[11.5px] font-medium ${
-                  settings.colorTheme === t.id ? "ring-2 ring-[var(--accent)]" : ""
+                  settings.colorTheme === swatch.id ? "ring-2 ring-[var(--accent)]" : ""
                 }`}
               >
-                {t.label}
+                {t(swatch.label)}
               </button>
             ))}
           </div>
         </SettingRow>
 
-        <SettingRow title="Typeface" subtitle="Font family used for chapter prose.">
+        <SettingRow title={t("settings.typeface")} subtitle={t("settings.typefaceHint")}>
           <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5">
             {(
               [
-                ["DEFAULT", "Sans"],
-                ["SERIF", "Serif"],
-                ["MONOSPACE", "Mono"],
+                ["DEFAULT", t("settings.fontSans")],
+                ["SERIF", t("settings.fontSerif")],
+                ["MONOSPACE", t("settings.fontMono")],
               ] as [ReaderFont, string][]
             ).map(([f, label]) => (
               <button
@@ -708,7 +716,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
           </div>
         </SettingRow>
 
-        <SettingRow title="Reading width" subtitle="Maximum line measure on wide monitors.">
+        <SettingRow title={t("settings.readingWidth")} subtitle={t("settings.readingWidthHint")}>
           <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] p-0.5">
             {(Object.keys(READER_WIDTH_PX) as ReaderWidthPreset[]).map((preset) => (
               <button
@@ -722,21 +730,21 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {READER_WIDTH_PX[preset].label}
+                {t(READER_WIDTH_PX[preset].label)}
               </button>
             ))}
           </div>
         </SettingRow>
 
-        <SettingRow title="Default alignment" subtitle="Used unless a novel has its own alignment.">
+        <SettingRow title={t("settings.alignment")} subtitle={t("settings.alignmentHint")}>
           <div className="inline-flex items-center gap-1">
             {(
               [
-                ["AUTO", "Auto", null],
-                ["LEFT", "Left", AlignLeft],
-                ["CENTER", "Center", AlignCenter],
-                ["RIGHT", "Right", AlignRight],
-                ["JUSTIFY", "Justify", AlignJustify],
+                ["AUTO", t("settings.auto"), null],
+                ["LEFT", t("settings.alignLeft"), AlignLeft],
+                ["CENTER", t("settings.alignCenter"), AlignCenter],
+                ["RIGHT", t("settings.alignRight"), AlignRight],
+                ["JUSTIFY", t("settings.alignJustify"), AlignJustify],
               ] as const
             ).map(([a, label, Icon]) => (
               <button
@@ -758,27 +766,27 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
           </div>
         </SettingRow>
 
-        <SettingRow title="Font size" subtitle="Default reading text size (12–32px).">
+        <SettingRow title={t("settings.fontSize")} subtitle={t("settings.fontSizeHint")}>
           <InlineStepper
-            label="Font size"
+            label={t("settings.fontSize")}
             value={`${settings.fontSize}px`}
             onDec={() => patch({ fontSize: Math.max(12, settings.fontSize - 1) })}
             onInc={() => patch({ fontSize: Math.min(32, settings.fontSize + 1) })}
           />
         </SettingRow>
 
-        <SettingRow title="Line height" subtitle="Vertical rhythm between lines (1.0–3.0).">
+        <SettingRow title={t("settings.lineHeight")} subtitle={t("settings.lineHeightHint")}>
           <InlineStepper
-            label="Line height"
+            label={t("settings.lineHeight")}
             value={(settings.lineHeightTimes10 / 10).toFixed(1)}
             onDec={() => patch({ lineHeightTimes10: Math.max(10, settings.lineHeightTimes10 - 1) })}
             onInc={() => patch({ lineHeightTimes10: Math.min(30, settings.lineHeightTimes10 + 1) })}
           />
         </SettingRow>
 
-        <SettingRow title="Paragraph gap" subtitle="Space between paragraphs (0–32px).">
+        <SettingRow title={t("settings.paragraphSpacing")} subtitle={t("settings.paragraphSpacingHint")}>
           <InlineStepper
-            label="Paragraph gap"
+            label={t("settings.paragraphSpacing")}
             value={`${settings.paragraphSpacing}px`}
             onDec={() => patch({ paragraphSpacing: Math.max(0, settings.paragraphSpacing - 2) })}
             onInc={() => patch({ paragraphSpacing: Math.min(32, settings.paragraphSpacing + 2) })}
@@ -786,28 +794,28 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
         </SettingRow>
 
         <SettingRow
-          title="Auto mark as read"
-          subtitle="When scrolling automatically marks the current chapter read."
+          title={t("settings.autoMark")}
+          subtitle={t("settings.autoMarkHint")}
         >
           <select
-            aria-label="Auto mark as read strategy"
+            aria-label={t("settings.autoMarkStrategy")}
             value={settings.markAsReadStrategy}
             onChange={(e) => patch({ markAsReadStrategy: e.target.value as MarkAsReadStrategy })}
             className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
           >
-            <option value="PARAGRAPHS_FROM_END">Near end (paragraphs)</option>
-            <option value="PERCENT">Percent scrolled</option>
-            <option value="AT_END">At very end</option>
+            <option value="PARAGRAPHS_FROM_END">{t("settings.markNearEnd")}</option>
+            <option value="PERCENT">{t("settings.markPercent")}</option>
+            <option value="AT_END">{t("settings.markAtEnd")}</option>
           </select>
         </SettingRow>
 
         {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
           <SettingRow
-            title="Paragraphs from end"
-            subtitle="Marks read once within this many paragraphs of the bottom."
+            title={t("settings.paragraphsFromEnd")}
+            subtitle={t("settings.paragraphsFromEndHint")}
           >
             <InlineStepper
-              label="Paragraphs from end"
+              label={t("settings.paragraphsFromEnd")}
               value={String(settings.markAsReadParagraphsFromEnd)}
               onDec={() =>
                 patch({ markAsReadParagraphsFromEnd: Math.max(0, settings.markAsReadParagraphsFromEnd - 1) })
@@ -820,9 +828,9 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
         )}
 
         {settings.markAsReadStrategy === "PERCENT" && (
-          <SettingRow title="Read threshold" subtitle="Scroll percentage required to mark read.">
+          <SettingRow title={t("settings.readThreshold")} subtitle={t("settings.readThresholdHint")}>
             <InlineStepper
-              label="Read threshold"
+              label={t("settings.readThreshold")}
               value={`${settings.markAsReadThreshold}%`}
               onDec={() => patch({ markAsReadThreshold: Math.max(50, settings.markAsReadThreshold - 5) })}
               onInc={() => patch({ markAsReadThreshold: Math.min(100, settings.markAsReadThreshold + 5) })}
@@ -831,11 +839,11 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
         )}
 
         <SettingRow
-          title="Hide inline images"
-          subtitle="Keep chapter illustrations hidden until you click to reveal them."
+          title={t("settings.hideImages")}
+          subtitle={t("settings.hideImagesHint")}
         >
           <ToggleSwitch
-            label="Hide inline images"
+            label={t("settings.hideImages")}
             checked={settings.hideInlineImages}
             onChange={(hideInlineImages) => patch({ hideInlineImages })}
           />
@@ -845,13 +853,13 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
           title={
             <span className="inline-flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Grimoire word shimmer
+              {t("settings.shimmer")}
             </span>
           }
-          subtitle="Highlight occurrences of “grimoire” in chapter prose with an emerald wave."
+          subtitle={t("settings.shimmerHint")}
         >
           <ToggleSwitch
-            label="Grimoire word shimmer"
+            label={t("settings.shimmer")}
             checked={settings.grimoireEasterEgg}
             onChange={(grimoireEasterEgg) => patch({ grimoireEasterEgg })}
           />
@@ -872,11 +880,12 @@ function InlineStepper({
   onDec: () => void;
   onInc: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex items-center gap-1.5">
       <button
         type="button"
-        aria-label={`Decrease ${label}`}
+        aria-label={t("settings.decreaseNamed", { name: label })}
         onClick={onDec}
         className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface-hover)]"
       >
@@ -885,7 +894,7 @@ function InlineStepper({
       <span className="w-12 text-center text-[12.5px] font-medium tabular-nums">{value}</span>
       <button
         type="button"
-        aria-label={`Increase ${label}`}
+        aria-label={t("settings.increaseNamed", { name: label })}
         onClick={onInc}
         className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface-hover)]"
       >
@@ -896,18 +905,19 @@ function InlineStepper({
 }
 
 /** On the hour, plus the stored time when it is not. Times show in the system's format. */
-function preferredTimes(current: number | null): { minutes: number; label: string }[] {
+function preferredTimes(current: number | null, lang: string): { minutes: number; label: string }[] {
   const minutes = Array.from({ length: 24 }, (_, hour) => hour * 60);
   if (current != null && !minutes.includes(current)) minutes.push(current);
   return minutes
     .sort((a, b) => a - b)
     .map((m) => ({
       minutes: m,
-      label: new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+      label: new Date(2000, 0, 1, Math.floor(m / 60), m % 60).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" }),
     }));
 }
 
 function LibraryUpdatesSection({ state }: { state: ReaderState }) {
+  const { t, lang } = useI18n();
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const { showToast } = useToast();
   const [switchingTray, setSwitchingTray] = useState(false);
@@ -919,7 +929,7 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
       updateDesktopPrefs({ closeToTray });
     } catch (err) {
       void setCloseToTray(false).catch(() => {});
-      showToast(typeof err === "string" ? err : "The system tray is not available.", "error");
+      showToast(typeof err === "string" ? err : t("settings.trayUnavailable"), "error");
     } finally {
       setSwitchingTray(false);
     }
@@ -927,83 +937,83 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
   const settings = state.libraryUpdateSettings;
   const save = (change: Partial<Omit<LibraryUpdateSettings, "nextAt">>) =>
     void rpc("setLibraryUpdateSettings", change).catch(() => {});
-  const intervals = INTERVALS.some((i) => i.hours === settings.intervalHours)
-    ? INTERVALS
-    : [...INTERVALS, { hours: settings.intervalHours, label: `Every ${settings.intervalHours} hours` }];
+  const intervals = INTERVAL_HOURS.includes(settings.intervalHours)
+    ? INTERVAL_HOURS
+    : [...INTERVAL_HOURS, settings.intervalHours];
 
   return (
     <section className="border-t border-[var(--border-hairline)] pt-6">
       <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-        Library updates
+        {t("settings.libraryUpdates")}
       </h2>
       <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-        Checks run while Grimoire is open or in the system tray. A missed scheduled update runs shortly after the next launch.
+        {t("settings.libraryUpdatesHint")}
       </p>
 
       <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-        <SettingRow title="Check on launch" subtitle="Update the library a few seconds after Grimoire starts.">
-          <ToggleSwitch label="Check on launch" checked={settings.updateOnLaunch} onChange={(v) => save({ updateOnLaunch: v })} />
+        <SettingRow title={t("settings.checkOnLaunch")} subtitle={t("settings.checkOnLaunchHint")}>
+          <ToggleSwitch label={t("settings.checkOnLaunch")} checked={settings.updateOnLaunch} onChange={(v) => save({ updateOnLaunch: v })} />
         </SettingRow>
-        <SettingRow title="Automatic updates" subtitle="Update the library again on a schedule.">
-          <ToggleSwitch label="Automatic updates" checked={settings.autoUpdate} onChange={(v) => save({ autoUpdate: v })} />
+        <SettingRow title={t("settings.autoUpdates")} subtitle={t("settings.autoUpdatesHint")}>
+          <ToggleSwitch label={t("settings.autoUpdates")} checked={settings.autoUpdate} onChange={(v) => save({ autoUpdate: v })} />
         </SettingRow>
         {settings.autoUpdate && (
           <>
             <SettingRow
-              title="Frequency"
+              title={t("settings.frequency")}
               subtitle={
                 settings.preferredMinutes == null
-                  ? "Counted from the later of the last completed whole-library update or the last automatic attempt. Category updates don't move it."
-                  : "Lined up with the preferred time below. Category updates don't move it."
+                  ? t("settings.frequencyIntervalHint")
+                  : t("settings.frequencyTimeHint")
               }
             >
               <select
-                aria-label="Automatic update frequency"
+                aria-label={t("settings.frequencyAria")}
                 value={settings.intervalHours}
                 onChange={(e) => save({ intervalHours: Number(e.target.value) })}
                 className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
               >
-                {intervals.map((i) => (
-                  <option key={i.hours} value={i.hours}>
-                    {i.label}
+                {intervals.map((hours) => (
+                  <option key={hours} value={hours}>
+                    {intervalLabel(hours, t)}
                   </option>
                 ))}
               </select>
             </SettingRow>
             <SettingRow
-              title="Preferred time"
+              title={t("settings.preferredTime")}
               subtitle={
                 settings.preferredMinutes == null
-                  ? "Scheduled updates run as soon as they are due."
+                  ? t("settings.preferredTimeAny")
                   : settings.intervalHours < 24
-                    ? "Scheduled updates repeat from this time of day."
-                    : "Scheduled updates run at this time of day."
+                    ? t("settings.preferredTimeRepeat")
+                    : t("settings.preferredTimeDaily")
               }
             >
               <select
-                aria-label="Preferred update time"
+                aria-label={t("settings.preferredTimeAria")}
                 value={settings.preferredMinutes ?? ""}
                 onChange={(e) => save({ preferredMinutes: e.target.value === "" ? null : Number(e.target.value) })}
                 className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
               >
-                <option value="">Any time</option>
-                {preferredTimes(settings.preferredMinutes).map((t) => (
-                  <option key={t.minutes} value={t.minutes}>
-                    {t.label}
+                <option value="">{t("settings.anyTime")}</option>
+                {preferredTimes(settings.preferredMinutes, lang).map((time) => (
+                  <option key={time.minutes} value={time.minutes}>
+                    {time.label}
                   </option>
                 ))}
               </select>
             </SettingRow>
           </>
         )}
-        <SettingRow title="Skip completed novels" subtitle="Novels marked completed are not checked.">
-          <ToggleSwitch label="Skip completed novels" checked={settings.skipCompleted} onChange={(v) => save({ skipCompleted: v })} />
+        <SettingRow title={t("settings.skipCompleted")} subtitle={t("settings.skipCompletedHint")}>
+          <ToggleSwitch label={t("settings.skipCompleted")} checked={settings.skipCompleted} onChange={(v) => save({ skipCompleted: v })} />
         </SettingRow>
         <SettingRow
-          title="Parallel checks"
-          subtitle="Novels checked at once. Each source still gets one request at a time."
+          title={t("settings.parallelChecks")}
+          subtitle={t("settings.parallelChecksHint")}
         >
-          <div role="group" aria-label="Parallel checks" className="inline-flex items-center gap-1">
+          <div role="group" aria-label={t("settings.parallelChecks")} className="inline-flex items-center gap-1">
             {[1, 2, 4, 6, 8].map((n) => {
               const selected = settings.concurrency === n;
               return (
@@ -1011,7 +1021,7 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
                   key={n}
                   type="button"
                   aria-pressed={selected}
-                  aria-label={`${n} at once`}
+                  aria-label={t("settings.atOnce", { count: n })}
                   onClick={() => save({ concurrency: n })}
                   className={`h-7 w-7 rounded-lg border text-[12px] tabular-nums transition-colors ${
                     selected
@@ -1026,11 +1036,11 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
           </div>
         </SettingRow>
         <SettingRow
-          title="Keep running in system tray when closed"
-          subtitle="Closing the window hides it, so scheduled updates and new-chapter notifications continue. Quit from the tray icon."
+          title={t("settings.tray")}
+          subtitle={t("settings.trayHint")}
         >
           <ToggleSwitch
-            label="Keep running in system tray when closed"
+            label={t("settings.tray")}
             checked={desktopPrefs.closeToTray}
             onChange={(on) => void toggleTray(on)}
           />
@@ -1042,15 +1052,22 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
           {state.lastLibraryUpdate && (
             <span className="inline-flex items-center gap-1.5">
               <RefreshCw className="h-3 w-3" />
-              Last update{updateScopeSuffix(state.lastLibraryUpdate)}{" "}
-              {new Date(state.lastLibraryUpdate.finishedAt).toLocaleString()} ·{" "}
-              {state.lastLibraryUpdate.newChapters} new
-              {state.lastLibraryUpdate.errors > 0 ? ` · ${state.lastLibraryUpdate.errors} failed` : ""}
-              {state.lastLibraryUpdate.failed ? " · failed" : state.lastLibraryUpdate.cancelled ? " · cancelled" : ""}
+              {t("settings.lastUpdate")}
+              {updateScopeSuffix(state.lastLibraryUpdate)}{" "}
+              {new Date(state.lastLibraryUpdate.finishedAt).toLocaleString(lang)} ·{" "}
+              {t("settings.newCount", { count: state.lastLibraryUpdate.newChapters })}
+              {state.lastLibraryUpdate.errors > 0
+                ? ` · ${t("settings.failedCount", { count: state.lastLibraryUpdate.errors })}`
+                : ""}
+              {state.lastLibraryUpdate.failed
+                ? ` · ${t("settings.failed")}`
+                : state.lastLibraryUpdate.cancelled
+                  ? ` · ${t("settings.cancelled")}`
+                  : ""}
             </span>
           )}
           {settings.nextAt != null && settings.nextAt > Date.now() && (
-            <span>Next {new Date(settings.nextAt).toLocaleString()}</span>
+            <span>{t("settings.next", { time: new Date(settings.nextAt).toLocaleString(lang) })}</span>
           )}
         </div>
       )}

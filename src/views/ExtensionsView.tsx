@@ -24,6 +24,7 @@ import { EmptyState } from "../components/EmptyState";
 import { ToggleSwitch } from "./HistoryView";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { configurableSourceFor } from "../utils/sourceSettings";
+import { t as translate, useI18n, type MessageKey } from "../i18n";
 import {
   groupExtensions,
   isInstalled,
@@ -33,27 +34,28 @@ import {
   type ExtensionSection,
 } from "../utils/extensionFilters";
 
-const SECTIONS: readonly [ExtensionSection, string][] = [
-  ["ALL", "All"],
-  ["INSTALLED", "Installed"],
-  ["AVAILABLE", "Available"],
-  ["UPDATES", "Updates"],
+const SECTIONS: readonly [ExtensionSection, MessageKey][] = [
+  ["ALL", "extensions.all"],
+  ["INSTALLED", "extensions.installed"],
+  ["AVAILABLE", "extensions.available"],
+  ["UPDATES", "extensions.updates"],
 ];
 
-const ADULT_FILTERS: readonly [AdultFilter, string][] = [
-  ["ALL", "All"],
-  ["HIDE", "Hide 18+"],
-  ["ONLY", "Only 18+"],
+const ADULT_FILTERS: readonly [AdultFilter, MessageKey][] = [
+  ["ALL", "extensions.all"],
+  ["HIDE", "extensions.hideAdult"],
+  ["ONLY", "extensions.onlyAdult"],
 ];
 
-const EMPTY_SECTION: Record<ExtensionSection, { title: string; subtitle: string }> = {
-  ALL: { title: "No extensions found", subtitle: "Add a repository to discover extensions." },
-  INSTALLED: { title: "No installed extensions", subtitle: "Install one from the Available list." },
-  AVAILABLE: { title: "No available extensions", subtitle: "Add or enable a repository to discover extensions." },
-  UPDATES: { title: "Everything’s up to date", subtitle: "Installed extensions have no pending updates." },
+const EMPTY_SECTION: Record<ExtensionSection, { title: MessageKey; subtitle: MessageKey }> = {
+  ALL: { title: "extensions.emptyAll", subtitle: "extensions.emptyAllHint" },
+  INSTALLED: { title: "extensions.emptyInstalled", subtitle: "extensions.emptyInstalledHint" },
+  AVAILABLE: { title: "extensions.emptyAvailable", subtitle: "extensions.emptyAvailableHint" },
+  UPDATES: { title: "extensions.emptyUpdates", subtitle: "extensions.emptyUpdatesHint" },
 };
 
 export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl: string | null }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [section, setSection] = useState<ExtensionSection>("ALL");
   const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
@@ -120,9 +122,9 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
 
   const pickLocalExtension = async () => {
     const selected = await open({
-      title: "Open local extension manifest",
+      title: t("extensions.openManifestTitle"),
       multiple: false,
-      filters: [{ name: "Extension Manifest", extensions: ["properties"] }],
+      filters: [{ name: t("extensions.manifestFilter"), extensions: ["properties"] }],
     });
     if (typeof selected === "string" && selected) {
       rpc("loadLocalExtension", { manifestPath: selected });
@@ -134,7 +136,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
       <section key={title ?? "list"}>
         {title && (
           <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {title} ({rows.length})
+            {t("extensions.groupCount", { title, count: rows.length })}
           </h2>
         )}
         <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
@@ -159,7 +161,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
       <HeaderBar
         left={
           <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
-            Extensions
+            {t("extensions.title")}
           </h1>
         }
         right={
@@ -172,20 +174,20 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                 className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5" />
-                Update all ({updateCount})
+                {t("extensions.updateAllCount", { count: updateCount })}
               </button>
             )}
             <SearchPill
               value={query}
               onChange={setQuery}
-              placeholder="Search extensions…"
+              placeholder={t("extensions.searchPlaceholder")}
               className="w-[210px]"
             />
             <button
               ref={filterButtonRef}
               type="button"
-              title="Filter extensions"
-              aria-label="Filter extensions"
+              title={t("extensions.filter")}
+              aria-label={t("extensions.filter")}
               aria-expanded={showFilters}
               onClick={(e) => {
                 e.stopPropagation();
@@ -206,7 +208,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             </button>
             <button
               type="button"
-              title="Refresh repositories"
+              title={t("extensions.refreshRepos")}
               disabled={state.offline || state.busy}
               onClick={() => rpc("refreshRepositories")}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
@@ -215,7 +217,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             </button>
             <button
               type="button"
-              title="Repositories"
+              title={t("extensions.repositories")}
               onClick={() => setShowRepos(true)}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
@@ -228,7 +230,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
       {/* Section tabs */}
       <div
         role="tablist"
-        aria-label="Show extensions"
+        aria-label={t("extensions.show")}
         className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-6 py-2"
       >
         {SECTIONS.map(([key, label]) => (
@@ -244,7 +246,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                 : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <span>{label}</span>
+            <span>{t(label)}</span>
             <span className="text-[10.5px] opacity-70 tabular-nums">{sectionCount[key]}</span>
           </button>
         ))}
@@ -254,7 +256,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             onClick={resetFilters}
             className="ml-auto shrink-0 text-[11.5px] font-medium text-[var(--accent)] hover:underline"
           >
-            Clear filters
+            {t("extensions.clearFilters")}
           </button>
         )}
       </div>
@@ -265,17 +267,17 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
           ref={filterPanelRef}
           onClick={(e) => e.stopPropagation()}
           role="dialog"
-          aria-label="Extension filters"
+          aria-label={t("extensions.filters")}
           className="absolute right-5 top-[58px] z-30 max-h-[calc(100vh-84px)] w-[328px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl animate-modal-enter"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            Adult content
+            {t("extensions.adultContent")}
           </div>
           <div className="mt-2 flex flex-wrap gap-1.5">
             {ADULT_FILTERS.map(([key, label]) => (
               <FilterChip
                 key={key}
-                label={label}
+                label={t(label)}
                 active={adultFilter === key}
                 onClick={() => setAdultFilter(key)}
               />
@@ -286,18 +288,18 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             <>
               <div className="mt-4 flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Content languages
+                  {t("extensions.contentLanguages")}
                 </span>
                 <span className="text-[11px] text-[var(--text-muted)]">
-                  {contentLanguages.length === 0 ? "All" : `${contentLanguages.length} selected`}
+                  {contentLanguages.length === 0 ? t("common.all") : t("common.selectedCount", { count: contentLanguages.length })}
                 </span>
               </div>
               <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-secondary)]">
-                Saved. Also filters sources in Browse. Multi-language sources always show.
+                {t("extensions.savedNote")}
               </p>
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <FilterChip
-                  label="All languages"
+                  label={t("extensions.allLanguages")}
                   active={contentLanguages.length === 0}
                   onClick={() => updatePrefs({ contentLanguages: [] })}
                 />
@@ -321,7 +323,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
               onClick={resetFilters}
               className="mt-3 text-[12px] font-medium text-[var(--accent)] hover:underline"
             >
-              Reset filters
+              {t("extensions.resetFilters")}
             </button>
           )}
         </div>
@@ -339,7 +341,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
           {state.offline && (
             <div className="flex items-center gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
               <WifiOff className="h-4 w-4 shrink-0" />
-              Go online to refresh repositories and install extensions. Installed extensions still work.
+              {t("extensions.offlineNote")}
             </div>
           )}
 
@@ -347,23 +349,23 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             narrowed ? (
               <EmptyState
                 icon={SearchX}
-                title="No extensions match"
+                title={t("extensions.noMatch")}
                 subtitle={
                   query.trim()
-                    ? `Nothing matches "${query.trim()}" with the current filters.`
-                    : "Nothing matches the current filters."
+                    ? t("extensions.noMatchQuery", { query: query.trim() })
+                    : t("extensions.noMatchFilters")
                 }
-                actionLabel="Clear search and filters"
+                actionLabel={t("extensions.clearSearchAndFilters")}
                 onAction={resetFilters}
               />
             ) : (
-              <EmptyState icon={Puzzle} {...EMPTY_SECTION[section]} />
+              <EmptyState icon={Puzzle} title={t(EMPTY_SECTION[section].title)} subtitle={t(EMPTY_SECTION[section].subtitle)} />
             )
           ) : section === "ALL" ? (
             <>
-              {renderGroup("Updates", updates)}
-              {renderGroup("Installed", installedWithoutUpdates)}
-              {renderGroup("Available", available)}
+              {renderGroup(t("extensions.updates"), updates)}
+              {renderGroup(t("extensions.installed"), installedWithoutUpdates)}
+              {renderGroup(t("extensions.available"), available)}
             </>
           ) : (
             renderGroup(null, section === "INSTALLED" ? installed : section === "AVAILABLE" ? available : updates)
@@ -373,7 +375,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
           {(section === "ALL" || section === "INSTALLED") && (
             <section>
               <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                Local extension
+                {t("extensions.localExtension")}
               </h2>
               <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-3.5">
                 <div className="flex items-center gap-3 min-w-0">
@@ -382,10 +384,10 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                   </div>
                   <div className="min-w-0">
                     <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
-                      {state.localExtension ?? "No local extension open"}
+                      {state.localExtension ?? t("extensions.noLocal")}
                     </div>
                     <div className="text-[12px] text-[var(--text-secondary)]">
-                      For development: load a trusted local manifest for this session only.
+                      {t("extensions.localHint")}
                     </div>
                   </div>
                 </div>
@@ -397,7 +399,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                   className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
-                  Open manifest
+                  {t("extensions.openManifest")}
                 </button>
                 </div>
               </div>
@@ -409,7 +411,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
       {/* Repositories modal */}
       {showRepos && (
         <ModalDialog
-          title="Extension repositories"
+          title={t("extensions.reposTitle")}
           onClose={() => setShowRepos(false)}
           widthClass="w-[520px] max-w-[calc(100vw-32px)]"
         >
@@ -418,10 +420,10 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
               <div className="rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] p-4">
                 <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
                   <ShieldCheck className="h-4 w-4 text-[var(--accent)]" />
-                  Confirm repository trust
+                  {t("extensions.confirmTrust")}
                 </div>
                 <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-                  {state.pendingRepository.id} · {state.pendingRepository.extensionCount} extensions
+                  {t("extensions.repoSummary", { id: state.pendingRepository.id, count: state.pendingRepository.extensionCount })}
                 </p>
                 <code className="mt-2 block select-text break-all rounded-lg bg-black/25 px-2.5 py-1.5 text-[11px] text-[var(--text-primary)]">
                   {state.pendingRepository.fingerprint}
@@ -437,7 +439,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                     onClick={() => void rpc("cancelRepository").catch(() => {})}
                     className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px]"
                   >
-                    Cancel
+                    {t("common.cancel")}
                   </button>
                   <button
                     type="button"
@@ -448,7 +450,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                     }}
                     className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)]"
                   >
-                    Trust & add
+                    {t("extensions.trustAndAdd")}
                   </button>
                 </div>
               </div>
@@ -464,7 +466,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                       </span>
                       {repo.builtin && (
                         <span className="rounded bg-[var(--row-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                          Official
+                          {t("extensions.official")}
                         </span>
                       )}
                     </div>
@@ -476,7 +478,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                     )}
                   </div>
                   <ToggleSwitch
-                    label={`Enable repository ${repo.id}`}
+                    label={t("extensions.enableRepo", { id: repo.id })}
                     checked={repo.enabled}
                     onChange={(enabled) =>
                       void rpc("setRepositoryEnabled", { repository: repo.id, enabled }).catch(() => {})
@@ -485,7 +487,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                   {!repo.builtin && (
                     <button
                       type="button"
-                      aria-label={`Remove repository ${repo.id}`}
+                      aria-label={t("extensions.removeRepo", { id: repo.id })}
                       onClick={() => setConfirmRemoveRepo(repo.id)}
                       className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                     >
@@ -498,7 +500,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
 
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/40 p-3.5">
               <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                Add custom repository
+                {t("extensions.addCustomRepo")}
               </div>
               <div className="mt-2.5 flex flex-col gap-2">
                 <input
@@ -512,7 +514,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                   type="text"
                   value={repoKey}
                   onChange={(e) => setRepoKey(e.target.value)}
-                  placeholder="Ed25519 public key (base64)"
+                  placeholder={t("extensions.publicKeyPlaceholder")}
                   className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                 />
                 <div className="flex justify-end">
@@ -527,7 +529,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
                     }}
                     className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
                   >
-                    Verify repository
+                    {t("extensions.verifyRepo")}
                   </button>
                 </div>
               </div>
@@ -538,9 +540,9 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
 
       {confirmRemoveExt && (
         <ConfirmDialog
-          title={`Remove ${confirmRemoveExt.name}?`}
-          message="This removes the extension from Desktop. Your saved library novels and downloaded chapters stay intact."
-          confirmLabel="Remove"
+          title={t("extensions.removeTitle", { name: confirmRemoveExt.name })}
+          message={t("extensions.removeMessage")}
+          confirmLabel={t("common.remove")}
           onCancel={() => setConfirmRemoveExt(null)}
           onConfirm={() => {
             const target = confirmRemoveExt;
@@ -552,9 +554,9 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
 
       {confirmRemoveRepo && (
         <ConfirmDialog
-          title={`Remove repository "${confirmRemoveRepo}"?`}
-          message="Extensions from this repository will be unloaded immediately. Saved library books stay intact."
-          confirmLabel="Remove"
+          title={t("extensions.removeRepoTitle", { id: confirmRemoveRepo })}
+          message={t("extensions.removeRepoMessage")}
+          confirmLabel={t("common.remove")}
           onCancel={() => setConfirmRemoveRepo(null)}
           onConfirm={() => {
             const id = confirmRemoveRepo;
@@ -586,6 +588,7 @@ function ExtensionRowCard({
   settingsSourceId: string | null;
   onRequestRemove: (row: ExtensionRow) => void;
 }) {
+  const { t } = useI18n();
   const version =
     row.status === "UPDATE"
       ? `${row.installedVersion} → ${row.availableVersion}`
@@ -604,7 +607,7 @@ function ExtensionRowCard({
           <span className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{row.name}</span>
           {row.adult && (
             <span
-              title="Adult content"
+              title={t("extensions.adultContent")}
               className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--danger)]"
             >
               18+
@@ -623,7 +626,7 @@ function ExtensionRowCard({
           <div className="mt-1.5 max-w-[360px]">
             <div
               role="progressbar"
-              aria-label={`Downloading ${row.name}`}
+              aria-label={t("extensions.downloadingNamed", { name: row.name })}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={install.totalBytes > 0 ? percent : undefined}
@@ -647,7 +650,7 @@ function ExtensionRowCard({
       <div className="flex shrink-0 items-center gap-2">
         {downloading && (
           <span className="text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
-            {install.totalBytes > 0 ? `${percent}%` : "Starting…"}
+            {install.totalBytes > 0 ? `${percent}%` : t("extensions.starting")}
           </span>
         )}
         {failed && (
@@ -657,7 +660,7 @@ function ExtensionRowCard({
             onClick={startInstall}
             className="h-8 rounded-full border border-[var(--accent)]/60 px-3.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
           >
-            Retry
+            {t("common.retry")}
           </button>
         )}
         {!downloading && !failed && (row.status === "AVAILABLE" || row.status === "UPDATE") && (
@@ -667,7 +670,7 @@ function ExtensionRowCard({
             onClick={startInstall}
             className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
-            {row.status === "UPDATE" ? "Update" : "Install"}
+            {row.status === "UPDATE" ? t("extensions.update") : t("extensions.install")}
           </button>
         )}
         {settingsSourceId && !downloading && (
@@ -680,7 +683,7 @@ function ExtensionRowCard({
             onClick={() => onRequestRemove(row)}
             className="h-8 rounded-full border border-[var(--border-hairline)] px-3.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
           >
-            Remove
+            {t("common.remove")}
           </button>
         )}
       </div>
@@ -689,11 +692,12 @@ function ExtensionRowCard({
 }
 
 function SettingsButton({ name, sourceId }: { name: string; sourceId: string }) {
+  const { t } = useI18n();
   return (
     <button
       type="button"
-      title="Source settings"
-      aria-label={`${name} settings`}
+      title={t("extensions.sourceSettings")}
+      aria-label={t("extensions.settingsNamed", { name })}
       onClick={() => void rpc("openSourceSettings", { sourceId }).catch(() => {})}
       className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
     >
@@ -710,8 +714,9 @@ function installPercent(install: ExtensionInstallProgress): number {
 function installLabel(install: ExtensionInstallProgress): string {
   const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
   return install.totalBytes > 0
-    ? `${mb(install.bytesRead)} / ${mb(install.totalBytes)} MB · ${installPercent(install)}%`
-    : "Starting download…";
+    ? translate("extensions.downloadProgress", { read: mb(install.bytesRead), total: mb(install.totalBytes), percent: installPercent(install) })
+    : translate("extensions.startingDownload");
+
 }
 
 /** The repository's icon, or a language badge when there is none or it fails to load, as on Android. */

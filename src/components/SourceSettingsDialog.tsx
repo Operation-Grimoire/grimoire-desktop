@@ -5,6 +5,7 @@ import { rpc } from "../api/client";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { useI18n } from "../i18n";
 import { defaultNote, hasStoredValues, isDirty, pruneDrafts, shownValue } from "../utils/sourceSettings";
 
 const INPUT =
@@ -17,6 +18,7 @@ const SMALL_BUTTON =
  * switches apply at once, text is saved with Enter or Save, and "Test configuration" checks what is saved.
  */
 export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettingsPanel; offline: boolean }) {
+  const { t } = useI18n();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [pending, setPending] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -74,18 +76,18 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
         className={SMALL_BUTTON}
       >
         <RotateCcw className="h-3.5 w-3.5" />
-        Reset to defaults
+        {t("sourceSettings.resetDefaults")}
       </button>
       {panel.canValidate && (
         <button
           type="button"
           disabled={offline || testing || dirty || pending != null}
-          title={offline ? "Go online to test" : dirty ? "Save your changes to test them" : undefined}
+          title={offline ? t("sourceSettings.goOnlineToTest") : dirty ? t("sourceSettings.saveToTest") : undefined}
           onClick={() => void rpc("validateSourceSettings", { sourceId }).catch(() => {})}
           className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
         >
           {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {testing ? "Checking…" : "Test configuration"}
+          {testing ? t("sourceSettings.checking") : t("sourceSettings.test")}
         </button>
       )}
     </>
@@ -93,7 +95,7 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
 
   return (
     <>
-      <ModalDialog title={`${panel.name} settings`} onClose={close} footer={footer} widthClass="w-[520px] max-w-[calc(100vw-32px)]"
+      <ModalDialog title={t("sourceSettings.title", { source: panel.name })} onClose={close} footer={footer} widthClass="w-[520px] max-w-[calc(100vw-32px)]"
         dataAttributes={{ "data-source-settings": sourceId }}
       >
         <div className="flex flex-col gap-4">
@@ -105,7 +107,7 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
           )}
 
           {panel.fields.length === 0 ? (
-            <p className="py-6 text-center text-[13px] text-[var(--text-secondary)]">This source has no settings.</p>
+            <p className="py-6 text-center text-[13px] text-[var(--text-secondary)]">{t("sourceSettings.empty")}</p>
           ) : (
             <div className="flex flex-col divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
               {panel.fields.map((field) => (
@@ -142,9 +144,9 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
       </ModalDialog>
       {confirmReset && (
         <ConfirmDialog
-          title={`Reset ${panel.name} settings?`}
-          message="Every setting of this source goes back to its default, including saved passwords and tokens."
-          confirmLabel="Reset to defaults"
+          title={t("sourceSettings.resetTitle", { source: panel.name })}
+          message={t("sourceSettings.resetMessage")}
+          confirmLabel={t("sourceSettings.resetDefaults")}
           onCancel={() => setConfirmReset(false)}
           onConfirm={() => {
             setConfirmReset(false);
@@ -178,6 +180,7 @@ function SettingRow({
   onToggle: (checked: boolean) => void;
   onReset: () => void;
 }) {
+  const { t } = useI18n();
   const inputId = useId();
   const noteId = useId();
   const [reveal, setReveal] = useState(false);
@@ -193,7 +196,7 @@ function SettingRow({
       onClick={onReset}
       className="text-[11.5px] font-medium text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-40"
     >
-      {field.type === "PASSWORD" ? "Clear" : "Reset"}
+      {field.type === "PASSWORD" ? t("sourceSettings.clear") : t("sourceSettings.reset")}
     </button>
   );
 
@@ -249,7 +252,7 @@ function SettingRow({
           autoComplete="off"
           spellCheck={false}
           value={shownValue(field, draft)}
-          placeholder={password ? (field.hasValue ? "Type to replace" : "Not set") : field.default || undefined}
+          placeholder={password ? (field.hasValue ? t("sourceSettings.typeToReplace") : t("sourceSettings.notSet")) : field.default || undefined}
           aria-describedby={noteId}
           disabled={disabled || busy}
           onChange={(e) => onDraft(e.target.value)}
@@ -259,8 +262,8 @@ function SettingRow({
         {password && (
           <button
             type="button"
-            aria-label={reveal ? `Hide ${field.title}` : `Show ${field.title}`}
-            title={reveal ? "Hide" : "Show"}
+            aria-label={reveal ? t("sourceSettings.hideNamed", { name: field.title }) : t("sourceSettings.showNamed", { name: field.title })}
+            title={reveal ? t("sourceSettings.hide") : t("sourceSettings.show")}
             onClick={() => setReveal((v) => !v)}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
@@ -275,7 +278,8 @@ function SettingRow({
             className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Save
+            {t("common.save")}
+
           </button>
         )}
       </div>

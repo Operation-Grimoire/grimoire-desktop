@@ -7,9 +7,11 @@ import { PitchControls, PreviewButton } from "./ReadAloudBar";
 import { SettingRow } from "./SettingRow";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { languageLabel, VoiceSelect } from "./VoiceSelect";
+import { useI18n } from "../i18n";
 
 /** Read-aloud settings: playback, and a voice for each language in the library. */
 export function ReadAloudSection({ state }: { state: ReaderState }) {
+  const { t } = useI18n();
   const [prefs, updatePrefs] = useDesktopPrefs();
   const voices = useSpeechVoices();
   const previewKey = useReadAloud()?.previewKey ?? null;
@@ -26,13 +28,13 @@ export function ReadAloudSection({ state }: { state: ReaderState }) {
 
   return (
     <section className="border-t border-[var(--border-hairline)] pt-6">
-      <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">Read aloud</h2>
-      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">Uses the voices installed on this computer.</p>
+      <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">{t("readAloud.title")}</h2>
+      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">{t("readAloud.sectionDescription")}</p>
 
       <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-        <SettingRow title="Speech speed" subtitle="How fast chapters are read.">
+        <SettingRow title={t("readAloud.speed")} subtitle={t("readAloud.speedSummary")}>
           <select
-            aria-label="Speech speed"
+            aria-label={t("readAloud.speed")}
             value={prefs.ttsRate}
             onChange={(e) => updatePrefs({ ttsRate: Number(e.target.value) })}
             className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
@@ -44,35 +46,36 @@ export function ReadAloudSection({ state }: { state: ReaderState }) {
             ))}
           </select>
         </SettingRow>
-        <SettingRow title="Pitch" subtitle="Raise or lower the voice (0.50–2.00×).">
+        <SettingRow title={t("readAloud.pitch")} subtitle={t("readAloud.pitchSummary")}>
           <PitchControls
             value={prefs.ttsPitch}
             onChange={(ttsPitch) => updatePrefs({ ttsPitch })}
             buttonClass="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-30"
           />
         </SettingRow>
-        <SettingRow title="Auto-advance to next chapter" subtitle="Keep reading into the next chapter when one finishes.">
+        <SettingRow title={t("readAloud.autoAdvance")} subtitle={t("readAloud.autoAdvanceSummary")}>
           <ToggleSwitch
-            label="Auto-advance to next chapter"
+            label={t("readAloud.autoAdvance")}
             checked={prefs.ttsAutoAdvance}
             onChange={(ttsAutoAdvance) => updatePrefs({ ttsAutoAdvance })}
           />
         </SettingRow>
         {[...languages, FALLBACK_VOICE_KEY].map((lang) => {
-          const name = lang === FALLBACK_VOICE_KEY ? "Default" : languageLabel(lang);
+          const name = lang === FALLBACK_VOICE_KEY ? t("readAloud.defaultVoice") : languageLabel(lang);
           return (
             <SettingRow
               key={lang || "fallback"}
-              title={`Voice: ${name}`}
+              title={t("readAloud.voiceFor", { name })}
               subtitle={
                 lang === FALLBACK_VOICE_KEY
-                  ? "Reads novels without a known language, and its own language until you pick a voice for it."
-                  : "Reads novels in this language."
+                  ? t("readAloud.fallbackVoiceSummary")
+                  : t("readAloud.languageVoiceSummary")
               }
             >
               <div className="flex shrink-0 items-center gap-2">
                 <VoiceSelect
-                  label={`Voice for ${name}`}
+                  label={t("readAloud.voiceForAria", { name })}
+
                   voices={voices}
                   lang={lang}
                   prefs={prefs}

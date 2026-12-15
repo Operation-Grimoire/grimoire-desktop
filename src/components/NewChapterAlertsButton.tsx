@@ -3,18 +3,21 @@ import { Bell, BellRing } from "lucide-react";
 import type { SavedBook } from "../api/types";
 import { rpc } from "../api/client";
 import { ToggleSwitch } from "../views/HistoryView";
+import { useI18n, type MessageKey } from "../i18n";
 
 type AlertKey = "notify" | "notifyLocked" | "autoDownload";
 
-const ROWS: { key: AlertKey; title: string; hint: string }[] = [
-  { key: "notify", title: "Notify", hint: "When a library update finds new chapters." },
-  { key: "notifyLocked", title: "Notify about locked chapters", hint: "Paid or not yet released chapters." },
-  { key: "autoDownload", title: "Download automatically", hint: "Save new chapters after each library update." },
+const ROWS: { key: AlertKey; title: MessageKey; hint: MessageKey }[] = [
+  { key: "notify", title: "alerts.notify", hint: "alerts.notifyHint" },
+  { key: "notifyLocked", title: "alerts.notifyLocked", hint: "alerts.notifyLockedHint" },
+  { key: "autoDownload", title: "alerts.autoDownload", hint: "alerts.autoDownloadHint" },
 ];
 
 /** Android's per-novel "New chapters" settings; library updates act on them. */
 export function NewChapterAlertsButton({ book }: { book: SavedBook }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
+
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -59,20 +62,21 @@ export function NewChapterAlertsButton({ book }: { book: SavedBook }) {
         }`}
       >
         <Icon className="h-3.5 w-3.5" />
-        New chapters
+        {t("alerts.title")}
       </button>
       {open && (
         <div
           ref={panelRef}
           role="dialog"
-          aria-label="New chapters"
+          aria-label={t("alerts.title")}
           className="absolute left-0 top-11 z-30 w-[300px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl"
         >
           {ROWS.map((row) => (
             <div key={row.key} className="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2">
               <div className="min-w-0">
-                <div className="text-[13px] font-medium text-[var(--text-primary)]">{row.title}</div>
-                <div className="text-[11.5px] text-[var(--text-secondary)]">{row.hint}</div>
+                <div className="text-[13px] font-medium text-[var(--text-primary)]">{t(row.title)}</div>
+                <div className="text-[11.5px] text-[var(--text-secondary)]">{t(row.hint)}</div>
+
               </div>
               <ToggleSwitch
                 label={row.title}

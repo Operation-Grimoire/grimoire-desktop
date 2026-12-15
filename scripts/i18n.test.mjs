@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { en } from "../src/i18n/en.ts";
+import { formatMessage, interpolate, placeholdersOf, selectPlural, translate } from "../src/i18n/format.ts";
+import {
+  LOCALES,
+  htmlLangOf,
+  isLocaleCode,
+  isRtlLocale,
+  matchLocale,
+  nativeLocaleName,
+  normalizeAppLocale,
+  resolveLocale,
+  resolveSystemLocale,
+} from "../src/i18n/locales.ts";
+import { getActiveLocale, setActiveLocale, t, tEnglish } from "../src/i18n/runtime.ts";
+import { GUIDED_TOURS } from "../src/utils/guidedTours.ts";
+import { ONBOARDING_STEP_TITLES } from "../src/utils/onboarding.ts";
+import { androidFolder, androidText, convertPlaceholders, parseAndroidStrings } from "./i18n-sync.mjs";
+
+const i18nDir = join(dirname(fileURLToPath(import.meta.url)), "../src/i18n");
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const TRANSLATED = LOCALES.filter((l) => l.code !== "en").map((l) => l.code);
+const PLURAL_CATEGORIES = new Set(["zero", "one", "two", "few", "many", "other"]);
+
+test("ships Android's AppLocale list: English plus 18 translations", () => {
+  assert.deepEqual(
+    LOCALES.map((l) => l.code),
+    ["en", "in", "de", "es", "fr", "it", "pl", "pt-BR", "vi", "tr", "ru", "uk", "ar", "hi", "th", "ja", "ko", "zh", "zh-TW"],
+  );
+  assert.equal(TRANSLATED.length, 18);
+  for (const { code, nativeName } of LOCALES) {
+    assert.ok(nativeName.trim(), code);
+    assert.equal(nativeLocaleName(code), nativeName);
+  }
+  assert.equal(htmlLangOf("in"), "id");
+  assert.equal(htmlLangOf("zh"), "zh-CN");
+  assert.equal(htmlLangOf("zh-TW"), "zh-TW");
+});
+
+test("a stored preference is a shipped code or system", () => {
+  assert.equal(normalizeAppLocale("de"), "de");
+  assert.equal(normalizeAppLocale("pt-BR"), "pt-BR");
+  assert.equal(normalizeAppLocale("system"), "system");
+  for (const bad of ["xx", "", null, undefined, 3, "DE", "pt"]) assert.equal(normalizeAppLocale(bad), "system", String(bad));
+  assert.equal(isLocaleCode("zh-TW"), true);
+  assert.equal(isLocaleCode("zh-CN"), false);
+});
+
+test("system languages map onto shipped locales", () => {
+  assert.equal(matchLocale("en-US"), "en");
+  assert.equal(matchLocale("de-AT"), "de");
+  assert.equal(matchLocale("fr_CA"), "fr");
+  assert.equal(matchLocale("pt-BR"), "pt-BR");
+  assert.equal(matchLocale("pt-PT"), "pt-BR");
+  assert.equal(matchLocale("pt"), "pt-BR");
+  assert.equal(matchLocale("id-ID"), "in");
+  assert.equal(matchLocale("in"), "in");
+  assert.equal(matchLocale("zh-TW"), "zh-TW");
+  assert.equal(matchLocale("zh-HK"), "zh-TW");
+  assert.equal(matchLocale("zh-MO"), "zh-TW");
+  assert.equal(matchLocale("zh-Hant"), "zh-TW");
+  assert.equal(matchLocale("zh-Hant-CN"), "zh-TW");
+  assert.equal(matchLocale("zh-CN"), "zh");
+  assert.equal(matchLocale("zh-Hans-HK"), "zh");
+  assert.equal(matchLocale("zh-SG"), "zh");
+  assert.equal(matchLocale("zh"), "zh");
+  assert.equal(matchLocale("xx-YY"), null);
+  assert.equal(matchLocale(""), null);
+});
+
+test("system resolution takes the first shipped language, else English", () => {
+  assert.equal(resolveSystemLocale(["xx", "nl-NL", "ja-JP", "de"]), "ja");
+  assert.equal(resolveSystemLocale(["nl", "sv"]), "en");
+  assert.equal(resolveSystemLocale([]), "en");
+  assert.equal(resolveSystemLocale(undefined), "en");
+  assert.equal(resolveLocale("system", ["ru-RU"]), "ru");
+  assert.equal(resolveLocale("ko", ["ru-RU"]), "ko");
+  assert.equal(resolveLocale("bogus", ["uk"]), "uk");
+});
+
+test("Arabic is the right-to-left locale", () => {
+  assert.equal(isRtlLocale("ar"), true);
+  assert.equal(isRtlLocale("ar-EG"), true);
+  assert.equal(isRtlLocale("he-IL"), true);
+  for (const { code } of LOCALES.filter((l) => l.code !== "ar")) assert.equal(isRtlLocale(code), false, code);
+});
+
+test("interpolation fills named and Android-style placeholders", () => {
+  assert.equal(interpolate("Hi {name}, {name}!", { name: "Ada" }), "Hi Ada, Ada!");
+  assert.equal(interpolate("Missing {gone}", { name: "x" }), "Missing {gone}");
+  assert.equal(interpolate("%s of %s", ["3", 9]), "3 of 9");
+  assert.equal(interpolate("%2$s before %1$s", ["a", "b"]), "b before a");
+  assert.equal(interpolate("100%% sure, %d", [5]), "100% sure, 5");
+  assert.equal(interpolate("No params {x}", undefined), "No params {x}");
+});
+
+test("plurals follow each language's categories", () => {
+  const ru = { one: "{count} глава", few: "{count} главы", many: "{count} глав", other: "{count} главы" };
+  assert.equal(formatMessage(ru, { count: 1 }, "ru"), "1 глава");
+  assert.equal(formatMessage(ru, { count: 3 }, "ru"), "3 главы");
+  assert.equal(formatMessage(ru, { count: 11 }, "ru"), "11 глав");
+  assert.equal(formatMessage(ru, { count: 21 }, "ru"), "21 глава");
+  const enMsg = { one: "{count} chapter", other: "{count} chapters" };
+  assert.equal(formatMessage(enMsg, { count: 1 }, "en"), "1 chapter");
+  assert.equal(formatMessage(enMsg, { count: 0 }, "en"), "0 chapters");
+  assert.equal(formatMessage(enMsg, { count: 1234 }, "en"), "1,234 chapters");
+  assert.equal(selectPlural({ zero: "none", one: "one", other: "many" }, 0, "en"), "none");
+  assert.equal(selectPlural({ other: "其他" }, 1, "ja"), "其他");
+});
+
+test("a missing or empty translation falls back to English, a missing key to itself", () => {
+  const english = { greet: "Hello {name}", items: { one: "{count} item", other: "{count} items" } };
+  assert.equal(translate({ greet: "Hallo {name}" }, english, "de", "greet", { name: "Ada" }), "Hallo Ada");
+  assert.equal(translate({}, english, "de", "greet", { name: "Ada" }), "Hello Ada");
+  assert.equal(translate({ greet: "" }, english, "de", "greet", { name: "Ada" }), "Hello Ada");
+  assert.equal(translate({}, english, "de", "items", { count: 2 }), "2 items");
+  assert.equal(translate({}, english, "de", "nope"), "nope");
+});
+
+test("runtime t follows the active locale and tEnglish stays English", () => {
+  const before = getActiveLocale();
+  try {
+    setActiveLocale({ locale: "de", catalog: { "common.cancel": "Abbrechen" } });
+    assert.equal(t("common.cancel"), "Abbrechen");
+    assert.equal(t("common.save"), en["common.save"]);
+    assert.equal(tEnglish("common.cancel"), "Cancel");
+  } finally {
+    setActiveLocale(before);
+  }
+});
+
+test("every guided tour and onboarding string is an English key", () => {
+  for (const tour of GUIDED_TOURS) {
+    for (const key of [tour.title, tour.description, tour.hint].filter(Boolean)) assert.ok(key in en, key);
+    for (const step of tour.steps) {
+      assert.ok(step.title in en, step.title);
+      assert.ok(step.body in en, step.body);
+    }
+  }
+  for (const key of Object.values(ONBOARDING_STEP_TITLES)) assert.ok(key in en, key);
+});
+
+test("English catalog is well formed", () => {
+  for (const [key, value] of Object.entries(en)) {
+    if (typeof value === "string") {
+      assert.ok(value.length > 0, key);
+      continue;
+    }
+    assert.equal(typeof value.other, "string", key);
+    for (const q of Object.keys(value)) assert.ok(PLURAL_CATEGORIES.has(q), `${key} ${q}`);
+  }
+});
+
+test("every translated catalog exists and matches English keys, shapes and placeholders", () => {
+  const files = readdirSync(join(i18nDir, "locales")).filter((f) => f.endsWith(".json")).sort();
+  assert.deepEqual(files, TRANSLATED.map((c) => `${c}.json`).sort());
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    const categories = new Set(new Intl.PluralRules(htmlLangOf(code)).resolvedOptions().pluralCategories);
+    categories.add("zero");
+    assert.ok(Object.keys(catalog).length > 300, `${code} has ${Object.keys(catalog).length} strings`);
+    for (const [key, value] of Object.entries(catalog)) {
+      const where = `${code} ${key}`;
+      assert.ok(key in en, `${where}: not in en.ts`);
+      const english = en[key];
+      assert.equal(typeof value, typeof english, `${where}: shape`);
+      if (typeof value === "string") {
+        assert.ok(value.trim().length > 0, `${where}: empty`);
+      } else {
+        assert.equal(typeof value.other, "string", `${where}: no other form`);
+        for (const [q, text] of Object.entries(value)) {
+          assert.ok(categories.has(q), `${where}: ${q} is not a plural category of ${code}`);
+          assert.ok(text.trim().length > 0, `${where}.${q}: empty`);
+        }
+      }
+      assert.deepEqual(placeholdersOf(value), placeholdersOf(english), `${where}: placeholders`);
+      assert.doesNotMatch(JSON.stringify(value), /�|\?\?\?/, `${where}: garbled`);
+    }
+  }
+});
+
+test("Desktop translations are part of their catalogs and only cover Desktop keys", () => {
+  const map = readJson(join(i18nDir, "sources/android-map.json"));
+  for (const key of Object.keys(map)) assert.ok(key in en, `android-map: ${key}`);
+  for (const code of TRANSLATED) {
+    const file = join(i18nDir, `sources/desktop/${code}.json`);
+    if (!existsSync(file)) continue;
+    const desktop = readJson(file);
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    for (const [key, value] of Object.entries(desktop)) {
+      assert.ok(!(key in map), `${code} ${key}: comes from Android`);
+      assert.deepEqual(catalog[key], value, `${code} ${key}: run npm run i18n:sync`);
+    }
+  }
+});
+
+test("the Android import reads resources as Android shows them", () => {
+  assert.equal(androidFolder("de"), "values-de");
+  assert.equal(androidFolder("pt-BR"), "values-pt-rBR");
+  assert.equal(androidFolder("zh-TW"), "values-zh-rTW");
+  assert.equal(androidText(`"Don\\'t stop"`), "Don't stop");
+  assert.equal(androidText("A &amp; B\\nC"), "A & B\nC");
+  assert.equal(androidText("\\u00e9t\\u00e9"), "été");
+  const parsed = parseAndroidStrings(`
+    <resources>
+      <!-- <string name="commented">no</string> -->
+      <string name="plain">Library</string>
+      <string name="fixed" translatable="false">Grimoire</string>
+      <string name="styled">Hello <b>world</b></string>
+      <plurals name="count"><item quantity="one">%1$d novel</item><item quantity="other">%1$d novels</item></plurals>
+    </resources>`);
+  assert.deepEqual([...parsed.keys()].sort(), ["count", "plain"]);
+  assert.deepEqual(parsed.get("count"), { one: "%1$d novel", other: "%1$d novels" });
+  assert.equal(convertPlaceholders("%1$s · %2$,d new · 50%%", ["title", "count"]), "{title} · {count} new · 50%");
+  assert.equal(convertPlaceholders("%s of %s", ["a", "b"]), "{a} of {b}");
+  assert.throws(() => convertPlaceholders("%3$s", ["a"]));
+});

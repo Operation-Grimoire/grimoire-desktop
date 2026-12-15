@@ -24,6 +24,7 @@ Grimoire checks for new versions shortly after launch and every 6 hours. When on
 - Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
 - **NovelUpdates** in the sidebar searches novelupdates.com, opens series pages (rating, genres, tags, other names, release groups and reviews), and keeps saved series. A novel's page has a NovelUpdates section that finds its series or links one by hand. Saved series and links work offline and travel in backups the way Android writes them. If NovelUpdates asks for a browser check, use **Verify in browser**.
 - Hidden shelves stay locked after restore and when Desktop restarts. Set a desktop PIN using the lock button in Library. Backup files include hidden shelf contents and should be kept private.
+- Choose the app language in Settings → Appearance, or on the first welcome screen. **System default** follows the operating system's preferred languages. Grimoire ships the same 18 translations as Android, and Arabic is laid out right to left. A string with no translation yet shows in English.
 
 ## Architecture
 
@@ -47,6 +48,22 @@ npm run tauri dev
 ```
 
 To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`. It rebuilds the Windows and Linux icons, and the macOS icon with the wider margin macOS expects.
+
+## Translations
+
+English strings live in `src/i18n/en.ts`; the compiler rejects a `t("key")` that is not there. Each `src/i18n/locales/<code>.json` is generated:
+
+- Strings that Android also shows take Android's translations. `src/i18n/sources/android-map.json` names the Android string for each of those keys.
+- Desktop-only strings take translations from `src/i18n/sources/desktop/<code>.json`.
+- Anything else falls back to English at runtime.
+
+After changing either source, regenerate the catalogs from a checkout of the Android app:
+
+```bash
+npm run i18n:sync -- --android ../grimoire/app/src/main/res
+```
+
+`npm test` checks every catalog: keys, plural forms, and placeholders that match English.
 
 ## Sync
 

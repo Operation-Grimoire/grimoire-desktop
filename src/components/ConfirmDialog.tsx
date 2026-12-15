@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useI18n } from "../i18n";
 
 /**
  * Modal confirmation: focus starts on Cancel, Tab stays inside, Escape cancels,
@@ -23,6 +24,7 @@ export function ConfirmDialog({
   /** A third, quieter choice shown on the left, e.g. "Skip this version". */
   extraAction?: { label: string; onClick: () => void };
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const messageId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -93,7 +95,8 @@ export function ConfirmDialog({
             onClick={onCancel}
             className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--row-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
           >
-            Cancel
+            {t("common.cancel")}
+
           </button>
           <button
             type="button"

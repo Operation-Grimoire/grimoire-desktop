@@ -1,136 +1,90 @@
 /**
  * Guided tours, after Android's ui/tour: plain data the overlay walks through. A step points at an
  * element tagged `data-tour="<target>"`; when that element is not on screen the popover is centered.
+ * Text is held as catalog keys and translated when shown.
  */
+import type { MessageKey } from "../i18n/en.ts";
 
 export type TourView = "LIBRARY" | "BROWSE" | "READER";
 
 export interface TourStep {
   /** `data-tour` value of the element to point at, or null for a centered popover. */
   target: string | null;
-  title: string;
-  body: string;
+  title: MessageKey;
+  body: MessageKey;
 }
 
 export interface GuidedTour {
   id: string;
-  title: string;
-  description: string;
+  title: MessageKey;
+  description: MessageKey;
   /** Bump to offer an updated tour again to people who finished an older one. */
   version: number;
   /** The screen the tour runs on, or null for anywhere with the sidebar. */
   view: TourView | null;
   /** Shown in Settings for tours that cannot open their own screen. */
-  hint?: string;
+  hint?: MessageKey;
   steps: TourStep[];
 }
 
 export const GUIDED_TOURS: GuidedTour[] = [
   {
     id: "welcome",
-    title: "Welcome tour",
-    description: "The essentials: library, browsing, sources and settings.",
+    title: "tours.welcome.title",
+    description: "tours.welcome.description",
     version: 1,
     view: null,
     steps: [
-      { target: null, title: "Welcome to Grimoire", body: "A quick tour of the essentials. It takes about 20 seconds." },
-      { target: "nav-library", title: "Your library", body: "Novels you add live here, organised into categories." },
-      { target: "nav-updates", title: "New chapters", body: "New chapters from your library show up here after an update." },
-      { target: "nav-browse", title: "Browse", body: "Find novels across your installed sources, or search them all at once." },
-      {
-        target: "nav-extensions",
-        title: "Sources & extensions",
-        body: "Sources install from here. Repositories decide which extensions are on offer.",
-      },
-      {
-        target: "nav-settings",
-        title: "Everything else",
-        body: "Appearance, reader defaults, read-aloud, backups and app updates are in Settings.",
-      },
-      { target: null, title: "You’re all set", body: "Replay any tour from Settings → Guided tours." },
+      { target: null, title: "tours.welcome.intro.title", body: "tours.welcome.intro.body" },
+      { target: "nav-library", title: "tours.welcome.library.title", body: "tours.welcome.library.body" },
+      { target: "nav-updates", title: "tours.welcome.updates.title", body: "tours.welcome.updates.body" },
+      { target: "nav-browse", title: "tours.welcome.browse.title", body: "tours.welcome.browse.body" },
+      { target: "nav-extensions", title: "tours.welcome.extensions.title", body: "tours.welcome.extensions.body" },
+      { target: "nav-settings", title: "tours.welcome.settings.title", body: "tours.welcome.settings.body" },
+      { target: null, title: "tours.welcome.done.title", body: "tours.welcome.done.body" },
     ],
   },
   {
     id: "library",
-    title: "Library tour",
-    description: "Searching, filtering, categories and bulk actions.",
+    title: "tours.library.title",
+    description: "tours.library.description",
     version: 1,
     view: "LIBRARY",
     steps: [
-      {
-        target: "library-search",
-        title: "Find and filter",
-        body: "Search your library, then sort and filter it by status, source, rating and more.",
-      },
-      {
-        target: "library-filter",
-        title: "Filter & sort",
-        body: "Unread, downloaded, completed and other filters, plus the sort order and badges.",
-      },
-      {
-        target: "library-update",
-        title: "Check for new chapters",
-        body: "Update the whole library, or just the category you’re looking at.",
-      },
-      {
-        target: "library-categories",
-        title: "Categories",
-        body: "Create and order categories here, then switch between them with the tabs.",
-      },
-      { target: "library-select", title: "Select several", body: "Select books to move, download, mark or remove them all at once." },
-      { target: "library-import", title: "Import books", body: "Add EPUB and TXT files from this computer to read offline." },
+      { target: "library-search", title: "tours.library.search.title", body: "tours.library.search.body" },
+      { target: "library-filter", title: "tours.library.filter.title", body: "tours.library.filter.body" },
+      { target: "library-update", title: "tours.library.update.title", body: "tours.library.update.body" },
+      { target: "library-categories", title: "tours.library.categories.title", body: "tours.library.categories.body" },
+      { target: "library-select", title: "tours.library.select.title", body: "tours.library.select.body" },
+      { target: "library-import", title: "tours.library.import.title", body: "tours.library.import.body" },
     ],
   },
   {
     id: "browse",
-    title: "Browse tour",
-    description: "Sources, global search and extensions.",
+    title: "tours.browse.title",
+    description: "tours.browse.description",
     version: 1,
     view: "BROWSE",
     steps: [
-      {
-        target: "browse-sources",
-        title: "Your sources",
-        body: "Pick an installed source to browse its catalog. Sources are grouped by language, as filtered in Extensions.",
-      },
-      {
-        target: "browse-pin",
-        title: "Pin favourites",
-        body: "Pin the source you are browsing so it stays at the top of the list.",
-      },
-      {
-        target: "browse-search",
-        title: "Search everywhere",
-        body: "Choose All sources in the source list to search every installed source at once.",
-      },
-      {
-        target: "nav-extensions",
-        title: "Manage extensions",
-        body: "Install, update and remove sources. A badge appears here when updates are ready.",
-      },
+      { target: "browse-sources", title: "tours.browse.sources.title", body: "tours.browse.sources.body" },
+      { target: "browse-pin", title: "tours.browse.pin.title", body: "tours.browse.pin.body" },
+      { target: "browse-search", title: "tours.browse.search.title", body: "tours.browse.search.body" },
+      { target: "nav-extensions", title: "tours.browse.extensions.title", body: "tours.browse.extensions.body" },
     ],
   },
   {
     id: "reader",
-    title: "Reader tour",
-    description: "Reader controls, appearance and read-aloud.",
+    title: "tours.reader.title",
+    description: "tours.reader.description",
     version: 1,
     view: "READER",
-    hint: "Starts the next time you open a chapter.",
+    hint: "tours.reader.hint",
     steps: [
-      {
-        target: "reader-settings",
-        title: "Make it yours",
-        body: "Change the font, text size, spacing, width and colours. Press T to open it.",
-      },
-      { target: "reader-read-aloud", title: "Read aloud", body: "Listen to the chapter with text-to-speech. Press R to start." },
-      { target: "reader-chapters", title: "Chapters", body: "Jump to any chapter of the book. Press C to open the list." },
-      { target: "reader-mark-read", title: "Mark as read", body: "Mark this chapter read or unread." },
-      {
-        target: "reader-next",
-        title: "Next chapter",
-        body: "Move on at the end of the chapter, or use the arrow keys from anywhere.",
-      },
+      { target: "reader-settings", title: "tours.reader.settings.title", body: "tours.reader.settings.body" },
+      { target: "reader-read-aloud", title: "tours.reader.readAloud.title", body: "tours.reader.readAloud.body" },
+      { target: "reader-chapters", title: "tours.reader.chapters.title", body: "tours.reader.chapters.body" },
+      { target: "reader-mark-read", title: "tours.reader.markRead.title", body: "tours.reader.markRead.body" },
+      { target: "reader-next", title: "tours.reader.next.title", body: "tours.reader.next.body" },
     ],
   },
 ];

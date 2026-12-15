@@ -35,7 +35,8 @@ import {
 } from "lucide-react";
 import type { Chapter, ChapterSort, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
-import { uniqueGenres } from "../utils/novelMeta";
+import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
+import { useI18n, type MessageKey } from "../i18n";
 import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -50,11 +51,11 @@ import { ShareNovelModal } from "../components/ShareNovelModal";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
 
-const CHAPTER_SORTS: { id: ChapterSort; label: string }[] = [
-  { id: "NUMBER_ASC", label: "Chapter # ↑" },
-  { id: "NUMBER_DESC", label: "Chapter # ↓" },
-  { id: "DATE_DESC", label: "Upload date ↓" },
-  { id: "DATE_ASC", label: "Upload date ↑" },
+const CHAPTER_SORTS: { id: ChapterSort; label: MessageKey }[] = [
+  { id: "NUMBER_ASC", label: "detail.sortNumberAsc" },
+  { id: "NUMBER_DESC", label: "detail.sortNumberDesc" },
+  { id: "DATE_DESC", label: "detail.sortDateDesc" },
+  { id: "DATE_ASC", label: "detail.sortDateAsc" },
 ];
 
 type ChapterFilter = "ALL" | "UNREAD" | "DOWNLOADED" | "LOCKED";
@@ -67,7 +68,12 @@ export function BookDetailView({
   coverBaseUrl: string | null;
 }) {
   const book = state.book;
+  const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const chapterDate = useMemo(
+    () => new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }),
+    [lang],
+  );
   const [chapterQuery, setChapterQuery] = useState("");
   const [chapterFilter, setChapterFilter] = useState<ChapterFilter>("ALL");
   const [selectMode, setSelectMode] = useState(false);
@@ -246,7 +252,7 @@ export function BookDetailView({
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
   const bookSource = state.sources.find((s) => s.sourceId === book.sourceId);
-  const sourceName = isLocal ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB") : sourceInfo?.name ?? "Source uninstalled";
+  const sourceName = isLocal ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB") : sourceInfo?.name ?? t("detail.sourceUninstalled");
   const cover = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
   const resumeChapter = orderedChapters.find((c) => c.url === book.resumeChapterUrl && !c.locked);
   const startChapter =
@@ -283,10 +289,10 @@ export function BookDetailView({
 
   const chooseCoverFile = async () => {
     const path = await openFileDialog({
-      title: "Choose a cover image",
+      title: t("detail.chooseCover"),
       multiple: false,
       directory: false,
-      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "gif"] }],
+      filters: [{ name: t("detail.images"), extensions: ["jpg", "jpeg", "png", "gif"] }],
     });
     if (typeof path !== "string") return;
     setReadingCoverFile(true);
@@ -347,7 +353,7 @@ export function BookDetailView({
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"
-              aria-label="Back"
+              aria-label={t("common.back")}
               onClick={() => rpc("back")}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
@@ -364,7 +370,7 @@ export function BookDetailView({
         right={
           <div className="flex items-center gap-1.5">
             {book.downloadedCount > 0 && (
-              <button type="button" title="Export saved chapters as EPUB" aria-label="Export saved chapters as EPUB"
+              <button type="button" title={t("detail.exportEpub")} aria-label={t("detail.exportEpub")}
                 disabled={state.busy}
                 onClick={async () => {
                   const title = book.novel.title.replace(/[<>:"/\\|?*]/g, "").trim().slice(0, 100) || "Grimoire book";
@@ -377,7 +383,7 @@ export function BookDetailView({
             )}
             <button
               type="button"
-              title="Edit metadata & cover"
+              title={t("detail.editMetadataCover")}
               onClick={openEditModal}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
@@ -387,10 +393,10 @@ export function BookDetailView({
               type="button"
               title={
                 state.offline
-                  ? "Go online to refresh"
+                  ? t("detail.goOnlineToRefresh")
                   : !sourceInfo
-                    ? "Source uninstalled"
-                    : "Refresh chapters from source"
+                    ? t("detail.sourceUninstalled")
+                    : t("detail.refreshFromSource")
               }
               disabled={state.offline || !sourceInfo || state.busy}
               onClick={() => rpc("refreshBook")}
@@ -423,7 +429,7 @@ export function BookDetailView({
               type="button"
               disabled={!cover}
               onClick={() => cover && setShowCoverLightbox(true)}
-              title={cover ? "View full cover" : undefined}
+              title={cover ? t("detail.viewFullCover") : undefined}
               className="group relative h-[228px] w-[152px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-md transition-transform duration-150 enabled:cursor-zoom-in enabled:hover:scale-[1.015] disabled:cursor-default"
             >
               <CoverImage src={cover} alt={book.novel.title} iconClassName="h-8 w-8 opacity-40" loading="eager" />
@@ -442,19 +448,19 @@ export function BookDetailView({
                       {book.novel.author}
                     </span>
                   )}
-                  <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5 capitalize">
-                    {book.novel.status.toLowerCase().replace(/_/g, " ")}
+                  <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5">
+                    {novelStatusLabel(book.novel.status) ?? t("status.unknown")}
                   </span>
                   <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5">
                     {sourceName}
                   </span>
                   <span className="rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-0.5 tabular-nums">
-                    {book.readCount}/{book.totalChapters - book.lockedCount} read
+                    {t("detail.readOf", { read: book.readCount, total: book.totalChapters - book.lockedCount })}
                   </span>
                   {book.lockedCount > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full border border-[var(--premium-gold)]/30 bg-[var(--premium-gold-soft)] px-2.5 py-0.5 text-[var(--premium-gold)] tabular-nums">
                       <Lock className="h-3 w-3" />
-                      {book.lockedCount} locked
+                      {t("detail.lockedCount", { count: book.lockedCount })}
                     </span>
                   )}
                 </div>
@@ -475,7 +481,7 @@ export function BookDetailView({
                         onClick={() => setShowAllGenres((v) => !v)}
                         className="rounded-md bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)] transition-opacity hover:opacity-85"
                       >
-                        {showAllGenres ? "Show less" : `+${genres.length - 12} more`}
+                        {showAllGenres ? t("detail.showLess") : t("detail.moreGenres", { count: genres.length - 12 })}
                       </button>
                     )}
                   </div>
@@ -492,7 +498,7 @@ export function BookDetailView({
                     className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-40"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
-                    {book.readCount > 0 || resumeChapter ? "Continue reading" : "Start reading"}
+                    {book.readCount > 0 || resumeChapter ? t("detail.continueReading") : t("detail.startReading")}
                   </button>
                 )}
 
@@ -506,7 +512,7 @@ export function BookDetailView({
                   }`}
                 >
                   <Bookmark className={`h-3.5 w-3.5 ${book.favorite ? "fill-current" : ""}`} />
-                  {book.favorite ? "In library" : "Add to library"}
+                  {book.favorite ? t("detail.inLibrary") : t("detail.addToLibrary")}
                 </button>
 
                 {book.favorite && !isLocal && <NewChapterAlertsButton book={book} />}
@@ -523,7 +529,7 @@ export function BookDetailView({
                       className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                     >
                       <Folder className="h-3.5 w-3.5" />
-                      {categoryName ?? "Category"}
+                      {categoryName ?? t("detail.category")}
                     </button>
                     {showCategoryPicker && (
                       <div className="absolute left-0 top-11 z-30 w-[190px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 text-[12.5px] shadow-2xl">
@@ -541,7 +547,7 @@ export function BookDetailView({
                             book.categoryId == null ? "font-medium text-[var(--accent)]" : ""
                           }`}
                         >
-                          <span>Uncategorized</span>
+                          <span>{t("detail.uncategorized")}</span>
                           {book.categoryId == null && <Check className="h-3.5 w-3.5" />}
                         </button>
                         {state.categories.map((cat) => (
@@ -584,12 +590,12 @@ export function BookDetailView({
                     }`}
                   >
                     <Star className={`h-3.5 w-3.5 ${book.userRating != null ? "fill-current" : ""}`} />
-                    {book.userRating != null ? `${book.userRating}/10` : "Rate"}
+                    {book.userRating != null ? t("detail.ratingOutOf", { rating: book.userRating }) : t("detail.rate")}
                   </button>
                   {showRatingPicker && (
                     <div className="absolute left-0 top-11 z-30 w-[236px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-3 shadow-2xl">
                       <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        <span>Your rating</span>
+                        <span>{t("detail.yourRating")}</span>
                         {book.userRating != null && (
                           <button
                             type="button"
@@ -603,7 +609,7 @@ export function BookDetailView({
                             }}
                             className="text-[var(--danger)] hover:underline"
                           >
-                            Clear
+                            {t("common.clear")}
                           </button>
                         )}
                       </div>
@@ -639,20 +645,20 @@ export function BookDetailView({
                   <button
                     type="button"
                     disabled={state.offline}
-                    title={state.offline ? "Go online to migrate novel" : "Migrate to another source"}
-                    aria-label="Migrate to another source"
+                    title={state.offline ? t("detail.goOnlineToMigrate") : t("detail.migrateToAnother")}
+                    aria-label={t("detail.migrateToAnother")}
                     onClick={() => setShowMigrateModal(true)}
                     className="inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
                   >
                     <ArrowLeftRight className="h-3.5 w-3.5" />
-                    Migrate
+                    {t("detail.migrate")}
                   </button>
                 )}
 
                 <button
                   type="button"
-                  title="Share card"
-                  aria-label="Share card"
+                  title={t("detail.shareCard")}
+                  aria-label={t("detail.shareCard")}
                   onClick={() => setShowShareCard(true)}
                   className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
@@ -665,8 +671,8 @@ export function BookDetailView({
                     {bookSource?.web && (
                       <button
                         type="button"
-                        title="Open in browser window"
-                        aria-label="Open in browser window"
+                        title={t("detail.openInBrowserWindow")}
+                        aria-label={t("detail.openInBrowserWindow")}
                         disabled={state.offline}
                         onClick={() => {
                           const web = bookSource.web!;
@@ -685,8 +691,8 @@ export function BookDetailView({
                     )}
                     <button
                       type="button"
-                      title="Open in browser"
-                      aria-label="Open in browser"
+                      title={t("common.openInBrowser")}
+                      aria-label={t("common.openInBrowser")}
                       onClick={() => void openExternalUrl(book.novelUrl).catch(() => {})}
                       className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                     >
@@ -694,13 +700,13 @@ export function BookDetailView({
                     </button>
                     <button
                       type="button"
-                      title="Copy source URL"
-                      aria-label="Copy source URL"
+                      title={t("detail.copySourceUrl")}
+                      aria-label={t("detail.copySourceUrl")}
                       onClick={() => {
                         void navigator.clipboard
                           .writeText(book.novelUrl)
-                          .then(() => showToast("Copied novel URL", "success"))
-                          .catch(() => showToast("Could not copy URL", "error"));
+                          .then(() => showToast(t("detail.copiedUrl"), "success"))
+                          .catch(() => showToast(t("detail.copyFailed"), "error"));
                       }}
                       className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                     >
@@ -728,7 +734,7 @@ export function BookDetailView({
                   onClick={() => setExpandedDesc((v) => !v)}
                   className="mt-2 text-[12px] font-medium text-[var(--accent)] hover:underline"
                 >
-                  {expandedDesc ? "Show less" : "Read more"}
+                  {expandedDesc ? t("detail.showLess") : t("detail.readMore")}
                 </button>
               )}
             </div>
@@ -741,7 +747,7 @@ export function BookDetailView({
             <div className="flex flex-wrap items-center gap-2.5 border-b border-[var(--border-hairline)] pb-3">
               <div className="flex items-baseline gap-2 mr-auto">
                 <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                  Chapters
+                  {t("detail.chapters")}
                 </h2>
                 <span className="text-[12px] tabular-nums text-[var(--text-muted)]">
                   {displayedChapters.length}
@@ -753,21 +759,21 @@ export function BookDetailView({
               <SearchPill
                 value={chapterQuery}
                 onChange={setChapterQuery}
-                placeholder="Filter chapters…"
+                placeholder={t("detail.filterChapters")}
                 className="w-[185px] !h-8"
               />
 
               {book.resumeChapterUrl && (
                 <button
                   type="button"
-                  title="Jump to current chapter"
-                  aria-label="Jump to current chapter"
+                  title={t("detail.jumpToCurrent")}
+                  aria-label={t("detail.jumpToCurrent")}
                   onClick={() => {
                     const idx = displayedChapters.findIndex((c) => c.url === book.resumeChapterUrl);
                     if (idx >= 0) {
                       virtualizer.scrollToIndex(idx, { align: "center" });
                     } else {
-                      showToast("Clear the chapter filter to locate the current chapter", "info");
+                      showToast(t("detail.clearFilterToLocate"), "info");
                     }
                   }}
                   className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--accent)]"
@@ -781,8 +787,8 @@ export function BookDetailView({
                 <div className="relative" onClick={(e) => e.stopPropagation()}>
                   <button
                     type="button"
-                    title="Jump to chapter number"
-                    aria-label="Jump to chapter number"
+                    title={t("detail.jumpToNumber")}
+                    aria-label={t("detail.jumpToNumber")}
                     aria-expanded={showJumpPopover}
                     onClick={() => setShowJumpPopover((v) => !v)}
                     className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
@@ -815,8 +821,8 @@ export function BookDetailView({
                           const hasFilter = chapterFilter !== "ALL" || chapterQuery.trim().length > 0;
                           showToast(
                             hasFilter
-                              ? `Chapter ${num} is hidden by your current filter`
-                              : `Chapter ${num} not found`,
+                              ? t("detail.chapterHidden", { number: num })
+                              : t("detail.chapterNotFound", { number: num }),
                             "info",
                           );
                         }
@@ -828,17 +834,17 @@ export function BookDetailView({
                         min={1}
                         step="any"
                         autoFocus
-                        aria-label="Chapter number"
+                        aria-label={t("detail.chapterNumber")}
                         value={jumpInput}
                         onChange={(e) => setJumpInput(e.target.value)}
-                        placeholder={`Ch # (1–${book.totalChapters})`}
+                        placeholder={t("detail.chapterNumberPlaceholder", { max: book.totalChapters })}
                         className="h-7 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
                       />
                       <button
                         type="submit"
                         className="h-7 shrink-0 rounded-lg bg-[var(--accent)] px-2.5 text-[11.5px] font-medium text-[var(--accent-fg)]"
                       >
-                        Go
+                        {t("detail.go")}
                       </button>
                     </form>
                   )}
@@ -848,8 +854,8 @@ export function BookDetailView({
               {/* Toggle multi-select mode */}
               <button
                 type="button"
-                title={selectMode ? "Exit chapter selection" : "Select multiple chapters"}
-                aria-label={selectMode ? "Exit chapter selection" : "Select multiple chapters"}
+                title={selectMode ? t("detail.exitSelection") : t("detail.selectMultiple")}
+                aria-label={selectMode ? t("detail.exitSelection") : t("detail.selectMultiple")}
                 aria-pressed={selectMode}
                 onClick={() => {
                   setSelectMode((v) => {
@@ -871,7 +877,7 @@ export function BookDetailView({
               </button>
 
               <select
-                aria-label="Sort chapters"
+                aria-label={t("detail.sortChapters")}
                 value={book.chapterSortOrder}
                 onChange={(e) =>
                   rpc("setBookChapterSort", {
@@ -884,7 +890,7 @@ export function BookDetailView({
               >
                 {CHAPTER_SORTS.map((s) => (
                   <option key={s.id} value={s.id} className="bg-[var(--bg-canvas)]">
-                    {s.label}
+                    {t(s.label)}
                   </option>
                 ))}
               </select>
@@ -893,7 +899,7 @@ export function BookDetailView({
               <div className="relative" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
-                  title="Bulk chapter actions"
+                  title={t("detail.bulkActions")}
                   onClick={() => setShowBulkMenu((v) => !v)}
                   className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
@@ -911,7 +917,7 @@ export function BookDetailView({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)] disabled:opacity-40"
                     >
                       <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      Download next 5 unread
+                      {t("detail.downloadNext", { count: 5 })}
                     </button>
                     <button
                       type="button"
@@ -923,7 +929,7 @@ export function BookDetailView({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)] disabled:opacity-40"
                     >
                       <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-                      Download all unread ({undownloadedUnreadUrls.length})
+                      {t("detail.downloadAllUnread", { count: undownloadedUnreadUrls.length })}
                     </button>
                     <div className="my-1 border-t border-[var(--border-hairline)]" />
                     <button
@@ -936,7 +942,7 @@ export function BookDetailView({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)] disabled:opacity-40"
                     >
                       <CheckCheck className="h-3.5 w-3.5" />
-                      Mark all read
+                      {t("detail.markAllRead")}
                     </button>
                     <button
                       type="button"
@@ -948,7 +954,7 @@ export function BookDetailView({
                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)] disabled:opacity-40"
                     >
                       <EyeOff className="h-3.5 w-3.5" />
-                      Mark all unread
+                      {t("detail.markAllUnread")}
                     </button>
                     {!isLocal && allDownloadedUrls.length > 0 && (
                       <>
@@ -962,7 +968,7 @@ export function BookDetailView({
                           className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          Delete all downloads
+                          {t("detail.deleteAllDownloads")}
                         </button>
                       </>
                     )}
@@ -976,10 +982,10 @@ export function BookDetailView({
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    ["ALL", "All", book.totalChapters],
-                    ["UNREAD", "Unread", book.unreadCount],
-                    ["DOWNLOADED", "Downloaded", book.downloadedCount],
-                    ...(book.lockedCount > 0 ? [["LOCKED", "Locked", book.lockedCount] as const] : []),
+                    ["ALL", t("detail.filterAll"), book.totalChapters],
+                    ["UNREAD", t("detail.filterUnread"), book.unreadCount],
+                    ["DOWNLOADED", t("detail.filterDownloaded"), book.downloadedCount],
+                    ...(book.lockedCount > 0 ? [["LOCKED", t("detail.filterLocked"), book.lockedCount] as const] : []),
                   ] as readonly (readonly [ChapterFilter, string, number])[]
                 ).map(([id, label, count]) => (
                   <button
@@ -1002,7 +1008,7 @@ export function BookDetailView({
               {selectMode && (
                 <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
                   <span className="font-medium tabular-nums text-[var(--accent)]">
-                    {selectedUrls.size} selected
+                    {t("common.selectedCount", { count: selectedUrls.size })}
                   </span>
                   <button
                     type="button"
@@ -1012,7 +1018,7 @@ export function BookDetailView({
                     }}
                     className="rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
                   >
-                    Select all
+                    {t("common.selectAll")}
                   </button>
                   {lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length && (
                     <>
@@ -1029,7 +1035,7 @@ export function BookDetailView({
                         }}
                         className="rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
                       >
-                        Above
+                        {t("detail.selectAbove")}
                       </button>
                       <button
                         type="button"
@@ -1044,7 +1050,7 @@ export function BookDetailView({
                         }}
                         className="rounded-md px-2 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
                       >
-                        Below
+                        {t("detail.selectBelow")}
                       </button>
                     </>
                   )}
@@ -1057,7 +1063,7 @@ export function BookDetailView({
                       }}
                       className="rounded-md px-2 py-0.5 text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
                     >
-                      Clear
+                      {t("common.clear")}
                     </button>
                   )}
                 </div>
@@ -1071,7 +1077,7 @@ export function BookDetailView({
                 const isResume = ch.url === book.resumeChapterUrl;
                 const isSelected = selectMode && selectedUrls.has(ch.url);
                 const readingIdx = readingIndex.get(ch.url) ?? -1;
-                const dateStr = ch.uploadDate > 0 ? CHAPTER_DATE.format(ch.uploadDate) : null;
+                const dateStr = ch.uploadDate > 0 ? chapterDate.format(ch.uploadDate) : null;
 
                 const toggleSelectRow = (shiftKey: boolean) => {
                   if (ch.locked) return;
@@ -1131,7 +1137,7 @@ export function BookDetailView({
                       <button
                         type="button"
                         disabled={ch.locked}
-                        aria-label={isSelected ? `Deselect ${ch.name}` : `Select ${ch.name}`}
+                        aria-label={isSelected ? t("detail.deselectNamed", { name: ch.name }) : t("detail.selectNamed", { name: ch.name })}
                         onClick={(e) => toggleSelectRow(e.shiftKey)}
                         className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[var(--accent)] disabled:opacity-25"
                       >
@@ -1180,7 +1186,7 @@ export function BookDetailView({
                       <div className="flex shrink-0 items-center gap-1">
                         <button
                           type="button"
-                          title={ch.read ? "Mark unread" : "Mark read"}
+                          title={ch.read ? t("detail.markUnread") : t("detail.markRead")}
                           onClick={() =>
                             rpc("markChaptersRead", { chapterUrls: [ch.url], read: !ch.read })
                           }
@@ -1198,7 +1204,7 @@ export function BookDetailView({
                             return (
                               <button
                                 type="button"
-                                title={isLocal ? "Saved offline" : "Saved offline (click to delete download)"}
+                                title={isLocal ? t("detail.savedOffline") : t("detail.savedOfflineDelete")}
                                 disabled={isLocal}
                                 onClick={() => setConfirmDeleteUrls([ch.url])}
                                 className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--accent)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
@@ -1210,7 +1216,7 @@ export function BookDetailView({
                           if (ch.queueStatus === "DOWNLOADING") {
                             return (
                               <span
-                                title="Downloading…"
+                                title={t("detail.downloading")}
                                 className="flex h-7 w-7 items-center justify-center text-[var(--accent)]"
                               >
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1220,7 +1226,7 @@ export function BookDetailView({
                           if (ch.queueStatus === "QUEUED") {
                             return (
                               <span
-                                title="Queued for download"
+                                title={t("detail.queued")}
                                 className="flex h-7 w-7 items-center justify-center text-[var(--text-muted)]"
                               >
                                 <Clock className="h-3.5 w-3.5" />
@@ -1230,7 +1236,7 @@ export function BookDetailView({
                           return (
                             <button
                               type="button"
-                              title={ch.queueStatus === "FAILED" ? "Download failed — click to retry" : "Download chapter"}
+                              title={ch.queueStatus === "FAILED" ? t("detail.downloadFailedRetry") : t("detail.downloadChapter")}
                               disabled={state.offline || !sourceInfo || state.busy}
                               onClick={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
                               className={`flex h-7 w-7 items-center justify-center rounded-full transition-opacity hover:bg-[var(--row-active)] disabled:opacity-20 ${
@@ -1273,7 +1279,7 @@ export function BookDetailView({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)]"
           >
             {chapterMenu.chapter.read ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            {chapterMenu.chapter.read ? "Mark unread" : "Mark read"}
+            {chapterMenu.chapter.read ? t("detail.markUnread") : t("detail.markRead")}
           </button>
 
           {chapterMenu.indexInReadingOrder > 0 && (
@@ -1290,7 +1296,7 @@ export function BookDetailView({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)]"
             >
               <CheckCheck className="h-3.5 w-3.5" />
-              Mark previous as read
+              {t("detail.markPreviousRead")}
             </button>
           )}
 
@@ -1305,7 +1311,7 @@ export function BookDetailView({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--danger)] hover:bg-[var(--danger-soft)]"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Delete download
+              {t("detail.deleteDownload")}
             </button>
           ) : (
             <button
@@ -1319,7 +1325,7 @@ export function BookDetailView({
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-[var(--row-hover)] disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Download chapter
+              {t("detail.downloadChapter")}
             </button>
           ))}
         </div>
@@ -1328,7 +1334,7 @@ export function BookDetailView({
       {/* Edit Metadata & Cover Override modal */}
       {showEditModal && (
         <ModalDialog
-          title="Edit book metadata"
+          title={t("detail.editMetadata")}
           onClose={cancelEdit}
           widthClass="w-[500px] max-w-[calc(100vw-32px)]"
           footer={
@@ -1338,7 +1344,7 @@ export function BookDetailView({
                 onClick={() => setConfirmResetOverrides(true)}
                 className="text-[12.5px] font-medium text-[var(--danger)] hover:underline"
               >
-                Reset all overrides
+                {t("detail.resetOverrides")}
               </button>
               <div className="flex gap-2">
                 <button
@@ -1347,7 +1353,7 @@ export function BookDetailView({
                   disabled={readingCoverFile}
                   className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] hover:bg-[var(--row-hover)] disabled:opacity-40"
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </button>
                 <button
                   type="button"
@@ -1355,7 +1361,7 @@ export function BookDetailView({
                   disabled={readingCoverFile}
                   className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-40"
                 >
-                  Save
+                  {t("common.save")}
                 </button>
               </div>
             </>
@@ -1363,10 +1369,10 @@ export function BookDetailView({
         >
           <div className="flex flex-col gap-3.5 text-[12.5px]">
             <p className="text-[12px] text-[var(--text-secondary)]">
-              Leave any field blank to use the source's original value. Custom values survive source refreshes.
+              {t("detail.editHint")}
             </p>
             <label className="flex flex-col gap-1">
-              <span className="text-[var(--text-secondary)]">Title</span>
+              <span className="text-[var(--text-secondary)]">{t("detail.fieldTitle")}</span>
               <input
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
@@ -1375,47 +1381,47 @@ export function BookDetailView({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[var(--text-secondary)]">Author</span>
+              <span className="text-[var(--text-secondary)]">{t("detail.fieldAuthor")}</span>
               <input
                 value={editAuthor}
                 onChange={(e) => setEditAuthor(e.target.value)}
-                placeholder={book.sourceNovel.author ?? "Unknown"}
+                placeholder={book.sourceNovel.author ?? t("detail.unknown")}
                 className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[var(--text-secondary)]">Status</span>
+              <span className="text-[var(--text-secondary)]">{t("detail.fieldStatus")}</span>
               <select
                 value={editStatus}
                 onChange={(e) => setEditStatus(e.target.value)}
                 className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
               >
                 <option value="">
-                  Source default ({book.sourceNovel.status.toLowerCase().replace(/_/g, " ")})
+                  {t("detail.sourceDefault", { status: novelStatusLabel(book.sourceNovel.status) ?? t("status.unknown") })}
                 </option>
-                <option value="ONGOING">Ongoing</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="ON_HIATUS">On hiatus</option>
-                <option value="CANCELLED">Cancelled</option>
-                <option value="UNKNOWN">Unknown</option>
+                <option value="ONGOING">{t("status.ongoing")}</option>
+                <option value="COMPLETED">{t("status.completed")}</option>
+                <option value="ON_HIATUS">{t("status.onHiatus")}</option>
+                <option value="CANCELLED">{t("status.cancelled")}</option>
+                <option value="UNKNOWN">{t("status.unknown")}</option>
               </select>
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[var(--text-secondary)]">Genres (comma-separated)</span>
+              <span className="text-[var(--text-secondary)]">{t("detail.fieldGenres")}</span>
               <input
                 value={editGenres}
                 onChange={(e) => setEditGenres(e.target.value)}
-                placeholder={book.sourceNovel.genres.join(", ") || "Fantasy, Sci-Fi"}
+                placeholder={book.sourceNovel.genres.join(", ") || t("detail.genresPlaceholder")}
                 className="h-9 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
             <div className="flex flex-col gap-1">
-              <label htmlFor="custom-cover-url" className="text-[var(--text-secondary)]">Custom cover</label>
+              <label htmlFor="custom-cover-url" className="text-[var(--text-secondary)]">{t("detail.customCover")}</label>
               <div className="flex gap-2">
                 {editCover.startsWith("data:") ? (
                   <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2">
                     <img src={editCover} alt="" className="h-7 w-5 shrink-0 rounded-sm object-cover" />
-                    <span className="truncate text-[var(--text-secondary)]">Image from a file</span>
+                    <span className="truncate text-[var(--text-secondary)]">{t("detail.imageFromFile")}</span>
                   </div>
                 ) : (
                   <input
@@ -1432,7 +1438,7 @@ export function BookDetailView({
                   onClick={() => void chooseCoverFile()}
                   className="h-9 shrink-0 rounded-lg border border-[var(--border-strong)] px-3 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
                 >
-                  {readingCoverFile ? "Reading…" : "Choose file…"}
+                  {readingCoverFile ? t("detail.reading") : t("detail.chooseFile")}
                 </button>
                 {editCover && (
                   <button
@@ -1440,18 +1446,18 @@ export function BookDetailView({
                     onClick={() => setEditCover("")}
                     className="h-9 shrink-0 rounded-lg px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
                   >
-                    Clear
+                    {t("common.clear")}
                   </button>
                 )}
               </div>
             </div>
             <label className="flex flex-col gap-1">
-              <span className="text-[var(--text-secondary)]">Synopsis</span>
+              <span className="text-[var(--text-secondary)]">{t("detail.synopsis")}</span>
               <textarea
                 rows={4}
                 value={editDesc}
                 onChange={(e) => setEditDesc(e.target.value)}
-                placeholder={book.sourceNovel.description ?? "Synopsis…"}
+                placeholder={book.sourceNovel.description ?? t("detail.synopsisPlaceholder")}
                 className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
@@ -1463,11 +1469,11 @@ export function BookDetailView({
         <ConfirmDialog
           title={
             confirmDeleteUrls.length === 1
-              ? "Delete downloaded chapter?"
-              : `Delete ${confirmDeleteUrls.length} downloaded chapters?`
+              ? t("detail.deleteDownloadTitle")
+              : t("detail.deleteDownloadsTitle", { count: confirmDeleteUrls.length })
           }
-          message="Saved offline chapter files will be removed. Reading progress stays intact."
-          confirmLabel="Delete"
+          message={t("detail.deleteDownloadsMessage")}
+          confirmLabel={t("common.delete")}
           onCancel={() => setConfirmDeleteUrls(null)}
           onConfirm={() => {
             const urls = confirmDeleteUrls;
@@ -1479,9 +1485,9 @@ export function BookDetailView({
 
       {confirmResetOverrides && (
         <ConfirmDialog
-          title="Reset all metadata overrides?"
-          message="Custom title, author, status, genres, cover URL, and synopsis will revert to the source values."
-          confirmLabel="Reset"
+          title={t("detail.resetTitle")}
+          message={t("detail.resetMessage")}
+          confirmLabel={t("detail.reset")}
           onCancel={() => setConfirmResetOverrides(false)}
           onConfirm={() => {
             setConfirmResetOverrides(false);
@@ -1540,7 +1546,7 @@ export function BookDetailView({
         return (
           <div
             role="region"
-            aria-label="Selected chapter actions"
+            aria-label={t("detail.selectionRegion")}
             className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] shadow-2xl animate-modal-enter"
           >
             <span className="px-1.5 font-semibold tabular-nums text-[var(--accent)]">
@@ -1557,7 +1563,7 @@ export function BookDetailView({
               className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
             >
               <CheckCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
-              Mark read
+              {t("detail.markRead")}
             </button>
             <button
               type="button"
@@ -1569,7 +1575,7 @@ export function BookDetailView({
               className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
             >
               <EyeOff className="h-3.5 w-3.5" />
-              Mark unread
+              {t("detail.markUnread")}
             </button>
             {!isLocal && (
               <button
@@ -1578,7 +1584,7 @@ export function BookDetailView({
                 onClick={() => {
                   void rpc("downloadChapters", { chapterUrls: downloadable })
                     .then(() => {
-                      showToast(`Queued ${downloadable.length} chapter${downloadable.length === 1 ? "" : "s"}`, "success");
+                      showToast(t("detail.queuedChapters", { count: downloadable.length }), "success");
                       finishSelection();
                     })
                     .catch(() => {});
@@ -1586,7 +1592,7 @@ export function BookDetailView({
                 className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
               >
                 <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
-                Download ({downloadable.length})
+                {t("detail.downloadCount", { count: downloadable.length })}
               </button>
             )}
             {!isLocal && downloaded.length > 0 && (
@@ -1600,12 +1606,12 @@ export function BookDetailView({
                 className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--danger)] hover:bg-[var(--danger-soft)] disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                Delete ({downloaded.length})
+                {t("detail.deleteCount", { count: downloaded.length })}
               </button>
             )}
             <button
               type="button"
-              aria-label="Clear chapter selection"
+              aria-label={t("detail.clearSelection")}
               onClick={finishSelection}
               className="ml-1 flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
             >
@@ -1618,8 +1624,8 @@ export function BookDetailView({
       {showScrollTop && (
         <button
           type="button"
-          title="Scroll to top"
-          aria-label="Scroll to top"
+          title={t("detail.scrollToTop")}
+          aria-label={t("detail.scrollToTop")}
           onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
           className="fixed bottom-6 right-7 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xl transition-transform hover:-translate-y-0.5 hover:border-[var(--accent)] hover:text-[var(--accent)] animate-modal-enter"
         >
@@ -1634,4 +1640,3 @@ export function BookDetailView({
 const CHAPTER_ROW_HEIGHT = 53;
 
 // One formatter for every row; constructing Intl formatters per row is slow.
-const CHAPTER_DATE = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });

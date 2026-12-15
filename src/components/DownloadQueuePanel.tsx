@@ -4,6 +4,7 @@ import { coverUrl, rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { EmptyState } from "./EmptyState";
 import { CoverImage } from "./CoverImage";
+import { useI18n } from "../i18n";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 const control = "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
@@ -24,6 +25,7 @@ export function DownloadQueuePanel({
   compact?: boolean;
   coverBaseUrl?: string | null;
 }) {
+  const { t } = useI18n();
   const [error, setError] = useState(false);
   const [filter, setFilter] = useState<QueueFilter>("ALL");
   const [confirmCancelAll, setConfirmCancelAll] = useState(false);
@@ -60,9 +62,9 @@ export function DownloadQueuePanel({
 
   const loadedSources = new Set(state.sources.map(source => source.sourceId));
   const counts = [
-    queue.queued ? `${queue.queued} queued` : "",
-    queue.failed ? `${queue.failed} failed` : "",
-    queue.saved ? `${queue.saved} saved` : "",
+    queue.queued ? t("queue.queuedCount", { count: queue.queued }) : "",
+    queue.failed ? t("queue.failedCount", { count: queue.failed }) : "",
+    queue.saved ? t("queue.savedCount", { count: queue.saved }) : "",
   ].filter(Boolean);
   const totalPending = queue.queued + queue.failed;
   const activeIds = queue.paused || state.offline ? [] : queue.activeIds ?? [queue.activeId];
@@ -75,7 +77,7 @@ export function DownloadQueuePanel({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[12px] text-[var(--text-secondary)]" aria-live="polite">
-          {[queue.paused ? "Paused" : state.offline ? "Offline" : "", ...counts].filter(Boolean).join(" · ") || "No chapters queued"}
+          {[queue.paused ? t("queue.paused") : state.offline ? t("queue.offline") : "", ...counts].filter(Boolean).join(" · ") || t("queue.noneQueued")}
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
           {!compact && (
@@ -93,7 +95,7 @@ export function DownloadQueuePanel({
                 onClick={() => send("retryAllFailedDownloads")}
               >
                 <RotateCcw className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-                Retry all failed
+                {t("queue.retryAllFailed")}
               </button>
               <button
                 type="button"
@@ -101,14 +103,14 @@ export function DownloadQueuePanel({
                 onClick={() => send("clearFailedDownloads")}
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Clear failed
+                {t("queue.clearFailed")}
               </button>
             </>
           )}
           {(queue.queued > 0 || queue.paused) && (
             <button type="button" className={control} onClick={() => send("pauseDownloads", { paused: !queue.paused })}>
               {queue.paused ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
-              {queue.paused ? "Resume downloads" : "Pause downloads"}
+              {queue.paused ? t("queue.resumeDownloads") : t("queue.pauseDownloads")}
             </button>
           )}
           {!compact && totalPending > 0 && (
@@ -118,7 +120,7 @@ export function DownloadQueuePanel({
               onClick={() => setConfirmCancelAll(true)}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
-              Cancel all
+              {t("queue.cancelAll")}
             </button>
           )}
         </div>
@@ -129,9 +131,9 @@ export function DownloadQueuePanel({
         <div className="flex items-center gap-1.5">
           {(
             [
-              ["ALL", "All", totalPending],
-              ["QUEUED", "Queued", queue.queued],
-              ["FAILED", "Failed", queue.failed],
+              ["ALL", t("queue.filterAll"), totalPending],
+              ["QUEUED", t("queue.filterQueued"), queue.queued],
+              ["FAILED", t("queue.filterFailed"), queue.failed],
             ] as const
           ).map(([id, label, count]) => (
             <button
@@ -152,25 +154,29 @@ export function DownloadQueuePanel({
         </div>
       )}
 
-      {error && <p role="alert" className="text-[12px] text-[var(--danger)]">Could not update the download queue.</p>}
+      {error && <p role="alert" className="text-[12px] text-[var(--danger)]">{t("queue.updateError")}</p>}
       {filteredItems.length === 0 && !compact ? (
         <EmptyState
           icon={Download}
           title={
             totalPending === 0
-              ? "No chapters queued"
+              ? t("queue.noneQueued")
               : (filter === "FAILED" && queue.failed === 0) || (filter === "QUEUED" && queue.queued === 0)
-                ? "No chapters in this filter"
-                : `No ${filter.toLowerCase()} downloads on this page`
+                ? t("queue.emptyFilter")
+                : filter === "QUEUED"
+                  ? t("queue.emptyQueuedPage")
+                  : filter === "FAILED"
+                    ? t("queue.emptyFailedPage")
+                    : t("queue.emptyAllPage")
           }
           subtitle={
             totalPending === 0
-              ? "Chapters you download for offline reading will appear here."
-              : "Switch tabs or check another page of the queue."
+              ? t("queue.emptySubtitle")
+              : t("queue.emptyFilterSubtitle")
           }
         />
       ) : filteredItems.length > 0 && (
-        <ul aria-label="Download queue" className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55">
+        <ul aria-label={t("queue.listAria")} className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55">
           {filteredItems.map(item => {
             const failed = item.status === "FAILED";
             const active = activeIds.includes(item.id);
@@ -187,24 +193,24 @@ export function DownloadQueuePanel({
                   <div className="truncate text-[12.5px] font-medium">{item.chapterTitle}</div>
                   <div className="truncate text-[11.5px] text-[var(--text-secondary)]">{item.bookTitle}</div>
                   <div className={`text-[11px] ${failed ? "text-[var(--danger)]" : active ? "text-[var(--accent)]" : "text-[var(--text-muted)]"}`}>
-                    {failed ? item.error ?? "Download failed" : active ? "Downloading…" : loadedSources.has(item.sourceId) ? "Queued" : "Waiting for source"}
+                    {failed ? item.error ?? t("queue.downloadFailed") : active ? t("queue.downloading") : loadedSources.has(item.sourceId) ? t("queue.queued") : t("queue.waitingForSource")}
                   </div>
                 </div>
                 {failed && (
-                  <button type="button" className={iconControl} title="Retry download" aria-label={`Retry ${item.chapterTitle}`}
+                  <button type="button" className={iconControl} title={t("queue.retryDownload")} aria-label={t("queue.retryNamed", { title: item.chapterTitle })}
                     disabled={state.offline}
                     onClick={() => send("retryQueuedDownload", { id: item.id })}>
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
                 {!compact && !failed && !active && item.id !== nextId && (
-                  <button type="button" className={iconControl} title="Move to top" aria-label={`Move ${item.chapterTitle} to top`}
+                  <button type="button" className={iconControl} title={t("queue.moveToTop")} aria-label={t("queue.moveNamedToTop", { title: item.chapterTitle })}
                     onClick={() => send("moveQueuedDownloadToTop", { id: item.id })}>
                     <ChevronsUp className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
-                <button type="button" className={iconControl} title={failed ? "Remove from queue" : "Cancel download"}
-                  aria-label={`${failed ? "Remove" : "Cancel"} ${item.chapterTitle}`}
+                <button type="button" className={iconControl} title={failed ? t("queue.removeFromQueue") : t("queue.cancelDownload")}
+                  aria-label={failed ? t("queue.removeNamed", { title: item.chapterTitle }) : t("queue.cancelNamed", { title: item.chapterTitle })}
                   onClick={() => send("cancelQueuedDownload", { id: item.id })}>
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
@@ -214,13 +220,13 @@ export function DownloadQueuePanel({
         </ul>
       )}
       {!compact && queue.pageCount > 1 && (
-        <nav aria-label="Download queue pages" className="flex items-center justify-end gap-2">
-          <button type="button" className={iconControl} disabled={queue.page === 0} aria-label="Previous page"
+        <nav aria-label={t("queue.pagesAria")} className="flex items-center justify-end gap-2">
+          <button type="button" className={iconControl} disabled={queue.page === 0} aria-label={t("queue.previousPage")}
             onClick={() => send("showDownloadPage", { page: queue.page - 1 })}>
             <ChevronLeft className="h-4 w-4" aria-hidden="true" />
           </button>
           <span className="text-[12px] tabular-nums text-[var(--text-secondary)]">{queue.page + 1} / {queue.pageCount}</span>
-          <button type="button" className={iconControl} disabled={queue.page + 1 >= queue.pageCount} aria-label="Next page"
+          <button type="button" className={iconControl} disabled={queue.page + 1 >= queue.pageCount} aria-label={t("queue.nextPage")}
             onClick={() => send("showDownloadPage", { page: queue.page + 1 })}>
             <ChevronRight className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -229,9 +235,9 @@ export function DownloadQueuePanel({
 
       {confirmCancelAll && (
         <ConfirmDialog
-          title="Cancel all pending downloads?"
-          message={`Remove all ${totalPending} queued and failed chapters from the download queue? Already-downloaded chapters will not be affected.`}
-          confirmLabel="Cancel all"
+          title={t("queue.cancelAllTitle")}
+          message={t("queue.cancelAllMessage", { count: totalPending })}
+          confirmLabel={t("queue.cancelAll")}
           onCancel={() => setConfirmCancelAll(false)}
           onConfirm={() => {
             setConfirmCancelAll(false);
@@ -244,19 +250,20 @@ export function DownloadQueuePanel({
 }
 
 function ConcurrencyStepper({ value, onChange }: { value: number; onChange: (count: number) => void }) {
+  const { t } = useI18n();
   const step = "flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30 disabled:hover:bg-transparent";
   return (
     <div
       role="group"
-      aria-label="Parallel downloads"
-      title="How many chapters download at the same time"
+      aria-label={t("queue.parallel")}
+      title={t("queue.parallelHint")}
       className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--border-hairline)] pl-2.5 pr-1 text-[12px] text-[var(--text-secondary)]"
     >
-      <span>Parallel downloads</span>
+      <span>{t("queue.parallel")}</span>
       <button
         type="button"
         className={step}
-        aria-label="Fewer parallel downloads"
+        aria-label={t("queue.fewerParallel")}
         disabled={value <= MIN_CONCURRENCY}
         onClick={() => onChange(value - 1)}
       >
@@ -266,7 +273,8 @@ function ConcurrencyStepper({ value, onChange }: { value: number; onChange: (cou
       <button
         type="button"
         className={step}
-        aria-label="More parallel downloads"
+        aria-label={t("queue.moreParallel")}
+
         disabled={value >= MAX_CONCURRENCY}
         onClick={() => onChange(value + 1)}
       >

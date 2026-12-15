@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { rpc } from "./client";
 import type { BrowseSource } from "./types";
+import { t } from "../i18n/runtime.ts";
 
 /** Sent when the source browser saved its cookies (and closed, unless saved on demand). */
 export interface SourceBrowserClosed {
@@ -79,7 +80,7 @@ export function sourceLoginOptions(source: BrowseSource) {
   const login = Boolean(web.loginUrl);
   return {
     url: web.loginUrl ?? web.baseUrl,
-    title: login ? `Log in to ${source.name}` : source.name,
+    title: login ? t("browse.logInTo", { name: source.name }) : source.name,
     sites: [web.site],
     purpose: (login ? "login" : "browse") as SourceBrowserPurpose,
     label: source.name,
