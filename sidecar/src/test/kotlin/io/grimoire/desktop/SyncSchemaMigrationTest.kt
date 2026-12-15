@@ -136,6 +136,10 @@ class SyncSchemaMigrationTest {
                 finish.complete(Unit)
                 model.close()
             }
+            // A closing app refuses the call, so the client does not hear a false success.
+            for (late in listOf({ model.createCategory("Late") }, { model.renameCategory(1L, "Late") })) {
+                assertEquals("Grimoire is closing", assertThrows(IllegalStateException::class.java) { late() }.message)
+            }
         }
     }
 
