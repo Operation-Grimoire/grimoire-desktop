@@ -157,7 +157,8 @@ internal fun matchMigratedReadChapters(source: SavedBook, targetChapters: List<C
     return matched.toList()
 }
 
-data class BrowseSource(val sourceId: Long, val name: String, val lang: String)
+/** [adult]: the source's `@SourceInfo` declares PARTIAL or FULL adult content, as Android reads it. */
+data class BrowseSource(val sourceId: Long, val name: String, val lang: String, val adult: Boolean = false)
 
 data class ChapterDownloadProgress(
     val key: NovelKey,
@@ -387,7 +388,7 @@ class ReaderModel(
 
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
-        .map { BrowseSource(it.sourceId, it.source.name, it.source.lang.code) }
+        .map { BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent()) }
         .sortedBy { it.name.lowercase() }
 
     /** Loads the filter list when the Browse source changes, or its extension was reloaded. */
@@ -2011,6 +2012,29 @@ class ReaderModel(
         keys.distinct().forEach { key -> setMembership(key, false) }
         val activeBook = state.value.book?.let { library.book(it.key) }
         mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
+    }
+
+    /** Android's library "Mark as read/unread": every readable chapter of each novel. */
+    fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = operate {
+        keys.forEach(::requireVisible)
+        val now = System.currentTimeMillis()
+        keys.distinct().forEach { key ->
+            val book = library.book(key) ?: return@forEach
+            // Locked chapters cannot be read; unread still clears any state they carry.
+            book.chapters.filter { !read || !it.locked }.forEach { chapter ->
+                val chapterKey = ChapterKey(key, chapter.url)
+                val input = if (read) ReadingCompletionInput.MarkRead(chapterKey, now) else ReadingCompletionInput.MarkUnread(chapterKey)
+                readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+            }
+        }
+        val activeBook = state.value.book?.let { library.book(it.key) }
+        mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
+    }
+
+    /** Queues every unlocked chapter not yet saved, for each novel; imported books are skipped. */
+    fun bulkDownloadBooks(keys: List<NovelKey>) = operate {
+        keys.forEach(::requireVisible)
+        enqueueDownloads(keys.distinct().associateWith { key -> library.book(key)?.chapters?.map { it.url }.orEmpty() })
     }
 
     fun setBookCategory(key: NovelKey, categoryId: Long?) {
