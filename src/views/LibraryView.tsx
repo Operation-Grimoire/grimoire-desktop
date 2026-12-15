@@ -46,24 +46,35 @@ import { CARD_SIZE_MIN_PX, useDesktopPrefs, type CardSizePreset } from "../utils
 import {
   LIBRARY_ADULT_FILTERS,
   LIBRARY_SORTS,
+  LIBRARY_STATUSES,
   LIBRARY_TYPES,
+  RATING_MAX,
+  RATING_MIN,
   bookType,
+  cycleStatus,
   filterLibrary,
   inLibraryTab,
+  ratingRangeActive,
+  statusState,
   totalOf,
   unreadOf,
   type LibraryAdultFilter,
   type LibrarySort,
   type LibraryTab,
   type LibraryTypeFilter,
+  type TriState,
 } from "../utils/libraryFilters";
 import { open } from "@tauri-apps/plugin-dialog";
 
 const LIBRARY_VIEW_KEY = "grimoire.library-view";
-const LIBRARY_STATUSES = ["ALL", "ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;
 const TYPE_LABELS: Record<LibraryTypeFilter, string> = { ALL: "All types", WEB: "Web novels", EPUB: "EPUB", TXT: "TXT" };
 const ADULT_LABELS: Record<LibraryAdultFilter, string> = { ANY: "Any content", HIDE: "Hide 18+", ONLY: "Only 18+" };
-const MIN_RATINGS = [0, 7, 8, 9] as const;
+const RATING_STEPS = Array.from({ length: RATING_MAX - RATING_MIN + 1 }, (_, i) => RATING_MIN + i);
+
+const statusList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((s): s is string => (LIBRARY_STATUSES as readonly string[]).includes(s)) : [];
+const ratingStep = (value: unknown): number | null =>
+  typeof value === "number" && Number.isInteger(value) && value >= RATING_MIN && value <= RATING_MAX ? value : null;
 
 function bookKey(book: Pick<SavedBook, "sourceId" | "novelUrl">): string {
   return `${book.sourceId}:${book.novelUrl}`;
@@ -91,10 +102,13 @@ function readLibraryView() {
       notifyOnly: saved.notifyOnly === true,
       autoDownloadOnly: saved.autoDownloadOnly === true,
       adultFilter: LIBRARY_ADULT_FILTERS.find((value) => value === saved.adultFilter) ?? "ANY",
-      statusFilter: LIBRARY_STATUSES.find((value) => value === saved.statusFilter) ?? "ALL",
+      // Older saves kept one status and a minimum rating; they become an include list and a range.
+      statusInclude: Array.isArray(saved.statusInclude) ? statusList(saved.statusInclude) : statusList([saved.statusFilter]),
+      statusExclude: statusList(saved.statusExclude),
       typeFilter: LIBRARY_TYPES.find((value) => value === saved.typeFilter) ?? "ALL",
       sourceFilter: typeof saved.sourceFilter === "string" ? saved.sourceFilter : "ALL",
-      minRating: MIN_RATINGS.includes(saved.minRating) ? (saved.minRating as number) : 0,
+      ratingMin: ratingStep(saved.ratingMin) ?? ratingStep(saved.minRating) ?? RATING_MIN,
+      ratingMax: ratingStep(saved.ratingMax) ?? RATING_MAX,
       viewMode: saved.viewMode === "LIST" ? "LIST" as const : "GRID" as const,
     };
   } catch {
@@ -122,10 +136,12 @@ export function LibraryView({
   const [notifyOnly, setNotifyOnly] = useState(savedView?.notifyOnly ?? false);
   const [autoDownloadOnly, setAutoDownloadOnly] = useState(savedView?.autoDownloadOnly ?? false);
   const [adultFilter, setAdultFilter] = useState<LibraryAdultFilter>(savedView?.adultFilter ?? "ANY");
-  const [statusFilter, setStatusFilter] = useState<string>(savedView?.statusFilter ?? "ALL");
+  const [statusInclude, setStatusInclude] = useState<string[]>(savedView?.statusInclude ?? []);
+  const [statusExclude, setStatusExclude] = useState<string[]>(savedView?.statusExclude ?? []);
   const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>(savedView?.typeFilter ?? "ALL");
   const [sourceFilter, setSourceFilter] = useState<string>(savedView?.sourceFilter ?? "ALL");
-  const [minRating, setMinRating] = useState<number>(savedView?.minRating ?? 0);
+  const [ratingMin, setRatingMin] = useState<number>(Math.min(savedView?.ratingMin ?? RATING_MIN, savedView?.ratingMax ?? RATING_MAX));
+  const [ratingMax, setRatingMax] = useState<number>(savedView?.ratingMax ?? RATING_MAX);
   const [viewMode, setViewMode] = useState<"GRID" | "LIST">(savedView?.viewMode ?? "GRID");
   const [showFilters, setShowFilters] = useState(false);
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
@@ -268,10 +284,12 @@ export function LibraryView({
         notifyOnly,
         autoDownloadOnly,
         adultFilter,
-        statusFilter,
+        statusInclude,
+        statusExclude,
         typeFilter,
         sourceFilter,
-        minRating,
+        ratingMin,
+        ratingMax,
         viewMode,
       }));
     } catch {
@@ -286,10 +304,12 @@ export function LibraryView({
     notifyOnly,
     autoDownloadOnly,
     adultFilter,
-    statusFilter,
+    statusInclude,
+    statusExclude,
     typeFilter,
     sourceFilter,
-    minRating,
+    ratingMin,
+    ratingMax,
     viewMode,
   ]);
 
@@ -311,10 +331,10 @@ export function LibraryView({
     (notifyOnly ? 1 : 0) +
     (autoDownloadOnly ? 1 : 0) +
     (adultFilter !== "ANY" ? 1 : 0) +
-    (statusFilter !== "ALL" ? 1 : 0) +
+    (statusInclude.length + statusExclude.length > 0 ? 1 : 0) +
     (typeFilter !== "ALL" ? 1 : 0) +
     (sourceFilter !== "ALL" ? 1 : 0) +
-    (minRating > 0 ? 1 : 0);
+    (ratingRangeActive(ratingMin, ratingMax) ? 1 : 0);
 
   const hiddenCategories = useMemo(() => new Set(state.categories.filter((c) => c.isHidden).map((c) => c.id)), [state.categories]);
   const adultSourceIds = useMemo(
@@ -337,10 +357,12 @@ export function LibraryView({
         downloadedOnly,
         notifyOnly,
         autoDownloadOnly,
-        status: statusFilter,
+        statusInclude,
+        statusExclude,
         type: typeFilter,
         source: sourceFilter,
-        minRating,
+        ratingMin,
+        ratingMax,
         adult: adultFilter,
         adultSourceIds,
         query,
@@ -357,10 +379,12 @@ export function LibraryView({
       downloadedOnly,
       notifyOnly,
       autoDownloadOnly,
-      statusFilter,
+      statusInclude,
+      statusExclude,
       typeFilter,
       sourceFilter,
-      minRating,
+      ratingMin,
+      ratingMax,
       adultFilter,
       adultSourceIds,
       query,
@@ -398,10 +422,12 @@ export function LibraryView({
     setNotifyOnly(false);
     setAutoDownloadOnly(false);
     setAdultFilter("ANY");
-    setStatusFilter("ALL");
+    setStatusInclude([]);
+    setStatusExclude([]);
     setTypeFilter("ALL");
     setSourceFilter("ALL");
-    setMinRating(0);
+    setRatingMin(RATING_MIN);
+    setRatingMax(RATING_MAX);
   };
 
   async function chooseBook() {
@@ -620,26 +646,53 @@ export function LibraryView({
             ))}
           </div>
 
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {MIN_RATINGS.map((r) => (
-              <FilterChip
-                key={r}
-                label={r === 0 ? "Any rating" : `${r}+ ★`}
-                active={minRating === r}
-                onClick={() => setMinRating(r)}
+          <div className="mt-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Your rating</span>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {ratingRangeActive(ratingMin, ratingMax) ? "Unrated novels hidden" : "Any rating"}
+              </span>
+            </div>
+            <div className="mt-1.5 flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+              <RatingSelect
+                label="Lowest rating"
+                value={ratingMin}
+                onChange={(value) => {
+                  setRatingMin(value);
+                  if (value > ratingMax) setRatingMax(value);
+                }}
               />
-            ))}
+              <span aria-hidden>to</span>
+              <RatingSelect
+                label="Highest rating"
+                value={ratingMax}
+                onChange={(value) => {
+                  setRatingMax(value);
+                  if (value < ratingMin) setRatingMin(value);
+                }}
+              />
+            </div>
           </div>
 
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {LIBRARY_STATUSES.map((st) => (
-              <FilterChip
-                key={st}
-                label={st === "ALL" ? "Any status" : st.toLowerCase().replace("_", " ")}
-                active={statusFilter === st}
-                onClick={() => setStatusFilter(st)}
-              />
-            ))}
+          <div className="mt-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Status</span>
+              <span className="text-[11px] text-[var(--text-muted)]">Click to include, again to exclude</span>
+            </div>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {LIBRARY_STATUSES.map((st) => (
+                <TriStateChip
+                  key={st}
+                  label={st.toLowerCase().replace("_", " ")}
+                  state={statusState(st, statusInclude, statusExclude)}
+                  onClick={() => {
+                    const next = cycleStatus(st, statusInclude, statusExclude);
+                    setStatusInclude(next.include);
+                    setStatusExclude(next.exclude);
+                  }}
+                />
+              ))}
+            </div>
           </div>
 
           {librarySources.length > 1 && (
@@ -1517,6 +1570,48 @@ function CategoryTab({
     >
       <span>{label}</span>
       <span className="text-[10.5px] opacity-70 tabular-nums">{count}</span>
+    </button>
+  );
+}
+
+function RatingSelect({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className="h-7 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[11.5px] font-medium text-[var(--text-primary)] tabular-nums focus:border-[var(--accent)] focus:outline-none"
+    >
+      {RATING_STEPS.map((step) => (
+        <option key={step} value={step} className="bg-[var(--bg-canvas)]">
+          {step} ★
+        </option>
+      ))}
+    </select>
+  );
+}
+
+const TRI_STATE_TEXT: Record<TriState, string> = { ANY: "any", INCLUDE: "included", EXCLUDE: "excluded" };
+
+/** Android's tri-state filter row as a chip: a check when included, a cross and strike when excluded. */
+function TriStateChip({ label, state, onClick }: { label: string; state: TriState; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`${label}: ${TRI_STATE_TEXT[state]}`}
+      title={`${label}: ${TRI_STATE_TEXT[state]}`}
+      className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium capitalize transition-colors ${
+        state === "INCLUDE"
+          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
+          : state === "EXCLUDE"
+            ? "border-[var(--danger)]/60 bg-[var(--danger)]/10 text-[var(--danger)]"
+            : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+      }`}
+    >
+      {state === "INCLUDE" && <Check className="h-3 w-3" aria-hidden />}
+      {state === "EXCLUDE" && <X className="h-3 w-3" aria-hidden />}
+      <span className={state === "EXCLUDE" ? "line-through" : undefined}>{label}</span>
     </button>
   );
 }

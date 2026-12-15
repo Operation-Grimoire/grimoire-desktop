@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bookType, filterLibrary, inLibraryTab, totalOf, unreadOf } from "../src/utils/libraryFilters.ts";
+import { bookType, cycleStatus, filterLibrary, inLibraryTab, statusState, totalOf, unreadOf } from "../src/utils/libraryFilters.ts";
 
 let n = 0;
 const book = (patch = {}) => ({
@@ -30,10 +30,12 @@ const defaults = {
   downloadedOnly: false,
   notifyOnly: false,
   autoDownloadOnly: false,
-  status: "ALL",
+  statusInclude: [],
+  statusExclude: [],
   type: "ALL",
   source: "ALL",
-  minRating: 0,
+  ratingMin: 1,
+  ratingMax: 10,
   adult: "ANY",
   adultSourceIds: new Set(),
   query: "",
@@ -91,4 +93,37 @@ test("tabs: All honours hidden shelves, NONE lists uncategorized books", () => {
   assert.equal(inLibraryTab({ categoryId: null }, "NONE", hidden, false), true);
   assert.equal(inLibraryTab({ categoryId: 2 }, "NONE", hidden, false), false);
   assert.equal(inLibraryTab({ categoryId: 2 }, 2, hidden, false), true);
+});
+
+test("status chips cycle any, include, exclude and back", () => {
+  let sets = { include: [], exclude: [] };
+  const states = [];
+  for (let i = 0; i < 3; i++) {
+    sets = cycleStatus("ONGOING", sets.include, sets.exclude);
+    states.push(statusState("ONGOING", sets.include, sets.exclude));
+  }
+  assert.deepEqual(states, ["INCLUDE", "EXCLUDE", "ANY"]);
+  assert.deepEqual(sets, { include: [], exclude: [] });
+});
+
+test("status include and exclude sets", () => {
+  const ongoing = book({ novel: { title: "Ongoing", author: null, status: "ONGOING" } });
+  const done = book({ novel: { title: "Done", author: null, status: "COMPLETED" } });
+  const unknown = book({ novel: { title: "Unknown", author: null, status: "" } });
+  const all = [ongoing, done, unknown];
+  assert.deepEqual(titles(filterLibrary(all, { ...defaults, statusInclude: ["ONGOING", "UNKNOWN"] })), ["Ongoing", "Unknown"]);
+  assert.deepEqual(titles(filterLibrary(all, { ...defaults, statusExclude: ["COMPLETED"] })), ["Ongoing", "Unknown"]);
+  // Exclusion wins when both name a status.
+  assert.deepEqual(titles(filterLibrary(all, { ...defaults, statusInclude: ["ONGOING"], statusExclude: ["ONGOING"] })), []);
+});
+
+test("a narrowed rating range keeps only rated novels inside it", () => {
+  const low = book({ novel: { title: "Low", author: null, status: "ONGOING" }, userRating: 3 });
+  const high = book({ novel: { title: "High", author: null, status: "ONGOING" }, userRating: 9 });
+  const unrated = book({ novel: { title: "Unrated", author: null, status: "ONGOING" }, userRating: null });
+  const all = [low, high, unrated];
+  assert.equal(filterLibrary(all, defaults).length, 3);
+  assert.deepEqual(titles(filterLibrary(all, { ...defaults, ratingMin: 8 })), ["High"]);
+  assert.deepEqual(titles(filterLibrary(all, { ...defaults, ratingMax: 5 })), ["Low"]);
+  assert.deepEqual(titles(filterLibrary(all, { ...defaults, ratingMin: 3, ratingMax: 9 })), ["High", "Low"]);
 });
