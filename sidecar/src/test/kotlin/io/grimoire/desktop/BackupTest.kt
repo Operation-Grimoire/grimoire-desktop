@@ -492,6 +492,35 @@ class BackupTest {
     }
 
     @Test
+    fun anAutomaticBackupRunsWhenBookmarksAreAllThereIsToSave() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val folder = temp.newFolder().toPath()
+        val source = bookmarkBackup(dir, "source.json.gz",
+            """{"slug":"sea","url":"https://nu.example/series/sea/","title":"Sea","coverUrl":null,"addedAt":1700000000000}""")
+        LocalLibrary(dir.resolve("lib")).use { lib ->
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                model.changeAutoBackupSettings { it.copy(folder = folder.toString()) }
+                model.backUpNow()
+                val empty = withTimeout(5_000) { model.state.first { it.lastAutoBackup != null && !it.autoBackupRunning } }
+                assertTrue(checkNotNull(empty.lastAutoBackup).skipped)
+                assertEquals(0, folder.toFile().list().orEmpty().size)
+
+                model.restoreBackup(source)
+                withTimeout(5_000) { model.state.first { !it.busy } }
+                model.backUpNow()
+                val state = withTimeout(5_000) { model.state.first { it.lastAutoBackup?.skipped == false && !it.autoBackupRunning } }
+                val status = checkNotNull(state.lastAutoBackup)
+                assertTrue(status.message, status.success)
+                val file = folder.toFile().listFiles().orEmpty().single().toPath()
+                assertEquals(bookmarksIn(source), bookmarksIn(file))
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun theAppsOwnBackupWritesRestoredNuBookmarks() = runBlocking {
         val dir = temp.newFolder().toPath()
         val source = bookmarkBackup(dir, "source.json.gz",

@@ -150,20 +150,32 @@ fun main(args: Array<String>) {
                 break
             }
 
-            try {
+            fun respond(action: () -> Unit) {
+                try {
+                    action()
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                } catch (failure: Exception) {
+                    if (id != null) {
+                        emit(
+                            JSONObject()
+                                .put("type", "response")
+                                .put("id", id)
+                                .put("ok", false)
+                                .put("error", failure.message ?: failure.javaClass.simpleName),
+                        )
+                    }
+                }
+            }
+            if (method == "saveImage") {
+                // It may download the image again or write to a slow drive, and other requests must not wait for that.
+                daemonScope.launch {
+                    respond { saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image) }
+                }
+                continue
+            }
+            respond {
                 if (!dispatchSourceSession(method, params, model, platform)) {
                     dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
-                }
-                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
-            } catch (failure: Exception) {
-                if (id != null) {
-                    emit(
-                        JSONObject()
-                            .put("type", "response")
-                            .put("id", id)
-                            .put("ok", false)
-                            .put("error", failure.message ?: failure.javaClass.simpleName),
-                    )
                 }
             }
         }
@@ -269,7 +281,6 @@ private fun dispatchMethod(
         "confirmBookImport" -> model.confirmBookImport()
         "cancelBookImport" -> model.cancelBookImport()
         "exportEpub" -> model.exportEpub(Paths.get(params.getString("path")))
-        "saveImage" -> saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image)
         "showLibrary" -> model.showLibrary()
         "createBackup" -> model.createBackup(Paths.get(params.getString("path")))
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
