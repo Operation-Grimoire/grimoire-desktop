@@ -124,8 +124,8 @@ class ImportedBookIdentityTest {
         "OEBPS/content.opf" to """
             <package><metadata/><manifest><item id="nav" href="nav/nav.xhtml" properties="nav"/>
             <item id="a" href="Text/第1章.xhtml"/><item id="b" href="../Text/ch%2002.xhtml"/><item id="c" href="Text/100%25+a.xhtml"/>
-            <item id="d" href="Text/plain.xhtml"/></manifest>
-            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/><itemref idref="d"/></spine></package>""".trimIndent(),
+            <item id="d" href="Text/plain.xhtml"/><item id="e" href="Text/What%3F.xhtml"/></manifest>
+            <spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/><itemref idref="d"/><itemref idref="e"/></spine></package>""".trimIndent(),
         "OEBPS/nav/nav.xhtml" to """<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc">
             <a href="../Text/%E7%AC%AC1%E7%AB%A0.xhtml#節 1">One</a><a href="../../Text/ch 02.xhtml#">Two</a>
             <a href="../Text/100%25+a.xhtml">Three</a><a href="https://example.test/Text/plain.xhtml">Elsewhere</a></nav></body></html>""",
@@ -133,10 +133,12 @@ class ImportedBookIdentityTest {
         "Text/ch 02.xhtml" to "<p>Second page.</p>",
         "OEBPS/Text/100%+a.xhtml" to "<p>Third page.</p>",
         "OEBPS/Text/plain.xhtml" to "<p>Fourth page.</p>",
+        "OEBPS/Text/What?.xhtml" to "<p>Fifth page.</p>",
     ))
 
     private val oddChapters = listOf(
         "OEBPS/Text/%E7%AC%AC1%E7%AB%A0.xhtml#%E7%AF%80%201", "Text/ch%2002.xhtml", "OEBPS/Text/100%25%2Ba.xhtml", "OEBPS/Text/plain.xhtml",
+        "OEBPS/Text/What%3F.xhtml",
     )
 
     @Test
@@ -144,7 +146,7 @@ class ImportedBookIdentityTest {
         val book = parseLocalBook(oddEpub())
         assertEquals(oddChapters, book.chapters.map { it.id })
         assertEquals(listOf("One", "Two", "Three"), book.chapters.take(3).map { it.title })
-        assertEquals(4, book.chapterList().map { ImportedBookIdentity.syncChapterId(ChapterKey(NovelKey(ANDROID_LOCAL_SOURCE_ID, book.novel.url), it.url)) }
+        assertEquals(5, book.chapterList().map { ImportedBookIdentity.syncChapterId(ChapterKey(NovelKey(ANDROID_LOCAL_SOURCE_ID, book.novel.url), it.url)) }
             .filterNotNull().toSet().size)
     }
 
@@ -158,6 +160,7 @@ class ImportedBookIdentityTest {
         val old = urls.map { ImportedBookIdentity.decoded(key.url, it) }
         assertEquals("${key.url}/OEBPS/Text/第1章.xhtml#節 1", old[0])
         assertEquals("${key.url}/OEBPS/Text/100%+a.xhtml", old[2])
+        assertEquals("${key.url}/OEBPS/Text/What?.xhtml", old[4])
         val text = temp.root.toPath().resolve("Plain.txt").also { Files.writeString(it, "Chapter 1\n\nOne.\n\nChapter 2\n\nTwo.") }
         val before = LocalLibrary(dir).use { library ->
             library.importLocalBook(parseLocalBook(text), 1L)
@@ -203,6 +206,27 @@ class ImportedBookIdentityTest {
         }
         // Opened again: nothing is left to do.
         LocalLibrary(dir).use { library -> assertEquals(urls, library.book(key)!!.chapters.map { it.url }) }
+    }
+
+    /** A file whose own name ends in `#` was stored like a chapter with an empty fragment. The two cannot be told apart. */
+    @Test
+    fun anEpubWhoseChaptersWouldBecomeOneKeepsItsUrls() {
+        val path = navEpub()
+        val dir = temp.root.toPath().resolve("library")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, "epub:sha256:${sha256(path)}")
+        val old = listOf("a.xhtml", "a.xhtml#", "two words.xhtml").map { "${key.url}/$it" }
+        LocalLibrary(dir).use { library -> library.importLocalBook(parseLocalBook(path), 1L) }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.autoCommit = false
+            val urls = parseLocalBook(path).chapterList().map { it.url }
+            db.rekeyBook(key, key) { url -> old[urls.indexOf(url)] }
+            db.execute("PRAGMA user_version=11")
+            db.commit()
+        }
+        LocalLibrary(dir).use { library ->
+            assertEquals(old, library.book(key)!!.chapters.map { it.url })
+            for (url in old) assertNotNull(url, library.downloaded(ChapterKey(key, url)))
+        }
     }
 
     @Test

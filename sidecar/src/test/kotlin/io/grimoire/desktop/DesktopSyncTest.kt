@@ -359,6 +359,55 @@ class DesktopSyncTest {
         }
     }
 
+    @Test fun updatesAndDownloadsWaitForAReplacementAndWorkAfterIt() {
+        for (fails in listOf(false, true)) {
+            val install = Install()
+            val model = install.model
+            val rows = install.rows
+            val source = sourceIdFor("io.grimoire.extension.queuefixture")
+            fun add(url: String): NovelKey = NovelKey(source, url).also { key ->
+                rows.library.remember(key, Novel(url, url, Language.EN), listOf(Chapter("/c/1", "Chapter 1")))
+                rows.exec("UPDATE books SET favorite = 1 WHERE novel_url = ?", url)
+            }
+            runBlocking {
+                model.load(queueFixtureManifest(temp.newFolder().toPath()))
+                withTimeout(5_000) { model.state.first { st -> !st.busy && st.sources.any { it.sourceId == source } } }
+                val before = add("/before")
+                val clearing = CompletableDeferred<Unit>()
+                val clear = CompletableDeferred<Unit>()
+                val replacing = launch(Dispatchers.Default) {
+                    val result = runCatching {
+                        model.replaceLibrary {
+                            clearing.complete(Unit)
+                            clear.await()
+                            if (fails) error("stuck")
+                            rows.exec("DELETE FROM books")
+                        }
+                    }
+                    assertEquals(fails, result.isFailure)
+                }
+                withTimeout(5_000) { clearing.await() }
+                model.updateLibrary(null)
+                model.retryUpdateIssue(before)
+                assertNull(model.state.value.libraryUpdate)
+                assertEquals(emptySet<NovelKey>(), model.state.value.retryingIssues)
+                clear.complete(Unit)
+                replacing.join()
+
+                // The update of `/slow` runs until it is cancelled, so it cannot be missed.
+                val downloaded = add("/after")
+                val slow = add("/slow")
+                model.bulkDownloadBooks(listOf(downloaded))
+                withTimeout(5_000) { while (rows.library.book(downloaded)!!.downloaded.isEmpty()) delay(10) }
+                withTimeout(5_000) { model.state.first { !it.busy } }
+                model.updateLibrary(null)
+                withTimeout(5_000) { model.state.first { it.libraryUpdate?.current == "/slow" } }
+                assertEquals(fails, rows.library.book(before) != null)
+                assertNotNull(rows.library.book(slow))
+            }
+        }
+    }
+
     @Test fun aLibraryThatCannotBeEmptiedStaysWhole() {
         val install = Install()
         install.rows.save(Book(1, chapters = listOf(1)))
@@ -370,13 +419,43 @@ class DesktopSyncTest {
             val before = install.rows.library()
             install.rows.category("Shelf")
             install.rows.exec("CREATE TRIGGER stuck BEFORE DELETE ON categories BEGIN SELECT RAISE(ABORT, 'stuck'); END")
-            assertTrue(runCatching { install.sync.choose(switch, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY) }.isFailure)
+            val failure = runCatching { install.sync.choose(switch, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY) }.exceptionOrNull()
+            assertTrue("$failure", generateSequence(failure) { it.cause }.any { "stuck" in it.message.orEmpty() })
             assertEquals(before + "category Shelf|0|0", install.rows.library().sortedBy { it.startsWith("category") })
             assertEquals("acct_a", install.lastSynced)
             // Still a question, not a sync.
             install.status<SyncStatus.ChoiceRequired>()
             assertTrue(requests.none { it.startsWith("acct_b") })
             assertFalse(install.model.state.value.busy)
+        }
+    }
+
+    @Test fun anotherSessionsEndLeavesTheFirstAccountsSyncStateAlone() {
+        for (deleting in listOf(false, true)) {
+            val install = Install()
+            install.rows.save(Book(1))
+            install.running {
+                install.synced("acct_a")
+                // Something of acct_a's that was never sent.
+                instead = { request -> if (request.method == "POST") MockResponse().setResponseCode(503) else null }
+                install.rows.save(Book(2))
+                install.status<SyncStatus.Failed>()
+                assertEquals(1L, install.rows.long("SELECT COUNT(*) FROM sync_outbox"))
+                install.accounts.signIn("acct_b")
+                install.status<SyncStatus.ChoiceRequired>()
+                if (deleting) {
+                    instead = { denied("account_deleting") }
+                    assertTrue(runCatching { install.sync.account { getAccount() } }.isFailure)
+                } else {
+                    install.sync.signOutCleanup()
+                }
+                assertNull(install.accounts.session.value)
+                assertEquals("acct_a", install.rows.text("SELECT account FROM sync_state"))
+                assertEquals(1L, install.rows.long("SELECT COUNT(*) FROM sync_outbox"))
+                install.rows.save(Book(3))
+                assertTrue(install.rows.notes().isNotEmpty())
+                instead = { null }
+            }
         }
     }
 

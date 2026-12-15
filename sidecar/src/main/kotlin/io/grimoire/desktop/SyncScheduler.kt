@@ -63,6 +63,9 @@ internal sealed interface SyncStatus {
     /** Nobody is signed in. */
     data object Off : SyncStatus
 
+    /** Someone is signed in, and the first sync since then, or since the user's last choice, has yet to begin. In offline mode it waits. */
+    data object Waiting : SyncStatus
+
     data object Syncing : SyncStatus
 
     data class Synced(val report: SyncReport) : SyncStatus
@@ -170,6 +173,8 @@ internal class SyncScheduler(
             shown.update { it.takeIf { (it as? SyncStatus.Failed)?.failure?.reason == RemoteFailure.ACCOUNT_DELETING } ?: SyncStatus.Off }
             return
         }
+        // What was shown was about another session, or a question that may be answered by now.
+        shown.value = SyncStatus.Waiting
         val client = try {
             connect(session)
         } catch (cancelled: CancellationException) {

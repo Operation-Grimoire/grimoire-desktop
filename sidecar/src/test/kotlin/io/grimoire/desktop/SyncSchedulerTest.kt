@@ -513,6 +513,36 @@ class SyncSchedulerTest {
         assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
     }
 
+    @Test fun whatWasShownEndsWithItsSessionAlsoInOfflineMode() = runTest {
+        val run = Run(this, session = null)
+        run.sync = { throw AccountChoiceRequiredException(AccountSwitch("a", "b", 1, 0)) }
+        run.session.value = Session("b")
+        runCurrent()
+        run.online.value = false
+        // The user answers offline: the question is gone, and its answer waits for the network.
+        run.scheduler.paused {}
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, run.scheduler.status.value)
+
+        run.fail(RemoteFailure.ACCOUNT_DELETING)
+        run.deleting = { run.accounts.end(it.accountId) }
+        run.online.value = true
+        runCurrent()
+        assertEquals(RemoteFailure.ACCOUNT_DELETING, (run.scheduler.status.value as SyncStatus.Failed).failure.reason)
+        run.online.value = false
+        run.session.value = Session("c")
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, run.scheduler.status.value)
+        run.sync = { SyncReport(pulled = 1) }
+        run.online.value = true
+        runCurrent()
+        assertEquals(SyncStatus.Synced(SyncReport(pulled = 1)), run.scheduler.status.value)
+        run.online.value = false
+        run.session.value = Session("d")
+        runCurrent()
+        assertEquals(SyncStatus.Waiting, run.scheduler.status.value)
+    }
+
     @Test fun nothingSyncsWhilePaused() = runTest {
         val run = Run(this)
         run.until(100)

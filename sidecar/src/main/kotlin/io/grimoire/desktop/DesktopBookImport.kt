@@ -476,7 +476,7 @@ private fun Element.localElements(name: String) =
     allElements.filter { it.tagName().substringAfterLast(':').equals(name, ignoreCase = true) }
 
 /** An archive path as an href that means exactly that path. */
-private fun archiveHref(path: String) = path.replace("%", "%25").replace("#", "%23").replace(" ", "%20")
+private fun archiveHref(path: String) = path.replace("%", "%25").replace("#", "%23").replace("?", "%3F").replace(" ", "%20")
 
 /** `https:`, `data:` and the like: the link leaves the archive. */
 private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")

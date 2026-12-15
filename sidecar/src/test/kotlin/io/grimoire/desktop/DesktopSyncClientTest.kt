@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice.Platform
@@ -385,6 +386,28 @@ class DesktopSyncClientTest {
         assertEquals("acct_b", rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'"))
         // The other account's device is not this one's.
         assertTrue(device != rows.text("SELECT deviceId FROM sync_state"))
+    }
+
+    /** Such as a restored backup, while the app runs. */
+    @Test fun manyChangesAfterTheFirstSyncAreQueuedInChunksAndSentOnce() {
+        val pushed = ArrayList<String>()
+        serve { push ->
+            val sent = push.getJSONArray("mutations").map { (it as JSONObject).getJSONObject("putNovel") }
+            pushed += sent.map { it.getString("novelUrl") }
+            val results = sent.joinToString(",") { """{"applied":{"record":{"novel":${it.put("membershipRevision", 1).put("seq", 1)}}}}""" }
+            MockResponse().setBody("""{"results":[$results],"serverTime":"2026-12-01T00:00:00Z"}""")
+        }
+        val rows = library()
+        val client = client(rows)
+        runBlocking { client.sync() }
+        val most = 2 * DEFAULT_SEED_CHUNK_SIZE + 50
+        for (n in 1..most) rows.save(Book(n))
+        assertTrue(rows.long("SELECT COUNT(*) FROM sync_changes")!! > DEFAULT_SEED_CHUNK_SIZE)
+        val report = runBlocking { client.sync() }
+        assertEquals(most, report.pushed)
+        assertEquals((1..most).map { "/n/$it" }, pushed)
+        assertEquals(emptyList<String>(), rows.notes())
+        assertEquals(0L, rows.long("SELECT COUNT(*) FROM sync_outbox"))
     }
 
     // ---- The clocks ----
