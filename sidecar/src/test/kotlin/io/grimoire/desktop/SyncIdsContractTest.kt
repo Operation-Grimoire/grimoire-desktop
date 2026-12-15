@@ -39,16 +39,16 @@ class SyncIdsContractTest {
     }
 
     /**
-     * A desktop novel key is (sourceIdFor(package), url), the same function Android uses, so a novel
-     * from the same extension package gets the same sync id on both apps.
+     * A desktop novel key is (sourceIdFor(package), url). The source id is the first eight bytes of
+     * MD5(package name), little-endian, sign bit cleared: the function Android uses, so a novel from
+     * the same extension package gets the same sync id on both apps. The values below were computed
+     * outside the JVM (Python hashlib) with the cloud's derivation, which reproduces its vectors.
      */
     @Test
-    fun desktopNovelKeysUseTheSharedSourceId() {
+    fun desktopNovelKeysDeriveTheSameIdAsOtherClients() {
         val sourceId = sourceIdFor("io.grimoire.extension.en.example")
-        assertEquals(sourceIdFor("io.grimoire.extension.en.example"), sourceId)
+        assertEquals(7009982702055128976L, sourceId)
         val key = NovelKey(sourceId, "/novel/1")
-        val id = SyncIds.novelId(key.sourceId, key.url)
-        assertTrue(id, Regex("nvl_[a-z2-7]{26}").matches(id))
-        assertNotEquals(id, SyncIds.novelId(sourceIdFor("io.grimoire.extension.en.other"), key.url))
+        assertEquals("nvl_rer2fojm4rkwgurofldmxhxdzs", SyncIds.novelId(key.sourceId, key.url))
     }
 }
