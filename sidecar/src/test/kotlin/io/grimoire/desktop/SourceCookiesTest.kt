@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -18,6 +19,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SourceCookiesTest {
@@ -73,6 +75,15 @@ class SourceCookiesTest {
         val restarted = DesktopCookieStore(file)
         assertEquals("session=abc", restarted.cookieHeader(url("/")))
         restarted.close()
+    }
+
+    @Test
+    fun savedCookieFileIsOwnerOnly() {
+        assumeTrue("posix" in file.fileSystem.supportedFileAttributeViews())
+        val store = DesktopCookieStore(file)
+        store.setCookie("https://reader.example.com/".toHttpUrl(), "token=1; Path=/; Max-Age=3600")
+        store.close()
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file))
     }
 
     @Test
