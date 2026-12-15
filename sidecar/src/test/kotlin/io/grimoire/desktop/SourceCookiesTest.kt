@@ -104,7 +104,7 @@ class SourceCookiesTest {
     }
 
     @Test
-    fun browserImportReplacesOnlyTheImportedDomains() {
+    fun browserImportMergesWithTheEngineCookies() {
         val store = DesktopCookieStore(file)
         store.setCookie("https://example.com/".toHttpUrl(), "old=1; Domain=example.com; Path=/")
         store.setCookie("https://other.org/".toHttpUrl(), "keep=1; Path=/")
@@ -119,9 +119,10 @@ class SourceCookiesTest {
 
         assertEquals(2, store.importBrowserCookies(imported, "Mozilla/5.0 Test"))
         assertEquals("Mozilla/5.0 Test", store.browserUserAgent)
-        assertEquals("cf_clearance=v; login=me", store.cookieHeader("https://www.example.com/".toHttpUrl()))
+        // The engine's own cookie never reached the browser, so the import leaves it alone.
+        assertEquals("old=1; cf_clearance=v; login=me", store.cookieHeader("https://www.example.com/".toHttpUrl()))
         // The Secure clearance cookie stays off plain HTTP.
-        assertEquals("login=me", store.cookieHeader("http://www.example.com/".toHttpUrl()))
+        assertEquals("old=1; login=me", store.cookieHeader("http://www.example.com/".toHttpUrl()))
         assertEquals("keep=1", store.cookieHeader("https://other.org/".toHttpUrl()))
         store.close()
 
@@ -222,30 +223,24 @@ class SourceCookiesTest {
     }
 
     @Test
-    fun browserImportKeepsPriorityAndReplacesReportedDomains() {
+    fun browserImportRemovesOnlyWhatTheBrowserDropped() {
         val store = DesktopCookieStore(file)
-        store.setCookie("https://example.com/".toHttpUrl(), "stale=1; Path=/")
-        val cookie = browserCookie("name" to "a", "value" to "1", "domain" to "example.com", "priority" to "HIGH")!!
-        assertEquals(io.grimoire.sessions.CookiePriority.HIGH, cookie.priority)
-        // The browser reported example.com, but none of its cookies were usable: the stale copy still goes.
-        store.importBrowserCookies(emptyList(), null, setOf(".example.com", "com"))
-        assertEquals("", store.cookieHeader("https://example.com/".toHttpUrl()))
-        assertThrows(IllegalArgumentException::class.java) { store.clearSite("github.io") }
-        // A site the browser visited and signed out of leaves no cookie behind: its stored session goes too.
-        store.setCookie("https://www.example.com/".toHttpUrl(), "session=1; Path=/")
-        store.setCookie("https://other.org/".toHttpUrl(), "keep=1; Path=/")
-        store.importBrowserCookies(emptyList(), null, sites = setOf("example.com"))
-        assertEquals(setOf("other.org"), store.domains())
-        store.close()
-    }
-
-    @Test
-    fun siteReplacementNeverSpansAPublicSuffix() {
-        val store = DesktopCookieStore(file)
+        val url = "https://www.example.com/".toHttpUrl()
+        store.setCookie(url, "engine=1; Path=/")
+        store.setCookie(url, "session=1; Domain=example.com; Path=/")
         store.setCookie("https://other.com/".toHttpUrl(), "keep=1; Path=/")
-        store.setCookie("https://shop.co.uk/".toHttpUrl(), "keep=1; Path=/")
-        store.importBrowserCookies(emptyList(), null, sites = setOf("com", ".co.uk", "co.uk"))
-        assertEquals(setOf("other.com", "shop.co.uk"), store.domains())
+        val cookie = browserCookie("name" to "a", "value" to "1", "domain" to ".example.com", "priority" to "HIGH")!!
+        assertEquals(io.grimoire.sessions.CookiePriority.HIGH, cookie.priority)
+        // The browser signed out: it dropped its session cookie. A public-suffix or blank key matches nothing.
+        val removed = listOf(
+            BrowserCookieKey("session", ".Example.com", "/"),
+            BrowserCookieKey("keep", "com", "/"),
+            BrowserCookieKey("", "other.com", "/"),
+        )
+        assertEquals(1, store.importBrowserCookies(listOf(cookie), null, removed))
+        assertEquals("engine=1; a=1", store.cookieHeader(url))
+        assertEquals("keep=1", store.cookieHeader("https://other.com/".toHttpUrl()))
+        assertThrows(IllegalArgumentException::class.java) { store.clearSite("github.io") }
         store.close()
     }
 

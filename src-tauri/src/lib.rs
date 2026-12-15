@@ -1,5 +1,6 @@
 mod app_update;
 mod sidecar;
+mod source_browser;
 mod window_state;
 
 use serde::Serialize;
@@ -168,6 +169,29 @@ fn open_external_url(url: String) -> Result<(), String> {
         .map_err(|e| format!("Could not open browser: {e}"))
 }
 
+fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
+    match event {
+        WindowEvent::CloseRequested { .. } => {
+            let app = window.app_handle();
+            if let Some(wv) = app.get_webview_window(window.label()) {
+                window_state::save(app, &wv);
+            }
+            // The source browser would keep the app running without its engine.
+            source_browser::close_without_saving(app);
+            if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
+                sidecar.shutdown();
+            }
+        }
+        WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+            let app = window.app_handle();
+            if let Some(wv) = app.get_webview_window(window.label()) {
+                window_state::save_throttled(app, &wv);
+            }
+        }
+        _ => {}
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -175,6 +199,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_update::AppUpdates::default())
+        .manage(source_browser::SourceBrowser::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 window_state::restore(app.handle(), &window);
@@ -183,23 +208,11 @@ pub fn run() {
             app.manage(manager);
             Ok(())
         })
-        .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { .. } => {
-                let app = window.app_handle();
-                if let Some(wv) = app.get_webview_window(window.label()) {
-                    window_state::save(app, &wv);
-                }
-                if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
-                    sidecar.shutdown();
-                }
+        .on_window_event(|window, event| {
+            if source_browser::on_window_event(window, event) {
+                return;
             }
-            WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                let app = window.app_handle();
-                if let Some(wv) = app.get_webview_window(window.label()) {
-                    window_state::save_throttled(app, &wv);
-                }
-            }
-            _ => {}
+            main_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_state,
@@ -208,6 +221,9 @@ pub fn run() {
             open_external_url,
             get_storage_info,
             open_data_folder,
+            source_browser::open_source_browser,
+            source_browser::capture_source_browser,
+            source_browser::clear_source_browser_site,
             app_update::get_app_version,
             app_update::check_app_update,
             app_update::download_app_update,
@@ -218,6 +234,7 @@ pub fn run() {
 
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
+            source_browser::close_without_saving(app_handle);
             if let Some(sidecar) = app_handle.try_state::<Arc<SidecarManager>>() {
                 sidecar.shutdown();
             }

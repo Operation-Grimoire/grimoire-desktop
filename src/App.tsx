@@ -24,6 +24,7 @@ import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
 import { ExtensionsView } from "./views/ExtensionsView";
 import { SettingsView } from "./views/SettingsView";
+import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
 
 export default function App() {
   const [state, setState] = useState<ReaderState | null>(null);
@@ -486,7 +487,9 @@ export default function App() {
   const activeSection: ViewName =
     state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view;
 
-  const activeError = state.error || rpcError;
+  // The browser check card already explains the failure it came from.
+  const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
+  const activeError = (challengeError ? null : state.error) || rpcError;
 
   return (
     <div className="relative flex h-full w-full overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
@@ -634,6 +637,8 @@ export default function App() {
           )}
         </div>
       )}
+
+      {!engineExited && !restarting && <SourceBrowserPanel state={state} />}
 
       {/* Floating dismissible error toast */}
       {!engineExited && !restarting && activeError && (
