@@ -61,7 +61,9 @@ export function useAppUpdate({
   const channel = effectiveUpdateChannel(chosenChannel, version);
   const channelRef = useRef(channel);
   channelRef.current = channel;
-  const checkRef = useRef<{ channel: UpdateChannel; result: Promise<UpdateCheck> } | null>(null);
+  const checkRef = useRef<{ channel: UpdateChannel; seq: number; result: Promise<UpdateCheck> } | null>(null);
+  // The shell keeps only the newest check, so the webview reports only the newest one too.
+  const latestSeqRef = useRef(0);
   const installingRef = useRef(false);
   const { showToast } = useToast();
 
@@ -80,26 +82,30 @@ export function useAppUpdate({
     // Keep offering a known update while looking for a newer one.
     setPhase((prev) => (prev === "available" ? prev : "checking"));
     const channel = channelRef.current;
+    let seq = latestSeqRef.current;
     try {
       if (checkRef.current?.channel !== channel) {
         const pending = {
           channel,
+          seq: ++latestSeqRef.current,
           result: invoke<UpdateCheck>("check_app_update", { channel }).finally(() => {
             if (checkRef.current === pending) checkRef.current = null;
           }),
         };
         checkRef.current = pending;
       }
-      const { version: next, channelPublished: published } = await checkRef.current.result;
-      // The channel changed while this check ran; the newer check reports instead.
-      if (installingRef.current || channel !== channelRef.current) return;
+      const mine = checkRef.current;
+      seq = mine.seq;
+      const { version: next, channelPublished: published } = await mine.result;
+      // Another check started while this one ran (or the channel changed); that one reports instead.
+      if (installingRef.current || seq !== latestSeqRef.current || channel !== channelRef.current) return;
       setAvailableVersion(next);
       setChannelPublished(published);
       setPhase(next ? "available" : "current");
       setError(null);
     } catch (err) {
-      // A check for another channel replaced this one; that check reports instead.
-      if (installingRef.current || channel !== channelRef.current) return;
+      // A newer check replaced this one; that check reports instead.
+      if (installingRef.current || seq !== latestSeqRef.current || channel !== channelRef.current) return;
       setPhase((prev) => (prev === "checking" ? "idle" : prev));
       // A failed background check is retried later; only a check the user asked for reports it.
       if (!background) setError(messageOf(err));

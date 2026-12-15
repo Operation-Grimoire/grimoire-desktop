@@ -162,12 +162,28 @@ pub async fn check_app_update(
     };
     let (update, channel_published) = classify_check(update, feed_missing)?;
     // A check for another channel started meanwhile; its answer is the one the webview shows.
-    if updates.latest_check.load(Ordering::SeqCst) != check_id {
-        return Err("A newer update check replaced this one.".into());
+    if !is_latest_check(check_id, &updates.latest_check) {
+        return Err(SUPERSEDED.into());
     }
     let version = update.as_ref().map(|u| u.version.clone());
     *updates.available.lock().map_err(|_| STATE_ERROR)? = update;
     Ok(AppUpdateCheck { version, channel_published })
+}
+
+const SUPERSEDED: &str = "A newer update check replaced this one.";
+
+/// Whether `check_id` is the most recently started check; only that one may store its update.
+fn is_latest_check(check_id: u64, latest: &AtomicU64) -> bool {
+    latest.load(Ordering::SeqCst) == check_id
+}
+
+/// Install only the version the user agreed to, never one a later check put in its place.
+fn ensure_offered(available: &str, requested: &str) -> Result<(), String> {
+    if available == requested {
+        Ok(())
+    } else {
+        Err("The available update changed. Check for updates and try again.".into())
+    }
 }
 
 /// The channel's feed answers 404: nothing has been published there yet.
@@ -211,10 +227,7 @@ pub async fn download_app_update(
         .map_err(|_| STATE_ERROR)?
         .clone()
         .ok_or("No update is ready to download.")?;
-    // Install only the version the user agreed to.
-    if update.version != version {
-        return Err("The available update changed. Check for updates and try again.".into());
-    }
+    ensure_offered(&update.version, &version)?;
 
     let mut downloaded = 0u64;
     let mut last_reported = 0u64;
@@ -304,6 +317,23 @@ mod tests {
         assert!(failing.contains("connection"));
         let offline = Error::Network("offline".into());
         assert!(classify_check::<String>(Err(offline), true).is_err());
+    }
+
+    #[test]
+    fn a_replaced_check_does_not_store_its_update() {
+        let latest = AtomicU64::new(0);
+        let first = latest.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(is_latest_check(first, &latest));
+        let second = latest.fetch_add(1, Ordering::SeqCst) + 1;
+        assert!(!is_latest_check(first, &latest));
+        assert!(is_latest_check(second, &latest));
+    }
+
+    #[test]
+    fn only_the_offered_version_is_downloaded() {
+        assert!(ensure_offered("0.2.0", "0.2.0").is_ok());
+        assert!(ensure_offered("0.3.0-alpha.1", "0.2.0").is_err());
+        assert!(ensure_offered("0.2.0", "").is_err());
     }
 
     #[test]
