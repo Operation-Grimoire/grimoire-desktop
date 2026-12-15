@@ -272,22 +272,13 @@ private fun dispatchMethod(
         "reorderCategories" -> model.reorderCategories(params.longs("ids"))
 
         "bulkSetBookCategory" -> {
-            val arr = params.getJSONArray("books")
-            val keys = (0 until arr.length()).map { i ->
-                val item = arr.getJSONObject(i)
-                NovelKey(item.sourceId(), item.getString("novelUrl"))
-            }
             val catId = if (params.has("categoryId") && !params.isNull("categoryId")) params.getLong("categoryId") else null
-            model.bulkSetBookCategory(keys, catId)
+            model.bulkSetBookCategory(params.novelKeys("books"), catId)
         }
-        "bulkRemoveFromLibrary" -> {
-            val arr = params.getJSONArray("books")
-            val keys = (0 until arr.length()).map { i ->
-                val item = arr.getJSONObject(i)
-                NovelKey(item.sourceId(), item.getString("novelUrl"))
-            }
-            model.bulkRemoveFromLibrary(keys)
-        }
+        "bulkRemoveFromLibrary" -> model.bulkRemoveFromLibrary(params.novelKeys("books"))
+
+        "bulkMarkBooksRead" -> model.bulkMarkBooksRead(params.novelKeys("books"), params.getBoolean("read"))
+        "bulkDownloadBooks" -> model.bulkDownloadBooks(params.novelKeys("books"))
 
         "setBookCategory" -> model.setBookCategory(
             NovelKey(params.sourceId(), params.getString("novelUrl")),
@@ -551,7 +542,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("exportNotice", exportNotice ?: JSONObject.NULL)
     .put("positionNotice", positionNotice ?: JSONObject.NULL)
     .put("sources", JSONArray(sources.map { s ->
-        JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang)
+        JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
     }))
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))
     .put("novels", JSONArray(novels.map { it.toJson() }))
@@ -800,6 +791,12 @@ private fun filterInputs(array: JSONArray): List<FilterInput> = (0 until array.l
 
 private fun JSONObject.longs(name: String): List<Long> =
     getJSONArray(name).let { array -> (0 until array.length()).map(array::getLong) }
+
+/** `[{sourceId, novelUrl}, …]`, as the library's bulk actions send it. */
+private fun JSONObject.novelKeys(name: String): List<NovelKey> =
+    getJSONArray(name).let { array ->
+        (0 until array.length()).map { i -> array.getJSONObject(i).let { NovelKey(it.sourceId(), it.getString("novelUrl")) } }
+    }
 
 private fun Novel.toJson(): JSONObject = JSONObject()
     .put("url", url)

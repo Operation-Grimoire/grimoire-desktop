@@ -289,7 +289,13 @@ export function SettingsView({
         </div>
       </div>
 
-      {showStats && <LibraryStatsModal state={state} onClose={() => setShowStats(false)} />}
+      {showStats && (
+        <LibraryStatsModal
+          state={state}
+          includeLockedInTotals={desktopPrefs.includeLockedInTotals}
+          onClose={() => setShowStats(false)}
+        />
+      )}
     </div>
   );
 }

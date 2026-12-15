@@ -76,6 +76,8 @@ export interface BrowseSource {
   sourceId: string;
   name: string;
   lang: string;
+  /** The source's `@SourceInfo` declares PARTIAL or FULL adult content. */
+  adult: boolean;
 }
 
 export interface DesktopCategory {

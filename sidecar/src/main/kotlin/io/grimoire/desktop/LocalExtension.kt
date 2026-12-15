@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.source.AdultContent
 import io.grimoire.api.source.Source
 import io.grimoire.api.source.SourceInfo
 import io.grimoire.api.source.sourceIdFor
@@ -23,6 +24,10 @@ data class ExtensionMetadata(
     val coreApi: String,
     val hostLibraries: List<String>,
 )
+
+/** Whether the source's `@SourceInfo` rates it PARTIAL or FULL adult content; NONE when absent. */
+internal fun Source.declaresAdultContent(): Boolean =
+    (javaClass.getAnnotation(SourceInfo::class.java)?.adultContent ?: AdultContent.NONE) != AdultContent.NONE
 
 /** A library JAR offered to an extension, already bound to a digest by the caller. */
 class LibraryArtifact(val coordinate: String, val bytes: ByteArray)

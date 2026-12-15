@@ -6,6 +6,9 @@ import {
   ArrowUp,
   ArrowUpNarrowWide,
   BarChart3,
+  BookCheck,
+  BookX,
+  Check,
   CheckSquare,
   Download,
   EyeOff,
@@ -40,32 +43,54 @@ import { CoverImage } from "../components/CoverImage";
 import { useToast } from "../components/Toast";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { CARD_SIZE_MIN_PX, useDesktopPrefs, type CardSizePreset } from "../utils/desktopPrefs";
+import {
+  LIBRARY_ADULT_FILTERS,
+  LIBRARY_SORTS,
+  LIBRARY_TYPES,
+  bookType,
+  filterLibrary,
+  inLibraryTab,
+  totalOf,
+  unreadOf,
+  type LibraryAdultFilter,
+  type LibrarySort,
+  type LibraryTab,
+  type LibraryTypeFilter,
+} from "../utils/libraryFilters";
 import { open } from "@tauri-apps/plugin-dialog";
 
-const LIBRARY_SORTS = [
-  ["LAST_READ", "Last read"], ["LAST_UPDATED", "Last updated"], ["TITLE", "Title"],
-  ["UNREAD", "Unread"], ["TOTAL", "Chapters"], ["ADDED", "Date added"], ["RATING", "My rating"],
-] as const;
-type LibrarySort = (typeof LIBRARY_SORTS)[number][0];
 const LIBRARY_VIEW_KEY = "grimoire.library-view";
 const LIBRARY_STATUSES = ["ALL", "ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;
-const LIBRARY_TYPES = ["ALL", "WEB", "LOCAL"] as const;
-type LibraryTypeFilter = (typeof LIBRARY_TYPES)[number];
+const TYPE_LABELS: Record<LibraryTypeFilter, string> = { ALL: "All types", WEB: "Web novels", EPUB: "EPUB", TXT: "TXT" };
+const ADULT_LABELS: Record<LibraryAdultFilter, string> = { ANY: "Any content", HIDE: "Hide 18+", ONLY: "Only 18+" };
 const MIN_RATINGS = [0, 7, 8, 9] as const;
 
 function bookKey(book: Pick<SavedBook, "sourceId" | "novelUrl">): string {
   return `${book.sourceId}:${book.novelUrl}`;
 }
 
+function bookRefs(books: readonly SavedBook[]) {
+  return books.map((b) => ({ sourceId: b.sourceId, novelUrl: b.novelUrl }));
+}
+
+function plural(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
 function readLibraryView() {
   try {
     const saved = JSON.parse(localStorage.getItem(LIBRARY_VIEW_KEY) ?? "{}");
     return {
-      category: typeof saved.activeCategory === "number" ? saved.activeCategory as number : "ALL" as const,
+      category: (typeof saved.activeCategory === "number" || saved.activeCategory === "NONE"
+        ? saved.activeCategory
+        : "ALL") as LibraryTab,
       sort: LIBRARY_SORTS.find(([key]) => key === saved.sortBy)?.[0] ?? "LAST_READ",
       sortAsc: saved.sortAsc === true,
       unreadOnly: saved.unreadOnly === true,
       downloadedOnly: saved.downloadedOnly === true,
+      notifyOnly: saved.notifyOnly === true,
+      autoDownloadOnly: saved.autoDownloadOnly === true,
+      adultFilter: LIBRARY_ADULT_FILTERS.find((value) => value === saved.adultFilter) ?? "ANY",
       statusFilter: LIBRARY_STATUSES.find((value) => value === saved.statusFilter) ?? "ALL",
       typeFilter: LIBRARY_TYPES.find((value) => value === saved.typeFilter) ?? "ALL",
       sourceFilter: typeof saved.sourceFilter === "string" ? saved.sourceFilter : "ALL",
@@ -89,11 +114,14 @@ export function LibraryView({
   const scrollRef = useScrollMemory("library");
   const [query, setQuery] = useState("");
   const [savedView] = useState(readLibraryView);
-  const [activeCategory, setActiveCategory] = useState<number | "ALL">(savedView?.category ?? "ALL");
+  const [activeCategory, setActiveCategory] = useState<LibraryTab>(savedView?.category ?? "ALL");
   const [sortBy, setSortBy] = useState<LibrarySort>(savedView?.sort ?? "LAST_READ");
   const [sortAsc, setSortAsc] = useState(savedView?.sortAsc ?? false);
   const [unreadOnly, setUnreadOnly] = useState(savedView?.unreadOnly ?? false);
   const [downloadedOnly, setDownloadedOnly] = useState(savedView?.downloadedOnly ?? false);
+  const [notifyOnly, setNotifyOnly] = useState(savedView?.notifyOnly ?? false);
+  const [autoDownloadOnly, setAutoDownloadOnly] = useState(savedView?.autoDownloadOnly ?? false);
+  const [adultFilter, setAdultFilter] = useState<LibraryAdultFilter>(savedView?.adultFilter ?? "ANY");
   const [statusFilter, setStatusFilter] = useState<string>(savedView?.statusFilter ?? "ALL");
   const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>(savedView?.typeFilter ?? "ALL");
   const [sourceFilter, setSourceFilter] = useState<string>(savedView?.sourceFilter ?? "ALL");
@@ -206,12 +234,19 @@ export function LibraryView({
     preview,
   ]);
 
-  // Reset to ALL if the selected category was deleted.
+  // Without the All tab, books on no shelf get their own tab (Android lists them under its default category).
+  const hasUncategorized = state.library.some((b) => b.categoryId == null);
+  const showAllTab = desktopPrefs.showAllTab || (state.categories.length === 0 && !hasUncategorized);
+  const tabs = useMemo<LibraryTab[]>(() => [
+    ...(showAllTab ? ["ALL" as const] : []),
+    ...(!showAllTab && hasUncategorized ? ["NONE" as const] : []),
+    ...state.categories.map((c) => c.id),
+  ], [showAllTab, hasUncategorized, state.categories]);
+
+  // Fall back to the first tab if the selected one was deleted or turned off.
   useEffect(() => {
-    if (activeCategory !== "ALL" && !state.categories.some((c) => c.id === activeCategory)) {
-      setActiveCategory("ALL");
-    }
-  }, [activeCategory, state.categories]);
+    if (tabs.length > 0 && !tabs.includes(activeCategory)) setActiveCategory(tabs[0]);
+  }, [activeCategory, tabs]);
 
   // Close the inline shelf PIN prompt once hidden shelves successfully unlock.
   useEffect(() => {
@@ -230,6 +265,9 @@ export function LibraryView({
         sortAsc,
         unreadOnly,
         downloadedOnly,
+        notifyOnly,
+        autoDownloadOnly,
+        adultFilter,
         statusFilter,
         typeFilter,
         sourceFilter,
@@ -245,6 +283,9 @@ export function LibraryView({
     sortAsc,
     unreadOnly,
     downloadedOnly,
+    notifyOnly,
+    autoDownloadOnly,
+    adultFilter,
     statusFilter,
     typeFilter,
     sourceFilter,
@@ -267,69 +308,73 @@ export function LibraryView({
   const activeFilterCount =
     (unreadOnly ? 1 : 0) +
     (downloadedOnly ? 1 : 0) +
+    (notifyOnly ? 1 : 0) +
+    (autoDownloadOnly ? 1 : 0) +
+    (adultFilter !== "ANY" ? 1 : 0) +
     (statusFilter !== "ALL" ? 1 : 0) +
     (typeFilter !== "ALL" ? 1 : 0) +
     (sourceFilter !== "ALL" ? 1 : 0) +
     (minRating > 0 ? 1 : 0);
 
   const hiddenCategories = useMemo(() => new Set(state.categories.filter((c) => c.isHidden).map((c) => c.id)), [state.categories]);
-  const allCount = state.library.filter((book) => book.categoryId == null || !hiddenCategories.has(book.categoryId)).length;
-  const scopeCount =
-    activeCategory === "ALL"
-      ? allCount
-      : state.library.filter((book) => book.categoryId === activeCategory).length;
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = state.library.filter((b) => {
-      if (activeCategory !== "ALL" && b.categoryId !== activeCategory) return false;
-      if (activeCategory === "ALL" && b.categoryId != null && hiddenCategories.has(b.categoryId)) return false;
-      if (unreadOnly && b.unreadCount <= 0) return false;
-      if (downloadedOnly && b.downloadedCount <= 0) return false;
-      if (statusFilter !== "ALL" && b.novel.status !== statusFilter) return false;
-      if (typeFilter === "LOCAL" && b.sourceId !== "0") return false;
-      if (typeFilter === "WEB" && b.sourceId === "0") return false;
-      if (sourceFilter !== "ALL" && b.sourceId !== sourceFilter) return false;
-      if (minRating > 0 && (b.userRating ?? 0) < minRating) return false;
-      if (!q) return true;
-      return (
-        b.novel.title.toLowerCase().includes(q) ||
-        (b.novel.author?.toLowerCase().includes(q) ?? false)
-      );
-    });
+  const adultSourceIds = useMemo(
+    () => new Set(state.sources.filter((s) => s.adult).map((s) => s.sourceId)),
+    [state.sources],
+  );
+  const includeHiddenInAll = desktopPrefs.includeHiddenInAll;
+  const includeLocked = desktopPrefs.includeLockedInTotals;
+  const tabCount = (tab: LibraryTab) =>
+    state.library.filter((book) => inLibraryTab(book, tab, hiddenCategories, includeHiddenInAll)).length;
+  const scopeCount = tabCount(activeCategory);
+  const filtered = useMemo(
+    () =>
+      filterLibrary(state.library, {
+        tab: activeCategory,
+        hiddenCategoryIds: hiddenCategories,
+        includeHiddenInAll,
+        includeLockedInTotals: includeLocked,
+        unreadOnly,
+        downloadedOnly,
+        notifyOnly,
+        autoDownloadOnly,
+        status: statusFilter,
+        type: typeFilter,
+        source: sourceFilter,
+        minRating,
+        adult: adultFilter,
+        adultSourceIds,
+        query,
+        sort: sortBy,
+        ascending: sortAsc,
+      }),
+    [
+      state.library,
+      activeCategory,
+      hiddenCategories,
+      includeHiddenInAll,
+      includeLocked,
+      unreadOnly,
+      downloadedOnly,
+      notifyOnly,
+      autoDownloadOnly,
+      statusFilter,
+      typeFilter,
+      sourceFilter,
+      minRating,
+      adultFilter,
+      adultSourceIds,
+      query,
+      sortBy,
+      sortAsc,
+    ],
+  );
 
-    const dir = sortAsc ? 1 : -1;
-    return [...list].sort((a, b) => {
-      switch (sortBy) {
-        case "TITLE":
-          return a.novel.title.localeCompare(b.novel.title) * dir;
-        case "LAST_READ":
-          return ((a.lastReadAt || 0) - (b.lastReadAt || 0)) * dir || a.novel.title.localeCompare(b.novel.title);
-        case "LAST_UPDATED":
-          return (a.lastUpdated - b.lastUpdated) * dir || a.novel.title.localeCompare(b.novel.title);
-        case "UNREAD":
-          return (a.unreadCount - b.unreadCount) * dir || a.novel.title.localeCompare(b.novel.title);
-        case "TOTAL":
-          return (a.totalChapters - b.totalChapters) * dir || a.novel.title.localeCompare(b.novel.title);
-        case "ADDED":
-          return ((a.addedAt || 0) - (b.addedAt || 0)) * dir || a.novel.title.localeCompare(b.novel.title);
-        case "RATING":
-          return ((a.userRating ?? 0) - (b.userRating ?? 0)) * dir || a.novel.title.localeCompare(b.novel.title);
-      }
-    });
-  }, [
-    state.library,
-    activeCategory,
-    unreadOnly,
-    downloadedOnly,
-    statusFilter,
-    typeFilter,
-    sourceFilter,
-    minRating,
-    query,
-    sortBy,
-    sortAsc,
-    hiddenCategories,
-  ]);
+  /** EPUB follows Android's EPUB badge toggle; TXT books keep their plain label. */
+  const localBadge = (book: SavedBook): "EPUB" | "TXT" | null => {
+    const type = bookType(book);
+    if (type === "EPUB") return desktopPrefs.showEpubBadge ? "EPUB" : null;
+    return type === "TXT" ? "TXT" : null;
+  };
 
   const openBook = (book: SavedBook) =>
     rpc("openSaved", { sourceId: book.sourceId, novelUrl: book.novelUrl });
@@ -350,6 +395,9 @@ export function LibraryView({
   const resetAllFilters = () => {
     setUnreadOnly(false);
     setDownloadedOnly(false);
+    setNotifyOnly(false);
+    setAutoDownloadOnly(false);
+    setAdultFilter("ANY");
     setStatusFilter("ALL");
     setTypeFilter("ALL");
     setSourceFilter("ALL");
@@ -416,8 +464,14 @@ export function LibraryView({
               </button>
               <LibraryUpdateButton
                 state={state}
-                categoryId={activeCategory === "ALL" ? null : activeCategory}
-                label={activeCategory === "ALL" ? "Update" : "Update category"}
+                categoryId={typeof activeCategory === "number" ? activeCategory : null}
+                label={
+                  typeof activeCategory === "number"
+                    ? "Update category"
+                    : activeCategory === "NONE"
+                      ? "Update library"
+                      : "Update"
+                }
               />
               <SearchPill
                 value={query}
@@ -458,19 +512,19 @@ export function LibraryView({
       {/* Category tabs strip */}
       {state.library.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-6 py-2">
-          <CategoryTab
-            label="All"
-            count={allCount}
-            active={activeCategory === "ALL"}
-            onClick={() => setActiveCategory("ALL")}
-          />
-          {state.categories.map((cat) => (
+          {tabs.map((tab) => (
             <CategoryTab
-              key={cat.id}
-              label={cat.name}
-              count={state.library.filter((b) => b.categoryId === cat.id).length}
-              active={activeCategory === cat.id}
-              onClick={() => setActiveCategory(cat.id)}
+              key={tab}
+              label={
+                tab === "ALL"
+                  ? "All"
+                  : tab === "NONE"
+                    ? "Uncategorized"
+                    : (state.categories.find((c) => c.id === tab)?.name ?? "")
+              }
+              count={tabCount(tab)}
+              active={activeCategory === tab}
+              onClick={() => setActiveCategory(tab)}
             />
           ))}
           <button
@@ -532,19 +586,36 @@ export function LibraryView({
               active={downloadedOnly}
               onClick={() => setDownloadedOnly((v) => !v)}
             />
+            <FilterChip
+              label="Notifications on"
+              active={notifyOnly}
+              onClick={() => setNotifyOnly((v) => !v)}
+            />
+            <FilterChip
+              label="Auto-download on"
+              active={autoDownloadOnly}
+              onClick={() => setAutoDownloadOnly((v) => !v)}
+            />
           </div>
 
           <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {([
-              ["ALL", "All types"],
-              ["WEB", "Web novels"],
-              ["LOCAL", "Local books"],
-            ] as const).map(([t, label]) => (
+            {LIBRARY_TYPES.map((t) => (
               <FilterChip
                 key={t}
-                label={label}
+                label={TYPE_LABELS[t]}
                 active={typeFilter === t}
                 onClick={() => setTypeFilter(t)}
+              />
+            ))}
+          </div>
+
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {LIBRARY_ADULT_FILTERS.map((a) => (
+              <FilterChip
+                key={a}
+                label={ADULT_LABELS[a]}
+                active={adultFilter === a}
+                onClick={() => setAdultFilter(a)}
               />
             ))}
           </div>
@@ -641,6 +712,38 @@ export function LibraryView({
                 active={desktopPrefs.showRatingBadge}
                 onClick={() => updateDesktopPrefs({ showRatingBadge: !desktopPrefs.showRatingBadge })}
               />
+              <FilterChip
+                label="Locked badge"
+                active={desktopPrefs.showLockedBadge}
+                onClick={() => updateDesktopPrefs({ showLockedBadge: !desktopPrefs.showLockedBadge })}
+              />
+              <FilterChip
+                label="EPUB badge"
+                active={desktopPrefs.showEpubBadge}
+                onClick={() => updateDesktopPrefs({ showEpubBadge: !desktopPrefs.showEpubBadge })}
+              />
+            </div>
+            <div className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Tabs & totals
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <FilterChip
+                label="All tab"
+                active={desktopPrefs.showAllTab}
+                onClick={() => updateDesktopPrefs({ showAllTab: !desktopPrefs.showAllTab })}
+              />
+              {state.hiddenShelvesUnlocked && hiddenCategories.size > 0 && (
+                <FilterChip
+                  label="Hidden shelves in All"
+                  active={desktopPrefs.includeHiddenInAll}
+                  onClick={() => updateDesktopPrefs({ includeHiddenInAll: !desktopPrefs.includeHiddenInAll })}
+                />
+              )}
+              <FilterChip
+                label="Locked chapters in totals"
+                active={desktopPrefs.includeLockedInTotals}
+                onClick={() => updateDesktopPrefs({ includeLockedInTotals: !desktopPrefs.includeLockedInTotals })}
+              />
             </div>
           </div>
         </div>
@@ -695,13 +798,15 @@ export function LibraryView({
                   key={key}
                   title={book.novel.title}
                   imageUrl={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)}
-                  unreadCount={desktopPrefs.showUnreadBadge ? book.unreadCount : undefined}
+                  unreadCount={desktopPrefs.showUnreadBadge ? unreadOf(book, includeLocked) : undefined}
                   downloadedCount={desktopPrefs.showDownloadedBadge ? book.downloadedCount : 0}
                   lockedCount={book.lockedCount}
+                  showLockedBadge={desktopPrefs.showLockedBadge}
+                  includeLockedInTotals={includeLocked}
                   totalChapters={book.totalChapters}
                   readCount={book.readCount}
                   userRating={desktopPrefs.showRatingBadge ? book.userRating : null}
-                  isLocal={book.sourceId === "0"}
+                  localType={localBadge(book)}
                   selectable={selectMode}
                   selected={isSelected}
                   onClick={() => (selectMode ? toggleBookSelected(book) : openBook(book))}
@@ -720,11 +825,10 @@ export function LibraryView({
               const key = bookKey(book);
               const isSelected = selectMode && selectedBookKeys.has(key);
               const img = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
-              const readableTotal = Math.max(0, book.totalChapters - book.lockedCount);
-              const pct =
-                readableTotal > 0
-                  ? Math.min(100, Math.round((book.readCount / readableTotal) * 100))
-                  : 0;
+              const total = totalOf(book, includeLocked);
+              const unread = unreadOf(book, includeLocked);
+              const local = localBadge(book);
+              const pct = total > 0 ? Math.min(100, Math.round((book.readCount / total) * 100)) : 0;
               return (
                 <div
                   key={key}
@@ -765,34 +869,39 @@ export function LibraryView({
                       <div className="mt-0.5 flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
                         {book.novel.author && <span className="truncate">{book.novel.author}</span>}
                         <span className="tabular-nums text-[var(--text-muted)]">
-                          {book.readCount}/{book.totalChapters} read ({pct}%)
+                          {book.readCount}/{total} read ({pct}%)
                         </span>
                       </div>
                     </div>
                   </button>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    {book.userRating != null && (
+                    {local && (
+                      <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                        {local}
+                      </span>
+                    )}
+                    {desktopPrefs.showRatingBadge && book.userRating != null && (
                       <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--premium-gold-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--premium-gold)] tabular-nums">
                         <Star className="h-3 w-3 fill-current" />
                         {book.userRating}
                       </span>
                     )}
-                    {book.lockedCount > 0 && (
+                    {desktopPrefs.showLockedBadge && book.lockedCount > 0 && (
                       <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--premium-gold-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--premium-gold)] tabular-nums">
                         <Lock className="h-3 w-3" />
                         {book.lockedCount}
                       </span>
                     )}
-                    {book.downloadedCount > 0 && (
+                    {desktopPrefs.showDownloadedBadge && book.downloadedCount > 0 && (
                       <span className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)] tabular-nums">
                         <Download className="h-3 w-3 text-[var(--accent)]" />
                         {book.downloadedCount}
                       </span>
                     )}
-                    {book.unreadCount > 0 && (
+                    {desktopPrefs.showUnreadBadge && unread > 0 && (
                       <span className="rounded-md bg-[var(--accent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-fg)] tabular-nums">
-                        {book.unreadCount}
+                        {unread}
                       </span>
                     )}
                   </div>
@@ -1215,11 +1324,18 @@ export function LibraryView({
         />
       )}
 
-      {showStatsModal && <LibraryStatsModal state={state} onClose={() => setShowStatsModal(false)} />}
+      {showStatsModal && (
+        <LibraryStatsModal
+          state={state}
+          includeLockedInTotals={desktopPrefs.includeLockedInTotals}
+          onClose={() => setShowStatsModal(false)}
+        />
+      )}
 
       {/* Floating bulk selection bar */}
       {selectMode && (() => {
-        const selectedBooks = filtered.filter((b) => selectedBookKeys.has(bookKey(b)));
+        // Selection outlives filter changes, so act on every selected book, not only the ones still shown.
+        const selectedBooks = state.library.filter((b) => selectedBookKeys.has(bookKey(b)));
         const finishSelect = () => {
           setSelectMode(false);
           setSelectedBookKeys(new Set());
@@ -1230,7 +1346,7 @@ export function LibraryView({
             role="region"
             aria-label="Selected library books"
             onClick={(e) => e.stopPropagation()}
-            className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 flex-wrap items-center gap-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] shadow-2xl animate-modal-enter"
+            className="fixed bottom-5 left-1/2 z-30 flex w-max max-w-[calc(100vw-48px)] -translate-x-1/2 flex-wrap items-center gap-1.5 whitespace-nowrap rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3 py-2 text-[12px] shadow-2xl animate-modal-enter"
           >
             <span className="px-1.5 font-semibold tabular-nums text-[var(--accent)]">
               {selectedBooks.length} selected
@@ -1292,6 +1408,52 @@ export function LibraryView({
                   </div>
                 )}
               </div>
+            )}
+            <button
+              type="button"
+              disabled={selectedBooks.length === 0 || state.busy}
+              onClick={() => {
+                void rpc("bulkMarkBooksRead", { books: bookRefs(selectedBooks), read: true })
+                  .then(() => showToast(`Marked ${plural(selectedBooks.length, "book")} as read`, "success"))
+                  .catch(() => {});
+                finishSelect();
+              }}
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+            >
+              <BookCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+              Mark read
+            </button>
+            <button
+              type="button"
+              disabled={selectedBooks.length === 0 || state.busy}
+              onClick={() => {
+                void rpc("bulkMarkBooksRead", { books: bookRefs(selectedBooks), read: false })
+                  .then(() => showToast(`Marked ${plural(selectedBooks.length, "book")} as unread`, "success"))
+                  .catch(() => {});
+                finishSelect();
+              }}
+              className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+            >
+              <BookX className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
+              Mark unread
+            </button>
+            {selectedBooks.some((b) => b.sourceId !== "0") && (
+              <button
+                type="button"
+                disabled={state.busy || state.offline}
+                title={state.offline ? "Go online to download chapters" : "Queue every unlocked chapter not yet saved"}
+                onClick={() => {
+                  const web = selectedBooks.filter((b) => b.sourceId !== "0");
+                  void rpc("bulkDownloadBooks", { books: bookRefs(web) })
+                    .then(() => showToast(`Queued downloads for ${plural(web.length, "book")}`, "success"))
+                    .catch(() => {});
+                  finishSelect();
+                }}
+                className="inline-flex h-7.5 items-center gap-1.5 rounded-lg px-2.5 text-[var(--text-primary)] hover:bg-[var(--row-hover)] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5 text-[var(--accent)]" />
+                Download
+              </button>
             )}
             <button
               type="button"
@@ -1372,12 +1534,14 @@ function FilterChip({
     <button
       type="button"
       onClick={onClick}
-      className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium capitalize transition-colors ${
+      aria-pressed={active}
+      className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11.5px] font-medium capitalize transition-colors ${
         active
           ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
           : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
       }`}
     >
+      {active && <Check className="h-3 w-3" aria-hidden />}
       {label}
     </button>
   );

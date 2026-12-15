@@ -25,6 +25,14 @@ export interface DesktopPrefs {
   showUnreadBadge: boolean;
   showDownloadedBadge: boolean;
   showRatingBadge: boolean;
+  showLockedBadge: boolean;
+  showEpubBadge: boolean;
+  /** Library: show the All tab; when off, uncategorized books get their own tab. */
+  showAllTab: boolean;
+  /** Library: list books on unlocked hidden shelves under All too. */
+  includeHiddenInAll: boolean;
+  /** Library: count locked chapters in unread counts, totals and their sorts. */
+  includeLockedInTotals: boolean;
   pinnedSources: string[];
   /** Content languages (lowercase codes) that filter Extensions and Browse; empty means every language. */
   contentLanguages: string[];
@@ -45,6 +53,11 @@ const DEFAULT_PREFS: DesktopPrefs = {
   showUnreadBadge: true,
   showDownloadedBadge: true,
   showRatingBadge: true,
+  showLockedBadge: true,
+  showEpubBadge: true,
+  showAllTab: true,
+  includeHiddenInAll: false,
+  includeLockedInTotals: false,
   pinnedSources: [],
   contentLanguages: [],
   ttsRate: 1.0,
@@ -84,6 +97,11 @@ export function readDesktopPrefs(): DesktopPrefs {
       showUnreadBadge: rec.showUnreadBadge !== false,
       showDownloadedBadge: rec.showDownloadedBadge !== false,
       showRatingBadge: rec.showRatingBadge !== false,
+      showLockedBadge: rec.showLockedBadge !== false,
+      showEpubBadge: rec.showEpubBadge !== false,
+      showAllTab: rec.showAllTab !== false,
+      includeHiddenInAll: rec.includeHiddenInAll === true,
+      includeLockedInTotals: rec.includeLockedInTotals === true,
       pinnedSources,
       contentLanguages,
       ttsRate,

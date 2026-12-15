@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { BookOpen, CheckCircle2, Download, Library, Star } from "lucide-react";
 import type { ReaderState } from "../api/types";
 import { ModalDialog } from "./ModalDialog";
+import { totalOf } from "../utils/libraryFilters";
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
   ONGOING: { label: "Ongoing", color: "var(--accent)" },
@@ -13,14 +14,16 @@ const STATUS_META: Record<string, { label: string; color: string }> = {
 
 export function LibraryStatsModal({
   state,
+  includeLockedInTotals,
   onClose,
 }: {
   state: ReaderState;
+  /** The Library's "Locked chapters in totals" choice, so its totals and these agree. */
+  includeLockedInTotals: boolean;
   onClose: () => void;
 }) {
   const stats = useMemo(() => {
     const books = state.library;
-    let totalChapters = 0;
     let readableChapters = 0;
     let readChapters = 0;
     let downloadedChapters = 0;
@@ -39,8 +42,7 @@ export function LibraryStatsModal({
     }
 
     for (const b of books) {
-      totalChapters += b.totalChapters;
-      const readable = Math.max(0, b.totalChapters - b.lockedCount);
+      const readable = totalOf(b, includeLockedInTotals);
       readableChapters += readable;
       readChapters += b.readCount;
       downloadedChapters += b.downloadedCount;
@@ -88,7 +90,6 @@ export function LibraryStatsModal({
     return {
       totalBooks: books.length,
       completedBooks,
-      totalChapters,
       readableChapters,
       readChapters,
       downloadedChapters,
@@ -100,7 +101,7 @@ export function LibraryStatsModal({
       extraSourceCount,
       byStatus,
     };
-  }, [state.library, state.sources]);
+  }, [state.library, state.sources, includeLockedInTotals]);
 
   return (
     <ModalDialog
@@ -128,8 +129,8 @@ export function LibraryStatsModal({
             label="Saved offline"
             value={stats.downloadedChapters.toLocaleString()}
             sub={
-              stats.totalChapters > 0
-                ? `${Math.round((stats.downloadedChapters / stats.totalChapters) * 100)}% of chapters`
+              stats.readableChapters > 0
+                ? `${Math.min(100, Math.round((stats.downloadedChapters / stats.readableChapters) * 100))}% of chapters`
                 : "0%"
             }
           />

@@ -1,0 +1,110 @@
+import type { SavedBook } from "../api/types";
+
+export const LIBRARY_SORTS = [
+  ["LAST_READ", "Last read"], ["LAST_UPDATED", "Last updated"], ["TITLE", "Title"],
+  ["UNREAD", "Unread"], ["TOTAL", "Chapters"], ["ADDED", "Date added"], ["RATING", "My rating"],
+] as const;
+export type LibrarySort = (typeof LIBRARY_SORTS)[number][0];
+
+/** Android's `NovelTypeFilter`: local books split into EPUB and TXT. */
+export const LIBRARY_TYPES = ["ALL", "WEB", "EPUB", "TXT"] as const;
+export type LibraryTypeFilter = (typeof LIBRARY_TYPES)[number];
+
+/** Android's library `AdultFilter`, judged by the source's declared rating. */
+export const LIBRARY_ADULT_FILTERS = ["ANY", "HIDE", "ONLY"] as const;
+export type LibraryAdultFilter = (typeof LIBRARY_ADULT_FILTERS)[number];
+
+/** A category id, every visible book, or books with no category (shown when the All tab is off). */
+export type LibraryTab = number | "ALL" | "NONE";
+
+export type BookType = "WEB" | "EPUB" | "TXT";
+
+export function bookType(book: Pick<SavedBook, "sourceId" | "novelUrl">): BookType {
+  if (book.sourceId !== "0") return "WEB";
+  return book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB";
+}
+
+type Counts = Pick<SavedBook, "totalChapters" | "lockedCount" | "unreadCount">;
+
+/** Chapter total; locked chapters count only when the user opts in, as on Android. */
+export function totalOf(book: Counts, includeLocked: boolean): number {
+  return includeLocked ? book.totalChapters : Math.max(0, book.totalChapters - book.lockedCount);
+}
+
+/** Unread chapters; locked ones can never be read, so they count as unread only when included in totals. */
+export function unreadOf(book: Counts, includeLocked: boolean): number {
+  return includeLocked ? book.unreadCount + book.lockedCount : book.unreadCount;
+}
+
+export interface LibraryFilterOptions {
+  tab: LibraryTab;
+  /** Ids of hidden shelves the client can see (only while unlocked). */
+  hiddenCategoryIds: ReadonlySet<number>;
+  includeHiddenInAll: boolean;
+  includeLockedInTotals: boolean;
+  unreadOnly: boolean;
+  downloadedOnly: boolean;
+  notifyOnly: boolean;
+  autoDownloadOnly: boolean;
+  status: string;
+  type: LibraryTypeFilter;
+  source: string;
+  minRating: number;
+  adult: LibraryAdultFilter;
+  adultSourceIds: ReadonlySet<string>;
+  query: string;
+  sort: LibrarySort;
+  ascending: boolean;
+}
+
+export function inLibraryTab(
+  book: Pick<SavedBook, "categoryId">,
+  tab: LibraryTab,
+  hiddenCategoryIds: ReadonlySet<number>,
+  includeHiddenInAll: boolean,
+): boolean {
+  if (tab === "NONE") return book.categoryId == null;
+  if (tab !== "ALL") return book.categoryId === tab;
+  return includeHiddenInAll || book.categoryId == null || !hiddenCategoryIds.has(book.categoryId);
+}
+
+export function filterLibrary(books: readonly SavedBook[], o: LibraryFilterOptions): SavedBook[] {
+  const q = o.query.trim().toLowerCase();
+  const list = books.filter((b) => {
+    if (!inLibraryTab(b, o.tab, o.hiddenCategoryIds, o.includeHiddenInAll)) return false;
+    if (o.unreadOnly && unreadOf(b, o.includeLockedInTotals) <= 0) return false;
+    if (o.downloadedOnly && b.downloadedCount <= 0) return false;
+    if (o.notifyOnly && !(b.alerts?.notify || b.alerts?.notifyLocked)) return false;
+    if (o.autoDownloadOnly && !b.alerts?.autoDownload) return false;
+    if (o.status !== "ALL" && b.novel.status !== o.status) return false;
+    if (o.type !== "ALL" && bookType(b) !== o.type) return false;
+    if (o.source !== "ALL" && b.sourceId !== o.source) return false;
+    if (o.minRating > 0 && (b.userRating ?? 0) < o.minRating) return false;
+    if (o.adult === "HIDE" && o.adultSourceIds.has(b.sourceId)) return false;
+    if (o.adult === "ONLY" && !o.adultSourceIds.has(b.sourceId)) return false;
+    if (!q) return true;
+    return b.novel.title.toLowerCase().includes(q) || (b.novel.author?.toLowerCase().includes(q) ?? false);
+  });
+
+  const dir = o.ascending ? 1 : -1;
+  const byTitle = (a: SavedBook, b: SavedBook) => a.novel.title.localeCompare(b.novel.title);
+  const locked = o.includeLockedInTotals;
+  return list.sort((a, b) => {
+    switch (o.sort) {
+      case "TITLE":
+        return byTitle(a, b) * dir;
+      case "LAST_READ":
+        return ((a.lastReadAt || 0) - (b.lastReadAt || 0)) * dir || byTitle(a, b);
+      case "LAST_UPDATED":
+        return (a.lastUpdated - b.lastUpdated) * dir || byTitle(a, b);
+      case "UNREAD":
+        return (unreadOf(a, locked) - unreadOf(b, locked)) * dir || byTitle(a, b);
+      case "TOTAL":
+        return (totalOf(a, locked) - totalOf(b, locked)) * dir || byTitle(a, b);
+      case "ADDED":
+        return ((a.addedAt || 0) - (b.addedAt || 0)) * dir || byTitle(a, b);
+      case "RATING":
+        return ((a.userRating ?? 0) - (b.userRating ?? 0)) * dir || byTitle(a, b);
+    }
+  });
+}

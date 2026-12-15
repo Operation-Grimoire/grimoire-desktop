@@ -8,11 +8,16 @@ interface CoverCardProps {
   unreadCount?: number;
   downloadedCount?: number;
   lockedCount?: number;
+  /** Android's "Locked" badge toggle; the count still shapes progress. */
+  showLockedBadge?: boolean;
+  /** Count locked chapters in the progress total, as Android's totals setting does. */
+  includeLockedInTotals?: boolean;
   totalChapters?: number;
   readCount?: number;
   userRating?: number | null;
   inLibrary?: boolean;
-  isLocal?: boolean;
+  /** Imported book format badge (EPUB or TXT). */
+  localType?: "EPUB" | "TXT" | null;
   selectable?: boolean;
   selected?: boolean;
   onClick: () => void;
@@ -26,11 +31,13 @@ export function CoverCard({
   unreadCount,
   downloadedCount = 0,
   lockedCount = 0,
+  showLockedBadge = true,
+  includeLockedInTotals = false,
   totalChapters,
   readCount,
   userRating,
   inLibrary = false,
-  isLocal = false,
+  localType = null,
   selectable = false,
   selected = false,
   onClick,
@@ -38,7 +45,9 @@ export function CoverCard({
   onContextMenu,
 }: CoverCardProps) {
   const readableTotal =
-    typeof totalChapters === "number" ? Math.max(0, totalChapters - lockedCount) : 0;
+    typeof totalChapters === "number"
+      ? includeLockedInTotals ? totalChapters : Math.max(0, totalChapters - lockedCount)
+      : 0;
   const readPct =
     typeof readCount === "number" && readableTotal > 0 && readCount > 0
       ? Math.min(100, Math.round((readCount / readableTotal) * 100))
@@ -101,9 +110,9 @@ export function CoverCard({
                   {downloadedCount}
                 </span>
               )}
-              {isLocal && (
+              {localType && (
                 <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
-                  Local
+                  {localType}
                 </span>
               )}
             </div>
@@ -116,15 +125,14 @@ export function CoverCard({
                 <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
                 {userRating}
               </span>
-            ) : typeof totalChapters === "number" &&
-              totalChapters > 0 &&
+            ) : readableTotal > 0 &&
               downloadedCount === 0 &&
               !unreadCount ? (
               <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-                {totalChapters} ch
+                {readableTotal} ch
               </span>
             ) : null}
-            {lockedCount > 0 && (
+            {showLockedBadge && lockedCount > 0 && (
               <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-[#f1c75b] backdrop-blur-md tabular-nums">
                 <Lock className="h-2.5 w-2.5" />
                 {lockedCount}
