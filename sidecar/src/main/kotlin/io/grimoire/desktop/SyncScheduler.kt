@@ -29,7 +29,10 @@ internal enum class LocalChange {
     /** Only chapters: what reading makes, one after another. */
     CHAPTERS,
 
-    /** Something the user set: a novel in or out of the library, a category, a rating. */
+    /**
+     * Something the user set: a novel in or out of the library, a category, a rating. Also the first
+     * chapter list of a novel from another device, whose read state waits in sync until it comes.
+     */
     EDIT,
 }
 

@@ -17,6 +17,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MAX_STDERR_LINES: usize = 24;
 
+/// What points the sidecar at a sync service on this computer (`LocalSyncAccount`). Debug builds only.
+const LOCAL_SYNC_ENV: [&str; 2] = ["GRIMOIRE_DEV_SYNC_ENDPOINT", "GRIMOIRE_DEV_SYNC_TOKEN_FILE"];
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonSnapshot {
@@ -135,6 +138,12 @@ impl SidecarManager {
         }
         if let Ok(ext_manifest) = std::env::var("GRIMOIRE_EXTENSION") {
             cmd.arg("--extension").arg(ext_manifest);
+        }
+        // Sync with a service on this computer is for testing debug builds; a release build never passes it on.
+        if !cfg!(debug_assertions) {
+            for name in LOCAL_SYNC_ENV {
+                cmd.env_remove(name);
+            }
         }
 
         let mut child = cmd

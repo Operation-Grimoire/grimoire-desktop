@@ -119,8 +119,9 @@ fun main(args: Array<String>) {
         }
     }
 
-    // No build has sign-in yet, so this waits for a session that never comes.
-    val sync = desktopSyncScheduler(NoSyncAccount, library, model, networkEnabled, options["--app-version"] ?: "dev")
+    // No build has sign-in yet, so this waits for a session that never comes, unless a debug build
+    // was pointed at a sync service on this computer.
+    val sync = desktopSyncScheduler(syncAccounts(System.getenv()), library, model, networkEnabled, options["--app-version"] ?: "dev")
     val syncJob = daemonScope.launch { sync.run() }
     // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
     fun stopSync() = runBlocking { withTimeoutOrNull(SYNC_SHUTDOWN_MS) { syncJob.cancelAndJoin() } }
@@ -179,6 +180,17 @@ fun main(args: Array<String>) {
 }
 
 private const val SYNC_SHUTDOWN_MS = 500L
+
+/** [LocalSyncAccount] when the environment names a service on this computer, and [NoSyncAccount] otherwise. */
+internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Unit = System.err::println): SyncAccounts =
+    try {
+        LocalSyncAccount.from(environment).also { accounts ->
+            if (accounts is LocalSyncAccount) log("Local sync is on: ${accounts.session.value?.endpoint}")
+        }
+    } catch (refused: IllegalArgumentException) {
+        log("Local sync is off: ${refused.message}")
+        NoSyncAccount
+    }
 
 /** Sync for this install: the library, what the window shows of it, and the app's offline mode. */
 internal fun desktopSyncScheduler(
