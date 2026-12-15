@@ -34,6 +34,8 @@ import io.grimoire.reading.sync.SyncRemote
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncState
 import io.grimoire.reading.sync.SyncTransaction
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -968,6 +970,24 @@ class DesktopLibraryMirrorTest {
         }
         assertEquals(listOf("1|Kept|1|0"), a.categories())
         assertEquals(listOf("category 1 changed", "category 1 changed"), a.notes())
+    }
+
+    @Test fun cancellingTheCallerRollsTheTransactionBack() = runBlocking {
+        val a = Device()
+        val inside = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val job = launch(kotlinx.coroutines.Dispatchers.Default) {
+            a.database.transaction { sql ->
+                sql.execute("INSERT INTO categories (name, sort_order, is_default, is_hidden) VALUES ('Lost', 0, 0, 0)")
+                inside.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        kotlinx.coroutines.withTimeout(10_000) {
+            inside.await()
+            job.cancelAndJoin()
+        }
+        assertEquals(emptyList<String>(), a.categories())
+        assertEquals(emptyList<String>(), a.notes())
     }
 
     // ---- From sync to the app ----

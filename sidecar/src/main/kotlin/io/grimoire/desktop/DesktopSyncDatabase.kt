@@ -4,6 +4,7 @@ import io.grimoire.reading.sync.SyncSql
 import io.grimoire.reading.sync.SyncSqlDatabase
 import io.grimoire.reading.sync.SyncSqlRow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.sql.Connection
@@ -18,11 +19,17 @@ import java.sql.ResultSet
  * on that thread, inside [runBlocking]: if it suspends, the thread waits for it with the lock held
  * and the transaction open, and it commits or rolls back only when the block is done. The block
  * must not call [LocalLibrary] from another thread, which would wait for the lock; the store and
- * the mirror only run SQL on the connection they are given.
+ * the mirror only run SQL on the connection they are given. The block is a child of the caller:
+ * cancelling the caller cancels it, and the transaction rolls back.
  */
 internal class DesktopSyncDatabase(private val library: LocalLibrary) : SyncSqlDatabase {
     override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = withContext(Dispatchers.IO) {
-        library.syncWrite { connection -> runBlocking { block(JdbcSyncSql(connection)) } }
+        val caller = Job(coroutineContext[Job])
+        try {
+            library.syncWrite { connection -> runBlocking(caller) { block(JdbcSyncSql(connection)) } }
+        } finally {
+            caller.complete()
+        }
     }
 }
 
