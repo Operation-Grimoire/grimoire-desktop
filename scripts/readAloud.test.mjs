@@ -301,6 +301,24 @@ test("skipping back passes over a chapter without text, with auto-advance off to
   assert.equal(t.log.spoken.at(-1), "1a");
 });
 
+test("a refused skip leaves the chapter unread", () => {
+  const t = playing();
+  t.controller.skipChapter(1);
+  t.show(chapter(1), true);
+  t.show(chapter(1), false);
+  assert.deepEqual([t.state.phase, t.log.read], ["idle", []]);
+});
+
+test("a chapter without text that loads while paused is neither passed over nor reported", () => {
+  const t = playing();
+  t.end();
+  t.end();
+  t.controller.pause();
+  t.load(chapter(1));
+  t.show(chapter(2, 3, []));
+  assert.deepEqual([t.state.phase, t.state.error, t.log.opened], ["idle", null, [["k2", true]]]);
+});
+
 test("pause resumes mid-paragraph, or repeats it when nothing is held", () => {
   const t = playing();
   t.controller.toggle();
