@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { DaemonSnapshot, ReaderState } from "./types";
+import { t } from "../i18n/runtime.ts";
 
 type RpcErrorListener = (message: string) => void;
 const rpcErrorListeners = new Set<RpcErrorListener>();
@@ -32,12 +33,12 @@ const INTERNAL_ERROR_PATTERNS = [
 
 function formatUserError(err: unknown): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
-  if (!raw) return "Something went wrong. Please try again.";
+  if (!raw) return t("errors.generic");
   if (/lock poisoned|failed to write to sidecar|closed before replying|exited unexpectedly/i.test(raw)) {
-    return "The Grimoire engine is unavailable right now. Try restarting it.";
+    return t("errors.engineUnavailable");
   }
   if (INTERNAL_ERROR_PATTERNS.some((pattern) => pattern.test(raw))) {
-    return "Something went wrong completing that action.";
+    return t("errors.actionFailed");
   }
   return raw;
 }
@@ -96,6 +97,18 @@ export async function openExternalUrl(url: string): Promise<void> {
     notifyRpcError(err);
     throw err;
   }
+}
+
+/** Whether closing the window hides it to the system tray. Rejects when there is no tray to open it from again. */
+export async function setCloseToTray(enabled: boolean): Promise<void> {
+  return invoke<void>("set_close_to_tray", { enabled });
+}
+
+/** Asks where to save a PNG and writes it there. Returns false when the user cancels. */
+export async function savePng(png: Blob, fileName: string): Promise<boolean> {
+  return invoke<boolean>("save_png", new Uint8Array(await png.arrayBuffer()), {
+    headers: { "x-file-name": encodeURIComponent(fileName) },
+  });
 }
 
 export async function rpc(method: string, params?: Record<string, unknown>): Promise<void> {

@@ -1,6 +1,8 @@
 mod app_update;
+mod save_png;
 mod sidecar;
 mod source_browser;
+mod tray;
 mod window_state;
 
 use serde::Serialize;
@@ -171,13 +173,17 @@ fn open_external_url(url: String) -> Result<(), String> {
 
 fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
-        WindowEvent::CloseRequested { .. } => {
+        WindowEvent::CloseRequested { api, .. } => {
             let app = window.app_handle();
             if let Some(wv) = app.get_webview_window(window.label()) {
                 window_state::save(app, &wv);
             }
             // The source browser would keep the app running without its engine.
             source_browser::close_without_saving(app);
+            if tray::hide(app) {
+                api.prevent_close();
+                return;
+            }
             if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
                 sidecar.shutdown();
             }
@@ -200,12 +206,19 @@ fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // Opening the app while it sits in the tray shows that window; a second copy could not open the same
+    // library anyway. An app with a data folder of its own (development, smoke tests) runs beside the installed one.
+    if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main_window(app)));
+    }
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_update::AppUpdates::default())
         .manage(source_browser::SourceBrowser::default())
+        .manage(tray::CloseToTray::default())
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 window_state::restore(app.handle(), &window);
@@ -227,6 +240,8 @@ pub fn run() {
             open_external_url,
             get_storage_info,
             open_data_folder,
+            tray::set_close_to_tray,
+            save_png::save_png,
             source_browser::open_source_browser,
             source_browser::capture_source_browser,
             source_browser::clear_source_browser_site,
@@ -238,12 +253,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Grimoire Desktop");
 
-    app.run(|app_handle, event| {
-        if let RunEvent::Exit = event {
+    app.run(|app_handle, event| match event {
+        RunEvent::Exit => {
             source_browser::close_without_saving(app_handle);
             if let Some(sidecar) = app_handle.try_state::<Arc<SidecarManager>>() {
                 sidecar.shutdown();
             }
         }
+        // A click on the Dock icon while the window is hidden.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { has_visible_windows: false, .. } => tray::show_main_window(app_handle),
+        _ => {}
     });
 }

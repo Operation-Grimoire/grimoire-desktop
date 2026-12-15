@@ -1,5 +1,6 @@
 import { forwardRef } from "react";
 import { Search, X } from "lucide-react";
+import { useI18n } from "../i18n";
 
 interface SearchPillProps {
   value: string;
@@ -8,12 +9,16 @@ interface SearchPillProps {
   placeholder: string;
   ariaLabel?: string;
   className?: string;
+  /** Anchor for a guided tour step. */
+  tourTarget?: string;
 }
 
 export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
-  ({ value, onChange, onSubmit, placeholder, ariaLabel, className = "" }, ref) => {
+  ({ value, onChange, onSubmit, placeholder, ariaLabel, className = "", tourTarget }, ref) => {
+    const { t } = useI18n();
     return (
       <div
+        data-tour={tourTarget}
         className={`flex h-9 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 transition-colors focus-within:border-[var(--accent)]/60 ${className}`}
       >
         <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
@@ -44,7 +49,8 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
         {value && (
           <button
             type="button"
-            aria-label="Clear search"
+            aria-label={t("common.clearSearch")}
+
             onClick={() => onChange("")}
             className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >

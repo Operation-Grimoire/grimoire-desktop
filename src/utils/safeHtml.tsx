@@ -48,6 +48,17 @@ export function renderRichText(text: string): React.ReactNode {
   return renderSafeHtml(text.replace(STRAY_OPEN, "&lt;"));
 }
 
+/** The text of a synopsis without its markup, as one paragraph. */
+export function richTextToPlain(text: string): string {
+  let plain = text;
+  if (looksLikeHtml(text)) {
+    // Without a space, the words on both sides of a paragraph or line break would join.
+    const spaced = text.replace(STRAY_OPEN, "&lt;").replace(/<(?:br|hr|\/?(?:p|div|li|h[1-6]|tr|td|th|blockquote))\b/gi, " $&");
+    plain = new DOMParser().parseFromString(spaced, "text/html").body.textContent ?? "";
+  }
+  return plain.replace(/\s+/g, " ").trim();
+}
+
 /**
  * Safely renders Grimoire's constrained HTML subset (<i>, <em>, <b>, <strong>, <u>, <s>,
  * <del>, <strike>, <sub>, <sup>, <br>, <code>, <blockquote>, <p>, <div>, <span>,

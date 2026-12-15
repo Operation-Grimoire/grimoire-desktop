@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import { useI18n } from "../i18n";
 
 /**
  * Modal confirmation: focus starts on Cancel, Tab stays inside, Escape cancels,
@@ -11,6 +12,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   tone = "danger",
+  extraAction,
 }: {
   title: string;
   message: string;
@@ -19,7 +21,10 @@ export function ConfirmDialog({
   onCancel: () => void;
   /** Destructive actions use the danger colour; safe confirmations use the accent. */
   tone?: "danger" | "accent";
+  /** A third, quieter choice shown on the left, e.g. "Skip this version". */
+  extraAction?: { label: string; onClick: () => void };
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const messageId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -75,13 +80,23 @@ export function ConfirmDialog({
           {message}
         </p>
         <div className="mt-5 flex justify-end gap-2">
+          {extraAction && (
+            <button
+              type="button"
+              onClick={extraAction.onClick}
+              className="mr-auto h-8 rounded-full px-2.5 text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
+            >
+              {extraAction.label}
+            </button>
+          )}
           <button
             ref={cancelRef}
             type="button"
             onClick={onCancel}
             className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:bg-[var(--row-hover)] focus-visible:outline-2 focus-visible:outline-[var(--accent)]"
           >
-            Cancel
+            {t("common.cancel")}
+
           </button>
           <button
             type="button"

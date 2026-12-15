@@ -2,20 +2,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
-import { getInitialState, onRpcError, restartSidecar, rpc, subscribeDaemon } from "./api/client";
+import { getInitialState, onRpcError, restartSidecar, rpc, setCloseToTray, subscribeDaemon } from "./api/client";
 import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
 import { useBrowsingRecorder } from "./utils/browsingHistory";
 import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
-import { READER_WIDTH_PX, useDesktopPrefs } from "./utils/desktopPrefs";
+import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
+import { useI18n } from "./i18n";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
+import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
 import { WindowControls } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
+import { GuidedTourHost } from "./components/GuidedTour";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
@@ -27,9 +30,11 @@ import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
 import { ExtensionsView } from "./views/ExtensionsView";
 import { SettingsView } from "./views/SettingsView";
+import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
 
 export default function App() {
+  const { t } = useI18n();
   const [state, setState] = useState<ReaderState | null>(null);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
   const [hostApi, setHostApi] = useState<string | null>(null);
@@ -79,7 +84,14 @@ export default function App() {
   // Runs without engine state too, so an update can still rescue a build whose engine won't start.
   const appUpdate = useAppUpdate({
     autoCheck: desktopPrefs.autoCheckAppUpdates && !state?.offline,
+    channel: desktopPrefs.updateChannel,
   });
+
+  // The shell handles the close, so it needs the stored choice at launch. Settings tells it about changes.
+  useEffect(() => {
+    // Without a tray, closing quits the app as usual; the setting says so when it is turned on.
+    if (readDesktopPrefs().closeToTray) void setCloseToTray(true).catch(() => {});
+  }, []);
 
   // Track OS dark mode changes.
   useEffect(() => {
@@ -402,14 +414,14 @@ export default function App() {
         </div>
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
-          <h1 className="mt-3 text-[16px] font-semibold">Could not start Grimoire engine</h1>
+          <h1 className="mt-3 text-[16px] font-semibold">{t("engine.couldNotStart")}</h1>
           <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
             {fatalError}
           </p>
           {errorDetails && (
             <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)]">
               <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                Technical details
+                {t("engine.technicalDetails")}
               </summary>
               <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[11px] text-[var(--text-muted)]">
                 {errorDetails}
@@ -423,7 +435,7 @@ export default function App() {
             className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
           >
             <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-            {restarting ? "Restarting…" : "Retry startup"}
+            {restarting ? t("engine.restarting") : t("engine.retryStartup")}
           </button>
           {appUpdate.availableVersion && (
             <div className="mt-3 flex flex-col items-center gap-2">
@@ -456,7 +468,7 @@ export default function App() {
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
             <BookOpen className="h-5 w-5" />
           </div>
-          <div className="mt-3 text-[13px] font-medium">Starting Grimoire…</div>
+          <div className="mt-3 text-[13px] font-medium">{t("engine.starting")}</div>
         </div>
       </div>
     );
@@ -485,8 +497,13 @@ export default function App() {
       case "SETTINGS":
         void rpc("showSettings").catch(() => {});
         break;
+      case "NOVEL_UPDATES":
+        void rpc("showNovelUpdates").catch(() => {});
+        break;
     }
   };
+
+  const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
 
   const activeSection: ViewName =
     state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view;
@@ -496,7 +513,7 @@ export default function App() {
   const activeError = (challengeError ? null : state.error) || rpcError;
 
   return (
-    <div className="relative flex h-full w-full overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+    <div className="relative flex h-full w-full flex-col overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
       {/* Smooth indeterminate debounced loading hairline */}
       {showBusyBar && (
         <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-[var(--accent-soft)]">
@@ -504,79 +521,85 @@ export default function App() {
         </div>
       )}
 
-      {state.view === "READER" ? (
-        <main className="h-full w-full">
-          <ReaderView
-            state={state}
-            coverBaseUrl={coverBaseUrl}
-            appDark={resolvedDark}
-            onChapterSwitchStart={beginChapterSwitch}
-            onChapterSwitchFail={endChapterSwitch}
-          />
-        </main>
-      ) : showChapterSwitchShell ? (
-        (() => {
-          const readerTheme = resolveReaderTheme(
-            state.readerSettings.colorTheme,
-            resolvedDark,
-            desktopPrefs.amoledBlack,
-          );
-          const palette = READER_THEMES[readerTheme];
-          return (
-            <main
-              className="h-full w-full px-6 pb-12 pt-[88px]"
-              style={{ backgroundColor: palette.bg, color: palette.fg }}
-            >
-              {showChapterSwitchSkeleton && (
-                <ReaderSkeleton maxWidth={READER_WIDTH_PX[desktopPrefs.readerWidth].px} />
+      {!state.historyRecording && <IncognitoBanner onTurnOff={() => setIncognito(false)} />}
+
+      <div className="relative flex min-h-0 flex-1">
+        {state.view === "READER" ? (
+          <main className="h-full w-full">
+            <ReaderView
+              state={state}
+              coverBaseUrl={coverBaseUrl}
+              appDark={resolvedDark}
+              onChapterSwitchStart={beginChapterSwitch}
+              onChapterSwitchFail={endChapterSwitch}
+            />
+          </main>
+        ) : showChapterSwitchShell ? (
+          (() => {
+            const readerTheme = resolveReaderTheme(
+              state.readerSettings.colorTheme,
+              resolvedDark,
+              desktopPrefs.amoledBlack,
+            );
+            const palette = READER_THEMES[readerTheme];
+            return (
+              <main
+                className="h-full w-full px-6 pb-12 pt-[88px]"
+                style={{ backgroundColor: palette.bg, color: palette.fg }}
+              >
+                {showChapterSwitchSkeleton && (
+                  <ReaderSkeleton maxWidth={READER_WIDTH_PX[desktopPrefs.readerWidth].px} />
+                )}
+              </main>
+            );
+          })()
+        ) : (
+          <>
+            <Sidebar
+              state={state}
+              appUpdate={appUpdate}
+              activeSection={activeSection}
+              compact={desktopPrefs.sidebarCompact}
+              onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
+              onOpenShortcuts={() => setShowShortcuts(true)}
+              onNavigate={navigate}
+              onToggleIncognito={() => setIncognito(state.historyRecording)}
+              onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
+            />
+            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+              {state.view === "LIBRARY" && (
+                <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "UPDATES" && (
+                <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "DOWNLOADS" && (
+                <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "BROWSE" && (
+                <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "BOOK" && (
+                <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "HISTORY" && (
+                <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
+              {state.view === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
+              {state.view === "SETTINGS" && (
+                <SettingsView
+                  state={state}
+                  appUpdate={appUpdate}
+                  resolvedDark={resolvedDark}
+                  hostApi={hostApi}
+                  onOpenShortcuts={() => setShowShortcuts(true)}
+                />
               )}
             </main>
-          );
-        })()
-      ) : (
-        <>
-          <Sidebar
-            state={state}
-            appUpdate={appUpdate}
-            activeSection={activeSection}
-            compact={desktopPrefs.sidebarCompact}
-            onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
-            onOpenShortcuts={() => setShowShortcuts(true)}
-            onNavigate={navigate}
-            onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
-          />
-          <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
-            {state.view === "LIBRARY" && (
-              <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "UPDATES" && (
-              <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "DOWNLOADS" && (
-              <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "BROWSE" && (
-              <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "BOOK" && (
-              <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "HISTORY" && (
-              <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
-            )}
-            {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
-            {state.view === "SETTINGS" && (
-              <SettingsView
-                state={state}
-                appUpdate={appUpdate}
-                resolvedDark={resolvedDark}
-                hostApi={hostApi}
-                onOpenShortcuts={() => setShowShortcuts(true)}
-              />
-            )}
-          </main>
-        </>
-      )}
+          </>
+        )}
+      </div>
 
       <ReadAloudBar lang={state.book?.novel.lang ?? ""} />
 
@@ -607,6 +630,8 @@ export default function App() {
           />
         )}
 
+      <GuidedTourHost view={state.view} onNavigate={navigate} />
+
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (
         <div
@@ -617,7 +642,7 @@ export default function App() {
             <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
             <div className="min-w-0 flex-1">
               <div className="font-medium">
-                {restarting ? "Restarting Grimoire engine…" : "Grimoire engine stopped"}
+                {restarting ? t("engine.restartingEngine") : t("engine.stopped")}
               </div>
               {engineExited && (
                 <div className="select-text truncate text-[12px] text-[var(--text-secondary)]">
@@ -632,13 +657,13 @@ export default function App() {
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-              {restarting ? "Restarting…" : "Restart"}
+              {restarting ? t("engine.restarting") : t("engine.restart")}
             </button>
           </div>
           {errorDetails && !restarting && (
             <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
               <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                Technical details
+                {t("engine.technicalDetails")}
               </summary>
               <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[10.5px] text-[var(--text-muted)]">
                 {errorDetails}
@@ -660,7 +685,8 @@ export default function App() {
           <span className="flex-1 select-text">{activeError}</span>
           <button
             type="button"
-            aria-label="Dismiss error"
+            aria-label={t("engine.dismissError")}
+
             onClick={() => {
               setRpcError(null);
               if (state.error) void rpc("clearError").catch(() => {});

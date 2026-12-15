@@ -5,6 +5,8 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.source.web.ChapterListSource
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.state.ReadingCompletionInput
+import io.grimoire.reading.state.ReadingStateFacade
 import io.grimoire.reading.sync.Choice
 import io.grimoire.reading.sync.EditResult
 import io.grimoire.reading.sync.Hlc
@@ -674,6 +676,22 @@ class DesktopLibraryMirrorTest {
         a.save(Book(2, favorite = false))
         a.library.favorite(a.key(2), true)
         assertEquals(listOf(entered(2).copy(category = Choice.Set(id))), a.sent())
+
+        // Another device renames and moves it, and says it is shown: it stays where new books go here.
+        a.pull(categoryRecord(id, "Fiction", order = 2))
+        assertEquals(listOf(DesktopCategory(fantasy, "Fiction", 2, isDefault = true, isHidden = false)), a.library.categories())
+        a.assertQuiet()
+
+        // Another device hides it. A hidden shelf is never where new books go: the mark goes, as when it is hidden here.
+        a.pull(categoryRecord(id, "Fantasy", hidden = true))
+        assertEquals(listOf(DesktopCategory(fantasy, "Fantasy", 0, isDefault = false, isHidden = true)), a.library.categories())
+        a.assertQuiet()
+        a.save(Book(3, favorite = false))
+        a.library.favorite(a.key(3), true)
+        assertNull(a.library.book(a.key(3))?.categoryId)
+        // Shown again, it is not the default category until the user says so.
+        a.pull(categoryRecord(id, "Fantasy"))
+        assertEquals(listOf(DesktopCategory(fantasy, "Fantasy", 0, isDefault = false, isHidden = false)), a.library.categories())
     }
 
     @Test fun aChaptersReadStateIsQueuedWhenItChanges() {
@@ -722,6 +740,30 @@ class DesktopLibraryMirrorTest {
         a.setRead(1, 4, read = false)
         assertEquals(listOf(state(1, 4).copy(read = ReadIntent(false, ReadCause.EXPLICIT))), a.sent())
         assertEquals("1/4|0|null", a.chapters().last())
+    }
+
+    /** Marking many chapters in one transaction leaves what marking each one does. */
+    @Test fun chaptersMarkedTogetherAreStoredAndQueuedAsOneByOne() = runBlocking {
+        val one = Device()
+        val many = Device()
+        val facade = ReadingStateFacade(DesktopReadingStateDao(one.library), backfill = null)
+        for (device in listOf(one, many)) {
+            device.save(Book(1, chapters = (1..3).toList()))
+            device.save(Book(2, chapters = (1..2).toList()))
+            device.setRead(1, 1, read = true, firstReadAt = T)
+            device.sent()
+        }
+        val keys = listOf(1 to 1, 1 to 2, 1 to 3, 2 to 1).map { (n, c) -> ChapterKey(one.key(n), "/c/$c") }
+        for ((read, at) in listOf(true to T + 5, false to T + 6, true to T + 7)) {
+            val inputs = keys.map { if (read) ReadingCompletionInput.MarkRead(it, at) else ReadingCompletionInput.MarkUnread(it) }
+            inputs.forEach { input -> facade.prepareExplicit(input)?.let { facade.submit(it) } }
+            many.library.markChapters(keys + keys.first() + ChapterKey(one.key(1), "/not-listed"), read, at)
+
+            assertEquals(one.notes(), many.notes())
+            assertEquals(keys.map { one.library.readReadingState(it) }, keys.map { many.library.readReadingState(it) })
+            assertEquals(one.sent(), many.sent())
+        }
+        assertEquals(one.long("SELECT COUNT(*) FROM reading_state_receipts"), many.long("SELECT COUNT(*) FROM reading_state_receipts"))
     }
 
     /**

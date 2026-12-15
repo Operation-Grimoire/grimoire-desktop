@@ -5,6 +5,7 @@ import { coverUrl, rpc } from "../api/client";
 import { ModalDialog } from "./ModalDialog";
 import { CoverImage } from "./CoverImage";
 import { useToast } from "./Toast";
+import { useI18n } from "../i18n";
 
 export function MigrateModal({
   book,
@@ -24,6 +25,7 @@ export function MigrateModal({
   onClose: () => void;
 }) {
   const { showToast } = useToast();
+  const { t } = useI18n();
   const [query, setQuery] = useState(book.novel.title);
   const [migrateChapters, setMigrateChapters] = useState(true);
   const [migrateCategory, setMigrateCategory] = useState(true);
@@ -53,7 +55,7 @@ export function MigrateModal({
       book.sourceId === pendingConfirm.targetSourceId &&
       book.novelUrl === pendingConfirm.targetNovelUrl
     ) {
-      showToast(`Migrated to ${pendingConfirm.targetSourceName}`, "success");
+      showToast(t("migrate.toast", { source: pendingConfirm.targetSourceName }), "success");
       setPendingConfirm(null);
       onClose();
       return;
@@ -84,7 +86,7 @@ export function MigrateModal({
 
   return (
     <ModalDialog
-      title={preview ? "Confirm source migration" : `Migrate "${book.novel.title}"`}
+      title={preview ? t("migrate.confirmTitle") : t("migrate.title", { title: book.novel.title })}
       onClose={handleClose}
       widthClass="w-[620px] max-w-[calc(100vw-32px)]"
       footer={
@@ -96,7 +98,7 @@ export function MigrateModal({
               onClick={() => void rpc("clearMigrationPreview").catch(() => {})}
               className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
-              Back to results
+              {t("migrate.backToResults")}
             </button>
             <button
               type="button"
@@ -121,7 +123,7 @@ export function MigrateModal({
               className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               {confirming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-              Migrate novel
+              {t("migrate.action")}
             </button>
           </>
         ) : (
@@ -129,16 +131,16 @@ export function MigrateModal({
             <span>
               {migration
                 ? migration.pending > 0
-                  ? `Searching ${migration.pending} remaining ${migration.pending === 1 ? "source" : "sources"}…`
-                  : `Searched ${migration.results.length} ${migration.results.length === 1 ? "source" : "sources"}`
-                : "Searching other installed sources…"}
+                  ? t("migrate.searchingRemaining", { count: migration.pending })
+                  : t("migrate.searched", { count: migration.results.length })
+                : t("migrate.searchingAll")}
             </span>
             <button
               type="button"
               onClick={handleClose}
               className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
           </div>
         )
@@ -157,7 +159,7 @@ export function MigrateModal({
                   {book.novel.title}
                 </div>
                 <div className="text-[11.5px] text-[var(--text-secondary)]">
-                  Current · {book.totalChapters} ch ({preview.sourceReadCount} read)
+                  {t("migrate.current", { count: book.totalChapters, read: preview.sourceReadCount })}
                 </div>
               </div>
             </div>
@@ -177,16 +179,14 @@ export function MigrateModal({
                   {preview.targetNovel.title}
                 </div>
                 <div className="text-[11.5px] text-[var(--accent)]">
-                  {preview.targetSourceName} · {preview.targetChapterCount} ch
+                  {t("migrate.targetChapters", { source: preview.targetSourceName, count: preview.targetChapterCount })}
                 </div>
               </div>
             </div>
           </div>
 
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
-            Matched <strong className="font-semibold tabular-nums text-[var(--text-primary)]">{preview.matchedReadCount}</strong>{" "}
-            of <strong className="font-semibold tabular-nums text-[var(--text-primary)]">{preview.sourceReadCount}</strong>{" "}
-            read chapters on the destination source.
+            {t("migrate.matched", { matched: preview.matchedReadCount, read: preview.sourceReadCount })}
           </div>
 
           {/* Transfer options */}
@@ -198,7 +198,7 @@ export function MigrateModal({
                 onChange={(e) => setMigrateChapters(e.target.checked)}
                 className="accent-[var(--accent)]"
               />
-              <span>Transfer read chapter progress ({preview.matchedReadCount} matched)</span>
+              <span>{t("migrate.transferProgress", { count: preview.matchedReadCount })}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2.5">
               <input
@@ -207,7 +207,7 @@ export function MigrateModal({
                 onChange={(e) => setMigrateCategory(e.target.checked)}
                 className="accent-[var(--accent)]"
               />
-              <span>Keep shelf / category assignment</span>
+              <span>{t("migrate.keepCategory")}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2.5">
               <input
@@ -216,7 +216,7 @@ export function MigrateModal({
                 onChange={(e) => setMigrateRating(e.target.checked)}
                 className="accent-[var(--accent)]"
               />
-              <span>Keep personal rating & reading preferences</span>
+              <span>{t("migrate.keepRating")}</span>
             </label>
             <label className="flex cursor-pointer items-center gap-2.5">
               <input
@@ -225,7 +225,7 @@ export function MigrateModal({
                 onChange={(e) => setDeleteOld(e.target.checked)}
                 className="accent-[var(--accent)]"
               />
-              <span>Remove original entry from library after migrating</span>
+              <span>{t("migrate.deleteOld")}</span>
             </label>
           </div>
         </div>
@@ -242,10 +242,10 @@ export function MigrateModal({
               <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
               <input
                 type="text"
-                aria-label="Search target title"
+                aria-label={t("migrate.searchAria")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search title across other sources…"
+                placeholder={t("migrate.searchPlaceholder")}
                 className="w-full bg-transparent text-[13px] text-[var(--text-primary)] focus:outline-none"
               />
             </div>
@@ -255,7 +255,7 @@ export function MigrateModal({
               className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${migration && migration.pending > 0 ? "animate-spin" : ""}`} />
-              Search
+              {t("common.search")}
             </button>
           </form>
 
@@ -268,11 +268,11 @@ export function MigrateModal({
           {migration?.previewLoading ? (
             <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-[13px] text-[var(--text-secondary)]">
               <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
-              <span>Loading destination novel & matching chapters…</span>
+              <span>{t("migrate.loadingPreview")}</span>
             </div>
           ) : migration && migration.results.length === 0 && migration.pending === 0 ? (
             <p className="py-8 text-center text-[13px] text-[var(--text-secondary)]">
-              No other searchable sources are installed. Install another extension to migrate this novel.
+              {t("migrate.noSources")}
             </p>
           ) : (
             <div className="flex flex-col gap-4">
@@ -284,7 +284,7 @@ export function MigrateModal({
                       <span className="font-normal normal-case text-[var(--danger)]">{group.error}</span>
                     ) : (
                       <span className="tabular-nums">
-                        {group.novels.length > 6 ? `6 of ${group.novels.length}` : group.novels.length}
+                        {group.novels.length > 6 ? t("migrate.sixOf", { count: group.novels.length }) : group.novels.length}
                       </span>
                     )}
                   </div>
@@ -321,7 +321,8 @@ export function MigrateModal({
                             )}
                           </div>
                           <span className="shrink-0 text-[11.5px] font-medium text-[var(--accent)]">
-                            Preview →
+                            {t("migrate.preview")}
+
                           </span>
                         </button>
                       ))}

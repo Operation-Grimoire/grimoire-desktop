@@ -1,10 +1,18 @@
 import { groupVoices, selectedVoiceUri, voiceKey, type SpeechPrefs } from "../utils/readAloudVoices";
+import { currentLang, useI18n } from "../i18n";
 
-const languageNames = new Intl.DisplayNames(undefined, { type: "language", fallback: "code" });
+const languageNames = new Map<string, Intl.DisplayNames>();
 
+/** A language's name in the UI language. */
 export function languageLabel(lang: string): string {
   const key = voiceKey(lang);
-  return languageNames.of(key || "und") ?? key;
+  const ui = currentLang();
+  let names = languageNames.get(ui);
+  if (!names) {
+    names = new Intl.DisplayNames([ui], { type: "language", fallback: "code" });
+    languageNames.set(ui, names);
+  }
+  return names.of(key || "und") ?? key;
 }
 
 /** Picks the voice that reads novels in [lang]; voices that speak it come first. */
@@ -23,6 +31,7 @@ export function VoiceSelect({
   onSelect: (voiceUri: string) => void;
   className: string;
 }) {
+  const { t } = useI18n();
   const { matching, other } = groupVoices(voices, lang);
   const options = (list: SpeechSynthesisVoice[]) =>
     list.map((v) => (
@@ -38,12 +47,13 @@ export function VoiceSelect({
       className={`truncate rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none ${className}`}
     >
       <option value="" className="bg-[var(--bg-canvas)]">
-        System voice
+        {t("readAloud.systemVoice")}
       </option>
       {matching.length > 0 ? (
         <>
           <optgroup label={languageLabel(lang)}>{options(matching)}</optgroup>
-          {other.length > 0 && <optgroup label="Other languages">{options(other)}</optgroup>}
+          {other.length > 0 && <optgroup label={t("readAloud.otherLanguages")}>
+{options(other)}</optgroup>}
         </>
       ) : (
         options(other)

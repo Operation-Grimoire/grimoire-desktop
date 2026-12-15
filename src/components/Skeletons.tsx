@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t } from "../i18n";
 
 /**
  * Matches Android's rememberDelayedVisibility(200ms): prevents skeleton/loader flicker
@@ -24,7 +25,7 @@ export function CoverGridSkeleton({ count = 12 }: { count?: number }) {
     <div
       role="status"
       aria-busy="true"
-      aria-label="Loading titles"
+      aria-label={t("controls.loadingTitles")}
       className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6"
     >
       {Array.from({ length: count }).map((_, i) => (
@@ -44,7 +45,7 @@ export function ReaderSkeleton({ maxWidth }: { maxWidth: number }) {
     <div
       role="status"
       aria-busy="true"
-      aria-label="Loading chapter"
+      aria-label={t("controls.loadingChapter")}
       className="mx-auto flex flex-col gap-4 pt-4"
       style={{ maxWidth }}
     >

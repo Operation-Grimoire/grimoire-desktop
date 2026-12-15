@@ -7,7 +7,8 @@ export type ViewName =
   | "READER"
   | "HISTORY"
   | "EXTENSIONS"
-  | "SETTINGS";
+  | "SETTINGS"
+  | "NOVEL_UPDATES";
 
 export type ThemeMode = "SYSTEM" | "LIGHT" | "DARK";
 export type ColorTheme =
@@ -323,7 +324,7 @@ export interface LibraryUpdateSummary {
   errors: number;
   cancelled: boolean;
   failed: boolean;
-  /** Null for a whole-library run. */
+  /** Null for a whole-library run, `UNCATEGORIZED_ID` for novels without a category. */
   categoryId: number | null;
   /** Covered only chosen novels, such as those restored from a backup. */
   targeted: boolean;
@@ -335,7 +336,14 @@ export interface LibraryUpdateSettings {
   intervalHours: number;
   concurrency: number;
   skipCompleted: boolean;
+  /** Minutes since local midnight that scheduled updates line up with; null for any time. */
+  preferredMinutes: number | null;
+  /** Epoch ms when the next scheduled update is due; a past time means as soon as possible, null when off. */
+  nextAt: number | null;
 }
+
+/** `updateLibrary` scope, and `categoryId` of its progress and summary, for novels without a category. */
+export const UNCATEGORIZED_ID = -1;
 
 export interface NewChapterAlerts {
   notify: boolean;
@@ -453,6 +461,8 @@ export interface ReaderState {
   sourceName: string | null;
   historyRecording: boolean;
   hasHiddenShelves: boolean;
+  /** Novels on locked hidden shelves, as `sourceId:novelUrl`; empty while the shelves are unlocked. */
+  lockedNovels?: string[];
   hiddenShelvesUnlocked: boolean;
   hiddenShelfPinConfigured: boolean;
   browseSource: string | null;
@@ -517,6 +527,132 @@ export interface ReaderState {
   browserChallenge?: BrowserChallenge | null;
   /** The open per-source settings screen; null while none is open. */
   sourceSettings?: SourceSettingsPanel | null;
+  novelUpdates?: NovelUpdatesState;
+  quickView?: QuickView | null;
+}
+
+/** One NovelUpdates search hit. */
+export interface NuSearchResult {
+  title: string;
+  slug: string;
+  url: string;
+  coverUrl: string | null;
+  rating: number | null;
+  language: string | null;
+  stats: string | null;
+}
+
+export interface NuRelease {
+  date: string;
+  group: string;
+  groupUrl: string | null;
+  chapter: string;
+}
+
+export interface NuReview {
+  id: string;
+  author: string;
+  rating: number | null;
+  date: string | null;
+  progress: string | null;
+  body: string;
+  likes: number | null;
+  permalink: string | null;
+}
+
+/** Everything read from a NovelUpdates series page. */
+export interface NuSeries {
+  slug: string;
+  url: string;
+  title: string;
+  type: string | null;
+  language: string | null;
+  authors: string[];
+  artists: string[];
+  associatedNames: string[];
+  description: string | null;
+  genres: string[];
+  tags: string[];
+  status: string | null;
+  year: string | null;
+  originalPublishers: string[];
+  englishPublishers: string[];
+  releaseFrequency: string | null;
+  licensed: boolean | null;
+  completelyTranslated: boolean | null;
+  readingListCount: number | null;
+  rating: number | null;
+  ratingVotes: number | null;
+  coverUrl: string | null;
+  recommendations: { title: string; url: string; slug: string; coverUrl: string | null }[];
+  releases: NuRelease[];
+  reviews: NuReview[];
+  reviewCount: number | null;
+}
+
+export interface NuSearchState {
+  query: string;
+  loading: boolean;
+  searched: boolean;
+  error: string | null;
+  results: NuSearchResult[];
+}
+
+/** A saved NovelUpdates series, as Android's NovelUpdates bookmarks. */
+export interface NuBookmark {
+  slug: string;
+  url: string;
+  title: string;
+  coverUrl: string | null;
+  addedAt: number;
+}
+
+/** A library novel pinned to a NovelUpdates series. */
+export interface NuLink {
+  sourceId: string;
+  novelUrl: string;
+  slug: string;
+  title: string | null;
+  linkedAt: number;
+}
+
+export type NuMatchStatus = "LOADING" | "MATCHED" | "AMBIGUOUS" | "NOT_FOUND" | "ERROR";
+
+/** The NovelUpdates section of the last novel that asked for it. */
+export interface NuBookInfo {
+  sourceId: string;
+  novelUrl: string;
+  status: NuMatchStatus;
+  error: string | null;
+  series: NuSeries | null;
+  candidates: NuSearchResult[];
+}
+
+export type NuTab = "SEARCH" | "BOOKMARKS";
+
+export interface NovelUpdatesState {
+  tab: NuTab;
+  search: NuSearchState;
+  linkSearch: NuSearchState;
+  series: { slug: string; loading: boolean; error: string | null; series: NuSeries | null } | null;
+  bookmarks: NuBookmark[];
+  links: NuLink[];
+  book: NuBookInfo | null;
+}
+
+/** A Browse result previewed without leaving the listing. */
+export interface QuickView {
+  id: number;
+  sourceId: string;
+  novelUrl: string;
+  /** The address the listing uses; the source's details may correct it. */
+  listingUrl: string;
+  sourceName: string;
+  novel: Novel;
+  /** Null until the chapter list is loaded. */
+  chapterCount: number | null;
+  loading: boolean;
+  error: string | null;
 }
 
 export interface DaemonSnapshot {

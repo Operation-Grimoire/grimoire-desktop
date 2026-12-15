@@ -126,6 +126,26 @@ private fun epubText(text: String): String {
     return clean.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 }
 
+/** Saves a chapter illustration to [path] with its original bytes. [load] reads one that is not embedded in the chapter. */
+internal fun saveImage(path: Path, url: String, load: (String) -> EpubImage) {
+    val image = embeddedEpubImage(url) ?: try { load(url) } catch (failure: Exception) {
+        throw java.io.IOException("Could not load this image", failure)
+    }
+    try {
+        val target = path.toAbsolutePath()
+        val staging = Files.createTempFile(target.parent, ".grimoire-image-", ".tmp")
+        try {
+            Files.write(staging, image.bytes)
+            try { Files.move(staging, target, ATOMIC_MOVE, REPLACE_EXISTING) }
+            catch (_: AtomicMoveNotSupportedException) { Files.move(staging, target, REPLACE_EXISTING) }
+        } finally {
+            Files.deleteIfExists(staging)
+        }
+    } catch (failure: java.io.IOException) {
+        throw java.io.IOException("Could not save the image to ${path.fileName}", failure)
+    }
+}
+
 private fun embeddedEpubImage(url: String): EpubImage? {
     val mime = url.substringBefore(";base64,", "").removePrefix("data:")
     if (!mime.startsWith("image/")) return null

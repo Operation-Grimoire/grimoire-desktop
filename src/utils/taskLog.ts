@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { AutoBackupStatus, DownloadRunSummary, LibraryUpdateSummary, ReaderState } from "../api/types";
+import { UNCATEGORIZED_ID, type AutoBackupStatus, type DownloadRunSummary, type LibraryUpdateSummary, type ReaderState } from "../api/types.ts";
+import { t } from "../i18n/runtime.ts";
 
 export type TaskKind = "LIBRARY_UPDATE" | "DOWNLOAD" | "BACKUP";
 
@@ -19,27 +20,38 @@ export const TASK_LOG_LIMIT = 50;
 const STORAGE_KEY = "grimoire.task-log";
 const CHANGE_EVENT = "grimoire:task-log";
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+/**
+ * What a library update covered, as a suffix; empty for the whole library. Summaries are written
+ * in the language active when the run finished.
+ */
+export function updateScopeSuffix(run: Pick<LibraryUpdateSummary, "targeted" | "categoryId">): string {
+  if (run.targeted) return ` ${t("tasks.scopeRestored")}`;
+  if (run.categoryId === UNCATEGORIZED_ID) return ` ${t("tasks.scopeUncategorized")}`;
+  return run.categoryId != null ? ` ${t("tasks.scopeCategory")}` : "";
+}
 
 export function libraryUpdateSummary(run: LibraryUpdateSummary): { success: boolean; summary: string } {
-  if (run.failed) return { success: false, summary: "Library update failed" };
-  const parts = [`Checked ${plural(run.checked, "novel")}`];
-  const details = [plural(run.newChapters, "new chapter")];
-  if (run.warnings > 0) details.push(plural(run.warnings, "warning"));
-  if (run.errors > 0) details.push(plural(run.errors, "error"));
+  if (run.failed) return { success: false, summary: t("tasks.updateFailed") };
+  const parts = [t("tasks.checkedNovels", { count: run.checked })];
+  const details = [t("tasks.newChapters", { count: run.newChapters })];
+  if (run.warnings > 0) details.push(t("tasks.warnings", { count: run.warnings }));
+  if (run.errors > 0) details.push(t("tasks.errors", { count: run.errors }));
   parts.push(details.join(", "));
-  if (run.cancelled) parts.push("cancelled");
+  if (run.cancelled) parts.push(t("tasks.cancelled"));
   return { success: true, summary: parts.join(" · ") };
 }
 
 /** "Backed up 12 novels"; a failure keeps no message, which could name a folder or a novel. */
 export function backupSummary(run: Pick<AutoBackupStatus, "success" | "message">): { success: boolean; summary: string } {
-  return run.success ? { success: true, summary: run.message || "Backup saved" } : { success: false, summary: "Backup failed" };
+  return run.success
+    ? { success: true, summary: run.message || t("tasks.backupSaved") }
+    : { success: false, summary: t("tasks.backupFailed") };
 }
 
 export function downloadSummary(saved: number, failed: number): { success: boolean; summary: string } {
-  const parts = [`${plural(saved, "chapter")} downloaded`];
-  if (failed > 0) parts.push(`${failed} failed`);
+  const parts = [t("tasks.chaptersDownloaded", { count: saved })];
+  if (failed > 0) parts.push(t("tasks.failedCount", { count: failed }));
+
   return { success: failed === 0, summary: parts.join(" · ") };
 }
 

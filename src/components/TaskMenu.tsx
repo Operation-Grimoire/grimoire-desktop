@@ -1,23 +1,24 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Archive, Download, ListChecks, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
 import type { ReaderState } from "../api/types";
+import { currentLang, useI18n, type MessageKey, type Translate } from "../i18n";
 import { clearTaskLog, useTaskLog, type TaskKind, type TaskLogEntry } from "../utils/taskLog";
 import { DownloadQueuePanel } from "./DownloadQueuePanel";
 
 const TASK_LOG_ICONS: Record<TaskKind, LucideIcon> = { LIBRARY_UPDATE: RefreshCw, DOWNLOAD: Download, BACKUP: Archive };
-const TASK_LOG_TITLES: Record<TaskKind, string> = {
-  LIBRARY_UPDATE: "Library update",
-  DOWNLOAD: "Downloads",
-  BACKUP: "Backup",
+const TASK_LOG_TITLES: Record<TaskKind, MessageKey> = {
+  LIBRARY_UPDATE: "tasks.kindLibraryUpdate",
+  DOWNLOAD: "tasks.kindDownloads",
+  BACKUP: "tasks.kindBackup",
 };
 
-function finishedAgo(at: number, now: number): string {
+function finishedAgo(at: number, now: number, t: Translate): string {
   const minutes = Math.round((now - at) / 60_000);
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1) return t("common.justNow");
+  if (minutes < 60) return t("common.minutesAgo", { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} h ago`;
-  return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (hours < 24) return t("common.hoursAgo", { count: hours });
+  return new Date(at).toLocaleDateString(currentLang(), { month: "short", day: "numeric" });
 }
 
 interface Progress {
@@ -33,13 +34,13 @@ interface RunningTask {
   progress?: Progress;
 }
 
-function runningTasks(state: ReaderState): RunningTask[] {
+function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
   const tasks: RunningTask[] = [];
   const download = state.chapterDownload;
   if (download) {
     tasks.push({
       id: "download",
-      label: "Downloading chapters",
+      label: t("tasks.downloadingChapters"),
       icon: Download,
       detail: `${download.bookTitle} · ${download.chapterTitle}`,
       progress: download,
@@ -49,7 +50,7 @@ function runningTasks(state: ReaderState): RunningTask[] {
   if (update) {
     tasks.push({
       id: "library-update",
-      label: update.downloading ? "Downloading new chapters" : "Updating library",
+      label: update.downloading ? t("tasks.downloadingNew") : t("tasks.updatingLibrary"),
       icon: update.downloading ? Download : RefreshCw,
       detail: update.current,
       progress: update.total > 0 ? update : undefined,
@@ -59,13 +60,13 @@ function runningTasks(state: ReaderState): RunningTask[] {
   if (search && search.pending > 0) {
     tasks.push({
       id: "search",
-      label: "Searching sources",
+      label: t("tasks.searchingSources"),
       icon: Search,
       progress: { done: search.results.length, total: search.results.length + search.pending },
     });
   }
   if (state.autoBackupRunning) {
-    tasks.push({ id: "backup", label: "Backing up library", icon: Archive });
+    tasks.push({ id: "backup", label: t("tasks.backingUp"), icon: Archive });
   }
   return tasks;
 }
@@ -76,7 +77,8 @@ export function TaskMenu({ state, fallbackFocus, compact = false, onOpenDownload
   compact?: boolean;
   onOpenDownloads: () => void;
 }) {
-  const tasks = runningTasks(state);
+  const { t } = useI18n();
+  const tasks = runningTasks(state, t);
   const log = useTaskLog();
   // Idle, the menu stays reachable for the log of finished runs, as Android's Tasks screen does.
   return tasks.length || log.length ? (
@@ -99,13 +101,14 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
   compact: boolean;
   onOpenDownloads: () => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const idle = tasks.length === 0;
-  const { label, icon: Icon, progress } = tasks[0] ?? { label: "Recent tasks", icon: ListChecks };
+  const { label, icon: Icon, progress } = tasks[0] ?? { label: t("tasks.recent"), icon: ListChecks };
 
   useLayoutEffect(() => {
     const menu = root.current;
@@ -146,7 +149,13 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         aria-haspopup="dialog"
-        aria-label={idle ? "Recent tasks" : `${label}${progress ? `, ${progress.done} of ${progress.total}` : ""}, show all tasks`}
+        aria-label={
+          idle
+            ? t("tasks.recent")
+            : progress
+              ? t("tasks.showAllProgressAria", { label, done: progress.done, total: progress.total })
+              : t("tasks.showAllAria", { label })
+        }
         onClick={() => setOpen(!open)}
         className={
           compact
@@ -193,10 +202,10 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
           }`}
         >
           <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-3 py-2">
-            <h2 id={`${panelId}-heading`} className="text-[13px] font-semibold text-[var(--text-primary)]">Tasks</h2>
+            <h2 id={`${panelId}-heading`} className="text-[13px] font-semibold text-[var(--text-primary)]">{t("tasks.title")}</h2>
             <button
               type="button"
-              aria-label="Close tasks"
+              aria-label={t("tasks.close")}
               onClick={() => {
                 setOpen(false);
                 trigger.current?.focus();
@@ -208,7 +217,7 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
           </div>
           <div className="max-h-[calc(100vh-13rem)] overflow-y-auto">
             {idle ? (
-              <p className="px-3 py-2.5 text-[12px] text-[var(--text-secondary)]">No tasks running.</p>
+              <p className="px-3 py-2.5 text-[12px] text-[var(--text-secondary)]">{t("tasks.noneRunning")}</p>
             ) : (
               <ul className="divide-y divide-[var(--border-hairline)]">
                 {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
@@ -219,7 +228,7 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
                 <DownloadQueuePanel state={state} compact />
                 <button type="button" className="text-[12px] text-[var(--accent)] hover:underline"
                   onClick={() => { setOpen(false); onOpenDownloads(); }}>
-                  Open Downloads
+                  {t("tasks.openDownloads")}
                 </button>
               </div>
             )}
@@ -232,13 +241,14 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
 }
 
 function TaskLogList({ log }: { log: TaskLogEntry[] }) {
+  const { t } = useI18n();
   const now = Date.now();
   return (
     <div className="border-t border-[var(--border-hairline)]">
       <div className="flex items-center justify-between px-3 pt-2.5">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Recent</h3>
+        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">{t("tasks.recentHeading")}</h3>
         <button type="button" onClick={clearTaskLog} className="text-[11.5px] text-[var(--accent)] hover:underline">
-          Clear log
+          {t("tasks.clearLog")}
         </button>
       </div>
       <ul className="pb-1.5">
@@ -252,8 +262,9 @@ function TaskLogList({ log }: { log: TaskLogEntry[] }) {
               />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[12px] font-medium text-[var(--text-primary)]">{TASK_LOG_TITLES[entry.kind]}</span>
-                  <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">{finishedAgo(entry.completedAt, now)}</span>
+                  <span className="text-[12px] font-medium text-[var(--text-primary)]">{t(TASK_LOG_TITLES[entry.kind])}</span>
+                  <span className="shrink-0 text-[10.5px] text-[var(--text-muted)]">{finishedAgo(entry.completedAt, now, t)}</span>
+
                 </div>
                 <p className={`text-[11.5px] ${entry.success ? "text-[var(--text-secondary)]" : "text-[var(--danger)]"}`}>
                   {entry.summary}

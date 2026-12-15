@@ -3,8 +3,12 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
@@ -12,6 +16,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class LibraryBulkActionsTest {
     @get:Rule val temp = TemporaryFolder()
@@ -64,6 +70,67 @@ class LibraryBulkActionsTest {
                 val queue = lib.downloadQueue(0, null, true)
                 assertEquals(2, queue.queued)
                 assertEquals(setOf("/first/c/1", "/first/c/2"), queue.items.map { it.key.url }.toSet())
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun markReadIsOneTransactionAndAFailureMarksNothing() = runBlocking {
+        val commits = AtomicInteger()
+        val fail = AtomicBoolean(false)
+        LocalLibrary(temp.newFolder().toPath()) { boundary ->
+            if (boundary == StorageCheckpoint.AFTER_COMMIT) commits.incrementAndGet()
+            if (boundary == StorageCheckpoint.BEFORE_COMMIT && fail.getAndSet(false)) error("Disk full")
+        }.use { lib ->
+            lib.add(first)
+            lib.add(second)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                fail.set(true)
+                assertEquals("Disk full", model.settle { bulkMarkBooksRead(listOf(first, second), true) }.error)
+                assertTrue(lib.allBooks().all { it.readChapters.isEmpty() })
+
+                commits.set(0)
+                assertNull(model.settle { bulkMarkBooksRead(listOf(first, second), true) }.error)
+                assertEquals(1, commits.get())
+                assertEquals(listOf(2, 2), lib.allBooks().map { it.readChapters.size })
+
+                // The same for chapters selected on the novel's own page.
+                model.openSaved(checkNotNull(lib.book(first)))
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+                commits.set(0)
+                val state = model.settle { markChaptersRead(listOf("/first/c/1", "/first/c/2", "/gone"), false) }
+                assertNull(state.error)
+                assertEquals(1, commits.get())
+                assertTrue(checkNotNull(state.book).readChapters.isEmpty())
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun cancellingABulkMarkBeforeItCommitsMarksNothing() = runBlocking {
+        val cancelAtCommit = AtomicReference<Job?>()
+        LocalLibrary(temp.newFolder().toPath()) { boundary ->
+            if (boundary == StorageCheckpoint.BEFORE_COMMIT) cancelAtCommit.getAndSet(null)?.cancel()
+        }.use { lib ->
+            lib.add(first)
+            lib.add(second)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                val keys = listOf(first, second).map { ChapterKey(it, "${it.url}/c/1") }
+                val marking = launch(start = CoroutineStart.LAZY) { model.markChapters(keys, read = true) }
+                cancelAtCommit.set(marking)
+                marking.join()
+                assertNull("the mark must have reached its commit", cancelAtCommit.get())
+                assertTrue(marking.isCancelled)
+                assertTrue(lib.allBooks().all { it.readChapters.isEmpty() })
+
+                model.markChapters(keys, read = true)
+                assertEquals(listOf(1, 1), lib.allBooks().map { it.readChapters.size })
             } finally {
                 model.close()
             }

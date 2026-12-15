@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { t } from "../i18n";
 
 export type ToastTone = "success" | "info" | "error";
 
@@ -96,7 +97,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <span className="min-w-0 flex-1 select-text break-words leading-snug">{toast.message}</span>
               <button
                 type="button"
-                aria-label="Dismiss notification"
+                aria-label={t("controls.dismissNotification")}
                 onClick={() => dismiss(toast.id)}
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
               >

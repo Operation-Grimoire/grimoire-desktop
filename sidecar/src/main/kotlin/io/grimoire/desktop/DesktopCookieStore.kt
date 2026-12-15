@@ -5,6 +5,9 @@ import io.grimoire.sessions.BrowserCookieStore
 import io.grimoire.sessions.CookiePriority
 import io.grimoire.sessions.SameSite
 import io.grimoire.sessions.SessionCookie
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.Cookie
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -57,9 +60,18 @@ class DesktopCookieStore(
     private val saver = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "cookie-store").apply { isDaemon = true }
     }
+    private val liveDomains = MutableStateFlow<Set<String>>(emptySet())
+
+    /**
+     * Domains that hold at least one cookie, for the window's per-source "signed in" marks. Only domains:
+     * never names or values. It follows every change to the store; a cookie that simply runs out stays
+     * listed until the store next looks at it (any request), so readers check [hasSessionCookies] too.
+     */
+    val sessionDomains: StateFlow<Set<String>> = liveDomains.asStateFlow()
 
     init {
         load()
+        synchronized(lock) { refreshDomains() }
     }
 
     /** The user agent of the browser that produced the stored session, or null before one was imported. */
@@ -149,11 +161,21 @@ class DesktopCookieStore(
         require(target.isNotEmpty() && siteOf("https://$target/") == target) { "This site's cookies cannot be cleared" }
         val removed = synchronized(lock) {
             val before = cookies.size
-            cookies.keys.removeAll { it.domain == target || it.domain.endsWith(".$target") }
+            cookies.keys.removeAll { inSite(it.domain, target) }
             (before - cookies.size).also { if (it > 0) changed() }
         }
         flush()
         return removed
+    }
+
+    /**
+     * True when [site] (a registrable domain, as [SourceWeb.site]) or one of its subdomains holds a cookie
+     * that has not expired. Read-only: it reports presence and nothing about the cookies themselves.
+     */
+    fun hasSessionCookies(site: String): Boolean {
+        val target = site.trim().trimStart('.').lowercase()
+        if (target.isEmpty()) return false
+        return synchronized(lock) { cookies.values.any { !it.expired() && inSite(it.domain, target) } }
     }
 
     /** Domains that hold at least one live cookie, for diagnostics without values. */
@@ -184,9 +206,15 @@ class DesktopCookieStore(
 
     private fun changed() {
         dirty = true
+        refreshDomains()
         if (pendingSave == null && !saver.isShutdown) {
             pendingSave = saver.schedule({ runCatching { flush() }.onFailure(::reportFailure) }, saveDelayMillis, TimeUnit.MILLISECONDS)
         }
+    }
+
+    /** Called with [lock] held. A StateFlow ignores an equal set, so most changes publish nothing. */
+    private fun refreshDomains() {
+        liveDomains.value = cookies.values.filterNot { it.expired() }.mapTo(sortedSetOf()) { it.domain }
     }
 
     private fun encode(): String = JSONObject()
@@ -309,6 +337,9 @@ class DesktopCookieStore(
         }
     }
 }
+
+/** [domain] is [site] itself or one of its subdomains; both in the store's spelling (lowercase, no leading dot). */
+internal fun inSite(domain: String, site: String) = domain == site || domain.endsWith(".$site")
 
 private fun isIpHost(host: String) = host.contains(':') || (host.isNotEmpty() && host.all { it.isDigit() || it == '.' })
 

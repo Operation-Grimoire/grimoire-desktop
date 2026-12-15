@@ -103,7 +103,27 @@ internal data class BackupContents(
     val categories: List<BackupCategory>,
     val repositories: List<BackupRepository>,
     val readerPreferences: List<BackupPreference> = emptyList(),
+    /** Android's saved NovelUpdates series, as written ([restorableNuBookmarks]). */
+    val nuBookmarks: List<JSONObject> = emptyList(),
+    /** Android's manual NovelUpdates links ([ANDROID_NU_LINKS_PREFERENCE]). */
+    val nuLinks: List<NuLink> = emptyList(),
 )
+
+/**
+ * The entries of a `nuBookmarks` list that Android can read back. Each entry is kept as it came, with fields a
+ * newer Android may add. Android rejects a whole backup for one entry
+ * without these fields, so an entry that lacks one is left out.
+ */
+internal fun restorableNuBookmarks(entries: JSONArray?): List<JSONObject> =
+    (0 until (entries?.length() ?: 0)).mapNotNull { entries!!.optJSONObject(it) }.filter { b ->
+        listOf("slug", "url", "title").all { b.opt(it) is String } &&
+            (b.isNull("coverUrl") || b.opt("coverUrl") is String) &&
+            b.opt("addedAt").let { it is Int || it is Long }
+    }
+
+/** One entry per slug, newest first. An [incoming] entry replaces a stored one, as Android's restore does. */
+internal fun mergeNuBookmarks(stored: List<JSONObject>, incoming: List<JSONObject>): List<JSONObject> =
+    (stored + incoming).associateBy { it.getString("slug") }.values.sortedByDescending { it.getLong("addedAt") }
 
 internal fun readBackup(path: Path): BackupContents {
     val text = BufferedInputStream(Files.newInputStream(path)).use { raw ->
@@ -119,6 +139,10 @@ internal fun readBackup(path: Path): BackupContents {
     require(version <= BACKUP_VERSION) {
         "This backup was made by a newer Grimoire (format $version). Update Grimoire Desktop to restore it."
     }
+    val preferences = root.objects("preferences").mapNotNull {
+        val value = it.opt("value") as? String ?: return@mapNotNull null
+        BackupPreference(it.optString("key"), it.optString("type"), value)
+    }
     return BackupContents(
         version = version,
         createdAt = root.optLong("createdAt", 0L),
@@ -129,10 +153,10 @@ internal fun readBackup(path: Path): BackupContents {
         repositories = root.objects("repos").map {
             BackupRepository(it.optString("name"), it.getString("indexUrl"), it.optBoolean("enabled", true))
         },
-        readerPreferences = root.objects("preferences").mapNotNull {
-            val value = it.opt("value") as? String ?: return@mapNotNull null
-            BackupPreference(it.optString("key"), it.optString("type"), value)
-        }.filter { isPortableReaderPreference(it) },
+        readerPreferences = preferences.filter { isPortableReaderPreference(it) },
+        nuBookmarks = restorableNuBookmarks(root.optJSONArray("nuBookmarks")),
+        nuLinks = preferences.lastOrNull { it.key == ANDROID_NU_LINKS_PREFERENCE && it.type == "s" }
+            ?.let { decodeAndroidNuLinks(it.value) }.orEmpty(),
     )
 }
 
@@ -258,6 +282,9 @@ internal fun writeBackup(
     appVersion: String,
     now: Long,
     readerSettings: DesktopReaderSettings? = null,
+    nuBookmarks: List<JSONObject> = emptyList(),
+    /** Written as Android's manual links preference; [ANDROID_NU_LINKS_PREFERENCE]. */
+    nuLinks: String? = null,
     readPages: (ChapterKey) -> List<NovelPage>? = { null },
 ) {
     val categoryNames = categories.associate { it.id to it.name }
@@ -273,10 +300,11 @@ internal fun writeBackup(
         .put("repos", JSONArray(repositories.filterNot { it.builtin }.map {
             JSONObject().put("name", it.id).put("indexUrl", it.indexUrl).put("enabled", it.enabled).put("addedAt", 0)
         }))
-        .put("preferences", JSONArray(readerSettings?.toBackupPreferences().orEmpty().map {
+        .put("preferences", JSONArray((readerSettings?.toBackupPreferences().orEmpty() +
+            listOfNotNull(nuLinks?.let { BackupPreference(ANDROID_NU_LINKS_PREFERENCE, "s", it) })).map {
             JSONObject().put("key", it.key).put("type", it.type).put("value", it.value)
         }))
-        .put("nuBookmarks", JSONArray())
+        .put("nuBookmarks", JSONArray(nuBookmarks))
         .put("novels", JSONArray(books.filter(SavedBook::hasBackupData).map { book ->
             encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages)
         }))

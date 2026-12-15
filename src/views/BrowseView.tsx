@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Eye, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
 import type { BrowseMode, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -8,16 +8,21 @@ import { CoverCard } from "../components/CoverCard";
 import { CoverImage } from "../components/CoverImage";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
+import { NovelQuickViewSheet } from "../components/NovelQuickViewSheet";
 import { SourceWebMenu } from "../components/SourceWebMenu";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { groupSourcesByLanguage } from "../utils/extensionFilters";
+import { useI18n, type MessageKey } from "../i18n";
 
-const MODE_META: Record<BrowseMode, { label: string; icon: typeof Flame }> = {
-  POPULAR: { label: "Popular", icon: Flame },
-  LATEST: { label: "Latest", icon: Clock },
-  SEARCH: { label: "Search", icon: Search },
+const openQuickView = (sourceId: string, novelUrl: string) =>
+  void rpc("openQuickView", { sourceId, novelUrl }).catch(() => {});
+
+const MODE_META: Record<BrowseMode, { label: MessageKey; icon: typeof Flame }> = {
+  POPULAR: { label: "browse.popular", icon: Flame },
+  LATEST: { label: "browse.latest", icon: Clock },
+  SEARCH: { label: "browse.search", icon: Search },
 };
 
 export function BrowseView({
@@ -27,6 +32,7 @@ export function BrowseView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
+  const { t, lang } = useI18n();
   const [queryInput, setQueryInput] = useState(state.browseQuery);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
@@ -39,7 +45,8 @@ export function BrowseView({
     hiddenCount: hiddenSourceCount,
   } = useMemo(
     () => groupSourcesByLanguage(state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource),
-    [state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource],
+    // `lang` renames the language groups when the UI language changes.
+    [state.sources, desktopPrefs.contentLanguages, desktopPrefs.pinnedSources, state.browseSource, lang],
   );
   const currentSource = state.globalSearch ? undefined : state.sources.find((s) => s.sourceId === state.browseSource);
   const currentSourcePinned = Boolean(
@@ -79,7 +86,7 @@ export function BrowseView({
       <HeaderBar
         left={
           <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
-            {state.sourceName ? "Browse" : "Browse sources"}
+            {state.sourceName ? t("browse.title") : t("browse.titleSources")}
           </h1>
         }
         right={
@@ -89,8 +96,8 @@ export function BrowseView({
               {currentSource?.configurable && (
                 <button
                   type="button"
-                  title="Source settings"
-                  aria-label={`${currentSource.name} settings`}
+                  title={t("browse.sourceSettings")}
+                  aria-label={t("browse.sourceSettingsNamed", { source: currentSource.name })}
                   onClick={() => void rpc("openSourceSettings", { sourceId: currentSource.sourceId }).catch(() => {})}
                   className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
@@ -100,9 +107,10 @@ export function BrowseView({
               {!state.globalSearch && state.browseSource && (
                 <button
                   type="button"
-                  title="Pin source to top"
-                  aria-label="Pin source to top"
+                  title={t("browse.pinToTop")}
+                  aria-label={t("browse.pinToTop")}
                   aria-pressed={currentSourcePinned}
+                  data-tour="browse-pin"
                   onClick={togglePinCurrentSource}
                   className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
                     currentSourcePinned
@@ -113,17 +121,17 @@ export function BrowseView({
                   {currentSourcePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                 </button>
               )}
-              <div className="relative flex items-center">
+              <div className="relative flex items-center" data-tour="browse-sources">
                 <select
-                  aria-label="Select source"
+                  aria-label={t("browse.selectSource")}
                   value={state.globalSearch ? "all" : state.browseSource ?? ""}
                   onChange={(e) => e.target.value === "all"
                     ? rpc("showGlobalSearch") : rpc("selectSource", { sourceId: e.target.value })}
                   className="h-8 appearance-none rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3.5 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
                 >
-                  <option value="all" className="bg-[var(--bg-canvas)]">All sources</option>
+                  <option value="all" className="bg-[var(--bg-canvas)]">{t("browse.allSources")}</option>
                   {pinnedSourcesList.length > 0 && (
-                    <optgroup label="Pinned" className="bg-[var(--bg-canvas)]">
+                    <optgroup label={t("browse.pinned")} className="bg-[var(--bg-canvas)]">
                       {pinnedSourcesList.map((s) => (
                         <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
                           ★ {s.name} ({s.lang.toUpperCase()})
@@ -142,7 +150,7 @@ export function BrowseView({
                   ))}
                   {hiddenSourceCount > 0 && (
                     <option disabled value="__hidden-by-language__" className="bg-[var(--bg-canvas)]">
-                      {hiddenSourceCount} hidden by content languages (set in Extensions)
+                      {t("browse.hiddenByLanguage", { count: hiddenSourceCount })}
                     </option>
                   )}
                 </select>
@@ -158,9 +166,9 @@ export function BrowseView({
           <div className="flex-1 overflow-y-auto animate-view-enter">
             <EmptyState
               icon={WifiOff}
-              title="Offline mode"
-              subtitle="Go online to search across installed sources."
-              actionLabel="Go online"
+              title={t("browse.offlineTitle")}
+              subtitle={t("browse.offlineSearch")}
+              actionLabel={t("browse.goOnline")}
               onAction={() => void rpc("offline", { offline: false }).catch(() => {})}
             />
           </div>
@@ -177,9 +185,9 @@ export function BrowseView({
         <div className="flex-1 overflow-y-auto animate-view-enter">
           <EmptyState
             icon={Puzzle}
-            title="No sources installed"
-            subtitle="Install an extension to browse its catalog."
-            actionLabel="Manage extensions"
+            title={t("browse.noSources")}
+            subtitle={t("browse.noSourcesHint")}
+            actionLabel={t("browse.manageExtensions")}
             onAction={() => rpc("showExtensions")}
           />
         </div>
@@ -187,9 +195,9 @@ export function BrowseView({
         <div className="flex-1 overflow-y-auto animate-view-enter">
           <EmptyState
             icon={WifiOff}
-            title="Offline mode"
-            subtitle="Go online to browse this source."
-            actionLabel="Go online"
+            title={t("browse.offlineTitle")}
+            subtitle={t("browse.offlineSource")}
+            actionLabel={t("browse.goOnline")}
             onAction={() => rpc("offline", { offline: false })}
           />
         </div>
@@ -197,8 +205,8 @@ export function BrowseView({
         <div className="flex-1 overflow-y-auto animate-view-enter">
           <EmptyState
             icon={Compass}
-            title="No catalog available"
-            subtitle={`${state.sourceName} does not expose a browsable catalog.`}
+            title={t("browse.noCatalog")}
+            subtitle={t("browse.noCatalogHint", { source: state.sourceName ?? "" })}
           />
         </div>
       ) : (
@@ -221,7 +229,7 @@ export function BrowseView({
                     }`}
                   >
                     <Icon className={`h-3.5 w-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
-                    {label}
+                    {t(label)}
                   </button>
                 );
               })}
@@ -240,7 +248,7 @@ export function BrowseView({
                   }`}
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
-                  Filters
+                  {t("browse.filters")}
                   {filtered && filters.activeCount > 0 && (
                     <span className="rounded-full bg-[var(--accent)] px-1.5 text-[10.5px] font-semibold text-[var(--accent-fg)]">
                       {filters.activeCount}
@@ -250,7 +258,7 @@ export function BrowseView({
                 {filtered && (
                   <button
                     type="button"
-                    aria-label="Clear filters"
+                    aria-label={t("browse.clearFilters")}
                     disabled={state.busy}
                     onClick={() => rpc("clearFilters")}
                     className="flex h-8 items-center rounded-r-full border border-l-0 border-[var(--accent)] bg-[var(--accent-soft)] px-2 text-[var(--accent)] transition-opacity hover:opacity-80 disabled:opacity-50"
@@ -267,7 +275,7 @@ export function BrowseView({
                   value={queryInput}
                   onChange={setQueryInput}
                   onSubmit={submitSearch}
-                  placeholder={`Search ${state.sourceName}…`}
+                  placeholder={t("browse.searchPlaceholder", { source: state.sourceName ?? "" })}
                   className="flex-1"
                 />
                 <button
@@ -276,15 +284,15 @@ export function BrowseView({
                   disabled={!queryInput.trim() || state.busy}
                   className="h-9 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
-                  Search
+                  {t("common.search")}
                 </button>
               </div>
             )}
 
             <button
               type="button"
-              title={desktopPrefs.browseView === "GRID" ? "Show as list" : "Show as grid"}
-              aria-label={desktopPrefs.browseView === "GRID" ? "Show as list" : "Show as grid"}
+              title={desktopPrefs.browseView === "GRID" ? t("browse.showList") : t("browse.showGrid")}
+              aria-label={desktopPrefs.browseView === "GRID" ? t("browse.showList") : t("browse.showGrid")}
               onClick={() => updateDesktopPrefs({ browseView: desktopPrefs.browseView === "GRID" ? "LIST" : "GRID" })}
               className="ml-auto flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
             >
@@ -301,19 +309,19 @@ export function BrowseView({
                 icon={Compass}
                 title={
                   state.browseMode === "SEARCH" && !state.browseQuery && !filtered
-                    ? `Search ${state.sourceName}`
-                    : "No titles found"
+                    ? t("browse.searchSource", { source: state.sourceName ?? "" })
+                    : t("browse.noTitles")
                 }
                 subtitle={
                   state.browseMode === "SEARCH" && !state.browseQuery && !filtered
                     ? filters
-                      ? "Enter a title above, or open Filters."
-                      : "Enter a title above and press Enter."
+                      ? t("browse.enterTitleOrFilters")
+                      : t("browse.enterTitle")
                     : filtered
-                      ? "Try different filters."
-                      : "Try switching listings or adjusting your search query."
+                      ? t("browse.tryFilters")
+                      : t("browse.tryListings")
                 }
-                actionLabel={state.browseMode !== "SEARCH" || filtered ? "Retry" : undefined}
+                actionLabel={state.browseMode !== "SEARCH" || filtered ? t("common.retry") : undefined}
                 onAction={state.browseMode !== "SEARCH" || filtered ? () => rpc("browse") : undefined}
               />
             ) : (
@@ -321,28 +329,42 @@ export function BrowseView({
                 {desktopPrefs.browseView === "LIST" ? (
                   <div className="mx-auto max-w-[900px] divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
                     {state.novels.map((novel) => (
-                      <button
-                        key={novel.url}
-                        type="button"
-                        onClick={() => rpc("details", { novelUrl: novel.url })}
-                        className="flex w-full items-center gap-3.5 px-3.5 py-2.5 text-left transition-colors hover:bg-[var(--row-hover)]"
-                      >
-                        <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                          <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{novel.title}</div>
-                          {novel.author && (
-                            <div className="mt-0.5 truncate text-[12px] text-[var(--text-secondary)]">{novel.author}</div>
+                      <div key={novel.url} className="flex items-center transition-colors hover:bg-[var(--row-hover)]">
+                        <button
+                          type="button"
+                          onClick={() => rpc("details", { novelUrl: novel.url })}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            if (state.browseSource) openQuickView(state.browseSource, novel.url);
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-3.5 px-3.5 py-2.5 text-left"
+                        >
+                          <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                            <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{novel.title}</div>
+                            {novel.author && (
+                              <div className="mt-0.5 truncate text-[12px] text-[var(--text-secondary)]">{novel.author}</div>
+                            )}
+                          </div>
+                          {state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`) && (
+                            <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
+                              <Bookmark className="h-3 w-3 fill-current" />
+                              {t("browse.inLibrary")}
+                            </span>
                           )}
-                        </div>
-                        {state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`) && (
-                          <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                            <Bookmark className="h-3 w-3 fill-current" />
-                            In library
-                          </span>
-                        )}
-                      </button>
+                        </button>
+                        <button
+                          type="button"
+                          title={t("cover.quickView")}
+                          aria-label={t("cover.quickViewOf", { title: novel.title })}
+                          onClick={() => state.browseSource && openQuickView(state.browseSource, novel.url)}
+                          className="mr-2.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
+                        >
+                          <Eye className="h-4 w-4" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 ) : (
@@ -356,6 +378,7 @@ export function BrowseView({
                           state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`),
                         )}
                         onClick={() => rpc("details", { novelUrl: novel.url })}
+                        onQuickView={() => state.browseSource && openQuickView(state.browseSource, novel.url)}
                       />
                     ))}
                   </div>
@@ -369,7 +392,7 @@ export function BrowseView({
                       onClick={() => rpc("loadMore")}
                       className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
                     >
-                      {state.busy ? "Loading…" : "Load more"}
+                      {state.busy ? t("common.loading") : t("browse.loadMore")}
                     </button>
                   </div>
                 )}
@@ -377,6 +400,15 @@ export function BrowseView({
             )}
           </div>
         </div>
+      )}
+      {state.quickView && (
+        <NovelQuickViewSheet
+          key={state.quickView.id}
+          view={state.quickView}
+          coverBaseUrl={coverBaseUrl}
+          libraryKeys={libraryKeys}
+          busy={state.busy}
+        />
       )}
       {filtersOpen && filters && (
         <FilterDrawer
@@ -408,6 +440,7 @@ function GlobalSearchPanel({
   busy: boolean;
   libraryKeys: Set<string>;
 }) {
+  const { t } = useI18n();
   const [query, setQuery] = useState(search.query);
   useEffect(() => {
     setQuery(search.query);
@@ -427,37 +460,37 @@ function GlobalSearchPanel({
   const results = search.results.filter((result) => result.novels.length > 0 || result.error);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3"
+      <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3" data-tour="browse-search"
         onSubmit={(event) => {
           event.preventDefault();
           if (query.trim()) void rpc("searchAllSources", { query: query.trim(), languages: contentLanguages });
         }}>
-        <SearchPill value={query} onChange={setQuery} placeholder="Search installed sources…" className="w-full max-w-lg" />
+        <SearchPill value={query} onChange={setQuery} placeholder={t("browse.searchInstalled")} className="w-full max-w-lg" />
         <button type="submit" disabled={!query.trim() || busy}
           className="rounded-full bg-[var(--accent)] px-4 text-sm text-[var(--accent-fg)] disabled:opacity-50">
-          Search
+          {t("common.search")}
         </button>
       </form>
       <div className="flex-1 overflow-y-auto px-6 py-4">
         {search.pending > 0 && <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">
-          Searching {search.pending} {search.pending === 1 ? "source" : "sources"}…
+          {t("browse.searching", { count: search.pending })}
         </p>}
         {search.query && search.skipped > 0 && (
           <p className="mb-3 text-[12px] text-[var(--text-muted)]">
-            {search.skipped} {search.skipped === 1 ? "source" : "sources"} outside your content languages{" "}
-            {search.skipped === 1 ? "was" : "were"} not searched (set in Extensions).
+            {t("browse.skipped", { count: search.skipped })}
           </p>
         )}
         {search.query && search.pending === 0 && results.length === 0 && (
           <EmptyState
             icon={Search}
-            title="No results"
+            title={t("browse.noResults")}
             subtitle={
               search.results.length
-                ? "Try a different title."
+                ? t("browse.tryDifferentTitle")
                 : search.skipped > 0
-                  ? "No searchable source is in your content languages. Change them in Extensions."
-                  : "Install a source that supports search."
+                  ? t("browse.noSearchableInLanguages")
+                  : t("browse.installSearchable")
+
             }
           />
         )}
@@ -475,6 +508,7 @@ function GlobalSearchPanel({
                   onClick={() => {
                     if (!busy) void rpc("openSearchResult", { sourceId: result.sourceId, novelUrl: novel.url });
                   }}
+                  onQuickView={() => openQuickView(result.sourceId, novel.url)}
                 />
               ))}
             </div>

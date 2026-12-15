@@ -42,7 +42,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS }
+enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS, NOVEL_UPDATES }
 data class ReaderState(
     val view: View = View.LIBRARY,
     val library: List<SavedBook> = emptyList(),
@@ -105,6 +105,8 @@ data class ReaderState(
     /** Counts only, so it needs no hidden-shelf redaction. */
     val lastDownloadRun: DownloadRunSummary? = null,
     val libraryUpdateSettings: LibraryUpdateSettings = LibraryUpdateSettings(),
+    /** The run the schedule counts from: the last completed whole-library update or automatic attempt; 0 for none. */
+    val lastLibraryUpdateRun: Long = 0L,
     /** Novels whose single-novel retry is running from the issues list. */
     val retryingIssues: Set<NovelKey> = emptySet(),
     val autoBackup: AutoBackupSettings = AutoBackupSettings(),
@@ -115,9 +117,34 @@ data class ReaderState(
     val hiddenShelvesUnlocked: Boolean = false,
     val hiddenShelfPinConfigured: Boolean = false,
     val hasHiddenShelves: Boolean = false,
+    /**
+     * Novels on locked hidden shelves, for the window to leave out of the browsing history it keeps itself.
+     * Set only by [hideShelves]; empty while the shelves are unlocked.
+     */
+    val lockedNovels: Set<NovelKey> = emptySet(),
     val migration: MigrationState? = null,
     /** The open per-source settings screen; null while none is open. */
     val sourceSettings: SourceSettingsPanel? = null,
+    /** The quick-view sheet open over Browse; null while none is open. */
+    val quickView: QuickView? = null,
+)
+
+/** A Browse result previewed without leaving the listing. Nothing is stored until it is added or opened. */
+data class QuickView(
+    /** Tells a late answer for an earlier preview from this one. */
+    val id: Long,
+    /** The result as the source listed it. */
+    val listing: Novel,
+    val key: NovelKey,
+    val sourceName: String,
+    /** What the sheet shows: the stored copy, or the listing until the source's details arrive. */
+    val novel: Novel,
+    /** The source's own details, stored when the novel is added or opened; null for a stored copy. */
+    val fetched: Novel? = null,
+    /** Null until the chapter list is loaded. */
+    val chapters: List<Chapter>? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
 )
 
 data class MigrationPreview(
@@ -204,6 +231,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
     val hideBook = book?.key in hidden
     return copy(
         hasHiddenShelves = true,
+        lockedNovels = hidden,
         categories = categories.filterNot { it.isHidden || it.id in hiddenIds },
         library = library.filterNot { it.key in hidden },
         history = history.filterNot { it.chapter.key.novel in hidden },
@@ -222,6 +250,7 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         positionNotice = positionNotice.takeUnless { hideBook },
         exportNotice = exportNotice.takeUnless { hideBook },
         migration = migration?.takeUnless { hideBook || it.sourceKey in hidden },
+        quickView = quickView?.takeUnless { it.key in hidden },
     )
 }
 
@@ -239,6 +268,8 @@ class ReaderModel(
     private val cacheImages: suspend (List<NovelPage>) -> Unit = {},
     private val cachedImage: (String) -> EpubImage? = { null },
     private val challenges: BrowserChallenges? = null,
+    private val clock: () -> Long = System::currentTimeMillis,
+    novelUpdatesClient: NovelUpdatesClient = NovelUpdatesClient.http(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val checkpoints = ReaderCheckpoints(checkpointDao)
@@ -251,6 +282,9 @@ class ReaderModel(
     private var migrationJob: Job? = null
     private val migrationGeneration = AtomicLong(0)
     private val migrationPreviewGeneration = AtomicLong(0)
+    internal var quickViewJob: Job? = null
+        private set
+    private val quickViewIds = AtomicLong(0)
     // Installed extensions by package, plus at most one development manifest for this session.
     // Library updates read both from their own worker, so writes must be visible across threads.
     private val installed: MutableMap<String, LocalExtension> = java.util.concurrent.ConcurrentHashMap()
@@ -273,6 +307,7 @@ class ReaderModel(
             updateIssues = library.updateIssues(),
             lastLibraryUpdate = library.lastLibraryUpdate(),
             libraryUpdateSettings = library.libraryUpdateSettings(),
+            lastLibraryUpdateRun = maxOf(library.lastFullLibraryUpdate() ?: 0L, library.lastScheduledLibraryUpdate() ?: 0L),
             autoBackup = library.autoBackupSettings(),
             lastAutoBackup = library.lastAutoBackup(),
         ),
@@ -286,7 +321,6 @@ class ReaderModel(
     private val updater = LibraryUpdater(library) { id -> extensionFor(id)?.source }
     private var libraryUpdateJob: Job? = null
     private val publishLock = Any()
-    @Volatile private var lastScheduledAttempt = 0L
     /** Outside-library novels already retried after a library update this session. */
     private val leftoverAttempts: MutableSet<NovelKey> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val alertIds = AtomicLong(0)
@@ -304,6 +338,9 @@ class ReaderModel(
     private val colorThemeGeneration = AtomicLong(0)
     private val historyRecordingGeneration = AtomicLong(0)
     val state = mutable.asStateFlow()
+    /** NovelUpdates search, series pages, saved series and links; its state is published beside [state]. */
+    val novelUpdates = NovelUpdatesService(library, novelUpdatesClient, online = { networkEnabled.get() && !closing.get() },
+        challenges, pkgOf = { extensionFor(it)?.packageName }, checkVisible = ::requireVisible, dispatcher = operationDispatcher, clock = clock)
     // Installed sources publish their filters during initialization.
     private val filterLock = Any()
     @Volatile private var filterSource: Source? = null
@@ -943,6 +980,113 @@ class ReaderModel(
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
     }
 
+    /** Previews a listed novel without leaving Browse. A stored copy is shown as it is; any other is loaded from its source. */
+    fun openQuickView(sourceId: Long, url: String) = synchronized(operationLock) {
+        if (closing.get()) return@synchronized
+        val current = state.value
+        check(current.view == View.BROWSE) { "This title is no longer listed" }
+        val search = current.globalSearch
+        val listed = when {
+            search != null -> search.results.firstOrNull { it.source.sourceId == sourceId }?.novels.orEmpty()
+            current.browseSource == sourceId -> current.novels
+            else -> emptyList()
+        }
+        startQuickView(sourceId, listed.firstOrNull { it.url == url } ?: error("This title is no longer listed"))
+    }
+
+    fun closeQuickView() = synchronized(operationLock) {
+        quickViewJob?.cancel()
+        mutable.update { it.copy(quickView = null) }
+    }
+
+    /** Callers hold [operationLock]. */
+    private fun startQuickView(sourceId: Long, listing: Novel) {
+        val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
+        val key = NovelKey(sourceId, listing.url)
+        requireVisible(key)
+        val stored = library.book(key)?.takeUnless { it.chaptersIncomplete || it.chapters.isEmpty() }
+        check(stored != null || !state.value.offline) { "Go online to preview this novel" }
+        val preview = QuickView(
+            id = quickViewIds.incrementAndGet(), listing = listing, key = key, sourceName = extension.source.name,
+            novel = stored?.effectiveNovel() ?: listing, chapters = stored?.chapters, loading = stored == null,
+        )
+        quickViewJob?.cancel()
+        mutable.update { it.copy(quickView = preview) }
+        if (stored == null) quickViewJob = updaterScope.launch { loadQuickView(preview, extension.source) }
+    }
+
+    private suspend fun loadQuickView(preview: QuickView, source: Source) {
+        fun show(change: (QuickView) -> QuickView?) = mutable.update { st ->
+            val open = st.quickView?.takeIf { it.id == preview.id } ?: return@update st
+            st.copy(quickView = change(open))
+        }
+        try {
+            val details = source.getNovelDetails(preview.listing)
+            val key = NovelKey(preview.key.sourceId, details.url)
+            requireVisible(key)
+            val fetched = mergeNovelMetadata(preview.listing, details).copy(url = details.url)
+            val shown = library.book(key)?.copy(novel = fetched)?.effectiveNovel() ?: fetched
+            show { it.copy(key = key, novel = shown, fetched = fetched) }
+            val chapters = sourceChapters(source, fetched).distinctBy { it.url }
+            check(chapters.isNotEmpty()) { "The source returned no chapters" }
+            show { it.copy(chapters = chapters, loading = false) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fatal: VirtualMachineError) {
+            throw fatal
+        } catch (failure: Throwable) {
+            val message = failure.message ?: failure.javaClass.simpleName
+            synchronized(operationLock) {
+                // Closed or replaced while the source was still answering.
+                if (closing.get() || state.value.quickView?.id != preview.id) return
+                // The browser check card explains itself behind the sheet, so the sheet makes way for it.
+                if (challenges?.failed(failure) { retryQuickView(preview) } == true) {
+                    mutable.update { it.copy(quickView = null, error = message) }
+                } else show { it.copy(loading = false, error = message) }
+            }
+        }
+    }
+
+    /** After Verify in browser. Off Browse there is no listing to preview over, so the retry is spent. */
+    private fun retryQuickView(preview: QuickView): Boolean = synchronized(operationLock) {
+        if (!closing.get() && state.value.view == View.BROWSE) {
+            mutable.update { it.copy(error = null) }
+            startQuickView(preview.key.sourceId, preview.listing)
+        }
+        true
+    }
+
+    /** Adds the previewed novel to the library, or removes it, leaving the sheet open. */
+    fun setQuickViewLibrary(inLibrary: Boolean) = operate {
+        val preview = state.value.quickView ?: return@operate
+        requireVisible(preview.key)
+        if (inLibrary) storeQuickView(preview)
+        setMembership(preview.key, inLibrary)
+        mutable.update { it.copy(library = library.saved()) }
+    }
+
+    /**
+     * Opens the full details with what the sheet loaded from the source. A stored copy is refreshed first,
+     * as a click on the result does, unless the app is offline.
+     */
+    fun openQuickViewDetails() = navigate {
+        val preview = state.value.quickView ?: error("This title is no longer listed")
+        if (preview.chapters != null && (preview.fetched != null || state.value.offline)) {
+            requireVisible(preview.key)
+            val book = storeQuickView(preview)
+            publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = View.BROWSE) }
+        } else {
+            check(!state.value.offline) { "Novel refresh is unavailable offline" }
+            openCatalogNovel(preview.key.sourceId, preview.listing)
+        }
+    }
+
+    private fun storeQuickView(preview: QuickView): SavedBook {
+        val chapters = checkNotNull(preview.chapters) { "The chapter list is still loading" }
+        return preview.fetched?.let { library.remember(preview.key, it, chapters) }
+            ?: library.book(preview.key) ?: error("Novel is no longer stored")
+    }
+
     fun showLibrary() {
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
@@ -959,6 +1103,21 @@ class ReaderModel(
             }
         }
         navigate { showSection(View.HISTORY) }
+    }
+
+    fun showNovelUpdates() {
+        synchronized(operationLock) {
+            if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
+                mutable.update { it.leaveBook(View.NOVEL_UPDATES) }
+            }
+        }
+        navigate { showSection(View.NOVEL_UPDATES) }
+    }
+
+    /** Opens a NovelUpdates series page, from a novel's page or anywhere else. */
+    fun showNovelUpdatesSeries(slugOrUrl: String) {
+        novelUpdates.openSeries(slugOrUrl)
+        showNovelUpdates()
     }
 
     fun showExtensions() {
@@ -1027,7 +1186,10 @@ class ReaderModel(
         migrationPreviewGeneration.incrementAndGet()
         migrationJob?.cancel()
         migrationJob = null
+        // Another page of the same listing may land while the sheet is open over it.
+        if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
+            quickView = quickView.takeIf { view == View.BROWSE },
             view = view, book = null, chapter = null, pages = emptyList(), projection = null,
             observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null,
             exportNotice = null, migration = null,
@@ -1200,11 +1362,7 @@ class ReaderModel(
             )
         }
         if (migrateChapters) {
-            preview.matchedReadUrls.distinct().forEach { url ->
-                val chKey = ChapterKey(targetKey, url)
-                readingStates.prepareExplicit(ReadingCompletionInput.MarkRead(chKey, now))
-                    ?.let { readingStates.submit(it) }
-            }
+            markChapters(preview.matchedReadUrls.map { ChapterKey(targetKey, it) }, read = true, now)
         }
         if (deleteOld && sourceBook.key != targetKey) {
             setMembership(sourceBook.key, false)
@@ -1396,14 +1554,16 @@ class ReaderModel(
         }
     }
 
+    /** One transaction for all of [chapters], so a failure or a cancelled operation leaves none of them marked. */
+    internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis()) =
+        withContext(Dispatchers.IO) {
+            val context = currentCoroutineContext()
+            library.markChapters(chapters, read, now) { context.ensureActive() }
+        }
+
     fun markChaptersRead(chapterUrls: List<String>, read: Boolean) = operate {
         val book = state.value.book ?: error("Open a novel first")
-        val now = System.currentTimeMillis()
-        chapterUrls.distinct().forEach { url ->
-            val key = ChapterKey(book.key, url)
-            val input = if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key)
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-        }
+        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read)
         val updated = library.book(book.key)
         mutable.update { it.copy(book = updated ?: it.book, library = library.saved()) }
     }
@@ -1464,6 +1624,12 @@ class ReaderModel(
         if (library.cancelDownload(id, state.value.hiddenShelvesUnlocked)) downloadWorker.interrupt(id)
         publishDownloadQueue()
         downloadWorker.wake()
+    }
+
+    /** Downloads already running keep their slots; the moved entry takes the next free one. */
+    fun moveQueuedDownloadToTop(id: Long) {
+        library.moveDownloadToTop(id, state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
     }
 
     fun retryQueuedDownload(id: Long) {
@@ -1583,17 +1749,20 @@ class ReaderModel(
         navigate { showSection(View.UPDATES) }
     }
 
-    /** Refreshes the whole library, or one category. Runs beside reading and browsing. */
-    fun updateLibrary(categoryId: Long?) {
+    /** Refreshes the whole library, one category, or the [UNCATEGORIZED_ID] novels. Runs beside reading and browsing. */
+    fun updateLibrary(categoryId: Long?) = startLibraryUpdate(categoryId, scheduled = false)
+
+    private fun startLibraryUpdate(categoryId: Long?, scheduled: Boolean) {
         synchronized(operationLock) {
             if (closing.get() || libraryUpdateJob?.isActive == true) return
             if (!state.value.hiddenShelvesUnlocked && categoryId in library.hiddenCategoryIds()) return
             if (state.value.offline) {
-                mutable.update { it.copy(error = "Go online to update your library") }
+                // A scheduled update stays due and runs once the app is online again.
+                if (!scheduled) mutable.update { it.copy(error = "Go online to update your library") }
                 return
             }
             mutable.update { it.copy(libraryUpdate = LibraryUpdateProgress(0, 0, null, categoryId), error = null) }
-            libraryUpdateJob = updaterScope.launch { runLibraryUpdate(categoryId) }
+            libraryUpdateJob = updaterScope.launch { runLibraryUpdate(categoryId, scheduled = scheduled) }
         }
     }
 
@@ -1642,7 +1811,8 @@ class ReaderModel(
         libraryUpdateJob?.cancel()
     }
 
-    private suspend fun runLibraryUpdate(categoryId: Long?, only: Set<NovelKey>? = null) {
+    private suspend fun runLibraryUpdate(categoryId: Long?, only: Set<NovelKey>? = null, scheduled: Boolean = false) {
+        val startedAt = clock()
         val checked = AtomicInteger()
         val found = AtomicInteger()
         val warnings = AtomicInteger()
@@ -1662,7 +1832,7 @@ class ReaderModel(
             else library.saved().filter { book ->
                 book.key.sourceId != ANDROID_LOCAL_SOURCE_ID &&
                     (book.key !in hidden || unlockedCategory != null && book.categoryId == unlockedCategory) &&
-                    (categoryId == null || book.categoryId == categoryId) &&
+                    (categoryId == null || book.categoryId == categoryId.takeUnless { it == UNCATEGORIZED_ID }) &&
                     !(settings.skipCompleted && book.effectiveNovel().status == NovelStatus.COMPLETED)
             }
             updater.run(
@@ -1703,14 +1873,21 @@ class ReaderModel(
             failed = true
             mutable.update { it.copy(error = "Library update failed: ${failure.message ?: failure.javaClass.simpleName}") }
         } finally {
-            val summary = LibraryUpdateSummary(System.currentTimeMillis(), checked.get(), found.get(), warnings.get(),
+            val summary = LibraryUpdateSummary(clock(), checked.get(), found.get(), warnings.get(),
                 errors.get(), cancelled = !finished && !failed, failed = failed, categoryId = categoryId,
                 targeted = only != null)
             // A targeted run (restored novels) is housekeeping; it keeps the library run's summary.
             if (!closing.get()) withContext(NonCancellable) {
                 if (only == null) runCatching { library.setLastLibraryUpdate(summary) }
                 // Only a completed whole-library run moves the schedule.
-                if (finished && categoryId == null && only == null) runCatching { library.setLastFullLibraryUpdate(summary.finishedAt) }
+                val full = finished && categoryId == null && only == null
+                if (full) runCatching { library.setLastFullLibraryUpdate(summary.finishedAt) }
+                // A cancelled or failed automatic update waits for its next turn too, instead of restarting every
+                // tick. One that closing the app cut short is not recorded, so the next launch runs it again.
+                if (scheduled) runCatching { library.setLastScheduledLibraryUpdate(startedAt) }
+                if (full || scheduled) mutable.update {
+                    it.copy(lastLibraryUpdateRun = maxOf(it.lastLibraryUpdateRun, if (full) summary.finishedAt else startedAt))
+                }
                 runCatching { publishUpdateResults(null) }
             }
             mutable.update { st -> st.copy(libraryUpdate = null, lastLibraryUpdate = if (only == null) summary else st.lastLibraryUpdate) }
@@ -1765,27 +1942,23 @@ class ReaderModel(
         }
     }
 
-    /** Checks on launch and then every interval while the app stays open. */
+    /** Checks shortly after launch, when asked to or when an update came due while the app was closed, and then on schedule. */
     private fun startLibraryUpdateScheduler() {
         updaterScope.launch {
             delay(LAUNCH_UPDATE_DELAY_MS)
-            if (state.value.libraryUpdateSettings.updateOnLaunch) startScheduledUpdate()
+            if (state.value.libraryUpdateSettings.updateOnLaunch || libraryUpdateDue()) startScheduledUpdate()
             while (isActive) {
                 delay(SCHEDULER_TICK_MS)
-                val settings = state.value.libraryUpdateSettings
-                if (!settings.autoUpdate) continue
-                // A cancelled or failed attempt waits a full interval too, instead of restarting every tick.
-                val completed = runCatching { library.lastFullLibraryUpdate() }.getOrNull() ?: 0L
-                val last = maxOf(completed, lastScheduledAttempt)
-                if (System.currentTimeMillis() - last >= settings.intervalHours * 3_600_000L) startScheduledUpdate()
+                if (libraryUpdateDue()) startScheduledUpdate()
             }
         }
     }
 
+    private fun libraryUpdateDue(): Boolean =
+        nextLibraryUpdateAt(state.value.libraryUpdateSettings, state.value.lastLibraryUpdateRun)?.let { clock() >= it } == true
+
     private fun startScheduledUpdate() {
-        if (state.value.offline || state.value.library.isEmpty() || libraryUpdateJob?.isActive == true) return
-        lastScheduledAttempt = System.currentTimeMillis()
-        updateLibrary(null)
+        if (state.value.library.isNotEmpty()) startLibraryUpdate(null, scheduled = true)
     }
 
     /**
@@ -1795,7 +1968,9 @@ class ReaderModel(
     fun changeLibraryUpdateSettings(change: (LibraryUpdateSettings) -> LibraryUpdateSettings) {
         val value = synchronized(operationLock) {
             if (closing.get()) return
-            val next = change(state.value.libraryUpdateSettings).normalized()
+            val current = state.value.libraryUpdateSettings
+            val next = change(current).normalized()
+                .let { if (it.sameSchedule(current)) it else it.copy(scheduledAt = clock()) }
             mutable.update { it.copy(libraryUpdateSettings = next) }
             next
         }
@@ -1859,11 +2034,7 @@ class ReaderModel(
     }
 
     fun markUpdatesRead(ids: List<Long>, read: Boolean) = background("Could not update read state") {
-        val now = System.currentTimeMillis()
-        clientState().updates.filter { it.id in ids }.forEach { entry ->
-            val input = if (read) ReadingCompletionInput.MarkRead(entry.key, now) else ReadingCompletionInput.MarkUnread(entry.key)
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-        }
+        markChapters(clientState().updates.filter { it.id in ids }.map { it.key }, read)
         publishUpdateResults(null)
     }
 
@@ -1895,8 +2066,8 @@ class ReaderModel(
         library.flush()
         val books = library.allBooks()
         writeBackup(path, books, library.categories(), extensions?.repositoryViews().orEmpty(),
-            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(),
-            readPages = library::downloaded)
+            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(), library.nuBookmarks(),
+            encodeAndroidNuLinks(library.nuLinks()) { extensionFor(it)?.packageName }, readPages = library::downloaded)
         return books.count(SavedBook::hasBackupData)
     }
 
@@ -1954,7 +2125,7 @@ class ReaderModel(
             check(Files.isDirectory(folder)) { "Backup folder not found: ${settings.folder}" }
             val books = library.allBooks()
             // An empty backup would only push older, useful ones out of the rotation.
-            if (books.none { it.favorite || it.readChapters.isNotEmpty() }) {
+            if (books.none { it.favorite || it.readChapters.isNotEmpty() } && library.nuBookmarks().isEmpty()) {
                 return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true)
             }
             val name = autoBackupFileName()
@@ -2083,6 +2254,7 @@ class ReaderModel(
         mutable.update { it.copy(hiddenShelvesUnlocked = false) }
         interruptHiddenDownload()
         val restored = library.restoreBackup(contents, System.currentTimeMillis())
+        novelUpdates.reload()
         val missingSources = restored.keys.map { it.sourceId }
             .filter { it != ANDROID_LOCAL_SOURCE_ID && extensionFor(it) == null }.toSet()
         synchronized(publishLock) {
@@ -2231,19 +2403,14 @@ class ReaderModel(
     /** Android's library "Mark as read/unread": every readable chapter of each novel. */
     fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = operate {
         keys.forEach(::requireVisible)
-        val now = System.currentTimeMillis()
-        keys.distinct().forEach { key ->
-            val book = library.book(key) ?: return@forEach
-            // Each reading-state write reloads the novel, so chapters already in the target state are skipped.
+        val targets = keys.distinct().mapNotNull(library::book).flatMap { book ->
+            // Chapters already in the target state are left alone.
             // Locked chapters cannot be read; unread still clears a read mark they carry.
-            val targets = if (read) book.chapters.filter { !it.locked && it.url !in book.readChapters }
+            val chapters = if (read) book.chapters.filter { !it.locked && it.url !in book.readChapters }
             else book.chapters.filter { it.url in book.readChapters }
-            targets.forEach { chapter ->
-                val chapterKey = ChapterKey(key, chapter.url)
-                val input = if (read) ReadingCompletionInput.MarkRead(chapterKey, now) else ReadingCompletionInput.MarkUnread(chapterKey)
-                readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-            }
+            chapters.map { ChapterKey(book.key, it.url) }
         }
+        markChapters(targets, read)
         val activeBook = state.value.book?.let { library.book(it.key) }
         mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }
@@ -2337,7 +2504,7 @@ class ReaderModel(
     }
 
     fun openSaved(book: SavedBook, origin: View = View.LIBRARY) {
-        require(origin == View.LIBRARY || origin == View.UPDATES || origin == View.HISTORY) { "Unsupported origin" }
+        require(origin in setOf(View.LIBRARY, View.UPDATES, View.HISTORY, View.NOVEL_UPDATES)) { "Unsupported origin" }
         requireVisible(book.key)
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
@@ -2509,6 +2676,7 @@ class ReaderModel(
 
     suspend fun close() = closeWrites.withLock {
         synchronized(operationLock) { closing.set(true); checkpoints.retire() }
+        novelUpdates.closeAndJoin()
         validationScope.coroutineContext.job.children.forEach { it.cancel() }
         val stoppingDownloads = downloadWorker.stop()
         // Extension network calls may not be cancellable; never let one hold up shutdown for long.

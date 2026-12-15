@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { BrowseFilters, FilterEntry, FilterState, SortValue } from "../api/types";
 import { rpc } from "../api/client";
+import { useI18n, type MessageKey } from "../i18n";
 
 /** Draft states, shaped like the entries; sent back as-is on Apply. */
 interface Draft {
@@ -22,7 +23,7 @@ interface Draft {
 const toDraft = (entries: FilterEntry[], pick: "state" | "default"): Draft[] =>
   entries.map((e) => ({ state: e[pick], children: toDraft(e.children, pick) }));
 
-const TRISTATE_LABEL = ["Any", "Include", "Exclude"];
+const TRISTATE_LABEL: MessageKey[] = ["filters.any", "filters.include", "filters.exclude"];
 /** Groups longer than this get a search box. */
 const SEARCHABLE_GROUP = 12;
 
@@ -56,6 +57,7 @@ export function FilterDrawer({
   busy: boolean;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const [drafts, setDrafts] = useState<Draft[]>(() => toDraft(filters.entries, "state"));
@@ -136,11 +138,11 @@ export function FilterDrawer({
         <div className="flex items-center justify-between border-b border-[var(--border-hairline)] px-5 py-3.5">
           <h2 id={titleId} className="flex items-center gap-2 text-[15px] font-semibold text-[var(--text-primary)]">
             <SlidersHorizontal className="h-4 w-4 text-[var(--accent)]" />
-            Filters
+            {t("filters.title")}
           </h2>
           <button
             type="button"
-            aria-label="Close filters"
+            aria-label={t("filters.close")}
             onClick={onClose}
             className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
@@ -152,9 +154,9 @@ export function FilterDrawer({
           {filters.status !== "READY" && filters.status !== "LOADED" && (
             <div className="mb-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 px-4 py-3 text-[12.5px] text-[var(--text-secondary)]">
               {filters.status === "ERROR" ? (
-                <p className="text-[var(--danger)]">Couldn't load the filter options: {filters.error}</p>
+                <p className="text-[var(--danger)]">{t("filters.loadError", { error: filters.error ?? "" })}</p>
               ) : (
-                <p>This source loads its filter options from the site before you can filter.</p>
+                <p>{t("filters.needLoad")}</p>
               )}
               <button
                 type="button"
@@ -163,19 +165,19 @@ export function FilterDrawer({
                 className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12.5px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
               >
                 {filters.status === "LOADING" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {filters.status === "LOADING" ? "Loading options…" : filters.status === "ERROR" ? "Try again" : "Load filter options"}
+                {filters.status === "LOADING" ? t("filters.loadingOptions") : filters.status === "ERROR" ? t("common.tryAgain") : t("filters.loadOptions")}
               </button>
             </div>
           )}
 
           {filters.searchWithFilters && (
             <label className="mb-4 block">
-              <span className="text-[12px] font-medium text-[var(--text-secondary)]">Title</span>
+              <span className="text-[12px] font-medium text-[var(--text-secondary)]">{t("filters.titleField")}</span>
               <input
                 type="text"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="Optional"
+                placeholder={t("filters.optional")}
                 className="mt-1 h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
               />
             </label>
@@ -199,7 +201,7 @@ export function FilterDrawer({
             className="inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Reset
+            {t("filters.reset")}
           </button>
           <button
             type="button"
@@ -207,7 +209,7 @@ export function FilterDrawer({
             onClick={apply}
             className="h-9 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
           >
-            Apply{changed > 0 ? ` (${changed})` : ""}
+            {changed > 0 ? t("filters.applyCount", { count: changed }) : t("common.apply")}
           </button>
         </div>
       </div>
@@ -305,10 +307,11 @@ function CheckRow({ label, checked, onChange }: { label: string; checked: boolea
 
 /** Click cycles Any → Include → Exclude. */
 function TriStateRow({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const { t } = useI18n();
   return (
     <button
       type="button"
-      aria-label={`${label}: ${TRISTATE_LABEL[value] ?? "Any"}`}
+      aria-label={`${label}: ${t(TRISTATE_LABEL[value] ?? "filters.any")}`}
       onClick={() => onChange((value + 1) % 3)}
       className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left text-[13px] transition-colors hover:bg-[var(--row-hover)]"
     >
@@ -341,6 +344,7 @@ function SortControl({
   value: SortValue | null;
   onChange: (v: SortValue | null) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div>
       <div className="mb-1 text-[12px] font-medium text-[var(--text-secondary)]">{entry.name}</div>
@@ -353,7 +357,7 @@ function SortControl({
               key={i}
               type="button"
               aria-pressed={selected}
-              aria-label={selected ? `${label}, ${value?.ascending ? "ascending" : "descending"}` : label}
+              aria-label={selected ? `${label}, ${value?.ascending ? t("filters.ascending") : t("filters.descending")}` : label}
               onClick={() => onChange(selected ? { index: i, ascending: !value!.ascending } : { index: i, ascending: false })}
               className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left text-[13px] transition-colors hover:bg-[var(--row-hover)] ${
                 selected ? "font-medium text-[var(--accent)]" : "text-[var(--text-primary)]"
@@ -380,6 +384,7 @@ function GroupControl({
   path: number[];
   onChange: (path: number[], state: FilterState) => void;
 }) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [needle, setNeedle] = useState("");
   const active = changedCount(entry.children, draft.children);
@@ -408,10 +413,11 @@ function GroupControl({
           {entry.children.length > SEARCHABLE_GROUP && (
             <input
               type="search"
-              aria-label={`Find in ${entry.name}`}
+              aria-label={t("filters.findIn", { name: entry.name })}
               value={needle}
               onChange={(e) => setNeedle(e.target.value)}
-              placeholder={`Find in ${entry.name.toLowerCase()}…`}
+              placeholder={t("filters.findInPlaceholder", { name: entry.name.toLowerCase() })}
+
               className="mb-1.5 h-8 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
             />
           )}

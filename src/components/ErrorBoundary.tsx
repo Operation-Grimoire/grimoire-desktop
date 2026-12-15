@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertCircle, RotateCw } from "lucide-react";
+import { t } from "../i18n";
 import { WindowControls } from "./WindowControls";
 
 interface State {
@@ -29,9 +30,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
         </div>
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
-          <h1 className="mt-3 text-[16px] font-semibold">Something went wrong</h1>
+          <h1 className="mt-3 text-[16px] font-semibold">{t("error.title")}</h1>
           <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
-            {this.state.error.message || "An unexpected interface error occurred."}
+            {this.state.error.message || t("error.unexpected")}
           </p>
           <button
             type="button"
@@ -39,7 +40,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
             className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
           >
             <RotateCw className="h-3.5 w-3.5" />
-            Reload interface
+            {t("error.reload")}
+
           </button>
         </div>
       </div>

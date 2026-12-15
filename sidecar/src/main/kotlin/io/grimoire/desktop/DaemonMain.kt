@@ -106,8 +106,13 @@ fun main(args: Array<String>) {
 
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
-        model.state.combine(platform.challenges.state, ::Pair).collectLatest { (state, challenge) ->
-            val json = model.clientState(state).toJson().put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+        // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
+        combine(model.state, platform.challenges.state, model.novelUpdates.state, cookieStore.sessionDomains) { state, challenge, nu, _ ->
+            Triple(state, challenge, nu)
+        }.collectLatest { (state, challenge, nu) ->
+            val client = model.clientState(state)
+            val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+                .put("novelUpdates", nu.toJson(client.lockedNovels))
             val payload = JSONObject().put("type", "state").put("state", json).toString()
             if (payload != lastStatePayload) {
                 lastStatePayload = payload
@@ -150,20 +155,32 @@ fun main(args: Array<String>) {
                 break
             }
 
-            try {
-                if (!dispatchSourceSession(method, params, model, platform)) {
-                    dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
+            fun respond(action: () -> Unit) {
+                try {
+                    action()
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                } catch (failure: Exception) {
+                    if (id != null) {
+                        emit(
+                            JSONObject()
+                                .put("type", "response")
+                                .put("id", id)
+                                .put("ok", false)
+                                .put("error", failure.message ?: failure.javaClass.simpleName),
+                        )
+                    }
                 }
-                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
-            } catch (failure: Exception) {
-                if (id != null) {
-                    emit(
-                        JSONObject()
-                            .put("type", "response")
-                            .put("id", id)
-                            .put("ok", false)
-                            .put("error", failure.message ?: failure.javaClass.simpleName),
-                    )
+            }
+            if (method == "saveImage") {
+                // It may download the image again or write to a slow drive, and other requests must not wait for that.
+                daemonScope.launch {
+                    respond { saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image) }
+                }
+                continue
+            }
+            respond {
+                if (!dispatchSourceSession(method, params, model, platform) && !dispatchNovelUpdates(method, params, model)) {
+                    dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
                 }
             }
         }
@@ -222,17 +239,36 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
             }
             platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
         }
-        "clearSourceCookies" -> {
-            val id = params.sourceId()
-            val web = model.state.value.sources.firstOrNull { it.sourceId == id }?.web ?: error("This source has no website")
-            platform.store.clearSite(web.site)
-        }
+        "clearSourceCookies" -> clearSourceCookies(model.state.value.sources, platform.store, params.sourceId())
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
         else -> return false
     }
     return true
 }
+
+/**
+ * Removes the cookies of source [sourceId]'s site and its subdomains, and so its sign-in. Other sites keep theirs;
+ * a source sharing the site loses its session too, as the browser would. The store's [DesktopCookieStore.sessionDomains]
+ * changes with it, which republishes the window's state. Returns how many cookies were removed.
+ */
+internal fun clearSourceCookies(sources: List<BrowseSource>, store: DesktopCookieStore, sourceId: Long): Int {
+    val source = sources.firstOrNull { it.sourceId == sourceId } ?: error("Source not found")
+    val web = source.web ?: error("This source has no website")
+    return store.clearSite(web.site)
+}
+
+/**
+ * The window's source list. `hasSessionCookies` says whether the source's site holds live cookies (a sign-in or a
+ * passed browser check); only that flag leaves the sidecar, never a cookie's name or value.
+ */
+internal fun sourcesJson(sources: List<BrowseSource>, hasSessionCookies: (String) -> Boolean): JSONArray =
+    JSONArray(sources.map { s ->
+        JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
+            .put("web", s.web?.toJson() ?: JSONObject.NULL)
+            .put("hasSessionCookies", s.web?.let { hasSessionCookies(it.site) } ?: false)
+            .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
+    })
 
 private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
     .put("url", url)
@@ -278,6 +314,7 @@ private fun dispatchMethod(
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
         "setDownloadConcurrency" -> model.setDownloadConcurrency(params.getInt("count"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
+        "moveQueuedDownloadToTop" -> model.moveQueuedDownloadToTop(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
         "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
         "clearFailedDownloads" -> model.clearFailedDownloads()
@@ -303,6 +340,8 @@ private fun dispatchMethod(
                 intervalHours = params.optInt("intervalHours", current.intervalHours),
                 concurrency = params.optInt("concurrency", current.concurrency),
                 skipCompleted = params.optBoolean("skipCompleted", current.skipCompleted),
+                // An explicit null clears the time; a patch without it keeps it.
+                preferredMinutes = if (params.has("preferredMinutes")) params.optionalInt("preferredMinutes") else current.preferredMinutes,
             )
         }
         "setAutoBackupSettings" -> model.changeAutoBackupSettings { current ->
@@ -441,6 +480,10 @@ private fun dispatchMethod(
             NovelKey(params.sourceId(), params.getString("novelUrl")),
             params.optString("title", ""),
         )
+        "openQuickView" -> model.openQuickView(params.sourceId(), params.getString("novelUrl"))
+        "closeQuickView" -> model.closeQuickView()
+        "setQuickViewLibrary" -> model.setQuickViewLibrary(params.getBoolean("inLibrary"))
+        "openQuickViewDetails" -> model.openQuickViewDetails()
         "setBrowseMode" -> model.setBrowseMode(BrowseMode.valueOf(params.getString("mode")))
         "search" -> model.search(params.getString("query"))
         "loadFilterOptions" -> model.loadFilterOptions()
@@ -505,6 +548,7 @@ private fun dispatchMethod(
             val origin = when (params.optString("origin")) {
                 "UPDATES" -> View.UPDATES
                 "HISTORY" -> View.HISTORY
+                "NOVEL_UPDATES" -> View.NOVEL_UPDATES
                 else -> View.LIBRARY
             }
             model.openSaved(book, origin)
@@ -596,7 +640,18 @@ private fun SourceSettingsPanel.toJson(): JSONObject = JSONObject()
             .put("isDefault", f.isDefault).put("hasValue", f.hasValue)
     }))
 
-private fun ReaderState.toJson(): JSONObject = JSONObject()
+private fun QuickView.toJson(): JSONObject = JSONObject()
+    .put("id", id)
+    .put("sourceId", key.sourceId.toString())
+    .put("novelUrl", key.url)
+    .put("listingUrl", listing.url)
+    .put("sourceName", sourceName)
+    .put("novel", novel.toJson())
+    .put("chapterCount", chapters?.size ?: JSONObject.NULL)
+    .put("loading", loading)
+    .put("error", error ?: JSONObject.NULL)
+
+private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
@@ -605,6 +660,7 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     .put("sourceName", sourceName ?: JSONObject.NULL)
     .put("historyRecording", historyRecording)
     .put("hasHiddenShelves", hasHiddenShelves)
+    .put("lockedNovels", JSONArray(lockedNovels.map { "${it.sourceId}:${it.url}" }))
     .put("migration", migration?.let { m ->
         JSONObject()
             .put("sourceId", m.sourceKey.sourceId.toString())
@@ -669,12 +725,9 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
     } ?: JSONObject.NULL)
     .put("exportNotice", exportNotice ?: JSONObject.NULL)
     .put("positionNotice", positionNotice ?: JSONObject.NULL)
-    .put("sources", JSONArray(sources.map { s ->
-        JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
-            .put("web", s.web?.toJson() ?: JSONObject.NULL)
-            .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
-    }))
+    .put("sources", sourcesJson(sources, hasSessionCookies))
     .put("sourceSettings", sourceSettings?.toJson() ?: JSONObject.NULL)
+    .put("quickView", quickView?.toJson() ?: JSONObject.NULL)
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))
     .put("novels", JSONArray(novels.map { it.toJson() }))
     .put("book", book?.toJson(
@@ -821,7 +874,9 @@ private fun ReaderState.toJson(): JSONObject = JSONObject()
         .put("autoUpdate", libraryUpdateSettings.autoUpdate)
         .put("intervalHours", libraryUpdateSettings.intervalHours)
         .put("concurrency", libraryUpdateSettings.concurrency)
-        .put("skipCompleted", libraryUpdateSettings.skipCompleted))
+        .put("skipCompleted", libraryUpdateSettings.skipCompleted)
+        .put("preferredMinutes", libraryUpdateSettings.preferredMinutes ?: JSONObject.NULL)
+        .put("nextAt", nextLibraryUpdateAt(libraryUpdateSettings, lastLibraryUpdateRun) ?: JSONObject.NULL))
     .put("autoBackup", JSONObject()
         .put("enabled", autoBackup.enabled)
         .put("folder", autoBackup.folder)
@@ -1059,6 +1114,9 @@ internal class CoverProxyServer(
             hashes.forEach { h -> inFlightHashes.compute(h) { _, count -> if (count == null || count <= 1) null else count - 1 } }
         }
     }
+
+    /** The image the local endpoint serves for [url]: the stored copy, else a new download. */
+    fun image(url: String): EpubImage = readImage(url).let { EpubImage(it.bytes, it.mime) }
 
     fun cachedEpubImage(url: String): EpubImage? = try {
         val image = readImage(url, fetch = false)

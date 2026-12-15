@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addBrowsingEntry, browsingKey, removeBrowsingEntries } from "../src/utils/browsingHistory.ts";
-import { addTaskLogEntry, backupSummary, downloadSummary, libraryUpdateSummary } from "../src/utils/taskLog.ts";
+import { addBrowsingEntry, browsingKey, removeBrowsingEntries, visibleBrowsingEntries } from "../src/utils/browsingHistory.ts";
+import { addTaskLogEntry, backupSummary, downloadSummary, libraryUpdateSummary, updateScopeSuffix } from "../src/utils/taskLog.ts";
 
 const entry = (url, openedAt, sourceId = "7") => ({ sourceId, novelUrl: url, title: url, thumbnailUrl: null, openedAt });
 
@@ -20,6 +20,16 @@ test("browsing history keeps one row per novel, newest first, capped", () => {
   assert.deepEqual(removeBrowsingEntries(list, new Set([browsingKey(entry("/a", 0))])).map((e) => e.novelUrl), ["/b"]);
 });
 
+test("browsing history withholds library novels and novels on a locked hidden shelf", () => {
+  const list = [entry("/library", 3), entry("/hidden", 2), entry("/plain", 1)];
+  const library = new Set(["7:/library"]);
+  const shown = (locked) => visibleBrowsingEntries(list, library, new Set(locked)).map((e) => e.novelUrl);
+  assert.deepEqual(shown(["7:/hidden"]), ["/plain"]);
+  // Nothing was deleted: an unlocked shelf sends no locked novels, and the entry is back.
+  assert.deepEqual(shown(undefined), ["/hidden", "/plain"]);
+  assert.deepEqual(shown(["8:/hidden"]), ["/hidden", "/plain"]);
+});
+
 const run = { finishedAt: 1, checked: 12, newChapters: 5, warnings: 0, errors: 0, cancelled: false, failed: false, categoryId: null, targeted: false };
 
 test("library update summaries hold counts only", () => {
@@ -29,6 +39,13 @@ test("library update summaries hold counts only", () => {
     summary: "Checked 1 novel · 1 new chapter, 2 warnings, 1 error · cancelled",
   });
   assert.deepEqual(libraryUpdateSummary({ ...run, failed: true }), { success: false, summary: "Library update failed" });
+});
+
+test("library update scopes are named without naming a category", () => {
+  assert.equal(updateScopeSuffix(run), "");
+  assert.equal(updateScopeSuffix({ ...run, categoryId: 4 }), " (one category)");
+  assert.equal(updateScopeSuffix({ ...run, categoryId: -1 }), " (uncategorized)");
+  assert.equal(updateScopeSuffix({ ...run, targeted: true }), " (restored novels)");
 });
 
 test("backup summaries keep the count but never a failure message", () => {

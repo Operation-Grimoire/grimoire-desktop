@@ -1,4 +1,5 @@
 import type { BrowseSource, ExtensionRow } from "../api/types";
+import { currentLang, t } from "../i18n/runtime.ts";
 
 /** Which extensions the screen lists, as on Android's Extensions "Show" choice. */
 export type ExtensionSection = "ALL" | "INSTALLED" | "AVAILABLE" | "UPDATES";
@@ -170,22 +171,34 @@ export function groupSourcesByLanguage<S extends Pick<BrowseSource, "sourceId" |
   };
 }
 
-const displayNames = (() => {
-  try {
-    return new Intl.DisplayNames(["en"], { type: "language" });
-  } catch {
-    return null;
-  }
-})();
+const displayNamesByUi = new Map<string, Intl.DisplayNames | null>();
 
-/** "Japanese (日本語)" style label for a language code; the code itself when unknown. */
+function uiDisplayNames(): Intl.DisplayNames | null {
+  const ui = currentLang();
+  if (!displayNamesByUi.has(ui)) {
+    let names: Intl.DisplayNames | null = null;
+    try {
+      names = new Intl.DisplayNames([ui], { type: "language" });
+    } catch {
+      names = null;
+    }
+    displayNamesByUi.set(ui, names);
+  }
+  return displayNamesByUi.get(ui) ?? null;
+}
+
+/**
+ * "Japanese (日本語)" style label for a language code, named in the UI language with the
+ * language's own name after it; the code itself when unknown.
+ */
 export function languageLabel(code: string): string {
   const lang = normalizeLanguage(code);
-  if (isMultiLanguage(lang)) return "Multiple languages";
+  if (isMultiLanguage(lang)) return t("common.multipleLanguages");
   let english: string | undefined;
   let native: string | undefined;
   try {
-    english = displayNames?.of(lang);
+    english = uiDisplayNames()?.of(lang);
+
     native = new Intl.DisplayNames([lang], { type: "language" }).of(lang);
   } catch {
     return lang.toUpperCase();

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, Copy, X } from "lucide-react";
+import { t } from "../i18n";
 
 export function WindowControls({ tone }: { tone?: "default" | "light" | "dark" }) {
   const [maximized, setMaximized] = useState(false);
@@ -28,7 +29,7 @@ export function WindowControls({ tone }: { tone?: "default" | "light" | "dark" }
     <div className="flex items-center gap-0.5 pl-1" data-tauri-drag-region="false">
       <button
         type="button"
-        aria-label="Minimize"
+        aria-label={t("controls.minimize")}
         onClick={() => win.minimize()}
         className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-75 ${baseColor}`}
       >
@@ -36,7 +37,7 @@ export function WindowControls({ tone }: { tone?: "default" | "light" | "dark" }
       </button>
       <button
         type="button"
-        aria-label={maximized ? "Restore" : "Maximize"}
+        aria-label={maximized ? t("controls.restore") : t("controls.maximize")}
         onClick={() => win.toggleMaximize()}
         className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-75 ${baseColor}`}
       >
@@ -48,7 +49,7 @@ export function WindowControls({ tone }: { tone?: "default" | "light" | "dark" }
       </button>
       <button
         type="button"
-        aria-label="Close"
+        aria-label={t("common.close")}
         onClick={() => win.close()}
         className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-75 ${
           tone === "light"

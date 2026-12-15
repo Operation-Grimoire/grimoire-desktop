@@ -5,6 +5,7 @@ import type { BrowseSource } from "../api/types";
 import { clearSourceCookies, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { useToast } from "./Toast";
+import { useI18n } from "../i18n";
 
 const ITEM =
   "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-[var(--text-primary)] transition-colors hover:bg-[var(--row-hover)] disabled:opacity-50";
@@ -12,6 +13,7 @@ const ITEM =
 /** Log in, open the source's website in the source browser, or clear its cookies. */
 export function SourceWebMenu({ source, offline }: { source: BrowseSource; offline: boolean }) {
   const { showToast } = useToast();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -78,8 +80,8 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
       <button
         ref={triggerRef}
         type="button"
-        title="Website and sign-in"
-        aria-label="Website and sign-in"
+        title={t("webMenu.title")}
+        aria-label={t("webMenu.title")}
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((v) => !v)}
@@ -91,18 +93,18 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
         <div
           ref={panelRef}
           role="menu"
-          aria-label={`${source.name} website`}
+          aria-label={t("webMenu.website", { source: source.name })}
           className="absolute right-0 top-10 z-30 w-[240px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-1.5 shadow-2xl"
         >
           {web.loginUrl && (
             <button type="button" role="menuitem" disabled={offline} className={ITEM} onClick={() => launch(true)}>
               <LogIn className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-              Log in
+              {t("webMenu.logIn")}
             </button>
           )}
           <button type="button" role="menuitem" disabled={offline} className={ITEM} onClick={() => launch(false)}>
             <Globe className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-            Open in browser window
+            {t("webMenu.openWindow")}
           </button>
           <button
             type="button"
@@ -116,22 +118,23 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
             }}
           >
             <Cookie className="h-3.5 w-3.5 text-[var(--text-secondary)]" />
-            Clear cookies
+            {t("webMenu.clearCookies")}
           </button>
         </div>
       )}
       {/* The header's backdrop blur would trap a fixed dialog inside it. */}
       {confirmClear && createPortal(
         <ConfirmDialog
-          title={`Clear ${source.name} cookies?`}
-          message={`This signs you out of ${web.site} in Grimoire and removes any browser check it passed.`}
-          confirmLabel="Clear cookies"
+          title={t("webMenu.clearTitle", { source: source.name })}
+          message={t("webMenu.clearMessage", { site: web.site })}
+          confirmLabel={t("webMenu.clearCookies")}
           tone="danger"
           onCancel={() => setConfirmClear(false)}
           onConfirm={() => {
             setConfirmClear(false);
             clearSourceCookies(source)
-              .then(() => showToast(`Cleared cookies for ${source.name}`, "success"))
+              .then(() => showToast(t("webMenu.cleared", { source: source.name }), "success"))
+
               .catch((err) => showToast(String(err), "error"));
           }}
         />,

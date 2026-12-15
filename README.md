@@ -13,12 +13,18 @@ Grimoire checks for new versions shortly after launch and every 6 hours. When on
 ## Reading and moving your library
 
 - Choose **All sources** in Browse to search the installed extensions that support search.
+- To preview a title in Browse or All sources, use the eye button on it, or right-click it. You can add it to the library from there.
+- **Share card** in book details draws an image of the novel to copy or save as a PNG. You choose whether it shows the synopsis, your rating and your progress.
+- **Incognito** in the sidebar pauses reading and browsing history. It is the same setting as **Record history** in History. A banner stays at the top of the window while it is on, and it stays on after a restart. A new install starts with it on.
 - A source with its own settings (a mirror domain, a login, a content switch) has a settings button on its Extensions row and in the Browse header. Settings are kept per source in the local library and take effect at once. **Test configuration** checks the saved settings. Passwords and tokens are stored in the local library, not shown again, and are not included in backups.
 - The top running task appears above Extensions with its progress. Click it to see all running tasks.
-- The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. Use the active task menu to manage downloads while they run, or open Downloads in the sidebar to manage the queue at any time.
+- Library updates can run on a schedule, at a preferred time of day. One that was missed while Grimoire was closed runs shortly after the next launch, or once offline mode ends. Turn on **Keep running in system tray when closed** in Settings → Library updates to keep them and new-chapter notifications going with the window closed. The tray menu opens the window, checks for new chapters, or quits. On GNOME the tray needs the AppIndicator extension; without a tray, closing the window quits as usual.
+- The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. Use the active task menu to manage downloads while they run, or open Downloads in the sidebar to manage the queue at any time, where **Move to top** makes a chapter download next.
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. Book details can export saved chapters as an EPUB with available illustrations.
 - Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
+- **NovelUpdates** in the sidebar searches novelupdates.com, opens series pages (rating, genres, tags, other names, release groups and reviews), and keeps saved series. A novel's page has a NovelUpdates section that finds its series or links one by hand. Saved series and links work offline and travel in backups the way Android writes them. If NovelUpdates asks for a browser check, use **Verify in browser**.
 - Hidden shelves stay locked after restore and when Desktop restarts. Set a desktop PIN using the lock button in Library. Backup files include hidden shelf contents and should be kept private.
+- Choose the app language in Settings → Appearance, or on the first welcome screen. **System default** follows the operating system's preferred languages. Grimoire ships the same 18 translations as Android, and Arabic is laid out right to left. A string with no translation yet shows in English.
 
 ## Architecture
 
@@ -42,6 +48,22 @@ npm run tauri dev
 ```
 
 To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`. It rebuilds the Windows and Linux icons, and the macOS icon with the wider margin macOS expects.
+
+## Translations
+
+English strings live in `src/i18n/en.ts`; the compiler rejects a `t("key")` that is not there. Each `src/i18n/locales/<code>.json` is generated:
+
+- Strings that Android also shows take Android's translations. `src/i18n/sources/android-map.json` names the Android string for each of those keys.
+- Desktop-only strings take translations from `src/i18n/sources/desktop/<code>.json`.
+- Anything else falls back to English at runtime.
+
+After changing either source, regenerate the catalogs from a checkout of the Android app:
+
+```bash
+npm run i18n:sync -- --android ../grimoire/app/src/main/res
+```
+
+`npm test` checks every catalog: keys, plural forms, and placeholders that match English.
 
 ## Cloud sign-in
 
@@ -103,7 +125,7 @@ gh workflow run release.yml -f version=0.2.0-beta.1
 gh workflow run release.yml --ref my-branch -f publish=false   # test installers only
 ```
 
-It builds and checks every platform, publishes a prerelease, and then updates `alpha.json` on the `update-feed` release, which installed apps read. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
+It builds and checks every platform, publishes the release (a prerelease unless the version is stable), and then updates the channel feeds on the `update-feed` release, which installed apps read. Each channel has its own manifest (`stable.json`, `beta.json`, `alpha.json`); a release goes to its own channel and every less steady one (a stable release also reaches beta and alpha), and a feed is never moved back to an older version. Apps follow their build's channel until the user picks another in Settings → About; a channel with no feed yet just reports that nothing has been published. If any platform fails, nothing is published. To start a new version line, change `version` in `src-tauri/tauri.conf.json`.
 
 Updates are signed with the `TAURI_SIGNING_PRIVATE_KEY` secret, and the app accepts only that key. It lives in the `release` environment, which only `main` can use. Test builds get a throwaway key instead. **If the key is lost, installed copies can no longer update**, so keep a backup outside GitHub.
 

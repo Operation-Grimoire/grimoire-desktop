@@ -1,9 +1,11 @@
 import type { SavedBook } from "../api/types";
+import type { MessageKey } from "../i18n/en.ts";
 
 export const LIBRARY_SORTS = [
-  ["LAST_READ", "Last read"], ["LAST_UPDATED", "Last updated"], ["TITLE", "Title"],
-  ["UNREAD", "Unread"], ["TOTAL", "Chapters"], ["ADDED", "Date added"], ["RATING", "My rating"],
-] as const;
+  ["LAST_READ", "library.sortLastRead"], ["LAST_UPDATED", "library.sortLastUpdated"], ["TITLE", "library.sortTitle"],
+  ["UNREAD", "library.sortUnread"], ["TOTAL", "library.sortTotal"], ["ADDED", "library.sortAdded"],
+  ["RATING", "library.sortRating"],
+] as const satisfies readonly (readonly [string, MessageKey])[];
 export type LibrarySort = (typeof LIBRARY_SORTS)[number][0];
 
 /** Android's `NovelTypeFilter`: local books split into EPUB and TXT. */
