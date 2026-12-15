@@ -37,6 +37,7 @@ dependencies {
     }
     implementation("org.xerial:sqlite-jdbc:3.54.1.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
 }
 

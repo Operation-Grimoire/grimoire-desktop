@@ -49,11 +49,16 @@ How it works is described in Android's [account sync](https://github.com/Operati
 | Part | Role |
 | --- | --- |
 | `SyncAccounts` | Who is signed in, the service's address, and the token. Sign-in will implement it. Until then every build uses `NoSyncAccount`. |
+| `SyncScheduler` | When to sync, for as long as someone is signed in. |
 | `DesktopSyncClient` | Sync for one signed-in account. It has an HTTP client of its own, so no source's cookies or headers reach the service. It sends nothing in offline mode. |
 | `DesktopLibraryMirror` | Notes what changed in the library, and writes what came from other devices to it. |
 | `DesktopSyncDatabase` | Makes a sync transaction a transaction of the library. |
 
-**Tests.** `./gradlew test` in `sidecar/` needs no service: `DesktopSyncClientTest` answers for it. `DesktopSyncServiceTest` runs two installs against the service itself. The service is not in this repository, so that test is skipped unless `GRIMOIRE_SYNC_SERVICE` names the service's local build:
+**When it syncs.** At the start, when the window gets focus (at most every 30 seconds), and 5 minutes after the last sync. A change here goes out after 5 seconds, and chapters one minute after the first, so that a reading session does not sync for each of them. Nothing syncs in offline mode, and the end of it starts a sync at once.
+
+A service that cannot be reached is asked again after 15 seconds, then less and less often, down to every 5 minutes. A full account, or a request the service refuses, waits half an hour. The log has the name of a failure and nothing else about it.
+
+**Tests.** `./gradlew test` in `sidecar/` needs no service: `DesktopSyncClientTest` answers for it, and `SyncSchedulerTest` runs in virtual time. `DesktopSyncServiceTest` runs two installs against the service itself, once asked to sync and once through their schedulers. The service is not in this repository, so that test is skipped unless `GRIMOIRE_SYNC_SERVICE` names the service's local build:
 
 ```bash
 cd sidecar

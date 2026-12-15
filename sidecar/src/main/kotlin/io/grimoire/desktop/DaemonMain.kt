@@ -13,6 +13,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -45,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Outbound: `{"type":"state","state":{...}}` whenever [ReaderModel.state] changes
  * - Outbound: `{"type":"response","id":<id>,"ok":true|false,"error":"..."}`
  * - Inbound:  `{"id":<id>,"method":"<name>","params":{...}}`
+ * - Inbound:  `{"method":"windowFocused"}` from the shell, with no id and no response
  */
 fun main(args: Array<String>) {
     // Reserve stdout exclusively for framed NDJSON; redirect any library/extension println to stderr.
@@ -52,9 +55,9 @@ fun main(args: Array<String>) {
     val rpcOut = PrintStream(FileOutputStream(FileDescriptor.out), false, StandardCharsets.UTF_8)
     System.setOut(System.err)
 
-    require(args.size % 2 == 0) { "Use --extension MANIFEST --data DIRECTORY" }
+    require(args.size % 2 == 0) { "Use --extension MANIFEST --data DIRECTORY --app-version VERSION" }
     val options = args.toList().chunked(2).associate { it[0] to it[1] }
-    require(options.keys.all { it == "--extension" || it == "--data" }) { "Unknown desktop argument" }
+    require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
 
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
         System.getenv("APPDATA") ?: System.getProperty("user.home"),
@@ -116,6 +119,12 @@ fun main(args: Array<String>) {
         }
     }
 
+    // No build has sign-in yet, so this waits for a session that never comes.
+    val sync = desktopSyncScheduler(NoSyncAccount, library, model, networkEnabled, options["--app-version"] ?: "dev")
+    val syncJob = daemonScope.launch { sync.run() }
+    // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
+    fun stopSync() = runBlocking { withTimeoutOrNull(SYNC_SHUTDOWN_MS) { syncJob.cancelAndJoin() } }
+
     val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
     try {
         while (true) {
@@ -126,7 +135,13 @@ fun main(args: Array<String>) {
             val method = req.optString("method", "")
             val params = req.optJSONObject("params") ?: JSONObject()
 
+            if (method == "windowFocused") {
+                sync.focused()
+                continue
+            }
+
             if (method == "shutdown") {
+                stopSync()
                 runBlocking {
                     runCatching { model.close() }
                 }
@@ -155,12 +170,29 @@ fun main(args: Array<String>) {
         positionFlushes.close()
         flushJob.cancel()
         stateJob.cancel()
+        stopSync()
         runBlocking { runCatching { model.close() } }
         daemonScope.cancel()
         coverProxy.stop()
         runCatching { cookieStore.close() }
     }
 }
+
+private const val SYNC_SHUTDOWN_MS = 500L
+
+/** Sync for this install: the library, what the window shows of it, and the app's offline mode. */
+internal fun desktopSyncScheduler(
+    accounts: SyncAccounts, library: LocalLibrary, model: ReaderModel, networkEnabled: AtomicBoolean, appVersion: String,
+    times: SyncTimes = SyncTimes(),
+) = SyncScheduler(
+    accounts,
+    connect = { session -> DesktopSyncClient(library, session, syncDevice(appVersion), networkEnabled::get) },
+    online = model.state.map { !it.offline }.distinctUntilChanged(),
+    writes = library.writes,
+    waiting = { withContext(Dispatchers.IO) { library.localChange() } },
+    publish = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
+    times = times,
+)
 
 /** Source browser support: cookie import from the Tauri webview, per-source clearing and browser checks. */
 private fun dispatchSourceSession(method: String, params: JSONObject, model: ReaderModel, platform: DesktopHttpPlatform): Boolean {

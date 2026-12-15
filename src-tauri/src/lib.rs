@@ -188,6 +188,12 @@ fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
                 window_state::save_throttled(app, &wv);
             }
         }
+        WindowEvent::Focused(true) => {
+            // Sync takes what other devices changed while the window was away.
+            if let Some(sidecar) = window.app_handle().try_state::<Arc<SidecarManager>>() {
+                sidecar.notify("windowFocused");
+            }
+        }
         _ => {}
     }
 }

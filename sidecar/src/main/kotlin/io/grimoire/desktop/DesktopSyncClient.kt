@@ -34,7 +34,7 @@ internal class DesktopSyncClient(
     device: SyncDevice,
     /** False in offline mode: then nothing is sent, and no token is asked for. */
     private val online: () -> Boolean,
-) : AutoCloseable {
+) : SyncClient {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -65,7 +65,7 @@ internal class DesktopSyncClient(
      * the service refused in an earlier run: an update of the app or of the service may have
      * settled them.
      */
-    suspend fun sync(): SyncReport {
+    override suspend fun sync(): SyncReport {
         preparing.withLock {
             if (!prepared) {
                 // First, because it fails when the sync state here is another account's: then nothing changes.
