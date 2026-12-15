@@ -32,7 +32,9 @@ internal data class ImportedChapter(val title: String, val content: List<PageCon
 
 /**
  * A parsed book file. [original] is the file as imported; the library keeps it, because the
- * novel is keyed by its hash and a later upload or re-parse needs the same bytes.
+ * novel is keyed by its hash and a later upload or re-parse needs the same bytes. [numbering] is
+ * the chapter id each number named before schema 10, when chapters were `<url>/<n>`: an EPUB
+ * listed a document again for each time the spine did.
  */
 internal class ImportedBook(
     val novel: Novel,
@@ -40,6 +42,7 @@ internal class ImportedBook(
     val format: String,
     val sha256: String,
     val original: ByteArray,
+    val numbering: List<String> = chapters.map { it.id },
 ) {
     fun chapterList(): List<Chapter> = chapters.mapIndexed { index, chapter ->
         Chapter("${novel.url}/${chapter.id}", chapter.title, 0L, (index + 1).toFloat())
@@ -89,7 +92,9 @@ internal fun parseLocalBook(path: Path): ImportedBook {
     val bytes = Files.newInputStream(path).use { it.readLimited(MAX_BOOK_BYTES) }
     val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     val url = ImportedBookIdentity.novelUrl(extension, hash)
-    val (novel, chapters) = if (extension == "txt") readTxt(bytes, url, fallback) else {
+    val (novel, chapters, numbering) = if (extension == "txt") {
+        readTxt(bytes, url, fallback).let { (novel, chapters) -> Triple(novel, chapters, chapters.map { it.id }) }
+    } else {
         val staged = Files.createTempFile("grimoire-import-", ".epub")
         try {
             Files.write(staged, bytes)
@@ -99,7 +104,7 @@ internal fun parseLocalBook(path: Path): ImportedBook {
         }
     }
     require(chapters.isNotEmpty()) { "The book contains no readable chapters" }
-    return ImportedBook(novel, chapters, extension, hash, bytes)
+    return ImportedBook(novel, chapters, extension, hash, bytes, numbering)
 }
 
 private fun localNovel(url: String, title: String, lang: String = "", author: String? = null, cover: String? = null) =
@@ -144,7 +149,7 @@ private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, L
     return localNovel(url, title) to chapters
 }
 
-private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, List<ImportedChapter>> = ZipFile(path.toFile()).use { zip ->
+private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, List<ImportedChapter>, List<String>> = ZipFile(path.toFile()).use { zip ->
     var remaining = MAX_BOOK_BYTES
     fun readEntry(entry: String): ByteArray? {
         val member = zip.getEntry(entry) ?: return null
@@ -174,7 +179,8 @@ private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, Lis
         val nav = parseEpubMarkup(html)
         // The table of contents, not the landmarks or page list, when the document marks it.
         val tocNav = nav.select("nav").firstOrNull { "toc" in it.attr("epub:type").split(WHITESPACE) }
-        val links = tocNav?.select("a[href]")?.takeIf { it.isNotEmpty() } ?: nav.select("nav a[href]")
+        // Every nav's links only when none is marked: an empty marked one leaves the NCX to try.
+        val links = tocNav?.select("a[href]") ?: nav.select("nav a[href]")
         links.forEach { link -> tocEntry(entry, link.attr("href"), link.text().trim()) }
     }
     if (toc.isEmpty()) {
@@ -208,12 +214,18 @@ private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, Lis
     }
     val inlineImages = mutableMapOf<String, String>()
     var imageBudget = MAX_BOOK_BYTES
-    val seen = HashSet<String>()
+    // The chapter each spine document became, and the old numbering: one number per readable spine item.
+    val chapterOf = HashMap<String, String?>()
+    val numbering = ArrayList<String>()
     val chapters = spine.mapIndexedNotNull { index, ref ->
         val item = items[ref.attr("idref")] ?: return@mapIndexedNotNull null
         val entry = archivePath(rootFile, item.attr("href")) ?: return@mapIndexedNotNull null
         // A document listed twice in the spine is one chapter: its id is its path.
-        if (!seen.add(entry)) return@mapIndexedNotNull null
+        if (entry in chapterOf) {
+            chapterOf[entry]?.let(numbering::add)
+            return@mapIndexedNotNull null
+        }
+        chapterOf[entry] = null
         val html = readEntry(entry) ?: return@mapIndexedNotNull null
         val doc = parseEpubMarkup(html)
         doc.select("script,style,noscript").remove()
@@ -257,10 +269,15 @@ private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, Lis
         flushParagraph()
         content.takeIf { list -> list.any { it is PageContent.Text || it is PageContent.Image } }
             ?.let { ImportedChapter(title, it, toc[entry]?.target ?: entry) }
+            ?.also { chapterOf[entry] = it.id; numbering += it.id }
     }
-    localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),
-        metadataText("creator"), cover?.attr("href")?.let { archivePath(rootFile, it) }
-            ?.let(::image)?.let(::coverThumbnail)?.inlineUrl()) to chapters
+    Triple(
+        localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),
+            metadataText("creator"), cover?.attr("href")?.let { archivePath(rootFile, it) }
+                ?.let(::image)?.let(::coverThumbnail)?.inlineUrl()),
+        chapters,
+        numbering,
+    )
 }
 
 private class TocEntry(val label: String, val target: String)

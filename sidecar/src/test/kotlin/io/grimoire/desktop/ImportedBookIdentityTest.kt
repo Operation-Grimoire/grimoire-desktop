@@ -203,11 +203,14 @@ class ImportedBookIdentityTest {
             assertEquals(ChapterKey(current, numbered[2]), library.readReadingCheckpoint(ChapterKey(current, numbered[2]))!!.key)
             assertNull(library.importedOriginal(current))
 
+            // A reader's position not yet saved when the chapters are renamed follows them.
+            library.position(ChapterKey(current, numbered[0]), paragraph = 1, offset = 0)
             val upgraded = library.importLocalBook(parseLocalBook(path), 2L)
             assertEquals(tocUrls, upgraded.chapters.map { it.url })
             assertEquals(tocUrls.toSet(), upgraded.downloaded)
             assertEquals(setOf(tocUrls[1]), upgraded.readChapters)
             assertEquals(tocUrls[1], upgraded.resumeChapterUrl)
+            assertEquals(tocUrls[0], upgraded.position?.chapterUrl)
             assertEquals(ReadStatus.READ, library.readReadingState(ChapterKey(current, tocUrls[1]))!!.status)
             assertEquals(ChapterKey(current, tocUrls[2]), library.readReadingCheckpoint(ChapterKey(current, tocUrls[2]))!!.key)
             assertNotNull(library.importedOriginal(current))
@@ -220,6 +223,29 @@ class ImportedBookIdentityTest {
             val restored = library.book(current)!!
             assertEquals(tocUrls, restored.chapters.map { it.url })
             assertEquals(setOf(tocUrls[0], tocUrls[1]), restored.readChapters)
+        }
+    }
+
+    /**
+     * The old numbering counted a document once for each time the spine listed it: navEpub's spine
+     * is one, two, one, untitled. A backup of that numbering restored onto the book imported now.
+     */
+    @Test
+    fun aNumberedBackupFindsChaptersTheSpineRepeats() {
+        val path = navEpub()
+        LocalLibrary(temp.root.toPath().resolve("library")).use { library ->
+            val saved = library.importLocalBook(parseLocalBook(path), 1L)
+            val url = saved.key.url
+            val toc = saved.chapters.map { it.url }
+            val backup = temp.root.toPath().resolve("numbered.json.gz")
+            writeBackup(backup, listOf(saved.copy(
+                chapters = (1..4).map { io.grimoire.api.model.novel.Chapter("$url/$it", "Chapter $it", 0L, it.toFloat()) },
+                readChapters = setOf("$url/3", "$url/4"),
+            )), emptyList(), emptyList(), "test", 1L)
+            library.restoreBackup(readBackup(backup), 2L)
+            val restored = library.book(saved.key)!!
+            assertEquals(toc, restored.chapters.map { it.url })
+            assertEquals(setOf(toc[0], toc[2]), restored.readChapters)
         }
     }
 

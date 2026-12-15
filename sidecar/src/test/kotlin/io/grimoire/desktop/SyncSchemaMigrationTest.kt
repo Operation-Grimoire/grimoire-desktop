@@ -177,7 +177,7 @@ class SyncSchemaMigrationTest {
     }
 
     /**
-     * Rewrites a version 9 store into the version 8 layout: no sync tables, a unique category name,
+     * Rewrites a store of this version into the version 8 layout: no sync tables, a unique category name,
      * and the synced fields back in the metadata JSON under the keys version 8 used.
      */
     private fun downgradeToVersionEight(dir: Path) {

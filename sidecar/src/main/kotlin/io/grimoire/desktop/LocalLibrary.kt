@@ -396,7 +396,15 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         db.rekeyBook(old.key, old.key) { url -> renamed[url] ?: url }
     }
 
+    /** The chapter URL each number named before schema 10, read again from the kept file. */
+    private fun importedNumbering(key: NovelKey): List<String>? = importedOriginal(key)
+        ?.let { runCatching { parseLocalBook(it) }.getOrNull() }
+        ?.takeIf { it.novel.url == key.url }
+        ?.let { book -> book.numbering.map { "${key.url}/$it" } }
+
     @Synchronized internal fun importLocalBook(imported: ImportedBook, now: Long): SavedBook {
+        // The chapters may be renamed: a reader's unsaved position names them as they are now.
+        if (pendingPositions.isNotEmpty()) flush()
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
         keepOriginal(imported)
         write(invalidatesPositionEligibility = true) {
@@ -460,7 +468,9 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             val restored = contents.novels.filter { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID || book(it.key) != null }
             for (backup in restored) {
                 val old = book(backup.key)
-                val entry = if (backup.key.sourceId == ANDROID_LOCAL_SOURCE_ID) backup.onImportedBook(checkNotNull(old)) else backup
+                val entry = if (backup.key.sourceId != ANDROID_LOCAL_SOURCE_ID) backup else {
+                    backup.onImportedBook(checkNotNull(old)) { importedNumbering(backup.key) }
+                }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
                 for (url in entry.readChapters - stored.readChapters) {
