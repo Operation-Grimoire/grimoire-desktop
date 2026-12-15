@@ -73,6 +73,7 @@ internal class DesktopDatabase(
                 if (oldVersion < 7L) createUpdateTables(connection)
                 if (oldVersion < 8L) createDownloadQueue(connection)
                 if (oldVersion < 9L) migrateToSyncSchema(connection)
+                if (oldVersion < 10L) rekeyImportedBooks(connection)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -174,6 +175,7 @@ internal class DesktopDatabase(
                     body.content, body.version, downloadDigest(body), UUID.randomUUID().toString(),
                     chapterWordCount(decodeChapterContent(body)))
                 } }
+                rekeyImportedBooks(db)
                 db.execute("INSERT INTO settings VALUES('legacy',?)", fingerprints.toString())
                 db.commit()
             }
@@ -284,7 +286,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 9L
+private const val DESKTOP_SCHEMA_VERSION = 10L
 
 /**
  * SQL9. Synced fields (membership, category, rating, title and author overrides) are columns, so

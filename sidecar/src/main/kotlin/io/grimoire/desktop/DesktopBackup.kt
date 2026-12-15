@@ -136,7 +136,8 @@ internal fun readBackup(path: Path): BackupContents {
     )
 }
 
-private fun decodeBackupNovel(n: JSONObject): BackupNovel {
+private fun decodeBackupNovel(original: JSONObject): BackupNovel {
+    val n = canonicalImportedNovel(original)
     val key = NovelKey(n.getLong("sourceId"), n.getString("url"))
     val chapters = n.objects("chapters").map { c ->
         Chapter(c.getString("url"), c.optString("name"), c.optLong("uploadDate", 0L),
@@ -189,6 +190,23 @@ private fun decodeBackupNovel(n: JSONObject): BackupNovel {
             customCoverUrl = n.optNullableString("customCoverUrl"),
         ),
     )
+}
+
+/**
+ * A backup written before schema 10 names an imported book `epub:<hex>`; this version stores it
+ * as `epub:sha256:<hex>`. Read it under the new name so a restore still finds the book.
+ */
+private fun canonicalImportedNovel(n: JSONObject): JSONObject {
+    val url = n.optString("url")
+    if (n.optLong("sourceId", -1) != ANDROID_LOCAL_SOURCE_ID || !ImportedBookIdentity.isLegacy(url)) return n
+    val copy = JSONObject(n.toString()).put("url", ImportedBookIdentity.canonical(url))
+    copy.optNullableString("resumeChapterUrl")?.let { copy.put("resumeChapterUrl", ImportedBookIdentity.canonical(it)) }
+    copy.optJSONArray("chapters")?.let { chapters ->
+        for (i in 0 until chapters.length()) chapters.optJSONObject(i)?.let { c ->
+            c.optNullableString("url")?.let { c.put("url", ImportedBookIdentity.canonical(it)) }
+        }
+    }
+    return copy
 }
 
 /**

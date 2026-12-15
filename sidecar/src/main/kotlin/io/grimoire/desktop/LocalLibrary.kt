@@ -12,7 +12,12 @@ import io.grimoire.reading.anchor.ReadingAnchor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
+import java.nio.channels.FileChannel
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.util.UUID
 import java.sql.Connection
 import java.sql.ResultSet
@@ -341,11 +346,64 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** Every stored novel, in or out of the library. */
     @Synchronized internal fun allBooks(): List<SavedBook> = refresh()
 
+    /** Original files of imported books, named by their SHA-256. */
+    private val importedOriginals: Path = directory.resolve("books")
+
+    /** The kept original file of an imported book, if this computer has it. */
+    @Synchronized internal fun importedOriginal(key: NovelKey): Path? {
+        if (key.sourceId != ANDROID_LOCAL_SOURCE_ID) return null
+        val hash = ImportedBookIdentity.sha256(key.url) ?: return null
+        val format = key.url.substringBefore(':')
+        return importedOriginals.resolve("$hash.$format").takeIf(Files::isRegularFile)
+    }
+
+    /** Content-addressed, so a file already there is the same file. Written whole or not at all. */
+    private fun keepOriginal(imported: ImportedBook) {
+        val target = importedOriginals.resolve("${imported.sha256}.${imported.format}")
+        if (Files.isRegularFile(target)) return
+        Files.createDirectories(importedOriginals)
+        val staging = Files.createTempFile(importedOriginals, ".import-", ".tmp")
+        try {
+            Files.write(staging, imported.original)
+            FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
+            try {
+                Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: FileAlreadyExistsException) {
+                // Another import of the same file won.
+            }
+        } finally {
+            Files.deleteIfExists(staging)
+        }
+    }
+
+    /**
+     * An EPUB imported before schema 10 has numbered chapters. Importing the same file again gives
+     * each chapter its table-of-contents URL, carrying its state over, when every chapter's stored
+     * content is the same as the new parse's, in the same order. Otherwise the book stays as it is.
+     */
+    private fun upgradeNumberedChapters(old: SavedBook, imported: ImportedBook) {
+        val chapters = imported.chapterList()
+        if (imported.format != "epub" || old.chapters.map { it.url } == chapters.map { it.url } ||
+            old.chapters.size != chapters.size) return
+        val same = old.chapters.indices.all { index ->
+            val stored = db.query("SELECT digest FROM contents WHERE source_id=? AND novel_url=? AND chapter_url=? AND has_content=1",
+                old.key.sourceId, old.key.url, old.chapters[index].url) { it.getString(1) }.singleOrNull()
+            val pages = imported.chapters[index].content.mapIndexed { page, content -> NovelPage(page, content) }
+            stored != null && stored == downloadDigest(encodeChapterContent(pages))
+        }
+        if (!same) return
+        val renamed = old.chapters.indices.associate { old.chapters[it].url to chapters[it].url }
+        db.rekeyBook(old.key, old.key) { url -> renamed[url] ?: url }
+    }
+
     @Synchronized internal fun importLocalBook(imported: ImportedBook, now: Long): SavedBook {
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
+        keepOriginal(imported)
         write(invalidatesPositionEligibility = true) {
-            val old = book(key)
-            if (old != null) {
+            val stored = book(key)
+            if (stored != null) {
+                upgradeNumberedChapters(stored, imported)
+                val old = checkNotNull(book(key))
                 if (!old.favorite) {
                     val catId = old.categoryId ?: defaultCategoryId()
                     db.putBook(old.copy(favorite = true, addedAt = now, categoryId = catId))

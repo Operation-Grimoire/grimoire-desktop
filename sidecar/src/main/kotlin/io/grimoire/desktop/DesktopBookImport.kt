@@ -27,15 +27,48 @@ import javax.imageio.stream.MemoryCacheImageInputStream
 
 data class BookImportPreview(val title: String, val author: String?, val chapterCount: Int)
 
-internal data class ImportedChapter(val title: String, val content: List<PageContent>)
+/** [id] names the chapter inside the book; its URL is `<novel URL>/<id>`. */
+internal data class ImportedChapter(val title: String, val content: List<PageContent>, val id: String)
 
-internal data class ImportedBook(
+/**
+ * A parsed book file. [original] is the file as imported; the library keeps it, because the
+ * novel is keyed by its hash and a later upload or re-parse needs the same bytes.
+ */
+internal class ImportedBook(
     val novel: Novel,
     val chapters: List<ImportedChapter>,
+    val format: String,
+    val sha256: String,
+    val original: ByteArray,
 ) {
     fun chapterList(): List<Chapter> = chapters.mapIndexed { index, chapter ->
-        Chapter("${novel.url}/${index + 1}", chapter.title, 0L, (index + 1).toFloat())
+        Chapter("${novel.url}/${chapter.id}", chapter.title, 0L, (index + 1).toFloat())
     }
+}
+
+/**
+ * How an imported book is keyed (grimoire-cloud design.md, "Book identity"): source 0 and
+ * `<format>:sha256:<hex>`, the SHA-256 of the original file. An EPUB chapter's URL is
+ * `<novel URL>/<href>#<fragment>` of the table-of-contents entry that opens it, not a position,
+ * so a change in how the parser groups entries keeps the ids. The href is the archive path from
+ * the root of the EPUB, percent-decoded, and the fragment is decoded too; a spine document no
+ * table-of-contents entry points to uses its own path. A TXT file has no table of contents, so
+ * its chapters stay numbered from 1.
+ */
+internal object ImportedBookIdentity {
+    /** Before schema 10: `epub:<hex>` or `txt:<hex>`, chapters `<url>/<index>`. */
+    private val legacy = Regex("^(epub|txt):([0-9a-f]{64})(/.*)?$")
+
+    fun novelUrl(format: String, sha256: String) = "$format:sha256:$sha256"
+
+    /** An imported book's novel or chapter URL as this version writes it. Any other URL comes back unchanged. */
+    fun canonical(url: String): String =
+        legacy.matchEntire(url)?.groupValues?.let { (_, format, hash, rest) -> novelUrl(format, hash) + rest } ?: url
+
+    fun isLegacy(url: String) = legacy.matches(url)
+
+    /** The hash a novel URL names, or null when it is not an imported book's. */
+    fun sha256(novelUrl: String): String? = Regex("^(?:epub|txt):sha256:([0-9a-f]{64})$").matchEntire(novelUrl)?.groupValues?.get(1)
 }
 
 private const val MAX_BOOK_BYTES = 32 * 1024 * 1024
@@ -54,9 +87,9 @@ internal fun parseLocalBook(path: Path): ImportedBook {
     }
     val fallback = fileName.substringBeforeLast('.').ifBlank { "Imported book" }
     val bytes = Files.newInputStream(path).use { it.readLimited(MAX_BOOK_BYTES) }
-    val id = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-    val url = "$extension:$id"
-    val book = if (extension == "txt") readTxt(bytes, url, fallback) else {
+    val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    val url = ImportedBookIdentity.novelUrl(extension, hash)
+    val (novel, chapters) = if (extension == "txt") readTxt(bytes, url, fallback) else {
         val staged = Files.createTempFile("grimoire-import-", ".epub")
         try {
             Files.write(staged, bytes)
@@ -65,14 +98,14 @@ internal fun parseLocalBook(path: Path): ImportedBook {
             Files.deleteIfExists(staged)
         }
     }
-    require(book.chapters.isNotEmpty()) { "The book contains no readable chapters" }
-    return book
+    require(chapters.isNotEmpty()) { "The book contains no readable chapters" }
+    return ImportedBook(novel, chapters, extension, hash, bytes)
 }
 
 private fun localNovel(url: String, title: String, lang: String = "", author: String? = null, cover: String? = null) =
     Novel(url, title, languageOf(lang), author = author, thumbnailUrl = cover, status = NovelStatus.COMPLETED, initialized = true)
 
-private fun readTxt(bytes: ByteArray, url: String, title: String): ImportedBook {
+private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, List<ImportedChapter>> {
     val text = when {
         bytes.size >= 2 && (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ||
             bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) -> bytes.toString(Charsets.UTF_16)
@@ -90,7 +123,7 @@ private fun readTxt(bytes: ByteArray, url: String, title: String): ImportedBook 
     }
     fun finishChapter() {
         flushParagraph()
-        if (pages.isNotEmpty()) chapters += ImportedChapter(heading, pages.toList())
+        if (pages.isNotEmpty()) chapters += ImportedChapter(heading, pages.toList(), "${chapters.size + 1}")
         pages.clear()
     }
     text.lineSequence().forEach { raw ->
@@ -108,10 +141,10 @@ private fun readTxt(bytes: ByteArray, url: String, title: String): ImportedBook 
         }
     }
     finishChapter()
-    return ImportedBook(localNovel(url, title), chapters)
+    return localNovel(url, title) to chapters
 }
 
-private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = ZipFile(path.toFile()).use { zip ->
+private fun readEpub(path: Path, url: String, fallback: String): Pair<Novel, List<ImportedChapter>> = ZipFile(path.toFile()).use { zip ->
     var remaining = MAX_BOOK_BYTES
     fun readEntry(entry: String): ByteArray? {
         val member = zip.getEntry(entry) ?: return null
@@ -127,14 +160,34 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
     val spine = book.localElements("spine").firstOrNull()?.localElements("itemref").orEmpty()
     val metadata = book.localElements("metadata").firstOrNull()
     fun metadataText(tag: String) = metadata?.localElements(tag)?.firstOrNull()?.text()?.takeIf(String::isNotBlank)
-    val toc = buildMap<String, String> {
-        manifest.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { item ->
-            val entry = archivePath(rootFile, item.attr("href")) ?: return@let
-            val html = readEntry(entry) ?: return@let
-            parseEpubMarkup(html).select("nav a[href]").forEach { link ->
-                val label = link.text().trim()
-                val page = archivePath(entry, link.attr("href"))
-                if (page != null && label.isNotEmpty()) putIfAbsent(page, label)
+    // The first table-of-contents entry for each document: its label and its target, `path#fragment`.
+    val toc = LinkedHashMap<String, TocEntry>()
+    fun tocEntry(from: String, href: String, label: String) {
+        val page = archivePath(from, href) ?: return
+        val fragment = runCatching { URI(href.replace(" ", "%20")).fragment }.getOrNull()?.takeIf(String::isNotEmpty)
+        toc.putIfAbsent(page, TocEntry(label, if (fragment == null) page else "$page#$fragment"))
+    }
+    manifest.firstOrNull { "nav" in it.attr("properties").split(' ') }?.let { item ->
+        val entry = archivePath(rootFile, item.attr("href")) ?: return@let
+        val html = readEntry(entry) ?: return@let
+        val nav = parseEpubMarkup(html)
+        // The table of contents, not the landmarks or page list, when the document marks it.
+        val tocNav = nav.select("nav").firstOrNull { "toc" in it.attr("epub:type").split(' ') }
+        val links = tocNav?.select("a[href]")?.takeIf { it.isNotEmpty() } ?: nav.select("nav a[href]")
+        links.forEach { link -> tocEntry(entry, link.attr("href"), link.text().trim()) }
+    }
+    if (toc.isEmpty()) {
+        // EPUB 2: the NCX the spine names, or any NCX in the manifest.
+        val ncx = items[book.localElements("spine").firstOrNull()?.attr("toc")]
+            ?: manifest.firstOrNull { it.attr("media-type") == "application/x-dtbncx+xml" }
+        ncx?.let { archivePath(rootFile, it.attr("href")) }?.let { entry ->
+            val document = readEntry(entry)?.let { parseEpubMarkup(it, Parser.xmlParser()) } ?: return@let
+            document.localElements("navPoint").forEach { point ->
+                val src = point.children().firstOrNull { it.tagName().substringAfterLast(':').equals("content", true) }
+                    ?.attr("src")?.takeIf(String::isNotBlank) ?: return@forEach
+                val label = point.children().firstOrNull { it.tagName().substringAfterLast(':').equals("navLabel", true) }
+                    ?.text()?.trim().orEmpty()
+                tocEntry(entry, src, label)
             }
         }
     }
@@ -154,14 +207,17 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
     }
     val inlineImages = mutableMapOf<String, String>()
     var imageBudget = MAX_BOOK_BYTES
+    val seen = HashSet<String>()
     val chapters = spine.mapIndexedNotNull { index, ref ->
         val item = items[ref.attr("idref")] ?: return@mapIndexedNotNull null
         val entry = archivePath(rootFile, item.attr("href")) ?: return@mapIndexedNotNull null
+        // A document listed twice in the spine is one chapter: its id is its path.
+        if (!seen.add(entry)) return@mapIndexedNotNull null
         val html = readEntry(entry) ?: return@mapIndexedNotNull null
         val doc = parseEpubMarkup(html)
         doc.select("script,style,noscript").remove()
         val heading = doc.selectFirst("h1,h2,h3")
-        val title = toc[entry] ?: heading?.text()?.takeIf(String::isNotBlank)
+        val title = toc[entry]?.label?.takeIf(String::isNotEmpty) ?: heading?.text()?.takeIf(String::isNotBlank)
             ?: doc.title().ifBlank { "Chapter ${index + 1}" }
         val content = mutableListOf<PageContent>()
         val paragraph = StringBuilder()
@@ -199,12 +255,14 @@ private fun readEpub(path: Path, url: String, fallback: String): ImportedBook = 
         }, doc.body())
         flushParagraph()
         content.takeIf { list -> list.any { it is PageContent.Text || it is PageContent.Image } }
-            ?.let { ImportedChapter(title, it) }
+            ?.let { ImportedChapter(title, it, toc[entry]?.target ?: entry) }
     }
-    ImportedBook(localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),
+    localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),
         metadataText("creator"), cover?.attr("href")?.let { archivePath(rootFile, it) }
-            ?.let(::image)?.let(::coverThumbnail)?.inlineUrl()), chapters)
+            ?.let(::image)?.let(::coverThumbnail)?.inlineUrl()) to chapters
 }
+
+private class TocEntry(val label: String, val target: String)
 
 private fun parseEpubMarkup(bytes: ByteArray, parser: Parser = Parser.htmlParser()) =
     ByteArrayInputStream(bytes).use { Jsoup.parse(it, null, "", parser) }
