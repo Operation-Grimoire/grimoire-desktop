@@ -40,6 +40,8 @@ npm install
 npm run tauri dev
 ```
 
+To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`. It rebuilds the Windows and Linux icons, and the macOS icon with the wider margin macOS expects.
+
 ## Sync
 
 Sync will keep a signed-in person's library, categories and read state the same on every device. **It is off in every build**: the app has no sign-in yet, so nothing starts a sync, sends a request or adds anything to the library for it.

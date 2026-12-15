@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test scripts/*.test.mjs",
     "tauri": "tauri",
+    "icons": "node scripts/icons.mjs",
     "sidecar": "cd sidecar && ./gradlew installDist"
   },
   "dependencies": {
