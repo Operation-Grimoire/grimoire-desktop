@@ -57,6 +57,19 @@ test("scrolling on puts the send off, and many saves make one send", () => {
   assert.deepEqual(sends, [36_000]);
 });
 
+test("each move puts the send off until the reader stands still", () => {
+  const { idle, sends, until } = harness(6_000);
+  idle.saved("/c1#1:0", true);
+  for (let at = 1_000; at <= 10_000; at += 1_000) {
+    until(at);
+    idle.touch();
+  }
+  until(15_999);
+  assert.deepEqual(sends, []);
+  until(16_000);
+  assert.deepEqual(sends, [16_000]);
+});
+
 test("moving without a save sends nothing", () => {
   const { idle, sends, until, pending } = harness(6_000);
   idle.touch();

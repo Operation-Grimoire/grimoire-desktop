@@ -245,13 +245,15 @@ class SyncSchedulerTest {
         run.pause()
         run.until(136)
         assertEquals(listOf(0L, 106L, 136L), run.syncs)
-        // A pause with nothing waiting sends nothing.
+        // A pause with nothing waiting sends nothing, and later chapters wait their minute.
         run.until(200)
         run.pause()
-        run.until(435)
+        run.until(260)
+        run.write(LocalChange.CHAPTERS)
+        run.until(319)
         assertEquals(listOf(0L, 106L, 136L), run.syncs)
-        run.until(436)
-        assertEquals(listOf(0L, 106L, 136L, 436L), run.syncs)
+        run.until(320)
+        assertEquals(listOf(0L, 106L, 136L, 320L), run.syncs)
     }
 
     @Test fun aPauseBringsChaptersForwardAndLeavesAnEditAlone() = runTest {
@@ -264,9 +266,12 @@ class SyncSchedulerTest {
         run.pause()
         run.until(130)
         assertEquals(listOf(0L, 100L, 130L), run.syncs)
+        // An edit waits its few seconds, pause or not.
         run.until(200)
-        run.pause()
         run.write(LocalChange.EDIT)
+        run.pause()
+        run.until(204)
+        assertEquals(listOf(0L, 100L, 130L), run.syncs)
         run.until(205)
         assertEquals(listOf(0L, 100L, 130L, 205L), run.syncs)
     }
@@ -286,9 +291,38 @@ class SyncSchedulerTest {
         assertEquals(listOf(0L, 101L), run.syncs)
         run.until(210)
         assertEquals(listOf(0L, 101L, 210L), run.syncs)
+        // A pause long before the write does not count for it.
+        run.until(300)
+        run.pause()
+        run.until(306)
+        run.write(LocalChange.CHAPTERS)
+        run.until(365)
+        assertEquals(listOf(0L, 101L, 210L), run.syncs)
+        run.until(366)
+        assertEquals(listOf(0L, 101L, 210L, 366L), run.syncs)
     }
 
-    @Test fun aPauseHonoursTheTimeTheServiceAskedFor() = runTest {
+    @Test fun aPauseDuringASyncCountsOnlyForWhatCameAfterIt() = runTest {
+        val run = Run(this)
+        val answer = CompletableDeferred<SyncReport>()
+        run.until(100)
+        run.sync = { answer.await() }
+        run.focus()
+        run.pause()
+        run.until(110)
+        run.sync = { SyncReport() }
+        answer.complete(SyncReport())
+        runCurrent()
+        // Nothing waited after that sync, so the pause is spent; later chapters wait their minute.
+        run.until(200)
+        run.write(LocalChange.CHAPTERS)
+        run.until(259)
+        assertEquals(listOf(0L, 100L), run.syncs)
+        run.until(260)
+        assertEquals(listOf(0L, 100L, 260L), run.syncs)
+    }
+
+    @Test fun aPauseDoesNotHurryARetry() = runTest {
         val run = Run(this)
         run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "busy", retryAfterSeconds = 90) }
         run.until(40)

@@ -50,6 +50,8 @@ internal data class SyncTimes(
     val focusGap: Long = 30_000L,
     /** A pause in reading sends the chapters read so far, but no sooner than this after the last sync. */
     val reading: Long = 30_000L,
+    /** A pause also counts for chapter changes found up to this long after it: the reader saves and pauses at nearly the same moment. */
+    val pauseLate: Long = 5_000L,
     /** From the first chapter change, so that a chapter read and the next one go together. */
     val chapters: Long = 60_000L,
     /** From the first other change, so that a few made in a row go together. */
@@ -269,8 +271,11 @@ internal class SyncScheduler(
         /** The service asked to be left alone until then, whatever happens here. */
         private var heldUntil = Long.MIN_VALUE
 
-        /** The reader paused since the last sync: chapter changes go at [readingDue]. */
-        private var readingPaused = false
+        /** What waits, as the last look found it. */
+        private var waitingKind: LocalChange? = null
+
+        /** When the reader paused with nothing waiting yet, or null. It counts for [SyncTimes.pauseLate]. */
+        private var pausedAt: Long? = null
 
         private var retryAfter = times.retry
         private val syncing = Failures()
@@ -291,9 +296,11 @@ internal class SyncScheduler(
                     if (change.online && !seen.online && !refused) due = soonest()
                     if (change.manual != seen.manual) due = soonest()
                     if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = soonest()
-                    if (change.reading != seen.reading) {
-                        readingPaused = true
-                        changesDue = changesDue?.let { minOf(it, readingDue()) }
+                    if (change.reading != seen.reading) when (waitingKind) {
+                        LocalChange.CHAPTERS -> changesDue = changesDue?.let { minOf(it, readingDue()) }
+                        // Edits go in a few seconds anyway.
+                        LocalChange.EDIT -> {}
+                        null -> pausedAt = clock()
                     }
                     if (change.writes != seen.writes) look()
                     seen = change
@@ -309,7 +316,8 @@ internal class SyncScheduler(
 
         private fun soonest() = maxOf(clock(), heldUntil)
 
-        private fun readingDue() = maxOf(soonest(), (ended ?: Long.MIN_VALUE / 2) + times.reading)
+        /** While the last sync failed, [changesDue] waits for [due] anyway, so the service's Retry-After needs no check here. */
+        private fun readingDue() = maxOf(clock(), (ended ?: Long.MIN_VALUE / 2) + times.reading)
 
         private suspend fun look() {
             val change = try {
@@ -321,9 +329,14 @@ internal class SyncScheduler(
                 looking.report(failure)
                 return
             }
+            waitingKind = change
             val at = when (change) {
                 null -> { changesDue = null; return }
-                LocalChange.CHAPTERS -> (clock() + times.chapters).let { if (readingPaused) minOf(it, readingDue()) else it }
+                LocalChange.CHAPTERS -> {
+                    val paused = pausedAt?.let { clock() - it <= times.pauseLate } == true
+                    pausedAt = null
+                    (clock() + times.chapters).let { if (paused) minOf(it, readingDue()) else it }
+                }
                 LocalChange.EDIT -> clock() + times.edit
             }
             // From the first change on: one that follows does not put the sync off.
@@ -334,7 +347,8 @@ internal class SyncScheduler(
             val owed = unpublished
             unpublished = true
             changesDue = null
-            readingPaused = false
+            waitingKind = null
+            pausedAt = null
             shown.value = SyncStatus.Syncing
             var report = SyncReport()
             val failure = try {
