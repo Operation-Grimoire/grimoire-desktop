@@ -154,5 +154,16 @@
   "cloud.unavailable": "خدمة تسجيل الدخول غير متاحة. حاول لاحقًا.",
   "cloud.chooseSync": "اختر طريقة المزامنة",
   "cloud.notSyncing": "لا تتم المزامنة",
-  "cloud.waitingSync": "في انتظار المزامنة"
+  "cloud.waitingSync": "في انتظار المزامنة",
+  "webMenu.title": "الموقع وتسجيل الدخول",
+  "webMenu.website": "موقع {source}",
+  "webMenu.openWindow": "فتح في نافذة متصفح",
+  "webMenu.clearCookies": "مسح ملفات تعريف الارتباط",
+  "webMenu.clearTitle": "مسح ملفات تعريف الارتباط لـ {source}؟",
+  "webMenu.clearMessage": "سيؤدي هذا إلى تسجيل خروجك من {site} في Grimoire وإزالة أي تحقق متصفح اجتازه.",
+  "webMenu.cleared": "تم مسح ملفات تعريف الارتباط لـ {source}",
+  "sourceSession.signedIn": "مسجّل الدخول",
+  "sourceSession.signedInHint": "يحتفظ Grimoire بملفات تعريف الارتباط لـ {site}: تسجيل دخول أو تحقق متصفح تم اجتيازه.",
+  "sourceSession.optionLabel": "{source} · مسجّل الدخول",
+  "sourceSession.clearNamed": "مسح ملفات تعريف الارتباط لـ {source}"
 }

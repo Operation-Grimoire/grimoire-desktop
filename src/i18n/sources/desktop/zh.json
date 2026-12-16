@@ -149,5 +149,16 @@
   "cloud.unavailable": "登录服务不可用，请稍后重试。",
   "cloud.chooseSync": "选择同步方式",
   "cloud.notSyncing": "未同步",
-  "cloud.waitingSync": "等待同步"
+  "cloud.waitingSync": "等待同步",
+  "webMenu.title": "网站和登录",
+  "webMenu.website": "{source} 网站",
+  "webMenu.openWindow": "在浏览器窗口中打开",
+  "webMenu.clearCookies": "清除 Cookie",
+  "webMenu.clearTitle": "清除 {source} 的 Cookie？",
+  "webMenu.clearMessage": "这会让你在 Grimoire 中退出 {site}，并移除已通过的浏览器验证。",
+  "webMenu.cleared": "已清除 {source} 的 Cookie",
+  "sourceSession.signedIn": "已登录",
+  "sourceSession.signedInHint": "Grimoire 保存了 {site} 的 Cookie：一次登录或已通过的浏览器验证。",
+  "sourceSession.optionLabel": "{source} · 已登录",
+  "sourceSession.clearNamed": "清除 {source} 的 Cookie"
 }

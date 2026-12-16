@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  Cookie,
   Database,
   Download,
   FolderOpen,
@@ -14,7 +15,7 @@ import {
   Trash2,
   WifiOff,
 } from "lucide-react";
-import type { ExtensionInstallProgress, ExtensionRow, ReaderState } from "../api/types";
+import type { BrowseSource, ExtensionInstallProgress, ExtensionRow, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -24,6 +25,8 @@ import { EmptyState } from "../components/EmptyState";
 import { ToggleSwitch } from "./HistoryView";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { configurableSourceFor } from "../utils/sourceSettings";
+import { hasSourceSession, sourcesOfPackage } from "../utils/sourceSession";
+import { ClearSourceCookiesDialog, SourceSessionBadge } from "../components/SourceSession";
 import { t as translate, useI18n, type MessageKey } from "../i18n";
 import {
   groupExtensions,
@@ -33,6 +36,8 @@ import {
   type AdultFilter,
   type ExtensionSection,
 } from "../utils/extensionFilters";
+
+const NO_SOURCES: BrowseSource[] = [];
 
 const SECTIONS: readonly [ExtensionSection, MessageKey][] = [
   ["ALL", "extensions.all"],
@@ -68,6 +73,7 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
   const [repoKey, setRepoKey] = useState("");
   const [confirmRemoveExt, setConfirmRemoveExt] = useState<ExtensionRow | null>(null);
   const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<string | null>(null);
+  const [confirmClearCookies, setConfirmClearCookies] = useState<{ name: string; sources: BrowseSource[] } | null>(null);
 
   const contentLanguages = prefs.contentLanguages;
   // The development extension of this session is not an installed row; reach its settings here.
@@ -150,6 +156,8 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
               busy={state.busy}
               settingsSourceId={isInstalled(row) ? (configurableSourceFor(state.sources, row.pkg)?.sourceId ?? null) : null}
               onRequestRemove={setConfirmRemoveExt}
+              sources={isInstalled(row) ? sourcesOfPackage(state.sources, row.pkg) : NO_SOURCES}
+              onRequestClearCookies={(sources) => setConfirmClearCookies({ name: row.name, sources })}
             />
           ))}
         </div>
@@ -565,6 +573,13 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
           }}
         />
       )}
+      {confirmClearCookies && (
+        <ClearSourceCookiesDialog
+          name={confirmClearCookies.name}
+          sources={confirmClearCookies.sources}
+          onClose={() => setConfirmClearCookies(null)}
+        />
+      )}
     </div>
   );
 }
@@ -577,6 +592,8 @@ function ExtensionRowCard({
   busy,
   settingsSourceId,
   onRequestRemove,
+  sources,
+  onRequestClearCookies,
 }: {
   row: ExtensionRow;
   /** This row's download in flight, or the error that stopped it. */
@@ -587,6 +604,9 @@ function ExtensionRowCard({
   /** The loaded source, when it has its own settings screen. */
   settingsSourceId: string | null;
   onRequestRemove: (row: ExtensionRow) => void;
+  /** The extension's loaded sources; empty unless it is installed. */
+  sources: BrowseSource[];
+  onRequestClearCookies: (sources: BrowseSource[]) => void;
 }) {
   const { t } = useI18n();
   const version =
@@ -597,6 +617,7 @@ function ExtensionRowCard({
   const downloading = install != null && install.error == null;
   const failed = install?.error != null;
   const percent = downloading ? installPercent(install) : 0;
+  const signedIn = sources.some(hasSourceSession);
   const startInstall = () => void rpc("installExtension", { repository: row.repository, pkg: row.pkg }).catch(() => {});
 
   return (
@@ -613,6 +634,7 @@ function ExtensionRowCard({
               18+
             </span>
           )}
+          <SourceSessionBadge sources={sources} />
         </div>
         <div className="truncate text-[12px] text-[var(--text-secondary)]">
           {languageLabel(row.lang)}
@@ -675,6 +697,17 @@ function ExtensionRowCard({
         )}
         {settingsSourceId && !downloading && (
           <SettingsButton name={row.name} sourceId={settingsSourceId} />
+        )}
+        {signedIn && !downloading && (
+          <button
+            type="button"
+            title={t("webMenu.clearCookies")}
+            aria-label={t("sourceSession.clearNamed", { source: row.name })}
+            onClick={() => onRequestClearCookies(sources)}
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+          >
+            <Cookie className="h-3.5 w-3.5" />
+          </button>
         )}
         {isInstalled(row) && !downloading && (
           <button

@@ -152,5 +152,16 @@
   "cloud.unavailable": "Сервіс входу недоступний. Спробуйте пізніше.",
   "cloud.chooseSync": "Вибрати спосіб синхронізації",
   "cloud.notSyncing": "Синхронізація не виконується",
-  "cloud.waitingSync": "Очікування синхронізації"
+  "cloud.waitingSync": "Очікування синхронізації",
+  "webMenu.title": "Сайт і вхід",
+  "webMenu.website": "Сайт {source}",
+  "webMenu.openWindow": "Відкрити у вікні браузера",
+  "webMenu.clearCookies": "Очистити cookie",
+  "webMenu.clearTitle": "Очистити cookie {source}?",
+  "webMenu.clearMessage": "Ви вийдете з {site} у Grimoire, а пройдені перевірки браузера буде видалено.",
+  "webMenu.cleared": "Cookie {source} очищено",
+  "sourceSession.signedIn": "Вхід виконано",
+  "sourceSession.signedInHint": "Grimoire зберігає cookie для {site}: вхід або пройдену перевірку браузера.",
+  "sourceSession.optionLabel": "{source} · вхід виконано",
+  "sourceSession.clearNamed": "Очистити cookie {source}"
 }

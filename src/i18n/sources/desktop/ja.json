@@ -149,5 +149,16 @@
   "cloud.unavailable": "ログインサービスを利用できません。後でもう一度お試しください。",
   "cloud.chooseSync": "同期方法を選択",
   "cloud.notSyncing": "同期していません",
-  "cloud.waitingSync": "同期を待機中"
+  "cloud.waitingSync": "同期を待機中",
+  "webMenu.title": "ウェブサイトとログイン",
+  "webMenu.website": "{source} のウェブサイト",
+  "webMenu.openWindow": "ブラウザウィンドウで開く",
+  "webMenu.clearCookies": "Cookie を消去",
+  "webMenu.clearTitle": "{source} の Cookie を消去しますか？",
+  "webMenu.clearMessage": "Grimoire で {site} からログアウトし、通過したブラウザチェックも削除されます。",
+  "webMenu.cleared": "{source} の Cookie を消去しました",
+  "sourceSession.signedIn": "ログイン中",
+  "sourceSession.signedInHint": "Grimoire は {site} の Cookie を保持しています：ログインまたは通過したブラウザチェックです。",
+  "sourceSession.optionLabel": "{source} · ログイン中",
+  "sourceSession.clearNamed": "{source} の Cookie を消去"
 }

@@ -150,5 +150,16 @@
   "cloud.unavailable": "Servizio di accesso non disponibile. Riprova più tardi.",
   "cloud.chooseSync": "Scegli come sincronizzare",
   "cloud.notSyncing": "Non sincronizzato",
-  "cloud.waitingSync": "In attesa di sincronizzazione"
+  "cloud.waitingSync": "In attesa di sincronizzazione",
+  "webMenu.title": "Sito web e accesso",
+  "webMenu.website": "Sito web di {source}",
+  "webMenu.openWindow": "Apri in una finestra del browser",
+  "webMenu.clearCookies": "Cancella cookie",
+  "webMenu.clearTitle": "Cancellare i cookie di {source}?",
+  "webMenu.clearMessage": "In questo modo esci da {site} in Grimoire e rimuovi qualsiasi verifica del browser superata.",
+  "webMenu.cleared": "Cookie di {source} cancellati",
+  "sourceSession.signedIn": "Accesso effettuato",
+  "sourceSession.signedInHint": "Grimoire conserva cookie per {site}: un accesso o una verifica del browser superata.",
+  "sourceSession.optionLabel": "{source} · accesso effettuato",
+  "sourceSession.clearNamed": "Cancella i cookie di {source}"
 }

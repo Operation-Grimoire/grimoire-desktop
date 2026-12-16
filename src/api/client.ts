@@ -122,6 +122,15 @@ export async function rpc(method: string, params?: Record<string, unknown>): Pro
   }
 }
 
+/**
+ * Removes the engine's cookies for source [sourceId]'s site and its subdomains, which signs it out there.
+ * The sidecar republishes `hasSessionCookies` for every source on that site. It rejects a source with no website.
+ * The source browser keeps its own copy: use `clearSourceCookies` in `sourceBrowser.ts`, which clears both.
+ */
+export async function clearSourceCookiesRpc(sourceId: string): Promise<void> {
+  await rpc("clearSourceCookies", { sourceId });
+}
+
 export function subscribeDaemon(
   onReady: (info: { generation?: number; coverBaseUrl: string | null; hostApi: string | null }) => void,
   onState: (state: ReaderState) => void,
