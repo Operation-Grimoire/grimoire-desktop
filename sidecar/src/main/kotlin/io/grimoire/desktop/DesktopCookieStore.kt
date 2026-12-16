@@ -21,9 +21,15 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import javax.crypto.SecretKey
 
 /** RFC 6265 identity: a cookie with the same name, domain and path replaces the old one, whatever its scope. */
 data class BrowserCookieKey(val name: String, val domain: String, val path: String) {
@@ -42,17 +48,38 @@ data class BrowserCookieKey(val name: String, val domain: String, val path: Stri
  * SameSite and priority survive the round trip.
  *
  * The file stays in the app data folder with owner-only permissions where the file system
- * supports them. Values are never logged, and backups do not include it.
+ * supports them, sealed with AES-256-GCM ([SourceCookieCipher]) under a key that [keys] keeps in the
+ * system's secret storage, never next to the file. A plaintext file of an older version is sealed in
+ * place when the store opens. Without secret storage (Linux with no keyring, a locked keyring) the
+ * cookies live in memory for this run only and nothing is written. A file that is damaged, altered or
+ * whose key is gone is set aside: the store starts empty and the next save replaces it. Values and
+ * keys are never logged, and backups do not include the file.
+ *
+ * Secret storage can wait on an unlock prompt, so only the store's own thread asks it and touches the
+ * file. The constructor, [flush] and [close] wait for that thread [shortWaitMillis] at most; a save that
+ * takes longer goes on behind them. Calls that need the saved cookies wait [loadWaitMillis], after which
+ * this run keeps its cookies in memory and leaves the file alone. [hasSessionCookies] and
+ * [sessionDomains] never wait: they show the cookies once they are read.
  */
-class DesktopCookieStore(
+class DesktopCookieStore internal constructor(
     private val file: Path,
+    private val keys: CloudSessionStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val saveDelayMillis: Long = 1_000,
+    private val shortWaitMillis: Long = 2_000,
+    private val loadWaitMillis: Long = 15_000,
 ) : BrowserCookieStore, SourceCookieStore, Closeable {
 
+    /** A store whose key lives in this process only: its cookies survive a new store, not a restart. */
+    constructor(
+        file: Path,
+        clock: () -> Long = System::currentTimeMillis,
+        saveDelayMillis: Long = 1_000,
+    ) : this(file, ProcessCookieKeyStore.shared, clock, saveDelayMillis)
+
     private val lock = Any()
-    /** Serializes file writes; always taken before [lock]. */
-    private val writeLock = Any()
+    /** Held while the file is replaced or removed, never while [keys] is asked. */
+    private val fileLock = Any()
     private val cookies = LinkedHashMap<BrowserCookieKey, SessionCookie>()
     private var agent: String? = null
     private var dirty = false
@@ -62,6 +89,21 @@ class DesktopCookieStore(
     }
     private val liveDomains = MutableStateFlow<Set<String>>(emptySet())
 
+    /** The key once [keys] gave or took it. Like [keyAbsent], only the saver thread uses it. */
+    private var key: SecretKey? = null
+    /** [keys] was asked and holds no usable key: the next save stores a new one. */
+    private var keyAbsent = false
+    /** Secret storage did not answer, or not in time: nothing reaches the disk this run. */
+    @Volatile private var memoryOnly = false
+    /** Open once the saved cookies are read, or cannot be. */
+    private val loaded = CountDownLatch(1)
+    /** A call stopped waiting for [load]: what it reads later is dropped. Changed under [lock]. */
+    @Volatile private var gaveUp = false
+    /** The file on disk is plaintext from an older version. Changed under [fileLock]. */
+    @Volatile private var plaintextOnDisk = false
+    /** A save that outlasted its caller's wait. Until it ends, no other call waits for the saver thread. */
+    @Volatile private var slowSave: Future<*>? = null
+
     /**
      * Domains that hold at least one cookie, for the window's per-source "signed in" marks. Only domains:
      * never names or values. It follows every change to the store; a cookie that simply runs out stays
@@ -70,20 +112,33 @@ class DesktopCookieStore(
     val sessionDomains: StateFlow<Set<String>> = liveDomains.asStateFlow()
 
     init {
-        load()
-        synchronized(lock) { refreshDomains() }
+        val opening = saver.submit {
+            try {
+                load()
+            } catch (failure: Throwable) {
+                log("Could not open the cookie store (${failure.javaClass.simpleName})")
+            } finally {
+                loaded.countDown()
+            }
+            if (plaintextOnDisk) sealPlaintext()
+        }
+        if (!finished(opening)) slowSave = opening
     }
 
     /** The user agent of the browser that produced the stored session, or null before one was imported. */
-    val browserUserAgent: String? get() = synchronized(lock) { agent }
+    val browserUserAgent: String? get() {
+        awaitLoad()
+        return synchronized(lock) { agent }
+    }
 
-    override fun cookiesForRequest(url: HttpUrl): List<Cookie> = synchronized(lock) {
+    override fun cookiesForRequest(url: HttpUrl): List<Cookie> = awaitLoad().let { synchronized(lock) {
         purgeExpired()
         cookies.values.map { it.toCookie() }.filter { it.matches(url) }
-    }
+    } }
 
     override fun setCookie(url: HttpUrl, header: String) {
         val cookie = SessionCookie.parse(url, header) ?: return
+        awaitLoad()
         synchronized(lock) {
             val key = cookie.key()
             if (cookie.expired()) {
@@ -97,24 +152,69 @@ class DesktopCookieStore(
         }
     }
 
-    override fun snapshot(url: HttpUrl): List<SessionCookie> = synchronized(lock) {
+    override fun snapshot(url: HttpUrl): List<SessionCookie> = awaitLoad().let { synchronized(lock) {
         purgeExpired()
         cookies.values.filter { it.toCookie().matches(url) }
-    }
+    } }
 
     override fun cookieHeader(url: HttpUrl): String =
         cookiesForRequest(url).sortedByDescending { it.path.length }.joinToString("; ") { "${it.name}=${it.value}" }
 
-    override fun flush() = synchronized(writeLock) {
-        val payload = synchronized(lock) {
+    /** Saves what changed. When secret storage is slow it returns first, and the save follows once it answers. */
+    override fun flush() {
+        awaitLoad()
+        flushBriefly()
+    }
+
+    private fun flushBriefly() {
+        if (memoryOnly || slowSave?.isDone == false) return
+        val saving = try {
+            saver.submit(::save)
+        } catch (_: RejectedExecutionException) {
+            return // Closed.
+        }
+        if (finished(saving)) return
+        slowSave = saving
+        log("Secret storage is slow; source cookies are saved once it answers")
+    }
+
+    /** Waits [shortWaitMillis] at most for [task] and throws its failure. False when it still runs. */
+    private fun finished(task: Future<*>): Boolean = try {
+        task.get(shortWaitMillis, TimeUnit.MILLISECONDS)
+        true
+    } catch (_: TimeoutException) {
+        false
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        false
+    } catch (failure: ExecutionException) {
+        throw failure.cause ?: failure
+    }
+
+    /** Runs on the saver thread. The key comes first, so cookies that change while it is awaited are saved too. */
+    private fun save() {
+        synchronized(lock) {
             pendingSave?.cancel(false)
             pendingSave = null
             if (!dirty) return
+        }
+        if (memoryOnly) return
+        val key = try {
+            encryptionKey()
+        } catch (failure: CloudSessionStoreException) {
+            keepInMemory(failure)
+            return
+        }
+        val payload = synchronized(lock) {
             dirty = false
             encode()
         }
         try {
-            write(payload)
+            val sealed = SourceCookieCipher.seal(key, payload).toString()
+            synchronized(fileLock) {
+                replaceFile(sealed)
+                plaintextOnDisk = false
+            }
         } catch (failure: Exception) {
             synchronized(lock) { dirty = true }
             throw failure
@@ -137,6 +237,7 @@ class DesktopCookieStore(
         removed: Collection<BrowserCookieKey> = emptyList(),
     ): Int {
         val ua = userAgent?.trim()?.takeIf(::validUserAgent)
+        awaitLoad()
         val count = synchronized(lock) {
             val live = imported.filterNot { it.expired() }
             val gone = removed.mapNotNullTo(HashSet()) { it.normalized() } + imported.filter { it.expired() }.map { it.key() }
@@ -159,6 +260,7 @@ class DesktopCookieStore(
         val target = site.trim().trimStart('.').lowercase()
         // Same rule as siteOf: a registrable domain, an IP, or a single-label host such as localhost.
         require(target.isNotEmpty() && siteOf("https://$target/") == target) { "This site's cookies cannot be cleared" }
+        awaitLoad()
         val removed = synchronized(lock) {
             val before = cookies.size
             cookies.keys.removeAll { inSite(it.domain, target) }
@@ -179,13 +281,41 @@ class DesktopCookieStore(
     }
 
     /** Domains that hold at least one live cookie, for diagnostics without values. */
-    fun domains(): Set<String> = synchronized(lock) {
+    fun domains(): Set<String> = awaitLoad().let { synchronized(lock) {
         purgeExpired()
         cookies.keys.mapTo(sortedSetOf()) { it.domain }
+    } }
+
+    /**
+     * Waits for [load], [loadWaitMillis] at most. After that this run gives up on the file: it keeps its
+     * cookies in memory, and what [load] reads later is dropped, so the file keeps the saved ones.
+     */
+    private fun awaitLoad() {
+        if (loaded.count == 0L || gaveUp) return
+        val done = try {
+            loaded.await(loadWaitMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
+        if (done) return
+        synchronized(lock) {
+            if (loaded.count == 0L || gaveUp) return
+            gaveUp = true
+            memoryOnly = true
+        }
+        log("Secret storage did not answer in time; keeping source cookies in memory for this run")
     }
 
     override fun close() {
-        try { flush() } finally { saver.shutdownNow() }
+        try {
+            // Nothing can have changed before the saved cookies are read.
+            if (loaded.count == 0L) flushBriefly()
+        } finally {
+            saver.shutdownNow()
+            // The key never came: as without secret storage, the plaintext does not outlive this run.
+            if (slowSave?.isDone == false) removePlaintext()
+        }
     }
 
     private fun SessionCookie.key() = BrowserCookieKey(name, domain, path)
@@ -208,7 +338,7 @@ class DesktopCookieStore(
         dirty = true
         refreshDomains()
         if (pendingSave == null && !saver.isShutdown) {
-            pendingSave = saver.schedule({ runCatching { flush() }.onFailure(::reportFailure) }, saveDelayMillis, TimeUnit.MILLISECONDS)
+            pendingSave = saver.schedule({ runCatching { save() }.onFailure(::reportFailure) }, saveDelayMillis, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -223,7 +353,45 @@ class DesktopCookieStore(
         .put("cookies", JSONArray(cookies.values.filterNot { it.expired() }.map { it.toJson() }))
         .toString()
 
-    private fun write(payload: String) {
+    /** The stored key, or a new one stored now. Throws when secret storage does not answer. */
+    private fun encryptionKey(): SecretKey {
+        key?.let { return it }
+        if (!keyAbsent) storedKey()?.let { found -> return found.also { key = it } }
+        val fresh = SourceCookieCipher.newKey()
+        // Replaces a damaged entry too: the file it sealed is unreadable already.
+        keys.write(SourceCookieCipher.encodeKey(fresh))
+        keyAbsent = false
+        return fresh.also { key = it }
+    }
+
+    /** The key in secret storage, or null when there is none or it is damaged. Throws when the storage does not answer. */
+    private fun storedKey(): SecretKey? {
+        val text = try {
+            keys.read()
+        } catch (_: CloudSessionStoreException.Unreadable) {
+            null
+        }
+        return text?.let(SourceCookieCipher::decodeKey).also { if (it == null) keyAbsent = true }
+    }
+
+    /**
+     * From now on the cookies stay in memory. A sealed file stays for a later run that can open it;
+     * a plaintext one goes, so no cookie value outlives this run unencrypted.
+     */
+    private fun keepInMemory(failure: CloudSessionStoreException) {
+        memoryOnly = true
+        log("No secret storage for source cookies (${failure.javaClass.simpleName}); keeping them in memory for this run")
+        removePlaintext()
+    }
+
+    private fun removePlaintext() = synchronized(fileLock) {
+        if (plaintextOnDisk) {
+            runCatching { Files.deleteIfExists(file) }.onFailure { log("Could not remove the old plaintext cookie file (${it.javaClass.simpleName})") }
+            plaintextOnDisk = false
+        }
+    }
+
+    private fun replaceFile(payload: String) {
         Files.createDirectories(file.toAbsolutePath().parent)
         val temp = file.resolveSibling("${file.fileName}.tmp")
         Files.deleteIfExists(temp)
@@ -238,31 +406,83 @@ class DesktopCookieStore(
     }
 
     private fun load() {
+        // A save that stopped halfway, possibly the plaintext of an older version.
+        runCatching { Files.deleteIfExists(file.resolveSibling("${file.fileName}.tmp")) }
         if (!Files.isRegularFile(file)) return
-        val root = try {
+        val stored = try {
             require(Files.size(file) <= MAX_FILE_BYTES) { "too large" }
             JSONObject(String(Files.readAllBytes(file), StandardCharsets.UTF_8))
         } catch (failure: Exception) {
             // Never include the content: it holds session values.
-            System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Ignoring unreadable cookie store (${failure.javaClass.simpleName})")
+            log("Ignoring unreadable cookie store (${failure.javaClass.simpleName})")
             return
         }
+        val root = if (SourceCookieCipher.isSealed(stored)) {
+            val key = try {
+                storedKey()
+            } catch (failure: CloudSessionStoreException) {
+                keepInMemory(failure)
+                return
+            }
+            if (key == null) {
+                log("Ignoring sealed cookie store (key missing)")
+                return
+            }
+            this.key = key
+            try {
+                JSONObject(SourceCookieCipher.open(key, stored))
+            } catch (failure: CookieFileException) {
+                log("Ignoring sealed cookie store (${failure.category})")
+                return
+            } catch (failure: Exception) {
+                log("Ignoring sealed cookie store (${failure.javaClass.simpleName})")
+                return
+            }
+        } else {
+            plaintextOnDisk = true
+            stored
+        }
+        readCookies(root)
+    }
+
+    /**
+     * Replaces the plaintext file of an older version with a sealed one at once. Without secret storage the
+     * plaintext file is removed instead ([keepInMemory]); after any other failure the next save tries again.
+     */
+    private fun sealPlaintext() {
+        synchronized(lock) { dirty = true }
+        try {
+            save()
+        } catch (failure: Exception) {
+            log("Could not seal the old cookie file (${failure.javaClass.simpleName}); it will be retried")
+            synchronized(lock) { changed() }
+            return
+        }
+        if (!memoryOnly) log("Sealed the old plaintext cookie file")
+    }
+
+    /** Puts the cookies of [root] in the store, unless a call gave up waiting for them. */
+    private fun readCookies(root: JSONObject) {
         synchronized(lock) {
+            if (gaveUp) return
             agent = root.optString("userAgent", "").trim().takeIf(::validUserAgent)
             val list = root.optJSONArray("cookies") ?: JSONArray()
             for (index in 0 until minOf(list.length(), MAX_COOKIES)) {
                 val cookie = list.optJSONObject(index)?.let(::storedCookie) ?: continue
                 if (!cookie.expired()) cookies[cookie.key()] = cookie
             }
+            refreshDomains()
         }
     }
 
-    private fun reportFailure(failure: Throwable) {
-        System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Could not save cookies (${failure.javaClass.simpleName})")
-    }
+    private fun reportFailure(failure: Throwable) = log("Could not save cookies (${failure.javaClass.simpleName})")
+
+    /** Only fixed texts and class names: never a cookie, a key or a path. */
+    private fun log(message: String) = System.getLogger("Cookies").log(System.Logger.Level.WARNING, message)
 
     companion object {
         const val FILE_NAME = "source-cookies.json"
+        /** The version of the plaintext inside the seal, which version 1 kept in the open. */
         private const val FORMAT_VERSION = 1
         const val MAX_COOKIES = 3_000
         private const val MAX_FILE_BYTES = 8L * 1024 * 1024
