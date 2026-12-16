@@ -13,6 +13,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -102,15 +103,33 @@ fun main(args: Array<String>) {
         .put("hostApi", hostApi)
         .put("dataDir", data.toAbsolutePath().toString()))
 
+    val local = syncAccounts(System.getenv())
+    val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
+        // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
+        val store = cloudSessionStore(cloudSessionAccount(options["--data"]?.let(Paths::get)))
+        CloudAuthService(daemonScope, store, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
+            expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) },
+            signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
+    } else null
+    val sync = DesktopSync(auth ?: local, library, model, networkEnabled, options["--app-version"] ?: "dev")
+    val cloud = auth?.let { CloudAccountRpc(it, sync) }
+    val commands = CloudCommands()
+    val cloudJob = daemonScope.launch {
+        auth?.restore()
+        commands.run()
+    }
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
         // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
-        combine(model.state, platform.challenges.state, model.novelUpdates.state, cookieStore.sessionDomains) { state, challenge, nu, _ ->
+        val snapshots = combine(model.state, platform.challenges.state, model.novelUpdates.state, cookieStore.sessionDomains) { state, challenge, nu, _ ->
             Triple(state, challenge, nu)
-        }.collectLatest { (state, challenge, nu) ->
+        }
+        combine(snapshots, cloud?.state ?: flowOf(null), ::Pair).collectLatest { (snapshot, account) ->
+            val (state, challenge, nu) = snapshot
             val client = model.clientState(state)
             val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                 .put("novelUpdates", nu.toJson(client.lockedNovels))
+                .put("cloud", account)
             val payload = JSONObject().put("type", "state").put("state", json).toString()
             if (payload != lastStatePayload) {
                 lastStatePayload = payload
@@ -122,12 +141,15 @@ fun main(args: Array<String>) {
         }
     }
 
-    // No build has sign-in yet, so this waits for a session that never comes, unless a debug build
-    // was pointed at a sync service on this computer.
-    val sync = DesktopSync(syncAccounts(System.getenv()), library, model, networkEnabled, options["--app-version"] ?: "dev")
     val syncJob = daemonScope.launch { sync.run() }
     // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
-    fun stopSync() = runBlocking { withTimeoutOrNull(SYNC_SHUTDOWN_MS) { syncJob.cancelAndJoin() } }
+    fun stopSync() = runBlocking {
+        withTimeoutOrNull(SYNC_SHUTDOWN_MS) {
+            cloudJob.cancel()
+            syncJob.cancelAndJoin()
+            cloudJob.join()
+        }
+    }
 
     val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
     try {
@@ -168,6 +190,18 @@ fun main(args: Array<String>) {
                         )
                     }
                 }
+            }
+            if (cloud != null && method in CloudAccountRpc.methods) {
+                fun reply(ok: Boolean, error: String) {
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", ok)
+                        .put("error", if (ok) null else error))
+                }
+                when (commands.submit(method) { reply(runCatching { cloud.dispatch(method, params) }.isSuccess, "Unknown sidecar error") }) {
+                    CloudCommands.Submitted.QUEUED -> {}
+                    CloudCommands.Submitted.MERGED -> reply(true, "")
+                    CloudCommands.Submitted.BUSY -> reply(false, "busy")
+                }
+                continue
             }
             if (method == "saveImage") {
                 // It may download the image again or write to a slow drive, and other requests must not wait for that.

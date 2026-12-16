@@ -144,5 +144,15 @@
   "settings.widthWide": "عريض",
   "theme.dark": "داكن",
   "theme.light": "فاتح",
-  "theme.system": "النظام"
+  "theme.system": "النظام",
+  "cloud.manage": "إدارة الحساب",
+  "cloud.replace": "استبدال المكتبة المحلية",
+  "cloud.warning": "ستُحذف المكتبة المحلية والرفوف والسجل قبل المزامنة. الروايات: {novels}. الكتب المستوردة: {imported}. ستبقى الملفات الأصلية.",
+  "cloud.restart": "انتهت مهلة تسجيل الدخول. سجّل الدخول مجددًا.",
+  "cloud.denied": "رُفض الوصول.",
+  "cloud.limited": "محاولات كثيرة جدًا. حاول لاحقًا.",
+  "cloud.unavailable": "خدمة تسجيل الدخول غير متاحة. حاول لاحقًا.",
+  "cloud.chooseSync": "اختر طريقة المزامنة",
+  "cloud.notSyncing": "لا تتم المزامنة",
+  "cloud.waitingSync": "في انتظار المزامنة"
 }

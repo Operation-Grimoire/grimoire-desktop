@@ -67,23 +67,23 @@ The sync refuses a Desktop translation whose shape or `{placeholders}` differ fr
 
 ## Cloud sign-in
 
-The app has no sign-in yet. These parts in `sidecar/` are what it will need from the operating system, and nothing uses them so far. They know no service, address or client ID.
+Open **Settings → Account & sync** and choose **Sign in**. Complete sign-in in your system browser. You can cancel in Settings or let the request expire after five minutes. **Manage account** opens the web portal without sending the app’s credentials.
 
 - `CloudSessionStore` keeps the session between starts: in the Keychain on macOS, in the Secret Service (GNOME Keyring, KWallet) on Linux, and in a DPAPI-encrypted file in `%LOCALAPPDATA%\GrimoireDesktop` on Windows. Without a keyring it fails with `Unavailable` and stores nothing.
-- `LoopbackAuthServer` is where the browser comes back to on `127.0.0.1` after signing in or out. Signing out uses port 47315, or a public page when another program has that port.
+- `LoopbackAuthServer` waits on a temporary port on `127.0.0.1`. The sidecar exchanges the one-time code with PKCE, verifies the Cognito ID token and renews it as needed. Signing out clears the local session and attempts to revoke its refresh token when online. The browser stays signed in.
 - `-Pgrimoire.cloudAuth=true` sets `HostRuntime.cloudAuth`. It is off by default and changes nothing else.
 
 `./gradlew test` leaves your own keyring alone. To run the same tests against it, set `GRIMOIRE_TEST_SECRET_STORAGE=true`; they use an entry of their own and remove it. CI does this on Linux, macOS and Windows.
 
 ## Sync
 
-Sync will keep a signed-in person's library, categories and read state the same on every device. **It is off in every build**: the app has no sign-in yet, so nothing starts a sync, sends a request or adds anything to the library for it. Only a debug build can be pointed at a service on this computer, for testing (see below).
+Sync keeps your library, categories and read state up to date across devices. With no saved session, Desktop waits for sign-in before contacting the sync service or installing library triggers.
 
 How it works is described in Android's [account sync](https://github.com/Operation-Grimoire/grimoire/blob/master/docs/sync.md). The engine, the store and the service's HTTP API come from `reading-core`. These parts in `sidecar/` are the desktop's own:
 
 | Part | Role |
 | --- | --- |
-| `SyncAccounts` | Who is signed in, the service's address, and the token. Sign-in will implement it. Until then every build uses `NoSyncAccount`, except a debug build given a local service (`LocalSyncAccount`). |
+| `SyncAccounts` | `CloudAuthService` supplies the account and token. A debug build configured for a local service uses `LocalSyncAccount` instead. |
 | `DesktopSync` | Sync for the whole install: it runs the scheduler, signs out, and makes the user's choice when another account signs in. |
 | `SyncScheduler` | When to sync, for as long as someone is signed in, and where sync stands. |
 | `DesktopSyncClient` | Sync for one signed-in account. It has an HTTP client of its own, so no source's cookies or headers reach the service. It sends nothing in offline mode. |
@@ -106,7 +106,7 @@ GRIMOIRE_SYNC_SERVICE=/absolute/path/to/the/service ./gradlew test --tests '*Des
 
 The test starts the service on a free port, with an empty store, and stops it afterwards. Sync accepts plain HTTP only for this computer's own address.
 
-**Trying it in the app.** A debug build (`npm run tauri dev`, or `cargo build` in `src-tauri/`) syncs with a service on this computer when two variables are set where it starts. Release builds remove both before the sidecar starts, so they stay off.
+**Trying it in the app.** A debug build (`npm run tauri dev`, or `cargo build` in `src-tauri/`) syncs with a service on this computer when two variables are set where it starts. Release builds remove both before the sidecar starts, so the local override stays off.
 
 ```bash
 GRIMOIRE_DEV_SYNC_ENDPOINT=http://127.0.0.1:8080 \
@@ -118,6 +118,7 @@ npm run tauri dev
 - The address must be `127.0.0.1`, `localhost` or `[::1]`, with no path. Any other address turns sync off, and the log says why.
 - The token is read from its file before each request: never from the command line or the environment, and it is never logged. A file that is missing or empty turns sync off.
 - Each install with its own `GRIMOIRE_DATA_DIR` is another device of the same account, `local-dev`.
+- Without these variables, an install with its own `GRIMOIRE_DATA_DIR` keeps its own Grimoire Cloud sign-in. It never uses, replaces or signs out the installed app's sign-in.
 
 ## Releasing
 

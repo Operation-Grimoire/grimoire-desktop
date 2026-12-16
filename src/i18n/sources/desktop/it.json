@@ -140,5 +140,15 @@
   "settings.widthWide": "Ampia",
   "theme.dark": "Scuro",
   "theme.light": "Chiaro",
-  "theme.system": "Sistema"
+  "theme.system": "Sistema",
+  "cloud.manage": "Gestisci account",
+  "cloud.replace": "Sostituisci libreria locale",
+  "cloud.warning": "Libreria locale, scaffali e cronologia saranno rimossi prima della sincronizzazione. Romanzi: {novels}. Libri importati: {imported}. I file originali saranno conservati.",
+  "cloud.restart": "Accesso scaduto. Accedi di nuovo.",
+  "cloud.denied": "Accesso negato.",
+  "cloud.limited": "Troppi tentativi. Riprova più tardi.",
+  "cloud.unavailable": "Servizio di accesso non disponibile. Riprova più tardi.",
+  "cloud.chooseSync": "Scegli come sincronizzare",
+  "cloud.notSyncing": "Non sincronizzato",
+  "cloud.waitingSync": "In attesa di sincronizzazione"
 }

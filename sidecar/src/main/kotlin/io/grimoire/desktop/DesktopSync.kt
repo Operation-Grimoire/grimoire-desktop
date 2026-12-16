@@ -45,6 +45,15 @@ internal class DesktopSync(
     fun focused() = scheduler.focused()
 
     /**
+     * The user asked for a sync. While a choice is open, it asks again instead, with what the library
+     * holds now: the counts the question shows may be out of date.
+     */
+    suspend fun syncNow() = scheduler.requestSync()
+
+    /** How many times sync has found nobody signed in and settled down to wait. */
+    internal val signedOutPasses: StateFlow<Long> get() = scheduler.signedOutPasses
+
+    /**
      * Signs out on this computer. The library stays, and stays known as this account's, so that another
      * account's sign-in asks before it takes it. What was not sent yet is sent if the same account
      * signs in again, because its first sync compares the whole library.
@@ -60,12 +69,14 @@ internal class DesktopSync(
 
     /**
      * What the user chose when [SyncStatus.ChoiceRequired] asked about [switch]. Sync starts after it.
-     * Does nothing when the question is no longer open, such as when someone else signed in meanwhile.
+     * Does nothing when the question is no longer open, such as when someone else signed in meanwhile,
+     * or when the library changed since it was asked: the user agreed to what it said then. Sync asks
+     * again afterwards, with what the library holds now.
      */
     suspend fun choose(switch: AccountSwitch, choice: AccountSwitchChoice) = scheduler.paused {
         val accountId = accounts.current()?.accountId
         val open = accountId?.let { id -> database.transaction { LibraryAccount(it).switchTo(id) } }
-        if (open == null || open.accountId != switch.accountId || open.previousAccountId != switch.previousAccountId) return@paused
+        if (open != switch) return@paused
         when (choice) {
             AccountSwitchChoice.REPLACE_LOCAL_LIBRARY -> replaceLocalLibrary(open.accountId)
             AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT -> database.transaction { LibraryAccount(it).claim(open.accountId) }
@@ -107,11 +118,7 @@ internal class DesktopSync(
     /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */
     private suspend fun leave(session: SyncSession) {
         try {
-            database.transaction { sql ->
-                val owner = LibraryAccount(sql)
-                // Another account's is not this session's to forget.
-                if (owner.syncing().let { it == null || it == session.accountId }) owner.leave()
-            }
+            database.leaveAccount(session.accountId)
         } finally {
             accounts.end(session.accountId)
         }
@@ -121,4 +128,11 @@ internal class DesktopSync(
         CloudConnection(session, networkEnabled::get).use { connection ->
             DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(session.accountId) } }.request()
         }
+}
+
+/** Also used when Cognito ends the session during a sync request. */
+internal suspend fun DesktopSyncDatabase.leaveAccount(accountId: String) = transaction { sql ->
+    val owner = LibraryAccount(sql)
+    // Another account's state is not this session's to forget.
+    if (owner.syncing().let { it == null || it == accountId }) owner.leave()
 }

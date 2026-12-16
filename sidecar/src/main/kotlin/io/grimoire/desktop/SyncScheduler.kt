@@ -68,7 +68,9 @@ internal sealed interface SyncStatus {
 
     data object Syncing : SyncStatus
 
-    data class Synced(val report: SyncReport) : SyncStatus
+    data class Synced(val report: SyncReport) : SyncStatus {
+        val at = System.currentTimeMillis()
+    }
 
     /**
      * The last sync failed and lost nothing. The next one is [retryInMillis] after it, or sooner if
@@ -80,7 +82,9 @@ internal sealed interface SyncStatus {
     data class Failed(val failure: SyncFailure, val retryInMillis: Long?) : SyncStatus
 
     /** The library was last synced with another account. Nothing syncs until the user chooses. */
-    data class ChoiceRequired(val switch: AccountSwitch) : SyncStatus
+    data class ChoiceRequired(val switch: AccountSwitch) : SyncStatus {
+        val id = java.util.UUID.randomUUID().toString()
+    }
 }
 
 /**
@@ -113,6 +117,11 @@ internal class SyncScheduler(
     private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.WARNING, "Sync failed ($it)") },
 ) {
     private val focus = MutableStateFlow(0L)
+    private val manual = MutableStateFlow(0L)
+    private val idle = MutableStateFlow(0L)
+
+    /** How many times [run] has found nobody signed in and settled down to wait. */
+    val signedOutPasses: StateFlow<Long> = idle.asStateFlow()
     private val shown = MutableStateFlow<SyncStatus>(SyncStatus.Off)
     val status: StateFlow<SyncStatus> = shown.asStateFlow()
 
@@ -143,6 +152,19 @@ internal class SyncScheduler(
 
     /** The window has focus again. */
     fun focused() = focus.update { it + 1 }
+    fun syncNow() = manual.update { it + 1 }
+
+    /** The syncs of a session are under way, and a [syncNow] reaches them. */
+    @Volatile private var turning = false
+
+    /**
+     * The user asked for a sync. When no syncs are under way for the session, because a choice is
+     * open, the last sync failed in a way only another session settles, or no client could be made,
+     * sync starts over for it: [syncNow] alone would reach nobody.
+     */
+    suspend fun requestSync() {
+        if (turning || accounts.session.value == null) syncNow() else paused {}
+    }
 
     /**
      * Runs [action] with no sync under way and none starting. One that is under way is cancelled, and
@@ -171,6 +193,7 @@ internal class SyncScheduler(
         if (session == null) {
             // That its account is being deleted is why nobody is signed in.
             shown.update { it.takeIf { (it as? SyncStatus.Failed)?.failure?.reason == RemoteFailure.ACCOUNT_DELETING } ?: SyncStatus.Off }
+            idle.update { it + 1 }
             return
         }
         // What was shown was about another session, or a question that may be answered by now.
@@ -186,7 +209,14 @@ internal class SyncScheduler(
             shown.value = SyncStatus.Failed(SyncFailure(failure), null)
             return
         }
-        client.use { coroutineScope { Turns(session, it, signals(this)).run(); coroutineContext.cancelChildren() } }
+        client.use {
+            turning = true
+            try {
+                coroutineScope { Turns(session, it, signals(this)).run(); coroutineContext.cancelChildren() }
+            } finally {
+                turning = false
+            }
+        }
     }
 
     private suspend fun show() {
@@ -202,9 +232,9 @@ internal class SyncScheduler(
         }
     }
 
-    private data class Signals(val online: Boolean, val focus: Long, val writes: Long)
+    private data class Signals(val online: Boolean, val focus: Long, val writes: Long, val manual: Long)
 
-    private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> = combine(online, focus, writes, ::Signals).stateIn(scope)
+    private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> = combine(online, focus, writes, manual, ::Signals).stateIn(scope)
 
     /** The syncs of one session, one after another. */
     private inner class Turns(private val session: SyncSession, private val client: SyncClient, private val signals: StateFlow<Signals>) {
@@ -243,6 +273,7 @@ internal class SyncScheduler(
                 }
                 if (change != null) {
                     if (change.online && !seen.online && !refused) due = soonest()
+                    if (change.manual != seen.manual) due = soonest()
                     if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = soonest()
                     if (change.writes != seen.writes) look()
                     seen = change

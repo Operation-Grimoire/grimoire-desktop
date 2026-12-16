@@ -140,5 +140,15 @@
   "settings.widthWide": "Ancho",
   "theme.dark": "Oscuro",
   "theme.light": "Claro",
-  "theme.system": "Sistema"
+  "theme.system": "Sistema",
+  "cloud.manage": "Gestionar cuenta",
+  "cloud.replace": "Reemplazar biblioteca local",
+  "cloud.warning": "Se borrarán la biblioteca local, las estanterías y el historial antes de sincronizar. Novelas: {novels}. Libros importados: {imported}. Se conservarán los archivos originales.",
+  "cloud.restart": "El inicio de sesión caducó. Vuelve a iniciarlo.",
+  "cloud.denied": "Acceso denegado.",
+  "cloud.limited": "Demasiados intentos. Inténtalo más tarde.",
+  "cloud.unavailable": "El servicio de inicio de sesión no está disponible. Inténtalo más tarde.",
+  "cloud.chooseSync": "Elegir cómo sincronizar",
+  "cloud.notSyncing": "No se sincroniza",
+  "cloud.waitingSync": "Esperando para sincronizar"
 }

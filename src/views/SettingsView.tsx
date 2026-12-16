@@ -36,6 +36,7 @@ import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { BackupSection } from "../components/BackupSection";
+import { CloudAccountSection } from "../components/CloudAccountSection";
 import { ReadAloudSection } from "../components/ReadAloudSection";
 import { SettingRow } from "../components/SettingRow";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
@@ -116,6 +117,7 @@ export function SettingsView({
 
       <div className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto flex max-w-[680px] flex-col gap-8 px-6 py-6">
+          {state.cloud && <CloudAccountSection account={state.cloud} offline={state.offline} />}
           {/* Appearance */}
           <section>
             <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">

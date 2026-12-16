@@ -142,5 +142,15 @@
   "settings.widthWide": "Szeroka",
   "theme.dark": "Ciemny",
   "theme.light": "Jasny",
-  "theme.system": "Systemowy"
+  "theme.system": "Systemowy",
+  "cloud.manage": "Zarządzaj kontem",
+  "cloud.replace": "Zastąp bibliotekę lokalną",
+  "cloud.warning": "Przed synchronizacją usuniemy lokalną bibliotekę, półki i historię. Powieści: {novels}. Importowane książki: {imported}. Oryginalne pliki pozostaną na komputerze.",
+  "cloud.restart": "Logowanie wygasło. Zaloguj się ponownie.",
+  "cloud.denied": "Odmowa dostępu.",
+  "cloud.limited": "Zbyt wiele prób. Spróbuj później.",
+  "cloud.unavailable": "Usługa logowania jest niedostępna. Spróbuj później.",
+  "cloud.chooseSync": "Wybierz sposób synchronizacji",
+  "cloud.notSyncing": "Brak synchronizacji",
+  "cloud.waitingSync": "Oczekiwanie na synchronizację"
 }
