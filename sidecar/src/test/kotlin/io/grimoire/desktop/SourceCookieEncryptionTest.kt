@@ -19,6 +19,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
 import java.util.logging.Handler
 import java.util.logging.LogRecord
 import java.util.logging.Logger
@@ -251,6 +252,52 @@ class SourceCookieEncryptionTest {
         keys.failure = null
         open(keys).use { assertEquals("SECRETNAME=SECRETVALUE", it.cookieHeader(site)) }
         assertTrue(logged.toString(), logged.any { it.contains("in memory") })
+        assertLogsSilent(keys)
+    }
+
+    /** A keyring whose reads wait for [answer], like one showing an unlock prompt. */
+    private fun slow(keys: FakeKeys, answer: CountDownLatch) = object : CloudSessionStore by keys {
+        override fun read(): String? {
+            answer.await()
+            return keys.read()
+        }
+    }
+
+    @Test fun `a slow keyring never holds up the start`() {
+        val keys = FakeKeys()
+        open(keys).use { it.signIn() }
+        val answer = CountDownLatch(1)
+        val started = System.nanoTime()
+        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 60_000, startWaitMillis = 50, loadWaitMillis = 60_000).use { store ->
+            assertTrue("the constructor returned without the keyring", System.nanoTime() - started < 5_000_000_000)
+            // The window's marks never wait: nothing is known yet.
+            assertFalse(store.hasSessionCookies("example.com"))
+            assertEquals(emptySet<String>(), store.sessionDomains.value)
+            answer.countDown()
+            // A request waits for the cookies, and then the marks show them.
+            assertEquals("SECRETNAME=SECRETVALUE", store.cookieHeader(site))
+            assertTrue(store.hasSessionCookies("example.com"))
+            assertEquals(setOf("reader.example.com"), store.sessionDomains.value)
+        }
+    }
+
+    @Test fun `a keyring that never answers in time keeps the run in memory and the file as it was`() {
+        val keys = FakeKeys()
+        open(keys).use { it.signIn() }
+        val sealed = raw
+        val answer = CountDownLatch(1)
+        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 60_000, startWaitMillis = 10, loadWaitMillis = 100).use { store ->
+            assertEquals("", store.cookieHeader(site))
+            store.signIn(value = "SECRETMEMORY")
+            // The keyring answers late: what it unlocks no longer replaces this run's cookies.
+            answer.countDown()
+            Thread.sleep(300)
+            assertEquals("SECRETNAME=SECRETMEMORY", store.cookieHeader(site))
+            store.flush()
+        }
+        assertEquals("the file keeps the saved cookies", sealed, raw)
+        open(keys).use { assertEquals("SECRETNAME=SECRETVALUE", it.cookieHeader(site)) }
+        assertTrue(logged.toString(), logged.any { it.contains("did not answer in time") })
         assertLogsSilent(keys)
     }
 

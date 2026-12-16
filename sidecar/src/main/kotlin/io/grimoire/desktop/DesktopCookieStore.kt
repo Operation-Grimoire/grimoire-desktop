@@ -21,6 +21,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -49,12 +50,19 @@ data class BrowserCookieKey(val name: String, val domain: String, val path: Stri
  * cookies live in memory for this run only and nothing is written. A file that is damaged, altered or
  * whose key is gone is set aside: the store starts empty and the next save replaces it. Values and
  * keys are never logged, and backups do not include the file.
+ *
+ * Secret storage can wait on an unlock prompt, so the file is opened on the store's own thread. The
+ * constructor waits for it [startWaitMillis] at most; calls that need the cookies wait [loadWaitMillis]
+ * more, after which this run keeps its cookies in memory and leaves the file alone. [hasSessionCookies]
+ * and [sessionDomains] never wait: they show the cookies once they are read.
  */
 class DesktopCookieStore internal constructor(
     private val file: Path,
     private val keys: CloudSessionStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val saveDelayMillis: Long = 1_000,
+    startWaitMillis: Long = 2_000,
+    private val loadWaitMillis: Long = 15_000,
 ) : BrowserCookieStore, SourceCookieStore, Closeable {
 
     /** A store whose key lives in this process only: its cookies survive a new store, not a restart. */
@@ -76,13 +84,17 @@ class DesktopCookieStore internal constructor(
     }
     private val liveDomains = MutableStateFlow<Set<String>>(emptySet())
 
-    // Taken under [writeLock], or in init before the store is shared.
+    // Taken under [writeLock], which [load] holds until it is done.
     /** The key once [keys] gave or took it. */
     private var key: SecretKey? = null
     /** [keys] was asked and holds no usable key: the next save stores a new one. */
     private var keyAbsent = false
-    /** Secret storage did not answer: nothing reaches the disk this run. */
-    private var memoryOnly = false
+    /** Secret storage did not answer, or not in time: nothing reaches the disk this run. */
+    @Volatile private var memoryOnly = false
+    /** Open once [load] is done, whatever its outcome. */
+    private val loaded = CountDownLatch(1)
+    /** A call stopped waiting for [load]: what it reads later is dropped. Changed under [lock]. */
+    @Volatile private var gaveUp = false
     /** The file on disk is plaintext from an older version. */
     private var plaintextOnDisk = false
 
@@ -94,20 +106,36 @@ class DesktopCookieStore internal constructor(
     val sessionDomains: StateFlow<Set<String>> = liveDomains.asStateFlow()
 
     init {
-        load()
-        synchronized(lock) { refreshDomains() }
+        saver.execute {
+            try {
+                synchronized(writeLock) { load() }
+            } catch (failure: Throwable) {
+                log("Could not open the cookie store (${failure.javaClass.simpleName})")
+            } finally {
+                loaded.countDown()
+            }
+        }
+        try {
+            loaded.await(startWaitMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
     }
 
     /** The user agent of the browser that produced the stored session, or null before one was imported. */
-    val browserUserAgent: String? get() = synchronized(lock) { agent }
+    val browserUserAgent: String? get() {
+        awaitLoad()
+        return synchronized(lock) { agent }
+    }
 
-    override fun cookiesForRequest(url: HttpUrl): List<Cookie> = synchronized(lock) {
+    override fun cookiesForRequest(url: HttpUrl): List<Cookie> = awaitLoad().let { synchronized(lock) {
         purgeExpired()
         cookies.values.map { it.toCookie() }.filter { it.matches(url) }
-    }
+    } }
 
     override fun setCookie(url: HttpUrl, header: String) {
         val cookie = SessionCookie.parse(url, header) ?: return
+        awaitLoad()
         synchronized(lock) {
             val key = cookie.key()
             if (cookie.expired()) {
@@ -121,15 +149,29 @@ class DesktopCookieStore internal constructor(
         }
     }
 
-    override fun snapshot(url: HttpUrl): List<SessionCookie> = synchronized(lock) {
+    override fun snapshot(url: HttpUrl): List<SessionCookie> = awaitLoad().let { synchronized(lock) {
         purgeExpired()
         cookies.values.filter { it.toCookie().matches(url) }
-    }
+    } }
 
     override fun cookieHeader(url: HttpUrl): String =
         cookiesForRequest(url).sortedByDescending { it.path.length }.joinToString("; ") { "${it.name}=${it.value}" }
 
-    override fun flush() = synchronized(writeLock) {
+    override fun flush() {
+        awaitLoad()
+        if (memoryOnly) {
+            // Without taking [writeLock]: a [load] that never ends holds it.
+            synchronized(lock) {
+                pendingSave?.cancel(false)
+                pendingSave = null
+                dirty = false
+            }
+            return
+        }
+        synchronized(writeLock) { save() }
+    }
+
+    private fun save() {
         val payload = synchronized(lock) {
             pendingSave?.cancel(false)
             pendingSave = null
@@ -161,6 +203,7 @@ class DesktopCookieStore internal constructor(
         removed: Collection<BrowserCookieKey> = emptyList(),
     ): Int {
         val ua = userAgent?.trim()?.takeIf(::validUserAgent)
+        awaitLoad()
         val count = synchronized(lock) {
             val live = imported.filterNot { it.expired() }
             val gone = removed.mapNotNullTo(HashSet()) { it.normalized() } + imported.filter { it.expired() }.map { it.key() }
@@ -183,6 +226,7 @@ class DesktopCookieStore internal constructor(
         val target = site.trim().trimStart('.').lowercase()
         // Same rule as siteOf: a registrable domain, an IP, or a single-label host such as localhost.
         require(target.isNotEmpty() && siteOf("https://$target/") == target) { "This site's cookies cannot be cleared" }
+        awaitLoad()
         val removed = synchronized(lock) {
             val before = cookies.size
             cookies.keys.removeAll { inSite(it.domain, target) }
@@ -203,9 +247,30 @@ class DesktopCookieStore internal constructor(
     }
 
     /** Domains that hold at least one live cookie, for diagnostics without values. */
-    fun domains(): Set<String> = synchronized(lock) {
+    fun domains(): Set<String> = awaitLoad().let { synchronized(lock) {
         purgeExpired()
         cookies.keys.mapTo(sortedSetOf()) { it.domain }
+    } }
+
+    /**
+     * Waits for [load], [loadWaitMillis] at most. After that this run gives up on the file: it keeps its
+     * cookies in memory, and what [load] reads later is dropped, so the file keeps the saved ones.
+     */
+    private fun awaitLoad() {
+        if (loaded.count == 0L || gaveUp) return
+        val done = try {
+            loaded.await(loadWaitMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return
+        }
+        if (done) return
+        synchronized(lock) {
+            if (loaded.count == 0L || gaveUp) return
+            gaveUp = true
+            memoryOnly = true
+        }
+        log("Secret storage did not answer in time; keeping source cookies in memory for this run")
     }
 
     override fun close() {
@@ -345,7 +410,7 @@ class DesktopCookieStore internal constructor(
             plaintextOnDisk = true
             stored
         }
-        readCookies(root)
+        if (!readCookies(root)) return
         if (plaintextOnDisk) sealPlaintext()
     }
 
@@ -365,15 +430,19 @@ class DesktopCookieStore internal constructor(
         if (!memoryOnly) log("Sealed the old plaintext cookie file")
     }
 
-    private fun readCookies(root: JSONObject) {
+    /** Puts the cookies of [root] in the store; false when a call gave up waiting for them. */
+    private fun readCookies(root: JSONObject): Boolean {
         synchronized(lock) {
+            if (gaveUp) return false
             agent = root.optString("userAgent", "").trim().takeIf(::validUserAgent)
             val list = root.optJSONArray("cookies") ?: JSONArray()
             for (index in 0 until minOf(list.length(), MAX_COOKIES)) {
                 val cookie = list.optJSONObject(index)?.let(::storedCookie) ?: continue
                 if (!cookie.expired()) cookies[cookie.key()] = cookie
             }
+            refreshDomains()
         }
+        return true
     }
 
     private fun reportFailure(failure: Throwable) = log("Could not save cookies (${failure.javaClass.simpleName})")
