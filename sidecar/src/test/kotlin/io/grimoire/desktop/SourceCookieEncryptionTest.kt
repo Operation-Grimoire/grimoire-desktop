@@ -268,7 +268,7 @@ class SourceCookieEncryptionTest {
         open(keys).use { it.signIn() }
         val answer = CountDownLatch(1)
         val started = System.nanoTime()
-        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 60_000, startWaitMillis = 50, loadWaitMillis = 60_000).use { store ->
+        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 60_000, shortWaitMillis = 50, loadWaitMillis = 60_000).use { store ->
             assertTrue("the constructor returned without the keyring", System.nanoTime() - started < 5_000_000_000)
             // The window's marks never wait: nothing is known yet.
             assertFalse(store.hasSessionCookies("example.com"))
@@ -286,7 +286,7 @@ class SourceCookieEncryptionTest {
         open(keys).use { it.signIn() }
         val sealed = raw
         val answer = CountDownLatch(1)
-        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 60_000, startWaitMillis = 10, loadWaitMillis = 100).use { store ->
+        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 60_000, shortWaitMillis = 10, loadWaitMillis = 100).use { store ->
             assertEquals("", store.cookieHeader(site))
             store.signIn(value = "SECRETMEMORY")
             // The keyring answers late: what it unlocks no longer replaces this run's cookies.
@@ -299,6 +299,45 @@ class SourceCookieEncryptionTest {
         open(keys).use { assertEquals("SECRETNAME=SECRETVALUE", it.cookieHeader(site)) }
         assertTrue(logged.toString(), logged.any { it.contains("did not answer in time") })
         assertLogsSilent(keys)
+    }
+
+    @Test fun `a save waiting for the keyring holds up neither its callers nor closing`() {
+        val keys = FakeKeys()
+        val answer = CountDownLatch(1)
+        DesktopCookieStore(file, slow(keys, answer), saveDelayMillis = 10, shortWaitMillis = 50).use { store ->
+            val started = System.nanoTime()
+            val cookie = listOfNotNull(DesktopCookieStore.browserCookie(JSONObject()
+                .put("name", "SECRETNAME").put("value", "SECRETVALUE").put("domain", "reader.example.com")))
+            repeat(3) { assertEquals(1, store.importBrowserCookies(cookie, "Agent/1")) }
+            store.signIn("SECRETLATER", "SECRET2")
+            store.flush()
+            assertTrue(System.nanoTime() - started < 5_000_000_000)
+            assertFalse(Files.exists(file))
+            // Once the keyring answers, everything that changed meanwhile is saved.
+            answer.countDown()
+            val deadline = System.nanoTime() + 10_000_000_000
+            while (!Files.exists(file) && System.nanoTime() < deadline) Thread.sleep(10)
+        }
+        open(keys).use { assertEquals("SECRETNAME=SECRETVALUE; SECRETLATER=SECRET2", it.cookieHeader(site)) }
+        assertNoPlaintext()
+        assertLogsSilent(keys)
+
+        val never = CountDownLatch(1)
+        Files.delete(file)
+        val started = System.nanoTime()
+        DesktopCookieStore(file, slow(FakeKeys(), never), shortWaitMillis = 50).use { it.signIn() }
+        assertTrue("closing is bounded too", System.nanoTime() - started < 5_000_000_000)
+        assertFalse(Files.exists(file))
+    }
+
+    @Test fun `an older plaintext file is usable while the keyring waits, and does not outlive the run`() {
+        legacyFile(legacyCookie("SECRETLIVE", "SECRETV1", now + 3_600_000))
+        DesktopCookieStore(file, slow(FakeKeys(), CountDownLatch(1)), shortWaitMillis = 50, loadWaitMillis = 60_000).use { store ->
+            assertEquals("SECRETLIVE=SECRETV1", store.cookieHeader(site))
+            assertEquals(1, store.clearSite("example.com"))
+        }
+        assertFalse("a cleared sign-in does not come back", Files.exists(file))
+        assertLogsSilent()
     }
 
     @Test fun `each library folder has its own key, apart from the sign-in`() {
