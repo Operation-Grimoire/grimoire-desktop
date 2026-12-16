@@ -24,7 +24,7 @@ import kotlin.time.Duration.Companion.minutes
  */
 internal object LoopbackAuthServer {
     const val SIGN_OUT_PORT = 47315
-    const val SIGNED_OUT_PAGE = "https://grimoireapp.org/signed-out"
+    const val SIGNED_OUT_PAGE = "$CLOUD_WEB/signed-out"
 
     /** Listens on a free port until the callback was awaited or closed. */
     fun signIn(): SignInListener = SignInListener()

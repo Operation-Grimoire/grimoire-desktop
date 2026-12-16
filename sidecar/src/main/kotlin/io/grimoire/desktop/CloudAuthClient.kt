@@ -14,6 +14,8 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 internal const val CLOUD_API = "https://api.grimoireapp.org"
+/** The account website: where Desktop signs in, signs out to and sends Manage account. */
+internal const val CLOUD_WEB = "https://cloud.grimoireapp.org"
 internal const val NATIVE_CLIENT = "4c2vs4u56v4rim00egbce68j5d"
 private const val COGNITO = "https://cognito-idp.us-east-1.amazonaws.com/"
 internal const val ISSUER = "${COGNITO}us-east-1_QQIsYi1qe"

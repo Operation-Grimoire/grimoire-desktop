@@ -135,7 +135,7 @@ internal class CloudAuthService(
             redirect = listener.redirectUri
             val challenge = encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
             currentCoroutineContext().ensureActive()
-            browser("https://cloud.grimoireapp.org/connect?platform=desktop&redirect_uri=" +
+            browser("$CLOUD_WEB/connect?platform=desktop&redirect_uri=" +
                 URLEncoder.encode(redirect, Charsets.UTF_8) + "&state=$state&code_challenge=$challenge&code_challenge_method=S256")
             val callback = listener.await() ?: throw AuthFailure("timeout")
             if (callback !is SignInCallback.Authorized || callback.state != state) throw AuthFailure("access_denied")
