@@ -293,6 +293,8 @@
   "cloud.restore": "Impossible de lire la session enregistrée.",
   "cloud.clear": "Impossible de supprimer la session enregistrée.",
   "cloud.syncing": "Synchronisation…",
+  "cloud.notSyncing": "Pas de synchronisation",
+  "cloud.waitingSync": "En attente de synchronisation",
   "cloud.rejected": "Modifications refusées par le service de synchronisation : {count}",
   "cloud.synced": "Dernière synchronisation : {time}",
   "cloud.refused": "Le service de synchronisation n'a pas accepté votre connexion. Touchez Synchroniser maintenant, ou déconnectez-vous puis reconnectez-vous.",

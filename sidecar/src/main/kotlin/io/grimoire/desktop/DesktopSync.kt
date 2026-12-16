@@ -48,9 +48,7 @@ internal class DesktopSync(
      * The user asked for a sync. While a choice is open, it asks again instead, with what the library
      * holds now: the counts the question shows may be out of date.
      */
-    suspend fun syncNow() {
-        if (status.value is SyncStatus.ChoiceRequired) scheduler.paused {} else scheduler.syncNow()
-    }
+    suspend fun syncNow() = scheduler.requestSync()
 
     /** How many times sync has found nobody signed in and settled down to wait. */
     internal val signedOutPasses: StateFlow<Long> get() = scheduler.signedOutPasses

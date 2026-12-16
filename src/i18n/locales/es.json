@@ -293,6 +293,8 @@
   "cloud.restore": "No se pudo leer la sesión guardada.",
   "cloud.clear": "No se pudo borrar la sesión guardada.",
   "cloud.syncing": "Sincronizando…",
+  "cloud.notSyncing": "No se sincroniza",
+  "cloud.waitingSync": "Esperando para sincronizar",
   "cloud.rejected": "Cambios rechazados por el servicio de sincronización: {count}",
   "cloud.synced": "Última sincronización: {time}",
   "cloud.refused": "El servicio de sincronización no aceptó tu inicio de sesión. Toca Sincronizar ahora, o cierra sesión y vuelve a entrar.",

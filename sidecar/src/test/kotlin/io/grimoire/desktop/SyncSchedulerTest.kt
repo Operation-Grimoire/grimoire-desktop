@@ -311,6 +311,38 @@ class SyncSchedulerTest {
         assertEquals(listOf(0L, 7200L), run.syncs)
     }
 
+    @Test fun syncNowStartsOverWhenNoSyncsAreUnderWay() = runTest {
+        val run = Run(this, session = null)
+        run.sync = { throw SyncAccountException("private words") }
+        run.session.value = Session("a")
+        run.until(60)
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+        run.sync = { SyncReport() }
+        run.scheduler.requestSync()
+        runCurrent()
+        assertEquals(listOf(0L, 60L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+
+        // Nor does a client that could not be made stay that way until the session changes.
+        run.connect = { throw IOException("private words") }
+        run.session.value = Session("b")
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+        run.connect = {}
+        run.until(120)
+        run.scheduler.requestSync()
+        runCurrent()
+        assertEquals(listOf(0L, 60L, 120L), run.syncs)
+
+        // While syncs are under way, it is only a signal to them.
+        val opened = run.events.count { it.startsWith("open") }
+        run.until(130)
+        run.scheduler.requestSync()
+        runCurrent()
+        assertEquals(listOf(0L, 60L, 120L, 130L), run.syncs)
+        assertEquals(opened, run.events.count { it.startsWith("open") })
+    }
+
     @Test fun aClientThatCannotBeMadeLeavesTheNextSessionItsChance() = runTest {
         val run = Run(this, session = null)
         run.connect = { require(it.accountId != "a") { "private words" } }

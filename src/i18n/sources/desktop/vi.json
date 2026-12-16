@@ -147,5 +147,7 @@
   "cloud.denied": "Truy cập bị từ chối.",
   "cloud.limited": "Quá nhiều lần thử. Hãy thử lại sau.",
   "cloud.unavailable": "Dịch vụ đăng nhập không khả dụng. Hãy thử lại sau.",
-  "cloud.chooseSync": "Chọn cách đồng bộ"
+  "cloud.chooseSync": "Chọn cách đồng bộ",
+  "cloud.notSyncing": "Không đồng bộ",
+  "cloud.waitingSync": "Đang chờ đồng bộ"
 }

@@ -147,5 +147,7 @@
   "cloud.denied": "アクセスが拒否されました。",
   "cloud.limited": "試行回数が多すぎます。後でもう一度お試しください。",
   "cloud.unavailable": "ログインサービスを利用できません。後でもう一度お試しください。",
-  "cloud.chooseSync": "同期方法を選択"
+  "cloud.chooseSync": "同期方法を選択",
+  "cloud.notSyncing": "同期していません",
+  "cloud.waitingSync": "同期を待機中"
 }

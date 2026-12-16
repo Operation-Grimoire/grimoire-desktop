@@ -150,5 +150,7 @@
   "cloud.denied": "Odmowa dostępu.",
   "cloud.limited": "Zbyt wiele prób. Spróbuj później.",
   "cloud.unavailable": "Usługa logowania jest niedostępna. Spróbuj później.",
-  "cloud.chooseSync": "Wybierz sposób synchronizacji"
+  "cloud.chooseSync": "Wybierz sposób synchronizacji",
+  "cloud.notSyncing": "Brak synchronizacji",
+  "cloud.waitingSync": "Oczekiwanie na synchronizację"
 }

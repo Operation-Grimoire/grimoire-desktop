@@ -269,6 +269,8 @@
   "cloud.restore": "Không đọc được phiên đăng nhập đã lưu.",
   "cloud.clear": "Không xóa được phiên đăng nhập đã lưu.",
   "cloud.syncing": "Đang đồng bộ…",
+  "cloud.notSyncing": "Không đồng bộ",
+  "cloud.waitingSync": "Đang chờ đồng bộ",
   "cloud.rejected": "Số thay đổi bị dịch vụ đồng bộ từ chối: {count}",
   "cloud.synced": "Đồng bộ lần cuối: {time}",
   "cloud.refused": "Dịch vụ đồng bộ không chấp nhận đăng nhập của bạn. Nhấn Đồng bộ ngay, hoặc đăng xuất rồi đăng nhập lại.",

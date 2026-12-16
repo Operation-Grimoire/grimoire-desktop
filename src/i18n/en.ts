@@ -770,6 +770,8 @@ export const en = {
   "cloud.restore": "Could not read the saved sign-in.",
   "cloud.clear": "Could not clear the saved sign-in.",
   "cloud.syncing": "Syncing…",
+  "cloud.notSyncing": "Not syncing",
+  "cloud.waitingSync": "Waiting to sync",
   "cloud.rejected": "Some changes did not sync. Edits rejected by the service: {count}",
   "cloud.synced": "Last synced: {time}",
   "cloud.refused": "The sync service did not accept your sign-in. Select Sync now, or sign out and in again.",

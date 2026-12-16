@@ -148,5 +148,7 @@
   "cloud.denied": "Acesso negado.",
   "cloud.limited": "Muitas tentativas. Tente novamente mais tarde.",
   "cloud.unavailable": "Serviço de login indisponível. Tente novamente mais tarde.",
-  "cloud.chooseSync": "Escolher como sincronizar"
+  "cloud.chooseSync": "Escolher como sincronizar",
+  "cloud.notSyncing": "Não sincronizando",
+  "cloud.waitingSync": "Aguardando sincronização"
 }

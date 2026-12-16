@@ -281,6 +281,8 @@
   "cloud.restore": "Die gespeicherte Anmeldung konnte nicht gelesen werden.",
   "cloud.clear": "Die gespeicherte Anmeldung konnte nicht gelöscht werden.",
   "cloud.syncing": "Wird synchronisiert…",
+  "cloud.notSyncing": "Wird nicht synchronisiert",
+  "cloud.waitingSync": "Wartet auf Synchronisierung",
   "cloud.rejected": "Vom Synchronisierungsdienst abgelehnte Änderungen: {count}",
   "cloud.synced": "Zuletzt synchronisiert: {time}",
   "cloud.refused": "Der Synchronisierungsdienst hat deine Anmeldung nicht akzeptiert. Tippe auf „Jetzt synchronisieren“ oder melde dich ab und wieder an.",

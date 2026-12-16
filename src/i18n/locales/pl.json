@@ -305,6 +305,8 @@
   "cloud.restore": "Nie udało się odczytać zapisanej sesji.",
   "cloud.clear": "Nie udało się usunąć zapisanej sesji.",
   "cloud.syncing": "Synchronizowanie…",
+  "cloud.notSyncing": "Brak synchronizacji",
+  "cloud.waitingSync": "Oczekiwanie na synchronizację",
   "cloud.rejected": "Liczba zmian odrzuconych przez usługę synchronizacji: {count}",
   "cloud.synced": "Ostatnia synchronizacja: {time}",
   "cloud.refused": "Usługa synchronizacji nie zaakceptowała Twojego logowania. Stuknij Synchronizuj teraz albo wyloguj się i zaloguj ponownie.",

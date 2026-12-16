@@ -269,6 +269,8 @@
   "cloud.restore": "保存されたログイン情報を読み込めませんでした。",
   "cloud.clear": "保存されたログイン情報を削除できませんでした。",
   "cloud.syncing": "同期中…",
+  "cloud.notSyncing": "同期していません",
+  "cloud.waitingSync": "同期を待機中",
   "cloud.rejected": "同期サービスに拒否された変更は {count} 件です",
   "cloud.synced": "最終同期: {time}",
   "cloud.refused": "同期サービスがログインを受け付けませんでした。「今すぐ同期」をタップするか、ログアウトして再度ログインしてください。",

@@ -62,5 +62,8 @@ export function cloudStatus(account: CloudAccount, offline: boolean, lang: strin
       return t("cloud.synced", { time: date.toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" }) });
     }
   }
+  // "off" with an account shown: sign-out could not remove the saved sign-in, and nothing syncs.
+  if (account.syncStatus === "off") return t("cloud.notSyncing");
+  if (account.syncStatus === "waiting") return t("cloud.waitingSync");
   return t("cloud.syncing");
 }

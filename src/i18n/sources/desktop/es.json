@@ -148,5 +148,7 @@
   "cloud.denied": "Acceso denegado.",
   "cloud.limited": "Demasiados intentos. Inténtalo más tarde.",
   "cloud.unavailable": "El servicio de inicio de sesión no está disponible. Inténtalo más tarde.",
-  "cloud.chooseSync": "Elegir cómo sincronizar"
+  "cloud.chooseSync": "Elegir cómo sincronizar",
+  "cloud.notSyncing": "No se sincroniza",
+  "cloud.waitingSync": "Esperando para sincronizar"
 }

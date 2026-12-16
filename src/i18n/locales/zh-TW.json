@@ -269,6 +269,8 @@
   "cloud.restore": "無法讀取已儲存的登入資訊。",
   "cloud.clear": "無法清除已儲存的登入資訊。",
   "cloud.syncing": "正在同步…",
+  "cloud.notSyncing": "未同步",
+  "cloud.waitingSync": "等待同步",
   "cloud.rejected": "同步服務拒絕了 {count} 項變更",
   "cloud.synced": "上次同步：{time}",
   "cloud.refused": "同步服務未接受你的登入。輕觸「立即同步」，或登出後重新登入。",

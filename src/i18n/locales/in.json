@@ -269,6 +269,8 @@
   "cloud.restore": "Sesi tersimpan tidak dapat dibaca.",
   "cloud.clear": "Sesi tersimpan tidak dapat dihapus.",
   "cloud.syncing": "Menyinkronkan…",
+  "cloud.notSyncing": "Tidak disinkronkan",
+  "cloud.waitingSync": "Menunggu sinkronisasi",
   "cloud.rejected": "Perubahan yang ditolak layanan sinkronisasi: {count}",
   "cloud.synced": "Terakhir disinkronkan: {time}",
   "cloud.refused": "Layanan sinkronisasi tidak menerima proses masuk Anda. Ketuk Sinkronkan sekarang, atau keluar lalu masuk lagi.",

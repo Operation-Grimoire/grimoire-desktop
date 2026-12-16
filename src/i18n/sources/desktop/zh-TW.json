@@ -147,5 +147,7 @@
   "cloud.denied": "存取遭拒。",
   "cloud.limited": "嘗試次數過多，請稍後再試。",
   "cloud.unavailable": "登入服務無法使用，請稍後再試。",
-  "cloud.chooseSync": "選擇同步方式"
+  "cloud.chooseSync": "選擇同步方式",
+  "cloud.notSyncing": "未同步",
+  "cloud.waitingSync": "等待同步"
 }

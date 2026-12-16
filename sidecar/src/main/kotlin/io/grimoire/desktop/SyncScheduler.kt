@@ -154,6 +154,18 @@ internal class SyncScheduler(
     fun focused() = focus.update { it + 1 }
     fun syncNow() = manual.update { it + 1 }
 
+    /** The syncs of a session are under way, and a [syncNow] reaches them. */
+    @Volatile private var turning = false
+
+    /**
+     * The user asked for a sync. When no syncs are under way for the session, because a choice is
+     * open, the last sync failed in a way only another session settles, or no client could be made,
+     * sync starts over for it: [syncNow] alone would reach nobody.
+     */
+    suspend fun requestSync() {
+        if (turning || accounts.session.value == null) syncNow() else paused {}
+    }
+
     /**
      * Runs [action] with no sync under way and none starting. One that is under way is cancelled, and
      * loses nothing. Afterwards sync starts over with whoever is signed in by then. Never call it from
@@ -197,7 +209,14 @@ internal class SyncScheduler(
             shown.value = SyncStatus.Failed(SyncFailure(failure), null)
             return
         }
-        client.use { coroutineScope { Turns(session, it, signals(this)).run(); coroutineContext.cancelChildren() } }
+        client.use {
+            turning = true
+            try {
+                coroutineScope { Turns(session, it, signals(this)).run(); coroutineContext.cancelChildren() }
+            } finally {
+                turning = false
+            }
+        }
     }
 
     private suspend fun show() {

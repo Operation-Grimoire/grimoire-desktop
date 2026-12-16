@@ -16,6 +16,8 @@ test("account status distinguishes browser, offline, blocked, failed and success
   assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" }), en["cloud.quota"]);
   assert.match(status({ ...active, syncStatus: "synced", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
   assert.match(status({ ...active, rejected: 4 }), /4/);
+  assert.equal(status({ ...active, syncStatus: "off", error: "clear" }), en["cloud.notSyncing"]);
+  assert.equal(status({ ...active, syncStatus: "waiting" }), en["cloud.waitingSync"]);
 });
 
 test("the sync button names the choice while one is open", () => {

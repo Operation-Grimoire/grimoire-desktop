@@ -450,6 +450,20 @@ class CloudAuthServiceTest {
             // Once the waiting one has started, another can wait behind whatever runs.
             assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("syncCloudNow") { ran += "sync" })
             withTimeout(5000) { while (ran.size < 4) kotlinx.coroutines.yield() }
+
+            // A refused Sync now does not stay waiting: the next one is queued and runs.
+            val blocked = CompletableDeferred<Unit>()
+            val busy = CompletableDeferred<Unit>()
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("signOutCloud") { busy.complete(Unit); blocked.await() })
+            withTimeout(5000) { busy.await() }
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("startCloudSignIn") { ran += "start" })
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("cancelCloudSignIn") { ran += "cancel" })
+            assertEquals(CloudCommands.Submitted.BUSY, commands.submit("syncCloudNow") { ran += "lost" })
+            blocked.complete(Unit)
+            withTimeout(5000) { while (ran.size < 6) kotlinx.coroutines.yield() }
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("syncCloudNow") { ran += "sync" })
+            withTimeout(5000) { while (ran.size < 7) kotlinx.coroutines.yield() }
+            assertEquals(listOf("signOut", "sync", "start", "sync", "start", "cancel", "sync"), ran)
         } finally {
             worker.cancelAndJoin()
         }

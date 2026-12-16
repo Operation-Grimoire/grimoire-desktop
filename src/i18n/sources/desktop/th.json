@@ -147,5 +147,7 @@
   "cloud.denied": "การเข้าถึงถูกปฏิเสธ",
   "cloud.limited": "พยายามหลายครั้งเกินไป โปรดลองใหม่ภายหลัง",
   "cloud.unavailable": "บริการลงชื่อเข้าใช้ไม่พร้อมใช้งาน โปรดลองใหม่ภายหลัง",
-  "cloud.chooseSync": "เลือกวิธีซิงค์"
+  "cloud.chooseSync": "เลือกวิธีซิงค์",
+  "cloud.notSyncing": "ไม่ได้ซิงค์",
+  "cloud.waitingSync": "กำลังรอซิงค์"
 }

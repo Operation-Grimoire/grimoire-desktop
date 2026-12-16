@@ -147,5 +147,7 @@
   "cloud.denied": "접근이 거부되었습니다.",
   "cloud.limited": "시도 횟수가 너무 많습니다. 나중에 다시 시도하세요.",
   "cloud.unavailable": "로그인 서비스를 사용할 수 없습니다. 나중에 다시 시도하세요.",
-  "cloud.chooseSync": "동기화 방법 선택"
+  "cloud.chooseSync": "동기화 방법 선택",
+  "cloud.notSyncing": "동기화하지 않음",
+  "cloud.waitingSync": "동기화 대기 중"
 }
