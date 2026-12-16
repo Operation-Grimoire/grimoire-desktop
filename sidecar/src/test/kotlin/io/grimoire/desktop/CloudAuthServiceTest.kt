@@ -150,8 +150,9 @@ class CloudAuthServiceTest {
         }
         server.enqueue(MockResponse().setResponseCode(307).setHeader("Location", base + "other"))
         assertThrows(AuthFailure::class.java) { client.exchange("private", "secret", "local") }
-        enqueue("x".repeat(300_000))
-        assertThrows(AuthFailure::class.java) { client.exchange("private", "secret", "local") }
+        // Valid JSON, so that only the size limit refuses it.
+        enqueue("""{"pad":"${"x".repeat(300_000)}"}""")
+        assertEquals("unavailable", assertThrows(AuthFailure::class.java) { client.exchange("private", "secret", "local") }.reason)
         assertEquals(7, server.requestCount)
     }
 

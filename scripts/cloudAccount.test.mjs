@@ -17,6 +17,8 @@ test("account status distinguishes browser, offline, blocked, failed and success
   assert.match(status({ ...active, syncStatus: "synced", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
   assert.match(status({ ...active, rejected: 4 }), /4/);
   assert.equal(status({ ...active, syncStatus: "off", error: "clear" }), en["cloud.notSyncing"]);
+  // The session ends when the account is being deleted, and the status still says why.
+  assert.equal(status({ syncStatus: "off", syncError: "ACCOUNT_DELETING" }), en["cloud.deleting"]);
   assert.equal(status({ ...active, syncStatus: "waiting" }), en["cloud.waitingSync"]);
 });
 
@@ -32,6 +34,9 @@ test("expired grants prompt restart and unknown server errors stay private", () 
   assert.equal(cloudError("rate_limited"), "cloud.limited");
   assert.equal(cloudError("unavailable"), "cloud.unavailable");
   assert.equal(cloudError("private details"), "cloud.failed");
+  const sidecarReasons = { timeout: "cloud.restart", expired: "cloud.expired", offline: "nav.offline", browser: "cloud.browser",
+    storage: "cloud.storage", restore: "cloud.restore", clear: "cloud.clear" };
+  for (const [reason, key] of Object.entries(sidecarReasons)) assert.equal(cloudError(reason), key, reason);
 });
 
 test("each shipped translation covers every account action and error", () => {
