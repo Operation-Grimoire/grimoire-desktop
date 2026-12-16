@@ -198,7 +198,7 @@ class LoopbackAuthServerTest {
         bind(0).use { other ->
             val redirect = LoopbackAuthServer.signOut(other.localPort)
             assertFalse(redirect.isLoopback)
-            assertEquals("https://grimoireapp.org/signed-out", redirect.logoutUri)
+            assertEquals("https://cloud.grimoireapp.org/signed-out", redirect.logoutUri)
             redirect.close()
             assertEquals("https://example.org/bye", LoopbackAuthServer.signOut(other.localPort, "https://example.org/bye").logoutUri)
             assertFalse("the other program keeps its port", other.isClosed)
