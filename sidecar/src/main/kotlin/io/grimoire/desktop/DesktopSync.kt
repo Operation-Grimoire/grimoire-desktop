@@ -43,6 +43,7 @@ internal class DesktopSync(
 
     /** The window has focus again. */
     fun focused() = scheduler.focused()
+    fun syncNow() = scheduler.syncNow()
 
     /**
      * Signs out on this computer. The library stays, and stays known as this account's, so that another
@@ -107,11 +108,7 @@ internal class DesktopSync(
     /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */
     private suspend fun leave(session: SyncSession) {
         try {
-            database.transaction { sql ->
-                val owner = LibraryAccount(sql)
-                // Another account's is not this session's to forget.
-                if (owner.syncing().let { it == null || it == session.accountId }) owner.leave()
-            }
+            database.leaveAccount(session.accountId)
         } finally {
             accounts.end(session.accountId)
         }
@@ -121,4 +118,11 @@ internal class DesktopSync(
         CloudConnection(session, networkEnabled::get).use { connection ->
             DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(session.accountId) } }.request()
         }
+}
+
+/** Also used when Cognito ends the session during a sync request. */
+internal suspend fun DesktopSyncDatabase.leaveAccount(accountId: String) = transaction { sql ->
+    val owner = LibraryAccount(sql)
+    // Another account's state is not this session's to forget.
+    if (owner.syncing().let { it == null || it == accountId }) owner.leave()
 }

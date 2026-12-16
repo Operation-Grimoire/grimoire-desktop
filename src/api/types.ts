@@ -453,6 +453,7 @@ export interface MigrationState {
 }
 
 export interface ReaderState {
+  cloud?: import("../utils/cloudAccount").CloudAccount;
   view: ViewName;
   bookOrigin: ViewName;
   busy: boolean;

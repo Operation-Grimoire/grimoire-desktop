@@ -16,7 +16,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * Sync with a service on this computer, for testing the app before sign-in exists. It is off unless
+ * Sync with a service on this computer, for testing the app without cloud sign-in. It is off unless
  * [ENDPOINT] names the service; debug builds of the shell pass it on, and release builds never do.
  *
  * Only this computer's own address is taken: `127.0.0.1`, `localhost` or `[::1]`. The token is read

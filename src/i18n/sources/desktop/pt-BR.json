@@ -140,5 +140,12 @@
   "settings.widthWide": "Larga",
   "theme.dark": "Escuro",
   "theme.light": "Claro",
-  "theme.system": "Sistema"
+  "theme.system": "Sistema",
+  "cloud.manage": "Gerenciar conta",
+  "cloud.replace": "Substituir biblioteca local",
+  "cloud.warning": "A biblioteca local, as estantes e o histórico serão apagados antes de sincronizar. Romances: {novels}. Livros importados: {imported}. Os arquivos originais serão mantidos.",
+  "cloud.restart": "O login expirou. Entre novamente.",
+  "cloud.denied": "Acesso negado.",
+  "cloud.limited": "Muitas tentativas. Tente novamente mais tarde.",
+  "cloud.unavailable": "Serviço de login indisponível. Tente novamente mais tarde."
 }

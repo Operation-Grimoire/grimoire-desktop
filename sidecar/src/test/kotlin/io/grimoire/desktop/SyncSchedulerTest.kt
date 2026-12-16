@@ -118,6 +118,26 @@ class SyncSchedulerTest {
         assertEquals(0, run.published)
     }
 
+    @Test fun manualSyncBypassesFocusGapButHonoursOfflineAndRetryAfter() = runTest {
+        val run = Run(this)
+        run.sync = { throw SyncRemoteException(RemoteFailure.ACCOUNT_UNAVAILABLE, "busy", retryAfterSeconds = 60) }
+        fun manual() { run.scheduler.syncNow(); runCurrent() }
+        run.until(1)
+        manual()
+        run.until(2)
+        manual()
+        run.until(60)
+        assertEquals(listOf(0L, 1L), run.syncs)
+        run.online.value = false
+        runCurrent()
+        manual()
+        run.until(70)
+        assertEquals(listOf(0L, 1L), run.syncs)
+        run.online.value = true
+        runCurrent()
+        assertEquals(listOf(0L, 1L, 70L), run.syncs)
+    }
+
     @Test fun itSyncsAtTheStartAndEveryFiveMinutes() = runTest {
         val run = Run(this)
         run.until(299)

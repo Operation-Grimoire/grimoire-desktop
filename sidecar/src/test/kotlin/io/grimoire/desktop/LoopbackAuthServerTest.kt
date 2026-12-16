@@ -82,6 +82,7 @@ class LoopbackAuthServerTest {
         assertTrue(reply.body.contains("Signed in to Grimoire — you can close this tab"))
         assertFalse(reply.body.contains("a+b"))
         assertEquals(listOf("no-store"), reply.headers["Cache-control"] ?: reply.headers["Cache-Control"])
+        assertEquals("no-referrer", reply.headers.entries.single { it.key.equals("Referrer-Policy", true) }.value.single())
         val policy = reply.headers.entries.single { it.key.equals("Content-Security-Policy", true) }.value.single()
         assertTrue(policy.startsWith("default-src 'none'"))
     }
@@ -118,6 +119,7 @@ class LoopbackAuthServerTest {
         assertEquals(400, request("$callback?code=1&state=other").status)
         assertEquals(400, request("$callback?error=access_denied&state=other").status)
         assertEquals(400, request("$callback?error=access_denied").status)
+        assertTrue(rawRequest(portOf(callback), "/callback?code=1&state=mine").startsWith("HTTP/1.1 400"))
         assertTrue(rawRequest(portOf(callback), "/callback?code=%zz&state=mine").startsWith("HTTP/1.1 400"))
         assertEquals(200, request("$callback?code=real&state=mine").status)
         assertEquals(400, request("$callback?code=again&state=mine").status)
@@ -131,6 +133,7 @@ class LoopbackAuthServerTest {
 
     @Test fun `unfinished requests do not hold up the browser or the timeout`() = runBlocking {
         val listener = LoopbackAuthServer.signIn()
+        listener.expect("2")
         val signIn = portOf(listener.redirectUri)
         val waiting = stall(signIn)
         assertEquals(200, request("${listener.redirectUri}?code=1&state=2").status)

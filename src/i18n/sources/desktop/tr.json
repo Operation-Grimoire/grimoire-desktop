@@ -140,5 +140,12 @@
   "settings.widthWide": "Geniş",
   "theme.dark": "Koyu",
   "theme.light": "Açık",
-  "theme.system": "Sistem"
+  "theme.system": "Sistem",
+  "cloud.manage": "Hesabı yönet",
+  "cloud.replace": "Yerel kitaplığı değiştir",
+  "cloud.warning": "Eşitlemeden önce yerel kitaplık, raflar ve geçmiş silinecek. Romanlar: {novels}. İçe aktarılan kitaplar: {imported}. Özgün dosyalar korunacak.",
+  "cloud.restart": "Giriş süresi doldu. Yeniden giriş yapın.",
+  "cloud.denied": "Erişim reddedildi.",
+  "cloud.limited": "Çok fazla deneme. Daha sonra tekrar deneyin.",
+  "cloud.unavailable": "Giriş hizmeti kullanılamıyor. Daha sonra tekrar deneyin."
 }

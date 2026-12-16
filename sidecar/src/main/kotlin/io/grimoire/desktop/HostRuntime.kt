@@ -10,6 +10,6 @@ object HostRuntime {
     val apiVersion: String = checkNotNull(properties.getProperty("api.version"))
     val jsonCoordinate: String = checkNotNull(properties.getProperty("json.coordinate"))
 
-    /** Whether this build was made for Grimoire Cloud sign-in (`-Pgrimoire.cloudAuth=true`). Public builds are not. */
+    /** Legacy build property. Sign-in is available independently of this flag. */
     val cloudAuth: Boolean = checkNotNull(properties.getProperty("cloud.auth")).toBooleanStrict()
 }

@@ -90,7 +90,7 @@ internal class SignInListener : Closeable {
         val query = parseQuery(rawQuery) ?: return null
         val state = query["state"]
         val expected = expectedState
-        if (expected != null && state != expected) return null
+        if (expected == null || state != expected) return null
         val error = query["error"]
         if (!error.isNullOrBlank()) return SignInCallback.Refused(error, query["error_description"])
         val code = query["code"]
@@ -171,6 +171,7 @@ private class LoopbackServer<T : Any>(
         try {
             exchange.use {
                 val page = when {
+                    exchange.requestURI.rawAuthority != null || exchange.requestHeaders["Host"] != listOf("127.0.0.1:${server.address.port}") -> Page.NOT_EXPECTED
                     exchange.requestURI.rawPath != path -> Page.NOT_FOUND
                     exchange.requestMethod != "GET" -> Page.NOT_ALLOWED
                     else -> answer(exchange.requestURI.rawQuery).also { value = it.second }.first

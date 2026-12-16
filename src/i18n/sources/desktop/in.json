@@ -139,5 +139,12 @@
   "settings.widthWide": "Lebar",
   "theme.dark": "Gelap",
   "theme.light": "Terang",
-  "theme.system": "Sistem"
+  "theme.system": "Sistem",
+  "cloud.manage": "Kelola akun",
+  "cloud.replace": "Ganti pustaka lokal",
+  "cloud.warning": "Pustaka lokal, rak, dan riwayat akan dihapus sebelum sinkronisasi. Novel: {novels}. Buku impor: {imported}. Berkas asli tetap tersimpan.",
+  "cloud.restart": "Waktu masuk habis. Silakan masuk lagi.",
+  "cloud.denied": "Akses ditolak.",
+  "cloud.limited": "Terlalu banyak percobaan. Coba lagi nanti.",
+  "cloud.unavailable": "Layanan masuk tidak tersedia. Coba lagi nanti."
 }

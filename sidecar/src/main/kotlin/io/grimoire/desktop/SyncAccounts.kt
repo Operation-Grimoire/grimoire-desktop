@@ -6,9 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Who is signed in to sync on this computer. Sign-in implements this; until it exists every build
- * uses [NoSyncAccount], and sync makes no request and writes nothing to the library. Only a debug
- * build given a service on this computer uses [LocalSyncAccount], for testing.
+ * Who is signed in to sync on this computer. [CloudAuthService] supplies the native session.
+ * Only a debug build given a service on this computer uses [LocalSyncAccount], for testing.
  *
  * A [SyncSession] is reading-core's: the account's unchanging id, the service's address (HTTPS, or
  * plain HTTP to this computer itself) and `idToken`, which is asked before each request, and once

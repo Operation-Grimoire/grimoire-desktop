@@ -139,5 +139,12 @@
   "settings.widthWide": "広い",
   "theme.dark": "ダーク",
   "theme.light": "ライト",
-  "theme.system": "システム"
+  "theme.system": "システム",
+  "cloud.manage": "アカウント管理",
+  "cloud.replace": "ローカルライブラリを置換",
+  "cloud.warning": "同期前にローカルのライブラリ、書棚、履歴を削除します。小説は{novels}冊、インポートした本は{imported}冊です。元のファイルは残ります。",
+  "cloud.restart": "ログインの有効期限が切れました。もう一度ログインしてください。",
+  "cloud.denied": "アクセスが拒否されました。",
+  "cloud.limited": "試行回数が多すぎます。後でもう一度お試しください。",
+  "cloud.unavailable": "ログインサービスを利用できません。後でもう一度お試しください。"
 }
