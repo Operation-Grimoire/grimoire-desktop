@@ -150,5 +150,16 @@
   "cloud.unavailable": "Anmeldedienst nicht verfügbar. Versuche es später erneut.",
   "cloud.chooseSync": "Synchronisierung wählen",
   "cloud.notSyncing": "Wird nicht synchronisiert",
-  "cloud.waitingSync": "Wartet auf Synchronisierung"
+  "cloud.waitingSync": "Wartet auf Synchronisierung",
+  "webMenu.title": "Website und Anmeldung",
+  "webMenu.website": "Website von {source}",
+  "webMenu.openWindow": "Im Browserfenster öffnen",
+  "webMenu.clearCookies": "Cookies löschen",
+  "webMenu.clearTitle": "Cookies von {source} löschen?",
+  "webMenu.clearMessage": "Damit meldest du dich in Grimoire bei {site} ab und entfernst jede bestandene Browserprüfung.",
+  "webMenu.cleared": "Cookies von {source} gelöscht",
+  "sourceSession.active": "Sitzung aktiv",
+  "sourceSession.signedInHint": "Grimoire speichert Cookies für {site}: eine Anmeldung oder eine bestandene Browserprüfung.",
+  "sourceSession.optionLabel": "{source} · Sitzung aktiv",
+  "sourceSession.clearNamed": "Cookies von {source} löschen"
 }

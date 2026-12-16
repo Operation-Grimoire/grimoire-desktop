@@ -150,5 +150,16 @@
   "cloud.unavailable": "Serviço de login indisponível. Tente novamente mais tarde.",
   "cloud.chooseSync": "Escolher como sincronizar",
   "cloud.notSyncing": "Não sincronizando",
-  "cloud.waitingSync": "Aguardando sincronização"
+  "cloud.waitingSync": "Aguardando sincronização",
+  "webMenu.title": "Site e login",
+  "webMenu.website": "Site de {source}",
+  "webMenu.openWindow": "Abrir em uma janela do navegador",
+  "webMenu.clearCookies": "Limpar cookies",
+  "webMenu.clearTitle": "Limpar os cookies de {source}?",
+  "webMenu.clearMessage": "Isso encerra sua sessão em {site} no Grimoire e remove qualquer verificação do navegador concluída.",
+  "webMenu.cleared": "Cookies de {source} limpos",
+  "sourceSession.active": "Sessão ativa",
+  "sourceSession.signedInHint": "O Grimoire guarda cookies de {site}: um login ou uma verificação do navegador concluída.",
+  "sourceSession.optionLabel": "{source} · sessão ativa",
+  "sourceSession.clearNamed": "Limpar os cookies de {source}"
 }

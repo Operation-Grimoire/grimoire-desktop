@@ -150,5 +150,16 @@
   "cloud.unavailable": "El servicio de inicio de sesión no está disponible. Inténtalo más tarde.",
   "cloud.chooseSync": "Elegir cómo sincronizar",
   "cloud.notSyncing": "No se sincroniza",
-  "cloud.waitingSync": "Esperando para sincronizar"
+  "cloud.waitingSync": "Esperando para sincronizar",
+  "webMenu.title": "Sitio web e inicio de sesión",
+  "webMenu.website": "Sitio web de {source}",
+  "webMenu.openWindow": "Abrir en una ventana del navegador",
+  "webMenu.clearCookies": "Borrar cookies",
+  "webMenu.clearTitle": "¿Borrar las cookies de {source}?",
+  "webMenu.clearMessage": "Esto cierra tu sesión en {site} dentro de Grimoire y elimina cualquier verificación del navegador superada.",
+  "webMenu.cleared": "Cookies de {source} borradas",
+  "sourceSession.active": "Sesión activa",
+  "sourceSession.signedInHint": "Grimoire guarda cookies de {site}: un inicio de sesión o una verificación del navegador superada.",
+  "sourceSession.optionLabel": "{source} · sesión activa",
+  "sourceSession.clearNamed": "Borrar las cookies de {source}"
 }

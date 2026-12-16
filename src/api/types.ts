@@ -81,6 +81,11 @@ export interface BrowseSource {
   adult: boolean;
   /** The source's website; null when it has none. */
   web?: SourceWeb | null;
+  /**
+   * The source's site holds live cookies in the engine: a sign-in or a passed browser check.
+   * Only this flag leaves the sidecar, never a cookie. False or absent when the source has no website.
+   */
+  hasSessionCookies?: boolean;
   /** The extension package, which keys the source's stored settings. */
   pkg?: string | null;
   /** The source declares its own settings (a ConfigurableSource). */

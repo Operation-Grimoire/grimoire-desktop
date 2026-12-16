@@ -150,5 +150,16 @@
   "cloud.unavailable": "Giriş hizmeti kullanılamıyor. Daha sonra tekrar deneyin.",
   "cloud.chooseSync": "Eşitleme yöntemini seç",
   "cloud.notSyncing": "Eşitlenmiyor",
-  "cloud.waitingSync": "Eşitleme bekleniyor"
+  "cloud.waitingSync": "Eşitleme bekleniyor",
+  "webMenu.title": "Web sitesi ve oturum açma",
+  "webMenu.website": "{source} web sitesi",
+  "webMenu.openWindow": "Tarayıcı penceresinde aç",
+  "webMenu.clearCookies": "Çerezleri temizle",
+  "webMenu.clearTitle": "{source} çerezleri temizlensin mi?",
+  "webMenu.clearMessage": "Bu işlem Grimoire'da {site} oturumunuzu kapatır ve geçilen tarayıcı doğrulamalarını kaldırır.",
+  "webMenu.cleared": "{source} çerezleri temizlendi",
+  "sourceSession.active": "Oturum etkin",
+  "sourceSession.signedInHint": "Grimoire, {site} için çerez tutuyor: bir oturum açma veya geçilen bir tarayıcı doğrulaması.",
+  "sourceSession.optionLabel": "{source} · oturum etkin",
+  "sourceSession.clearNamed": "{source} çerezlerini temizle"
 }

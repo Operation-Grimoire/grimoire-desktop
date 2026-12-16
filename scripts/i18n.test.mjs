@@ -225,6 +225,16 @@ test("every NovelUpdates string is translated in every language", () => {
   }
 });
 
+test("every source session and clear-cookies string is translated in every language", () => {
+  const keys = Object.keys(en).filter((k) => k.startsWith("sourceSession.") || k.startsWith("webMenu."));
+  assert.ok(keys.length >= 12, `${keys.length} source session keys`);
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    const missing = keys.filter((k) => !(k in catalog));
+    assert.deepEqual(missing, [], `${code} is missing source session strings`);
+  }
+});
+
 test("the neutral filter label Any never reads as a rating", () => {
   const map = readJson(join(i18nDir, "sources/android-map.json"));
   assert.notEqual([map["filters.any"]].flat()[0], "library_filter_rating_any");

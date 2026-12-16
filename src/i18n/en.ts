@@ -410,6 +410,11 @@ export const en = {
   "webMenu.clearTitle": "Clear {source} cookies?",
   "webMenu.clearMessage": "This signs you out of {site} in Grimoire and removes any browser check it passed.",
   "webMenu.cleared": "Cleared cookies for {source}",
+  // Source session status (any live cookies: a sign-in or a passed browser check)
+  "sourceSession.active": "Session active",
+  "sourceSession.signedInHint": "Grimoire holds cookies for {site}: a sign-in or a passed browser check.",
+  "sourceSession.optionLabel": "{source} · session active",
+  "sourceSession.clearNamed": "Clear {source} cookies",
   // Share card
   "share.title": "Share card",
   "share.cantCopyImages": "This system can't copy images. Use Save PNG instead.",

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { rpc } from "./client";
+import { clearSourceCookiesRpc } from "./client";
 import type { BrowseSource } from "./types";
 import { t } from "../i18n/runtime.ts";
 
@@ -101,7 +101,12 @@ export async function clearSourceCookies(source: BrowseSource): Promise<void> {
   const site = source.web?.site;
   if (!site) return;
   await invoke<number>("clear_source_browser_site", { site });
-  await rpc("clearSourceCookies", { sourceId: source.sourceId });
+  await clearSourceCookiesRpc(source.sourceId);
+}
+
+/** Clears each site once, for sources that may share one (see `sitesToClear`). */
+export async function clearSourcesCookies(sources: readonly BrowseSource[]): Promise<void> {
+  for (const source of sources) await clearSourceCookies(source);
 }
 
 type CloseHandler = (event: SourceBrowserClosed, session: SourceBrowserSession | null) => void;

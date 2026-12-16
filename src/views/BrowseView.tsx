@@ -10,6 +10,8 @@ import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
 import { NovelQuickViewSheet } from "../components/NovelQuickViewSheet";
 import { SourceWebMenu } from "../components/SourceWebMenu";
+import { SourceSessionBadge } from "../components/SourceSession";
+import { sourceOptionLabel } from "../utils/sourceSession";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
@@ -92,6 +94,7 @@ export function BrowseView({
         right={
           state.sources.length > 0 ? (
             <div className="flex items-center gap-1.5">
+              {currentSource && <SourceSessionBadge sources={[currentSource]} />}
               {currentSource && <SourceWebMenu source={currentSource} offline={state.offline} />}
               {currentSource?.configurable && (
                 <button
@@ -134,7 +137,7 @@ export function BrowseView({
                     <optgroup label={t("browse.pinned")} className="bg-[var(--bg-canvas)]">
                       {pinnedSourcesList.map((s) => (
                         <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                          ★ {s.name} ({s.lang.toUpperCase()})
+                          ★ {sourceOptionLabel(s, `${s.name} (${s.lang.toUpperCase()})`)}
                         </option>
                       ))}
                     </optgroup>
@@ -143,7 +146,7 @@ export function BrowseView({
                     <optgroup key={group.lang} label={group.label} className="bg-[var(--bg-canvas)]">
                       {group.sources.map((s) => (
                         <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                          {s.name}
+                          {sourceOptionLabel(s, s.name)}
                         </option>
                       ))}
                     </optgroup>

@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Cookie, Globe, LogIn } from "lucide-react";
 import type { BrowseSource } from "../api/types";
-import { clearSourceCookies, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
+import { ClearSourceCookiesDialog } from "./SourceSession";
 import { useToast } from "./Toast";
 import { useI18n } from "../i18n";
 
@@ -122,23 +121,8 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
           </button>
         </div>
       )}
-      {/* The header's backdrop blur would trap a fixed dialog inside it. */}
-      {confirmClear && createPortal(
-        <ConfirmDialog
-          title={t("webMenu.clearTitle", { source: source.name })}
-          message={t("webMenu.clearMessage", { site: web.site })}
-          confirmLabel={t("webMenu.clearCookies")}
-          tone="danger"
-          onCancel={() => setConfirmClear(false)}
-          onConfirm={() => {
-            setConfirmClear(false);
-            clearSourceCookies(source)
-              .then(() => showToast(t("webMenu.cleared", { source: source.name }), "success"))
-
-              .catch((err) => showToast(String(err), "error"));
-          }}
-        />,
-        document.body,
+      {confirmClear && (
+        <ClearSourceCookiesDialog name={source.name} sources={[source]} onClose={() => setConfirmClear(false)} />
       )}
     </div>
   );
