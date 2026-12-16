@@ -24,6 +24,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import javax.crypto.SecretKey
 
 /** RFC 6265 identity: a cookie with the same name, domain and path replaces the old one, whatever its scope. */
 data class BrowserCookieKey(val name: String, val domain: String, val path: String) {
@@ -42,13 +43,26 @@ data class BrowserCookieKey(val name: String, val domain: String, val path: Stri
  * SameSite and priority survive the round trip.
  *
  * The file stays in the app data folder with owner-only permissions where the file system
- * supports them. Values are never logged, and backups do not include it.
+ * supports them, sealed with AES-256-GCM ([SourceCookieCipher]) under a key that [keys] keeps in the
+ * system's secret storage, never next to the file. A plaintext file of an older version is sealed in
+ * place when the store opens. Without secret storage (Linux with no keyring, a locked keyring) the
+ * cookies live in memory for this run only and nothing is written. A file that is damaged, altered or
+ * whose key is gone is set aside: the store starts empty and the next save replaces it. Values and
+ * keys are never logged, and backups do not include the file.
  */
-class DesktopCookieStore(
+class DesktopCookieStore internal constructor(
     private val file: Path,
+    private val keys: CloudSessionStore,
     private val clock: () -> Long = System::currentTimeMillis,
     private val saveDelayMillis: Long = 1_000,
 ) : BrowserCookieStore, SourceCookieStore, Closeable {
+
+    /** A store whose key lives in this process only: its cookies survive a new store, not a restart. */
+    constructor(
+        file: Path,
+        clock: () -> Long = System::currentTimeMillis,
+        saveDelayMillis: Long = 1_000,
+    ) : this(file, ProcessCookieKeyStore.shared, clock, saveDelayMillis)
 
     private val lock = Any()
     /** Serializes file writes; always taken before [lock]. */
@@ -61,6 +75,16 @@ class DesktopCookieStore(
         Thread(task, "cookie-store").apply { isDaemon = true }
     }
     private val liveDomains = MutableStateFlow<Set<String>>(emptySet())
+
+    // Taken under [writeLock], or in init before the store is shared.
+    /** The key once [keys] gave or took it. */
+    private var key: SecretKey? = null
+    /** [keys] was asked and holds no usable key: the next save stores a new one. */
+    private var keyAbsent = false
+    /** Secret storage did not answer: nothing reaches the disk this run. */
+    private var memoryOnly = false
+    /** The file on disk is plaintext from an older version. */
+    private var plaintextOnDisk = false
 
     /**
      * Domains that hold at least one cookie, for the window's per-source "signed in" marks. Only domains:
@@ -223,7 +247,54 @@ class DesktopCookieStore(
         .put("cookies", JSONArray(cookies.values.filterNot { it.expired() }.map { it.toJson() }))
         .toString()
 
+    /** Seals and saves [payload]; in memory-only mode, or when secret storage fails, it writes nothing. */
     private fun write(payload: String) {
+        if (memoryOnly) return
+        val key = try {
+            encryptionKey()
+        } catch (failure: CloudSessionStoreException) {
+            keepInMemory(failure)
+            return
+        }
+        replaceFile(SourceCookieCipher.seal(key, payload).toString())
+        plaintextOnDisk = false
+    }
+
+    /** The stored key, or a new one stored now. Throws when secret storage does not answer. */
+    private fun encryptionKey(): SecretKey {
+        key?.let { return it }
+        if (!keyAbsent) storedKey()?.let { found -> return found.also { key = it } }
+        val fresh = SourceCookieCipher.newKey()
+        // Replaces a damaged entry too: the file it sealed is unreadable already.
+        keys.write(SourceCookieCipher.encodeKey(fresh))
+        keyAbsent = false
+        return fresh.also { key = it }
+    }
+
+    /** The key in secret storage, or null when there is none or it is damaged. Throws when the storage does not answer. */
+    private fun storedKey(): SecretKey? {
+        val text = try {
+            keys.read()
+        } catch (_: CloudSessionStoreException.Unreadable) {
+            null
+        }
+        return text?.let(SourceCookieCipher::decodeKey).also { if (it == null) keyAbsent = true }
+    }
+
+    /**
+     * From now on the cookies stay in memory. A sealed file stays for a later run that can open it;
+     * a plaintext one goes, so no cookie value outlives this run unencrypted.
+     */
+    private fun keepInMemory(failure: CloudSessionStoreException) {
+        memoryOnly = true
+        log("No secret storage for source cookies (${failure.javaClass.simpleName}); keeping them in memory for this run")
+        if (plaintextOnDisk) {
+            runCatching { Files.deleteIfExists(file) }.onFailure { log("Could not remove the old plaintext cookie file (${it.javaClass.simpleName})") }
+            plaintextOnDisk = false
+        }
+    }
+
+    private fun replaceFile(payload: String) {
         Files.createDirectories(file.toAbsolutePath().parent)
         val temp = file.resolveSibling("${file.fileName}.tmp")
         Files.deleteIfExists(temp)
@@ -238,15 +309,63 @@ class DesktopCookieStore(
     }
 
     private fun load() {
+        // A save that stopped halfway, possibly the plaintext of an older version.
+        runCatching { Files.deleteIfExists(file.resolveSibling("${file.fileName}.tmp")) }
         if (!Files.isRegularFile(file)) return
-        val root = try {
+        val stored = try {
             require(Files.size(file) <= MAX_FILE_BYTES) { "too large" }
             JSONObject(String(Files.readAllBytes(file), StandardCharsets.UTF_8))
         } catch (failure: Exception) {
             // Never include the content: it holds session values.
-            System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Ignoring unreadable cookie store (${failure.javaClass.simpleName})")
+            log("Ignoring unreadable cookie store (${failure.javaClass.simpleName})")
             return
         }
+        val root = if (SourceCookieCipher.isSealed(stored)) {
+            val key = try {
+                storedKey()
+            } catch (failure: CloudSessionStoreException) {
+                keepInMemory(failure)
+                return
+            }
+            if (key == null) {
+                log("Ignoring sealed cookie store (key missing)")
+                return
+            }
+            this.key = key
+            try {
+                JSONObject(SourceCookieCipher.open(key, stored))
+            } catch (failure: CookieFileException) {
+                log("Ignoring sealed cookie store (${failure.category})")
+                return
+            } catch (failure: Exception) {
+                log("Ignoring sealed cookie store (${failure.javaClass.simpleName})")
+                return
+            }
+        } else {
+            plaintextOnDisk = true
+            stored
+        }
+        readCookies(root)
+        if (plaintextOnDisk) sealPlaintext()
+    }
+
+    /**
+     * Replaces the plaintext file of an older version with a sealed one at once. Without secret storage the
+     * plaintext file is removed instead ([keepInMemory]); after any other failure the next save tries again.
+     */
+    private fun sealPlaintext() {
+        val payload = synchronized(lock) { encode() }
+        try {
+            write(payload)
+        } catch (failure: Exception) {
+            log("Could not seal the old cookie file (${failure.javaClass.simpleName}); it will be retried")
+            synchronized(lock) { changed() }
+            return
+        }
+        if (!memoryOnly) log("Sealed the old plaintext cookie file")
+    }
+
+    private fun readCookies(root: JSONObject) {
         synchronized(lock) {
             agent = root.optString("userAgent", "").trim().takeIf(::validUserAgent)
             val list = root.optJSONArray("cookies") ?: JSONArray()
@@ -257,12 +376,14 @@ class DesktopCookieStore(
         }
     }
 
-    private fun reportFailure(failure: Throwable) {
-        System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Could not save cookies (${failure.javaClass.simpleName})")
-    }
+    private fun reportFailure(failure: Throwable) = log("Could not save cookies (${failure.javaClass.simpleName})")
+
+    /** Only fixed texts and class names: never a cookie, a key or a path. */
+    private fun log(message: String) = System.getLogger("Cookies").log(System.Logger.Level.WARNING, message)
 
     companion object {
         const val FILE_NAME = "source-cookies.json"
+        /** The version of the plaintext inside the seal, which version 1 kept in the open. */
         private const val FORMAT_VERSION = 1
         const val MAX_COOKIES = 3_000
         private const val MAX_FILE_BYTES = 8L * 1024 * 1024

@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +84,31 @@ class CloudSessionStoreTest {
             open("one").clear()
             open("two").clear()
         }
+    }
+
+    @Test fun `the source cookie key has its own entry in the operating system's storage`() {
+        assumeTrue(windows || System.getenv("GRIMOIRE_TEST_SECRET_STORAGE") == "true")
+        // A folder of its own, and so entries of its own, as with GRIMOIRE_DATA_DIR.
+        val data = folder.newFolder("library-${UUID.randomUUID()}").toPath()
+        val local = folder.newFolder("local").toPath()
+        val session = cloudSessionStore(cloudSessionAccount(data), localData = local)
+        val cookieKey = sourceCookieKeyStore(data, local)
+        val cookies = data.resolve(DesktopCookieStore.FILE_NAME)
+        val site = "https://reader.example.com/".toHttpUrl()
+        try {
+            session.write(large)
+            DesktopCookieStore(cookies, cookieKey).use { it.setCookie(site, "sid=SECRET-cookie; Path=/; Max-Age=3600") }
+            assertFalse(String(Files.readAllBytes(cookies), Charsets.ISO_8859_1).contains("SECRET"))
+            assertEquals("the sign-in stays", large, session.read())
+            assertNotEquals(large, cookieKey.read())
+            DesktopCookieStore(cookies, sourceCookieKeyStore(data, local)).use { assertEquals("sid=SECRET-cookie", it.cookieHeader(site)) }
+            session.clear()
+            DesktopCookieStore(cookies, sourceCookieKeyStore(data, local)).use { assertEquals("sid=SECRET-cookie", it.cookieHeader(site)) }
+        } finally {
+            session.clear()
+            cookieKey.clear()
+        }
+        assertNull(cookieKey.read())
     }
 
     @Test fun `each system has its storage`() {

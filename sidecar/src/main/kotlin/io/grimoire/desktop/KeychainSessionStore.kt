@@ -7,8 +7,12 @@ import com.sun.jna.NativeLong
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.PointerByReference
 
-/** A session as a generic password in the macOS login keychain. */
-internal class KeychainSessionStore(private val service: String, private val account: String) : CloudSessionStore {
+/** A session as a generic password in the macOS login keychain. [label] is the name Keychain Access shows. */
+internal class KeychainSessionStore(
+    private val service: String,
+    private val account: String,
+    private val label: String = CLOUD_SESSION_LABEL,
+) : CloudSessionStore {
     @Synchronized
     override fun read(): String? = keychain { api ->
         val found = PointerByReference()
@@ -34,7 +38,7 @@ internal class KeychainSessionStore(private val service: String, private val acc
             // An update replaces the value in one step. Deleting and adding could lose the session between the two.
             val updated = api.security.SecItemUpdate(item(), dictionary(kSecValueData to data))
             if (updated != NOT_FOUND) return check(updated, "update")
-            check(api.security.SecItemAdd(item(kSecAttrLabel to string("Grimoire sign-in"), kSecValueData to data), null), "add")
+            check(api.security.SecItemAdd(item(kSecAttrLabel to string(label), kSecValueData to data), null), "add")
         }
     }
 

@@ -70,8 +70,9 @@ class SourceCookiesTest {
         assertEquals("session=abc", server.takeRequest().getHeader("Cookie"))
 
         store.close()
+        // Sealed: neither the cookie nor its attributes are readable on disk.
         val text = String(Files.readAllBytes(file))
-        assertTrue(text.contains("\"httpOnly\":true"))
+        assertFalse(text.contains("session") || text.contains("abc") || text.contains("httpOnly"))
         val restarted = DesktopCookieStore(file)
         assertEquals("session=abc", restarted.cookieHeader(url("/")))
         restarted.close()

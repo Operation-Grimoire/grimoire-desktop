@@ -7,8 +7,12 @@ import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.PointerByReference
 
-/** A session in the desktop's keyring (GNOME Keyring, KWallet, KeePassXC) through `libsecret`. */
-internal class SecretServiceSessionStore(private val service: String, private val account: String) : CloudSessionStore {
+/** A session in the desktop's keyring (GNOME Keyring, KWallet, KeePassXC) through `libsecret`. [label] is the name it shows. */
+internal class SecretServiceSessionStore(
+    private val service: String,
+    private val account: String,
+    private val label: String = CLOUD_SESSION_LABEL,
+) : CloudSessionStore {
     @Synchronized
     override fun read(): String? = keyring { api, schema, attributes, error ->
         val found = api.secret.secret_password_lookupv_sync(schema, attributes, null, error)
@@ -29,7 +33,7 @@ internal class SecretServiceSessionStore(private val service: String, private va
         val text = sessionBytes(payload).let { it.copyOf(it.size + 1) }
         keyring { api, schema, attributes, error ->
             // The keyring replaces the entry with the same attributes in one step.
-            val stored = api.secret.secret_password_storev_sync(schema, attributes, "default", "Grimoire sign-in", text, null, error)
+            val stored = api.secret.secret_password_storev_sync(schema, attributes, "default", label, text, null, error)
             api.check(error, "write")
             if (stored == 0) throw CloudSessionStoreException.Locked("write")
         }

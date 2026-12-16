@@ -44,6 +44,9 @@ internal sealed class CloudSessionStoreException(message: String) : IOException(
 
 internal const val CLOUD_SESSION_SERVICE = "io.grimoire.desktop.cloud-session"
 
+/** The name a keyring shows for the sign-in. */
+internal const val CLOUD_SESSION_LABEL = "Grimoire sign-in"
+
 /**
  * The store entry for the library in [data], the folder given with `--data`. The installed app, with
  * no such folder, keeps `default`. Any other folder gets an entry of its own, so a second copy of the
@@ -66,17 +69,18 @@ internal fun cloudSessionStore(
     service: String = CLOUD_SESSION_SERVICE,
     localData: Path = localDataDirectory(),
     osName: String = System.getProperty("os.name"),
+    label: String = CLOUD_SESSION_LABEL,
 ): CloudSessionStore {
     require(account.isNotEmpty() && account.all { it in 'a'..'z' || it in '0'..'9' || it == '-' }) { "Unsuitable account name" }
     return when {
         osName.startsWith("Windows") -> ProtectedFileSessionStore(localData.resolve("$service.$account.bin"), DpapiProtection)
-        osName.startsWith("Mac") -> KeychainSessionStore(service, account)
-        else -> SecretServiceSessionStore(service, account)
+        osName.startsWith("Mac") -> KeychainSessionStore(service, account, label)
+        else -> SecretServiceSessionStore(service, account, label)
     }
 }
 
 /** Not the roaming `APPDATA` of the library: a session belongs to one computer. Only Windows keeps a file in it. */
-private fun localDataDirectory(): Path =
+internal fun localDataDirectory(): Path =
     Paths.get(System.getenv("LOCALAPPDATA") ?: System.getProperty("user.home"), "GrimoireDesktop")
 
 /** The bytes to store. A NUL would end the text early in the Secret Service, so no store takes one. */

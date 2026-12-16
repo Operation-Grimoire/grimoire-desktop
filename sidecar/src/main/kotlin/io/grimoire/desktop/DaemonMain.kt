@@ -66,7 +66,9 @@ fun main(args: Array<String>) {
 
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
-    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME))
+    // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
+    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
+        sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
     SourceNetwork.install(platform)
 
