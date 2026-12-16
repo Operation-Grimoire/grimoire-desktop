@@ -160,8 +160,8 @@
   "webMenu.clearTitle": "Очистить cookie {source}?",
   "webMenu.clearMessage": "Вы выйдете из {site} в Grimoire, а пройденные проверки браузера будут удалены.",
   "webMenu.cleared": "Cookie {source} очищены",
-  "sourceSession.signedIn": "Вход выполнен",
+  "sourceSession.active": "Сеанс активен",
   "sourceSession.signedInHint": "Grimoire хранит cookie для {site}: вход или пройденную проверку браузера.",
-  "sourceSession.optionLabel": "{source} · вход выполнен",
+  "sourceSession.optionLabel": "{source} · сеанс активен",
   "sourceSession.clearNamed": "Очистить cookie {source}"
 }

@@ -225,7 +225,7 @@ test("every NovelUpdates string is translated in every language", () => {
   }
 });
 
-test("every source sign-in and clear-cookies string is translated in every language", () => {
+test("every source session and clear-cookies string is translated in every language", () => {
   const keys = Object.keys(en).filter((k) => k.startsWith("sourceSession.") || k.startsWith("webMenu."));
   assert.ok(keys.length >= 12, `${keys.length} source session keys`);
   for (const code of TRANSLATED) {

@@ -158,8 +158,8 @@
   "webMenu.clearTitle": "Cookies von {source} löschen?",
   "webMenu.clearMessage": "Damit meldest du dich in Grimoire bei {site} ab und entfernst jede bestandene Browserprüfung.",
   "webMenu.cleared": "Cookies von {source} gelöscht",
-  "sourceSession.signedIn": "Angemeldet",
+  "sourceSession.active": "Sitzung aktiv",
   "sourceSession.signedInHint": "Grimoire speichert Cookies für {site}: eine Anmeldung oder eine bestandene Browserprüfung.",
-  "sourceSession.optionLabel": "{source} · angemeldet",
+  "sourceSession.optionLabel": "{source} · Sitzung aktiv",
   "sourceSession.clearNamed": "Cookies von {source} löschen"
 }

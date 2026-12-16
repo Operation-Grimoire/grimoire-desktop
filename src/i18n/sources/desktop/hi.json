@@ -158,8 +158,8 @@
   "webMenu.clearTitle": "{source} की कुकीज़ साफ़ करें?",
   "webMenu.clearMessage": "इससे आप Grimoire में {site} से साइन आउट हो जाएंगे और पास की गई कोई भी ब्राउज़र जांच हट जाएगी।",
   "webMenu.cleared": "{source} की कुकीज़ साफ़ की गईं",
-  "sourceSession.signedIn": "साइन इन है",
+  "sourceSession.active": "सत्र सक्रिय",
   "sourceSession.signedInHint": "Grimoire के पास {site} की कुकीज़ हैं: एक साइन-इन या पास की गई ब्राउज़र जांच।",
-  "sourceSession.optionLabel": "{source} · साइन इन है",
+  "sourceSession.optionLabel": "{source} · सत्र सक्रिय",
   "sourceSession.clearNamed": "{source} की कुकीज़ साफ़ करें"
 }

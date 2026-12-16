@@ -157,8 +157,8 @@
   "webMenu.clearTitle": "清除 {source} 的 Cookie？",
   "webMenu.clearMessage": "这会让你在 Grimoire 中退出 {site}，并移除已通过的浏览器验证。",
   "webMenu.cleared": "已清除 {source} 的 Cookie",
-  "sourceSession.signedIn": "已登录",
+  "sourceSession.active": "会话有效",
   "sourceSession.signedInHint": "Grimoire 保存了 {site} 的 Cookie：一次登录或已通过的浏览器验证。",
-  "sourceSession.optionLabel": "{source} · 已登录",
+  "sourceSession.optionLabel": "{source} · 会话有效",
   "sourceSession.clearNamed": "清除 {source} 的 Cookie"
 }

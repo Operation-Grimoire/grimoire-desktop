@@ -160,8 +160,8 @@
   "webMenu.clearTitle": "Wyczyścić pliki cookie {source}?",
   "webMenu.clearMessage": "Spowoduje to wylogowanie z {site} w Grimoire i usunięcie każdej zaliczonej weryfikacji przeglądarki.",
   "webMenu.cleared": "Wyczyszczono pliki cookie {source}",
-  "sourceSession.signedIn": "Zalogowano",
+  "sourceSession.active": "Sesja aktywna",
   "sourceSession.signedInHint": "Grimoire przechowuje pliki cookie dla {site}: logowanie lub zaliczoną weryfikację przeglądarki.",
-  "sourceSession.optionLabel": "{source} · zalogowano",
+  "sourceSession.optionLabel": "{source} · sesja aktywna",
   "sourceSession.clearNamed": "Wyczyść pliki cookie {source}"
 }

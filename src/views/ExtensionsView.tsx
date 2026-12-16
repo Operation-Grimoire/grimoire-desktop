@@ -617,7 +617,7 @@ function ExtensionRowCard({
   const downloading = install != null && install.error == null;
   const failed = install?.error != null;
   const percent = downloading ? installPercent(install) : 0;
-  const signedIn = sources.some(hasSourceSession);
+  const hasSession = sources.some(hasSourceSession);
   const startInstall = () => void rpc("installExtension", { repository: row.repository, pkg: row.pkg }).catch(() => {});
 
   return (
@@ -698,7 +698,7 @@ function ExtensionRowCard({
         {settingsSourceId && !downloading && (
           <SettingsButton name={row.name} sourceId={settingsSourceId} />
         )}
-        {signedIn && !downloading && (
+        {hasSession && !downloading && (
           <button
             type="button"
             title={t("webMenu.clearCookies")}

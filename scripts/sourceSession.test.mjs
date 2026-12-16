@@ -24,8 +24,8 @@ test("a source is signed in only when the sidecar says its website holds cookies
   assert.equal(hasSourceSession(undefined), false);
 });
 
-test("the source picker marks signed-in sources and leaves the rest alone", () => {
-  assert.equal(sourceOptionLabel(source("1", "example.com", true), "Example (EN)"), "Example (EN) · signed in");
+test("the source picker marks sources with a live session and leaves the rest alone", () => {
+  assert.equal(sourceOptionLabel(source("1", "example.com", true), "Example (EN)"), "Example (EN) · session active");
   assert.equal(sourceOptionLabel(source("1", "example.com", false), "Example"), "Example");
 });
 

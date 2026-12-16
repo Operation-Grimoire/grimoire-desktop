@@ -162,8 +162,8 @@
   "webMenu.clearTitle": "مسح ملفات تعريف الارتباط لـ {source}؟",
   "webMenu.clearMessage": "سيؤدي هذا إلى تسجيل خروجك من {site} في Grimoire وإزالة أي تحقق متصفح اجتازه.",
   "webMenu.cleared": "تم مسح ملفات تعريف الارتباط لـ {source}",
-  "sourceSession.signedIn": "مسجّل الدخول",
+  "sourceSession.active": "جلسة نشطة",
   "sourceSession.signedInHint": "يحتفظ Grimoire بملفات تعريف الارتباط لـ {site}: تسجيل دخول أو تحقق متصفح تم اجتيازه.",
-  "sourceSession.optionLabel": "{source} · مسجّل الدخول",
+  "sourceSession.optionLabel": "{source} · جلسة نشطة",
   "sourceSession.clearNamed": "مسح ملفات تعريف الارتباط لـ {source}"
 }
