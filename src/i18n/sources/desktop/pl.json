@@ -149,5 +149,6 @@
   "cloud.restart": "Logowanie wygasło. Zaloguj się ponownie.",
   "cloud.denied": "Odmowa dostępu.",
   "cloud.limited": "Zbyt wiele prób. Spróbuj później.",
-  "cloud.unavailable": "Usługa logowania jest niedostępna. Spróbuj później."
+  "cloud.unavailable": "Usługa logowania jest niedostępna. Spróbuj później.",
+  "cloud.chooseSync": "Wybierz sposób synchronizacji"
 }

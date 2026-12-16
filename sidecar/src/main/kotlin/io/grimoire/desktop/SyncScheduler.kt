@@ -118,6 +118,10 @@ internal class SyncScheduler(
 ) {
     private val focus = MutableStateFlow(0L)
     private val manual = MutableStateFlow(0L)
+    private val idle = MutableStateFlow(0L)
+
+    /** How many times [run] has found nobody signed in and settled down to wait. */
+    val signedOutPasses: StateFlow<Long> = idle.asStateFlow()
     private val shown = MutableStateFlow<SyncStatus>(SyncStatus.Off)
     val status: StateFlow<SyncStatus> = shown.asStateFlow()
 
@@ -177,6 +181,7 @@ internal class SyncScheduler(
         if (session == null) {
             // That its account is being deleted is why nobody is signed in.
             shown.update { it.takeIf { (it as? SyncStatus.Failed)?.failure?.reason == RemoteFailure.ACCOUNT_DELETING } ?: SyncStatus.Off }
+            idle.update { it + 1 }
             return
         }
         // What was shown was about another session, or a question that may be answered by now.

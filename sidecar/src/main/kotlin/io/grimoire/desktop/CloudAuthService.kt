@@ -15,6 +15,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
@@ -47,6 +49,13 @@ internal class CloudAuthService(
     private val browser: (String) -> Unit = ::openBrowser,
     private val endpoint: String = CLOUD_API,
     private val expired: suspend (String) -> Unit = {},
+    /**
+     * Kept while a signed-out session is still in the secret store, a locked keyring say. While it is
+     * there, starting the app removes that session again instead of restoring it. Null keeps it in memory.
+     */
+    private val signOutPending: Path? = null,
+    /** Takes fixed texts and failure codes only, never a token. */
+    private val log: (String) -> Unit = { System.getLogger("CloudAuth").log(System.Logger.Level.WARNING, it) },
 ) : SyncAccounts {
     private val lock = Mutex()
     private val signedIn = MutableStateFlow<SyncSession?>(null)
@@ -57,11 +66,22 @@ internal class CloudAuthService(
     private val random = SecureRandom()
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private fun nonce() = encoder.encodeToString(ByteArray(32).also(random::nextBytes))
+    @Volatile private var pendingInMemory = false
+
+    private fun clearPending(): Boolean = pendingInMemory || signOutPending?.let(Files::exists) == true
+
+    private fun markPending(pending: Boolean) {
+        pendingInMemory = pending
+        val file = signOutPending ?: return
+        if (pending) Files.write(file, ByteArray(0)) else Files.deleteIfExists(file)
+    }
 
     suspend fun restore() = withContext(Dispatchers.IO) {
         lock.withLock {
             if (!shown.value.loading) return@withLock
             try {
+                // The user signed out, and only the secret store did not let go of it yet.
+                if (clearPending()) return@withLock clear(null)
                 val saved = store.read()
                 if (saved == null) shown.value = CloudIdentity() else install(CloudCredentials.decode(saved))
             } catch (_: Exception) {
@@ -95,6 +115,8 @@ internal class CloudAuthService(
                 pending = null
                 try {
                     store.write(result.encode())
+                    // After the write: if this fails, the next start removes the new session, and never restores an old one.
+                    markPending(false)
                     install(result)
                 } catch (_: Exception) {
                     shown.value = CloudIdentity(error = "storage")
@@ -177,12 +199,23 @@ internal class CloudAuthService(
     }
 
     private fun clear(reason: String?) {
+        val before = shown.value
         signedIn.value = null
         shown.value = try {
             store.clear()
+            markPending(false)
             CloudIdentity(error = reason)
         } catch (_: Exception) {
-            CloudIdentity(error = "clear")
+            // Nothing syncs, and the account stays shown so that Sign out can be tried again.
+            runCatching { markPending(true) }
+            CloudIdentity(before.email, before.name, error = "clear")
+        }
+    }
+
+    /** Tries again to remove a session that sign-out could not take out of the secret store. */
+    suspend fun forget() = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (signedIn.value == null && clearPending()) clear(null)
         }
     }
 
@@ -193,9 +226,15 @@ internal class CloudAuthService(
             clear(null)
             if (online()) try {
                 client.revoke(active.credentials.refreshToken)
-            } catch (_: AuthFailure) {
-                // Local sign-out is complete even when Cognito cannot be reached.
+            } catch (failure: AuthFailure) {
+                // Local sign-out is complete all the same, but the refresh token may still work until it expires.
+                log("Cloud sign-out could not revoke the session (${failure.reason})")
             }
         }
+    }
+
+    companion object {
+        /** In the data folder: holds nothing but its own presence. */
+        const val SIGN_OUT_PENDING = "cloud-sign-out-pending"
     }
 }

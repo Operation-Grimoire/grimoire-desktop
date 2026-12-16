@@ -258,6 +258,7 @@
   "cloud.waiting": "브라우저를 기다리는 중…",
   "cloud.expired": "로그인이 만료되었습니다",
   "cloud.syncNow": "지금 동기화",
+  "cloud.chooseSync": "동기화 방법 선택",
   "cloud.signOut": "로그아웃",
   "cloud.mismatch": "이 서재는 다른 계정과 동기화되어 있었습니다",
   "cloud.choice": "이 계정과도 동기화할까요? 소설, 카테고리, 읽은 챕터가 이 계정에 추가됩니다. 그대로 두려면 로그아웃하세요.",

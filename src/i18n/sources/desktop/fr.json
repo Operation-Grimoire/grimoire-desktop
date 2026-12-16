@@ -147,5 +147,6 @@
   "cloud.restart": "Connexion expirée. Recommencez la connexion.",
   "cloud.denied": "Accès refusé.",
   "cloud.limited": "Trop de tentatives. Réessayez plus tard.",
-  "cloud.unavailable": "Service de connexion indisponible. Réessayez plus tard."
+  "cloud.unavailable": "Service de connexion indisponible. Réessayez plus tard.",
+  "cloud.chooseSync": "Choisir comment synchroniser"
 }

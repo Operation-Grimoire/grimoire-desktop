@@ -258,6 +258,7 @@
   "cloud.waiting": "正在等待浏览器…",
   "cloud.expired": "你的登录已过期",
   "cloud.syncNow": "立即同步",
+  "cloud.chooseSync": "选择同步方式",
   "cloud.signOut": "退出登录",
   "cloud.mismatch": "此书库曾与另一个账号同步",
   "cloud.choice": "也与此账号同步吗？其中的小说、分类和已读章节将添加到此账号。或者退出登录以保持原样。",

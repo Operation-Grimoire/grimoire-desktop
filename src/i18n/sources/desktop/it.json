@@ -147,5 +147,6 @@
   "cloud.restart": "Accesso scaduto. Accedi di nuovo.",
   "cloud.denied": "Accesso negato.",
   "cloud.limited": "Troppi tentativi. Riprova più tardi.",
-  "cloud.unavailable": "Servizio di accesso non disponibile. Riprova più tardi."
+  "cloud.unavailable": "Servizio di accesso non disponibile. Riprova più tardi.",
+  "cloud.chooseSync": "Scegli come sincronizzare"
 }

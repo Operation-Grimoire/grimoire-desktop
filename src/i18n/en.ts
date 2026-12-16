@@ -759,6 +759,7 @@ export const en = {
   "cloud.waiting": "Waiting for browser sign-in…",
   "cloud.expired": "Your sign-in has ended",
   "cloud.syncNow": "Sync now",
+  "cloud.chooseSync": "Choose how to sync",
   "cloud.signOut": "Sign out",
   "cloud.mismatch": "This library was synced with another account",
   "cloud.choice": "Sync it with this account too? Its novels, categories and read chapters are added to this account. Or sign out to keep it as it is.",

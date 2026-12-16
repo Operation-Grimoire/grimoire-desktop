@@ -258,6 +258,7 @@
   "cloud.waiting": "Đang chờ trình duyệt…",
   "cloud.expired": "Phiên đăng nhập của bạn đã kết thúc",
   "cloud.syncNow": "Đồng bộ ngay",
+  "cloud.chooseSync": "Chọn cách đồng bộ",
   "cloud.signOut": "Đăng xuất",
   "cloud.mismatch": "Thư viện này đã được đồng bộ với một tài khoản khác",
   "cloud.choice": "Đồng bộ thư viện này với tài khoản này nữa? Truyện, danh mục và các chương đã đọc sẽ được thêm vào tài khoản này. Hoặc đăng xuất để giữ nguyên.",

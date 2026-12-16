@@ -147,5 +147,6 @@
   "cloud.restart": "Anmeldung abgelaufen. Bitte erneut anmelden.",
   "cloud.denied": "Zugriff verweigert.",
   "cloud.limited": "Zu viele Versuche. Versuche es später erneut.",
-  "cloud.unavailable": "Anmeldedienst nicht verfügbar. Versuche es später erneut."
+  "cloud.unavailable": "Anmeldedienst nicht verfügbar. Versuche es später erneut.",
+  "cloud.chooseSync": "Synchronisierung wählen"
 }

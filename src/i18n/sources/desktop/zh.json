@@ -146,5 +146,6 @@
   "cloud.restart": "登录已过期，请重新登录。",
   "cloud.denied": "访问被拒绝。",
   "cloud.limited": "尝试次数过多，请稍后重试。",
-  "cloud.unavailable": "登录服务不可用，请稍后重试。"
+  "cloud.unavailable": "登录服务不可用，请稍后重试。",
+  "cloud.chooseSync": "选择同步方式"
 }

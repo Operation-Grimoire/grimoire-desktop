@@ -282,6 +282,7 @@
   "cloud.waiting": "In attesa del browser…",
   "cloud.expired": "Il tuo accesso è scaduto",
   "cloud.syncNow": "Sincronizza ora",
+  "cloud.chooseSync": "Scegli come sincronizzare",
   "cloud.signOut": "Esci",
   "cloud.mismatch": "Questa libreria è stata sincronizzata con un altro account",
   "cloud.choice": "Sincronizzarla anche con questo account? I suoi romanzi, categorie e capitoli letti verranno aggiunti a questo account. Oppure esci per lasciarla com'è.",

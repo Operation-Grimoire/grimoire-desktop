@@ -43,7 +43,17 @@ internal class DesktopSync(
 
     /** The window has focus again. */
     fun focused() = scheduler.focused()
-    fun syncNow() = scheduler.syncNow()
+
+    /**
+     * The user asked for a sync. While a choice is open, it asks again instead, with what the library
+     * holds now: the counts the question shows may be out of date.
+     */
+    suspend fun syncNow() {
+        if (status.value is SyncStatus.ChoiceRequired) scheduler.paused {} else scheduler.syncNow()
+    }
+
+    /** How many times sync has found nobody signed in and settled down to wait. */
+    internal val signedOutPasses: StateFlow<Long> get() = scheduler.signedOutPasses
 
     /**
      * Signs out on this computer. The library stays, and stays known as this account's, so that another
@@ -61,12 +71,14 @@ internal class DesktopSync(
 
     /**
      * What the user chose when [SyncStatus.ChoiceRequired] asked about [switch]. Sync starts after it.
-     * Does nothing when the question is no longer open, such as when someone else signed in meanwhile.
+     * Does nothing when the question is no longer open, such as when someone else signed in meanwhile,
+     * or when the library changed since it was asked: the user agreed to what it said then. Sync asks
+     * again afterwards, with what the library holds now.
      */
     suspend fun choose(switch: AccountSwitch, choice: AccountSwitchChoice) = scheduler.paused {
         val accountId = accounts.current()?.accountId
         val open = accountId?.let { id -> database.transaction { LibraryAccount(it).switchTo(id) } }
-        if (open == null || open.accountId != switch.accountId || open.previousAccountId != switch.previousAccountId) return@paused
+        if (open != switch) return@paused
         when (choice) {
             AccountSwitchChoice.REPLACE_LOCAL_LIBRARY -> replaceLocalLibrary(open.accountId)
             AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT -> database.transaction { LibraryAccount(it).claim(open.accountId) }

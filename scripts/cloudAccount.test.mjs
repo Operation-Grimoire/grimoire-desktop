@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { en } from "../src/i18n/en.ts";
 import { tEnglish } from "../src/i18n/runtime.ts";
-import { cloudStatus, cloudError } from "../src/utils/cloudAccount.ts";
+import { cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
 
 test("account status distinguishes browser, offline, blocked, failed and successful sync", () => {
   const status = (fields, offline = false) => cloudStatus(fields, offline, "en-US", tEnglish);
@@ -16,6 +16,11 @@ test("account status distinguishes browser, offline, blocked, failed and success
   assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" }), en["cloud.quota"]);
   assert.match(status({ ...active, syncStatus: "synced", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
   assert.match(status({ ...active, rejected: 4 }), /4/);
+});
+
+test("the sync button names the choice while one is open", () => {
+  assert.equal(cloudSyncLabel({ email: "reader@example.org", syncStatus: "synced" }), "cloud.syncNow");
+  assert.equal(cloudSyncLabel({ email: "reader@example.org", syncStatus: "paused", accountMismatch: { id: "a", novels: 1, importedBooks: 0 } }), "cloud.chooseSync");
 });
 
 test("expired grants prompt restart and unknown server errors stay private", () => {

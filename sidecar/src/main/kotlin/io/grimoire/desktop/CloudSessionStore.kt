@@ -45,6 +45,18 @@ internal sealed class CloudSessionStoreException(message: String) : IOException(
 internal const val CLOUD_SESSION_SERVICE = "io.grimoire.desktop.cloud-session"
 
 /**
+ * The store entry for the library in [data], the folder given with `--data`. The installed app, with
+ * no such folder, keeps `default`. Any other folder gets an entry of its own, so a second copy of the
+ * app never restores, replaces or revokes the session of the installed one.
+ */
+internal fun cloudSessionAccount(data: Path?): String {
+    if (data == null) return "default"
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(data.toAbsolutePath().normalize().toString().toByteArray(Charsets.UTF_8))
+    return "data-" + digest.take(16).joinToString("") { "%02x".format(it) }
+}
+
+/**
  * The store of this operating system: the Keychain on macOS, a DPAPI-protected file in [localData] on
  * Windows, and the Secret Service elsewhere. [account] separates sessions that must not share an entry.
  * Opening a store touches nothing; a missing keyring shows at the first call.

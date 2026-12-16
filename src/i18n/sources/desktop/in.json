@@ -146,5 +146,6 @@
   "cloud.restart": "Waktu masuk habis. Silakan masuk lagi.",
   "cloud.denied": "Akses ditolak.",
   "cloud.limited": "Terlalu banyak percobaan. Coba lagi nanti.",
-  "cloud.unavailable": "Layanan masuk tidak tersedia. Coba lagi nanti."
+  "cloud.unavailable": "Layanan masuk tidak tersedia. Coba lagi nanti.",
+  "cloud.chooseSync": "Pilih cara sinkronisasi"
 }

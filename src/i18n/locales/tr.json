@@ -270,6 +270,7 @@
   "cloud.waiting": "Tarayıcı bekleniyor…",
   "cloud.expired": "Oturumun sona erdi",
   "cloud.syncNow": "Şimdi eşitle",
+  "cloud.chooseSync": "Senkronizasyon yöntemini seç",
   "cloud.signOut": "Oturumu kapat",
   "cloud.mismatch": "Bu kitaplık başka bir hesapla eşitlenmişti",
   "cloud.choice": "Bu hesapla da eşitlensin mi? Romanları, kategorileri ve okunan bölümleri bu hesaba eklenir. Ya da olduğu gibi bırakmak için oturumu kapat.",

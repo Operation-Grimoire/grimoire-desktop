@@ -1,7 +1,9 @@
 package io.grimoire.desktop
 
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.combine
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The only projection of native account state sent to the webview. */
 internal class CloudAccountRpc(private val auth: CloudAuthService, private val sync: DesktopSync) {
@@ -16,7 +18,8 @@ internal class CloudAccountRpc(private val auth: CloudAuthService, private val s
             .put("signingIn", identity.signingIn)
             .put("error", identity.error)
             .put("syncStatus", when {
-                !signedIn -> "off"
+                // Also when sign-out could not remove the session from the secret store: nothing syncs.
+                !signedIn || status is SyncStatus.Off -> "off"
                 status is SyncStatus.Syncing -> "syncing"
                 status is SyncStatus.Synced -> "synced"
                 status is SyncStatus.Failed -> "failed"
@@ -35,7 +38,9 @@ internal class CloudAccountRpc(private val auth: CloudAuthService, private val s
         when (method) {
             "startCloudSignIn" -> auth.start()
             "cancelCloudSignIn" -> auth.cancel()
-            "signOutCloud" -> if (auth.current() != null) sync.signOutCleanup(unregisterBestEffort = false)
+            // The account forgets this computer too, if the service answers within a few seconds:
+            // the next sign-in registers it again under a new id.
+            "signOutCloud" -> if (auth.current() != null) sync.signOutCleanup() else auth.forget()
             "syncCloudNow" -> sync.syncNow()
             "resolveCloudAccountSwitch" -> {
                 val question = sync.status.value as? SyncStatus.ChoiceRequired ?: return
@@ -47,5 +52,33 @@ internal class CloudAccountRpc(private val auth: CloudAuthService, private val s
 
     companion object {
         val methods = setOf("startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
+    }
+}
+
+/**
+ * Runs account requests one at a time, in the order they came. One can wait long, for a keyring that
+ * asks to be unlocked or a slow service, so only a few can wait behind it: any more are refused as
+ * busy. A Sync now that is already waiting stands for the next ones too.
+ */
+internal class CloudCommands(capacity: Int = 8) {
+    enum class Submitted { QUEUED, MERGED, BUSY }
+
+    private val queue = Channel<suspend () -> Unit>(capacity)
+    private val syncWaiting = AtomicBoolean(false)
+
+    fun submit(method: String, command: suspend () -> Unit): Submitted {
+        val merges = method == "syncCloudNow"
+        if (merges && !syncWaiting.compareAndSet(false, true)) return Submitted.MERGED
+        val queued = queue.trySend {
+            if (merges) syncWaiting.set(false)
+            command()
+        }.isSuccess
+        if (!queued && merges) syncWaiting.set(false)
+        return if (queued) Submitted.QUEUED else Submitted.BUSY
+    }
+
+    /** Runs the requests until it is cancelled. */
+    suspend fun run() {
+        for (command in queue) command()
     }
 }

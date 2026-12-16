@@ -7,7 +7,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -23,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.math.BigInteger
+import java.net.ConnectException
 import java.net.URI
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -41,13 +41,23 @@ class CloudAuthServiceTest {
     private val opened = CompletableDeferred<HttpUrl>()
     private val store = object : CloudSessionStore {
         @Volatile var saved: String? = null
+        @Volatile var locked = false
         override fun read() = saved
-        override fun write(payload: String) { saved = payload }
-        override fun clear() { saved = null }
+        override fun write(payload: String) {
+            if (locked) throw CloudSessionStoreException.Locked("test")
+            saved = payload
+        }
+        override fun clear() {
+            if (locked) throw CloudSessionStoreException.Locked("test")
+            saved = null
+        }
     }
+    private val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private val pending by lazy { temp.root.toPath().resolve(CloudAuthService.SIGN_OUT_PENDING) }
+    private val expiredAccounts = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     private suspend fun CoroutineScope.auth() = CloudAuthService(this, store, client, online::get,
-        { opened.complete(it.toHttpUrl()) }, base.dropLast(1)).also { it.restore() }
+        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), { expiredAccounts += it }, pending, logged::add).also { it.restore() }
 
     private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     private fun encode(text: String) = encode(text.toByteArray())
@@ -123,7 +133,8 @@ class CloudAuthServiceTest {
         auth.start()
         val url = withTimeout(5000) { opened.await() }
         auth.cancel()
-        assertTrue(runCatching { callback(url) }.isFailure)
+        // Refused, not answered with an error page: the listener is closed.
+        assertThrows(ConnectException::class.java) { callback(url) }
         assertNull(store.saved)
         assertEquals(CloudIdentity(), auth.identity.value)
         assertEquals(0, server.requestCount)
@@ -165,8 +176,8 @@ class CloudAuthServiceTest {
         assertEquals(12, server.requestCount)
     }
 
-    private fun seed() {
-        store.saved = CloudCredentials("reader", "reader@example.org", "Reader", "refresh", token(), System.currentTimeMillis() / 1000 + 20).encode()
+    private fun seed(lifetime: Long = 20) {
+        store.saved = CloudCredentials("reader", "reader@example.org", "Reader", "refresh", token(), System.currentTimeMillis() / 1000 + lifetime).encode()
     }
 
     private fun cognito(action: String): JSONObject {
@@ -216,7 +227,74 @@ class CloudAuthServiceTest {
             assertNull(previous.idToken(false))
             if (mode == "offline") assertEquals(count, server.requestCount)
             else assertEquals("refresh", cognito("RevokeToken").getString("Token"))
+            if (mode == "networkError") {
+                assertEquals(1, logged.size)
+                assertTrue(logged.single().matches(Regex("Cloud sign-out could not revoke the session \\([a-z_]+\\)")))
+            } else assertTrue(logged.isEmpty())
         }
+    }
+
+    @Test fun storageFailureAfterVerifiedExchangeInstallsNothing() = runBlocking {
+        val auth = auth()
+        exchange(token())
+        jwks()
+        store.locked = true
+        auth.start()
+        callback(withTimeout(5000) { opened.await() })
+        val identity = withTimeout(5000) { auth.identity.first { !it.signingIn } }
+        assertEquals(CloudIdentity(error = "storage"), identity)
+        assertNull(auth.current())
+        assertNull(auth.session.value)
+        assertNull(store.saved)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun transientRefreshFailureKeepsTheSession() = runBlocking {
+        seed()
+        val auth = auth()
+        val session = auth.current()!!
+        val saved = store.saved
+        enqueue("""{"__type":"InternalErrorException"}""", 503)
+        val failure = assertThrows(AuthFailure::class.java) { runBlocking { session.idToken(true) } }
+        assertNotEquals("expired", failure.reason)
+        assertSame(session, auth.current())
+        assertEquals(saved, store.saved)
+        assertEquals(CloudIdentity("reader@example.org", "Reader"), auth.identity.value)
+        assertTrue(expiredAccounts.isEmpty())
+        assertEquals("REFRESH_TOKEN_AUTH", cognito("InitiateAuth").getString("AuthFlow"))
+    }
+
+    @Test fun signOutWithLockedKeyringCanBeRetriedAndIsNeverRestored() = runBlocking {
+        seed()
+        online.set(false)
+        val auth = auth()
+        val saved = store.saved
+        store.locked = true
+        auth.end("reader")
+        assertNull(auth.current())
+        // Still shown, so that Sign out can be tried again.
+        assertEquals(CloudIdentity("reader@example.org", "Reader", error = "clear"), auth.identity.value)
+        assertEquals(saved, store.saved)
+        assertTrue(java.nio.file.Files.exists(pending))
+
+        // Starting again while the keyring stays locked restores nothing.
+        val restarted = auth()
+        assertNull(restarted.current())
+        assertEquals("clear", restarted.identity.value.error)
+
+        store.locked = false
+        val library = LocalLibrary(temp.newFolder().toPath())
+        val model = desktopReaderModel(library, "1.6.0", online)
+        try {
+            CloudAccountRpc(auth, DesktopSync(auth, library, model, online, "test")).dispatch("signOutCloud", JSONObject())
+        } finally {
+            model.close()
+        }
+        assertNull(store.saved)
+        assertEquals(CloudIdentity(), auth.identity.value)
+        assertFalse(java.nio.file.Files.exists(pending))
+        assertNull(auth().current())
+        assertEquals(0, server.requestCount)
     }
 
     @Test fun accountSwitchWaitsForTheRightDialogAndExpiryRemovesTriggers() = runBlocking {
@@ -266,9 +344,14 @@ class CloudAuthServiceTest {
         val job = launch(Dispatchers.Default) { sync.run() }
         try {
             val rpc = CloudAccountRpc(auth, sync)
+            // Sync has seen that nobody is signed in.
+            withTimeout(5000) { sync.signedOutPasses.first { it >= 1 } }
+            val seen = sync.signedOutPasses.value
             rpc.dispatch("syncCloudNow", JSONObject())
             sync.focused()
-            delay(150)
+            // A choice that is not open still pauses sync, which then looks again at who is signed in: after both requests.
+            sync.choose(AccountSwitch("previous", "reader", 1, 0), AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT)
+            withTimeout(5000) { sync.signedOutPasses.first { it > seen } }
             assertNull(auth.current())
             assertEquals("off", rpc.state.first().getString("syncStatus"))
             assertEquals(0, server.requestCount)
@@ -276,6 +359,99 @@ class CloudAuthServiceTest {
         } finally {
             job.cancelAndJoin()
             model.close()
+        }
+    }
+
+    @Test fun replacingNeedsConsentToWhatTheLibraryHoldsNow() = runBlocking {
+        seed()
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        rows.save(Book(1))
+        rows.exec("INSERT INTO settings(name, value) VALUES ('last_synced_account', 'previous')")
+        val model = desktopReaderModel(rows.library, "1.6.0", online)
+        val auth = CloudAuthService(this, store, client, online::get, endpoint = base.dropLast(1),
+            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) })
+        auth.restore()
+        val sync = DesktopSync(auth, rows.library, model, online, "test")
+        val rpc = CloudAccountRpc(auth, sync)
+        val job = launch(Dispatchers.Default) { sync.run() }
+        try {
+            val first = withTimeout(5000) { rpc.state.first { it.has("accountMismatch") } }.getJSONObject("accountMismatch")
+            assertEquals(1, first.getInt("novels"))
+            // A book arrives after the user saw the question.
+            rows.save(Book(2))
+            rpc.dispatch("resolveCloudAccountSwitch", JSONObject().put("id", first.getString("id")).put("choice", "REPLACE_LOCAL_LIBRARY"))
+            assertEquals(2, rows.novels().size)
+            val asked = withTimeout(5000) {
+                rpc.state.first { it.optJSONObject("accountMismatch")?.getString("id").let { id -> id != null && id != first.getString("id") } }
+            }.getJSONObject("accountMismatch")
+            assertEquals(2, asked.getInt("novels"))
+            assertEquals(0, server.requestCount)
+
+            // Sync now asks again too, with the counts of now.
+            rows.save(Book(3))
+            rpc.dispatch("syncCloudNow", JSONObject())
+            val current = withTimeout(5000) {
+                rpc.state.first { it.optJSONObject("accountMismatch")?.getInt("novels") == 3 }
+            }.getJSONObject("accountMismatch")
+            assertEquals(0, server.requestCount)
+
+            // Confirmed for what it holds: the library goes before anything is synced.
+            enqueue("""{"__type":"NotAuthorizedException"}""", 400)
+            rpc.dispatch("resolveCloudAccountSwitch", JSONObject().put("id", current.getString("id")).put("choice", "REPLACE_LOCAL_LIBRARY"))
+            assertTrue(rows.novels().isEmpty())
+            withTimeout(5000) { auth.identity.first { it.error == "expired" } }
+            assertEquals("reader", rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'"))
+            assertEquals(1, server.requestCount)
+            assertEquals("REFRESH_TOKEN_AUTH", cognito("InitiateAuth").getString("AuthFlow"))
+        } finally {
+            job.cancelAndJoin()
+            model.close()
+        }
+    }
+
+    @Test fun signingOutUnregistersThisComputer() = runBlocking {
+        seed(lifetime = 3600)
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        rows.exec("INSERT INTO sync_state (id, account, deviceId, fullResync, generation) VALUES (1, 'reader', 'dev_here', 0, 0)")
+        val model = desktopReaderModel(rows.library, "1.6.0", online)
+        val auth = auth()
+        try {
+            server.enqueue(MockResponse().setResponseCode(204))
+            enqueue("{}")
+            CloudAccountRpc(auth, DesktopSync(auth, rows.library, model, online, "test")).dispatch("signOutCloud", JSONObject())
+            val delete = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals("DELETE /v1/devices/dev_here", "${delete.method} ${delete.path}")
+            assertEquals("refresh", cognito("RevokeToken").getString("Token"))
+            assertNull(auth.current())
+            assertNull(store.saved)
+            assertEquals(0L, rows.long("SELECT COUNT(*) FROM sync_state"))
+        } finally {
+            model.close()
+        }
+    }
+
+    @Test fun accountCommandsAreBoundedAndSyncNowMerges() = runBlocking {
+        val commands = CloudCommands(capacity = 2)
+        val release = CompletableDeferred<Unit>()
+        val ran = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val worker = launch(Dispatchers.Default) { commands.run() }
+        try {
+            val started = CompletableDeferred<Unit>()
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("signOutCloud") { started.complete(Unit); release.await(); ran += "signOut" })
+            withTimeout(5000) { started.await() }
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("syncCloudNow") { ran += "sync" })
+            assertEquals(CloudCommands.Submitted.MERGED, commands.submit("syncCloudNow") { ran += "sync" })
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("startCloudSignIn") { ran += "start" })
+            assertEquals(CloudCommands.Submitted.BUSY, commands.submit("cancelCloudSignIn") { ran += "cancel" })
+            assertEquals(CloudCommands.Submitted.MERGED, commands.submit("syncCloudNow") { ran += "sync" })
+            release.complete(Unit)
+            withTimeout(5000) { while (ran.size < 3) kotlinx.coroutines.yield() }
+            assertEquals(listOf("signOut", "sync", "start"), ran)
+            // Once the waiting one has started, another can wait behind whatever runs.
+            assertEquals(CloudCommands.Submitted.QUEUED, commands.submit("syncCloudNow") { ran += "sync" })
+            withTimeout(5000) { while (ran.size < 4) kotlinx.coroutines.yield() }
+        } finally {
+            worker.cancelAndJoin()
         }
     }
 

@@ -118,6 +118,7 @@ npm run tauri dev
 - The address must be `127.0.0.1`, `localhost` or `[::1]`, with no path. Any other address turns sync off, and the log says why.
 - The token is read from its file before each request: never from the command line or the environment, and it is never logged. A file that is missing or empty turns sync off.
 - Each install with its own `GRIMOIRE_DATA_DIR` is another device of the same account, `local-dev`.
+- Without these variables, an install with its own `GRIMOIRE_DATA_DIR` keeps its own Grimoire Cloud sign-in. It never uses, replaces or signs out the installed app's sign-in.
 
 ## Releasing
 

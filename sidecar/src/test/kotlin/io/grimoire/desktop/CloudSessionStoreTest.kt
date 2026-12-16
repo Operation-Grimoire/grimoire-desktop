@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -210,5 +211,15 @@ class CloudSessionStoreTest {
 
     @Test fun `a build has cloud sign-in only when it was asked for`() {
         assertEquals(System.getProperty("grimoire.cloudAuth") == "true", HostRuntime.cloudAuth)
+    }
+
+    @Test fun eachDataFolderHasItsOwnEntry() {
+        assertEquals("default", cloudSessionAccount(null))
+        val one = cloudSessionAccount(folder.root.toPath().resolve("a"))
+        assertTrue(one.matches(Regex("data-[0-9a-f]{32}")))
+        assertEquals(one, cloudSessionAccount(folder.root.toPath().resolve("b/../a")))
+        assertNotEquals(one, cloudSessionAccount(folder.root.toPath().resolve("b")))
+        // A name every store takes.
+        cloudSessionStore(one, localData = folder.root.toPath(), osName = "Windows 11")
     }
 }

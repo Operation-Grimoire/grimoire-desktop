@@ -126,6 +126,15 @@ class LoopbackAuthServerTest {
         assertEquals("real", (listener.await(5.seconds) as SignInCallback.Authorized).code)
     }
 
+    @Test fun `a callback before the state is known is refused`() = runBlocking {
+        val listener = LoopbackAuthServer.signIn()
+        assertEquals(400, request("${listener.redirectUri}?code=early&state=mine").status)
+        assertEquals(400, request("${listener.redirectUri}?error=access_denied&state=mine").status)
+        listener.expect("mine")
+        assertEquals(200, request("${listener.redirectUri}?code=real&state=mine").status)
+        assertEquals("real", (listener.await(5.seconds) as SignInCallback.Authorized).code)
+    }
+
     /** Connections that begin a request and never finish it. */
     private fun stall(port: Int) = List(4) {
         Socket("127.0.0.1", port).apply { getOutputStream().apply { write("GET /call".toByteArray()); flush() } }

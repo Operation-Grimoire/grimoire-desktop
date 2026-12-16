@@ -147,5 +147,6 @@
   "cloud.restart": "O login expirou. Entre novamente.",
   "cloud.denied": "Acesso negado.",
   "cloud.limited": "Muitas tentativas. Tente novamente mais tarde.",
-  "cloud.unavailable": "Serviço de login indisponível. Tente novamente mais tarde."
+  "cloud.unavailable": "Serviço de login indisponível. Tente novamente mais tarde.",
+  "cloud.chooseSync": "Escolher como sincronizar"
 }

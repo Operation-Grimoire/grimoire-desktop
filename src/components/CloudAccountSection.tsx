@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { openExternalUrl, rpc } from "../api/client";
 import { currentLang, useI18n } from "../i18n";
-import { cloudError, cloudStatus, type CloudAccount } from "../utils/cloudAccount";
+import { cloudError, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -45,9 +45,13 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
       <div className="mt-3 flex flex-wrap gap-2">
         {account.email ? (
           <>
-            <button className={primary} disabled={busy || offline || account.syncStatus === "syncing"}
-              onClick={() => mismatch ? setDismissed(undefined) : void act("syncCloudNow")}>
-              {t("cloud.syncNow")}
+            <button className={primary} disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
+              onClick={() => {
+                // With a choice open, the sidecar asks it again with the counts of now, under a new id.
+                setDismissed(undefined);
+                void act("syncCloudNow");
+              }}>
+              {t(cloudSyncLabel(account))}
             </button>
             <button className={secondary} onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}>
               {t("cloud.manage")}

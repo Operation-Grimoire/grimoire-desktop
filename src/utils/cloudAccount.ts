@@ -31,6 +31,14 @@ export function cloudError(reason: string): MessageKey {
   }
 }
 
+/**
+ * The main account button. While the library waits for an account choice it asks the sidecar to
+ * ask again, with what the library holds now, instead of syncing.
+ */
+export function cloudSyncLabel(account: CloudAccount): MessageKey {
+  return account.accountMismatch ? "cloud.chooseSync" : "cloud.syncNow";
+}
+
 export function cloudStatus(account: CloudAccount, offline: boolean, lang: string, t: Translate): string {
   if (account.loading) return t("common.loading");
   if (account.signingIn) return t("cloud.waiting");

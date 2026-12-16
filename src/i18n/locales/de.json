@@ -270,6 +270,7 @@
   "cloud.waiting": "Warte auf den Browser…",
   "cloud.expired": "Deine Anmeldung ist abgelaufen",
   "cloud.syncNow": "Jetzt synchronisieren",
+  "cloud.chooseSync": "Synchronisierung wählen",
   "cloud.signOut": "Abmelden",
   "cloud.mismatch": "Diese Bibliothek wurde mit einem anderen Konto synchronisiert",
   "cloud.choice": "Auch mit diesem Konto synchronisieren? Ihre Romane, Kategorien und gelesenen Kapitel werden diesem Konto hinzugefügt. Oder melde dich ab, um sie unverändert zu lassen.",

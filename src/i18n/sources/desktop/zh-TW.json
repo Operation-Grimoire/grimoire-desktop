@@ -141,10 +141,11 @@
   "theme.light": "淺色",
   "theme.system": "跟隨系統",
   "cloud.manage": "管理帳戶",
-  "cloud.replace": "取代本機書庫",
-  "cloud.warning": "同步前將刪除本機書庫、書架與閱讀紀錄。小說 {novels} 本，匯入的書籍 {imported} 本。原始檔案將保留。",
+  "cloud.replace": "取代本機書櫃",
+  "cloud.warning": "同步前將刪除本機書櫃、書架與閱讀紀錄。小說 {novels} 本，匯入的書籍 {imported} 本。原始檔案將保留。",
   "cloud.restart": "登入已逾時，請重新登入。",
   "cloud.denied": "存取遭拒。",
   "cloud.limited": "嘗試次數過多，請稍後再試。",
-  "cloud.unavailable": "登入服務無法使用，請稍後再試。"
+  "cloud.unavailable": "登入服務無法使用，請稍後再試。",
+  "cloud.chooseSync": "選擇同步方式"
 }

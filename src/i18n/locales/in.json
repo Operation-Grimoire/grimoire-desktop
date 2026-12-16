@@ -258,6 +258,7 @@
   "cloud.waiting": "Menunggu browser…",
   "cloud.expired": "Sesi masuk Anda telah berakhir",
   "cloud.syncNow": "Sinkronkan sekarang",
+  "cloud.chooseSync": "Pilih cara sinkronisasi",
   "cloud.signOut": "Keluar",
   "cloud.mismatch": "Pustaka ini pernah disinkronkan dengan akun lain",
   "cloud.choice": "Sinkronkan juga dengan akun ini? Novel, kategori, dan bab yang sudah dibaca akan ditambahkan ke akun ini. Atau keluar untuk membiarkannya apa adanya.",

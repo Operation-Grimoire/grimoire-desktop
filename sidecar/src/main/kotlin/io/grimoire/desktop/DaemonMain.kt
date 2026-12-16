@@ -105,15 +105,18 @@ fun main(args: Array<String>) {
 
     val local = syncAccounts(System.getenv())
     val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
-        CloudAuthService(daemonScope, cloudSessionStore(), CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
-            expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) })
+        // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
+        val store = cloudSessionStore(cloudSessionAccount(options["--data"]?.let(Paths::get)))
+        CloudAuthService(daemonScope, store, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
+            expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) },
+            signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
     } else null
     val sync = DesktopSync(auth ?: local, library, model, networkEnabled, options["--app-version"] ?: "dev")
     val cloud = auth?.let { CloudAccountRpc(it, sync) }
-    val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    val commands = CloudCommands()
     val cloudJob = daemonScope.launch {
         auth?.restore()
-        for (command in commands) command()
+        commands.run()
     }
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
@@ -189,10 +192,14 @@ fun main(args: Array<String>) {
                 }
             }
             if (cloud != null && method in CloudAccountRpc.methods) {
-                commands.trySend {
-                    val ok = runCatching { cloud.dispatch(method, params) }.isSuccess
+                fun reply(ok: Boolean, error: String) {
                     if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", ok)
-                        .put("error", if (ok) null else "Unknown sidecar error"))
+                        .put("error", if (ok) null else error))
+                }
+                when (commands.submit(method) { reply(runCatching { cloud.dispatch(method, params) }.isSuccess, "Unknown sidecar error") }) {
+                    CloudCommands.Submitted.QUEUED -> {}
+                    CloudCommands.Submitted.MERGED -> reply(true, "")
+                    CloudCommands.Submitted.BUSY -> reply(false, "busy")
                 }
                 continue
             }
