@@ -102,6 +102,8 @@ class SyncSchedulerTest {
         }
 
         fun focus() { scheduler.focused(); scope.runCurrent() }
+        fun open() { scheduler.opened(); scope.runCurrent() }
+        fun pause() { scheduler.readingPaused(); scope.runCurrent() }
 
         /** Moves to this second, and runs what is due by then. */
         fun until(second: Long) { scope.advanceTimeBy(second * 1000 - scope.currentTime); scope.runCurrent() }
@@ -163,6 +165,174 @@ class SyncSchedulerTest {
         // The five minutes count from the last sync.
         run.until(340)
         assertEquals(listOf(0L, 40L, 340L), run.syncs)
+    }
+
+    @Test fun openingANovelSyncsUnlessTheLastWasJustNow() = runTest {
+        val run = Run(this)
+        run.until(20)
+        run.open()
+        assertEquals(listOf(0L), run.syncs)
+        run.until(100)
+        run.open()
+        assertEquals(listOf(0L, 100L), run.syncs)
+        // Switching novels, or coming back to the window, right after asks nothing more.
+        for (second in 101L..129L) { run.until(second); run.open(); run.focus() }
+        assertEquals(listOf(0L, 100L), run.syncs)
+        run.until(130)
+        run.open()
+        assertEquals(listOf(0L, 100L, 130L), run.syncs)
+    }
+
+    @Test fun openingANovelDuringASyncIsAnsweredByIt() = runTest {
+        val run = Run(this)
+        val answer = CompletableDeferred<SyncReport>()
+        run.until(100)
+        run.sync = { answer.await() }
+        run.focus()
+        run.until(105)
+        run.open()
+        run.focus()
+        run.until(110)
+        run.sync = { SyncReport() }
+        answer.complete(SyncReport())
+        run.until(139)
+        assertEquals(listOf(0L, 100L), run.syncs)
+    }
+
+    @Test fun openingANovelSignedOutOrOfflineDoesNothing() = runTest {
+        val offline = Run(this)
+        offline.until(100)
+        offline.online.value = false
+        runCurrent()
+        offline.write(LocalChange.CHAPTERS)
+        offline.until(200)
+        offline.open()
+        offline.pause()
+        offline.until(290)
+        assertEquals(listOf(0L), offline.syncs)
+        assertEquals(emptyList<String>(), offline.logged)
+        // Online again: one sync takes it all.
+        offline.online.value = true
+        runCurrent()
+        offline.until(330)
+        assertEquals(listOf(0L, 290L), offline.syncs)
+
+        val out = Run(this, session = null)
+        out.open()
+        out.pause()
+        out.focus()
+        out.until(900)
+        assertEquals(emptyList<String>(), out.events)
+        assertEquals(emptyList<String>(), out.logged)
+    }
+
+    @Test fun aPauseInReadingSendsTheChaptersSoonButNotTooSoon() = runTest {
+        val run = Run(this)
+        run.until(100)
+        run.write(LocalChange.CHAPTERS)
+        run.until(106)
+        run.pause()
+        assertEquals(listOf(0L, 106L), run.syncs)
+        // The next pause waits out the gap after that sync.
+        run.until(110)
+        run.write(LocalChange.CHAPTERS)
+        run.until(116)
+        run.pause()
+        run.until(135)
+        assertEquals(listOf(0L, 106L), run.syncs)
+        // More reading and more pauses meanwhile do not put it off.
+        run.write(LocalChange.CHAPTERS)
+        run.pause()
+        run.until(136)
+        assertEquals(listOf(0L, 106L, 136L), run.syncs)
+        // A pause with nothing waiting sends nothing.
+        run.until(200)
+        run.pause()
+        run.until(435)
+        assertEquals(listOf(0L, 106L, 136L), run.syncs)
+        run.until(436)
+        assertEquals(listOf(0L, 106L, 136L, 436L), run.syncs)
+    }
+
+    @Test fun aPauseBringsChaptersForwardAndLeavesAnEditAlone() = runTest {
+        val run = Run(this)
+        run.until(100)
+        run.focus()
+        assertEquals(listOf(0L, 100L), run.syncs)
+        // The pause brings the minute forward to the gap after the last sync.
+        run.write(LocalChange.CHAPTERS)
+        run.pause()
+        run.until(130)
+        assertEquals(listOf(0L, 100L, 130L), run.syncs)
+        run.until(200)
+        run.pause()
+        run.write(LocalChange.EDIT)
+        run.until(205)
+        assertEquals(listOf(0L, 100L, 130L, 205L), run.syncs)
+    }
+
+    @Test fun aPauseThatComesBeforeItsWriteStillSendsIt() = runTest {
+        val run = Run(this)
+        run.until(100)
+        run.pause()
+        assertEquals(listOf(0L), run.syncs)
+        run.until(101)
+        run.write(LocalChange.CHAPTERS)
+        assertEquals(listOf(0L, 101L), run.syncs)
+        // That sync answered the pause: the next chapters wait their minute again.
+        run.until(150)
+        run.write(LocalChange.CHAPTERS)
+        run.until(209)
+        assertEquals(listOf(0L, 101L), run.syncs)
+        run.until(210)
+        assertEquals(listOf(0L, 101L, 210L), run.syncs)
+    }
+
+    @Test fun aPauseHonoursTheTimeTheServiceAskedFor() = runTest {
+        val run = Run(this)
+        run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "busy", retryAfterSeconds = 90) }
+        run.until(40)
+        run.focus()
+        run.sync = { SyncReport() }
+        run.until(50)
+        run.write(LocalChange.CHAPTERS)
+        run.pause()
+        run.until(129)
+        assertEquals(listOf(0L, 40L), run.syncs)
+        run.until(130)
+        assertEquals(listOf(0L, 40L, 130L), run.syncs)
+    }
+
+    @Test fun onlyALibraryNovelOpenAWhileAsksForSync() = runTest {
+        fun book(url: String, favorite: Boolean = true) = SavedBook(
+            key = NovelKey(1L, url), novel = Novel(url, "Title", Language.EN, initialized = true),
+            chapters = listOf(Chapter("$url/1", "Chapter 1", 0L, 1f)), favorite = favorite,
+        )
+        val a = book("/a")
+        val states = MutableStateFlow(ReaderState())
+        val asked = ArrayList<Long>()
+        backgroundScope.launch { watchOpenedNovels(states, 1_000) { asked += currentTime } }
+        runCurrent()
+        fun show(state: ReaderState, at: Long) { advanceTimeBy(at - currentTime); runCurrent(); states.value = state; runCurrent() }
+
+        show(ReaderState(view = View.BOOK, book = a), 10_000)
+        show(ReaderState(view = View.READER, book = a), 10_500)
+        show(ReaderState(view = View.READER, book = a, chapter = a.chapters.first()), 10_700)
+        advanceTimeBy(5_000); runCurrent()
+        // The same novel from its page to its reader asks once, a second after it opened.
+        assertEquals(listOf(11_000L), asked)
+        // Passing through a novel on the way elsewhere asks nothing.
+        show(ReaderState(view = View.LIBRARY), 20_000)
+        show(ReaderState(view = View.BOOK, book = book("/b")), 21_000)
+        show(ReaderState(view = View.LIBRARY), 21_500)
+        // A novel outside the library asks nothing.
+        show(ReaderState(view = View.BOOK, book = book("/c", favorite = false)), 22_000)
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals(listOf(11_000L), asked)
+        show(ReaderState(view = View.BOOK, book = a), 30_000)
+        advanceTimeBy(5_000); runCurrent()
+        assertEquals(listOf(11_000L, 31_000L), asked)
+        assertNull(openedNovel(ReaderState(view = View.LIBRARY, book = a)))
     }
 
     @Test fun aChangeSyncsSoonAndMoreOfThemDoNotPutItOff() = runTest {

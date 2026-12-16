@@ -46,8 +46,10 @@ internal enum class LocalChange {
 internal data class SyncTimes(
     /** Between the end of a sync and the next, when nothing asks for one sooner. */
     val ordinary: Long = 5 * 60_000L,
-    /** Coming back to the window starts no sync this soon after the last. */
+    /** Coming back to the window, or opening a novel of the library, starts no sync this soon after the last. */
     val focusGap: Long = 30_000L,
+    /** A pause in reading sends the chapters read so far, but no sooner than this after the last sync. */
+    val reading: Long = 30_000L,
     /** From the first chapter change, so that a chapter read and the next one go together. */
     val chapters: Long = 60_000L,
     /** From the first other change, so that a few made in a row go together. */
@@ -117,6 +119,7 @@ internal class SyncScheduler(
     private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.WARNING, "Sync failed ($it)") },
 ) {
     private val focus = MutableStateFlow(0L)
+    private val reading = MutableStateFlow(0L)
     private val manual = MutableStateFlow(0L)
     private val idle = MutableStateFlow(0L)
 
@@ -152,6 +155,15 @@ internal class SyncScheduler(
 
     /** The window has focus again. */
     fun focused() = focus.update { it + 1 }
+
+    /** A novel of the library was opened: what other devices read of it is wanted, as on [focused]. */
+    fun opened() = focused()
+
+    /**
+     * The reader has stood still a while. Chapter changes that wait go sooner than [SyncTimes.chapters]
+     * would send them, but no sooner than [SyncTimes.reading] after the last sync. Nothing waits: nothing goes.
+     */
+    fun readingPaused() = reading.update { it + 1 }
     fun syncNow() = manual.update { it + 1 }
 
     /** The syncs of a session are under way, and a [syncNow] reaches them. */
@@ -232,9 +244,10 @@ internal class SyncScheduler(
         }
     }
 
-    private data class Signals(val online: Boolean, val focus: Long, val writes: Long, val manual: Long)
+    private data class Signals(val online: Boolean, val focus: Long, val reading: Long, val writes: Long, val manual: Long)
 
-    private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> = combine(online, focus, writes, manual, ::Signals).stateIn(scope)
+    private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> =
+        combine(online, focus, reading, writes, manual, ::Signals).stateIn(scope)
 
     /** The syncs of one session, one after another. */
     private inner class Turns(private val session: SyncSession, private val client: SyncClient, private val signals: StateFlow<Signals>) {
@@ -256,6 +269,9 @@ internal class SyncScheduler(
         /** The service asked to be left alone until then, whatever happens here. */
         private var heldUntil = Long.MIN_VALUE
 
+        /** The reader paused since the last sync: chapter changes go at [readingDue]. */
+        private var readingPaused = false
+
         private var retryAfter = times.retry
         private val syncing = Failures()
         private val looking = Failures()
@@ -275,6 +291,10 @@ internal class SyncScheduler(
                     if (change.online && !seen.online && !refused) due = soonest()
                     if (change.manual != seen.manual) due = soonest()
                     if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = soonest()
+                    if (change.reading != seen.reading) {
+                        readingPaused = true
+                        changesDue = changesDue?.let { minOf(it, readingDue()) }
+                    }
                     if (change.writes != seen.writes) look()
                     seen = change
                     continue
@@ -289,6 +309,8 @@ internal class SyncScheduler(
 
         private fun soonest() = maxOf(clock(), heldUntil)
 
+        private fun readingDue() = maxOf(soonest(), (ended ?: Long.MIN_VALUE / 2) + times.reading)
+
         private suspend fun look() {
             val change = try {
                 waiting().also { looking.report(null) }
@@ -299,10 +321,10 @@ internal class SyncScheduler(
                 looking.report(failure)
                 return
             }
-            val at = clock() + when (change) {
+            val at = when (change) {
                 null -> { changesDue = null; return }
-                LocalChange.CHAPTERS -> times.chapters
-                LocalChange.EDIT -> times.edit
+                LocalChange.CHAPTERS -> (clock() + times.chapters).let { if (readingPaused) minOf(it, readingDue()) else it }
+                LocalChange.EDIT -> clock() + times.edit
             }
             // From the first change on: one that follows does not put the sync off.
             changesDue = minOf(changesDue ?: at, at)
@@ -312,6 +334,7 @@ internal class SyncScheduler(
             val owed = unpublished
             unpublished = true
             changesDue = null
+            readingPaused = false
             shown.value = SyncStatus.Syncing
             var report = SyncReport()
             val failure = try {
