@@ -90,6 +90,8 @@ export interface BrowseSource {
   pkg?: string | null;
   /** The source declares its own settings (a ConfigurableSource). */
   configurable?: boolean;
+  /** The source delivers whole books (an EpubSource), so the library counts its novels as EPUB. */
+  epub?: boolean;
 }
 
 /** How a per-source setting is drawn; a password never comes back from the engine. */

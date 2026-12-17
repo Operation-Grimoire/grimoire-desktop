@@ -40,7 +40,8 @@ import type {
   DesktopReaderSettings,
 } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
-import { WindowControls } from "../components/WindowControls";
+import { platform } from "../utils/platform";
+import { WindowControls, useTrafficLights } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
@@ -311,6 +312,7 @@ export function ReaderView({
   const speech = useReadAloud();
   const ttsOpen = Boolean(speech?.open);
 
+  const lights = useTrafficLights();
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
@@ -727,6 +729,8 @@ export function ReaderView({
           chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
         }`}
         style={{
+          paddingLeft: lights ? 76 : undefined,
+          paddingRight: platform === "windows" ? 0 : undefined,
           backgroundColor: palette.barBg,
           borderBottom: `1px solid ${palette.border}`,
         }}
@@ -928,9 +932,8 @@ export function ReaderView({
           >
             {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
-
-          <WindowControls tone={palette.controlTone} />
         </div>
+        <WindowControls tone={palette.controlTone} />
       </header>
 
       {/* Virtualized slide-over Table of Contents drawer */}

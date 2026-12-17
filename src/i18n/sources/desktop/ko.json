@@ -215,5 +215,19 @@
   "downloads.readNamed": "{title} 읽기",
   "downloads.deleteNamed": "{title} 삭제",
   "queue.paused": "일시중지됨",
-  "queue.clearFailed": "실패 항목 지우기"
+  "queue.clearFailed": "실패 항목 지우기",
+  "library.alertsContent": "알림 및 콘텐츠",
+  "library.displayBadges": "표시 및 배지",
+  "library.unreadBadge": "읽지 않음 배지",
+  "library.tabsTotals": "탭 및 합계",
+  "library.statusHint": "클릭하면 포함, 다시 클릭하면 제외",
+  "library.queueAllChapters": "잠기지 않고 아직 저장되지 않은 모든 챕터를 대기열에 추가",
+  "library.goOnlineToDownload": "챕터를 다운로드하려면 온라인으로 전환하세요",
+  "lightbox.save": "이미지 저장",
+  "library.markedRead": {
+    "other": "책 {count}권을 읽음으로 표시했습니다"
+  },
+  "library.markedUnread": {
+    "other": "책 {count}권을 안 읽음으로 표시했습니다"
+  }
 }

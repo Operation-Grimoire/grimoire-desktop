@@ -215,5 +215,19 @@
   "downloads.readNamed": "{title}を読む",
   "downloads.deleteNamed": "{title}を削除",
   "queue.paused": "一時停止中",
-  "queue.clearFailed": "失敗したものを消去"
+  "queue.clearFailed": "失敗したものを消去",
+  "library.alertsContent": "通知とコンテンツ",
+  "library.displayBadges": "表示とバッジ",
+  "library.unreadBadge": "未読バッジ",
+  "library.tabsTotals": "タブと合計",
+  "library.statusHint": "クリックで含める、もう一度で除外",
+  "library.queueAllChapters": "ロックされていない未保存の章をすべてキューに追加",
+  "library.goOnlineToDownload": "章をダウンロードするにはオンラインにしてください",
+  "lightbox.save": "画像を保存",
+  "library.markedRead": {
+    "other": "{count} 冊を既読にしました"
+  },
+  "library.markedUnread": {
+    "other": "{count} 冊を未読にしました"
+  }
 }

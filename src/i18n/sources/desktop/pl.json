@@ -218,5 +218,25 @@
   "downloads.readNamed": "Czytaj {title}",
   "downloads.deleteNamed": "Usuń {title}",
   "queue.paused": "Wstrzymano",
-  "queue.clearFailed": "Wyczyść nieudane"
+  "queue.clearFailed": "Wyczyść nieudane",
+  "library.alertsContent": "Powiadomienia i treści",
+  "library.displayBadges": "Widok i plakietki",
+  "library.unreadBadge": "Plakietka nieprzeczytanych",
+  "library.tabsTotals": "Karty i sumy",
+  "library.statusHint": "Kliknij, aby uwzględnić, ponownie, aby wykluczyć",
+  "library.queueAllChapters": "Dodaj do kolejki wszystkie odblokowane, niezapisane rozdziały",
+  "library.goOnlineToDownload": "Przejdź do trybu online, aby pobrać rozdziały",
+  "lightbox.save": "Zapisz obraz",
+  "library.markedRead": {
+    "one": "Oznaczono {count} książkę jako przeczytaną",
+    "few": "Oznaczono {count} książki jako przeczytane",
+    "many": "Oznaczono {count} książek jako przeczytane",
+    "other": "Oznaczono {count} książki jako przeczytane"
+  },
+  "library.markedUnread": {
+    "one": "Oznaczono {count} książkę jako nieprzeczytaną",
+    "few": "Oznaczono {count} książki jako nieprzeczytane",
+    "many": "Oznaczono {count} książek jako nieprzeczytane",
+    "other": "Oznaczono {count} książki jako nieprzeczytane"
+  }
 }

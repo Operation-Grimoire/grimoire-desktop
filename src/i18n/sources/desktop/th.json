@@ -215,5 +215,19 @@
   "downloads.readNamed": "อ่าน {title}",
   "downloads.deleteNamed": "ลบ {title}",
   "queue.paused": "หยุดชั่วคราว",
-  "queue.clearFailed": "ล้างรายการที่ล้มเหลว"
+  "queue.clearFailed": "ล้างรายการที่ล้มเหลว",
+  "library.alertsContent": "การแจ้งเตือนและเนื้อหา",
+  "library.displayBadges": "การแสดงผลและป้าย",
+  "library.unreadBadge": "ป้ายยังไม่อ่าน",
+  "library.tabsTotals": "แท็บและยอดรวม",
+  "library.statusHint": "คลิกเพื่อรวม คลิกอีกครั้งเพื่อยกเว้น",
+  "library.queueAllChapters": "เพิ่มทุกตอนที่ปลดล็อกและยังไม่ได้บันทึกลงในคิว",
+  "library.goOnlineToDownload": "ออนไลน์เพื่อดาวน์โหลดตอน",
+  "lightbox.save": "บันทึกรูปภาพ",
+  "library.markedRead": {
+    "other": "ทำเครื่องหมายว่าอ่านแล้ว {count} เล่ม"
+  },
+  "library.markedUnread": {
+    "other": "ทำเครื่องหมายว่ายังไม่อ่าน {count} เล่ม"
+  }
 }

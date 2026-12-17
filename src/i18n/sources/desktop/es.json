@@ -216,5 +216,21 @@
   "downloads.readNamed": "Leer {title}",
   "downloads.deleteNamed": "Eliminar {title}",
   "queue.paused": "En pausa",
-  "queue.clearFailed": "Quitar fallidos"
+  "queue.clearFailed": "Quitar fallidos",
+  "library.alertsContent": "Alertas y contenido",
+  "library.displayBadges": "Vista e insignias",
+  "library.unreadBadge": "Insignia de no leídos",
+  "library.tabsTotals": "Pestañas y totales",
+  "library.statusHint": "Haz clic para incluir y otra vez para excluir",
+  "library.queueAllChapters": "Poner en cola los capítulos desbloqueados que aún no están guardados",
+  "library.goOnlineToDownload": "Conéctate a internet para descargar capítulos",
+  "lightbox.save": "Guardar imagen",
+  "library.markedRead": {
+    "one": "{count} libro marcado como leído",
+    "other": "{count} libros marcados como leídos"
+  },
+  "library.markedUnread": {
+    "one": "{count} libro marcado como no leído",
+    "other": "{count} libros marcados como no leídos"
+  }
 }

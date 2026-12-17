@@ -95,7 +95,7 @@ class SourceSessionStatusTest {
             }
             // The rest of a source's entry is unchanged.
             val first = json.getJSONObject(0)
-            assertEquals(setOf("sourceId", "name", "lang", "adult", "web", "hasSessionCookies", "pkg", "configurable"), first.keySet())
+            assertEquals(setOf("sourceId", "name", "lang", "adult", "web", "hasSessionCookies", "pkg", "configurable", "epub"), first.keySet())
             assertEquals("example.com", first.getJSONObject("web").getString("site"))
         }
     }

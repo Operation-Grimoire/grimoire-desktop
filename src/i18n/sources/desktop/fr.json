@@ -216,5 +216,21 @@
   "downloads.readNamed": "Lire {title}",
   "downloads.deleteNamed": "Supprimer {title}",
   "queue.paused": "En pause",
-  "queue.clearFailed": "Effacer les échecs"
+  "queue.clearFailed": "Effacer les échecs",
+  "library.alertsContent": "Alertes et contenu",
+  "library.displayBadges": "Affichage et badges",
+  "library.unreadBadge": "Badge des non lus",
+  "library.tabsTotals": "Onglets et totaux",
+  "library.statusHint": "Cliquez pour inclure, à nouveau pour exclure",
+  "library.queueAllChapters": "Mettre en file tous les chapitres déverrouillés non enregistrés",
+  "library.goOnlineToDownload": "Passez en ligne pour télécharger des chapitres",
+  "lightbox.save": "Enregistrer l’image",
+  "library.markedRead": {
+    "one": "{count} livre marqué comme lu",
+    "other": "{count} livres marqués comme lus"
+  },
+  "library.markedUnread": {
+    "one": "{count} livre marqué comme non lu",
+    "other": "{count} livres marqués comme non lus"
+  }
 }

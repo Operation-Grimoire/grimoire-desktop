@@ -205,6 +205,34 @@ fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn configure_mac_titlebar(window: &mut tauri::utils::config::WindowConfig) {
+    window.decorations = true;
+    window.title_bar_style = tauri::TitleBarStyle::Overlay;
+    window.hidden_title = true;
+    // Wry adds y to the native button height (14pt) to size the title bar.
+    window.traffic_light_position = Some(tauri::utils::config::LogicalPosition {
+        x: 12.0,
+        y: 52.0 - 14.0,
+    });
+}
+
+#[test]
+fn mac_titlebar_preserves_window_geometry() {
+    let mut window = tauri::utils::config::WindowConfig {
+        decorations: false,
+        width: 1240.0,
+        height: 840.0,
+        ..Default::default()
+    };
+    configure_mac_titlebar(&mut window);
+    assert!(window.decorations && window.hidden_title);
+    assert!(matches!(window.title_bar_style, tauri::TitleBarStyle::Overlay));
+    assert_eq!((window.width, window.height), (1240.0, 840.0));
+    let position = window.traffic_light_position.unwrap();
+    assert_eq!((position.x, position.y), (12.0, 38.0));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut builder = tauri::Builder::default();
@@ -213,6 +241,15 @@ pub fn run() {
     if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main_window(app)));
     }
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        if let Some(main) = context.config_mut().app.windows.iter_mut().find(|w| w.label == "main") {
+            configure_mac_titlebar(main);
+        }
+        context
+    };
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -253,7 +290,7 @@ pub fn run() {
             app_update::download_app_update,
             app_update::install_app_update
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Grimoire Desktop");
 
     app.run(|app_handle, event| match event {

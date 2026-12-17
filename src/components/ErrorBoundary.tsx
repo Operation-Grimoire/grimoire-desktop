@@ -1,7 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertCircle, RotateCw } from "lucide-react";
 import { t } from "../i18n";
-import { WindowControls } from "./WindowControls";
+import { WindowDragBar } from "./WindowControls";
 
 interface State {
   error: Error | null;
@@ -22,12 +22,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     if (!this.state.error) return this.props.children;
     return (
       <div className="flex h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-        <div
-          data-tauri-drag-region
-          className="flex h-[48px] shrink-0 items-center justify-end px-3"
-        >
-          <WindowControls />
-        </div>
+        <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
           <h1 className="mt-3 text-[16px] font-semibold">{t("error.title")}</h1>

@@ -215,5 +215,19 @@
   "downloads.readNamed": "阅读 {title}",
   "downloads.deleteNamed": "删除 {title}",
   "queue.paused": "已暂停",
-  "queue.clearFailed": "清除失败项"
+  "queue.clearFailed": "清除失败项",
+  "library.alertsContent": "提醒与内容",
+  "library.displayBadges": "显示与徽标",
+  "library.unreadBadge": "未读徽标",
+  "library.tabsTotals": "标签页与总数",
+  "library.statusHint": "点击包含，再次点击排除",
+  "library.queueAllChapters": "将所有未锁定且尚未保存的章节加入队列",
+  "library.goOnlineToDownload": "请联网后再下载章节",
+  "lightbox.save": "保存图片",
+  "library.markedRead": {
+    "other": "已将 {count} 本书标为已读"
+  },
+  "library.markedUnread": {
+    "other": "已将 {count} 本书标为未读"
+  }
 }

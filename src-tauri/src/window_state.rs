@@ -90,7 +90,11 @@ pub fn save_throttled(app: &AppHandle, window: &WebviewWindow) {
 }
 
 pub fn save(app: &AppHandle, window: &WebviewWindow) {
-    if RESTORING.load(Ordering::SeqCst) || window.is_minimized().unwrap_or(false) {
+    // Fullscreen bounds belong to the display, not the restored window.
+    if RESTORING.load(Ordering::SeqCst)
+        || window.is_minimized().unwrap_or(false)
+        || window.is_fullscreen().unwrap_or(false)
+    {
         return;
     }
     let Some(path) = state_path(app) else {

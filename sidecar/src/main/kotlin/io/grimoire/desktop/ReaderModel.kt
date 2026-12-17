@@ -238,6 +238,8 @@ data class BrowseSource(
     val pkg: String? = null,
     /** The source is a ConfigurableSource, so it has a settings screen. */
     val configurable: Boolean = false,
+    /** The source is an [EpubSource]: its novels are whole books, which the library counts as EPUB. */
+    val epub: Boolean = false,
 )
 
 data class ChapterDownloadProgress(
@@ -501,7 +503,7 @@ class ReaderModel(
         .distinctBy { it.sourceId }
         .map {
             BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source),
-                it.packageName, it.source is ConfigurableSource)
+                it.packageName, it.source is ConfigurableSource, it.source is EpubSource)
         }
         .sortedBy { it.name.lowercase() }
 
