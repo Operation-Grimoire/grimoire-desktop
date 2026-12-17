@@ -50,6 +50,12 @@ application {
 }
 
 tasks.processResources {
+    fun buildSetting(name: String) = providers.gradleProperty(name).orElse(providers.environmentVariable(name))
+        .orElse("").get().trim().takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,128}")) }.orEmpty()
+    val github = buildSetting("GITHUB_OAUTH_CLIENT_ID")
+    val aptabase = buildSetting("APTABASE_APP_KEY")
+    inputs.property("github", github)
+    inputs.property("aptabase", aptabase)
     inputs.property("hostApi", extensionsApiVersion)
     inputs.property("jsonVersion", jsonVersion)
     inputs.property("cloudAuth", cloudAuth)
@@ -57,7 +63,7 @@ tasks.processResources {
     val cloud = cloudAuth.get()
     val jsonCoord = "org.json:json:$jsonVersion"
     filesMatching("host.properties") {
-        expand("apiVersion" to api, "jsonCoordinate" to jsonCoord, "cloudAuth" to cloud)
+        expand("apiVersion" to api, "jsonCoordinate" to jsonCoord, "cloudAuth" to cloud, "github" to github, "aptabase" to aptabase)
     }
 }
 

@@ -369,7 +369,11 @@ impl SidecarManager {
             .unwrap_or_default()
     }
 
-    pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+    pub async fn call(&self, method: &str, params: Value) -> Result<(), String> {
+        self.query(method, params).await.map(|_| ())
+    }
+
+    pub async fn query(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         {

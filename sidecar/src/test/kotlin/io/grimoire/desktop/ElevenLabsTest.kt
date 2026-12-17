@@ -175,9 +175,7 @@ class ElevenLabsTest {
         }, { line ->
             transcript.add(line)
             responses.add(line)
-        }, account, secrets, installNetwork = {
-            // This test loads no extensions. Leave the process-wide source platform to SourcePageUrlTest.
-        })
+        }, account, secrets, githubCredentials = account, installProcessHooks = false)
         assertTrue(transcript.none { key in it })
     }
 

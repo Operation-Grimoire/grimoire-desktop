@@ -104,6 +104,8 @@ jobs:
           chmod +x gradlew
           ./gradlew test installDist --console=plain
         env:
+          GITHUB_OAUTH_CLIENT_ID: ${{ vars.GRIMOIRE_GITHUB_OAUTH_CLIENT_ID }}
+          APTABASE_APP_KEY: ${{ vars.APTABASE_APP_KEY }}
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

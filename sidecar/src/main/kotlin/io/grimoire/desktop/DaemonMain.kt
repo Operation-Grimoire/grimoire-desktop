@@ -75,7 +75,8 @@ internal fun runDaemon(
     writeLine: (String) -> Unit,
     sessionStore: CloudSessionStore,
     speechStore: CloudSessionStore,
-    installNetwork: (DesktopHttpPlatform) -> Unit = SourceNetwork::install,
+    githubCredentials: CloudSessionStore = githubStore(options["--data"]?.let(Paths::get)),
+    installProcessHooks: Boolean = true,
 ) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
         System.getenv("APPDATA") ?: System.getProperty("user.home"),
@@ -85,18 +86,23 @@ internal fun runDaemon(
 
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
+    val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", online = networkEnabled::get)
+    if (installProcessHooks) diagnostics.install()
+    val github = GitHubDevice(daemonScope, githubCredentials, networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
     val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
         sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
-    installNetwork(platform)
+    if (installProcessHooks) SourceNetwork.install(platform)
 
     // The HTTP endpoint answers any local caller, so only the engine's own chapter-image caching uses source cookies.
     val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar) { platform.userAgent }
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
-    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled), listOf(OFFICIAL_REPOSITORY))
+    val verification = ShelfVerification(data.resolve("biometric"), library::hiddenShelfPin)
+    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
         cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
         removeImages = coverProxy::removeImages,
@@ -110,7 +116,6 @@ internal fun runDaemon(
         }
     }
 
-    val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val positionFlushes = Channel<Unit>(Channel.CONFLATED)
     val flushJob = daemonScope.launch {
         for (signal in positionFlushes) {
@@ -140,6 +145,8 @@ internal fun runDaemon(
         auth?.restore()
         commands.run()
     }
+    diagnostics.track(Usage.APP_OPENED)
+    var reading = false
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
         // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
@@ -149,6 +156,8 @@ internal fun runDaemon(
         combine(snapshots, cloud?.state ?: flowOf(null), ::Pair).collectLatest { (snapshot, account) ->
             val (state, challenge, nu) = snapshot
             val client = model.clientState(state)
+            if (!reading && client.view == View.READER && client.historyRecording) diagnostics.track(Usage.READER_OPENED)
+            reading = client.view == View.READER
             val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                 .put("novelUpdates", nu.toJson(client.lockedNovels))
                 .put("cloud", account)
@@ -186,13 +195,47 @@ internal fun runDaemon(
             val method = req.optString("method", "")
             val params = req.optJSONObject("params") ?: JSONObject()
 
+            fun result(action: () -> Any?) {
+                val response = JSONObject().put("type", "response").put("id", id)
+                try {
+                    response.put("result", action()).put("ok", true)
+                } catch (_: Exception) {
+                    response.put("ok", false).put("error", "Settings operation failed")
+                }
+                if (id != null) emit(response)
+            }
             if (method.startsWith("elevenLabs")) {
                 val run = speech.prepare(method, params)
                 daemonScope.launch {
-                    val result = run()
-                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", result))
+                    val reply = run()
+                    result { reply }
                 }
                 continue
+            }
+            when (method) {
+                "githubStatus", "githubStart", "githubCancel", "githubSignOut" -> {
+                    daemonScope.launch { result { github.dispatch(method) } }
+                    continue
+                }
+                "privacyStatus", "privacySet", "uiCrash", "clearReports" -> {
+                    result { diagnostics.dispatch(method, params) }
+                    continue
+                }
+                "shelfChallenge" -> { result { verification.challenge() }; continue }
+                "biometricStatus", "biometricSet" -> {
+                    result {
+                        if (method == "biometricSet") {
+                            verification.configure(params.getBoolean("enabled"), model.state.value.hiddenShelvesUnlocked)
+                        }
+                        verification.enabled()
+                    }
+                    continue
+                }
+                "verifiedShelfUnlock" -> {
+                    result { model.verifiedShelfUnlock(verification, params.getString("challenge")); null }
+                    continue
+                }
+                "installExtension" -> diagnostics.track(Usage.EXTENSION_INSTALL_REQUESTED)
             }
             if (method == "windowFocused") {
                 sync.focused()
