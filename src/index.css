@@ -44,6 +44,7 @@
   /* State */
   --color-destructive: var(--danger);
   --color-destructive-soft: var(--danger-soft);
+  --color-destructive-foreground: var(--danger-fg);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-gold: var(--premium-gold);
@@ -53,6 +54,10 @@
   --color-border: var(--border-hairline);
   --color-border-strong: var(--border-strong);
   --color-input: var(--border-strong);
+  --color-control: var(--control-bg);
+  --color-control-hover: var(--control-bg-hover);
+  --color-control-border: var(--control-border);
+  --color-control-border-hover: var(--control-border-hover);
   --color-ring: var(--accent);
   --color-overlay: rgb(0 0 0 / 0.5);
 
@@ -79,6 +84,7 @@
   --spacing-section: 24px;
 
   /* Elevation for floating surfaces. */
+  --shadow-control: var(--control-shadow);
   --shadow-popover: 0 10px 30px -8px rgb(0 0 0 / 0.45), 0 2px 6px -2px rgb(0 0 0 / 0.3);
 
   --animate-pop-in: popIn 140ms cubic-bezier(0.16, 1, 0.3, 1);
@@ -139,18 +145,26 @@
     --border-hairline: rgba(255, 255, 255, 0.075);
     --border-strong: rgba(255, 255, 255, 0.14);
     --text-primary: #f3f3f7;
-    --text-secondary: #9c9cae;
-    --text-muted: #6c6c80;
+    /* Secondary and muted text stay >= 4.5:1 on every surface (scripts/contrast.test.mjs). */
+    --text-secondary: #b1b1bd;
+    --text-muted: #9090a1;
     --header-glass: rgba(17, 17, 22, 0.8);
     --row-active: rgba(255, 255, 255, 0.085);
     --row-hover: rgba(255, 255, 255, 0.045);
-    --danger: #ef4444;
-    --danger-soft: rgba(239, 68, 68, 0.14);
+    --danger: #f87171;
+    --danger-soft: rgba(248, 113, 113, 0.14);
+    --danger-fg: #450a0a;
     --warn: #f59e0b;
     --warn-soft: rgba(245, 158, 11, 0.14);
     --premium-gold: #f1c75b;
     --premium-gold-soft: rgba(241, 199, 91, 0.15);
     --chart-extensions: #38bdf8;
+    /* Closed drop-down triggers: a lifted, top-lit control surface over whatever card they sit on. */
+    --control-bg: rgba(255, 255, 255, 0.055);
+    --control-bg-hover: rgba(255, 255, 255, 0.09);
+    --control-border: rgba(255, 255, 255, 0.17);
+    --control-border-hover: rgba(255, 255, 255, 0.27);
+    --control-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.4);
     color-scheme: dark;
   }
 
@@ -163,18 +177,24 @@
     --border-hairline: rgba(15, 15, 25, 0.085);
     --border-strong: rgba(15, 15, 25, 0.16);
     --text-primary: #14141b;
-    --text-secondary: #58586c;
-    --text-muted: #7f7f94;
+    --text-secondary: #4a4a57;
+    --text-muted: #616172;
     --header-glass: rgba(255, 255, 255, 0.84);
     --row-active: rgba(15, 15, 25, 0.07);
     --row-hover: rgba(15, 15, 25, 0.04);
-    --danger: #dc2626;
-    --danger-soft: rgba(220, 38, 38, 0.1);
-    --warn: #d97706;
+    --danger: #b91c1c;
+    --danger-soft: rgba(185, 28, 28, 0.1);
+    --danger-fg: #ffffff;
+    --warn: #92400e;
     --warn-soft: rgba(217, 119, 6, 0.12);
     --chart-extensions: #0284c7;
     --premium-gold: #8a6a11;
     --premium-gold-soft: rgba(138, 106, 17, 0.13);
+    --control-bg: #ffffff;
+    --control-bg-hover: #fbfbfd;
+    --control-border: rgba(15, 15, 25, 0.2);
+    --control-border-hover: rgba(15, 15, 25, 0.32);
+    --control-shadow: 0 1px 2px rgba(15, 15, 25, 0.08);
     color-scheme: light;
   }
 
@@ -199,8 +219,8 @@
     --border-hairline: rgba(124, 255, 178, 0.09);
     --border-strong: rgba(124, 255, 178, 0.18);
     --text-primary: #d7e8db;
-    --text-secondary: #98b5a2;
-    --text-muted: #678472;
+    --text-secondary: #a3bdaf;
+    --text-muted: #7d9d8b;
     --header-glass: rgba(7, 16, 11, 0.84);
     --row-active: rgba(124, 255, 178, 0.1);
     --row-hover: rgba(124, 255, 178, 0.05);
@@ -216,6 +236,8 @@
     --bg-surface: #121c26;
     --bg-surface-hover: #192633;
     --bg-elevated: #1c2b3a;
+    --text-secondary: #b1bbc6;
+    --text-muted: #8b9aa8;
     --header-glass: rgba(12, 19, 26, 0.84);
   }
 
@@ -229,6 +251,8 @@
     --bg-surface: #201713;
     --bg-surface-hover: #2a1e19;
     --bg-elevated: #31231d;
+    --text-secondary: #c3b3ac;
+    --text-muted: #a59188;
     --header-glass: rgba(22, 16, 13, 0.84);
   }
 
@@ -242,6 +266,8 @@
     --bg-surface: #152017;
     --bg-surface-hover: #1c2a1f;
     --bg-elevated: #213224;
+    --text-secondary: #afc5b3;
+    --text-muted: #87a58c;
     --header-glass: rgba(14, 21, 15, 0.84);
   }
 
@@ -255,6 +281,8 @@
     --bg-surface: #21161c;
     --bg-surface-hover: #2b1d25;
     --bg-elevated: #33222b;
+    --text-secondary: #c6b1bc;
+    --text-muted: #a98e9c;
     --header-glass: rgba(23, 15, 19, 0.84);
   }
 
@@ -268,6 +296,8 @@
     --bg-surface: #151828;
     --bg-surface-hover: #1d2136;
     --bg-elevated: #222740;
+    --text-secondary: #b4b8c9;
+    --text-muted: #9196ac;
     --header-glass: rgba(14, 16, 27, 0.84);
   }
 
@@ -292,8 +322,8 @@
     --border-hairline: rgba(0, 57, 32, 0.09);
     --border-strong: rgba(0, 57, 32, 0.17);
     --text-primary: #161d17;
-    --text-secondary: #435748;
-    --text-muted: #4c6352;
+    --text-secondary: #394e3e;
+    --text-muted: #4d6654;
     --header-glass: rgba(244, 251, 245, 0.86);
     --row-active: rgba(0, 108, 68, 0.08);
     --row-hover: rgba(0, 108, 68, 0.045);
@@ -309,12 +339,14 @@
     --bg-surface: #e8f0f6;
     --bg-surface-hover: #dde8f0;
     --bg-elevated: #ffffff;
+    --text-secondary: #3e4b55;
+    --text-muted: #53626e;
     --header-glass: rgba(248, 251, 253, 0.86);
   }
 
   [data-theme="light"][data-palette="SUNSET"] {
-    --accent: #b1400d;
-    --accent-strong: #933308;
+    --accent: #a53a0a;
+    --accent-strong: #8a3007;
     --accent-soft: rgba(177, 64, 13, 0.11);
     --accent-fg: #ffffff;
     --bg-sidebar: #f8f2ef;
@@ -322,6 +354,8 @@
     --bg-surface: #f4eae5;
     --bg-surface-hover: #ebded8;
     --bg-elevated: #ffffff;
+    --text-secondary: #51423b;
+    --text-muted: #6b5951;
     --header-glass: rgba(253, 250, 248, 0.86);
   }
 
@@ -335,6 +369,8 @@
     --bg-surface: #e9f1e8;
     --bg-surface-hover: #dde8dc;
     --bg-elevated: #ffffff;
+    --text-secondary: #3a4d38;
+    --text-muted: #4f654c;
     --header-glass: rgba(248, 251, 247, 0.86);
   }
 
@@ -348,6 +384,8 @@
     --bg-surface: #f4e7ec;
     --bg-surface-hover: #ecdbe2;
     --bg-elevated: #ffffff;
+    --text-secondary: #563e47;
+    --text-muted: #70545f;
     --header-glass: rgba(253, 249, 251, 0.86);
   }
 
@@ -361,6 +399,8 @@
     --bg-surface: #eaecf6;
     --bg-surface-hover: #dfe2f0;
     --bg-elevated: #ffffff;
+    --text-secondary: #42465b;
+    --text-muted: #585d75;
     --header-glass: rgba(249, 249, 253, 0.86);
   }
 

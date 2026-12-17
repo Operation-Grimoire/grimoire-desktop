@@ -1,10 +1,11 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Globe2, Search } from "lucide-react";
+import { Check, ChevronsUpDown, Globe2, Search } from "lucide-react";
 import type { BrowseSource } from "../api/types";
 import { hasSourceSession } from "../utils/sourceSession";
 import { ALL_SOURCES, initialPickerIndex, sourcePickerList, type PickerGroup } from "../utils/sourcePicker";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { controlIndicator, controlSurface } from "@/components/ui/control";
 import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
 
@@ -125,12 +126,15 @@ export function SourcePicker({
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
           aria-label={t("browse.selectSource")}
-          className="flex h-8 max-w-[260px] min-w-[180px] cursor-default items-center gap-2 rounded-control border border-border bg-secondary ps-2 pe-2.5 text-meta font-medium text-foreground transition-colors hover:border-border-strong data-[state=open]:border-ring"
+          className={cn(
+            "group flex h-8 max-w-[260px] min-w-[180px] cursor-default items-center gap-2 rounded-control ps-2 pe-2 text-meta font-medium",
+            controlSurface,
+          )}
         >
           {current ? <SourceIcon source={current} src={iconFor(current)} /> : <AllIcon />}
           <span className="min-w-0 flex-1 truncate text-start">{current ? current.name : t("browse.allSources")}</span>
           {current && hasSourceSession(current) && <SessionDot label={t("sourceSession.active")} />}
-          <ChevronDown className="size-3.5 shrink-0 text-faint" />
+          <ChevronsUpDown className={controlIndicator} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[300px] flex-col p-0" onOpenAutoFocus={(e) => e.preventDefault()}>

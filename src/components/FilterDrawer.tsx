@@ -258,7 +258,7 @@ function TriStateRow({ label, value, onChange }: { label: string; value: number;
           value === 1
             ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
             : value === 2
-              ? "border-[var(--danger)] bg-[var(--danger)] text-white"
+              ? "border-[var(--danger)] bg-[var(--danger)] text-[var(--danger-fg)]"
               : "border-[var(--border-strong)]"
         }`}
       >
