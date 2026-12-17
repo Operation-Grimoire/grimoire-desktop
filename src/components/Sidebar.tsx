@@ -1,10 +1,10 @@
 import {
   BellDot,
+  Wifi,
   BookOpen,
   Compass,
   Download,
   History,
-  Keyboard,
   PanelLeftClose,
   PanelLeftOpen,
   Puzzle,
@@ -15,7 +15,9 @@ import {
   Newspaper,
   RefreshCw,
 } from "lucide-react";
-import { useRef, type Ref } from "react";
+import { useRef, type ReactNode, type Ref } from "react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import type { AppUpdate } from "../api/appUpdate";
 import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
@@ -33,10 +35,10 @@ interface SidebarProps {
   activeSection: ViewName;
   compact: boolean;
   onToggleCompact: () => void;
-  onOpenShortcuts: () => void;
   onNavigate: (view: ViewName) => void;
   onToggleIncognito: () => void;
-  onGoOnline: () => void;
+  /** Turns offline mode on or off. */
+  onSetOffline: (offline: boolean) => void;
 }
 
 export function Sidebar({
@@ -45,157 +47,155 @@ export function Sidebar({
   activeSection,
   compact,
   onToggleCompact,
-  onOpenShortcuts,
   onNavigate,
   onToggleIncognito,
-  onGoOnline,
+  onSetOffline,
 }: SidebarProps) {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const installedCount = state.extensionRows.filter(
     (r) => r.status === "INSTALLED" || r.status === "UPDATE",
   ).length;
   const extensionUpdates = state.extensionRows.filter((r) => r.status === "UPDATE").length;
+  // Shortcut numbers keep their long-standing order (see App.tsx), independent of the grouping.
+  const shortcutFor = (view: ViewName): string | undefined => {
+    const order: ViewName[] = state.downloadQueue
+      ? ["LIBRARY", "UPDATES", "DOWNLOADS", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"]
+      : ["LIBRARY", "UPDATES", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"];
+    const i = order.indexOf(view);
+    return i < 0 ? undefined : `${MOD_KEY}+${i + 1}`;
+  };
+  // The sidebar sits on the start edge, so tooltips open toward the content.
+  const tipSide = dir === "rtl" ? "left" : "right";
 
   return (
     <aside
-      className={`flex h-full shrink-0 flex-col border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)] pb-3 transition-[width] duration-150 ${
-        compact ? "w-[60px] px-2" : "w-[228px] px-3"
-      }`}
+      className={cn(
+        "flex h-full shrink-0 flex-col border-e border-border bg-sidebar pb-3 transition-[width] duration-150",
+        compact ? "w-[60px] px-2" : "w-[228px] px-3",
+      )}
     >
       {/* Brand header — native window drag region */}
       <div
         data-tauri-drag-region
-        className={`flex h-[52px] shrink-0 items-center ${compact ? "justify-center" : "gap-2.5 px-1.5"}`}
+        className={cn("flex h-[52px] shrink-0 items-center", compact ? "justify-center" : "gap-2.5 px-1.5")}
       >
         <div
           data-tauri-drag-region
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]"
+          className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"
         >
-          <BookOpen className="h-4 w-4 stroke-[2]" />
+          <BookOpen className="size-4 stroke-[2]" />
         </div>
         {!compact && (
           <>
-            <span
-              data-tauri-drag-region
-              className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]"
-            >
+            <span data-tauri-drag-region className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
               {t("common.appName")}
             </span>
-            <button
-              type="button"
-              title={t("nav.collapseSidebar")}
-              aria-label={t("nav.collapseSidebar")}
-              onClick={onToggleCompact}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-            >
-              <PanelLeftClose className="h-3.5 w-3.5" />
-            </button>
+            <SidebarIconButton label={t("nav.collapseSidebar")} side={tipSide} onClick={onToggleCompact}>
+              <PanelLeftClose className="size-3.5 rtl:-scale-x-100" />
+            </SidebarIconButton>
           </>
         )}
       </div>
 
       {compact && (
-        <button
-          type="button"
-          title={t("nav.expandSidebar")}
-          aria-label={t("nav.expandSidebar")}
-          onClick={onToggleCompact}
-          className="mb-1 flex h-8 w-full items-center justify-center rounded-lg text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-        >
-          <PanelLeftOpen className="h-3.5 w-3.5" />
-        </button>
+        <SidebarIconButton label={t("nav.expandSidebar")} side={tipSide} onClick={onToggleCompact} className="mb-1 w-full">
+          <PanelLeftOpen className="size-3.5 rtl:-scale-x-100" />
+        </SidebarIconButton>
       )}
 
-      {/* Primary reading sections */}
-      <nav aria-label={t("nav.primary")} className="mt-1 flex flex-col gap-0.5">
-        <SidebarItem
-          icon={Library}
-          label={t("nav.library")}
-          tourId="library"
-          shortcut={`${MOD_KEY}+1`}
-          compact={compact}
-          count={state.library.length}
-          active={activeSection === "LIBRARY"}
-          onClick={() => onNavigate("LIBRARY")}
-        />
-        <SidebarItem
-          icon={BellDot}
-          label={t("nav.updates")}
-          tourId="updates"
-          shortcut={`${MOD_KEY}+2`}
-          compact={compact}
-          count={unreadUpdates}
-          spinning={state.libraryUpdate != null}
-          alert={state.updateIssues.some((i) => i.severity === "ERROR")}
-          active={activeSection === "UPDATES"}
-          onClick={() => onNavigate("UPDATES")}
-        />
-        {state.downloadQueue && (
+      <nav aria-label={t("nav.primary")} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <NavGroup label={t("nav.groupRead")} compact={compact} first>
           <SidebarItem
-            icon={Download}
-            label={t("nav.downloads")}
-          tourId="downloads"
-            shortcut={`${MOD_KEY}+3`}
+            icon={Library}
+            label={t("nav.library")}
+            tourId="library"
+            shortcut={shortcutFor("LIBRARY")}
+            side={tipSide}
             compact={compact}
-            count={state.downloadQueue?.queued}
-            alert={Boolean(state.downloadQueue?.failed)}
-            active={activeSection === "DOWNLOADS"}
-            onClick={() => onNavigate("DOWNLOADS")}
+            count={state.library.length}
+            active={activeSection === "LIBRARY"}
+            onClick={() => onNavigate("LIBRARY")}
           />
+          <SidebarItem
+            icon={BellDot}
+            label={t("nav.updates")}
+            tourId="updates"
+            shortcut={shortcutFor("UPDATES")}
+            side={tipSide}
+            compact={compact}
+            count={unreadUpdates}
+            spinning={state.libraryUpdate != null}
+            alert={state.updateIssues.some((i) => i.severity === "ERROR")}
+            active={activeSection === "UPDATES"}
+            onClick={() => onNavigate("UPDATES")}
+          />
+          <SidebarItem
+            icon={History}
+            label={t("nav.history")}
+            tourId="history"
+            shortcut={shortcutFor("HISTORY")}
+            side={tipSide}
+            compact={compact}
+            count={state.history.length}
+            active={activeSection === "HISTORY"}
+            onClick={() => onNavigate("HISTORY")}
+          />
+        </NavGroup>
+
+        <NavGroup label={t("nav.groupDiscover")} compact={compact}>
+          <SidebarItem
+            icon={Compass}
+            label={t("nav.browse")}
+            tourId="browse"
+            shortcut={shortcutFor("BROWSE")}
+            side={tipSide}
+            compact={compact}
+            active={activeSection === "BROWSE"}
+            onClick={() => onNavigate("BROWSE")}
+          />
+          <SidebarItem
+            icon={Newspaper}
+            label={t("nu.title")}
+            tourId="novelupdates"
+            side={tipSide}
+            compact={compact}
+            active={activeSection === "NOVEL_UPDATES"}
+            onClick={() => onNavigate("NOVEL_UPDATES")}
+          />
+          <SidebarItem
+            icon={Puzzle}
+            label={t("nav.extensions")}
+            tourId="extensions"
+            shortcut={shortcutFor("EXTENSIONS")}
+            side={tipSide}
+            compact={compact}
+            buttonRef={extensionsButton}
+            count={extensionUpdates > 0 ? extensionUpdates : installedCount}
+            highlightCount={extensionUpdates > 0}
+            active={activeSection === "EXTENSIONS"}
+            onClick={() => onNavigate("EXTENSIONS")}
+          />
+        </NavGroup>
+
+        {state.downloadQueue && (
+          <NavGroup compact={compact}>
+            <SidebarItem
+              icon={Download}
+              label={t("nav.downloads")}
+              tourId="downloads"
+              shortcut={shortcutFor("DOWNLOADS")}
+              side={tipSide}
+              compact={compact}
+              count={state.downloadQueue.queued}
+              alert={Boolean(state.downloadQueue.failed)}
+              active={activeSection === "DOWNLOADS"}
+              onClick={() => onNavigate("DOWNLOADS")}
+            />
+          </NavGroup>
         )}
-        <SidebarItem
-          icon={Compass}
-          label={t("nav.browse")}
-          tourId="browse"
-          shortcut={state.downloadQueue ? `${MOD_KEY}+4` : `${MOD_KEY}+3`}
-          compact={compact}
-          active={activeSection === "BROWSE"}
-          onClick={() => onNavigate("BROWSE")}
-        />
-        <SidebarItem
-          icon={History}
-          label={t("nav.history")}
-          tourId="history"
-          shortcut={state.downloadQueue ? `${MOD_KEY}+5` : `${MOD_KEY}+4`}
-          compact={compact}
-          count={state.history.length}
-          active={activeSection === "HISTORY"}
-          onClick={() => onNavigate("HISTORY")}
-        />
-        <SidebarItem
-          icon={Newspaper}
-          label={t("nu.title")}
-          tourId="novelupdates"
-          compact={compact}
-          active={activeSection === "NOVEL_UPDATES"}
-          onClick={() => onNavigate("NOVEL_UPDATES")}
-        />
       </nav>
-
-      <div className="flex-1" />
-
-      {/* Offline status pill */}
-      {state.offline && (
-        <button
-          type="button"
-          onClick={onGoOnline}
-          title={t("nav.offlineTitle")}
-          aria-label={t("nav.offlineAria")}
-          className={`mb-2.5 flex w-full items-center rounded-lg border border-[var(--warn)]/25 bg-[var(--warn-soft)] text-[12px] font-medium text-[var(--warn)] transition-colors hover:brightness-110 ${
-            compact ? "h-9 justify-center px-0" : "gap-2 px-2.5 py-2 text-left"
-          }`}
-        >
-          <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {!compact && (
-            <>
-              <span className="flex-1">{t("nav.offline")}</span>
-              <span className="text-[11px] opacity-80">{t("nav.goOnline")}</span>
-            </>
-          )}
-        </button>
-      )}
 
       <AppUpdateButton update={appUpdate} variant={compact ? "sidebar-compact" : "sidebar"} />
 
@@ -206,54 +206,148 @@ export function Sidebar({
         onOpenDownloads={() => onNavigate("DOWNLOADS")}
       />
 
-      {/* Footer sections */}
-      <div className="flex flex-col gap-0.5 border-t border-[var(--border-hairline)] pt-2.5">
-        <SidebarItem
+      {/* Pinned footer: Settings plus the session switches */}
+      <div className={cn("flex border-t border-border pt-2.5", compact ? "flex-col items-stretch gap-0.5" : "items-center gap-1")}>
+        <div className={compact ? undefined : "min-w-0 flex-1"}>
+          <SidebarItem
+            icon={Settings}
+            label={t("nav.settings")}
+            tourId="settings"
+            shortcut={shortcutFor("SETTINGS")}
+            side={tipSide}
+            compact={compact}
+            active={activeSection === "SETTINGS"}
+            onClick={() => onNavigate("SETTINGS")}
+          />
+        </div>
+        <StatusToggle
           icon={VenetianMask}
-          label={t("nav.incognito")}
           tourId="incognito"
-          tooltip={
-            state.historyRecording
-              ? t("nav.incognitoOffTooltip")
-              : t("nav.incognitoOnTooltip")
-          }
-          compact={compact}
-          active={false}
-          pressed={!state.historyRecording}
+          label={t("nav.incognito")}
+          tooltip={state.historyRecording ? t("nav.incognitoOffTooltip") : t("nav.incognitoOnTooltip")}
+          on={!state.historyRecording}
+          side={tipSide}
           onClick={onToggleIncognito}
         />
-        <SidebarItem
-          icon={Puzzle}
-          label={t("nav.extensions")}
-          tourId="extensions"
-          shortcut={state.downloadQueue ? `${MOD_KEY}+6` : `${MOD_KEY}+5`}
-          compact={compact}
-          buttonRef={extensionsButton}
-          count={extensionUpdates > 0 ? extensionUpdates : installedCount}
-          highlightCount={extensionUpdates > 0}
-          active={activeSection === "EXTENSIONS"}
-          onClick={() => onNavigate("EXTENSIONS")}
-        />
-        <SidebarItem
-          icon={Settings}
-          label={t("nav.settings")}
-          tourId="settings"
-          shortcut={state.downloadQueue ? `${MOD_KEY}+7` : `${MOD_KEY}+6`}
-          compact={compact}
-          active={activeSection === "SETTINGS"}
-          onClick={() => onNavigate("SETTINGS")}
-        />
-        <SidebarItem
-          icon={Keyboard}
-          label={t("nav.shortcuts")}
-          tourId="shortcuts"
-          shortcut="?"
-          compact={compact}
-          active={false}
-          onClick={onOpenShortcuts}
+        <StatusToggle
+          icon={state.offline ? WifiOff : Wifi}
+          tourId="offline"
+          label={t("nav.offline")}
+          tooltip={state.offline ? t("nav.offlineTitle") : t("nav.onlineTitle")}
+          on={state.offline}
+          tone="warn"
+          side={tipSide}
+          onClick={() => onSetOffline(!state.offline)}
         />
       </div>
     </aside>
+  );
+}
+
+/** A titled run of sidebar items; compact mode shows a divider instead of the title. */
+function NavGroup({
+  label,
+  compact,
+  first = false,
+  children,
+}: {
+  label?: string;
+  compact: boolean;
+  first?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div role="group" aria-label={label} className={cn("flex flex-col gap-0.5", !first && "mt-3")}>
+      {compact
+        ? !first && <div aria-hidden className="mx-2 mb-1.5 h-px bg-border" />
+        : label && (
+            <div className="px-2.5 pb-1 text-caption font-semibold tracking-wide text-faint uppercase">{label}</div>
+          )}
+      {children}
+    </div>
+  );
+}
+
+/** A small square button with a themed tooltip, for sidebar chrome. */
+function SidebarIconButton({
+  label,
+  tooltip,
+  side,
+  className,
+  onClick,
+  children,
+}: {
+  label: string;
+  tooltip?: string;
+  side: "left" | "right";
+  className?: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          onClick={onClick}
+          className={cn(
+            "flex h-8 min-w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-highlight hover:text-foreground",
+            className,
+          )}
+        >
+          {children}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side={side}>{tooltip ?? label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** A session switch (incognito, offline) shown as an icon that lights up while on. */
+function StatusToggle({
+  icon: Icon,
+  tourId,
+  label,
+  tooltip,
+  on,
+  tone = "accent",
+  side,
+  onClick,
+}: {
+  icon: typeof Library;
+  tourId: string;
+  label: string;
+  tooltip: string;
+  on: boolean;
+  tone?: "accent" | "warn";
+  side: "left" | "right";
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={label}
+          data-tour={`nav-${tourId}`}
+          onClick={onClick}
+          className={cn(
+            "flex h-8 min-w-8 items-center justify-center rounded-lg transition-colors",
+            on
+              ? tone === "warn"
+                ? "bg-warn-soft text-warn hover:brightness-110"
+                : "bg-accent-soft text-accent hover:brightness-110"
+              : "text-faint hover:bg-highlight hover:text-foreground",
+          )}
+        >
+          <Icon className="size-4 stroke-[1.75]" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side={side}>{tooltip}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -262,12 +356,11 @@ function SidebarItem({
   label,
   tourId,
   shortcut,
-  tooltip = shortcut ? `${label} (${shortcut})` : label,
+  side,
   compact,
   count,
   highlightCount = false,
   active,
-  pressed,
   onClick,
   spinning = false,
   alert = false,
@@ -278,13 +371,11 @@ function SidebarItem({
   /** Stable hook for guided tours, independent of the translated label. */
   tourId: string;
   shortcut?: string;
-  tooltip?: string;
+  side: "left" | "right";
   compact: boolean;
   count?: number;
   highlightCount?: boolean;
   active: boolean;
-  /** Set for a switch instead of a section. */
-  pressed?: boolean;
   spinning?: boolean;
   alert?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
@@ -300,66 +391,62 @@ function SidebarItem({
     .join(", ");
 
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      data-tour={`nav-${tourId}`}
-      title={tooltip}
-      aria-label={compact ? compactAriaLabel : undefined}
-      aria-current={active ? "page" : undefined}
-      role={pressed === undefined ? undefined : "switch"}
-      aria-checked={pressed}
-      onClick={onClick}
-      className={`group relative flex h-9 w-full items-center rounded-lg text-[13px] transition-colors duration-75 ${
-        compact ? "justify-center px-0" : "gap-2.5 px-2.5"
-      } ${
-        active
-          ? "bg-[var(--row-active)] font-medium text-[var(--text-primary)]"
-          : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-      }`}
-    >
-      {active && (
-        <span
-          aria-hidden="true"
-          className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[var(--accent)]"
-        />
-      )}
-      <Icon
-        className={`h-[17px] w-[17px] shrink-0 stroke-[1.75] transition-colors ${
-          active || pressed ? "text-[var(--accent)]" : "text-[var(--text-secondary)] group-hover:text-[var(--text-primary)]"
-        }`}
-      />
-      {!compact && (
-        <>
-          <span className="flex-1 truncate text-left">{label}</span>
-          {pressed !== undefined && (
-            <span className={`text-[11px] ${pressed ? "font-medium text-[var(--accent)]" : "text-[var(--text-muted)]"}`}>
-              {pressed ? t("common.on") : t("common.off")}
-            </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          ref={buttonRef}
+          type="button"
+          data-tour={`nav-${tourId}`}
+          aria-label={compact ? compactAriaLabel : undefined}
+          aria-current={active ? "page" : undefined}
+          onClick={onClick}
+          className={cn(
+            "group relative flex h-8 w-full items-center rounded-lg text-body transition-colors duration-75",
+            compact ? "justify-center px-0" : "gap-2.5 px-2.5",
+            active
+              ? "bg-selected font-medium text-foreground"
+              : "text-muted-foreground hover:bg-highlight hover:text-foreground",
           )}
-          {spinning && <RefreshCw className="h-3 w-3 animate-spin text-[var(--accent)]" aria-label={t("nav.updating")} />}
-          {alert && !spinning && <span className="h-1.5 w-1.5 rounded-full bg-[var(--danger)]" aria-label={t("nav.issues")} />}
-          {typeof count === "number" && count > 0 && (
+        >
+          {active && (
+            <span aria-hidden="true" className="absolute start-0 top-2 bottom-2 w-[3px] rounded-e-full bg-accent" />
+          )}
+          <Icon
+            className={cn(
+              "size-[17px] shrink-0 stroke-[1.75] transition-colors",
+              active ? "text-accent" : "text-muted-foreground group-hover:text-foreground",
+            )}
+          />
+          {!compact && (
+            <>
+              <span className="flex-1 truncate text-start">{label}</span>
+              {spinning && <RefreshCw className="size-3 animate-spin text-accent" aria-label={t("nav.updating")} />}
+              {alert && !spinning && <span className="size-1.5 rounded-full bg-destructive" aria-label={t("nav.issues")} />}
+              {typeof count === "number" && count > 0 && (
+                <span
+                  className={
+                    highlightCount
+                      ? "rounded-full bg-accent px-1.5 text-[10px] font-semibold text-accent-foreground tabular-nums"
+                      : "text-caption text-faint tabular-nums"
+                  }
+                >
+                  {count}
+                </span>
+              )}
+            </>
+          )}
+          {compact && (spinning || alert || (highlightCount && typeof count === "number" && count > 0)) && (
             <span
-              className={
-                highlightCount
-                  ? "rounded-full bg-[var(--accent)] px-1.5 py-0.2 text-[10px] font-semibold tabular-nums text-[var(--accent-fg)]"
-                  : "text-[11px] tabular-nums text-[var(--text-muted)]"
-              }
-            >
-              {count}
-            </span>
+              aria-hidden="true"
+              className={cn("absolute end-2 top-2 size-1.5 rounded-full", alert ? "bg-destructive" : "bg-accent")}
+            />
           )}
-        </>
-      )}
-      {compact && (spinning || alert || (highlightCount && typeof count === "number" && count > 0)) && (
-        <span
-          aria-hidden="true"
-          className={`absolute right-2 top-2 h-1.5 w-1.5 rounded-full ${
-            alert ? "bg-[var(--danger)]" : "bg-[var(--accent)]"
-          }`}
-        />
-      )}
-    </button>
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side={side}>
+        {label}
+        {shortcut && <kbd className="ms-2 font-sans text-faint">{shortcut}</kbd>}
+      </TooltipContent>
+    </Tooltip>
   );
 }

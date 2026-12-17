@@ -35,6 +35,9 @@ import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
 import { UiProviders } from "./components/ui/providers";
 
+/** Open layers that own Escape and the keyboard: dialogs, menus and select popups. */
+const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], dialog[open]';
+
 export default function App() {
   return (
     <UiProviders>
@@ -293,7 +296,7 @@ function AppShell() {
         target?.isContentEditable;
 
       const hasOpenOverlay = Boolean(
-        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
+        document.querySelector(OVERLAY_SELECTOR),
       );
 
       // Ctrl/Cmd+F focuses the active view's search input if no dialog is open (Reader handles its own find bar).
@@ -384,7 +387,7 @@ function AppShell() {
       const view = viewRef.current;
       if (view !== "BOOK" && view !== "READER") return;
       const hasOpenOverlay = Boolean(
-        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]'),
+        document.querySelector(OVERLAY_SELECTOR),
       );
       if (hasOpenOverlay) return;
       e.preventDefault();
@@ -435,7 +438,7 @@ function AppShell() {
             {fatalError}
           </p>
           {errorDetails && (
-            <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-left text-[12px] text-[var(--text-secondary)]">
+            <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-start text-[12px] text-[var(--text-secondary)]">
               <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
                 {t("engine.technicalDetails")}
               </summary>
@@ -577,10 +580,9 @@ function AppShell() {
               activeSection={activeSection}
               compact={desktopPrefs.sidebarCompact}
               onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
-              onOpenShortcuts={() => setShowShortcuts(true)}
               onNavigate={navigate}
               onToggleIncognito={() => setIncognito(state.historyRecording)}
-              onGoOnline={() => void rpc("offline", { offline: false }).catch(() => {})}
+              onSetOffline={(offline) => void rpc("offline", { offline }).catch(() => {})}
             />
             <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
               {state.view === "LIBRARY" && (

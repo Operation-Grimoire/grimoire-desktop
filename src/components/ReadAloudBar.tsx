@@ -163,7 +163,8 @@ export function ReadAloudBar({ lang }: { lang: string }) {
           lang={lang}
           prefs={prefs}
           onSelect={(uri) => updatePrefs(voicePatch(lang, uri, prefs))}
-          className="h-7 max-w-[170px] text-[11.5px]"
+          size="sm"
+          className="max-w-[170px]"
         />
       )}
 

@@ -163,5 +163,11 @@
   "sourceSession.active": "Сеанс активен",
   "sourceSession.signedInHint": "Grimoire хранит cookie для {site}: вход или пройденную проверку браузера.",
   "sourceSession.optionLabel": "{source} · сеанс активен",
-  "sourceSession.clearNamed": "Очистить cookie {source}"
+  "sourceSession.clearNamed": "Очистить cookie {source}",
+  "nav.groupRead": "Чтение",
+  "nav.groupDiscover": "Обзор",
+  "nav.onlineTitle": "В сети — нажмите, чтобы работать офлайн",
+  "library.viewMode": "Вид",
+  "library.moreActions": "Другие действия с библиотекой",
+  "settings.sections": "Разделы настроек"
 }

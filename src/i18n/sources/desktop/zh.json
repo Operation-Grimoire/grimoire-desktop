@@ -160,5 +160,11 @@
   "sourceSession.active": "会话有效",
   "sourceSession.signedInHint": "Grimoire 保存了 {site} 的 Cookie：一次登录或已通过的浏览器验证。",
   "sourceSession.optionLabel": "{source} · 会话有效",
-  "sourceSession.clearNamed": "清除 {source} 的 Cookie"
+  "sourceSession.clearNamed": "清除 {source} 的 Cookie",
+  "nav.groupRead": "阅读",
+  "nav.groupDiscover": "发现",
+  "nav.onlineTitle": "在线 — 点击切换为离线工作",
+  "library.viewMode": "视图",
+  "library.moreActions": "更多书库操作",
+  "settings.sections": "设置分区"
 }
