@@ -58,10 +58,14 @@ test("switches and dialogs run on the Radix primitives with their caller props u
 
 test("the sidebar groups navigation and pins Settings with the session switches", () => {
   const sidebar = read("src/components/Sidebar.tsx");
-  const order = ["nav.groupRead", '"LIBRARY"', '"UPDATES"', '"HISTORY"', "nav.groupDiscover", '"BROWSE"', '"NOVEL_UPDATES"', '"EXTENSIONS"', '"DOWNLOADS"', '"SETTINGS"']
+  const order = ["nav.groupRead", '"LIBRARY"', '"UPDATES"', '"HISTORY"', '"DOWNLOADS"', "nav.groupDiscover", '"BROWSE"', '"NOVEL_UPDATES"', '"EXTENSIONS"', '"SETTINGS"']
     .map((needle) => sidebar.indexOf(`onNavigate(${needle})`) >= 0 ? sidebar.indexOf(`onNavigate(${needle})`) : sidebar.indexOf(needle));
   assert.ok(order.every((i) => i >= 0), "a sidebar entry is missing");
   assert.deepEqual([...order].sort((a, b) => a - b), order, "sidebar entries are out of order");
+  // Two groups, both named: an unnamed one left a stray gap (or divider, when compact) at the end.
+  assert.equal([...sidebar.matchAll(/<NavGroup label=/g)].length, 2);
+  assert.equal([...sidebar.matchAll(/<NavGroup\b/g)].length, 2);
+  assert.match(sidebar, /\{state\.downloadQueue && \(\s+<SidebarItem\s+icon=\{Download\}/);
   assert.match(sidebar, /tourId="incognito"/);
   assert.match(sidebar, /tourId="offline"/);
   assert.doesNotMatch(sidebar, /\stitle=\{/, "sidebar still uses native title tooltips");
@@ -85,6 +89,7 @@ test("touched shell files use logical sides so RTL mirrors", () => {
     "src/components/OptionSelect.tsx",
     "src/components/ModalDialog.tsx",
     "src/components/ConfirmDialog.tsx",
+    "src/components/SourceWebMenu.tsx",
     "src/components/HiddenShelves.tsx",
     "src/views/LibraryView.tsx",
     "src/views/SettingsView.tsx",

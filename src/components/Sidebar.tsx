@@ -150,6 +150,20 @@ export function Sidebar({
             active={activeSection === "HISTORY"}
             onClick={() => onNavigate("HISTORY")}
           />
+          {state.downloadQueue && (
+            <SidebarItem
+              icon={Download}
+              label={t("nav.downloads")}
+              tourId="downloads"
+              shortcut={shortcutFor("DOWNLOADS")}
+              side={tipSide}
+              compact={compact}
+              count={state.downloadQueue.queued}
+              alert={Boolean(state.downloadQueue.failed)}
+              active={activeSection === "DOWNLOADS"}
+              onClick={() => onNavigate("DOWNLOADS")}
+            />
+          )}
         </NavGroup>
 
         <NavGroup label={t("nav.groupDiscover")} compact={compact}>
@@ -186,23 +200,6 @@ export function Sidebar({
             onClick={() => onNavigate("EXTENSIONS")}
           />
         </NavGroup>
-
-        {state.downloadQueue && (
-          <NavGroup compact={compact}>
-            <SidebarItem
-              icon={Download}
-              label={t("nav.downloads")}
-              tourId="downloads"
-              shortcut={shortcutFor("DOWNLOADS")}
-              side={tipSide}
-              compact={compact}
-              count={state.downloadQueue.queued}
-              alert={Boolean(state.downloadQueue.failed)}
-              active={activeSection === "DOWNLOADS"}
-              onClick={() => onNavigate("DOWNLOADS")}
-            />
-          </NavGroup>
-        )}
       </nav>
 
       <AppUpdateButton update={appUpdate} variant={compact ? "sidebar-compact" : "sidebar"} />
@@ -259,18 +256,18 @@ function NavGroup({
   first = false,
   children,
 }: {
-  label?: string;
+  label: string;
   compact: boolean;
   first?: boolean;
   children: ReactNode;
 }) {
   return (
     <div role="group" aria-label={label} className={cn("flex flex-col gap-0.5", !first && "mt-3")}>
-      {compact
-        ? !first && <div aria-hidden className="mx-2 mb-1.5 h-px bg-border" />
-        : label && (
-            <div className="px-2.5 pb-1 text-caption font-semibold tracking-wide text-faint uppercase">{label}</div>
-          )}
+      {compact ? (
+        !first && <div aria-hidden className="mx-2 mb-1.5 h-px bg-border" />
+      ) : (
+        <div className="px-2.5 pb-1 text-caption font-semibold tracking-wide text-faint uppercase">{label}</div>
+      )}
       {children}
     </div>
   );
