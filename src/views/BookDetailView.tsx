@@ -38,7 +38,7 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { Chapter, ChapterSort, ReaderState } from "../api/types";
+import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
 import { useI18n, type MessageKey } from "../i18n";
@@ -57,6 +57,7 @@ import { ShareNovelModal } from "../components/ShareNovelModal";
 import { OptionSelect } from "../components/OptionSelect";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
+import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,9 +76,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-
-type ChapterSortField = "NUMBER" | "DATE";
-type SortDirection = "ASC" | "DESC";
 
 const CHAPTER_SORT_FIELDS: Record<ChapterSortField, MessageKey> = {
   NUMBER: "detail.sortNumber",
@@ -468,10 +466,10 @@ export function BookDetailView({
     setLastSelectedIdx(null);
   };
 
-  const [sortField, sortDirection] = book.chapterSortOrder.split("_") as [ChapterSortField, SortDirection];
-  const setChapterSort = (field: ChapterSortField, direction: SortDirection) => {
-    const sort: ChapterSort = `${field}_${direction}`;
-    if (sort !== book.chapterSortOrder) {
+  const { field: sortField, direction: sortDirection } = splitChapterSort(book.chapterSortOrder);
+  const changeChapterSort = (change: Parameters<typeof nextChapterSort>[1]) => {
+    const sort = nextChapterSort(book.chapterSortOrder, change);
+    if (sort) {
       void rpc("setBookChapterSort", { sourceId: book.sourceId, novelUrl: book.novelUrl, sort }).catch(() => {});
     }
   };
@@ -976,7 +974,7 @@ export function BookDetailView({
                     <DropdownMenuLabel>{t("detail.sortChapters")}</DropdownMenuLabel>
                     <DropdownMenuRadioGroup
                       value={sortField}
-                      onValueChange={(field) => setChapterSort(field as ChapterSortField, sortDirection)}
+                      onValueChange={(field) => changeChapterSort({ field: field as ChapterSortField })}
                     >
                       {(Object.keys(CHAPTER_SORT_FIELDS) as ChapterSortField[]).map((field) => (
                         <DropdownMenuRadioItem key={field} value={field}>
@@ -987,7 +985,7 @@ export function BookDetailView({
                     <DropdownMenuSeparator />
                     <DropdownMenuRadioGroup
                       value={sortDirection}
-                      onValueChange={(direction) => setChapterSort(sortField, direction as SortDirection)}
+                      onValueChange={(direction) => changeChapterSort({ direction: direction as SortDirection })}
                     >
                       <DropdownMenuRadioItem value="ASC">{t("library.ascending")}</DropdownMenuRadioItem>
                       <DropdownMenuRadioItem value="DESC">{t("library.descending")}</DropdownMenuRadioItem>
