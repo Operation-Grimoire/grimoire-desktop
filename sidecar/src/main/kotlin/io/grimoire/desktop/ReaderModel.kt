@@ -1984,17 +1984,20 @@ class ReaderModel(
     /**
      * Another device keys a novel added from Browse by its listing URL; a copy this computer stored
      * under the source's full spelling of it before this version folds into that one. The open book
-     * waits for a later pass: the window and the reader hold its key. A failure leaves both copies,
-     * and never keeps what sync wrote from being shown.
+     * waits for a later pass, as does everything while an operation runs: the window, the reader and
+     * the operation hold keys. A failure leaves both copies, and never keeps what sync wrote from being shown.
      */
     private fun foldRespelledBooks() {
         try {
-            val open = state.value.book?.key
-            val folded = library.respelledBooks().filter { (from, into) -> from != open && into != open }
-            if (folded.isEmpty()) return
-            downloadWorker.interruptWhere { it.key.novel in folded }
-            library.foldBooks(folded)
-            downloadWorker.wake()
+            synchronized(operationLock) {
+                if (closing.get() || state.value.busy) return
+                val open = state.value.book?.key
+                val folded = library.respelledBooks().filter { (from, into) -> from != open && into != open }
+                if (folded.isEmpty()) return
+                downloadWorker.interruptWhere { it.key.novel in folded }
+                library.foldBooks(folded)
+                downloadWorker.wake()
+            }
         } catch (failure: Exception) {
             System.getLogger("NovelRespelling").log(System.Logger.Level.WARNING, "Could not fold older novel keys (${failure.javaClass.simpleName})")
         }
@@ -2455,6 +2458,9 @@ class ReaderModel(
         mutable.update { it.copy(hiddenShelvesUnlocked = false) }
         interruptHiddenDownload()
         val restored = library.restoreBackup(contents, System.currentTimeMillis())
+        // A download of a book the restore folded into another spelling ([foldRespelledBooks]) starts again under the new key.
+        downloadWorker.interruptWhere { library.book(it.key.novel) == null }
+        downloadWorker.wake()
         novelUpdates.reload()
         val missingSources = restored.keys.map { it.sourceId }
             .filter { it != ANDROID_LOCAL_SOURCE_ID && extensionFor(it) == null }.toSet()

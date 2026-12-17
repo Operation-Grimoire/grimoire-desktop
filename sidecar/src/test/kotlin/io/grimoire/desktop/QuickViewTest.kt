@@ -268,6 +268,27 @@ class QuickViewTest {
     }
 
     @Test
+    fun aMigrationTargetIsKeyedByTheSearchResult() = browsing { model, library ->
+        val old = NovelKey(sourceId + 1, "/elsewhere")
+        library.remember(old, io.grimoire.api.model.novel.Novel(old.url, "Buddy", io.grimoire.api.model.lang.Language.EN),
+            listOf(io.grimoire.api.model.novel.Chapter("/c/1", "One", 0L, 1f)))
+        library.favorite(old, true)
+        model.openSaved(checkNotNull(library.book(old)))
+        model.await { it.view == View.BOOK && !it.busy && it.book?.key == old }
+        model.startMigration("buddy")
+        model.await { it.migration?.pending == 0 && it.migration?.results?.any { r -> r.novels.isNotEmpty() } == true }
+        model.previewMigration(sourceId, "/buddy")
+        val preview = checkNotNull(model.await { !it.busy && it.migration?.preview != null }.migration?.preview)
+        assertEquals("/buddy", preview.targetNovel.url)
+        // Asked with the source's own URL: this source gives no chapters for the listed one.
+        assertEquals(2, preview.targetChapters.size)
+        model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = false)
+        model.await { !it.busy && library.book(buddy) != null }
+        assertNull(library.book(buddyInFull))
+        assertTrue(checkNotNull(library.book(buddy)).favorite)
+    }
+
+    @Test
     fun anOlderCopyOnAHiddenShelfIsNotPreviewedOrFolded() = browsing { model, library ->
         storeOlderDesktopCopy(library, model, hidden = true)
         model.openQuickView(sourceId, "/buddy")
@@ -376,7 +397,7 @@ private fun quickViewFixture(directory: Path): Path = sourceFixtureManifest(dire
                 novel("/moved", null, NovelStatus.UNKNOWN), novel("/buddy", null, NovelStatus.UNKNOWN)) : List.of();
         }
         public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
-            return List.of(novel("/found", null, NovelStatus.UNKNOWN));
+            return List.of(novel(query.equals("buddy") ? "/buddy" : "/found", null, NovelStatus.UNKNOWN));
         }
         public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
             if (novel.getUrl().startsWith("/slow")) {
