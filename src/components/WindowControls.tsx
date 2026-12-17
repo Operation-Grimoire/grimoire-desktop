@@ -1,66 +1,105 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minus, Square, Copy, X } from "lucide-react";
 import { t } from "../i18n";
+import { platform, type Platform } from "../utils/platform";
 
-export function WindowControls({ tone }: { tone?: "default" | "light" | "dark" }) {
-  const [maximized, setMaximized] = useState(false);
-
+function useWindowFlag(query: "isFullscreen" | "isMaximized", enabled = true) {
+  const [value, setValue] = useState(false);
   useEffect(() => {
+    if (!enabled) return;
     const win = getCurrentWindow();
-    win.isMaximized().then(setMaximized).catch(() => {});
-    const unlisten = win.onResized(() => {
-      win.isMaximized().then(setMaximized).catch(() => {});
-    });
+    let active = true;
+    let revision = 0;
+    const refresh = () => {
+      const current = ++revision;
+      win[query]().then((next) => {
+        if (active && current === revision) setValue(next);
+      }).catch(() => {});
+    };
+    const unlisten = win.onResized(refresh);
+    refresh();
     return () => {
+      active = false;
       unlisten.then((fn) => fn()).catch(() => {});
     };
-  }, []);
+  }, [query, enabled]);
+  return value;
+}
 
-  const win = getCurrentWindow();
-  const baseColor =
-    tone === "light"
-      ? "text-white/75 hover:text-white hover:bg-white/10"
-      : tone === "dark"
-        ? "text-black/65 hover:text-black hover:bg-black/8"
-        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--row-hover)]";
+const TrafficLights = createContext(platform === "macos");
+
+export function WindowFrame({ children }: { children: ReactNode }) {
+  const fullscreen = useWindowFlag("isFullscreen", platform === "macos");
+  return <TrafficLights.Provider value={platform === "macos" && !fullscreen}>{children}</TrafficLights.Provider>;
+}
+
+export function useTrafficLights() {
+  return useContext(TrafficLights);
+}
+
+export function WindowDragBar() {
+  const lights = useTrafficLights();
+  return (
+    <div
+      data-tauri-drag-region
+      className="flex h-[52px] shrink-0 items-center justify-end rtl:justify-start"
+      style={{ paddingLeft: lights ? 76 : 0, paddingRight: platform === "linux" ? 12 : 0 }}
+    >
+      <WindowControls />
+    </div>
+  );
+}
+
+const icons = {
+  minimize: "M1 6.5h10",
+  maximize: "M1.5 1.5h9v9h-9z",
+  restore: "M1.5 3.5h7v7h-7z M3.5 3.5v-2h7v7h-2",
+  close: "M1.5 1.5l9 9m0-9-9 9",
+};
+
+export function WindowControls({ tone }: { tone?: "default" | "light" | "dark" }) {
+  const maximized = useWindowFlag("isMaximized", platform !== "macos");
+  return <CaptionButtons system={platform} maximized={maximized} tone={tone} />;
+}
+
+export function CaptionButtons({ system, maximized, tone }: {
+  system: Platform;
+  maximized: boolean;
+  tone?: "default" | "light" | "dark";
+}) {
+  if (system === "macos") return null;
+
+  const windows = system === "windows";
+  const color = tone === "light" ? "text-white/85" : tone === "dark" ? "text-black/75" : "text-foreground";
+  const hover = tone === "light" ? "hover:bg-white/10" : tone === "dark" ? "hover:bg-black/10" : "hover:bg-[var(--row-hover)]";
+  const buttons = [
+    ["minimize", t("controls.minimize"), () => getCurrentWindow().minimize()],
+    [
+      maximized ? "restore" : "maximize",
+      t(maximized ? "controls.restore" : "controls.maximize"),
+      () => getCurrentWindow().toggleMaximize(),
+    ],
+    ["close", t("common.close"), () => getCurrentWindow().close()],
+  ] as const;
 
   return (
-    <div className="flex items-center gap-0.5 pl-1" data-tauri-drag-region="false">
-      <button
-        type="button"
-        aria-label={t("controls.minimize")}
-        onClick={() => win.minimize()}
-        className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-75 ${baseColor}`}
-      >
-        <Minus className="h-3.5 w-3.5 stroke-[1.75]" />
-      </button>
-      <button
-        type="button"
-        aria-label={maximized ? t("controls.restore") : t("controls.maximize")}
-        onClick={() => win.toggleMaximize()}
-        className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-75 ${baseColor}`}
-      >
-        {maximized ? (
-          <Copy className="h-3 w-3 stroke-[1.75] -scale-x-100" />
-        ) : (
-          <Square className="h-3 w-3 stroke-[1.75]" />
-        )}
-      </button>
-      <button
-        type="button"
-        aria-label={t("common.close")}
-        onClick={() => win.close()}
-        className={`flex h-7 w-8 items-center justify-center rounded-md transition-colors duration-75 ${
-          tone === "light"
-            ? "text-white/75 hover:bg-red-500/85 hover:text-white"
-            : tone === "dark"
-              ? "text-black/65 hover:bg-red-500 hover:text-white"
-              : "text-[var(--text-secondary)] hover:bg-red-500/85 hover:text-white"
-        }`}
-      >
-        <X className="h-3.5 w-3.5 stroke-[1.75]" />
-      </button>
+    <div dir="ltr" className={`flex shrink-0 [html[dir=rtl]_&]:order-first ${windows ? "self-start" : "gap-2"} ${color}`}>
+      {buttons.map(([icon, label, action]) => (
+        <button
+          key={icon === "restore" ? "maximize" : icon}
+          type="button"
+          aria-label={label}
+          title={label}
+          onClick={action}
+          className={`flex items-center justify-center transition-colors duration-75 ${
+            windows ? "h-8 w-11" : "size-7 rounded-full bg-current/5"
+          } ${icon !== "close" ? hover : windows ? "hover:bg-[#c42b1c] hover:text-white" : "hover:bg-red-500/20"}`}
+        >
+          <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth={windows ? 1 : 1.5}>
+            <path d={icons[icon]} />
+          </svg>
+        </button>
+      ))}
     </div>
   );
 }
