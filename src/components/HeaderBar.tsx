@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { WindowControls } from "./WindowControls";
+import { platform } from "../utils/platform";
+import { WindowControls, useTrafficLights } from "./WindowControls";
 
 interface HeaderBarProps {
   /** Title slot: the screen name, or back button and title. Alias: `left`. */
@@ -34,15 +35,17 @@ export function HeaderBar({
   tone = "default",
   transparent = false,
 }: HeaderBarProps) {
+  const lights = useTrafficLights();
   const primary = actions ?? right;
   return (
     <header
       data-tauri-drag-region
+      style={{ paddingRight: platform === "windows" ? 0 : undefined }}
       onDoubleClick={(e) => {
         if ((e.target as HTMLElement).closest("button, input, select, a, [role=combobox]")) return;
         getCurrentWindow().toggleMaximize().catch(() => {});
       }}
-      className={`sticky top-0 z-20 flex h-[52px] shrink-0 items-center gap-3 px-5 ${
+      className={`sticky top-0 z-20 flex h-[52px] shrink-0 items-center gap-3 px-5 ${lights ? "rtl:pe-[76px]" : ""} ${
         transparent ? "bg-transparent" : "border-b border-border bg-[var(--header-glass)] backdrop-blur-xl"
       }`}
     >
