@@ -2,19 +2,15 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } 
 import { Check, ChevronDown, Globe2, Search } from "lucide-react";
 import type { BrowseSource } from "../api/types";
 import { hasSourceSession } from "../utils/sourceSession";
+import { ALL_SOURCES, initialPickerIndex, sourcePickerList, type PickerGroup } from "../utils/sourcePicker";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
 
-/** The "All sources" entry: global search across every installed source. */
-export const ALL_SOURCES = "all";
+export { ALL_SOURCES };
 
-export interface SourcePickerGroup {
-  key: string;
-  label: string;
-  sources: BrowseSource[];
-}
+export type SourcePickerGroup = PickerGroup<BrowseSource>;
 
 /**
  * A searchable source list: All sources, then the pinned sources, then one group per language.
@@ -44,23 +40,11 @@ export function SourcePicker({
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const term = query.trim().toLocaleLowerCase();
-  const sections = useMemo(() => {
-    const match = (s: BrowseSource) => !term || s.name.toLocaleLowerCase().includes(term) || s.lang.toLowerCase() === term;
-    const out: SourcePickerGroup[] = [];
-    const pinnedShown = pinned.filter(match);
-    if (pinnedShown.length > 0) out.push({ key: "pinned", label: t("browse.pinned"), sources: pinnedShown });
-    for (const g of groups) {
-      const shown = g.sources.filter(match);
-      if (shown.length > 0) out.push({ ...g, sources: shown });
-    }
-    return out;
-  }, [pinned, groups, term, t]);
-  const showAll = !term || t("browse.allSources").toLocaleLowerCase().includes(term);
-  // The keyboard order: All sources first, then every listed source.
-  const order = useMemo(
-    () => [...(showAll ? [ALL_SOURCES] : []), ...sections.flatMap((g) => g.sources.map((s) => s.sourceId))],
-    [showAll, sections],
+  const labels = { all: t("browse.allSources"), pinned: t("browse.pinned") };
+  const { sections, showAll, order } = useMemo(
+    () => sourcePickerList(pinned, groups, query, labels),
+    // The labels only change with the UI language, which `t` follows.
+    [pinned, groups, query, t],
   );
   const current =
     value === ALL_SOURCES ? null : [...pinned, ...groups.flatMap((g) => g.sources)].find((s) => s.sourceId === value) ?? null;
@@ -128,8 +112,9 @@ export function SourcePicker({
       onOpenChange={(next) => {
         setOpen(next);
         if (next) {
+          // Highlight the open source in the full list, not in the list the last search left.
           setQuery("");
-          setActive(Math.max(0, value === ALL_SOURCES ? 0 : order.indexOf(value)));
+          setActive(initialPickerIndex(sourcePickerList(pinned, groups, "", labels).order, value));
         }
       }}
     >
@@ -149,7 +134,7 @@ export function SourcePicker({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[300px] flex-col p-0" onOpenAutoFocus={(e) => e.preventDefault()}>
-        <div className="flex items-center gap-2 border-b border-border px-3">
+        <div className="flex items-center gap-2 border-b border-border px-3 transition-colors focus-within:border-ring focus-within:bg-highlight/40">
           <Search className="size-3.5 shrink-0 text-faint" />
           <input
             autoFocus
