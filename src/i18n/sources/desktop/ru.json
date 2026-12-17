@@ -210,5 +210,25 @@
   "nu.ratingLabel": "Оценка NovelUpdates {rating}",
   "detail.sortNumber": "Номер главы",
   "detail.sortDate": "Дата загрузки",
-  "detail.sortChapters": "Сортировать главы"
+  "detail.sortChapters": "Сортировать главы",
+  "library.alertsContent": "Уведомления и контент",
+  "library.displayBadges": "Вид и значки",
+  "library.unreadBadge": "Значок непрочитанного",
+  "library.tabsTotals": "Вкладки и итоги",
+  "library.statusHint": "Нажмите, чтобы включить, ещё раз — чтобы исключить",
+  "library.queueAllChapters": "Добавить в очередь все незаблокированные несохранённые главы",
+  "library.goOnlineToDownload": "Подключитесь к сети, чтобы скачать главы",
+  "lightbox.save": "Сохранить изображение",
+  "library.markedRead": {
+    "one": "Отмечена как прочитанная: {count} книга",
+    "few": "Отмечены как прочитанные: {count} книги",
+    "many": "Отмечены как прочитанные: {count} книг",
+    "other": "Отмечены как прочитанные: {count} книги"
+  },
+  "library.markedUnread": {
+    "one": "Отмечена как непрочитанная: {count} книга",
+    "few": "Отмечены как непрочитанные: {count} книги",
+    "many": "Отмечены как непрочитанные: {count} книг",
+    "other": "Отмечены как непрочитанные: {count} книги"
+  }
 }

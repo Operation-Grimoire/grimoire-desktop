@@ -212,5 +212,29 @@
   "nu.ratingLabel": "تقييم NovelUpdates {rating}",
   "detail.sortNumber": "رقم الفصل",
   "detail.sortDate": "تاريخ الرفع",
-  "detail.sortChapters": "ترتيب الفصول"
+  "detail.sortChapters": "ترتيب الفصول",
+  "library.alertsContent": "التنبيهات والمحتوى",
+  "library.displayBadges": "العرض والشارات",
+  "library.unreadBadge": "شارة غير المقروء",
+  "library.tabsTotals": "التبويبات والإجماليات",
+  "library.statusHint": "انقر للتضمين، ومرة أخرى للاستبعاد",
+  "library.queueAllChapters": "إضافة كل فصل غير مقفل لم يُحفظ بعد إلى قائمة الانتظار",
+  "library.goOnlineToDownload": "اتصل بالإنترنت لتنزيل الفصول",
+  "lightbox.save": "حفظ الصورة",
+  "library.markedRead": {
+    "zero": "تم تعليم {count} كتاب كمقروء",
+    "one": "تم تعليم {count} كتاب كمقروء",
+    "two": "تم تعليم {count} كتابين كمقروء",
+    "few": "تم تعليم {count} كتب كمقروء",
+    "many": "تم تعليم {count} كتابًا كمقروء",
+    "other": "تم تعليم {count} كتاب كمقروء"
+  },
+  "library.markedUnread": {
+    "zero": "تم تعليم {count} كتاب كغير مقروء",
+    "one": "تم تعليم {count} كتاب كغير مقروء",
+    "two": "تم تعليم {count} كتابين كغير مقروء",
+    "few": "تم تعليم {count} كتب كغير مقروء",
+    "many": "تم تعليم {count} كتابًا كغير مقروء",
+    "other": "تم تعليم {count} كتاب كغير مقروء"
+  }
 }

@@ -207,5 +207,19 @@
   "nu.ratingLabel": "Rating NovelUpdates {rating}",
   "detail.sortNumber": "Nomor bab",
   "detail.sortDate": "Tanggal unggah",
-  "detail.sortChapters": "Urutkan bab"
+  "detail.sortChapters": "Urutkan bab",
+  "library.alertsContent": "Notifikasi & konten",
+  "library.displayBadges": "Tampilan & lencana",
+  "library.unreadBadge": "Lencana belum dibaca",
+  "library.tabsTotals": "Tab & total",
+  "library.statusHint": "Klik untuk menyertakan, klik lagi untuk mengecualikan",
+  "library.queueAllChapters": "Antrekan semua bab tak terkunci yang belum disimpan",
+  "library.goOnlineToDownload": "Sambungkan ke internet untuk mengunduh bab",
+  "lightbox.save": "Simpan gambar",
+  "library.markedRead": {
+    "other": "{count} buku ditandai dibaca"
+  },
+  "library.markedUnread": {
+    "other": "{count} buku ditandai belum dibaca"
+  }
 }

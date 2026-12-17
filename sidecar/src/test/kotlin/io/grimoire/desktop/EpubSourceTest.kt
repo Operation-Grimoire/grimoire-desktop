@@ -100,6 +100,15 @@ class EpubSourceTest {
     private fun stagedFiles(): Int = Paths.get(System.getProperty("java.io.tmpdir"))
         .listDirectoryEntries("grimoire-source-*.epub").size
 
+    /** The library's EPUB badge and type filter cover whole-book sources, so the window is told which they are. */
+    @Test
+    fun theWindowLearnsThatTheSourceDeliversWholeBooks() = opened { model, _ ->
+        val source = model.state.value.sources.single { it.sourceId == sourceId }
+        assertTrue(source.epub)
+        val json = sourcesJson(listOf(source, source.copy(sourceId = 7, epub = false))) { false }
+        assertEquals(listOf(true, false), json.map { (it as org.json.JSONObject).getBoolean("epub") })
+    }
+
     @Test
     fun theBookIsDownloadedWhenAskedAndReadsOfflineWithItsIllustrationAndSyncedReads() = opened { model, library ->
         val staged = stagedFiles()

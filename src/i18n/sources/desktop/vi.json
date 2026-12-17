@@ -207,5 +207,19 @@
   "nu.ratingLabel": "Đánh giá NovelUpdates {rating}",
   "detail.sortNumber": "Số chương",
   "detail.sortDate": "Ngày đăng",
-  "detail.sortChapters": "Sắp xếp chương"
+  "detail.sortChapters": "Sắp xếp chương",
+  "library.alertsContent": "Thông báo và nội dung",
+  "library.displayBadges": "Hiển thị và huy hiệu",
+  "library.unreadBadge": "Huy hiệu chưa đọc",
+  "library.tabsTotals": "Tab và tổng số",
+  "library.statusHint": "Nhấp để bao gồm, nhấp lần nữa để loại trừ",
+  "library.queueAllChapters": "Thêm mọi chương không khóa chưa lưu vào hàng đợi",
+  "library.goOnlineToDownload": "Kết nối mạng để tải chương",
+  "lightbox.save": "Lưu ảnh",
+  "library.markedRead": {
+    "other": "Đã đánh dấu {count} sách là đã đọc"
+  },
+  "library.markedUnread": {
+    "other": "Đã đánh dấu {count} sách là chưa đọc"
+  }
 }

@@ -208,5 +208,21 @@
   "nu.ratingLabel": "NovelUpdates puanı {rating}",
   "detail.sortNumber": "Bölüm no.",
   "detail.sortDate": "Yüklenme tarihi",
-  "detail.sortChapters": "Bölümleri sırala"
+  "detail.sortChapters": "Bölümleri sırala",
+  "library.alertsContent": "Bildirimler ve içerik",
+  "library.displayBadges": "Görünüm ve rozetler",
+  "library.unreadBadge": "Okunmamış rozeti",
+  "library.tabsTotals": "Sekmeler ve toplamlar",
+  "library.statusHint": "Dahil etmek için tıklayın, hariç tutmak için yeniden tıklayın",
+  "library.queueAllChapters": "Henüz kaydedilmemiş tüm kilitsiz bölümleri sıraya ekle",
+  "library.goOnlineToDownload": "Bölümleri indirmek için çevrimiçi olun",
+  "lightbox.save": "Görseli kaydet",
+  "library.markedRead": {
+    "one": "{count} kitap okundu işaretlendi",
+    "other": "{count} kitap okundu işaretlendi"
+  },
+  "library.markedUnread": {
+    "one": "{count} kitap okunmadı işaretlendi",
+    "other": "{count} kitap okunmadı işaretlendi"
+  }
 }

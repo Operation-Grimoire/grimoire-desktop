@@ -208,5 +208,21 @@
   "nu.ratingLabel": "NovelUpdates-Bewertung {rating}",
   "detail.sortNumber": "Kapitelnummer",
   "detail.sortDate": "Upload-Datum",
-  "detail.sortChapters": "Kapitel sortieren"
+  "detail.sortChapters": "Kapitel sortieren",
+  "library.alertsContent": "Hinweise & Inhalte",
+  "library.displayBadges": "Anzeige & Badges",
+  "library.unreadBadge": "Badge für Ungelesenes anzeigen",
+  "library.tabsTotals": "Tabs & Summen",
+  "library.statusHint": "Klick: ein-, erneut: ausschließen",
+  "library.queueAllChapters": "Alle freien, noch nicht gespeicherten Kapitel einreihen",
+  "library.goOnlineToDownload": "Geh online, um Kapitel herunterzuladen",
+  "lightbox.save": "Bild speichern",
+  "library.markedRead": {
+    "one": "{count} Buch als gelesen markiert",
+    "other": "{count} Bücher als gelesen markiert"
+  },
+  "library.markedUnread": {
+    "one": "{count} Buch als ungelesen markiert",
+    "other": "{count} Bücher als ungelesen markiert"
+  }
 }

@@ -208,5 +208,21 @@
   "nu.ratingLabel": "NovelUpdates रेटिंग {rating}",
   "detail.sortNumber": "अध्याय संख्या",
   "detail.sortDate": "अपलोड तिथि",
-  "detail.sortChapters": "अध्याय क्रमबद्ध करें"
+  "detail.sortChapters": "अध्याय क्रमबद्ध करें",
+  "library.alertsContent": "अलर्ट और सामग्री",
+  "library.displayBadges": "डिस्प्ले और बैज",
+  "library.unreadBadge": "अपठित बैज",
+  "library.tabsTotals": "टैब और कुल संख्या",
+  "library.statusHint": "शामिल करने के लिए क्लिक करें, हटाने के लिए फिर से",
+  "library.queueAllChapters": "हर अनलॉक अध्याय जो अभी सहेजा नहीं गया, कतार में जोड़ें",
+  "library.goOnlineToDownload": "अध्याय डाउनलोड करने के लिए ऑनलाइन जाएँ",
+  "lightbox.save": "छवि सहेजें",
+  "library.markedRead": {
+    "one": "{count} किताब पढ़ी हुई मार्क की गई",
+    "other": "{count} किताबें पढ़ी हुई मार्क की गईं"
+  },
+  "library.markedUnread": {
+    "one": "{count} किताब अनपढ़ी मार्क की गई",
+    "other": "{count} किताबें अनपढ़ी मार्क की गईं"
+  }
 }
