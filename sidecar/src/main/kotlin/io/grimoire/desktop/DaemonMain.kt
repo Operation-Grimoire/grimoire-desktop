@@ -439,6 +439,7 @@ private fun dispatchMethod(
         "cancelRepository" -> model.cancelRepository()
         "clearHistory" -> model.clearHistory()
         "refreshBook" -> model.refreshBook()
+        "listChapters" -> model.listChapters(NovelKey(params.sourceId(), params.getString("novelUrl")), params.optBoolean("retry"))
         "markCurrentChapterRead" -> {
             val current = model.state.value
             if (params.matchesCurrentChapter(current)) model.markCurrentChapterRead()
@@ -805,7 +806,7 @@ private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObje
         includeChapters = true,
         downloadStatuses = bookDownloadStatuses,
         activeChapterKeys = if (downloadQueue.paused || offline) emptySet() else downloadQueue.actives.mapTo(HashSet()) { it.key },
-    ) ?: JSONObject.NULL)
+    )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("chapter", chapter?.toJson() ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
         val obj = JSONObject().put("ordinal", mapped.canonicalOrdinal)
@@ -1146,6 +1147,13 @@ private fun SavedBook.toJson(
     }
     return obj
 }
+
+internal fun ChapterListing.toJson(): JSONObject = JSONObject()
+    .put("loading", loading)
+    .put("error", error ?: JSONObject.NULL)
+    .put("empty", empty)
+    .put("unsupported", unsupported)
+    .put("sourceName", sourceName ?: JSONObject.NULL)
 
 /** Lightweight localhost disk-cached cover proxy so covers stay available offline. */
 internal class CoverProxyServer(
