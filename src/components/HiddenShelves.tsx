@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { biometricName, query } from "../api/system";
-import { offerBiometric } from "../utils/system";
-import { Lock, Unlock } from "lucide-react";
+import { ANY_PIN, NEW_PIN, offerBiometric } from "../utils/system";
+import { KeyRound, Lock, Unlock } from "lucide-react";
 import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { useI18n } from "../i18n";
 import { Button } from "@/components/ui/button";
 import { ModalDialog } from "./ModalDialog";
+import { SettingRow } from "./SettingRow";
+import { useToast } from "./Toast";
+
+const inputClass =
+  "my-1 block h-9 w-full rounded-control border border-border-strong bg-surface px-3 text-body text-foreground";
 
 /**
  * Hidden shelves lock / unlock as a menu action: [toggle] locks them, or opens the PIN dialog
@@ -43,8 +48,6 @@ export function useHiddenShelves(state: ReaderState) {
   }, [state.hiddenShelvesUnlocked, prompting]);
 
   const label = state.hiddenShelvesUnlocked ? t("hidden.lock") : t("hidden.unlock");
-  const inputClass =
-    "my-1 block h-9 w-full rounded-control border border-border-strong bg-surface px-3 text-body text-foreground";
 
   return {
     available: state.hasHiddenShelves,
@@ -60,6 +63,10 @@ export function useHiddenShelves(state: ReaderState) {
           onSubmit={(event) => {
             event.preventDefault();
             if (prompting) return;
+            if (!(create ? NEW_PIN : ANY_PIN).test(pin)) {
+              setError(t("library.pinDigits"));
+              return;
+            }
             if (create && pin !== confirmation) {
               setError(t("hidden.pinMismatch"));
               return;
@@ -73,7 +80,8 @@ export function useHiddenShelves(state: ReaderState) {
             <input
               type="password"
               inputMode="numeric"
-              pattern="[0-9]{6,12}"
+              pattern={create ? "[0-9]{4,8}" : "[0-9]{4,12}"}
+              maxLength={create ? 8 : 12}
               required
               autoFocus
               value={pin}
@@ -87,7 +95,8 @@ export function useHiddenShelves(state: ReaderState) {
               <input
                 type="password"
                 inputMode="numeric"
-                pattern="[0-9]{6,12}"
+                pattern="[0-9]{4,8}"
+                maxLength={8}
                 required
                 value={confirmation}
                 onChange={(e) => setConfirmation(e.target.value)}
@@ -122,4 +131,102 @@ export function useHiddenShelves(state: ReaderState) {
       </ModalDialog>
     ) : null,
   };
+}
+
+/**
+ * The PIN row of Settings: change it or remove it while hidden shelves are unlocked. Removing it keeps
+ * hidden shelves hidden; a new PIN shows them again. Both go to the account's other devices when syncing.
+ */
+export function HiddenPinSettings({ state }: { state: ReaderState }) {
+  const { t } = useI18n();
+  const { showToast } = useToast();
+  const [dialog, setDialog] = useState<"change" | "remove" | null>(null);
+  const [pin, setPin] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState<string | null>(null);
+  const unlocked = state.hiddenShelvesUnlocked && state.hiddenShelfPinConfigured;
+
+  function close() {
+    setDialog(null);
+    setPin("");
+    setConfirmation("");
+    setError("");
+  }
+
+  // Another device's PIN can lock the shelves while a dialog is open: it closes.
+  useEffect(() => {
+    if (!unlocked) close();
+  }, [unlocked]);
+
+  // The change is acknowledged when it starts; the toast waits until it is stored.
+  useEffect(() => {
+    if (done && !state.busy) {
+      if (!state.error) showToast(done, "success");
+      setDone(null);
+    }
+  }, [done, state.busy, state.error]);
+
+  function run(method: string, params: Record<string, unknown>, message: string) {
+    void rpc(method, params).then(() => {
+      setDone(message);
+      close();
+    }).catch((failure) => setError(String(failure)));
+  }
+
+  const subtitle = !state.hiddenShelfPinConfigured
+    ? t("hidden.noPinHint")
+    : unlocked ? t("hidden.pinSyncedHint") : t("hidden.pinLockedHint");
+
+  return (
+    <>
+      <SettingRow title={<span className="flex items-center gap-2"><KeyRound size={16} />{t("hidden.pinTitle")}</span>} subtitle={subtitle}>
+        <div className="flex items-center gap-2">
+          <Button size="sm" disabled={!unlocked || state.busy} onClick={() => setDialog("change")}>{t("hidden.changePin")}</Button>
+          <Button size="sm" variant="ghost" disabled={!unlocked || state.busy} onClick={() => setDialog("remove")}>{t("hidden.removePin")}</Button>
+        </div>
+      </SettingRow>
+      {dialog === "change" && (
+        <ModalDialog title={t("hidden.changePin")} onClose={close} widthClass="w-[360px] max-w-[calc(100vw-32px)]">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!NEW_PIN.test(pin)) return setError(t("library.pinDigits"));
+              if (pin !== confirmation) return setError(t("hidden.pinMismatch"));
+              setError("");
+              run("changeHiddenShelfPin", { pin }, t("hidden.pinChanged"));
+            }}
+          >
+            <label className="block text-meta text-muted-foreground">
+              {t("hidden.pinRange")}
+              <input type="password" inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} required autoFocus
+                value={pin} onChange={(e) => setPin(e.target.value)} className={inputClass} />
+            </label>
+            <label className="mt-2 block text-meta text-muted-foreground">
+              {t("hidden.confirmPin")}
+              <input type="password" inputMode="numeric" pattern="[0-9]{4,8}" maxLength={8} required
+                value={confirmation} onChange={(e) => setConfirmation(e.target.value)} className={inputClass} />
+            </label>
+            {error && <p role="alert" className="mt-2 text-meta text-destructive">{error}</p>}
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={close}>{t("common.cancel")}</Button>
+              <Button type="submit" variant="primary" disabled={state.busy}>{t("hidden.savePin")}</Button>
+            </div>
+          </form>
+        </ModalDialog>
+      )}
+      {dialog === "remove" && (
+        <ModalDialog title={t("hidden.removePinTitle")} onClose={close} widthClass="w-[400px] max-w-[calc(100vw-32px)]">
+          <p className="text-body text-muted-foreground">{t("hidden.removePinMessage")}</p>
+          {error && <p role="alert" className="mt-2 text-meta text-destructive">{error}</p>}
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="ghost" onClick={close}>{t("common.cancel")}</Button>
+            <Button variant="destructive" disabled={state.busy} onClick={() => run("removeHiddenShelfPin", {}, t("hidden.pinRemoved"))}>
+              {t("hidden.removePin")}
+            </Button>
+          </div>
+        </ModalDialog>
+      )}
+    </>
+  );
 }

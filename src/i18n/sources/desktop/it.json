@@ -257,5 +257,16 @@
   "reader.moreActions": "Altre azioni del capitolo",
   "reader.tabText": "Testo",
   "reader.tabLayout": "Layout",
-  "reader.tabBehavior": "Comportamento"
+  "reader.tabBehavior": "Comportamento",
+  "hidden.pinTitle": "PIN degli scaffali nascosti",
+  "hidden.pinSyncedHint": "Verificato su questo dispositivo, anche offline. Se sincronizzi, lo stesso PIN sblocca gli altri tuoi dispositivi.",
+  "hidden.pinLockedHint": "Sblocca gli scaffali nascosti per cambiare o rimuovere il PIN.",
+  "hidden.noPinHint": "Nessun PIN ancora. Gli scaffali nascosti restano nascosti finché non ne imposti uno.",
+  "hidden.savePin": "Salva PIN",
+  "hidden.removePinMessage": "Gli scaffali nascosti restano nascosti finché non imposti un nuovo PIN. Se sincronizzi, il PIN viene rimosso anche dagli altri tuoi dispositivi.",
+  "hidden.pinChanged": "PIN cambiato.",
+  "hidden.pinRemoved": "PIN rimosso. Gli scaffali nascosti restano nascosti.",
+  "library.pinDigits": "Usa da 4 a 8 cifre per il PIN degli scaffali nascosti",
+  "library.pinCreateHint": "Scegli da 4 a 8 cifre e confermale. Un PIN dimenticato non si può recuperare.",
+  "library.pinPlaceholder": "PIN (4–8 cifre)"
 }

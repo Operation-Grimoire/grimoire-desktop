@@ -5,7 +5,7 @@ import { openExternalUrl } from "../api/client";
 import { biometricName, query } from "../api/system";
 import type { ReaderState } from "../api/types";
 import { useI18n } from "../i18n";
-import { useHiddenShelves } from "./HiddenShelves";
+import { HiddenPinSettings, useHiddenShelves } from "./HiddenShelves";
 import { SettingRow } from "./SettingRow";
 import { useToast } from "./Toast";
 import { ToggleSwitch } from "./ToggleSwitch";
@@ -34,10 +34,16 @@ export function PrivacySection({ state }: { state: ReaderState }) {
   useEffect(() => {
     let active = true;
     void invoke<boolean>("biometric_available").then((ok) => { if (active) setAvailable(ok); }).catch(() => {});
-    void query<boolean>("biometricStatus").then((on) => { if (active) setEnabled(on); }).catch(() => {});
     void query<Privacy>("privacyStatus").then((p) => { if (active) setPrivacy(p); }).catch(() => { if (active) fail(); });
     return () => { active = false; };
   }, []);
+
+  // Biometric unlock goes with a removed PIN, here or on another device: read it again when the PIN changes.
+  useEffect(() => {
+    let active = true;
+    void query<boolean>("biometricStatus").then((on) => { if (active) setEnabled(on); }).catch(() => {});
+    return () => { active = false; };
+  }, [state.hiddenShelfPinConfigured]);
 
   function update(method: string, field?: string, enabled?: boolean) {
     setSaving(true);
@@ -64,6 +70,7 @@ export function PrivacySection({ state }: { state: ReaderState }) {
               }} />
           </div>
         </SettingRow>
+        <HiddenPinSettings state={state} />
       </div>
       {shelves.dialog}
       <div className={panel}>

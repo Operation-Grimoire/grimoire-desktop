@@ -50,7 +50,7 @@ class SystemSettingsTest {
     @Test fun verifiedUnlockPublishesBeforeReturningOrRefusesTheRpc() = runBlocking {
         val dir = folder.root.toPath()
         val library = LocalLibrary(dir)
-        library.createHiddenShelfPin(HiddenShelfPin.hash("654321"))
+        library.storeLegacyHiddenShelfPin("654321")
         val gate = ShelfVerification(dir.resolve("pref"), library::hiddenShelfPin)
         val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(false))
         val release = CompletableDeferred<Unit>()

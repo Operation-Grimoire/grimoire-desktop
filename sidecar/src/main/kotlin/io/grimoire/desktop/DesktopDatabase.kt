@@ -88,6 +88,9 @@ internal class DesktopDatabase(
                 if (oldVersion < 15L && "name" !in connection.query("PRAGMA table_info(extension_repositories)") { it.getString(2) }) {
                     connection.execute("ALTER TABLE extension_repositories ADD COLUMN name TEXT")
                 }
+                // SQL16: the account's hidden-shelf lock in the sync store (reading-core 0.5.0). A store that synced
+                // before pulls every record again, and the lock with them. A store upgraded above already has it.
+                if (oldVersion < 16L) SyncSchema.upgrade(JdbcSyncSql(connection))
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -301,7 +304,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 15L
+private const val DESKTOP_SCHEMA_VERSION = 16L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

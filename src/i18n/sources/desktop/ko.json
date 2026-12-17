@@ -254,5 +254,16 @@
   "reader.moreActions": "챕터 추가 작업",
   "reader.tabText": "텍스트",
   "reader.tabLayout": "레이아웃",
-  "reader.tabBehavior": "동작"
+  "reader.tabBehavior": "동작",
+  "hidden.pinTitle": "숨긴 책장 PIN",
+  "hidden.pinSyncedHint": "이 기기에서 확인하며 오프라인에서도 작동해요. 동기화를 사용하면 같은 PIN으로 다른 기기도 잠금 해제돼요.",
+  "hidden.pinLockedHint": "PIN을 변경하거나 삭제하려면 숨긴 책장의 잠금을 해제하세요.",
+  "hidden.noPinHint": "아직 PIN이 없어요. PIN을 설정할 때까지 숨긴 책장은 계속 숨겨져요.",
+  "hidden.savePin": "PIN 저장",
+  "hidden.removePinMessage": "새 PIN을 설정할 때까지 숨긴 책장은 계속 숨겨져요. 동기화를 사용하면 다른 기기에서도 PIN이 삭제돼요.",
+  "hidden.pinChanged": "PIN이 변경됐어요.",
+  "hidden.pinRemoved": "PIN이 삭제됐어요. 숨긴 책장은 계속 숨겨져요.",
+  "library.pinDigits": "숨긴 책장 PIN은 4~8자리 숫자로 설정하세요",
+  "library.pinCreateHint": "4~8자리 숫자를 선택하고 확인하세요. 잊어버린 PIN은 복구할 수 없어요.",
+  "library.pinPlaceholder": "PIN(4~8자리)"
 }

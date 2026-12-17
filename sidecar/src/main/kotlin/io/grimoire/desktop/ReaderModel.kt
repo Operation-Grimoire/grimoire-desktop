@@ -441,29 +441,77 @@ class ReaderModel(
         check(state.value.hiddenShelvesUnlocked || !library.isHiddenBook(key)) { "Unlock hidden shelves to open this book" }
     }
 
+    /**
+     * The hidden shelves PIN, synced with the account and checked here, offline. Whether the shelves are
+     * unlocked is this model's alone.
+     */
+    internal val hiddenLock = HiddenShelfLock(library)
+
+    /** How many times another device's lock locked the shelves. Written under [publishLock]. */
+    @Volatile private var relocks = 0L
+
     fun unlockHiddenShelves(
         pin: String,
         create: Boolean,
         categoryId: Long? = null,
         categoryHidden: Boolean? = null,
-    ) = operate {
-        val existing = library.hiddenShelfPin()
-        if (existing == null) {
-            check(create) { "Set a PIN for hidden shelves first" }
-            if (categoryId != null && categoryHidden != null) {
-                check(library.categories().any { it.id == categoryId }) { "Category not found" }
-            }
-            library.createHiddenShelfPin(HiddenShelfPin.hash(pin))
-        } else {
-            check(!create) { "A hidden shelf PIN already exists" }
-            check(HiddenShelfPin.matches(pin, existing)) { "Incorrect hidden shelves PIN" }
-            if (categoryId != null && categoryHidden != null) {
-                check(library.categories().any { it.id == categoryId }) { "Category not found" }
-            }
+    ) {
+        // A lock another device set, taken from the moment this was asked until the PIN is checked, wins:
+        // the unlock does not go through.
+        val relocked = relocks
+        operate { unlockHiddenShelves(pin, create, categoryId, categoryHidden, relocked) }
+    }
+
+    private suspend fun unlockHiddenShelves(pin: String, create: Boolean, categoryId: Long?, categoryHidden: Boolean?, relocked: Long) {
+        val existing = hiddenLock.configured()
+        check(existing || create) { "Set a PIN for hidden shelves first" }
+        check(!existing || !create) { "A hidden shelf PIN already exists" }
+        if (categoryId != null && categoryHidden != null) {
+            check(library.categories().any { it.id == categoryId }) { "Category not found" }
         }
-        if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
-        publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
+        if (create) hiddenLock.create(pin)
+        else check(hiddenLock.verify(pin)) { "Incorrect hidden shelves PIN" }
+        synchronized(publishLock) {
+            check(relocks == relocked) { "The hidden shelves PIN changed on another device. Enter the new PIN" }
+            if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
+            publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
+        }
         downloadWorker.wake()
+    }
+
+    /** A new PIN of 4 to 8 digits, for this computer and the account's other devices. The shelves stay unlocked. */
+    fun changeHiddenShelfPin(pin: String) = operate {
+        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
+        hiddenLock.change(pin)
+        publishCategories { it.copy(hiddenShelfPinConfigured = true) }
+    }
+
+    /**
+     * Removes the PIN here and on the account's other devices. Hidden shelves stay hidden, and lock now:
+     * a new PIN shows them again.
+     */
+    fun removeHiddenShelfPin() = operate {
+        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
+        hiddenLock.remove()
+        hiddenPinSynced(relock = true)
+    }
+
+    /**
+     * Sync brought the PIN here in line with the account's lock. With [relock] (another device's lock was
+     * taken) an unlocked session locks at once: hidden shelves, their books and their downloads go from view.
+     */
+    internal fun hiddenPinSynced(relock: Boolean) {
+        if (closing.get()) return
+        // Also when nothing is unlocked yet: an unlock checking the replaced PIN must not go through.
+        if (relock) synchronized(publishLock) { relocks++ }
+        val configured = hiddenLock.configured()
+        if (relock && state.value.hiddenShelvesUnlocked) {
+            if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
+            synchronized(publishLock) { mutable.update { it.copy(hiddenShelvesUnlocked = false, hiddenShelfPinConfigured = configured) } }
+            interruptHiddenDownload()
+        } else if (state.value.hiddenShelfPinConfigured != configured) {
+            synchronized(publishLock) { mutable.update { it.copy(hiddenShelfPinConfigured = configured) } }
+        }
     }
 
     // The native prompt can outlast an operation. Consume even a refused challenge and
@@ -2707,7 +2755,7 @@ class ReaderModel(
 
     fun setCategoryHidden(id: Long, hidden: Boolean) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
-        check(library.hiddenShelfPin() != null) { "Set a hidden shelf PIN before hiding a shelf" }
+        check(hiddenLock.configured()) { "Set a hidden shelf PIN before hiding a shelf" }
         check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
         library.setCategoryHidden(id, hidden)
         publishCategories()

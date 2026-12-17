@@ -57,8 +57,16 @@ internal class DesktopSync(
 
     val status: StateFlow<SyncStatus> get() = scheduler.status
 
+    init {
+        // A PIN set or removed here goes at once.
+        model.hiddenLock.requestSync = scheduler::syncNow
+    }
+
     /** Runs until it is cancelled. With nobody signed in it only waits. The nudge socket follows the session. */
     suspend fun run() = coroutineScope {
+        // At the start and after every sync that went through, a nudged one too: the PIN here and the account's
+        // lock are brought in line, and another device's newer lock locks the hidden shelves at once.
+        launch { scheduler.synced.collect { reconcileHiddenLock() } }
         nudges?.let {
             launch { it.run() }
             launch { presence.run() }
@@ -159,6 +167,11 @@ internal class DesktopSync(
             if (failure.failure != RemoteFailure.ACCOUNT_DELETING) throw failure
         }
         leave(session)
+    }
+
+    private suspend fun reconcileHiddenLock() {
+        val relock = model.hiddenLock.reconcile()
+        withContext(Dispatchers.IO) { model.hiddenPinSynced(relock) }
     }
 
     /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */

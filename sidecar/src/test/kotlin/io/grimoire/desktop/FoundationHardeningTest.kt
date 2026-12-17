@@ -42,12 +42,12 @@ class FoundationHardeningTest {
 
     @Test
     fun hiddenShelfPinMatchesReturnsFalseOnMalformedRecords() {
-        assertFalse(HiddenShelfPin.matches("123456", ""))
-        assertFalse(HiddenShelfPin.matches("123456", "no-colon-separator"))
-        assertFalse(HiddenShelfPin.matches("123456", "not-valid-base64:also-bad!"))
-        val valid = HiddenShelfPin.hash("123456")
-        assertTrue(HiddenShelfPin.matches("123456", valid))
-        assertFalse(HiddenShelfPin.matches("654321", valid))
+        assertFalse(LegacyDesktopPin.matches("123456", ""))
+        assertFalse(LegacyDesktopPin.matches("123456", "no-colon-separator"))
+        assertFalse(LegacyDesktopPin.matches("123456", "not-valid-base64:also-bad!"))
+        val valid = LegacyDesktopPin.hash("123456")
+        assertTrue(LegacyDesktopPin.matches("123456", valid))
+        assertFalse(LegacyDesktopPin.matches("654321", valid))
     }
 
     @Test
@@ -276,7 +276,7 @@ class FoundationHardeningTest {
             assertEquals(bookB, remaining.single().key.novel)
 
             // ReaderModel PIN security & locked-shelf isolation across categories, bulk ops, and downloads
-            lib.createHiddenShelfPin(HiddenShelfPin.hash("123456"))
+            lib.storeLegacyHiddenShelfPin("123456")
             val model = desktopReaderModel(lib, "1.6.0", AtomicBoolean(false))
             try {
                 // 1. Locked session MUST reject setCategoryHidden and MUST NOT unlock hidden shelves
@@ -535,7 +535,7 @@ class FoundationHardeningTest {
             val shelfId = lib.createCategory("Favorites").last().id
             val hiddenShelfId = lib.createCategory("Secret").last().id
             lib.setCategoryHidden(hiddenShelfId, true)
-            lib.createHiddenShelfPin(HiddenShelfPin.hash("123456"))
+            lib.storeLegacyHiddenShelfPin("123456")
 
             lib.remember(srcKey, sampleNovel("/src/book"), srcChapters)
             lib.favorite(srcKey, true)

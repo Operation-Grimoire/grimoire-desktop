@@ -64,7 +64,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(15L, db.scalar("PRAGMA user_version"))
+                assertEquals(16L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -184,7 +184,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(15L, db.scalar("PRAGMA user_version"))
+                assertEquals(16L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 val columns = db.query("PRAGMA table_info(sync_chapter_states)") { it.getString(2) }
                 assertTrue("$columns", columns.containsAll(listOf("chapterTitle", "chapterNumber")))
@@ -199,7 +199,7 @@ class SyncSchemaMigrationTest {
         downgradeToVersionTwelve(fresh)
         LocalLibrary(fresh).use { library ->
             library.extensionRead { db ->
-                assertEquals(15L, db.scalar("PRAGMA user_version"))
+                assertEquals(16L, db.scalar("PRAGMA user_version"))
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_state"))
             }
         }
@@ -266,6 +266,43 @@ class SyncSchemaMigrationTest {
     }
 
     /** Rewrites a store of this version into the version 12 layout: no resumes and no chapter labels in the sync store. */
+    /**
+     * Version 16 adds the hidden-shelf lock to the sync store (reading-core 0.5.0) and keeps every row and the
+     * PIN here. A store that synced pulls every record again, so the account's lock comes with them.
+     */
+    @Test
+    fun versionFifteenGainsTheHiddenShelfLockAndPullsEverythingAgain() {
+        val dir = temp.newFolder().toPath()
+        val record = SyncRecord.Category("cat_0123456789abcdef01234567", "Shelf", 1, true, seq = 4, hlc = Hlc(1_700_000_000_000L, 0, "dev_a"))
+        LocalLibrary(dir).use { library ->
+            library.storeLegacyHiddenShelfPin("123456")
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            runBlocking {
+                store.transaction {
+                    saveState(SyncState("owner", "dev_a", cursor = "c1.1.4"))
+                    put(record, 1)
+                }
+            }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE sync_hidden_lock")
+            db.execute("DROP TABLE sync_hidden_lock_outbox")
+            db.execute("PRAGMA user_version=15")
+        }
+
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(16L, db.scalar("PRAGMA user_version"))
+                assertSyncTables(db)
+                assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
+                assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_hidden_lock"))
+            }
+            assertEquals(record, runBlocking { DesktopSyncDatabase(library).transaction { SyncRecords(it).category(record.categoryId) } })
+            // The PIN from before still unlocks.
+            assertTrue(runBlocking { HiddenShelfLock(library).verify("123456") })
+        }
+    }
+
     private fun downgradeToVersionTwelve(dir: Path) {
         DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
             db.execute("DROP TABLE sync_resumes")

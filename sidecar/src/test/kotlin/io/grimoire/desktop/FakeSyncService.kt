@@ -4,6 +4,9 @@ import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Choice
 import io.grimoire.reading.sync.EARLIEST_FIRST_READ
 import io.grimoire.reading.sync.EditResult
+import io.grimoire.reading.sync.HiddenLock
+import io.grimoire.reading.sync.HiddenLockRecord
+import io.grimoire.reading.sync.HiddenLockResult
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.NovelOverrides
 import io.grimoire.reading.sync.NovelSnapshot
@@ -12,6 +15,7 @@ import io.grimoire.reading.sync.PushResponse
 import io.grimoire.reading.sync.RecordRef
 import io.grimoire.reading.sync.Rejection
 import io.grimoire.reading.sync.StampedEdit
+import io.grimoire.reading.sync.StampedHiddenLock
 import io.grimoire.reading.sync.SyncDevice
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncRecord
@@ -22,7 +26,9 @@ import io.grimoire.reading.sync.RemoteFailure
 /**
  * One account on a sync service, in memory, shared by the installs of a test. It follows the service's
  * rules closely enough to exercise the engines: one sequence, newest stamp wins per field group,
- * membership by revision, deletes as tombstones and the earliest first read.
+ * membership by revision, deletes as tombstones and the earliest first read. The account's hidden-shelf
+ * lock is one value in the same sequence: the newest stamp wins it whole, a stamp too far ahead is
+ * refused as `clock_ahead`, and a pull carries it on the page whose range holds its place.
  *
  * This is reading-core's test double of the same name (Operation-Grimoire/grimoire
  * `reading-core/src/test/.../sync/FakeSyncService.kt`), which reading-core does not publish, without
@@ -34,8 +40,22 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
     private val addedFrom = HashMap<RecordRef, Long>()
     private val stamps = HashMap<Pair<RecordRef, String>, Hlc>()
     private val devices = HashSet<String>()
-    private val receipts = HashMap<String, Pair<List<StampedEdit>, PushResponse>>()
+    private val receipts = HashMap<String, Pair<Pair<List<StampedEdit>, StampedHiddenLock?>, PushResponse>>()
     private var seq = 0L
+
+    /** The account's hidden-shelf lock. */
+    var lock: HiddenLockRecord? = null
+        private set
+
+    /** Every lock a device sent, in order. */
+    val lockPushes = ArrayList<StampedHiddenLock>()
+
+    /** Answers a pushed lock in place of the service's rule, when it returns one. */
+    var lockAnswer: (StampedHiddenLock) -> HiddenLockResult? = { null }
+
+    /** Another device set the lock. */
+    fun setLock(value: HiddenLock, hlc: Hlc): HiddenLockRecord =
+        HiddenLockRecord(value.enabled, value.pin, ++seq, hlc).also { lock = it }
 
     /** Every edit the service took, in order: what each device sent. */
     val pushed = ArrayList<SyncEdit>()
@@ -62,11 +82,21 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             devices += deviceId
         }
 
-        override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse {
+        override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse =
+            push(deviceId, clientToken, edits, null)
+
+        override suspend fun push(
+            deviceId: String,
+            clientToken: String,
+            edits: List<StampedEdit>,
+            hiddenLock: StampedHiddenLock?,
+        ): PushResponse {
             if (deviceId !in devices) throw SyncRemoteException(RemoteFailure.DEVICE_NOT_REGISTERED)
             val receipt = receipts[clientToken]
-            if (receipt != null && receipt.first != edits) throw SyncRemoteException(RemoteFailure.TOKEN_MISMATCH)
+            if (receipt != null && receipt.first != edits to hiddenLock) throw SyncRemoteException(RemoteFailure.TOKEN_MISMATCH)
             if (receipt != null) return receipt.second
+            // A malformed lock costs the whole push, as on the service.
+            if (hiddenLock != null && !hiddenLock.lock.isValid) throw SyncRemoteException(RemoteFailure.INVALID, "hiddenLock")
             // As the service does: one value out of its limits fails the whole push, and nothing is taken.
             for ((edit) in edits) {
                 val (title, number) = when (edit) {
@@ -81,7 +111,9 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             }
             val now = clock()
             pushed += edits.map { it.edit }
-            return PushResponse(edits.map { apply(it, now) }, now).also { receipts[clientToken] = edits to it }
+            hiddenLock?.let { lockPushes += it }
+            return PushResponse(edits.map { apply(it, now) }, now, hiddenLock?.let { applyLock(it, now) })
+                .also { receipts[clientToken] = (edits to hiddenLock) to it }
         }
 
         override suspend fun pull(deviceId: String, cursor: String?, limit: Int): PullResponse {
@@ -91,7 +123,21 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             val waiting = records.values.filter { it.seq in (from + 1)..head }.sortedBy { it.seq }
             val changes = waiting.take(limit)
             val next = if (changes.size < waiting.size) changes.last().seq else head
-            return PullResponse(changes, "c1.1.$next", next == head, clock())
+            // The lock comes with the page whose range holds its place in the sequence.
+            val held = lock?.takeIf { it.seq in (from + 1)..next }
+            return PullResponse(changes, "c1.1.$next", next == head, clock(), held)
+        }
+    }
+
+    private fun applyLock(sent: StampedHiddenLock, now: Long): HiddenLockResult {
+        lockAnswer(sent)?.let { return it }
+        if (sent.hlc.wallMillis > now + Hlc.MAX_AHEAD_MILLIS) return HiddenLockResult.Rejected(Rejection.CLOCK_AHEAD, now)
+        val current = lock
+        return when {
+            current == null || sent.hlc > current.hlc ->
+                HiddenLockResult.Accepted(EditResult.Outcome.APPLIED, setLock(sent.lock, sent.hlc))
+            current.hlc == sent.hlc -> HiddenLockResult.Accepted(EditResult.Outcome.ALREADY_APPLIED, current)
+            else -> HiddenLockResult.Accepted(EditResult.Outcome.SUPERSEDED, current)
         }
     }
 

@@ -20,3 +20,8 @@ export async function offerBiometric(
     return false;
   }
 }
+
+/** A new hidden shelves PIN: 4 to 8 ASCII digits, the same on every device that syncs. */
+export const NEW_PIN = /^[0-9]{4,8}$/;
+/** A PIN to unlock with. Up to 12 digits: a PIN set before synced PINs keeps working on this device. */
+export const ANY_PIN = /^[0-9]{4,12}$/;

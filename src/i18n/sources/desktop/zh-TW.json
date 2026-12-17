@@ -254,5 +254,16 @@
   "reader.moreActions": "更多章節操作",
   "reader.tabText": "文字",
   "reader.tabLayout": "版面",
-  "reader.tabBehavior": "行為"
+  "reader.tabBehavior": "行為",
+  "hidden.pinTitle": "隱藏書架 PIN 碼",
+  "hidden.pinSyncedHint": "在這部裝置上驗證，離線也能使用。如果你有同步，同一組 PIN 碼也能解鎖你的其他裝置。",
+  "hidden.pinLockedHint": "解鎖隱藏書架後才能變更或移除 PIN 碼。",
+  "hidden.noPinHint": "尚未設定 PIN 碼。在你設定之前，隱藏書架會保持隱藏。",
+  "hidden.savePin": "儲存 PIN 碼",
+  "hidden.removePinMessage": "在你設定新的 PIN 碼之前，隱藏書架會保持隱藏。如果你有同步，其他裝置上的 PIN 碼也會一併移除。",
+  "hidden.pinChanged": "PIN 碼已變更。",
+  "hidden.pinRemoved": "PIN 碼已移除。隱藏書架仍保持隱藏。",
+  "library.pinDigits": "隱藏書架 PIN 碼請使用 4 到 8 位數字",
+  "library.pinCreateHint": "請選擇 4–8 位數字並確認。忘記的 PIN 碼無法找回。",
+  "library.pinPlaceholder": "PIN 碼（4–8 位數字）"
 }
