@@ -33,6 +33,11 @@ internal class Diagnostics(
     data: Path,
     private val key: String,
     private val version: String,
+    private val clock: () -> Long = System::nanoTime,
+    clientFactory: () -> OkHttpClient = {
+        OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
+            .callTimeout(10, TimeUnit.SECONDS).build()
+    },
     private val online: () -> Boolean,
 ) {
     private val file = data.resolve("diagnostics.json")
@@ -40,10 +45,8 @@ internal class Diagnostics(
     private val configured = key.matches(Regex("A-(EU|US)-[A-Za-z0-9]+"))
     private val reports = saved.optJSONArray("reports") ?: JSONArray()
     private val session = Instant.now().epochSecond.toString() + Random.nextInt(10000000, 100000000)
-    private val client by lazy {
-        OkHttpClient.Builder().followRedirects(false).retryOnConnectionFailure(false)
-            .callTimeout(10, TimeUnit.SECONDS).build()
-    }
+    private val client by lazy(clientFactory)
+    private val recent = mutableMapOf<String, MutableMap<String, Long>>()
 
     private fun persist() {
         val temp = Files.createTempFile(file.parent, "diagnostics", ".tmp")
@@ -87,6 +90,12 @@ internal class Diagnostics(
     }
 
     @Synchronized private fun crash(source: String, trace: String) {
+        // Reserve a separate budget for JVM crashes even during a UI error loop.
+        val window = recent.getOrPut(source) { mutableMapOf() }
+        val tick = clock()
+        window.entries.removeIf { tick - it.value >= TimeUnit.MINUTES.toNanos(1) }
+        if (trace in window || window.size >= 8) return
+        window[trace] = tick
         val now = Instant.now().toString()
         while (reports.length() >= 8) reports.remove(0)
         reports.put("$now · $source\n$trace")

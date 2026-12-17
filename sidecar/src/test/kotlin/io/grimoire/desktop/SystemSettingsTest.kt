@@ -8,6 +8,9 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.io.IOException
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.yield
@@ -68,10 +71,26 @@ class SystemSettingsTest {
             model.lockHiddenShelves()
             withTimeout(5000) { model.state.first { !it.busy && !it.hiddenShelvesUnlocked } }
             refused(valid)
+            val duringRestore = gate.challenge()!!
+            model.replaceLibrary { refused(duringRestore) }
+            refused(duringRestore)
         } finally {
             release.complete(Unit)
             model.close()
         }
+    }
+
+    @Test fun closingModelRefusesEvenAValidChallenge() = runBlocking {
+        val dir = folder.root.toPath()
+        val model = desktopReaderModel(LocalLibrary(dir), "1.6.0", AtomicBoolean(false))
+        // Keep a valid PIN accessible after the database has closed.
+        val gate = ShelfVerification(dir.resolve("pref")) { "record" }
+        gate.configure(true, true)
+        val id = gate.challenge()!!
+        model.close()
+        assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
+        assertFalse(model.state.value.hiddenShelvesUnlocked)
+        assertFalse(gate.consume(id))
     }
 
     @Test fun onlyExactGitHubOriginsReceiveCredentialsEvenOnRedirect() {
@@ -142,12 +161,32 @@ class SystemSettingsTest {
         }
     }
 
+    @Test fun deviceFlowRejectsAnUnexpectedVerificationPage() = runTest {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = """{"verification_uri":"https://other.test/login/device","device_code":"private","user_code":"SHOW","expires_in":60}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).message("OK")
+                .code(200).body(body.toResponseBody()).build()
+        }.build()
+        val auth = GitHubDevice(this, MemoryStore(), { true }, "client", client)
+        yield()
+        auth.dispatch("githubStart")
+        yield()
+        val result = auth.dispatch("githubStatus")
+        assertEquals("failed", result.getString("status"))
+        assertFalse(result.has("userCode"))
+        assertFalse(result.has("verificationUri"))
+    }
+
     @Test fun cancellationNeverPersistsAndSuccessfulFlowKeepsSecretsOutOfRpc() = runTest {
         val store = MemoryStore()
+        var polls = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val body = when (chain.request().url.encodedPath) {
                 "/login/device/code" -> """{"device_code":"private","user_code":"SHOW","verification_uri":"$DEVICE_PAGE","expires_in":60}"""
-                "/login/oauth/access_token" -> """{"access_token":"example"}"""
+                "/login/oauth/access_token" -> {
+                    if (++polls == 1) throw IOException("temporary")
+                    """{"access_token":"example"}"""
+                }
                 "/user" -> """{"login":"reader"}"""
                 else -> error("unexpected endpoint")
             }
@@ -166,6 +205,9 @@ class SystemSettingsTest {
         assertNull(store.saved)
         auth.dispatch("githubStart")
         kotlinx.coroutines.delay(6000)
+        assertEquals("waiting", auth.dispatch("githubStatus").getString("status"))
+        kotlinx.coroutines.delay(5000)
+        assertEquals(2, polls)
         val connected = auth.dispatch("githubStatus")
         assertEquals("reader", connected.getString("username"))
         assertFalse(connected.toString().contains("example"))
@@ -176,17 +218,79 @@ class SystemSettingsTest {
 
     @Test fun onlyAnonymousFramesAreKeptAndOldReportsArePruned() {
         val dir = folder.root.toPath()
-        fun open() = Diagnostics(dir, "", "dev") { true }
+        var tick = 0L
+        fun open() = Diagnostics(dir, "", "dev", clock = { tick }) { true }
         val diagnostics = open()
         val stack = "Cookie: secret\nfn@file:///home/person/token=secret:45:6"
         assertEquals("at UI:45:6", uiTrace(stack))
         assertFalse(safeTrace(IllegalStateException(stack)).contains("secret"))
-        repeat(10) { diagnostics.dispatch("uiCrash", JSONObject().put("stack", stack)) }
+        repeat(10) {
+            diagnostics.dispatch("uiCrash", JSONObject().put("stack", stack))
+            tick += TimeUnit.MINUTES.toNanos(1)
+        }
         val reports = open().dispatch("privacyStatus", JSONObject()).getJSONArray("reports")
         assertEquals(8, reports.length())
         assertFalse(reports.toString().contains("secret"))
         diagnostics.dispatch("clearReports", JSONObject())
         assertEquals(0, open().dispatch("privacyStatus", JSONObject()).getJSONArray("reports").length())
+    }
+
+    @Test fun crashConsentAndBurstLimitApplyBeforeUploading() {
+        var tick = 0L
+        var attempts = 0
+        fun app(key: String) = Diagnostics(folder.root.toPath(), key, "dev", clock = { tick }) { attempts++; false }
+        val diagnostics = app("A-US-test")
+        val consent = JSONObject().put("field", "crashes").put("enabled", true)
+        diagnostics.dispatch("privacySet", consent)
+        fun crash(line: Int) = diagnostics.dispatch("uiCrash", JSONObject().put("stack", "$line:10"))
+        repeat(25) { crash(1) }
+        assertEquals(1, attempts)
+        repeat(20) { crash(it + 2) }
+        assertEquals(8, attempts)
+        tick += TimeUnit.MINUTES.toNanos(1)
+        val reports = crash(1).getJSONArray("reports")
+        assertEquals(9, attempts)
+        assertEquals(8, reports.length())
+        assertFalse(reports.getString(0).endsWith("UI:1:10"))
+        app("").dispatch("uiCrash", JSONObject().put("stack", "27:1"))
+        diagnostics.dispatch("privacySet", consent.put("enabled", false))
+        crash(42)
+        assertEquals(9, attempts)
+    }
+
+    @Test fun failedConsentWriteLeavesAnalyticsOff() {
+        val dir = folder.newFolder().toPath()
+        val diagnostics = Diagnostics(dir, "A-EU-test", "dev") { error("unexpected analytics request") }
+        Files.delete(dir)
+        assertThrows(IOException::class.java) {
+            diagnostics.dispatch("privacySet", JSONObject().put("field", "analytics").put("enabled", true))
+        }
+        assertFalse(diagnostics.dispatch("privacyStatus", JSONObject()).getBoolean("analytics"))
+        diagnostics.track(Usage.APP_OPENED)
+    }
+
+    @Test fun optingOutCancelsTheActiveCrashUpload() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val client = OkHttpClient.Builder().addInterceptor {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            throw IOException("test transport")
+        }.build()
+        val diagnostics = Diagnostics(folder.root.toPath(), "A-EU-test", "dev", clientFactory = { client }) { true }
+        val consent = JSONObject().put("field", "crashes").put("enabled", true)
+        try {
+            diagnostics.dispatch("privacySet", consent)
+            diagnostics.dispatch("uiCrash", JSONObject().put("stack", "19:3"))
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val call = client.dispatcher.runningCalls().single()
+            assertFalse(call.isCanceled())
+            diagnostics.dispatch("privacySet", consent.put("enabled", false))
+            assertTrue(call.isCanceled())
+        } finally {
+            release.countDown()
+            client.dispatcher.executorService.shutdown()
+        }
     }
 
     @Test fun telemetryRequiresBothConsentAndKey() {

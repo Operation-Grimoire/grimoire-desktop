@@ -71,7 +71,7 @@ fun main(args: Array<String>) {
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
     val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", networkEnabled::get)
+    val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", online = networkEnabled::get)
     diagnostics.install()
     val github = GitHubDevice(daemonScope, githubStore(options["--data"]?.let(Paths::get)), networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
