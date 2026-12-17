@@ -193,5 +193,16 @@
   "chapterList.unsupportedBody": "لا يوفّر هذا المصدر قائمة فصول على سطح المكتب.",
   "chapterList.localFile": "ملف الكتاب غير موجود على هذا الكمبيوتر",
   "chapterList.localFileBody": "استورد ملف EPUB أو TXT على هذا الكمبيوتر لقراءته هنا.",
-  "chapterList.importBook": "استيراد كتاب"
+  "chapterList.importBook": "استيراد كتاب",
+  "reader.moreActions": "إجراءات أخرى للفصل",
+  "reader.tabText": "النص",
+  "reader.tabLayout": "التخطيط",
+  "reader.tabBehavior": "السلوك",
+  "browse.searchSources": "ابحث في المصادر",
+  "browse.noSourceMatch": "لا توجد مصادر تطابق «{query}»",
+  "browse.listing": "القائمة",
+  "extensions.moreActions": "إجراءات أخرى للإضافات",
+  "updates.moreActions": "إجراءات أخرى للتحديثات",
+  "history.recordShort": "تسجيل",
+  "history.moreActions": "إجراءات أخرى للسجل"
 }

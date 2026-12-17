@@ -12,6 +12,7 @@ import {
   EyeOff,
   Lock,
   LockOpen,
+  MoreHorizontal,
   RefreshCw,
   Trash2,
   X,
@@ -27,6 +28,16 @@ import { CoverImage } from "../components/CoverImage";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { dayLabel, relativeTime } from "../utils/timeLabels";
 import { useI18n } from "../i18n";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 type Tab = "UPDATES" | "ISSUES";
 
@@ -105,61 +116,87 @@ export function UpdatesView({
   return (
     <div className="flex h-full flex-col">
       <HeaderBar
-        left={
-          <div className="flex items-center gap-1" data-tauri-drag-region>
-            <TabButton active={tab === "UPDATES"} onClick={() => setTab("UPDATES")}>
-              {t("updates.title")}
-              {unreadIds.length > 0 && <Count>{unreadIds.length}</Count>}
-            </TabButton>
-            {state.updateIssues.length > 0 && (
-              <TabButton active={tab === "ISSUES"} onClick={() => setTab("ISSUES")}>
-                {t("updates.issues")}
-                <Count tone={errorCount > 0 ? "danger" : "warn"}>{state.updateIssues.length}</Count>
-              </TabButton>
-            )}
-          </div>
+        title={
+          <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+            {t("updates.title")}
+          </h1>
         }
-        right={
-          <div className="flex items-center gap-1.5">
+        actions={
+          <>
             {tab === "UPDATES" && state.updates.length > 0 && (
               <>
                 <IconButton
-                  title={unreadOnly ? t("updates.showAll") : t("updates.showUnread")}
-                  active={unreadOnly}
+                  variant="secondary"
+                  label={unreadOnly ? t("updates.showAll") : t("updates.showUnread")}
+                  aria-pressed={unreadOnly}
                   onClick={() => setUnreadOnly((v) => !v)}
+                  className={cn(unreadOnly && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft hover:text-accent")}
                 >
-                  {unreadOnly ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  {unreadOnly ? <EyeOff /> : <Eye />}
                 </IconButton>
-                <IconButton
-                  title={t("updates.markAllRead")}
+                <Button
                   disabled={unreadIds.length === 0}
-                  onClick={() => rpc("markUpdatesRead", { ids: unreadIds, read: true })}
+                  onClick={() => void rpc("markUpdatesRead", { ids: unreadIds, read: true }).catch(() => {})}
                 >
-                  <CheckCheck className="h-3.5 w-3.5" />
-                </IconButton>
-                <IconButton title={t("updates.clear")} danger onClick={() => setConfirmClear(true)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </IconButton>
+                  <CheckCheck />
+                  {t("updates.markAllRead")}
+                </Button>
               </>
             )}
             {tab === "ISSUES" && (
-              <>
-                <IconButton
-                  title={t("updates.retryAll")}
-                  disabled={state.offline || state.updateIssues.every((i) => i.retrying)}
-                  onClick={() => void rpc("retryAllUpdateIssues").catch(() => {})}
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </IconButton>
-                <IconButton title={t("updates.dismissAllIssues")} danger onClick={() => setConfirmClearIssues(true)}>
-                  <Trash2 className="h-3.5 w-3.5" />
-                </IconButton>
-              </>
+              <Button
+                disabled={state.offline || state.updateIssues.every((i) => i.retrying)}
+                onClick={() => void rpc("retryAllUpdateIssues").catch(() => {})}
+              >
+                <RefreshCw />
+                {t("updates.retryAll")}
+              </Button>
             )}
             <LibraryUpdateButton state={state} />
-          </div>
+          </>
+        }
+        overflow={
+          (tab === "UPDATES" && state.updates.length > 0) || tab === "ISSUES" ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label={t("updates.moreActions")}>
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[200px]">
+                {tab === "UPDATES" ? (
+                  <DropdownMenuItem variant="destructive" onSelect={() => setConfirmClear(true)}>
+                    <Trash2 />
+                    {t("updates.clear")}
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem variant="destructive" onSelect={() => setConfirmClearIssues(true)}>
+                    <Trash2 />
+                    {t("updates.dismissAllIssues")}
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : undefined
         }
       />
+
+      {state.updateIssues.length > 0 && (
+        <div className="border-b border-border px-6">
+          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="gap-0">
+            <TabsList variant="line" aria-label={t("updates.title")} className="h-11 border-b-0">
+              <TabsTrigger variant="line" value="UPDATES">
+                {t("updates.title")}
+                {unreadIds.length > 0 && <Count>{unreadIds.length}</Count>}
+              </TabsTrigger>
+              <TabsTrigger variant="line" value="ISSUES">
+                {t("updates.issues")}
+                <Count tone={errorCount > 0 ? "danger" : "warn"}>{state.updateIssues.length}</Count>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+      )}
 
       <div key={tab} ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[820px] px-6 py-5">
@@ -267,7 +304,7 @@ function NovelBlock({
         <button
           type="button"
           onClick={() => rpc("openSaved", { sourceId: group.sourceId, novelUrl: group.novelUrl, origin: "UPDATES" })}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 items-center gap-3 text-start"
         >
           <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
             <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
@@ -298,7 +335,7 @@ function NovelBlock({
         {/* Android-style ChildRail vertical connector beneath novel cover */}
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-3 left-[31px] top-0 w-[1.5px] rounded-full bg-[var(--border-strong)]"
+          className="pointer-events-none absolute bottom-3 start-[31px] top-0 w-[1.5px] rounded-full bg-[var(--border-strong)]"
         />
         {shownEntries.map((entry) => (
           <ChapterRow key={entry.id} entry={entry} busy={busy} offline={offline} />
@@ -308,7 +345,7 @@ function NovelBlock({
             type="button"
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
-            className="mt-0.5 flex w-full items-center gap-1.5 py-1.5 pl-[60px] pr-3.5 text-left text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--row-hover)]"
+            className="mt-0.5 flex w-full items-center gap-1.5 py-1.5 ps-[60px] pe-3.5 text-start text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--row-hover)]"
           >
             {expanded ? (
               <>
@@ -332,12 +369,12 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
   const { t, lang } = useI18n();
   const canOpen = !entry.locked && (!offline || entry.downloaded);
   return (
-    <div className="group flex items-center gap-2 px-3.5 py-1 pl-[60px] transition-colors hover:bg-[var(--row-hover)]">
+    <div className="group flex items-center gap-2 px-3.5 py-1 ps-[60px] transition-colors hover:bg-[var(--row-hover)]">
       <button
         type="button"
         disabled={!canOpen}
         onClick={() => rpc("readUpdate", { id: entry.id })}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-start disabled:cursor-not-allowed disabled:opacity-50"
       >
         {!entry.read && !entry.locked && (
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-label={t("library.filterUnread")} />
@@ -398,7 +435,7 @@ function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boole
             <button
               type="button"
               onClick={() => rpc("openSaved", { sourceId: issue.sourceId, novelUrl: issue.novelUrl, origin: "UPDATES" })}
-              className="min-w-0 flex-1 text-left"
+              className="min-w-0 flex-1 text-start"
             >
               <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)] hover:underline">
                 {issue.novelTitle}
@@ -466,30 +503,6 @@ function LastRunLine({
   );
 }
 
-function TabButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13.5px] transition-colors ${
-        active
-          ? "bg-[var(--row-active)] font-semibold text-[var(--text-primary)]"
-          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-      }`}
-    >
-      {children}
-    </button>
-  );
-}
-
 function Count({ children, tone = "accent" }: { children: ReactNode; tone?: "accent" | "warn" | "danger" }) {
   const color =
     tone === "danger"
@@ -520,41 +533,6 @@ function Badge({
       <Icon className="h-2.5 w-2.5" />
       {children}
     </span>
-  );
-}
-
-function IconButton({
-  title,
-  onClick,
-  children,
-  active = false,
-  danger = false,
-  disabled = false,
-}: {
-  title: string;
-  onClick: () => void;
-  children: ReactNode;
-  active?: boolean;
-  danger?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        active
-          ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]"
-          : `border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] ${
-              danger ? "hover:text-[var(--danger)]" : "hover:text-[var(--text-primary)]"
-            }`
-      }`}
-    >
-      {children}
-    </button>
   );
 }
 

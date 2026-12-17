@@ -188,5 +188,16 @@
   "chapterList.unsupportedBody": "此书源在桌面端不提供章节列表。",
   "chapterList.localFile": "此电脑上没有该书的文件",
   "chapterList.localFileBody": "在此电脑上导入 EPUB 或 TXT 文件即可在这里阅读。",
-  "chapterList.importBook": "导入书籍"
+  "chapterList.importBook": "导入书籍",
+  "reader.moreActions": "更多章节操作",
+  "reader.tabText": "文字",
+  "reader.tabLayout": "布局",
+  "reader.tabBehavior": "行为",
+  "browse.searchSources": "搜索书源",
+  "browse.noSourceMatch": "没有与“{query}”匹配的书源",
+  "browse.listing": "列表",
+  "extensions.moreActions": "更多扩展操作",
+  "updates.moreActions": "更多更新操作",
+  "history.recordShort": "记录",
+  "history.moreActions": "更多历史操作"
 }

@@ -189,5 +189,16 @@
   "chapterList.unsupportedBody": "Bu kaynak masaüstünde bölüm listesi sağlamıyor.",
   "chapterList.localFile": "Kitap dosyası bu bilgisayarda değil",
   "chapterList.localFileBody": "Burada okumak için EPUB veya TXT dosyasını bu bilgisayarda içe aktarın.",
-  "chapterList.importBook": "Kitap içe aktar"
+  "chapterList.importBook": "Kitap içe aktar",
+  "reader.moreActions": "Diğer bölüm işlemleri",
+  "reader.tabText": "Metin",
+  "reader.tabLayout": "Düzen",
+  "reader.tabBehavior": "Davranış",
+  "browse.searchSources": "Kaynaklarda ara",
+  "browse.noSourceMatch": "“{query}” ile eşleşen kaynak yok",
+  "browse.listing": "Liste",
+  "extensions.moreActions": "Diğer uzantı işlemleri",
+  "updates.moreActions": "Diğer güncelleme işlemleri",
+  "history.recordShort": "Kaydet",
+  "history.moreActions": "Diğer geçmiş işlemleri"
 }

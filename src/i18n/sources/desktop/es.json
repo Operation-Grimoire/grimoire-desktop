@@ -189,5 +189,16 @@
   "chapterList.unsupportedBody": "Esta fuente no ofrece una lista de capítulos en el escritorio.",
   "chapterList.localFile": "El archivo del libro no está en este equipo",
   "chapterList.localFileBody": "Importa el archivo EPUB o TXT en este equipo para leerlo aquí.",
-  "chapterList.importBook": "Importar libro"
+  "chapterList.importBook": "Importar libro",
+  "reader.moreActions": "Más acciones del capítulo",
+  "reader.tabText": "Texto",
+  "reader.tabLayout": "Diseño",
+  "reader.tabBehavior": "Comportamiento",
+  "browse.searchSources": "Buscar fuentes",
+  "browse.noSourceMatch": "Ninguna fuente coincide con «{query}»",
+  "browse.listing": "Listado",
+  "extensions.moreActions": "Más acciones de extensiones",
+  "updates.moreActions": "Más acciones de actualizaciones",
+  "history.recordShort": "Registrar",
+  "history.moreActions": "Más acciones del historial"
 }

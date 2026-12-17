@@ -189,5 +189,16 @@
   "chapterList.unsupportedBody": "यह स्रोत डेस्कटॉप पर अध्यायों की सूची नहीं देता।",
   "chapterList.localFile": "किताब की फ़ाइल इस कंप्यूटर पर नहीं है",
   "chapterList.localFileBody": "यहाँ पढ़ने के लिए इस कंप्यूटर पर EPUB या TXT फ़ाइल इंपोर्ट करें।",
-  "chapterList.importBook": "किताब इंपोर्ट करें"
+  "chapterList.importBook": "किताब इंपोर्ट करें",
+  "reader.moreActions": "अध्याय की और कार्रवाइयाँ",
+  "reader.tabText": "टेक्स्ट",
+  "reader.tabLayout": "लेआउट",
+  "reader.tabBehavior": "व्यवहार",
+  "browse.searchSources": "स्रोत खोजें",
+  "browse.noSourceMatch": "“{query}” से कोई स्रोत मेल नहीं खाता",
+  "browse.listing": "सूची",
+  "extensions.moreActions": "एक्सटेंशन की और कार्रवाइयाँ",
+  "updates.moreActions": "अपडेट की और कार्रवाइयाँ",
+  "history.recordShort": "रिकॉर्ड करें",
+  "history.moreActions": "इतिहास की और कार्रवाइयाँ"
 }

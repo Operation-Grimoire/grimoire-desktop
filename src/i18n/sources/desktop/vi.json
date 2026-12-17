@@ -188,5 +188,16 @@
   "chapterList.unsupportedBody": "Nguồn này không cung cấp danh sách chương trên máy tính.",
   "chapterList.localFile": "Tệp sách không có trên máy tính này",
   "chapterList.localFileBody": "Nhập tệp EPUB hoặc TXT trên máy tính này để đọc tại đây.",
-  "chapterList.importBook": "Nhập sách"
+  "chapterList.importBook": "Nhập sách",
+  "reader.moreActions": "Thao tác chương khác",
+  "reader.tabText": "Văn bản",
+  "reader.tabLayout": "Bố cục",
+  "reader.tabBehavior": "Hành vi",
+  "browse.searchSources": "Tìm nguồn",
+  "browse.noSourceMatch": "Không có nguồn nào khớp với “{query}”",
+  "browse.listing": "Danh sách",
+  "extensions.moreActions": "Thao tác tiện ích khác",
+  "updates.moreActions": "Thao tác cập nhật khác",
+  "history.recordShort": "Ghi lại",
+  "history.moreActions": "Thao tác lịch sử khác"
 }

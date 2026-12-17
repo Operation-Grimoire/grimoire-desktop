@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Bell, BellRing } from "lucide-react";
 import type { SavedBook } from "../api/types";
 import { rpc } from "../api/client";
-import { ToggleSwitch } from "../views/HistoryView";
+import { ToggleSwitch } from "./ToggleSwitch";
 import { useI18n, type MessageKey } from "../i18n";
 
 type AlertKey = "notify" | "notifyLocked" | "autoDownload";

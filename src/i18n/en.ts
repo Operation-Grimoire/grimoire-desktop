@@ -591,6 +591,8 @@ export const en = {
   "history.reading": "Reading",
   "history.browsing": "Browsing",
   "history.record": "Record history",
+  "history.recordShort": "Record",
+  "history.moreActions": "More history actions",
   "history.incognitoActive": "Incognito mode active",
   "history.recordHint": "Keep a local list of chapters you open and novels you view in Browse.",
   "history.pausedHint": "History recording is paused. Chapters and novels you open won't be logged.",
@@ -616,6 +618,7 @@ export const en = {
   "history.removeBrowsingNamed": "Remove {title} from browsing history",
   // Updates
   "updates.title": "Updates",
+  "updates.moreActions": "More update actions",
   "updates.issues": "Issues",
   "updates.showAll": "Show all updates",
   "updates.showUnread": "Show unread only",
@@ -668,6 +671,9 @@ export const en = {
   "browse.allSources": "All sources",
   "browse.pinned": "Pinned",
   "browse.hiddenByLanguage": "{count} hidden by content languages (set in Extensions)",
+  "browse.searchSources": "Search sources",
+  "browse.noSourceMatch": "No sources match “{query}”",
+  "browse.listing": "Listing",
   "browse.offlineTitle": "Offline mode",
   "browse.offlineSearch": "Go online to search across installed sources.",
   "browse.goOnline": "Go online",
@@ -716,6 +722,7 @@ export const en = {
   "extensions.manifestFilter": "Extension Manifest",
   "extensions.groupCount": "{title} ({count})",
   "extensions.title": "Extensions",
+  "extensions.moreActions": "More extension actions",
   "extensions.updateAllCount": "Update all ({count})",
   "extensions.searchPlaceholder": "Search extensions…",
   "extensions.filter": "Filter extensions",
@@ -1346,6 +1353,10 @@ export const en = {
   "reader.showBookPercent": "Book %",
   "reader.chapterProgress": "{percent}%",
   "reader.bookProgress": "Book {percent}%",
+  "reader.moreActions": "More chapter actions",
+  "reader.tabText": "Text",
+  "reader.tabLayout": "Layout",
+  "reader.tabBehavior": "Behaviour",
 } as const;
 
 export type MessageKey = keyof typeof en;

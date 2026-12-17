@@ -191,5 +191,16 @@
   "chapterList.unsupportedBody": "Этот источник не предоставляет список глав на компьютере.",
   "chapterList.localFile": "Файла книги нет на этом компьютере",
   "chapterList.localFileBody": "Импортируйте файл EPUB или TXT на этом компьютере, чтобы читать его здесь.",
-  "chapterList.importBook": "Импортировать книгу"
+  "chapterList.importBook": "Импортировать книгу",
+  "reader.moreActions": "Другие действия с главой",
+  "reader.tabText": "Текст",
+  "reader.tabLayout": "Макет",
+  "reader.tabBehavior": "Поведение",
+  "browse.searchSources": "Поиск источников",
+  "browse.noSourceMatch": "Нет источников по запросу «{query}»",
+  "browse.listing": "Список",
+  "extensions.moreActions": "Другие действия с расширениями",
+  "updates.moreActions": "Другие действия с обновлениями",
+  "history.recordShort": "Запись",
+  "history.moreActions": "Другие действия с историей"
 }

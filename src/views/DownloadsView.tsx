@@ -13,7 +13,7 @@ export function DownloadsView({
   const { t } = useI18n();
   return (
     <div className="flex h-full flex-col">
-      <HeaderBar left={<h1 data-tauri-drag-region className="text-[15px] font-semibold">{t("nav.downloads")}</h1>} />
+      <HeaderBar title={<h1 data-tauri-drag-region className="text-title font-semibold tracking-[-0.015em]">{t("nav.downloads")}</h1>} />
       <div className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[780px] px-6 py-5">
           <DownloadQueuePanel state={state} coverBaseUrl={coverBaseUrl} />
