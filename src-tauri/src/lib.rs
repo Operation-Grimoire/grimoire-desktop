@@ -1,4 +1,5 @@
 mod app_update;
+mod biometric;
 mod power;
 mod repo_link;
 mod save_png;
@@ -117,6 +118,32 @@ fn open_data_folder(sidecar: State<'_, Arc<SidecarManager>>) -> Result<(), Strin
 }
 
 #[tauri::command]
+async fn save_report(window: tauri::WebviewWindow, report: String) -> Result<(), String> {
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name("Grimoire-crash.txt")
+        .add_filter("TXT", &["txt"]);
+    tokio::task::spawn_blocking(move || {
+        if let Some(file) = dialog.blocking_save_file() {
+            let path = file.into_path().map_err(|_| "Invalid path")?;
+            if !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+            {
+                return Err("Expected a text file".to_string());
+            }
+            fs::write(path, report).map_err(|_| "Write failed")?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Write failed")?
+}
+
+#[tauri::command]
 fn get_initial_state(sidecar: State<'_, Arc<SidecarManager>>) -> DaemonSnapshot {
     sidecar.snapshot()
 }
@@ -126,9 +153,10 @@ async fn rpc_call(
     method: String,
     params: Option<Value>,
     sidecar: State<'_, Arc<SidecarManager>>,
-) -> Result<(), String> {
+) -> Result<Value, String> {
+    biometric::check_public_method(&method)?;
     sidecar
-        .call(&method, params.unwrap_or(Value::Object(Default::default())))
+        .query(&method, params.unwrap_or(Value::Object(Default::default())))
         .await
 }
 
@@ -297,12 +325,15 @@ pub fn run() {
             repo_link::take_repo_link,
             get_initial_state,
             rpc_call,
+            biometric::biometric_available,
+            biometric::biometric_authenticate,
             restart_sidecar,
             open_external_url,
             get_storage_info,
             open_data_folder,
             tray::set_close_to_tray,
             save_png::save_png,
+            save_report,
             source_browser::open_source_browser,
             source_browser::capture_source_browser,
             source_browser::clear_source_browser_site,

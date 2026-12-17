@@ -62,6 +62,8 @@ internal class DesktopDownloadWorker(
     private val changed: () -> Unit,
     private val reportError: (String) -> Unit,
     private val concurrency: () -> Int = { 1 },
+    /** Called once a download has ended, whether it was saved, failed or was cancelled. */
+    private val ended: (QueuedDownload) -> Unit = {},
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
@@ -174,6 +176,7 @@ internal class DesktopDownloadWorker(
                 log("Download queue stopped", failure)
                 reportError("Could not continue downloads")
             } finally {
+                ended(entry)
                 active.remove(entry.id)
                 changed()
                 // A slot is free: start the next entry, or close the run.

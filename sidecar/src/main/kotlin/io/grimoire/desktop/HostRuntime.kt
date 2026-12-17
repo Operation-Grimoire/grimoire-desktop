@@ -7,6 +7,8 @@ object HostRuntime {
     private val properties = Properties().apply {
         checkNotNull(HostRuntime::class.java.getResourceAsStream("/host.properties")).use(::load)
     }
+    val githubClient: String = properties.getProperty("github.client", "")
+    val aptabaseKey: String = properties.getProperty("aptabase.key", "")
     val apiVersion: String = checkNotNull(properties.getProperty("api.version"))
     val jsonCoordinate: String = checkNotNull(properties.getProperty("json.coordinate"))
 

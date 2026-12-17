@@ -27,7 +27,7 @@ An installed app can open links such as `grimoire://add-repo?name=Books&url=http
 - A source with its own settings (a mirror domain, a login, a content switch) has a settings button on its Extensions row and in the Browse header. Settings are kept per source in the local library and take effect at once. **Test configuration** checks the saved settings. Passwords and tokens are stored in the local library, not shown again, and are not included in backups.
 - The top running task appears above Extensions with its progress. Click it to see all running tasks.
 - Library updates can run on a schedule, at a preferred time of day. One that was missed while Grimoire was closed runs shortly after the next launch, or once offline mode ends. Turn on **Keep running in system tray when closed** in Settings → Library updates to keep them and new-chapter notifications going with the window closed. The tray menu opens the window, checks for new chapters, or quits. On GNOME the tray needs the AppIndicator extension; without a tray, closing the window quits as usual.
-- The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. Use the active task menu to manage downloads while they run, or open Downloads in the sidebar to manage the queue at any time, where **Move to top** makes a chapter download next.
+- The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. The active task menu shows them while they run. Downloads in the sidebar lists every saved, running, queued and failed chapter by novel, where you can filter by state, select several at once, use **Move to top** to make a chapter or a whole novel download next, retry, cancel, or delete saved chapters.
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. Book details can export saved chapters as an EPUB with available illustrations.
 - Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
 - **NovelUpdates** in the sidebar searches novelupdates.com, opens series pages (rating, genres, tags, other names, release groups and reviews), and keeps saved series. A novel's page has a NovelUpdates section that finds its series or links one by hand. Saved series and links work offline and travel in backups the way Android writes them. If NovelUpdates asks for a browser check, use **Verify in browser**.
@@ -56,6 +56,17 @@ npm run tauri dev
 ```
 
 To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`. It rebuilds the Windows and Linux icons, and the macOS icon with the wider margin macOS expects.
+
+## Device security and privacy
+
+In **Settings → Privacy**, unlock hidden shelves with the PIN before enabling Windows Hello or Touch ID. Enrollment is local to this library and computer. The PIN stays available when the operating system cannot verify you.
+
+The eight most recent crash reports stay in the library data directory. The viewer can copy, save or clear them. Reports omit exception messages, file paths and URLs. Crash uploads and anonymous usage analytics are separate options, both off by default. Enabling uploads only affects future crashes. Usage events cover app launch, opening the reader outside incognito mode and requesting extension installation.
+
+Two optional public settings are read when building the sidecar, either from the environment or Gradle properties. Release builds read the repository variables `GRIMOIRE_GITHUB_OAUTH_CLIENT_ID` and `APTABASE_APP_KEY`.
+
+- `GITHUB_OAUTH_CLIENT_ID` enables **Settings → GitHub account**. Use an OAuth app with device flow enabled. No client secret or extra scopes are needed for public extensions. The token stays in Credential Manager, Keychain or Secret Service. Sign out to remove it locally. To revoke authorization, visit [GitHub applications](https://github.com/settings/applications).
+- `APTABASE_APP_KEY` enables the two upload controls for an EU or US Aptabase project. Without a key the local viewer still works.
 
 ## Translations
 

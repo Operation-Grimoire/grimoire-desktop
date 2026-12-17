@@ -70,6 +70,10 @@ fun main(args: Array<String>) {
 
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
+    val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", online = networkEnabled::get)
+    diagnostics.install()
+    val github = GitHubDevice(daemonScope, githubStore(options["--data"]?.let(Paths::get)), networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
     val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
         sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
@@ -81,9 +85,11 @@ fun main(args: Array<String>) {
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
-    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled), listOf(OFFICIAL_REPOSITORY))
+    val verification = ShelfVerification(data.resolve("biometric"), library::hiddenShelfPin)
+    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
         cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
+        removeImages = coverProxy::removeImages,
         challenges = platform.challenges)
     options["--extension"]?.let { model.load(Paths.get(it)) }
 
@@ -95,7 +101,6 @@ fun main(args: Array<String>) {
         }
     }
 
-    val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val positionFlushes = Channel<Unit>(Channel.CONFLATED)
     val flushJob = daemonScope.launch {
         for (signal in positionFlushes) {
@@ -126,6 +131,8 @@ fun main(args: Array<String>) {
         auth?.restore()
         commands.run()
     }
+    diagnostics.track(Usage.APP_OPENED)
+    var reading = false
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
         // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
@@ -135,6 +142,8 @@ fun main(args: Array<String>) {
         combine(snapshots, cloud?.state ?: flowOf(null), ::Pair).collectLatest { (snapshot, account) ->
             val (state, challenge, nu) = snapshot
             val client = model.clientState(state)
+            if (!reading && client.view == View.READER && client.historyRecording) diagnostics.track(Usage.READER_OPENED)
+            reading = client.view == View.READER
             val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                 .put("novelUpdates", nu.toJson(client.lockedNovels))
                 .put("cloud", account)
@@ -173,6 +182,40 @@ fun main(args: Array<String>) {
             val method = req.optString("method", "")
             val params = req.optJSONObject("params") ?: JSONObject()
 
+            fun result(action: () -> Any?) {
+                val response = JSONObject().put("type", "response").put("id", id)
+                try {
+                    response.put("result", action()).put("ok", true)
+                } catch (_: Exception) {
+                    response.put("ok", false).put("error", "Settings operation failed")
+                }
+                if (id != null) emit(response)
+            }
+            when (method) {
+                "githubStatus", "githubStart", "githubCancel", "githubSignOut" -> {
+                    daemonScope.launch { result { github.dispatch(method) } }
+                    continue
+                }
+                "privacyStatus", "privacySet", "uiCrash", "clearReports" -> {
+                    result { diagnostics.dispatch(method, params) }
+                    continue
+                }
+                "shelfChallenge" -> { result { verification.challenge() }; continue }
+                "biometricStatus", "biometricSet" -> {
+                    result {
+                        if (method == "biometricSet") {
+                            verification.configure(params.getBoolean("enabled"), model.state.value.hiddenShelvesUnlocked)
+                        }
+                        verification.enabled()
+                    }
+                    continue
+                }
+                "verifiedShelfUnlock" -> {
+                    result { model.verifiedShelfUnlock(verification, params.getString("challenge")); null }
+                    continue
+                }
+                "installExtension" -> diagnostics.track(Usage.EXTENSION_INSTALL_REQUESTED)
+            }
             if (method == "windowFocused") {
                 sync.focused()
                 continue
@@ -382,11 +425,21 @@ private fun dispatchMethod(
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
         "showUpdates" -> model.showUpdates()
         "showDownloads" -> model.showDownloads()
-        "showDownloadPage" -> model.showDownloadPage(params.getInt("page"))
+        "openDownloadChapters" -> model.openDownloadChapters(params.novelKeys("books").toSet())
+        "openDownloadedBook" -> model.openDownloadedBook(NovelKey(params.sourceId(), params.getString("novelUrl")))
+        "readDownload" -> model.readDownload(
+            ChapterKey(NovelKey(params.sourceId(), params.getString("novelUrl")), params.getString("chapterUrl")),
+        )
+        "cancelDownloads" -> {
+            val states = params.getJSONArray("states").map { DownloadState.valueOf(it.toString()) }.toSet()
+            model.cancelDownloads(params.downloadTargets(), states)
+        }
+        "retryDownloads" -> model.retryDownloads(params.downloadTargets())
+        "moveDownloadsToTop" -> model.moveDownloadsToTop(params.downloadTargets())
+        "deleteDownloaded" -> model.deleteDownloaded(params.downloadTargets())
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
         "setDownloadConcurrency" -> model.setDownloadConcurrency(params.getInt("count"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
-        "moveQueuedDownloadToTop" -> model.moveQueuedDownloadToTop(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
         "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
         "clearFailedDownloads" -> model.clearFailedDownloads()
@@ -725,7 +778,7 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
 
-private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
+internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
@@ -808,8 +861,9 @@ private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObje
         includeChapters = true,
         downloadStatuses = bookDownloadStatuses,
         activeChapterKeys = if (downloadQueue.paused || offline) emptySet() else downloadQueue.actives.mapTo(HashSet()) { it.key },
-    )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL) ?: JSONObject.NULL)
-    .put("chapter", chapter?.toJson() ?: JSONObject.NULL)
+    )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL)
+        ?.put("webUrl", bookWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
+    .put("chapter", chapter?.toJson()?.put("webUrl", chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
         val obj = JSONObject().put("ordinal", mapped.canonicalOrdinal)
         when (val c = mapped.page.content) {
@@ -932,6 +986,7 @@ private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObje
                 .put("status", item.status.name)
                 .put("error", item.error ?: JSONObject.NULL)
         })))
+    .put("downloads", downloads?.let { novels -> JSONArray(novels.map { it.toJson() }) } ?: JSONObject.NULL)
     .put("lastLibraryUpdate", lastLibraryUpdate?.let { s ->
         JSONObject()
             .put("finishedAt", s.finishedAt)
@@ -1073,6 +1128,36 @@ private fun JSONObject.novelKeys(name: String): List<NovelKey> =
     getJSONArray(name).let { array ->
         (0 until array.length()).map { i -> array.getJSONObject(i).let { NovelKey(it.sourceId(), it.getString("novelUrl")) } }
     }
+
+/** `targets: [{sourceId, novelUrl, chapterUrls?}, …]`; without `chapterUrls` a target covers the whole novel. */
+private fun JSONObject.downloadTargets(): List<DownloadTarget> =
+    getJSONArray("targets").let { array ->
+        (0 until array.length()).map { i ->
+            val target = array.getJSONObject(i)
+            val urls = target.optJSONArray("chapterUrls")?.let { list -> (0 until list.length()).mapTo(HashSet()) { list.getString(it) } }
+            DownloadTarget(NovelKey(target.sourceId(), target.getString("novelUrl")), urls)
+        }
+    }
+
+private fun NovelDownloads.toJson(): JSONObject {
+    val novel = book.effectiveNovel()
+    return JSONObject()
+        .put("sourceId", book.key.sourceId.toString())
+        .put("novelUrl", book.key.url)
+        .put("title", novel.title)
+        .put("thumbnailUrl", novel.thumbnailUrl ?: JSONObject.NULL)
+        .put("counts", JSONObject()
+            .put("DOWNLOADING", counts.downloading)
+            .put("QUEUED", counts.queued)
+            .put("DOWNLOADED", counts.downloaded)
+            .put("FAILED", counts.failed))
+        .put("chapters", chapters?.let { rows ->
+            JSONArray(rows.map { row ->
+                JSONObject().put("url", row.url).put("name", row.name).put("state", row.state.name)
+                    .apply { row.error?.let { put("error", it) } }
+            })
+        } ?: JSONObject.NULL)
+}
 
 private fun Novel.toJson(): JSONObject = JSONObject()
     .put("url", url)
@@ -1249,6 +1334,22 @@ internal class CoverProxyServer(
             }
         }
         check(failed == 0) { "Could not remove $failed cached cover file${if (failed == 1) "" else "s"}" }
+    }
+
+    /** Removes the stored copies of [urls], except any being stored right now. */
+    fun removeImages(urls: Set<String>) {
+        for (hash in urls.map(::sha256)) {
+            synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+                if (inFlightHashes.containsKey(hash)) return@synchronized
+                try {
+                    Files.deleteIfExists(cacheDir.resolve("$hash.bin"))
+                    Files.deleteIfExists(cacheDir.resolve("$hash.mime"))
+                } catch (failure: java.io.IOException) {
+                    // The chapter is gone already; clearing the cover cache removes what is left.
+                    System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING, "Could not remove a chapter illustration", failure)
+                }
+            }
+        }
     }
 
     private fun readImage(url: String, fetch: Boolean = true, withSession: Boolean = false): Image {

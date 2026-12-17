@@ -182,6 +182,8 @@ export interface Chapter {
   downloaded?: boolean;
   read?: boolean;
   queueStatus?: "DOWNLOADING" | "QUEUED" | "FAILED" | null;
+  /** The open chapter only: its page on the source's site; null when it has none. */
+  webUrl?: string | null;
 }
 
 export interface ReadPosition {
@@ -217,6 +219,11 @@ export interface SavedBook {
   alerts: NewChapterAlerts;
   /** The open novel only: fetching its first chapter list, while it has none. */
   chapterListing?: ChapterListing | null;
+  /**
+   * The open novel only: its absolute page on the source's site, for opening and copying. [novelUrl] is often just a
+   * path. Null for imported books, and for a path whose source is not installed.
+   */
+  webUrl?: string | null;
 }
 
 /** A novel opened with no chapters, such as one another device added: what fetching its first list came to. */
@@ -457,6 +464,27 @@ export interface DownloadQueue {
   items: DownloadQueueItem[];
 }
 
+/** Where a chapter stands on the Downloads screen, in the order a novel lists them. */
+export type DownloadChapterState = "DOWNLOADING" | "QUEUED" | "DOWNLOADED" | "FAILED";
+
+export interface DownloadChapter {
+  url: string;
+  name: string;
+  state: DownloadChapterState;
+  error?: string;
+}
+
+/** A novel with at least one saved, running, waiting or failed chapter. */
+export interface NovelDownloads {
+  sourceId: string;
+  novelUrl: string;
+  title: string;
+  thumbnailUrl: string | null;
+  counts: Record<DownloadChapterState, number>;
+  /** Null until `openDownloadChapters` asks for this novel's chapters. */
+  chapters: DownloadChapter[] | null;
+}
+
 export interface MigrationPreview {
   targetSourceId: string;
   targetSourceName: string;
@@ -542,6 +570,8 @@ export interface ReaderState {
   libraryUpdate: LibraryUpdateProgress | null;
   chapterDownload: { bookTitle: string; chapterTitle: string; done: number; total: number } | null;
   downloadQueue?: DownloadQueue;
+  /** Set only while the Downloads screen is open: novels in progress first. */
+  downloads?: NovelDownloads[] | null;
   lastLibraryUpdate: LibraryUpdateSummary | null;
   lastDownloadRun: DownloadRunSummary | null;
   libraryUpdateSettings: LibraryUpdateSettings;

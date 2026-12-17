@@ -14,6 +14,8 @@ import {
   Check,
   FolderOpen,
   HardDrive,
+  Github,
+  ShieldCheck,
   Info,
   Keyboard,
   LifeBuoy,
@@ -45,6 +47,7 @@ import { releaseNotesUrl, type AppUpdate } from "../api/appUpdate";
 import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { PrivacySection, GitHubSection } from "../components/SystemSettings";
 import { BackupSection } from "../components/BackupSection";
 import { CloudAccountSection } from "../components/CloudAccountSection";
 import { ReadAloudSection } from "../components/ReadAloudSection";
@@ -82,6 +85,8 @@ type SettingsSectionId =
   | "readAloud"
   | "library"
   | "backup"
+  | "privacy"
+  | "github"
   | "network"
   | "storage"
   | "tours"
@@ -95,6 +100,8 @@ const SETTINGS_SECTIONS: { id: SettingsSectionId; label: MessageKey; icon: typeo
   { id: "readAloud", label: "readAloud.title", icon: AudioLines },
   { id: "library", label: "settings.libraryUpdates", icon: RefreshCw },
   { id: "backup", label: "backup.title", icon: ArchiveRestore },
+  { id: "privacy", label: "privacy.title", icon: ShieldCheck },
+  { id: "github", label: "github.title", icon: Github },
   { id: "network", label: "settings.network", icon: Wifi },
   { id: "storage", label: "settings.dataStorage", icon: HardDrive },
   { id: "tours", label: "tours.section", icon: LifeBuoy },
@@ -331,6 +338,8 @@ export function SettingsView({
               </section>
 
             )}
+            {current === "privacy" && <PrivacySection state={state} />}
+            {current === "github" && <GitHubSection offline={state.offline} />}
             {current === "storage" && <DataStorageSection />}
             {current === "tours" && <GuidedToursSection />}
             {current === "about" && (

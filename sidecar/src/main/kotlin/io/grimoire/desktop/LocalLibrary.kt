@@ -1088,9 +1088,21 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         }
     }
 
+    @Synchronized private fun rawIllustrationContents(keys: Collection<ChapterKey>): List<StoredChapterContent> =
+        keys.flatMap { key ->
+            db.query("""SELECT content, content_version FROM contents WHERE has_content=1 AND content LIKE '%image%'
+                AND source_id=? AND novel_url=? AND chapter_url=?""", key.novel.sourceId, key.novel.url, key.url) { r ->
+                StoredChapterContent(r.getString(1), r.getInt(2))
+            }
+        }
+
     /** Returns image URLs referenced by downloaded chapters so cache clearing never breaks offline illustrations. */
-    internal fun protectedIllustrationUrls(): Set<String> {
-        val rows = rawIllustrationContents()
+    internal fun protectedIllustrationUrls(): Set<String> = illustrationUrls(rawIllustrationContents())
+
+    /** Image URLs the saved text of [keys] refers to. */
+    internal fun illustrationUrls(keys: Collection<ChapterKey>): Set<String> = illustrationUrls(rawIllustrationContents(keys))
+
+    private fun illustrationUrls(rows: List<StoredChapterContent>): Set<String> {
         val urls = HashSet<String>()
         for (stored in rows) {
             runCatching { decodeChapterContent(stored) }.getOrNull()?.forEach { page ->
@@ -1303,7 +1315,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val inScope = if (includeHidden) "" else "AND $publicDownload"
         val skip = if (exclude.isEmpty()) "" else "AND q.id NOT IN (${exclude.joinToString(",") { "?" }})"
         val args = arrayOf<Any>(*sources.toTypedArray(), *exclude.toTypedArray())
-        return db.query("""SELECT $downloadColumns FROM download_queue q WHERE q.status='QUEUED'
+        return db.query("""SELECT $downloadColumns FROM $orderedQueue WHERE q.status='QUEUED'
             AND q.source_id IN (${sources.joinToString(",") { "?" }}) $skip $inScope ORDER BY $downloadOrder LIMIT 1""",
             *args, read = ::readQueuedDownload).singleOrNull()
     }
@@ -1332,7 +1344,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val failed = counts[QueuedDownloadStatus.FAILED] ?: 0
         val pages = ((queued + failed - 1) / DOWNLOAD_QUEUE_PAGE_SIZE + 1).coerceAtLeast(1)
         val currentPage = page.coerceIn(0, pages - 1)
-        val items = db.query("""SELECT $downloadColumns FROM download_queue q WHERE $where AND q.status<>'SAVED'
+        val items = db.query("""SELECT $downloadColumns FROM $orderedQueue WHERE $where AND q.status<>'SAVED'
             ORDER BY (q.status='FAILED') DESC,$downloadOrder LIMIT ? OFFSET ?""",
             DOWNLOAD_QUEUE_PAGE_SIZE, currentPage * DOWNLOAD_QUEUE_PAGE_SIZE, read = ::readQueuedDownload)
         // Visible entries still queued, in the worker's claim order.
@@ -1362,26 +1374,81 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         ) { it.getString(1) to QueuedDownloadStatus.valueOf(it.getString(2)) }.toMap()
     }
 
-    @Synchronized internal fun retryDownload(id: Long, includeHidden: Boolean) = write {
+    /** Novels holding a saved, waiting or failed chapter, in the order they were added. */
+    @Synchronized internal fun novelsWithDownloads(includeHidden: Boolean): List<NovelKey> {
+        if (closed) return emptyList()
+        database.verifyMarker()
+        val hidden = if (includeHidden) emptySet() else hiddenBookKeys()
+        return db.query("""SELECT b.source_id,b.novel_url FROM books b WHERE
+            EXISTS(SELECT 1 FROM contents c WHERE c.source_id=b.source_id AND c.novel_url=b.novel_url AND c.has_content=1) OR
+            EXISTS(SELECT 1 FROM download_queue q WHERE q.source_id=b.source_id AND q.novel_url=b.novel_url AND q.status<>'SAVED')
+            ORDER BY b.rowid""") { NovelKey(it.getLong(1), it.getString(2)) }.filterNot { it in hidden }
+    }
+
+    /** What the queue holds of each novel, counted without reading its rows. */
+    @Synchronized internal fun queuedNovels(): Map<NovelKey, QueuedNovel> {
+        if (closed) return emptyMap()
+        return db.query("""SELECT q.source_id,q.novel_url,SUM(q.status='QUEUED'),SUM(q.status='FAILED'),
+            SUM(EXISTS(SELECT 1 FROM contents c WHERE c.source_id=q.source_id AND c.novel_url=q.novel_url
+                AND c.chapter_url=q.chapter_url AND c.has_content=1)),
+            MIN(CASE WHEN q.status='QUEUED' THEN IFNULL(m.place-(1<<40),q.id) END)
+            FROM $orderedQueue WHERE q.status<>'SAVED' GROUP BY q.source_id,q.novel_url""") {
+            NovelKey(it.getLong(1), it.getString(2)) to
+                QueuedNovel(it.getInt(3), it.getInt(4), it.getInt(5), it.getLong(6).takeUnless { _ -> it.wasNull() })
+        }.toMap()
+    }
+
+    /** The waiting, running and failed entries of one novel, in the order they download. */
+    @Synchronized internal fun novelQueue(key: NovelKey): List<QueuedDownload> {
+        if (closed) return emptyList()
+        return db.query("""SELECT $downloadColumns FROM $orderedQueue
+            WHERE q.source_id=? AND q.novel_url=? AND q.status<>'SAVED' ORDER BY $downloadOrder""",
+            key.sourceId, key.url, read = ::readQueuedDownload)
+    }
+
+    /** The waiting, running and failed entries [targets] cover, in the order they download. */
+    @Synchronized internal fun queuedDownloads(targets: List<DownloadTarget>, includeHidden: Boolean): List<QueuedDownload> {
+        if (closed) return emptyList()
+        database.verifyMarker()
         val where = if (includeHidden) "1=1" else publicDownload
-        db.execute("UPDATE download_queue AS q SET status='QUEUED',error=NULL WHERE $where AND id=? AND status='FAILED'", id)
+        return db.query("""SELECT $downloadColumns FROM $orderedQueue
+            WHERE $where AND q.status<>'SAVED' ORDER BY $downloadOrder""", read = ::readQueuedDownload)
+            .filter { entry -> targets.any { entry.key in it } }
+    }
+
+    @Synchronized internal fun retryDownload(id: Long, includeHidden: Boolean): Int = retryDownloads(listOf(id), includeHidden)
+
+    @Synchronized internal fun retryDownloads(ids: List<Long>, includeHidden: Boolean): Int = write {
+        val where = if (includeHidden) "1=1" else publicDownload
+        db.execute("""UPDATE download_queue AS q SET status='QUEUED',error=NULL
+            WHERE $where AND id IN (SELECT value FROM json_each(?)) AND status='FAILED'""", JSONArray(ids).toString())
     }
 
     /** Puts a waiting entry ahead of every other one. False when it is not waiting, or is on a locked shelf. */
-    @Synchronized internal fun moveDownloadToTop(id: Long, includeHidden: Boolean): Boolean = write {
+    @Synchronized internal fun moveDownloadToTop(id: Long, includeHidden: Boolean): Boolean =
+        moveDownloadsToTop(listOf(id), includeHidden) == 1
+
+    /** Puts the waiting entries among [ids] ahead of every other one, in the order given. Returns how many moved. */
+    @Synchronized internal fun moveDownloadsToTop(ids: List<Long>, includeHidden: Boolean): Int = write {
         val where = if (includeHidden) "1=1" else publicDownload
-        val queued = db.query("SELECT q.id FROM download_queue q WHERE $where AND q.status='QUEUED' AND q.id=?", id) { true }
-        if (queued.isEmpty()) return@write false
+        val waiting = db.query("""SELECT q.id FROM download_queue q WHERE $where AND q.status='QUEUED'
+            AND q.id IN (SELECT value FROM json_each(?))""", JSONArray(ids).toString()) { it.getLong(1) }.toSet()
+        val first = ids.distinct().filter { it in waiting }
+        if (first.isEmpty()) return@write 0
         // Entries that have left the queue are dropped here; their ids are never used again.
         val moved = db.query("""SELECT j.value FROM settings s, json_each(s.value) j
             WHERE s.name='$DOWNLOADS_FIRST' AND j.value IN (SELECT id FROM download_queue) ORDER BY j.key""") { it.getLong(1) }
-        setSetting(DOWNLOADS_FIRST, JSONArray(listOf(id) + (moved - id)).toString())
-        true
+        setSetting(DOWNLOADS_FIRST, JSONArray(first + (moved - waiting)).toString())
+        first.size
     }
 
-    @Synchronized internal fun cancelDownload(id: Long, includeHidden: Boolean): Boolean = write {
+    @Synchronized internal fun cancelDownload(id: Long, includeHidden: Boolean): Boolean =
+        cancelDownloads(listOf(id), includeHidden) == 1
+
+    @Synchronized internal fun cancelDownloads(ids: List<Long>, includeHidden: Boolean): Int = write {
         val where = if (includeHidden) "1=1" else publicDownload
-        val removed = db.execute("DELETE FROM download_queue AS q WHERE $where AND id=? AND status<>'SAVED'", id) == 1
+        val removed = db.execute("""DELETE FROM download_queue AS q
+            WHERE $where AND id IN (SELECT value FROM json_each(?)) AND status<>'SAVED'""", JSONArray(ids).toString())
         clearCompletedQueue()
         removed
     }
@@ -1423,11 +1490,12 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return write { db.execute("DELETE FROM download_queue WHERE status='SAVED'") > 0 }
     }
 
-    private fun downloadsPaused(): Boolean = setting("download_queue_paused") == "true"
+    @Synchronized internal fun downloadsPaused(): Boolean = setting("download_queue_paused") == "true"
 
     /** Entries moved to the top, the last one moved first, then the rest as they were added. */
-    private val downloadOrder = """(SELECT j.key FROM settings s, json_each(s.value) j
-        WHERE s.name='$DOWNLOADS_FIRST' AND j.value=q.id) NULLS LAST,q.id"""
+    private val orderedQueue = """download_queue q LEFT JOIN (SELECT j.value AS id,j.key AS place
+        FROM settings s, json_each(s.value) j WHERE s.name='$DOWNLOADS_FIRST') m ON m.id=q.id"""
+    private val downloadOrder = "m.place NULLS LAST,q.id"
     private val downloadColumns = "q.id,q.source_id,q.novel_url,q.chapter_url,q.book_title,q.chapter_title,q.status,q.error"
     private val publicDownload = """NOT EXISTS (SELECT 1 FROM books b
         JOIN categories c ON c.id=b.category_id
@@ -1518,15 +1586,20 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return content(key)?.let { if (it.hasContent) it.validBody(); it.receipt(key) }
     }
 
-    /** Cancellation and deletion use the same serialization boundary as commit. */
-    @Synchronized internal fun deleteDownload(key: ChapterKey) = write {
-        check(key.novel.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Imported book chapters must stay available offline" }
-        db.execute("DELETE FROM download_queue WHERE source_id=? AND novel_url=? AND chapter_url=?",
-            key.novel.sourceId, key.novel.url, key.url)
+    @Synchronized internal fun deleteDownload(key: ChapterKey) = deleteDownloads(listOf(key))
+
+    /** Cancellation and deletion use the same serialization boundary as commit. All of [keys] go, or none do. */
+    @Synchronized internal fun deleteDownloads(keys: Collection<ChapterKey>) = write {
+        check(keys.none { it.novel.sourceId == ANDROID_LOCAL_SOURCE_ID }) { "Imported book chapters must stay available offline" }
+        for (key in keys) {
+            db.execute("DELETE FROM download_queue WHERE source_id=? AND novel_url=? AND chapter_url=?",
+                key.novel.sourceId, key.novel.url, key.url)
+            db.execute("""UPDATE contents SET has_content=0,content=NULL,content_version=NULL,digest=NULL,
+                receipt_attempt=NULL,active_attempt=NULL,active_owner=NULL,base_revision=NULL,revision=?
+                WHERE source_id=? AND novel_url=? AND chapter_url=?""", UUID.randomUUID().toString(),
+                key.novel.sourceId, key.novel.url, key.url)
+        }
         clearCompletedQueue()
-        db.execute("""UPDATE contents SET has_content=0,content=NULL,content_version=NULL,digest=NULL,
-            receipt_attempt=NULL,active_attempt=NULL,active_owner=NULL,base_revision=NULL,revision=?
-            WHERE source_id=? AND novel_url=? AND chapter_url=?""", UUID.randomUUID().toString(), key.novel.sourceId, key.novel.url, key.url)
     }
 
     private fun eligibility(key: ChapterKey): DownloadRejection? {
