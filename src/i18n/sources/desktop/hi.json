@@ -200,5 +200,10 @@
   "extensions.moreActions": "एक्सटेंशन की और कार्रवाइयाँ",
   "updates.moreActions": "अपडेट की और कार्रवाइयाँ",
   "history.recordShort": "रिकॉर्ड करें",
-  "history.moreActions": "इतिहास की और कार्रवाइयाँ"
+  "history.moreActions": "इतिहास की और कार्रवाइयाँ",
+  "nu.notLinked": "लिंक नहीं है",
+  "detail.continueChapter": "अध्याय {number} जारी रखें",
+  "detail.chapterFilter": "अध्याय दिखाएँ",
+  "detail.moreActions": "उपन्यास की और कार्रवाइयाँ",
+  "nu.ratingLabel": "NovelUpdates रेटिंग {rating}"
 }

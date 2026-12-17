@@ -199,5 +199,10 @@
   "extensions.moreActions": "확장 기능 추가 작업",
   "updates.moreActions": "업데이트 추가 작업",
   "history.recordShort": "기록",
-  "history.moreActions": "기록 추가 작업"
+  "history.moreActions": "기록 추가 작업",
+  "nu.notLinked": "연결되지 않음",
+  "detail.continueChapter": "{number}화 이어 읽기",
+  "detail.chapterFilter": "표시할 챕터",
+  "detail.moreActions": "소설 추가 작업",
+  "nu.ratingLabel": "NovelUpdates 평점 {rating}"
 }

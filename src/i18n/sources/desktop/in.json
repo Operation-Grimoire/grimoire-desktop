@@ -199,5 +199,10 @@
   "extensions.moreActions": "Tindakan ekstensi lainnya",
   "updates.moreActions": "Tindakan pembaruan lainnya",
   "history.recordShort": "Rekam",
-  "history.moreActions": "Tindakan riwayat lainnya"
+  "history.moreActions": "Tindakan riwayat lainnya",
+  "nu.notLinked": "Belum ditautkan",
+  "detail.continueChapter": "Lanjutkan bab {number}",
+  "detail.chapterFilter": "Tampilkan bab",
+  "detail.moreActions": "Tindakan novel lainnya",
+  "nu.ratingLabel": "Rating NovelUpdates {rating}"
 }

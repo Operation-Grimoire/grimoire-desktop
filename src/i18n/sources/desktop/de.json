@@ -200,5 +200,10 @@
   "extensions.moreActions": "Weitere Erweiterungsaktionen",
   "updates.moreActions": "Weitere Aktualisierungsaktionen",
   "history.recordShort": "Aufzeichnen",
-  "history.moreActions": "Weitere Verlaufsaktionen"
+  "history.moreActions": "Weitere Verlaufsaktionen",
+  "nu.notLinked": "Nicht verknüpft",
+  "detail.continueChapter": "Weiter mit Kap. {number}",
+  "detail.chapterFilter": "Kapitel anzeigen",
+  "detail.moreActions": "Weitere Romanaktionen",
+  "nu.ratingLabel": "NovelUpdates-Bewertung {rating}"
 }

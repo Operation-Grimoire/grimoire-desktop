@@ -200,5 +200,10 @@
   "extensions.moreActions": "Autres actions des extensions",
   "updates.moreActions": "Autres actions des mises à jour",
   "history.recordShort": "Enregistrer",
-  "history.moreActions": "Autres actions de l’historique"
+  "history.moreActions": "Autres actions de l’historique",
+  "nu.notLinked": "Non associé",
+  "detail.continueChapter": "Reprendre ch. {number}",
+  "detail.chapterFilter": "Afficher les chapitres",
+  "detail.moreActions": "Autres actions du roman",
+  "nu.ratingLabel": "Note NovelUpdates : {rating}"
 }

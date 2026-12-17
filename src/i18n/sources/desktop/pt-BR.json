@@ -200,5 +200,10 @@
   "extensions.moreActions": "Mais ações das extensões",
   "updates.moreActions": "Mais ações das atualizações",
   "history.recordShort": "Registrar",
-  "history.moreActions": "Mais ações do histórico"
+  "history.moreActions": "Mais ações do histórico",
+  "nu.notLinked": "Não vinculado",
+  "detail.continueChapter": "Continuar cap. {number}",
+  "detail.chapterFilter": "Mostrar capítulos",
+  "detail.moreActions": "Mais ações da novel",
+  "nu.ratingLabel": "Avaliação no NovelUpdates: {rating}"
 }

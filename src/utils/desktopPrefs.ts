@@ -63,6 +63,8 @@ export interface DesktopPrefs {
   browseView: "GRID" | "LIST";
   /** UI language: "system" follows the OS's preferred languages, as Android's App language. */
   appLocale: AppLocalePref;
+  /** Novel page: the NovelUpdates section is expanded. Collapsed by default so the chapter list stays in view. */
+  novelUpdatesSectionOpen: boolean;
 }
 
 const PREFS_KEY = "grimoire.desktop-prefs";
@@ -96,6 +98,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   closeToTray: false,
   browseView: "GRID",
   appLocale: "system",
+  novelUpdatesSectionOpen: false,
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
@@ -149,6 +152,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       closeToTray: rec.closeToTray === true,
       browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
       appLocale: normalizeAppLocale(rec.appLocale),
+      novelUpdatesSectionOpen: rec.novelUpdatesSectionOpen === true,
     };
   } catch {
     return DEFAULT_PREFS;
