@@ -146,6 +146,12 @@ export function SettingsView({
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(lastSection);
   const paneRef = useRef<HTMLDivElement>(null);
 
+  // An account switch needs an answer; its dialog lives in the Account & sync section, so open it.
+  const mismatchId = state.cloud?.accountMismatch?.id;
+  useEffect(() => {
+    if (mismatchId) setActiveSection("account");
+  }, [mismatchId]);
+
   const sections = SETTINGS_SECTIONS.filter((section) => section.id !== "account" || state.cloud);
   const current = sections.some((section) => section.id === activeSection) ? activeSection : "appearance";
   const currentSection = sections.find((section) => section.id === current) ?? sections[0];

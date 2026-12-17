@@ -43,8 +43,18 @@ export function ModalDialog({
             e.preventDefault();
             panelRef.current?.focus();
           }}
-          // Escape closes this dialog only, never the screen behind it.
-          onEscapeKeyDown={(e) => e.stopPropagation()}
+          // Radix would close on Escape before any field inside sees the key. Leave Escape to the
+          // panel's own handler below, so a field can claim the first press (e.g. to drop an edit).
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key !== "Escape" || e.isPropagationStopped()) return;
+            // Keys from a select or menu portalled out of this panel belong to that layer.
+            if (!(e.target instanceof Node) || !panelRef.current?.contains(e.target)) return;
+            e.preventDefault();
+            // Escape closes this dialog only, never the screen behind it.
+            e.stopPropagation();
+            onClose();
+          }}
           className={cn(
             "fixed top-1/2 left-1/2 z-50 flex max-h-[85vh] -translate-x-1/2 -translate-y-1/2 flex-col rounded-dialog border border-border-strong bg-popover text-popover-foreground shadow-popover outline-none data-[state=open]:animate-pop-in",
             widthClass,

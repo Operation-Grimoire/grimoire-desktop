@@ -98,3 +98,24 @@ test("touched shell files use logical sides so RTL mirrors", () => {
 test("Escape in an open menu or select never also navigates back", () => {
   assert.match(read("src/App.tsx"), /OVERLAY_SELECTOR = '\[role="dialog"\], \[role="alertdialog"\], \[role="menu"\], \[role="listbox"\], dialog\[open\]'/);
 });
+
+test("a field inside ModalDialog can claim the first Escape before the dialog closes", () => {
+  const modal = read("src/components/ModalDialog.tsx");
+  // Radix's document-level Escape is turned off; the panel's bubbling handler closes instead.
+  assert.match(modal, /onEscapeKeyDown=\{\(e\) => e\.preventDefault\(\)\}/);
+  assert.match(modal, /if \(e\.key !== "Escape" \|\| e\.isPropagationStopped\(\)\) return;/);
+  assert.match(modal, /panelRef\.current\?\.contains\(e\.target\)/);
+  // SourceSettingsDialog relies on this: its first Escape drops an unsaved edit.
+  assert.match(read("src/components/SourceSettingsDialog.tsx"), /The first Escape drops the edit/);
+});
+
+test("the Library tour's filter step still finds both Sort and Filters", () => {
+  const library = read("src/views/LibraryView.tsx");
+  const span = library.indexOf('<span data-tour="library-filter"');
+  assert.ok(span > 0, "library-filter target missing");
+  assert.ok(library.indexOf("library.sortBy", span) > span && library.indexOf('t("library.filters")', span) > span);
+});
+
+test("an account switch opens Settings on Account & sync, where its dialog lives", () => {
+  assert.match(read("src/views/SettingsView.tsx"), /if \(mismatchId\) setActiveSection\("account"\);/);
+});

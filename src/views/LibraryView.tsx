@@ -636,6 +636,8 @@ export function LibraryView({
           actions={
             state.library.length > 0 && (
               <>
+                {/* The tour's "Filter & sort" step covers both controls. */}
+                <span data-tour="library-filter" className="inline-flex items-center gap-1.5">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" aria-label={`${t("library.sortBy")}: ${t(sortLabel)}`}>
@@ -664,7 +666,6 @@ export function LibraryView({
                   <PopoverTrigger asChild>
                     <Button
                       variant="ghost"
-                      data-tour="library-filter"
                       className={activeFilterCount > 0 ? "text-accent hover:text-accent" : undefined}
                     >
                       <SlidersHorizontal />
@@ -775,6 +776,7 @@ export function LibraryView({
                     </div>
                   </PopoverContent>
                 </Popover>
+                </span>
 
                 <ToggleGroup
                   type="single"
