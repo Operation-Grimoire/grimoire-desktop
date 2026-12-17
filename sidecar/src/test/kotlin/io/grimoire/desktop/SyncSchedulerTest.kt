@@ -304,6 +304,8 @@ class SyncSchedulerTest {
         run.nudge()
         assertNull(run.scheduler.live.value)
         run.deviceId = "dev_here"
+        run.nudge()
+        assertNotNull(run.scheduler.live.value)
         run.sync = { throw SyncAccountException("the store belongs to another account") }
         run.nudge()
         assertNull(run.scheduler.live.value)
