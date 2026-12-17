@@ -12,6 +12,7 @@ const SILENT_BACKGROUND_METHODS = new Set([
   "ackChapterAlerts",
   "markCurrentChapterRead",
   "readingPaused",
+  "userActive",
 ]);
 
 export function onRpcError(listener: RpcErrorListener): () => void {

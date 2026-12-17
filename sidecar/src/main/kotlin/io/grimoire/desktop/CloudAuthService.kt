@@ -1,5 +1,7 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.SyncBootstrap
+import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +58,11 @@ internal class CloudAuthService(
     private val signOutPending: Path? = null,
     /** Takes fixed texts and failure codes only, never a token. */
     private val log: (String) -> Unit = { System.getLogger("CloudAuth").log(System.Logger.Level.WARNING, it) },
+    /**
+     * Asks `GET /v1/bootstrap` at [endpoint], the default API, where the account lives. Its failures are
+     * [io.grimoire.reading.sync.SyncRemoteException]s and network errors, which leave the cell unknown.
+     */
+    private val bootstrap: suspend (endpoint: String, token: suspend (Boolean) -> String?) -> SyncBootstrap = cellBootstrap(online),
 ) : SyncAccounts {
     private val lock = Mutex()
     private val signedIn = MutableStateFlow<SyncSession?>(null)
@@ -67,6 +74,9 @@ internal class CloudAuthService(
     private val encoder = Base64.getUrlEncoder().withoutPadding()
     private fun nonce() = encoder.encodeToString(ByteArray(32).also(random::nextBytes))
     @Volatile private var pendingInMemory = false
+
+    /** One `GET /v1/bootstrap` at a time for a session that has no cell yet. */
+    private val locating = Mutex()
 
     private fun clearPending(): Boolean = pendingInMemory || signOutPending?.let(Files::exists) == true
 
@@ -84,6 +94,8 @@ internal class CloudAuthService(
                 if (clearPending()) return@withLock clear(null)
                 val saved = store.read()
                 if (saved == null) shown.value = CloudIdentity() else install(CloudCredentials.decode(saved))
+                // A session kept before cells, or one whose bootstrap failed: sync goes to the default API until this works.
+                if ((signedIn.value as? NativeSession)?.credentials?.cell == null && signedIn.value != null) scope.launch { locate() }
             } catch (_: Exception) {
                 shown.value = CloudIdentity(error = "restore")
             }
@@ -110,14 +122,17 @@ internal class CloudAuthService(
                 }
                 return@launch
             }
+            // Where the account lives, with the token just given. Offline or failing, sync starts at the
+            // default API and asks again after it next goes through (locate).
+            val located = result.withCell(cellOf(result))
             lock.withLock {
                 ensureActive()
                 pending = null
                 try {
-                    store.write(result.encode())
+                    store.write(located.encode())
                     // After the write: if this fails, the next start removes the new session, and never restores an old one.
                     markPending(false)
-                    install(result)
+                    install(located)
                 } catch (_: Exception) {
                     shown.value = CloudIdentity(error = "storage")
                 }
@@ -156,6 +171,53 @@ internal class CloudAuthService(
         job.join()
     }
 
+    private suspend fun cellOf(credentials: CloudCredentials): SyncBootstrap? = try {
+        bootstrap(endpoint) { credentials.idToken }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        log("Cloud sign-in could not find the account's cell (${failureName(failure)})")
+        null
+    }
+
+    /**
+     * Asks where the signed-in account lives when its session has no cell yet: one kept before cells, or
+     * one whose bootstrap failed, offline say. On success the session moves to the cell's addresses, and
+     * sync starts over there. Does nothing in offline mode, or while another call is under way.
+     */
+    override suspend fun locate() {
+        if (!online()) return
+        if (!locating.tryLock()) return
+        try {
+            val session = signedIn.value as? NativeSession ?: return
+            if (session.credentials.cell != null) return
+            val cell = try {
+                withContext(Dispatchers.IO) { bootstrap(endpoint, session::idToken) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                log("Cloud sync could not find the account's cell (${failureName(failure)})")
+                return
+            }
+            withContext(Dispatchers.IO) {
+                lock.withLock {
+                    // Signed out, or someone else signed in, meanwhile.
+                    if (signedIn.value !== session) return@withLock
+                    val located = session.credentials.withCell(cell)
+                    try {
+                        store.write(located.encode())
+                    } catch (_: Exception) {
+                        // Used all the same; the next start asks again.
+                        log("Cloud sync could not keep the account's cell")
+                    }
+                    install(located)
+                }
+            }
+        } finally {
+            locating.unlock()
+        }
+    }
+
     private fun install(credentials: CloudCredentials) {
         signedIn.value = NativeSession(credentials)
         shown.value = CloudIdentity(credentials.email, credentials.name)
@@ -165,7 +227,12 @@ internal class CloudAuthService(
         override val accountId = credentials.sub
         override val email = credentials.email
         override val displayName = credentials.name
-        override val endpoint = this@CloudAuthService.endpoint
+
+        /** The account's cell, or the default API until it is known. Never an address made from the region's name. */
+        override val endpoint = credentials.cell?.apiUrl ?: this@CloudAuthService.endpoint
+        override val wsUrl = credentials.cell?.wsUrl
+
+        override fun toString() = "NativeSession(account=$accountId, endpoint=$endpoint, wsUrl=$wsUrl)"
 
         override suspend fun idToken(forceRefresh: Boolean): String? {
             val before = credentials
@@ -238,3 +305,6 @@ internal class CloudAuthService(
         const val SIGN_OUT_PENDING = "cloud-sign-out-pending"
     }
 }
+
+/** The name of a failure, never its message: an answer of the service is not ours to log. */
+private fun failureName(failure: Exception): String = (failure as? SyncRemoteException)?.failure?.name ?: failure.javaClass.simpleName

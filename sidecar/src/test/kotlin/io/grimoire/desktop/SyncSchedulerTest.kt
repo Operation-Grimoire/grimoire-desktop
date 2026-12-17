@@ -31,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,12 +67,21 @@ class SyncSchedulerTest {
         var sync: suspend () -> SyncReport = { SyncReport() }
         var connect: (SyncSession) -> Unit = {}
 
+        /** What the library says this computer is called, once registered. */
+        var deviceId: String? = "dev_here"
+        var deviceFailure: Exception? = null
+
+        /** What asking where the account lives does. */
+        var locate: suspend () -> Unit = {}
+        var located = 0
+
         /** What to do when the account of a session is being deleted. */
         var deleting: suspend (SyncSession) -> Unit = {}
 
         val accounts = object : SyncAccounts {
             override val session = this@Run.session
             override suspend fun end(accountId: String) { this@Run.session.update { on -> on?.takeUnless { it.accountId == accountId } } }
+            override suspend fun locate() { located++; this@Run.locate() }
         }
         val scheduler = SyncScheduler(
             accounts,
@@ -84,6 +94,7 @@ class SyncSchedulerTest {
                         waiting = null
                         return this@Run.sync()
                     }
+                    override suspend fun deviceId() = deviceFailure?.let { throw it } ?: this@Run.deviceId
                     override fun close() { events += "close ${on.accountId}" }
                 }
             },
@@ -104,6 +115,7 @@ class SyncSchedulerTest {
         fun focus() { scheduler.focused(); scope.runCurrent() }
         fun open() { scheduler.opened(); scope.runCurrent() }
         fun pause() { scheduler.readingPaused(); scope.runCurrent() }
+        fun nudge() { scheduler.nudged(); scope.runCurrent() }
 
         /** Moves to this second, and runs what is due by then. */
         fun until(second: Long) { scope.advanceTimeBy(second * 1000 - scope.currentTime); scope.runCurrent() }
@@ -138,6 +150,165 @@ class SyncSchedulerTest {
         run.online.value = true
         runCurrent()
         assertEquals(listOf(0L, 1L, 70L), run.syncs)
+    }
+
+    @Test fun aNudgeSyncsAtOnceEvenRightAfterTheLast() = runTest {
+        val run = Run(this)
+        run.until(5)
+        run.nudge()
+        assertEquals(listOf(0L, 5L), run.syncs)
+        // The five minutes count from it.
+        run.until(304)
+        assertEquals(listOf(0L, 5L), run.syncs)
+        run.until(305)
+        assertEquals(listOf(0L, 5L, 305L), run.syncs)
+    }
+
+    @Test fun aNudgeDuringASyncSyncsOnceMoreAfterIt() = runTest {
+        val run = Run(this)
+        val answer = CompletableDeferred<SyncReport>()
+        run.until(100)
+        run.sync = { answer.await() }
+        run.nudge()
+        run.until(101)
+        run.nudge()
+        run.nudge()
+        run.sync = { SyncReport() }
+        run.until(102)
+        answer.complete(SyncReport())
+        run.until(103)
+        assertEquals(listOf(0L, 100L, 102L), run.syncs)
+    }
+
+    @Test fun aNudgeWaitsOutTheServiceAndARefusalAndNothingOffline() = runTest {
+        val run = Run(this)
+        run.until(10)
+        run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "busy", retryAfterSeconds = 60) }
+        run.nudge()
+        assertEquals(listOf(0L, 10L), run.syncs)
+        run.until(20)
+        run.nudge()
+        assertEquals(listOf(0L, 10L), run.syncs)
+        run.sync = { SyncReport() }
+        run.until(70)
+        assertEquals(listOf(0L, 10L, 70L), run.syncs)
+        run.fail(RemoteFailure.QUOTA_EXCEEDED)
+        run.nudge()
+        assertEquals(listOf(0L, 10L, 70L, 70L), run.syncs)
+        run.sync = { SyncReport() }
+        run.until(80)
+        run.nudge()
+        assertEquals(listOf(0L, 10L, 70L, 70L), run.syncs)
+        run.until(70 + 1800)
+        assertEquals(listOf(0L, 10L, 70L, 70L, 1870L), run.syncs)
+        run.online.value = false
+        runCurrent()
+        run.until(1900)
+        run.nudge()
+        assertEquals(5, run.syncs.size)
+        // A nudge is never shown as a failure, nor makes one.
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun liveNamesARegisteredSessionUntilTheAccountRefusesIt() = runTest {
+        val run = Run(this, session = null)
+        assertNull(run.scheduler.live.value)
+        val a = Session("a")
+        run.session.value = a
+        runCurrent()
+        val live = run.scheduler.live.value!!
+        assertSame(a, live.session)
+        assertEquals("dev_here", live.deviceId)
+        assertEquals(1L, run.scheduler.synced.value)
+        // A failure of the network leaves it.
+        run.fail(RemoteFailure.UNAVAILABLE)
+        run.until(300)
+        assertSame(live, run.scheduler.live.value)
+        assertEquals(1L, run.scheduler.synced.value)
+        // The same session after another sync is the same live one: the socket stays.
+        run.sync = { SyncReport() }
+        run.nudge()
+        assertSame(live, run.scheduler.live.value)
+        assertEquals(2L, run.scheduler.synced.value)
+        run.fail(RemoteFailure.SIGNED_OUT)
+        run.nudge()
+        assertNull(run.scheduler.live.value)
+        run.sync = { SyncReport() }
+        run.nudge()
+        assertNotNull(run.scheduler.live.value)
+        run.session.value = null
+        runCurrent()
+        assertNull(run.scheduler.live.value)
+    }
+
+    @Test fun everyRefusalOfTheAccountClosesTheSocketButNotABusyService() = runTest {
+        for (failure in RemoteFailure.values()) {
+            val run = Run(this)
+            assertNotNull(run.scheduler.live.value)
+            run.fail(failure)
+            run.nudge()
+            val halts = failure in setOf(RemoteFailure.SIGNED_OUT, RemoteFailure.ACCOUNT_NOT_PROVISIONED,
+                RemoteFailure.ACCOUNT_DELETING, RemoteFailure.ACCOUNT_UNAVAILABLE)
+            assertEquals(failure.name, halts, run.scheduler.live.value == null)
+            run.job.cancel()
+        }
+    }
+
+    @Test fun aDeviceThatCannotBeReadOpensNoSocketAndSaysWhy() = runTest {
+        val run = Run(this, session = null)
+        run.deviceFailure = IOException("private words")
+        run.session.value = Session("a")
+        runCurrent()
+        assertNull(run.scheduler.live.value)
+        assertEquals(listOf("IOException"), run.logged)
+        // The same failure again is not news; reading it again opens the socket.
+        run.nudge()
+        assertEquals(listOf("IOException"), run.logged)
+        run.deviceFailure = null
+        run.nudge()
+        assertNotNull(run.scheduler.live.value)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun whereTheAccountLivesIsAskedAtTheStartAndAfterEachSyncThatGoesThrough() = runTest {
+        val run = Run(this, session = null)
+        assertEquals(1, run.located)
+        val cell = object : SyncSession {
+            override val accountId = "a"
+            override val endpoint = "https://api.cell.test"
+            override val wsUrl = "wss://ws.cell.test"
+            override suspend fun idToken(forceRefresh: Boolean): String? = error("Only a real client asks")
+        }
+        // The first sync goes to the default API; the session then moves to the cell, and sync starts over there.
+        run.locate = { if (run.session.value?.endpoint == "https://sync.test") run.session.value = cell }
+        run.session.value = Session("a")
+        runCurrent()
+        assertEquals(listOf("open a", "close a", "open a"), run.events)
+        assertEquals(listOf(0L, 0L), run.syncs)
+        assertEquals("wss://ws.cell.test", run.scheduler.live.value!!.session.wsUrl)
+        val asked = run.located
+        // A failed sync asks nothing; one that goes through asks again, and finds it known.
+        run.fail(RemoteFailure.UNAVAILABLE)
+        run.nudge()
+        assertEquals(asked, run.located)
+        run.sync = { SyncReport() }
+        run.nudge()
+        assertEquals(asked + 1, run.located)
+        assertEquals(listOf("open a", "close a", "open a"), run.events)
+    }
+
+    @Test fun noLiveSessionWithoutADeviceOrWhileAChoiceIsOpen() = runTest {
+        val run = Run(this)
+        assertNotNull(run.scheduler.live.value)
+        run.deviceId = null
+        run.nudge()
+        assertNull(run.scheduler.live.value)
+        run.deviceId = "dev_here"
+        run.nudge()
+        assertNotNull(run.scheduler.live.value)
+        run.sync = { throw SyncAccountException("the store belongs to another account") }
+        run.nudge()
+        assertNull(run.scheduler.live.value)
     }
 
     @Test fun itSyncsAtTheStartAndEveryFiveMinutes() = runTest {
@@ -767,6 +938,22 @@ class SyncSchedulerTest {
         runCurrent()
         assertEquals(listOf(0L, 7200L), run.syncs)
         assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+    }
+
+    @Test fun syncNowAsSoonAsTheQuestionShowsAsksAgain() = runTest {
+        val run = Run(this, session = null)
+        val switch = AccountSwitch("a", "b", novels = 3, importedBooks = 1)
+        run.sync = { throw AccountChoiceRequiredException(switch) }
+        // The window asks at the first moment it sees the question, while these turns still wind down.
+        backgroundScope.launch {
+            run.scheduler.status.first { it is SyncStatus.ChoiceRequired }
+            run.sync = { throw AccountChoiceRequiredException(switch.copy(novels = 4)) }
+            run.scheduler.requestSync()
+        }
+        run.session.value = Session("b")
+        run.until(10)
+        assertEquals(listOf(0L, 0L), run.syncs)
+        assertEquals(SyncStatus.ChoiceRequired(switch.copy(novels = 4)), run.scheduler.status.value)
     }
 
     @Test fun whatWasShownEndsWithItsSessionAlsoInOfflineMode() = runTest {

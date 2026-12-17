@@ -11,6 +11,7 @@ import io.grimoire.reading.sync.SyncHttpResponse
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.SyncTransport
+import io.grimoire.reading.sync.cursorSeq
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,6 +80,12 @@ internal class DesktopSyncClient(
         }
         return engine.sync()
     }
+
+    override suspend fun deviceId(): String? = database.transaction { LibraryAccount(it).deviceId(accountId) }
+
+    override suspend fun cursorSeq(): Long? = cursorSeq(
+        database.transaction { sql -> sql.query("SELECT cursor FROM sync_state WHERE id = 1 AND account = ?", listOf(accountId)) { it.text(0) }.firstOrNull() },
+    )
 
     override fun close() = connection.close()
 }

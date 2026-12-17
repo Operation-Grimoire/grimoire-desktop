@@ -27,6 +27,12 @@ internal interface SyncAccounts : SyncSessionProvider {
      * [session] to null, unless someone else has signed in since.
      */
     suspend fun end(accountId: String)
+
+    /**
+     * Asks where the signed-in account lives (`GET /v1/bootstrap`) when its session does not know yet, and
+     * moves the session there. Sync calls it after each sync that went through. Never throws.
+     */
+    suspend fun locate() {}
 }
 
 /** Nobody is signed in, and nobody can be. */

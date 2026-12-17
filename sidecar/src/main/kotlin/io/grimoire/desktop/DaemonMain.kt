@@ -117,7 +117,9 @@ fun main(args: Array<String>) {
             expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) },
             signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
     } else null
-    val sync = DesktopSync(auth ?: local, library, model, networkEnabled, options["--app-version"] ?: "dev")
+    val nudgeConnector = OkHttpNudgeConnector()
+    val sync = DesktopSync(auth ?: local, library, model, networkEnabled, options["--app-version"] ?: "dev",
+        connector = nudgeConnector)
     val cloud = auth?.let { CloudAccountRpc(it, sync) }
     val commands = CloudCommands()
     val cloudJob = daemonScope.launch {
@@ -148,6 +150,8 @@ fun main(args: Array<String>) {
     }
 
     val syncJob = daemonScope.launch { sync.run() }
+    // A wake from sleep that the shell could not report: the nudge socket is likely dead.
+    val suspendsJob = daemonScope.launch { watchSuspends(sync::woke) }
     // Opening a novel of the library takes what other devices read of it. The scheduler keeps it from syncing too often.
     val openedJob = daemonScope.launch { watchOpenedNovels(model.state, OPENED_SETTLE_MS, sync::opened) }
     // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
@@ -171,6 +175,17 @@ fun main(args: Array<String>) {
 
             if (method == "windowFocused") {
                 sync.focused()
+                continue
+            }
+
+            // What the shell and the window know of the person and the computer, for the nudge socket.
+            when (method) {
+                "userActive" -> sync.active()
+                "systemSleeping" -> sync.sleeping()
+                "systemResumed" -> sync.woke()
+            }
+            if (method == "userActive" || method == "systemSleeping" || method == "systemResumed") {
+                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 continue
             }
 
@@ -236,7 +251,9 @@ fun main(args: Array<String>) {
         flushJob.cancel()
         stateJob.cancel()
         openedJob.cancel()
+        suspendsJob.cancel()
         stopSync()
+        runCatching { nudgeConnector.close() }
         runBlocking { runCatching { model.close() } }
         daemonScope.cancel()
         coverProxy.stop()
