@@ -62,6 +62,22 @@ fun main(args: Array<String>) {
     val options = args.toList().chunked(2).associate { it[0] to it[1] }
     require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
 
+    val account = cloudSessionAccount(options["--data"]?.let(Paths::get))
+    val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+    runDaemon(options, reader::readLine, { rpcOut.println(it); rpcOut.flush() },
+        cloudSessionStore(account),
+        cloudSessionStore(account, service = "io.grimoire.desktop.elevenlabs", label = "Grimoire ElevenLabs"))
+}
+
+internal fun runDaemon(
+    options: Map<String, String>,
+    readLine: () -> String?,
+    writeLine: (String) -> Unit,
+    sessionStore: CloudSessionStore,
+    speechStore: CloudSessionStore,
+    githubCredentials: CloudSessionStore = githubStore(options["--data"]?.let(Paths::get)),
+    installProcessHooks: Boolean = true,
+) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
         System.getenv("APPDATA") ?: System.getProperty("user.home"),
         "GrimoireDesktop",
@@ -72,13 +88,13 @@ fun main(args: Array<String>) {
     val networkEnabled = AtomicBoolean(true)
     val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", online = networkEnabled::get)
-    diagnostics.install()
-    val github = GitHubDevice(daemonScope, githubStore(options["--data"]?.let(Paths::get)), networkEnabled::get)
+    if (installProcessHooks) diagnostics.install()
+    val github = GitHubDevice(daemonScope, githubCredentials, networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
     val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
         sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
-    SourceNetwork.install(platform)
+    if (installProcessHooks) SourceNetwork.install(platform)
 
     // The HTTP endpoint answers any local caller, so only the engine's own chapter-image caching uses source cookies.
     val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar) { platform.userAgent }
@@ -96,8 +112,7 @@ fun main(args: Array<String>) {
     val writeLock = Any()
     fun emit(json: JSONObject) {
         synchronized(writeLock) {
-            rpcOut.println(json.toString())
-            rpcOut.flush()
+            writeLine(json.toString())
         }
     }
 
@@ -117,8 +132,7 @@ fun main(args: Array<String>) {
     val local = syncAccounts(System.getenv())
     val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
         // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
-        val store = cloudSessionStore(cloudSessionAccount(options["--data"]?.let(Paths::get)))
-        CloudAuthService(daemonScope, store, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
+        CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
             expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) },
             signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
     } else null
@@ -151,8 +165,7 @@ fun main(args: Array<String>) {
             if (payload != lastStatePayload) {
                 lastStatePayload = payload
                 synchronized(writeLock) {
-                    rpcOut.println(payload)
-                    rpcOut.flush()
+                    writeLine(payload)
                 }
             }
         }
@@ -172,10 +185,10 @@ fun main(args: Array<String>) {
         }
     }
 
-    val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+    val speech = ElevenLabs(speechStore, networkEnabled::get)
     try {
         while (true) {
-            val line = reader.readLine() ?: break
+            val line = readLine() ?: break
             if (line.isBlank()) continue
             val req = runCatching { JSONObject(line) }.getOrNull() ?: continue
             val id = if (req.has("id") && !req.isNull("id")) req.get("id") else null
@@ -190,6 +203,14 @@ fun main(args: Array<String>) {
                     response.put("ok", false).put("error", "Settings operation failed")
                 }
                 if (id != null) emit(response)
+            }
+            if (method.startsWith("elevenLabs")) {
+                val run = speech.prepare(method, params)
+                daemonScope.launch {
+                    val reply = run()
+                    result { reply }
+                }
+                continue
             }
             when (method) {
                 "githubStatus", "githubStart", "githubCancel", "githubSignOut" -> {
@@ -290,6 +311,7 @@ fun main(args: Array<String>) {
             }
         }
     } finally {
+        speech.close()
         positionFlushes.close()
         flushJob.cancel()
         stateJob.cancel()

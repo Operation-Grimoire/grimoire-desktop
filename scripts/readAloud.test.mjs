@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { t as translate } from "../src/i18n/runtime.ts";
+import { cloudSpeech, switchableSpeech } from "../src/utils/cloudSpeech.ts";
 import { ReadAloudController, REQUEST_TIMEOUT_MS } from "../src/utils/readAloud.ts";
 import { ReadAloudMediaSession, silentWav } from "../src/utils/readAloudMediaSession.ts";
 import {
@@ -355,6 +357,32 @@ test("changed settings restart the paragraph now, or on resume", () => {
   assert.equal(t.log.spoken.length, 3);
 });
 
+test("settings changes cancel paused speech and ignore its late completion or failure", () => {
+  const t = playing();
+  t.controller.pause();
+  const cancels = t.log.cancels;
+  t.controller.settingsChanged();
+  assert.equal(t.log.cancels, cancels + 1);
+  t.end();
+  t.fail();
+  assert.equal(t.state.error, null);
+  assert.equal(t.state.phase, "paused");
+  t.controller.play();
+  assert.deepEqual(t.log.spoken, ["1a", "1a"]);
+  assert.equal(t.state.index, 0);
+});
+
+test("changing settings stops an active voice preview and ignores its late error", () => {
+  const t = setup();
+  t.controller.preview("a", "sample", OPTIONS);
+  assert.equal(t.state.previewKey, "a");
+  t.controller.settingsChanged();
+  assert.equal(t.state.previewKey, null);
+  assert.equal(t.log.cancels, 1);
+  t.fail();
+  assert.equal(t.state.error, null);
+});
+
 test("a preview pauses the chapter, never advances it, and toggles off", () => {
   const t = playing();
   t.controller.preview("a", "sample", OPTIONS);
@@ -594,4 +622,185 @@ test("the silent clip is a valid WAV, long enough for media controls", () => {
   assert.equal(view.getUint32(40, true), wav.length - 44);
   assert.ok(view.getUint32(40, true) / view.getUint32(28, true) > 5);
   assert.ok(wav.slice(44).every((b) => b === 128));
+});
+
+const CLOUD = {
+  ...PREFS, ttsVoiceByLanguage: { en: "en2" }, ttsEngine: "elevenLabs", cloudModel: "eleven_multilingual_v2",
+  cloudRate: 0.85, cloudVoice: "fallback", cloudVoices: { en: "alice", zh: "removed" },
+};
+const remote = ["alice", "fallback", "hana"].map((voiceURI, i) => ({ voiceURI, default: i === 0 }));
+
+test("language overrides survive switching providers and missing cloud voices use the account fallback", () => {
+  const prefs = { ...CLOUD, ...voicePatch("ja_JP", "hana", CLOUD) };
+  assert.equal(selectedVoiceUri(remote, "ja", prefs), "hana");
+  assert.equal(selectedVoiceUri(remote, "en-US", prefs), "alice");
+  assert.equal(selectedVoiceUri(remote, "zh-Hant", prefs), "fallback");
+  assert.equal(selectedVoiceUri(remote, "und", prefs), "fallback");
+  assert.equal(selectedVoiceUri(remote, "en", { ...prefs, ...voicePatch("en", "", prefs) }), "fallback");
+  const options = speechOptions([], "ja-JP", prefs);
+  assert.equal(options.rate, 0.85);
+  assert.equal(options.pitch, 1);
+  assert.equal(options.cloud.preferred, "hana");
+  const local = speechOptions(VOICES, "en", { ...prefs, ttsEngine: "system" });
+  assert.equal(local.voice.voiceURI, "en2");
+  assert.equal(local.pitch, PREFS.ttsPitch);
+  assert.equal(local.cloud, undefined);
+});
+
+test("switching engines cancels the old owner and routes media controls to the new one", () => {
+  const calls = [];
+  const fake = name => ({
+    speak: () => calls.push(name), pause: () => calls.push(name + " paused"),
+    resume: () => { calls.push(name + " resumed"); return true; },
+    cancel: () => calls.push(name + " cancelled"),
+  });
+  const engine = switchableSpeech(fake("local"), fake("cloud"));
+  engine.speak("a", OPTIONS, {});
+  engine.speak("b", speechOptions([], "en", CLOUD), {});
+  engine.pause();
+  assert.ok(engine.resume());
+  engine.speak("c", OPTIONS, {});
+  assert.deepEqual(calls, ["local", "local cancelled", "cloud", "cloud paused", "cloud resumed", "cloud cancelled", "local"]);
+});
+
+test("pause during synthesis holds audio, prefetch is reused once, and stop discards a late clip", async (ctx) => {
+  const audios = [];
+  const original = globalThis.Audio;
+  ctx.after(() => { globalThis.Audio = original; });
+  globalThis.Audio = class {
+    constructor() { audios.push(this); }
+    async play() { this.played = true; this.onplaying?.(); }
+    pause() { this.paused = true; }
+    load() {}
+    removeAttribute() { this.src = ""; }
+  };
+  const requests = [];
+  const engine = cloudSpeech(async () => ({ voices: remote }), (method, params) =>
+    new Promise(resolve => requests.push({ method, params, resolve })));
+  const ended = mock.fn();
+  const failed = mock.fn();
+  const callbacks = { onEnd: ended, onError: failed };
+  const options = speechOptions([], "zh", CLOUD);
+  engine.speak("a", { ...options, nextText: "b" }, callbacks);
+  engine.pause();
+  await settle();
+  assert.equal(requests[0].params.voice, "fallback");
+  requests[0].resolve({ audio: "SUQz" });
+  await settle();
+  assert.ok(!audios[0].played);
+  assert.equal(requests.length, 1);
+  assert.ok(engine.resume());
+  assert.equal(requests[1].params.text, "b");
+  audios[0].onended();
+  assert.equal(ended.mock.callCount(), 1);
+  assert.equal(audios[0].src, "");
+  engine.speak("b", options, callbacks);
+  await settle();
+  assert.equal(requests.length, 2);
+  engine.cancel();
+  assert.equal(requests[2].method, "elevenLabsCancel");
+  requests[1].resolve({ audio: "SUQz" });
+  await settle();
+  assert.ok(!audios[1].played);
+  assert.equal(failed.mock.callCount(), 0);
+  assert.equal(engine.resume(), false);
+});
+
+test("empty accounts need a new voice, while nonempty accounts can select a non-default voice", async (ctx) => {
+  const original = globalThis.Audio;
+  ctx.after(() => { globalThis.Audio = original; });
+  globalThis.Audio = class { pause() {} removeAttribute() {} load() {} };
+  const messages = [];
+  for (const voices of [[], [{ voiceURI: "other", default: false }]]) {
+    const engine = cloudSpeech(async () => ({ voices }), async method => {
+      assert.equal(method, "elevenLabsCancel");
+      return {};
+    });
+    engine.speak("hello", speechOptions([], "ja", CLOUD), { onEnd: assert.fail, onError: m => messages.push(m) });
+    await settle();
+  }
+  assert.match(messages[0], /Add a voice to your ElevenLabs account/);
+  assert.match(messages[1], /pick one in/);
+});
+
+function mockCloudAudio(ctx) {
+  const original = globalThis.Audio;
+  const clips = [];
+  ctx.after(() => { globalThis.Audio = original; });
+  globalThis.Audio = class {
+    constructor() { clips.push(this); }
+    play() {
+      this.paused = true;
+      return new Promise((_, reject) => { this.reject = reject; });
+    }
+    pause() { this.paused = true; }
+    removeAttribute() { this.src = ""; }
+    load() {}
+    dispatchEvent(event) { this["on" + event.type]?.(); }
+  };
+  return clips;
+}
+
+test("catalog, synthesis and transport failures cancel once before reporting localized errors", async ctx => {
+  const clips = mockCloudAudio(ctx);
+  for (const [stage, error, message] of [
+    ["catalog", "auth", "readAloud.auth"],
+    ["catalog", "missing", "readAloud.missing"],
+    ["catalog", "storage", "readAloud.storage"],
+    ["catalog", "offline", "chapterList.offline"],
+    ["synthesis", "limit", "readAloud.limit"],
+    ["synthesis", "plan", "readAloud.plan"],
+    ["synthesis", "unknown", "readAloud.request"],
+    ["transport", null, "readAloud.request"],
+  ]) {
+    const events = [];
+    const engine = cloudSpeech(
+      async () => stage === "catalog" ? { error } : { voices: remote },
+      async method => {
+        events.push(method);
+        if (method === "elevenLabsSynthesize" && stage === "transport") throw new Error("private detail");
+        return { error };
+      },
+    );
+    engine.speak("hello", speechOptions([], "en", CLOUD), {
+      onEnd: () => events.push("ended"), onError: message => events.push(message),
+    });
+    await settle();
+    assert.deepEqual(events, [
+      ...(stage === "catalog" ? [] : ["elevenLabsSynthesize"]),
+      "elevenLabsCancel", translate(message),
+    ]);
+    assert.equal(clips.at(-1).onerror, null);
+    assert.equal(engine.resume(), false);
+  }
+});
+
+test("play rejection reports an active playback failure but ignores pause, replacement and resumed audio", async ctx => {
+  const clips = mockCloudAudio(ctx);
+  for (const action of ["active", "pause", "replace", "playing"]) {
+    const events = [];
+    const engine = cloudSpeech(async () => ({ voices: remote }), async method => {
+      events.push(method);
+      return { audio: "SUQz" };
+    });
+    const speak = () => engine.speak("hello", speechOptions([], "en", CLOUD), {
+      onEnd: () => events.push("ended"), onError: message => events.push(message),
+    });
+    speak();
+    await settle();
+    const audio = clips.at(-1);
+    if (action === "pause") engine.pause();
+    if (action === "replace") speak();
+    if (action === "playing") audio.paused = false;
+    audio.reject(new Error("interrupted"));
+    await settle();
+    if (action === "active") {
+      assert.deepEqual(events, ["elevenLabsSynthesize", "elevenLabsCancel", translate("readAloud.playError")]);
+      assert.equal(engine.resume(), false);
+    } else {
+      assert.deepEqual(events, Array(action === "replace" ? 2 : 1).fill("elevenLabsSynthesize"));
+    }
+    engine.cancel();
+    assert.equal(audio.src, "");
+  }
 });

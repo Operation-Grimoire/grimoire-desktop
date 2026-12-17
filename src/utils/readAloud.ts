@@ -49,7 +49,7 @@ export interface ReadAloudSnapshot {
 
 export interface SpeechEngine {
   /** Replaces whatever is being spoken. Only one of the callbacks fires, at most once. */
-  speak(text: string, options: SpeechOptions, callbacks: { onEnd: () => void; onError: () => void }): void;
+  speak(text: string, options: SpeechOptions, callbacks: { onEnd: () => void; onError: (message?: string) => void }): void;
   pause(): void;
   /** False when nothing is held paused, so the text must be spoken again. */
   resume(): boolean;
@@ -206,8 +206,13 @@ export class ReadAloudController {
 
   /** Applies a changed voice, rate or pitch to the current paragraph. */
   settingsChanged(): void {
+    this.stopPreview();
     if (this.snapshot.phase === "playing") this.speakAt(this.snapshot.index);
-    else if (this.snapshot.phase === "paused") this.stale = true;
+    else if (this.snapshot.phase === "paused") {
+      this.stale = true;
+      this.session++;
+      this.deps.engine.cancel();
+    }
   }
 
   /** Speaks a voice sample, pausing the chapter; the same [key] again stops it. */
@@ -303,7 +308,8 @@ export class ReadAloudController {
       if (this.snapshot.phase === "paused") this.endedWhilePaused = true;
       else this.advance();
     };
-    this.speak(utterance.text, this.deps.options(chapter.lang), ended, () => this.stop());
+    const options = this.deps.options(chapter.lang);
+    this.speak(utterance.text, { ...options, nextText: chapter.utterances[index + 1]?.text }, ended, () => this.stop());
   }
 
   private speak(text: string, options: SpeechOptions, onEnd: () => void, onError: () => void) {
@@ -311,11 +317,11 @@ export class ReadAloudController {
     const current = (action: () => void) => () => {
       if (session === this.session) action();
     };
-    const failed = current(() => {
+    const failed = (message?: string) => {
+      if (session !== this.session) return;
       onError();
-      this.report(t("readAloud.systemVoiceFailed"));
-
-    });
+      this.report(message ?? t("readAloud.systemVoiceFailed"));
+    };
     try {
       this.deps.engine.speak(text, options, { onEnd: current(onEnd), onError: failed });
     } catch {

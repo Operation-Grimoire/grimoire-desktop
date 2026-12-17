@@ -1,8 +1,10 @@
+import { speechError } from "../utils/cloudSpeech";
+import { SpeechSelect } from "./SpeechControls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Headphones, Minus, Pause, Play, Plus, Settings2, SkipBack, SkipForward, Square, Volume2, X } from "lucide-react";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { readAloud, toggleVoicePreview, useReadAloud, useSpeechVoices } from "../utils/readAloudRuntime";
-import { clampPitch, TTS_PITCH, TTS_RATES, voicePatch } from "../utils/readAloudVoices";
+import { clampPitch, TTS_PITCH, CLOUD_RATES, TTS_RATES, voicePatch } from "../utils/readAloudVoices";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { useToast } from "./Toast";
 import { VoiceSelect } from "./VoiceSelect";
@@ -20,9 +22,12 @@ const RATE_MAX = TTS_RATES[TTS_RATES.length - 1];
 export function ReadAloudBar({ lang }: { lang: string }) {
   const { t } = useI18n();
   const snapshot = useReadAloud();
-  const voices = useSpeechVoices();
   const [prefs, updatePrefs] = useDesktopPrefs();
+  const cloud = prefs.ttsEngine === "elevenLabs";
+  const { voices = [], error: voiceError } = useSpeechVoices(cloud, !!snapshot?.open);
+
   const { showToast } = useToast();
+  const [draftRate, setDraftRate] = useState<number | null>(null);
   const [showOptions, setShowOptions] = useState(false);
 
   const open = Boolean(snapshot?.open);
@@ -39,6 +44,8 @@ export function ReadAloudBar({ lang }: { lang: string }) {
     if (!open) setShowOptions(false);
   }, [open]);
 
+  useEffect(() => { setDraftRate(null); }, [showOptions, cloud]);
+
   if (!readAloud || !snapshot?.open) return null;
   const controller = readAloud;
   const { phase, index, chapter, previewKey } = snapshot;
@@ -46,7 +53,7 @@ export function ReadAloudBar({ lang }: { lang: string }) {
   const loading = phase === "loading" || !chapter;
   const active = phase === "playing" || phase === "loading";
   const previewing = previewKey === "reader";
-  const rate = Math.min(RATE_MAX, Math.max(RATE_MIN, prefs.ttsRate));
+  const rate = cloud ? draftRate ?? prefs.cloudRate : Math.min(RATE_MAX, Math.max(RATE_MIN, prefs.ttsRate));
 
   return (
     <div
@@ -145,23 +152,34 @@ export function ReadAloudBar({ lang }: { lang: string }) {
           align="end"
           sideOffset={10}
           aria-label={t("readAloud.options")}
-          className="flex w-[290px] flex-col gap-4 p-4"
+          className="flex max-h-[var(--radix-popover-content-available-height)] w-[300px] flex-col gap-4 overflow-y-auto p-4"
         >
+          <div className="-mx-4 -my-2">
+            <SpeechSelect />
+            {cloud && <SpeechSelect model />}
+          </div>
+          {cloud && <p className="text-caption text-muted-foreground">{t("readAloud.cloudSummary")}</p>}
+          {voiceError && <p className="text-meta text-muted-foreground">{speechError(voiceError)}</p>}
           <SliderRow
             label={t("readAloud.speed")}
             value={`${rate.toFixed(2)}×`}
             slider={
               <Slider
                 aria-label={t("readAloud.speed")}
-                min={RATE_MIN}
-                max={RATE_MAX}
-                step={0.25}
+                min={cloud ? CLOUD_RATES[0] : RATE_MIN}
+                max={cloud ? CLOUD_RATES[CLOUD_RATES.length - 1] : RATE_MAX}
+                step={cloud ? 0.05 : 0.25}
                 value={[rate]}
-                onValueChange={([ttsRate]) => updatePrefs({ ttsRate })}
+                onValueChange={([ttsRate]) => cloud ? setDraftRate(ttsRate) : updatePrefs({ ttsRate })}
+                // Only the final speed should trigger a billable synthesis.
+                onValueCommit={([cloudRate]) => {
+                  setDraftRate(null);
+                  if (cloud) updatePrefs({ cloudRate });
+                }}
               />
             }
           />
-          <SliderRow
+          {!cloud && <SliderRow
             label={t("readAloud.pitch")}
             value={`${prefs.ttsPitch.toFixed(2)}×`}
             slider={
@@ -174,7 +192,7 @@ export function ReadAloudBar({ lang }: { lang: string }) {
                 onValueChange={([pitch]) => updatePrefs({ ttsPitch: clampPitch(pitch) })}
               />
             }
-          />
+          />}
           <div className="flex items-center justify-between gap-3">
             <span className="text-meta text-muted-foreground">{t("readAloud.autoAdvance")}</span>
             <ToggleSwitch

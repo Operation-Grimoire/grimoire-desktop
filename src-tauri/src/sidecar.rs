@@ -39,11 +39,13 @@ pub struct DaemonSnapshot {
     pub error_details: Option<String>,
 }
 
+type ReplySender = oneshot::Sender<Result<Value, String>>;
+
 pub struct SidecarManager {
     app: AppHandle,
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    pending: Mutex<HashMap<u64, ReplySender>>,
     next_id: AtomicU64,
     generation: AtomicU64,
     snapshot: Mutex<DaemonSnapshot>,
@@ -204,7 +206,7 @@ impl SidecarManager {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                    let Ok(mut msg) = serde_json::from_str::<Value>(&line) else {
                         continue;
                     };
                     match msg.get("type").and_then(Value::as_str) {
@@ -260,7 +262,7 @@ impl SidecarManager {
                             if let Some(id) = msg.get("id").and_then(Value::as_u64) {
                                 let ok = msg.get("ok").and_then(Value::as_bool).unwrap_or(false);
                                 let result = if ok {
-                                    Ok(msg["result"].clone())
+                                    Ok(msg.get_mut("result").map(Value::take).unwrap_or_default())
                                 } else {
                                     Err(msg
                                         .get("error")
@@ -389,7 +391,8 @@ impl SidecarManager {
                 return Err(format!("Failed to write to sidecar: {err}"));
             }
         }
-        match tokio::time::timeout(std::time::Duration::from_secs(30), rx).await {
+        let seconds = if method.starts_with("elevenLabs") { 100 } else { 30 };
+        match tokio::time::timeout(std::time::Duration::from_secs(seconds), rx).await {
             Ok(Ok(res)) => res,
             Ok(Err(_)) => Err("Grimoire engine closed before replying".into()),
             Err(_) => {

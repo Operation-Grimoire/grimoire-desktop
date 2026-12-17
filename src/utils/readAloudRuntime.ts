@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { cloudSpeech, switchableSpeech, type CloudReply } from "./cloudSpeech";
+import type { SpeechVoice } from "./readAloudVoices";
 import { coverUrl, rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { PREFS_EVENT, readDesktopPrefs } from "./desktopPrefs";
@@ -7,7 +10,37 @@ import { ReadAloudMediaSession, silentWav, type MediaAnchor } from "./readAloudM
 import { buildUtterances, previewSample, speechOptions } from "./readAloudVoices";
 import { flushReaderBeforeNavigate } from "./readerFlush";
 
-export const readAloudSupported = typeof window !== "undefined" && "speechSynthesis" in window;
+export const readAloudSupported = typeof window !== "undefined" && ("speechSynthesis" in window || "Audio" in window);
+
+export async function speechRpc(method: string, params = {}): Promise<CloudReply> {
+  try {
+    return await invoke<CloudReply>("rpc_call", { method, params });
+  } catch {
+    return { error: "request" };
+  }
+}
+
+let catalog: Promise<CloudReply> | null = null;
+const voicesEvent = "grimoire:cloud-voices";
+function loadVoices() {
+  if (!catalog) {
+    const pending = speechRpc("elevenLabsVoices");
+    catalog = pending;
+    void pending.then(reply => {
+      if (reply.error && catalog === pending) catalog = null;
+    });
+  }
+  return catalog;
+}
+
+export function refreshVoices(reply?: CloudReply) {
+  catalog = reply?.voices ? Promise.resolve(reply) : null;
+  window.dispatchEvent(new Event(voicesEvent));
+}
+
+function optionsFor(lang: string) {
+  return speechOptions(window.speechSynthesis?.getVoices() ?? [], lang, readDesktopPrefs());
+}
 
 /** Chapters are opened through App's switch handling, which covers the gap while one loads. */
 let chapterSwitch: { start: () => void; fail: () => void } | null = null;
@@ -30,7 +63,7 @@ function webSpeechEngine(synth: SpeechSynthesis): SpeechEngine {
       if (options.voice) utterance.voice = options.voice as SpeechSynthesisVoice;
       if (options.lang) utterance.lang = options.lang;
       utterance.onend = onEnd;
-      utterance.onerror = onError;
+      utterance.onerror = () => onError();
       current = utterance;
       synth.speak(utterance);
     },
@@ -75,8 +108,11 @@ const chapterIdentity = (chapter: ReadAloudChapter) => ({
 
 function createReadAloud(): ReadAloudController {
   const controller = new ReadAloudController({
-    engine: webSpeechEngine(window.speechSynthesis),
-    options: (lang) => speechOptions(window.speechSynthesis.getVoices(), lang, readDesktopPrefs()),
+    engine: switchableSpeech(
+      window.speechSynthesis ? webSpeechEngine(window.speechSynthesis) : null,
+      cloudSpeech(loadVoices, speechRpc),
+    ),
+    options: optionsFor,
     autoAdvance: () => readDesktopPrefs().ttsAutoAdvance,
     async openChapter(target, finished) {
       void flushReaderBeforeNavigate();
@@ -102,6 +138,7 @@ function createReadAloud(): ReadAloudController {
     },
   });
 
+  window.addEventListener("pagehide", () => controller.close());
   let speech = speechKey();
   window.addEventListener(PREFS_EVENT, () => {
     const next = speechKey();
@@ -124,11 +161,14 @@ function createReadAloud(): ReadAloudController {
 
 /** The preferences that change how the current paragraph sounds. */
 function speechKey(): string {
-  const { ttsRate, ttsPitch, ttsVoiceUri, ttsVoiceByLanguage } = readDesktopPrefs();
+  const prefs = readDesktopPrefs();
+  const { ttsEngine, cloudModel, cloudRate, cloudVoice, cloudVoices } = prefs;
+  if (ttsEngine === "elevenLabs") return JSON.stringify([ttsEngine, cloudModel, cloudRate, cloudVoice, cloudVoices]);
+  const { ttsRate, ttsPitch, ttsVoiceUri, ttsVoiceByLanguage } = prefs;
   return JSON.stringify([ttsRate, ttsPitch, ttsVoiceUri, ttsVoiceByLanguage]);
 }
 
-/** Null when the web view has no speech synthesis. */
+/** Null when neither audio nor Web Speech is available. */
 export const readAloud: ReadAloudController | null = readAloudSupported ? createReadAloud() : null;
 
 const noSubscription = () => () => {};
@@ -138,26 +178,40 @@ export function useReadAloud() {
   return useSyncExternalStore(readAloud?.subscribe ?? noSubscription, readAloud?.getSnapshot ?? noSnapshot);
 }
 
-/** The installed voices; web views load them after start. */
-export function useSpeechVoices(): SpeechSynthesisVoice[] {
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() =>
-    readAloudSupported ? window.speechSynthesis.getVoices() : [],
-  );
+export function useSpeechVoices(cloud: boolean, enabled = true) {
+  const [remote, setRemote] = useState<CloudReply>({});
+  const [local, setLocal] = useState<SpeechVoice[]>([]);
   useEffect(() => {
-    if (!readAloudSupported) return;
+    if (!enabled) return;
+    if (cloud) {
+      let version = 0;
+      const refresh = () => {
+        const ticket = ++version;
+        setRemote({});
+        void loadVoices().then(reply => { if (ticket === version) setRemote(reply); });
+      };
+      refresh();
+      window.addEventListener(voicesEvent, refresh);
+      return () => {
+        version++;
+        window.removeEventListener(voicesEvent, refresh);
+      };
+    }
     const synth = window.speechSynthesis;
-    const load = () => setVoices(synth.getVoices());
+    if (!synth) return;
+    const load = () => setLocal(synth.getVoices());
     load();
     synth.addEventListener?.("voiceschanged", load);
     return () => synth.removeEventListener?.("voiceschanged", load);
-  }, []);
-  return voices;
+  }, [cloud, enabled]);
+  if (cloud && remote.voices?.length === 0) return { voices: [], error: "emptyAccount" };
+  return cloud ? remote : { voices: local, error: window.speechSynthesis ? undefined : "unavailable" };
 }
 
 /** Speaks or stops a sample of the voice that reads novels in [lang]. */
 export function toggleVoicePreview(key: string, lang: string): void {
   if (!readAloud) return;
-  const options = speechOptions(window.speechSynthesis.getVoices(), lang, readDesktopPrefs());
+  const options = optionsFor(lang);
   readAloud.preview(key, previewSample(options.voice?.lang ?? (lang || navigator.language)), options);
 }
 
@@ -197,6 +251,11 @@ export function useReadAloudSync(
   onSwitchStart: () => void,
   onSwitchFail: () => void,
 ): void {
+  useEffect(() => {
+    if (state?.offline && readDesktopPrefs().ttsEngine === "elevenLabs") readAloud?.stop();
+    if (state && !state.offline && readDesktopPrefs().ttsEngine === "elevenLabs") refreshVoices();
+  }, [state?.offline]);
+
   const chapter = useMemo(() => (state ? readAloudChapter(state, coverBaseUrl) : null), [state, coverBaseUrl]);
 
   useEffect(() => {

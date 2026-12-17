@@ -16,9 +16,26 @@ export interface SpeechVoice {
   name: string;
   lang: string;
   default: boolean;
+  community?: boolean;
 }
 
-export interface SpeechPrefs {
+export const CLOUD_MODELS = {
+  eleven_multilingual_v2: "Multilingual v2",
+  eleven_flash_v2_5: "Flash v2.5",
+  eleven_turbo_v2_5: "Turbo v2.5",
+} as const;
+
+export const CLOUD_RATES = Array.from({ length: 11 }, (_, i) => (70 + i * 5) / 100);
+
+export interface EnginePrefs {
+  ttsEngine: "system" | "elevenLabs";
+  cloudModel: keyof typeof CLOUD_MODELS;
+  cloudRate: number;
+  cloudVoice: string;
+  cloudVoices: Record<string, string>;
+}
+
+export interface SpeechPrefs extends EnginePrefs {
   ttsRate: number;
   ttsPitch: number;
   /** The voice for novels without a known language, and for its own language until one is picked. */
@@ -28,6 +45,8 @@ export interface SpeechPrefs {
 }
 
 export interface SpeechOptions<V extends SpeechVoice = SpeechVoice> {
+  cloud?: { model: string; preferred: string; fallback: string };
+  nextText?: string;
   rate: number;
   pitch: number;
   /** Null lets the system pick. */
@@ -64,6 +83,11 @@ export function voiceKey(lang: string | null | undefined): string {
  */
 export function selectedVoiceUri(voices: readonly SpeechVoice[], lang: string, prefs: SpeechPrefs): string {
   const key = voiceKey(lang);
+  if (prefs.ttsEngine === "elevenLabs") {
+    const preferred = prefs.cloudVoices[key] || prefs.cloudVoice;
+    return voices.some(v => v.voiceURI === preferred) ? preferred :
+      voices.find(v => v.voiceURI === prefs.cloudVoice)?.voiceURI ?? "";
+  }
   const fallback = voices.find((v) => v.voiceURI === prefs.ttsVoiceUri);
   if (key === FALLBACK_VOICE_KEY) return fallback?.voiceURI ?? "";
   const pick = Object.hasOwn(prefs.ttsVoiceByLanguage, key) ? prefs.ttsVoiceByLanguage[key] : undefined;
@@ -75,6 +99,13 @@ export function selectedVoiceUri(voices: readonly SpeechVoice[], lang: string, p
 /** The preference change that picks [uri] ("" for the system voice) for novels in [lang]. */
 export function voicePatch(lang: string, uri: string, prefs: SpeechPrefs): Partial<SpeechPrefs> {
   const key = voiceKey(lang);
+  if (prefs.ttsEngine === "elevenLabs") {
+    if (!key) return { cloudVoice: uri };
+    const cloudVoices = { ...prefs.cloudVoices };
+    if (uri) cloudVoices[key] = uri;
+    else delete cloudVoices[key];
+    return { cloudVoices };
+  }
   if (key === FALLBACK_VOICE_KEY) return { ttsVoiceUri: uri };
   return { ttsVoiceByLanguage: { ...prefs.ttsVoiceByLanguage, [key]: uri } };
 }
@@ -84,6 +115,12 @@ export function speechOptions<V extends SpeechVoice>(
   lang: string,
   prefs: SpeechPrefs,
 ): SpeechOptions<V> {
+  if (prefs.ttsEngine === "elevenLabs") {
+    return {
+      rate: prefs.cloudRate, pitch: 1, voice: null, lang,
+      cloud: { model: prefs.cloudModel, preferred: prefs.cloudVoices[voiceKey(lang)] || "", fallback: prefs.cloudVoice },
+    };
+  }
   const uri = selectedVoiceUri(voices, lang, prefs);
   const voice = uri ? (voices.find((v) => v.voiceURI === uri) ?? null) : null;
   return {

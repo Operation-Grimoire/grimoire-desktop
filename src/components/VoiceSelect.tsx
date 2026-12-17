@@ -1,4 +1,4 @@
-import { groupVoices, selectedVoiceUri, voiceKey, type SpeechPrefs } from "../utils/readAloudVoices";
+import { groupVoices, selectedVoiceUri, voiceKey, type SpeechVoice, type SpeechPrefs } from "../utils/readAloudVoices";
 import { currentLang, useI18n } from "../i18n";
 import { OptionSelect, type SelectOption, type SelectOptionGroup } from "./OptionSelect";
 
@@ -26,15 +26,33 @@ export function VoiceSelect({
   className,
 }: {
   label: string;
-  voices: SpeechSynthesisVoice[];
+  voices: SpeechVoice[];
   lang: string;
   prefs: SpeechPrefs;
   onSelect: (voiceUri: string) => void;
   className?: string;
 }) {
   const { t } = useI18n();
+  if (prefs.ttsEngine === "elevenLabs") {
+    return (
+      <OptionSelect
+        label={label}
+        value={selectedVoiceUri(voices, lang, prefs)}
+        onChange={onSelect}
+        className={className}
+        contentClassName="max-h-[min(360px,var(--radix-select-content-available-height))]"
+        options={[
+          { value: "", label: t("readAloud.defaultVoice") },
+          ...voices.map(v => ({
+            value: v.voiceURI,
+            label: v.community ? `${v.name} · ${t("readAloud.community")}` : v.name,
+          })),
+        ]}
+      />
+    );
+  }
   const { matching, other } = groupVoices(voices, lang);
-  const options = (list: SpeechSynthesisVoice[]): SelectOption[] =>
+  const options = (list: SpeechVoice[]): SelectOption[] =>
     list.map((v) => ({ value: v.voiceURI, label: `${v.name} (${v.lang})` }));
   const system: SelectOption = { value: "", label: t("readAloud.systemVoice") };
   const groups: SelectOptionGroup[] =
