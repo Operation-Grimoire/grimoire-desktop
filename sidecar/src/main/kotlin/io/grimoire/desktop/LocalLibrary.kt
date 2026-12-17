@@ -145,7 +145,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** What the sync triggers noted since the last sync transaction, or null when that is nothing. */
     @Synchronized internal fun localChange(): LocalChange? {
         database.verifyMarker()
-        val edits = db.query("SELECT NOT (kind = 'chapter' OR field = 'chapters') FROM sync_changes GROUP BY 1") { it.getBoolean(1) }
+        val edits = db.query("SELECT NOT (kind IN ('chapter', 'resume') OR field IN ('chapters', 'backfill')) FROM sync_changes GROUP BY 1") { it.getBoolean(1) }
         return when {
             edits.isEmpty() -> null
             true in edits -> LocalChange.EDIT

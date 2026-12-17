@@ -136,6 +136,23 @@ class DesktopAccountClientTest {
         assertTrue(requests.drop(1).all { KNOWN in it.path.orEmpty() })
     }
 
+    @Test fun anExportHoldsChapterLabelsAndWhereToResume() {
+        answer("{}")
+        val stamp = """"hlc":{"wallMillis":1,"counter":0,"deviceId":"$KNOWN"}"""
+        page(
+            """{"chapterState":{"chapterId":"chp_a","novelId":"nvl_a","chapterUrl":"/c/1","read":true,"chapterTitle":"One",""" +
+                """"chapterNumber":1,"seq":1,$stamp}},""" +
+                """{"resume":{"novelId":"nvl_a","chapterId":"chp_a","chapterTitle":"One","chapterNumber":1,"seq":2,$stamp}}""",
+            "c1", last = true,
+        )
+        val export = ask { export() }
+        assertEquals(listOf("One" to 1.0), export.chapterStates.map { it.chapterTitle to it.chapterNumber })
+        assertEquals(listOf(Triple("nvl_a", "One", 1.0)), export.resumes.map { Triple(it.novelId, it.chapterTitle, it.chapterNumber) })
+        val records = JSONObject(export.toJson()).getJSONObject("records")
+        assertEquals("One", records.getJSONArray("resumes").getJSONObject(0).getString("chapterTitle"))
+        assertEquals("One", records.getJSONArray("chapterStates").getJSONObject(0).getString("chapterTitle"))
+    }
+
     @Test fun anExportFromAComputerThatDoesNotSyncLeavesNoDeviceBehind() {
         answer("{}")
         page("", "c1", last = true)

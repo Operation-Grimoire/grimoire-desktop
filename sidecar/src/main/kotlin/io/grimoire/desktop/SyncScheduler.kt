@@ -32,7 +32,7 @@ internal interface SyncClient : AutoCloseable {
 
 /** What waits in the library for the next sync. */
 internal enum class LocalChange {
-    /** Only chapters: what reading makes, one after another. */
+    /** Only chapters: what reading makes, one after another, and where to resume a novel. */
     CHAPTERS,
 
     /**

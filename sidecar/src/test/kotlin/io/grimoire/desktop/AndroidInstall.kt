@@ -22,12 +22,12 @@ import java.sql.ResultSet
 import java.util.Random
 
 /**
- * The tables of the Android app (Operation-Grimoire/grimoire, database version 37) that its sync mirror
+ * The tables of the Android app (Operation-Grimoire/grimoire, database version 38) that its sync mirror
  * reads and writes, as Room makes them, and the ones sync adds. [AndroidSyncParityTest] checks them
  * against an Android checkout.
  */
 internal object AndroidSchema {
-    /** Room's `createAllTables` for `novels`, `chapters` and `categories`, in `AppDatabase_Impl`. */
+    /** Room's `createAllTables` for `novels`, `chapters`, `categories` and `reading_history`, in `AppDatabase_Impl`. */
     val room: List<String> = listOf(
         "CREATE TABLE IF NOT EXISTS `novels` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sourceId` INTEGER NOT NULL, " +
             "`url` TEXT NOT NULL, `title` TEXT NOT NULL, `thumbnailUrl` TEXT, `author` TEXT, `description` TEXT, " +
@@ -51,6 +51,11 @@ internal object AndroidSchema {
             "(`novelId`, `read`, `downloadStatus`, `locked`)",
         "CREATE TABLE IF NOT EXISTS `categories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, " +
             "`order` INTEGER NOT NULL, `isDefault` INTEGER NOT NULL, `isHidden` INTEGER NOT NULL)",
+        "CREATE TABLE IF NOT EXISTS `reading_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sourcePackage` TEXT NOT NULL, " +
+            "`novelId` INTEGER, `novelUrl` TEXT NOT NULL, `novelTitle` TEXT NOT NULL, `novelThumbnailUrl` TEXT, `chapterUrl` TEXT NOT NULL, " +
+            "`chapterName` TEXT NOT NULL, `chapterNumber` REAL NOT NULL, `openedAt` INTEGER NOT NULL)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS `index_reading_history_sourcePackage_novelUrl_chapterUrl` ON `reading_history` " +
+            "(`sourcePackage`, `novelUrl`, `chapterUrl`)",
     )
 
     /** `LibrarySyncSchema.statements`: reading-core's tables, and the two the Android mirror keeps. */
@@ -221,6 +226,17 @@ internal class AndroidInstall(remote: SyncRemote, mirrorRandom: Random, engineRa
         checkNotNull(long("SELECT id FROM novels WHERE sourceId = ? AND url = ?", sourceId, url)) { "No novel $url" }
 
     fun categoryRow(name: String): Long = checkNotNull(long("SELECT id FROM categories WHERE name = ?", name)) { "No category $name" }
+
+    /** The reader opens a chapter: the app's history takes it. Android's `LibraryInstall.open`. */
+    fun open(novel: Long, url: String, at: Long) = exec(
+        "INSERT OR REPLACE INTO reading_history (id, sourcePackage, novelId, novelUrl, novelTitle, chapterUrl, chapterName, chapterNumber, " +
+            "openedAt) SELECT (SELECT id FROM reading_history WHERE novelId = n.id AND chapterUrl = ?), 'source', n.id, n.url, n.title, " +
+            "?, '', -1, ? FROM novels n WHERE n.id = ?",
+        url, url, at, novel,
+    )
+
+    /** A full pull has ended: sync holds all the account has. */
+    fun pulledAll() = sync { saveState(state()!!.copy(cursor = "c", fullResync = false)) }
 
     fun notes(): List<String> = database.sql.query("SELECT kind, localId, field FROM sync_changes ORDER BY id") {
         "${it.text(0)} ${it.long(1)} ${it.text(2)}"
