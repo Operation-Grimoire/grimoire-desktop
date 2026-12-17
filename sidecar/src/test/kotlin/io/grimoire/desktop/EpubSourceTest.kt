@@ -154,7 +154,7 @@ class EpubSourceTest {
     }
 
     @Test
-    fun aDeletedChapterAsksForTheBookAgainAndIsNotQueued() = opened { model, library ->
+    fun aDeletedChapterAsksForTheBookAgainWhenRead() = opened { model, library ->
         val key = pulled(model, library)
         model.listChapters(key, retry = true)
         val listed = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
@@ -163,12 +163,65 @@ class EpubSourceTest {
         model.read(listed.book!!.chapters[2])
         val failed = model.await { !it.busy && it.error != null }
         assertEquals("Refresh this book to download it again from its source", failed.error)
-        // Downloading it again is the book's job: the chapter queue says so rather than call getEpub per chapter.
+        // Refresh downloads the book again.
         model.clearError()
         model.refreshBook()
         val back = model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == true }
         assertNull(back.error)
         assertEquals(2, calls())
+    }
+
+    @Test
+    fun browsingPreviewsAndOpensWithoutDownloadingAndKeepsWhatTheBookGave() = opened { model, library ->
+        val key = NovelKey(sourceId, "/book")
+        model.showBrowse()
+        model.await { !it.busy && it.novels.isNotEmpty() }
+        // Quick View shows the details and no chapters: the book is not downloaded to preview it.
+        model.openQuickView(sourceId, "/book")
+        val preview = model.await { it.quickView?.loading == false }.quickView!!
+        assertNull(preview.error)
+        assertEquals(emptyList<io.grimoire.api.model.novel.Chapter>(), preview.chapters)
+        model.openQuickViewDetails()
+        val opened = model.await { it.view == View.BOOK && !it.busy && it.book?.key == key }
+        assertTrue(opened.book!!.chapters.isEmpty())
+        assertEquals(0, calls())
+
+        model.listChapters(key, retry = true)
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        // Opened again from Browse, the source's details do not undo what the EPUB gave the stored book.
+        model.showBrowse()
+        val browsing = model.await { !it.busy && it.view == View.BROWSE && it.novels.isNotEmpty() }
+        model.details(browsing.novels.single())
+        val again = model.await { it.view == View.BOOK && !it.busy && it.book?.key == key }.book!!
+        assertNull(model.state.value.error)
+        assertEquals(3, again.chapters.size)
+        assertEquals(3, again.downloaded.size)
+        assertEquals("Downloaded Book", again.novel.title)
+        assertEquals("Ada Author", again.novel.author)
+        assertTrue(again.novel.thumbnailUrl!!.startsWith("data:image/png;base64,"))
+        // The source's details still fill what the book did not give.
+        assertEquals("About", again.novel.description)
+        assertEquals(1, calls())
+    }
+
+    @Test
+    fun aQueuedChapterOfAWholeBookFailsAndAsksForTheBookAgain() = opened { model, library ->
+        val key = pulled(model, library)
+        model.listChapters(key, retry = true)
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        model.deleteDownloads(listOf("/book/2"))
+        model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == false }
+        model.downloadChapters(listOf("/book/2"))
+        model.await { !it.busy }
+        model.startDownloads()
+        val entry = withTimeout(10_000) {
+            while (library.downloadQueue(0, null, true).items.none { it.status == QueuedDownloadStatus.FAILED }) delay(50)
+            library.downloadQueue(0, null, true).items.single { it.key == ChapterKey(key, "/book/2") }
+        }
+        assertEquals("Refresh this book to download it again from its source", entry.error)
+        // The book is not downloaded once per chapter.
+        assertEquals(1, calls())
+        assertTrue(library.downloaded(ChapterKey(key, "/book/2")) == null)
     }
 
     @Test
@@ -329,7 +382,9 @@ class EpubSourceTest {
             public final class BookSource implements PopularSource, EpubSource {
                 public String getName() { return "Book Fixture"; }
                 public Language getLang() { return Language.EN; }
-                public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) { return List.of(); }
+                public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) {
+                    return page == 1 ? List.of(new Novel("/book", "Listed", Language.EN)) : List.of();
+                }
                 public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
                     return new Novel(novel.getUrl(), "Listed", Language.EN, null, "Them", "About", List.of(), NovelStatus.COMPLETED);
                 }

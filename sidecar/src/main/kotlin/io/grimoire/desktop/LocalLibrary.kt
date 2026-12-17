@@ -579,6 +579,23 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     /**
+     * Stores the details of a whole-book novel opened from its source, in one step with reading what is
+     * stored, so a download that finished meanwhile is never undone. A book already downloaded keeps its
+     * chapters and what its EPUB gave it (title, author, cover); the source's details only fill blanks then.
+     */
+    @Synchronized internal fun rememberSourceBook(key: NovelKey, details: Novel): SavedBook {
+        require(details.url == key.url)
+        write(invalidatesPositionEligibility = true) {
+            val current = book(key)
+            val novel = if (current == null || current.chapters.isEmpty()) details
+                else mergeNovelMetadata(details, current.novel).copy(url = key.url)
+            storeBook(key, current, novel, current?.chapters.orEmpty(), current?.lastUpdated ?: System.currentTimeMillis(),
+                current?.chaptersIncomplete ?: false)
+        }
+        return checkNotNull(book(key))
+    }
+
+    /**
      * Stores the book an [io.grimoire.api.source.epub.EpubSource] delivered for [key]: its chapters, each
      * downloaded, as `<novel URL>/<index>` from 0, the URLs Android gives them, so read state syncs. [epub]
      * is the parsed file; its title, author and language replace the stored ones when it has them, and its

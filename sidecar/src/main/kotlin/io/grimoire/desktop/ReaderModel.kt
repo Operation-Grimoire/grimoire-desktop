@@ -1001,7 +1001,7 @@ class ReaderModel(
         if (source is EpubSource) {
             // A whole-book source lists its chapters once the book is downloaded, which the reader asks for
             // (Load chapters): a download may be large or count against the user's quota at the source.
-            val book = library.remember(key, details, library.book(key)?.chapters.orEmpty())
+            val book = library.rememberSourceBook(key, details)
             publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
             return
         }
@@ -1119,6 +1119,9 @@ class ReaderModel(
 
     private fun storeQuickView(preview: QuickView): SavedBook {
         val chapters = checkNotNull(preview.chapters) { "The chapter list is still loading" }
+        if (extensionFor(preview.key.sourceId)?.source is EpubSource) {
+            preview.fetched?.let { return library.rememberSourceBook(preview.key, it) }
+        }
         return preview.fetched?.let { library.remember(preview.key, it, chapters) }
             ?: library.book(preview.key) ?: error("Novel is no longer stored")
     }
