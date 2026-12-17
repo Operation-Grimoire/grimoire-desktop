@@ -32,8 +32,17 @@ import { ExtensionsView } from "./views/ExtensionsView";
 import { SettingsView } from "./views/SettingsView";
 import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
+import { UiProviders } from "./components/ui/providers";
 
 export default function App() {
+  return (
+    <UiProviders>
+      <AppShell />
+    </UiProviders>
+  );
+}
+
+function AppShell() {
   const { t } = useI18n();
   const [state, setState] = useState<ReaderState | null>(null);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
