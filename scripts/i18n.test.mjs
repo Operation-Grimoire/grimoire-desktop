@@ -307,3 +307,13 @@ test("the Android import reads resources as Android shows them", () => {
   assert.equal(convertPlaceholders("%s of %s", ["a", "b"]), "{a} of {b}");
   assert.throws(() => convertPlaceholders("%3$s", ["a"]));
 });
+
+test("ElevenLabs guidance names the actual Settings and Read aloud entries in every language", () => {
+  for (const { code } of LOCALES) {
+    const catalog = code === "en" ? en : readJson(join(i18nDir, "locales", code + ".json"));
+    const path = [catalog["settings.title"], catalog["readAloud.title"]].join(code === "ar" ? " ← " : " → ");
+    for (const key of ["readAloud.plan", "readAloud.missing", "readAloud.noVoice"]) {
+      assert.ok(catalog[key].includes(path), `${code} ${key} should direct readers to ${path}`);
+    }
+  }
+});
