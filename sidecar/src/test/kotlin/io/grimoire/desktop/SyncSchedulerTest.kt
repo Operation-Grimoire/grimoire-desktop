@@ -938,6 +938,22 @@ class SyncSchedulerTest {
         assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
     }
 
+    @Test fun syncNowAsSoonAsTheQuestionShowsAsksAgain() = runTest {
+        val run = Run(this, session = null)
+        val switch = AccountSwitch("a", "b", novels = 3, importedBooks = 1)
+        run.sync = { throw AccountChoiceRequiredException(switch) }
+        // The window asks at the first moment it sees the question, while these turns still wind down.
+        backgroundScope.launch {
+            run.scheduler.status.first { it is SyncStatus.ChoiceRequired }
+            run.sync = { throw AccountChoiceRequiredException(switch.copy(novels = 4)) }
+            run.scheduler.requestSync()
+        }
+        run.session.value = Session("b")
+        run.until(10)
+        assertEquals(listOf(0L, 0L), run.syncs)
+        assertEquals(SyncStatus.ChoiceRequired(switch.copy(novels = 4)), run.scheduler.status.value)
+    }
+
     @Test fun whatWasShownEndsWithItsSessionAlsoInOfflineMode() = runTest {
         val run = Run(this, session = null)
         run.sync = { throw AccountChoiceRequiredException(AccountSwitch("a", "b", 1, 0)) }
