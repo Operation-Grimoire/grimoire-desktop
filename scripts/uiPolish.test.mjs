@@ -105,15 +105,35 @@ test("a field inside ModalDialog can claim the first Escape before the dialog cl
   assert.match(modal, /onEscapeKeyDown=\{\(e\) => e\.preventDefault\(\)\}/);
   assert.match(modal, /if \(e\.key !== "Escape" \|\| e\.isPropagationStopped\(\)\) return;/);
   assert.match(modal, /panelRef\.current\?\.contains\(e\.target\)/);
-  // SourceSettingsDialog relies on this: its first Escape drops an unsaved edit.
-  assert.match(read("src/components/SourceSettingsDialog.tsx"), /The first Escape drops the edit/);
+  // SourceSettingsDialog relies on this: its field claims the first Escape to drop an unsaved edit.
+  const settings = read("src/components/SourceSettingsDialog.tsx");
+  const handler = settings.indexOf('e.key === "Escape" && draft !== undefined');
+  assert.ok(handler > 0, "the source settings field no longer handles Escape on a dirty draft");
+  const body = settings.slice(handler, settings.indexOf("}", handler));
+  assert.match(body, /e\.stopPropagation\(\)/, "the field must stop Escape from reaching the dialog");
+  assert.match(body, /onRevert\(\)/, "the field must drop the edit on Escape");
 });
 
 test("the Library tour's filter step still finds both Sort and Filters", () => {
   const library = read("src/views/LibraryView.tsx");
-  const span = library.indexOf('<span data-tour="library-filter"');
-  assert.ok(span > 0, "library-filter target missing");
-  assert.ok(library.indexOf("library.sortBy", span) > span && library.indexOf('t("library.filters")', span) > span);
+  const start = library.indexOf('<span data-tour="library-filter"');
+  assert.ok(start > 0, "library-filter target missing");
+  // Walk to the matching </span>, counting nested spans.
+  const tags = /<span\b|<\/span>/g;
+  tags.lastIndex = start;
+  let depth = 0;
+  let end = -1;
+  for (let m; (m = tags.exec(library)); ) {
+    depth += m[0] === "</span>" ? -1 : 1;
+    if (depth === 0) {
+      end = m.index;
+      break;
+    }
+  }
+  assert.ok(end > start, "library-filter target is never closed");
+  const wrapped = library.slice(start, end);
+  assert.match(wrapped, /<DropdownMenuTrigger[\s\S]*library\.sortBy/, "the Sort menu is outside the tour target");
+  assert.match(wrapped, /<PopoverTrigger[\s\S]*t\("library\.filters"\)/, "the Filters popover is outside the tour target");
 });
 
 test("an account switch opens Settings on Account & sync, where its dialog lives", () => {
