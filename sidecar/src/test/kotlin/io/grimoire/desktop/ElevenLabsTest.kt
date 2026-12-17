@@ -205,6 +205,48 @@ class ElevenLabsTest {
         assertEquals("a&b", next.requestUrl!!.queryParameter("next_page_token"))
         assertEquals(key, next.getHeader("xi-api-key"))
         repeat(2) { server.enqueue(MockResponse().setBody(page)) }
+        server.enqueue(MockResponse().setBody("""{"voices":[]}"""))
         assertEquals("request", rpc("Voices").getString("error"))
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun invalidKeysCannotReplaceTheSavedKey() {
+        val valid = "x".repeat(512)
+        assertTrue(rpc("Set", JSONObject().put("key", " $valid\n")).getBoolean("hasElevenLabsApiKey"))
+        assertEquals(valid, secrets.read())
+        for (invalid in listOf("", "  ", "bad key", "a\nb", "a\u007f", "é", "x".repeat(513))) {
+            assertEquals("""{"error":"auth"}""", rpc("Set", JSONObject().put("key", invalid)).toString())
+            assertEquals(valid, secrets.read())
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun byteBudgetEvictsLeastRecentlyUsedClipBeforeTheEntryLimit() {
+        save()
+        val sixMiB = "a".repeat(6 * 1024 * 1024)
+        repeat(3) { server.enqueue(mp3().setBody(sixMiB)) }
+        server.enqueue(mp3())
+        for (text in listOf("a", "b", "a", "c")) {
+            assertEquals(8 * 1024 * 1024, rpc("Synthesize", chunk(text)).getString("audio").length)
+        }
+        assertEquals(3, server.requestCount)
+        assertEquals("SUQz", rpc("Synthesize", chunk("b")).getString("audio"))
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun rejectsEmptyAndOversizedResponsesWithoutCachingThem() {
+        save()
+        for (size in listOf(0, 8 * 1024 * 1024 + 1)) {
+            server.enqueue(mp3().setBody("x".repeat(size)))
+            assertEquals("request", rpc("Synthesize", chunk()).getString("error"))
+        }
+        server.enqueue(mp3())
+        assertEquals("SUQz", rpc("Synthesize", chunk()).getString("audio"))
+        val emptyPage = """{"voices":[]}"""
+        server.enqueue(MockResponse().setBody(emptyPage.padEnd(2 * 1024 * 1024 + 1)))
+        assertEquals("request", rpc("Voices").getString("error"))
+        server.enqueue(MockResponse().setBody(emptyPage.padEnd(2 * 1024 * 1024)))
+        assertEquals(0, rpc("Voices").getJSONArray("voices").length())
+        assertEquals(5, server.requestCount)
     }
 }

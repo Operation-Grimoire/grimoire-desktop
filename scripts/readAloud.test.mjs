@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { t as translate } from "../src/i18n/runtime.ts";
 import { cloudSpeech, switchableSpeech } from "../src/utils/cloudSpeech.ts";
 import { ReadAloudController, REQUEST_TIMEOUT_MS } from "../src/utils/readAloud.ts";
 import { ReadAloudMediaSession, silentWav } from "../src/utils/readAloudMediaSession.ts";
@@ -720,4 +721,86 @@ test("empty accounts need a new voice, while nonempty accounts can select a non-
   }
   assert.match(messages[0], /Add a voice to your ElevenLabs account/);
   assert.match(messages[1], /pick one in/);
+});
+
+function mockCloudAudio(ctx) {
+  const original = globalThis.Audio;
+  const clips = [];
+  ctx.after(() => { globalThis.Audio = original; });
+  globalThis.Audio = class {
+    constructor() { clips.push(this); }
+    play() {
+      this.paused = true;
+      return new Promise((_, reject) => { this.reject = reject; });
+    }
+    pause() { this.paused = true; }
+    removeAttribute() { this.src = ""; }
+    load() {}
+    dispatchEvent(event) { this["on" + event.type]?.(); }
+  };
+  return clips;
+}
+
+test("catalog, synthesis and transport failures cancel once before reporting localized errors", async ctx => {
+  const clips = mockCloudAudio(ctx);
+  for (const [stage, error, message] of [
+    ["catalog", "auth", "readAloud.auth"],
+    ["catalog", "missing", "readAloud.missing"],
+    ["catalog", "storage", "readAloud.storage"],
+    ["catalog", "offline", "chapterList.offline"],
+    ["synthesis", "limit", "readAloud.limit"],
+    ["synthesis", "plan", "readAloud.plan"],
+    ["synthesis", "unknown", "readAloud.request"],
+    ["transport", null, "readAloud.request"],
+  ]) {
+    const events = [];
+    const engine = cloudSpeech(
+      async () => stage === "catalog" ? { error } : { voices: remote },
+      async method => {
+        events.push(method);
+        if (method === "elevenLabsSynthesize" && stage === "transport") throw new Error("private detail");
+        return { error };
+      },
+    );
+    engine.speak("hello", speechOptions([], "en", CLOUD), {
+      onEnd: () => events.push("ended"), onError: message => events.push(message),
+    });
+    await settle();
+    assert.deepEqual(events, [
+      ...(stage === "catalog" ? [] : ["elevenLabsSynthesize"]),
+      "elevenLabsCancel", translate(message),
+    ]);
+    assert.equal(clips.at(-1).onerror, null);
+    assert.equal(engine.resume(), false);
+  }
+});
+
+test("play rejection reports an active playback failure but ignores pause, replacement and resumed audio", async ctx => {
+  const clips = mockCloudAudio(ctx);
+  for (const action of ["active", "pause", "replace", "playing"]) {
+    const events = [];
+    const engine = cloudSpeech(async () => ({ voices: remote }), async method => {
+      events.push(method);
+      return { audio: "SUQz" };
+    });
+    const speak = () => engine.speak("hello", speechOptions([], "en", CLOUD), {
+      onEnd: () => events.push("ended"), onError: message => events.push(message),
+    });
+    speak();
+    await settle();
+    const audio = clips.at(-1);
+    if (action === "pause") engine.pause();
+    if (action === "replace") speak();
+    if (action === "playing") audio.paused = false;
+    audio.reject(new Error("interrupted"));
+    await settle();
+    if (action === "active") {
+      assert.deepEqual(events, ["elevenLabsSynthesize", "elevenLabsCancel", translate("readAloud.playError")]);
+      assert.equal(engine.resume(), false);
+    } else {
+      assert.deepEqual(events, Array(action === "replace" ? 2 : 1).fill("elevenLabsSynthesize"));
+    }
+    engine.cancel();
+    assert.equal(audio.src, "");
+  }
 });
