@@ -130,10 +130,6 @@
   "downloads.filterDone": "downloads_filter_done",
   "downloads.filterDownloading": "downloads_filter_downloading",
   "downloads.noFilterMatches": "downloads_no_filter_matches",
-  "downloads.openNamed": [
-    "novel_open_source",
-    "title"
-  ],
   "downloads.openNovel": "updates_open_novel",
   "downloads.pause": "action_pause",
   "downloads.resume": "action_resume",

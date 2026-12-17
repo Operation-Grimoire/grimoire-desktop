@@ -209,6 +209,7 @@
   "detail.sortDate": "วันที่อัปโหลด",
   "detail.sortChapters": "จัดเรียงตอน",
   "downloads.filterAria": "กรองตามสถานะการดาวน์โหลด",
+  "downloads.openNamed": "เปิด {title}",
   "downloads.moreActions": "การทำงานอื่นของการดาวน์โหลด",
   "downloads.cancelSelected": "ยกเลิกการดาวน์โหลด",
   "downloads.read": "อ่าน",

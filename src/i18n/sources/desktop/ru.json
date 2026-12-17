@@ -212,6 +212,7 @@
   "detail.sortDate": "Дата загрузки",
   "detail.sortChapters": "Сортировать главы",
   "downloads.filterAria": "Фильтр по состоянию загрузки",
+  "downloads.openNamed": "Открыть {title}",
   "downloads.moreActions": "Другие действия с загрузками",
   "downloads.cancelSelected": "Отменить загрузки",
   "downloads.read": "Читать",

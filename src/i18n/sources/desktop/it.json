@@ -210,6 +210,7 @@
   "detail.sortDate": "Data di caricamento",
   "detail.sortChapters": "Ordina capitoli",
   "downloads.filterAria": "Filtra per stato del download",
+  "downloads.openNamed": "Apri {title}",
   "downloads.moreActions": "Altre azioni sui download",
   "downloads.cancelSelected": "Annulla download",
   "downloads.read": "Leggi",

@@ -209,6 +209,7 @@
   "detail.sortDate": "上傳日期",
   "detail.sortChapters": "章節排序",
   "downloads.filterAria": "依下載狀態篩選",
+  "downloads.openNamed": "開啟 {title}",
   "downloads.moreActions": "更多下載操作",
   "downloads.cancelSelected": "取消下載",
   "downloads.read": "閱讀",

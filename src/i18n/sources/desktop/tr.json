@@ -210,6 +210,7 @@
   "detail.sortDate": "Yüklenme tarihi",
   "detail.sortChapters": "Bölümleri sırala",
   "downloads.filterAria": "İndirme durumuna göre filtrele",
+  "downloads.openNamed": "{title} romanını aç",
   "downloads.moreActions": "Diğer indirme işlemleri",
   "downloads.cancelSelected": "İndirmeleri iptal et",
   "downloads.read": "Oku",

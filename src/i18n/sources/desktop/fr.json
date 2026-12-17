@@ -210,6 +210,7 @@
   "detail.sortDate": "Date de mise en ligne",
   "detail.sortChapters": "Trier les chapitres",
   "downloads.filterAria": "Filtrer par état de téléchargement",
+  "downloads.openNamed": "Ouvrir {title}",
   "downloads.moreActions": "Autres actions de téléchargement",
   "downloads.cancelSelected": "Annuler les téléchargements",
   "downloads.read": "Lire",

@@ -209,6 +209,7 @@
   "detail.sortDate": "Ngày đăng",
   "detail.sortChapters": "Sắp xếp chương",
   "downloads.filterAria": "Lọc theo trạng thái tải xuống",
+  "downloads.openNamed": "Mở {title}",
   "downloads.moreActions": "Thao tác tải xuống khác",
   "downloads.cancelSelected": "Hủy các lượt tải xuống",
   "downloads.read": "Đọc",

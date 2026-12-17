@@ -212,6 +212,7 @@
   "detail.sortDate": "Дата завантаження",
   "detail.sortChapters": "Сортувати розділи",
   "downloads.filterAria": "Фільтр за станом завантаження",
+  "downloads.openNamed": "Відкрити {title}",
   "downloads.moreActions": "Інші дії із завантаженнями",
   "downloads.cancelSelected": "Скасувати завантаження",
   "downloads.read": "Читати",

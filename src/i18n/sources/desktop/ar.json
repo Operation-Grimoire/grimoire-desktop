@@ -214,6 +214,7 @@
   "detail.sortDate": "تاريخ الرفع",
   "detail.sortChapters": "ترتيب الفصول",
   "downloads.filterAria": "التصفية حسب حالة التنزيل",
+  "downloads.openNamed": "فتح {title}",
   "downloads.moreActions": "إجراءات تنزيل أخرى",
   "downloads.cancelSelected": "إلغاء التنزيلات",
   "downloads.read": "قراءة",

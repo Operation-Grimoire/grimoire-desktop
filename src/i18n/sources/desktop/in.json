@@ -209,6 +209,7 @@
   "detail.sortDate": "Tanggal unggah",
   "detail.sortChapters": "Urutkan bab",
   "downloads.filterAria": "Filter menurut status unduhan",
+  "downloads.openNamed": "Buka {title}",
   "downloads.moreActions": "Tindakan unduhan lainnya",
   "downloads.cancelSelected": "Batalkan unduhan",
   "downloads.read": "Baca",

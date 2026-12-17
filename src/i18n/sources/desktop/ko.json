@@ -209,6 +209,7 @@
   "detail.sortDate": "업로드 날짜",
   "detail.sortChapters": "챕터 정렬",
   "downloads.filterAria": "다운로드 상태로 필터링",
+  "downloads.openNamed": "{title} 열기",
   "downloads.moreActions": "다운로드 추가 작업",
   "downloads.cancelSelected": "다운로드 취소",
   "downloads.read": "읽기",

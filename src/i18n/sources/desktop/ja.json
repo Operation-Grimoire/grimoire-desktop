@@ -209,6 +209,7 @@
   "detail.sortDate": "アップロード日",
   "detail.sortChapters": "章を並べ替え",
   "downloads.filterAria": "ダウンロード状況で絞り込む",
+  "downloads.openNamed": "{title} を開く",
   "downloads.moreActions": "ダウンロードのその他の操作",
   "downloads.cancelSelected": "ダウンロードをキャンセル",
   "downloads.read": "読む",

@@ -212,6 +212,7 @@
   "detail.sortDate": "Data przesłania",
   "detail.sortChapters": "Sortuj rozdziały",
   "downloads.filterAria": "Filtruj według stanu pobierania",
+  "downloads.openNamed": "Otwórz {title}",
   "downloads.moreActions": "Więcej akcji pobierania",
   "downloads.cancelSelected": "Anuluj pobieranie",
   "downloads.read": "Czytaj",

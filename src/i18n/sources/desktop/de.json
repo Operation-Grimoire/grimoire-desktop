@@ -210,6 +210,7 @@
   "detail.sortDate": "Upload-Datum",
   "detail.sortChapters": "Kapitel sortieren",
   "downloads.filterAria": "Nach Downloadstatus filtern",
+  "downloads.openNamed": "{title} öffnen",
   "downloads.moreActions": "Weitere Download-Aktionen",
   "downloads.cancelSelected": "Downloads abbrechen",
   "downloads.read": "Lesen",
