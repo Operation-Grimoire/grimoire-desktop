@@ -86,6 +86,23 @@ class CloudSessionStoreTest {
         }
     }
 
+    @Test fun `GitHub credentials stay in an isolated native store across restarts`() {
+        assumeTrue(System.getenv("GRIMOIRE_TEST_SECRET_STORAGE") == "true")
+        val data = folder.root.toPath()
+        fun open() = githubStore(data)
+        try {
+            assertNull(open().read())
+            open().write("example")
+            assertEquals("example", open().read())
+            open().write("replacement")
+            assertEquals("replacement", open().read())
+            assertTrue(folder.root.listFiles()!!.isEmpty())
+        } finally {
+            open().clear()
+        }
+        assertNull(open().read())
+    }
+
     @Test fun `the source cookie key has its own entry in the operating system's storage`() {
         assumeTrue(windows || System.getenv("GRIMOIRE_TEST_SECRET_STORAGE") == "true")
         // A folder of its own, and so entries of its own, as with GRIMOIRE_DATA_DIR.

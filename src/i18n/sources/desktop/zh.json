@@ -1,4 +1,7 @@
 {
+  "privacy.reports": "本地崩溃报告",
+  "github.hint": "登录以提高扩展的 GitHub API 请求上限。",
+  "github.storage": "安全存储不可用。",
   "common.justNow": "刚刚",
   "common.none": "无",
   "common.on": "开",

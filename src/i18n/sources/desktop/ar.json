@@ -1,4 +1,7 @@
 {
+  "privacy.reports": "تقارير الأعطال المحلية",
+  "github.hint": "سجّل الدخول لزيادة حد طلبات واجهة GitHub البرمجية للإضافات.",
+  "github.storage": "التخزين الآمن غير متاح.",
   "common.justNow": "الآن",
   "common.none": "لا شيء",
   "common.on": "تشغيل",

@@ -27,8 +27,9 @@ fun interface ArtifactFetcher {
         fetch(url, limit).also { onProgress(it.size.toLong()) }
 }
 
-class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean) : ArtifactFetcher {
+class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean, github: okhttp3.Interceptor? = null) : ArtifactFetcher {
     private val client = OkHttpClient.Builder()
+        .apply { if (github != null) addNetworkInterceptor(github) }
         .followSslRedirects(false)
         .callTimeout(2, TimeUnit.MINUTES)
         .build()

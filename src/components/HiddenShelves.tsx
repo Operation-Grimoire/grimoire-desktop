@@ -1,4 +1,7 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { biometricName, query } from "../api/system";
+import { offerBiometric } from "../utils/system";
 import { Lock, Unlock } from "lucide-react";
 import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
@@ -18,7 +21,17 @@ export function useHiddenShelves(state: ReaderState) {
   const [error, setError] = useState("");
   const create = !state.hiddenShelfPinConfigured;
 
+  const [offer, setOffer] = useState(false);
+  const [prompting, setPrompting] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void offerBiometric(open && !create, () => invoke("biometric_available"), () => query("biometricStatus"))
+      .then((value) => { if (active) setOffer(value); });
+    return () => { active = false; };
+  }, [open, create]);
+
   function close() {
+    if (prompting) return;
     setOpen(false);
     setPin("");
     setConfirmation("");
@@ -26,8 +39,8 @@ export function useHiddenShelves(state: ReaderState) {
   }
 
   useEffect(() => {
-    if (state.hiddenShelvesUnlocked) close();
-  }, [state.hiddenShelvesUnlocked]);
+    if (state.hiddenShelvesUnlocked && !prompting) close();
+  }, [state.hiddenShelvesUnlocked, prompting]);
 
   const label = state.hiddenShelvesUnlocked ? t("hidden.lock") : t("hidden.unlock");
   const inputClass =
@@ -46,6 +59,7 @@ export function useHiddenShelves(state: ReaderState) {
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (prompting) return;
             if (create && pin !== confirmation) {
               setError(t("hidden.pinMismatch"));
               return;
@@ -86,11 +100,21 @@ export function useHiddenShelves(state: ReaderState) {
               {error}
             </p>
           )}
+          {offer && !create && (
+            <Button className="mt-3 w-full" disabled={prompting || state.busy} onClick={async () => {
+              setPrompting(true);
+              const verified = await invoke<boolean>("biometric_authenticate", { reason: t("hidden.unlock") }).catch(() => false);
+              setPrompting(false);
+              if (!verified) setError(t("hidden.pinRange"));
+            }}>
+              {biometricName() || t("hidden.biometric")}
+            </Button>
+          )}
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={close}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" variant="primary" disabled={state.busy}>
+            <Button type="submit" variant="primary" disabled={state.busy || prompting}>
               {create ? t("hidden.setPinAndUnlock") : t("hidden.unlockAction")}
             </Button>
           </div>

@@ -1,4 +1,7 @@
 {
+  "privacy.reports": "Laporan kerusakan lokal",
+  "github.hint": "Masuk untuk menaikkan batas permintaan API GitHub untuk ekstensi.",
+  "github.storage": "Penyimpanan aman tidak tersedia.",
   "common.justNow": "Baru saja",
   "common.none": "Tidak ada",
   "common.on": "Aktif",

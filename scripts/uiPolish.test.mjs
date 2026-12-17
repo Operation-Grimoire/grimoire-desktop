@@ -74,7 +74,7 @@ test("the header has fixed slots and Settings is a two-pane layout", () => {
   assert.match(settings, /<Tabs\s+orientation="vertical"/);
   const nav = settings.slice(settings.indexOf("const SETTINGS_SECTIONS"), settings.indexOf("let lastSection"));
   const ids = [...nav.matchAll(/\{ id: "(\w+)", label:/g)].map((m) => m[1]);
-  assert.deepEqual(ids, ["account", "appearance", "reader", "readAloud", "library", "backup", "network", "storage", "tours", "about"]);
+  assert.deepEqual(ids, ["account", "appearance", "reader", "readAloud", "library", "backup", "privacy", "github", "network", "storage", "tours", "about"]);
 });
 
 test("touched shell files use logical sides so RTL mirrors", () => {

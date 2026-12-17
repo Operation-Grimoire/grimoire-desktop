@@ -1,4 +1,7 @@
 {
+  "privacy.reports": "Локальні звіти про збої",
+  "github.hint": "Увійдіть, щоб збільшити ліміт запитів до API GitHub для розширень.",
+  "github.storage": "Захищене сховище недоступне.",
   "common.justNow": "Щойно",
   "common.none": "Немає",
   "common.on": "Увімк.",

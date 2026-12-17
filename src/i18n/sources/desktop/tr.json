@@ -1,4 +1,7 @@
 {
+  "privacy.reports": "Yerel çökme raporları",
+  "github.hint": "Uzantılar için GitHub API istek sınırını artırmak üzere oturum açın.",
+  "github.storage": "Güvenli depolama kullanılamıyor.",
   "common.justNow": "Az önce",
   "common.none": "Yok",
   "common.on": "Açık",

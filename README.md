@@ -49,6 +49,17 @@ npm run tauri dev
 
 To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`. It rebuilds the Windows and Linux icons, and the macOS icon with the wider margin macOS expects.
 
+## Device security and privacy
+
+In **Settings → Privacy**, unlock hidden shelves with the PIN before enabling Windows Hello or Touch ID. Enrollment is local to this library and computer. The PIN stays available when the operating system cannot verify you.
+
+The eight most recent crash reports stay in the library data directory. The viewer can copy, save or clear them. Reports omit exception messages, file paths and URLs. Crash uploads and anonymous usage analytics are separate options, both off by default. Enabling uploads only affects future crashes. Usage events cover app launch, opening the reader outside incognito mode and requesting extension installation.
+
+Two optional public settings are read when building the sidecar, either from the environment or Gradle properties. Release builds read the repository variables `GRIMOIRE_GITHUB_OAUTH_CLIENT_ID` and `APTABASE_APP_KEY`.
+
+- `GITHUB_OAUTH_CLIENT_ID` enables **Settings → GitHub account**. Use an OAuth app with device flow enabled. No client secret or extra scopes are needed for public extensions. The token stays in Credential Manager, Keychain or Secret Service. Sign out to remove it locally. To revoke authorization, visit [GitHub applications](https://github.com/settings/applications).
+- `APTABASE_APP_KEY` enables the two upload controls for an EU or US Aptabase project. Without a key the local viewer still works.
+
 ## Translations
 
 English strings live in `src/i18n/en.ts`; the compiler rejects a `t("key")` that is not there. Each `src/i18n/locales/<code>.json` is generated:

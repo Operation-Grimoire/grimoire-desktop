@@ -43,7 +43,7 @@ pub struct SidecarManager {
     app: AppHandle,
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<Result<(), String>>>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
     next_id: AtomicU64,
     generation: AtomicU64,
     snapshot: Mutex<DaemonSnapshot>,
@@ -260,7 +260,7 @@ impl SidecarManager {
                             if let Some(id) = msg.get("id").and_then(Value::as_u64) {
                                 let ok = msg.get("ok").and_then(Value::as_bool).unwrap_or(false);
                                 let result = if ok {
-                                    Ok(())
+                                    Ok(msg["result"].clone())
                                 } else {
                                     Err(msg
                                         .get("error")
@@ -368,6 +368,10 @@ impl SidecarManager {
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<(), String> {
+        self.query(method, params).await.map(|_| ())
+    }
+
+    pub async fn query(&self, method: &str, params: Value) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         {

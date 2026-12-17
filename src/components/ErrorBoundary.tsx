@@ -1,4 +1,5 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { reportCrash } from "../api/system";
+import { Component, type ReactNode } from "react";
 import { AlertCircle, RotateCw } from "lucide-react";
 import { t } from "../i18n";
 import { WindowControls } from "./WindowControls";
@@ -14,8 +15,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
     return { error: error instanceof Error ? error : new Error(String(error ?? "Unknown interface error")) };
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error("Grimoire UI error:", error, info.componentStack);
+  componentDidCatch(error: Error) {
+    reportCrash(error);
   }
 
   render() {

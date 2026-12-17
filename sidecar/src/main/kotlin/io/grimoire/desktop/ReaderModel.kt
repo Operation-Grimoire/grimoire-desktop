@@ -447,6 +447,12 @@ class ReaderModel(
         downloadWorker.wake()
     }
 
+    internal fun verifiedShelfUnlock(verification: ShelfVerification, challenge: String) = operate {
+        check(verification.consume(challenge))
+        publishCategories { it.copy(hiddenShelvesUnlocked = true) }
+        downloadWorker.wake()
+    }
+
     fun lockHiddenShelves() = navigate {
         if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
         publishView { st ->
