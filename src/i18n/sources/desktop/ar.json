@@ -212,5 +212,9 @@
   "nu.ratingLabel": "تقييم NovelUpdates {rating}",
   "detail.sortNumber": "رقم الفصل",
   "detail.sortDate": "تاريخ الرفع",
-  "detail.sortChapters": "ترتيب الفصول"
+  "detail.sortChapters": "ترتيب الفصول",
+  "readAloud.model": "النموذج",
+  "readAloud.storage": "التخزين الآمن غير متاح",
+  "readAloud.test": "اختبار المفتاح",
+  "readAloud.verified": "تم التحقق من المفتاح"
 }

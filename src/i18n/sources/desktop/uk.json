@@ -210,5 +210,9 @@
   "nu.ratingLabel": "Оцінка NovelUpdates {rating}",
   "detail.sortNumber": "Номер розділу",
   "detail.sortDate": "Дата завантаження",
-  "detail.sortChapters": "Сортувати розділи"
+  "detail.sortChapters": "Сортувати розділи",
+  "readAloud.model": "Модель",
+  "readAloud.storage": "Захищене сховище недоступне",
+  "readAloud.test": "Перевірити ключ",
+  "readAloud.verified": "Ключ перевірено"
 }

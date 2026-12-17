@@ -207,5 +207,9 @@
   "nu.ratingLabel": "Rating NovelUpdates {rating}",
   "detail.sortNumber": "Nomor bab",
   "detail.sortDate": "Tanggal unggah",
-  "detail.sortChapters": "Urutkan bab"
+  "detail.sortChapters": "Urutkan bab",
+  "readAloud.model": "Model",
+  "readAloud.storage": "Penyimpanan aman tidak tersedia",
+  "readAloud.test": "Uji kunci",
+  "readAloud.verified": "Kunci terverifikasi"
 }

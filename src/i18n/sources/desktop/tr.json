@@ -208,5 +208,9 @@
   "nu.ratingLabel": "NovelUpdates puanı {rating}",
   "detail.sortNumber": "Bölüm no.",
   "detail.sortDate": "Yüklenme tarihi",
-  "detail.sortChapters": "Bölümleri sırala"
+  "detail.sortChapters": "Bölümleri sırala",
+  "readAloud.model": "Model",
+  "readAloud.storage": "Güvenli depolama kullanılamıyor",
+  "readAloud.test": "Anahtarı test et",
+  "readAloud.verified": "Anahtar doğrulandı"
 }

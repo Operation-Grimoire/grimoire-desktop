@@ -210,5 +210,9 @@
   "nu.ratingLabel": "Ocena NovelUpdates {rating}",
   "detail.sortNumber": "Nr rozdziału",
   "detail.sortDate": "Data przesłania",
-  "detail.sortChapters": "Sortuj rozdziały"
+  "detail.sortChapters": "Sortuj rozdziały",
+  "readAloud.model": "Model",
+  "readAloud.storage": "Bezpieczny magazyn jest niedostępny",
+  "readAloud.test": "Sprawdź klucz",
+  "readAloud.verified": "Klucz zweryfikowany"
 }

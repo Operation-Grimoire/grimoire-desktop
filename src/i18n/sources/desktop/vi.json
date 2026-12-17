@@ -207,5 +207,9 @@
   "nu.ratingLabel": "Đánh giá NovelUpdates {rating}",
   "detail.sortNumber": "Số chương",
   "detail.sortDate": "Ngày đăng",
-  "detail.sortChapters": "Sắp xếp chương"
+  "detail.sortChapters": "Sắp xếp chương",
+  "readAloud.model": "Mô hình",
+  "readAloud.storage": "Bộ nhớ bảo mật không khả dụng",
+  "readAloud.test": "Thử khóa",
+  "readAloud.verified": "Đã xác minh khóa"
 }

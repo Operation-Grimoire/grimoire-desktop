@@ -207,5 +207,9 @@
   "nu.ratingLabel": "คะแนน NovelUpdates {rating}",
   "detail.sortNumber": "หมายเลขตอน",
   "detail.sortDate": "วันที่อัปโหลด",
-  "detail.sortChapters": "จัดเรียงตอน"
+  "detail.sortChapters": "จัดเรียงตอน",
+  "readAloud.model": "โมเดล",
+  "readAloud.storage": "พื้นที่จัดเก็บที่ปลอดภัยไม่พร้อมใช้งาน",
+  "readAloud.test": "ทดสอบคีย์",
+  "readAloud.verified": "ยืนยันคีย์แล้ว"
 }

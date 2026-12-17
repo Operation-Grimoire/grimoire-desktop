@@ -125,7 +125,7 @@ async fn rpc_call(
     method: String,
     params: Option<Value>,
     sidecar: State<'_, Arc<SidecarManager>>,
-) -> Result<(), String> {
+) -> Result<Value, String> {
     sidecar
         .call(&method, params.unwrap_or(Value::Object(Default::default())))
         .await

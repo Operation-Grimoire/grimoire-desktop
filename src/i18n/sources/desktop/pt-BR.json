@@ -208,5 +208,9 @@
   "nu.ratingLabel": "Avaliação no NovelUpdates: {rating}",
   "detail.sortNumber": "Nº do capítulo",
   "detail.sortDate": "Data de envio",
-  "detail.sortChapters": "Ordenar capítulos"
+  "detail.sortChapters": "Ordenar capítulos",
+  "readAloud.model": "Modelo",
+  "readAloud.storage": "Armazenamento seguro indisponível",
+  "readAloud.test": "Testar chave",
+  "readAloud.verified": "Chave verificada"
 }

@@ -4,7 +4,7 @@ import type { MessageKey } from "../i18n/en.ts";
 import { normalizeAppLocale, type AppLocalePref } from "../i18n/locales.ts";
 import { normalizeContentLanguages } from "./extensionFilters";
 import { normalizeCompletedTours } from "./guidedTours";
-import { clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudVoices";
+import { type EnginePrefs, CLOUD_MODELS, CLOUD_RATES, clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudVoices";
 
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
 export type CardSizePreset = "COMPACT" | "COMFORTABLE" | "LARGE";
@@ -22,7 +22,7 @@ export const CARD_SIZE_MIN_PX: Record<CardSizePreset, { px: number; label: Messa
   LARGE: { px: 178, label: "cardSize.large" },
 };
 
-export interface DesktopPrefs {
+export interface DesktopPrefs extends EnginePrefs {
   amoledBlack: boolean;
   readerWidth: ReaderWidthPreset;
   sidebarCompact: boolean;
@@ -85,6 +85,11 @@ const DEFAULT_PREFS: DesktopPrefs = {
   includeLockedInTotals: false,
   pinnedSources: [],
   contentLanguages: [],
+  ttsEngine: "system",
+  cloudModel: "eleven_multilingual_v2",
+  cloudRate: 1,
+  cloudVoice: "",
+  cloudVoices: {},
   ttsRate: TTS_RATE.default,
   ttsPitch: TTS_PITCH.default,
   ttsVoiceUri: "",
@@ -139,6 +144,12 @@ export function readDesktopPrefs(): DesktopPrefs {
       includeLockedInTotals: rec.includeLockedInTotals === true,
       pinnedSources,
       contentLanguages,
+      ttsEngine: rec.ttsEngine === "elevenLabs" ? "elevenLabs" : "system",
+      cloudModel: typeof rec.cloudModel === "string" && Object.hasOwn(CLOUD_MODELS, rec.cloudModel)
+        ? rec.cloudModel as EnginePrefs["cloudModel"] : DEFAULT_PREFS.cloudModel,
+      cloudRate: typeof rec.cloudRate === "number" && CLOUD_RATES.includes(rec.cloudRate) ? rec.cloudRate : 1,
+      cloudVoice: typeof rec.cloudVoice === "string" ? rec.cloudVoice : "",
+      cloudVoices: normalizeVoiceMap(rec.cloudVoices),
       ttsRate,
       ttsPitch: clampPitch(rec.ttsPitch),
       ttsVoiceUri: typeof rec.ttsVoiceUri === "string" ? rec.ttsVoiceUri : "",

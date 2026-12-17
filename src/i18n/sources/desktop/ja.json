@@ -207,5 +207,9 @@
   "nu.ratingLabel": "NovelUpdates の評価 {rating}",
   "detail.sortNumber": "章番号",
   "detail.sortDate": "アップロード日",
-  "detail.sortChapters": "章を並べ替え"
+  "detail.sortChapters": "章を並べ替え",
+  "readAloud.model": "モデル",
+  "readAloud.storage": "安全なストレージを利用できません",
+  "readAloud.test": "キーをテスト",
+  "readAloud.verified": "キーを確認しました"
 }

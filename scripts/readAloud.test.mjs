@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { cloudSpeech, switchableSpeech } from "../src/utils/cloudSpeech.ts";
 import { ReadAloudController, REQUEST_TIMEOUT_MS } from "../src/utils/readAloud.ts";
 import { ReadAloudMediaSession, silentWav } from "../src/utils/readAloudMediaSession.ts";
 import {
@@ -594,4 +595,86 @@ test("the silent clip is a valid WAV, long enough for media controls", () => {
   assert.equal(view.getUint32(40, true), wav.length - 44);
   assert.ok(view.getUint32(40, true) / view.getUint32(28, true) > 5);
   assert.ok(wav.slice(44).every((b) => b === 128));
+});
+
+const CLOUD = {
+  ...PREFS, ttsVoiceByLanguage: { en: "en2" }, ttsEngine: "elevenLabs", cloudModel: "eleven_multilingual_v2",
+  cloudRate: 0.85, cloudVoice: "fallback", cloudVoices: { en: "alice", zh: "removed" },
+};
+const remote = ["alice", "fallback", "hana"].map((voiceURI, i) => ({ voiceURI, default: i === 0 }));
+
+test("language overrides survive switching providers and missing cloud voices use the account fallback", () => {
+  const prefs = { ...CLOUD, ...voicePatch("ja_JP", "hana", CLOUD) };
+  assert.equal(selectedVoiceUri(remote, "ja", prefs), "hana");
+  assert.equal(selectedVoiceUri(remote, "en-US", prefs), "alice");
+  assert.equal(selectedVoiceUri(remote, "zh-Hant", prefs), "fallback");
+  assert.equal(selectedVoiceUri(remote, "und", prefs), "fallback");
+  assert.equal(selectedVoiceUri(remote, "en", { ...prefs, ...voicePatch("en", "", prefs) }), "fallback");
+  const options = speechOptions([], "ja-JP", prefs);
+  assert.equal(options.rate, 0.85);
+  assert.equal(options.pitch, 1);
+  assert.equal(options.cloud.preferred, "hana");
+  const local = speechOptions(VOICES, "en", { ...prefs, ttsEngine: "system" });
+  assert.equal(local.voice.voiceURI, "en2");
+  assert.equal(local.pitch, PREFS.ttsPitch);
+  assert.equal(local.cloud, undefined);
+});
+
+test("switching engines cancels the old owner and routes media controls to the new one", () => {
+  const calls = [];
+  const fake = name => ({
+    speak: () => calls.push(name), pause: () => calls.push(name + " paused"),
+    resume: () => { calls.push(name + " resumed"); return true; },
+    cancel: () => calls.push(name + " cancelled"),
+  });
+  const engine = switchableSpeech(fake("local"), fake("cloud"));
+  engine.speak("a", OPTIONS, {});
+  engine.speak("b", speechOptions([], "en", CLOUD), {});
+  engine.pause();
+  assert.ok(engine.resume());
+  engine.speak("c", OPTIONS, {});
+  assert.deepEqual(calls, ["local", "local cancelled", "cloud", "cloud paused", "cloud resumed", "cloud cancelled", "local"]);
+});
+
+test("pause during synthesis holds audio, prefetch is reused once, and stop discards a late clip", async (ctx) => {
+  const audios = [];
+  const original = globalThis.Audio;
+  ctx.after(() => { globalThis.Audio = original; });
+  globalThis.Audio = class {
+    constructor() { audios.push(this); }
+    async play() { this.played = true; this.onplaying?.(); }
+    pause() { this.paused = true; }
+    load() {}
+    removeAttribute() { this.src = ""; }
+  };
+  const requests = [];
+  const engine = cloudSpeech(async () => ({ voices: remote }), (method, params) =>
+    new Promise(resolve => requests.push({ method, params, resolve })));
+  const ended = mock.fn();
+  const failed = mock.fn();
+  const callbacks = { onEnd: ended, onError: failed };
+  const options = speechOptions([], "zh", CLOUD);
+  engine.speak("a", { ...options, nextText: "b" }, callbacks);
+  engine.pause();
+  await settle();
+  assert.equal(requests[0].params.voice, "fallback");
+  requests[0].resolve({ audio: "SUQz" });
+  await settle();
+  assert.ok(!audios[0].played);
+  assert.equal(requests.length, 1);
+  assert.ok(engine.resume());
+  assert.equal(requests[1].params.text, "b");
+  audios[0].onended();
+  assert.equal(ended.mock.callCount(), 1);
+  assert.equal(audios[0].src, "");
+  engine.speak("b", options, callbacks);
+  await settle();
+  assert.equal(requests.length, 2);
+  engine.cancel();
+  assert.equal(requests[2].method, "elevenLabsCancel");
+  requests[1].resolve({ audio: "SUQz" });
+  await settle();
+  assert.ok(!audios[1].played);
+  assert.equal(failed.mock.callCount(), 0);
+  assert.equal(engine.resume(), false);
 });

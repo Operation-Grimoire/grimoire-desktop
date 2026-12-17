@@ -207,5 +207,9 @@
   "nu.ratingLabel": "NovelUpdates 评分 {rating}",
   "detail.sortNumber": "章节编号",
   "detail.sortDate": "上传日期",
-  "detail.sortChapters": "章节排序"
+  "detail.sortChapters": "章节排序",
+  "readAloud.model": "模型",
+  "readAloud.storage": "安全存储不可用",
+  "readAloud.test": "测试密钥",
+  "readAloud.verified": "密钥已验证"
 }

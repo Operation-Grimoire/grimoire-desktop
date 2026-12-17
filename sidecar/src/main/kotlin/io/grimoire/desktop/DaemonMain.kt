@@ -163,6 +163,8 @@ fun main(args: Array<String>) {
         }
     }
 
+    val speech = ElevenLabs(cloudSessionStore(cloudSessionAccount(options["--data"]?.let(Paths::get)),
+        service = "io.grimoire.desktop.elevenlabs", label = "Grimoire ElevenLabs"), networkEnabled::get)
     val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
     try {
         while (true) {
@@ -173,6 +175,14 @@ fun main(args: Array<String>) {
             val method = req.optString("method", "")
             val params = req.optJSONObject("params") ?: JSONObject()
 
+            if (method.startsWith("elevenLabs")) {
+                val run = speech.prepare(method, params)
+                daemonScope.launch {
+                    val result = run()
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", result))
+                }
+                continue
+            }
             if (method == "windowFocused") {
                 sync.focused()
                 continue
@@ -247,6 +257,7 @@ fun main(args: Array<String>) {
             }
         }
     } finally {
+        speech.close()
         positionFlushes.close()
         flushJob.cancel()
         stateJob.cancel()
@@ -723,7 +734,7 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
 
-private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
+internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)

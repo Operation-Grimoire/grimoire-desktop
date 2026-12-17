@@ -207,5 +207,9 @@
   "nu.ratingLabel": "NovelUpdates 평점 {rating}",
   "detail.sortNumber": "챕터 번호",
   "detail.sortDate": "업로드 날짜",
-  "detail.sortChapters": "챕터 정렬"
+  "detail.sortChapters": "챕터 정렬",
+  "readAloud.model": "모델",
+  "readAloud.storage": "보안 저장소를 사용할 수 없습니다",
+  "readAloud.test": "키 테스트",
+  "readAloud.verified": "키 확인 완료"
 }

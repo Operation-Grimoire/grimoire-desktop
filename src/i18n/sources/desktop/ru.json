@@ -210,5 +210,9 @@
   "nu.ratingLabel": "Оценка NovelUpdates {rating}",
   "detail.sortNumber": "Номер главы",
   "detail.sortDate": "Дата загрузки",
-  "detail.sortChapters": "Сортировать главы"
+  "detail.sortChapters": "Сортировать главы",
+  "readAloud.model": "Модель",
+  "readAloud.storage": "Защищённое хранилище недоступно",
+  "readAloud.test": "Проверить ключ",
+  "readAloud.verified": "Ключ проверен"
 }
