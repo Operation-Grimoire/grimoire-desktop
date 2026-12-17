@@ -35,6 +35,12 @@ internal interface SyncClient : AutoCloseable {
 
     /** The sequence the saved sync cursor stands at ([io.grimoire.reading.sync.cursorSeq]), or null. */
     suspend fun cursorSeq(): Long? = null
+
+    /**
+     * Whether sync wrote to the library since the last call, apart from what it pulled: weighing what
+     * changed here can give chapters the read state sync already held, which the report does not count.
+     */
+    fun takeLibraryWritten(): Boolean = false
 }
 
 /**
@@ -408,7 +414,7 @@ internal class SyncScheduler(
             val failure = try {
                 report = client.sync()
                 // Nothing moved, so this one left nothing to show.
-                if (report == SyncReport()) unpublished = owed
+                if (!client.takeLibraryWritten() && report == SyncReport()) unpublished = owed
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled

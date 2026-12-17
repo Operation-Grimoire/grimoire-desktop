@@ -65,6 +65,9 @@ class SyncSchedulerTest {
 
         /** What a sync does, after its notes were taken. */
         var sync: suspend () -> SyncReport = { SyncReport() }
+
+        /** Whether the next sync wrote to the library by itself, beyond what its report counts. */
+        var wrote = false
         var connect: (SyncSession) -> Unit = {}
 
         /** What the library says this computer is called, once registered. */
@@ -95,6 +98,7 @@ class SyncSchedulerTest {
                         return this@Run.sync()
                     }
                     override suspend fun deviceId() = deviceFailure?.let { throw it } ?: this@Run.deviceId
+                    override fun takeLibraryWritten() = wrote.also { wrote = false }
                     override fun close() { events += "close ${on.accountId}" }
                 }
             },
@@ -763,6 +767,17 @@ class SyncSchedulerTest {
         run.fail(RemoteFailure.UNAVAILABLE)
         run.until(1200)
         assertEquals(4, run.published)
+    }
+
+    @Test fun aSyncThatMovedNothingButWroteTheLibraryShowsIt() = runTest {
+        val run = Run(this)
+        val shown = run.published
+        // Such as chapters that took the read state sync held: the report counts nothing.
+        run.wrote = true
+        run.until(300)
+        assertEquals(shown + 1, run.published)
+        run.until(600)
+        assertEquals(shown + 1, run.published)
     }
 
     @Test fun aFailureIsLoggedByNameAndOnlyWhenItIsNew() = runTest {
