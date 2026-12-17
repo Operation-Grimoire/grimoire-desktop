@@ -12,8 +12,11 @@ import io.grimoire.reading.NovelKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -47,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Outbound: `{"type":"response","id":<id>,"ok":true|false,"error":"..."}`
  * - Inbound:  `{"id":<id>,"method":"<name>","params":{...}}`
  * - Inbound:  `{"method":"windowFocused"}` from the shell, with no id and no response
+ * - Inbound:  `{"id":<id>,"method":"readingPaused"}` from the reader once it has stood still a while
  */
 fun main(args: Array<String>) {
     // Reserve stdout exclusively for framed NDJSON; redirect any library/extension println to stderr.
@@ -144,6 +148,8 @@ fun main(args: Array<String>) {
     }
 
     val syncJob = daemonScope.launch { sync.run() }
+    // Opening a novel of the library takes what other devices read of it. The scheduler keeps it from syncing too often.
+    val openedJob = daemonScope.launch { watchOpenedNovels(model.state, OPENED_SETTLE_MS, sync::opened) }
     // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
     fun stopSync() = runBlocking {
         withTimeoutOrNull(SYNC_SHUTDOWN_MS) {
@@ -165,6 +171,13 @@ fun main(args: Array<String>) {
 
             if (method == "windowFocused") {
                 sync.focused()
+                continue
+            }
+
+            if (method == "readingPaused") {
+                // Incognito pauses history, so it hurries no reading to other devices either.
+                if (model.state.value.historyRecording) sync.readingPaused()
+                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 continue
             }
 
@@ -222,6 +235,7 @@ fun main(args: Array<String>) {
         positionFlushes.close()
         flushJob.cancel()
         stateJob.cancel()
+        openedJob.cancel()
         stopSync()
         runBlocking { runCatching { model.close() } }
         daemonScope.cancel()
@@ -231,6 +245,26 @@ fun main(args: Array<String>) {
 }
 
 private const val SYNC_SHUTDOWN_MS = 500L
+
+/** How long a novel stays open before sync asks for it: passing through on the way elsewhere asks nothing. */
+internal const val OPENED_SETTLE_MS = 1_000L
+
+/** The novel of the library open in its page or in the reader, or null. */
+internal fun openedNovel(state: ReaderState): NovelKey? =
+    state.book?.takeIf { it.favorite && (state.view == View.BOOK || state.view == View.READER) }?.key
+
+/**
+ * Calls [opened] when a novel of the library has stayed open for [settle] milliseconds. Going from its
+ * page to its reader, or from chapter to chapter, is the same novel and asks nothing more.
+ */
+internal suspend fun watchOpenedNovels(states: Flow<ReaderState>, settle: Long, opened: () -> Unit) {
+    states.map(::openedNovel).distinctUntilChanged().collectLatest { key ->
+        if (key != null) {
+            delay(settle)
+            opened()
+        }
+    }
+}
 
 /** [LocalSyncAccount] when the environment names a service on this computer, and [NoSyncAccount] otherwise. */
 internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Unit = System.err::println): SyncAccounts =

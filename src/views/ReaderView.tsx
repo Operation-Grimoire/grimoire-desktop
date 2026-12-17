@@ -46,6 +46,7 @@ import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
+import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
 import { readAloudShortcut } from "../utils/readAloudVoices";
@@ -285,6 +286,8 @@ export function ReaderView({
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
+  const idleSync = useRef<ReadingIdleSync | null>(null);
+  idleSync.current ??= createReadingIdleSync({ send: () => void rpc("readingPaused").catch(() => {}) });
   const restoring = useRef(false);
 
   const [showSettings, setShowSettings] = useState(false);
@@ -557,6 +560,7 @@ export function ReaderView({
     const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
     const pct = Math.min(100, Math.max(0, Math.round((el.scrollTop / maxScroll) * 100)));
     setChapterPercent(pct);
+    idleSync.current?.touch();
 
     // Check auto-mark-as-read threshold.
     if (autoMarkedFor.current !== chapterKey && state.pages.length > 0 && !ordered[currentIdx]?.read) {
@@ -585,6 +589,7 @@ export function ReaderView({
     }
 
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    const recording = state.historyRecording;
     const persistPosition = () => {
       const blocks = el.querySelectorAll<HTMLElement>("[data-ordinal]");
       const top = el.scrollTop + 88;
@@ -605,7 +610,9 @@ export function ReaderView({
         offset,
         progress: pct / 100,
         userInitiated: true,
-      }).catch(() => {});
+      })
+        .then(() => idleSync.current?.saved(`${chapter.url}#${visibleOrdinal}:${offset}`, recording))
+        .catch(() => {});
     };
     pendingPositionRef.current = persistPosition;
     saveTimer.current = window.setTimeout(() => {
@@ -623,6 +630,8 @@ export function ReaderView({
         saveTimer.current = null;
       }
       pendingPositionRef.current = null;
+      // Leaving the chapter sends what was read in it now rather than after the pause.
+      idleSync.current?.flush();
     };
   }, [chapterKey]);
 

@@ -44,6 +44,12 @@ internal class DesktopSync(
     /** The window has focus again. */
     fun focused() = scheduler.focused()
 
+    /** A novel of the library was opened. See [SyncScheduler.opened]. */
+    fun opened() = scheduler.opened()
+
+    /** The reader has stood still a while. See [SyncScheduler.readingPaused]. */
+    fun readingPaused() = scheduler.readingPaused()
+
     /**
      * The user asked for a sync. While a choice is open, it asks again instead, with what the library
      * holds now: the counts the question shows may be out of date.
