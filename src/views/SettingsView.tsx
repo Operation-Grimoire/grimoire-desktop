@@ -1,23 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { OptionSelect } from "../components/OptionSelect";
 import {
   AlignCenter,
   AlignJustify,
   AlignLeft,
   AlignRight,
+  ArchiveRestore,
+  AudioLines,
   BarChart3,
   BookOpen,
+  BookOpenText,
   Check,
   FolderOpen,
   HardDrive,
+  Info,
   Keyboard,
+  LifeBuoy,
   Minus,
   Monitor,
   Moon,
+  Palette,
   Plus,
   RefreshCw,
   Sparkles,
   Sun,
   Trash2,
+  UserRound,
+  Wifi,
   WifiOff,
 } from "lucide-react";
 import type {
@@ -65,6 +75,35 @@ const PALETTES: {
   { id: "MIDNIGHT", label: "palette.midnight", darkDots: ["#bbc3ff", "#2333a1", "#ebb8cd"], lightDots: ["#3c4aba", "#5c5d72", "#dee0ff"] },
 ];
 
+type SettingsSectionId =
+  | "account"
+  | "appearance"
+  | "reader"
+  | "readAloud"
+  | "library"
+  | "backup"
+  | "network"
+  | "storage"
+  | "tours"
+  | "about";
+
+/** The Settings side nav, in order. Account & sync appears only when a cloud account is configured. */
+const SETTINGS_SECTIONS: { id: SettingsSectionId; label: MessageKey; icon: typeof Sun }[] = [
+  { id: "account", label: "cloud.title", icon: UserRound },
+  { id: "appearance", label: "settings.appearance", icon: Palette },
+  { id: "reader", label: "settings.readerDefaults", icon: BookOpenText },
+  { id: "readAloud", label: "readAloud.title", icon: AudioLines },
+  { id: "library", label: "settings.libraryUpdates", icon: RefreshCw },
+  { id: "backup", label: "backup.title", icon: ArchiveRestore },
+  { id: "network", label: "settings.network", icon: Wifi },
+  { id: "storage", label: "settings.dataStorage", icon: HardDrive },
+  { id: "tours", label: "tours.section", icon: LifeBuoy },
+  { id: "about", label: "settings.about", icon: Info },
+];
+
+/** The section left open, so coming back to Settings returns to it. */
+let lastSection: SettingsSectionId = "appearance";
+
 const INTERVAL_HOURS = [1, 3, 6, 12, 24, 48, 168];
 
 function intervalLabel(hours: number, t: Translate): string {
@@ -104,208 +143,251 @@ export function SettingsView({
   const { appearance } = state;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [showStats, setShowStats] = useState(false);
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(lastSection);
+  const paneRef = useRef<HTMLDivElement>(null);
+
+  // An account switch needs an answer; its dialog lives in the Account & sync section, so open it.
+  const mismatchId = state.cloud?.accountMismatch?.id;
+  useEffect(() => {
+    if (mismatchId) setActiveSection("account");
+  }, [mismatchId]);
+
+  const sections = SETTINGS_SECTIONS.filter((section) => section.id !== "account" || state.cloud);
+  const current = sections.some((section) => section.id === activeSection) ? activeSection : "appearance";
+  const currentSection = sections.find((section) => section.id === current) ?? sections[0];
 
   return (
     <div className="flex h-full flex-col">
       <HeaderBar
-        left={
-          <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+        title={
+          <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
             {t("settings.title")}
           </h1>
         }
       />
 
-      <div className="flex-1 overflow-y-auto animate-view-enter">
-        <div className="mx-auto flex max-w-[680px] flex-col gap-8 px-6 py-6">
-          {state.cloud && <CloudAccountSection account={state.cloud} offline={state.offline} />}
-          {/* Appearance */}
-          <section>
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              {t("settings.appearance")}
-            </h2>
+      <Tabs
+        orientation="vertical"
+        value={current}
+        onValueChange={(value) => {
+          lastSection = value as SettingsSectionId;
+          setActiveSection(lastSection);
+          paneRef.current?.scrollTo({ top: 0 });
+        }}
+        className="min-h-0 flex-1 gap-0"
+      >
+        <TabsList
+          variant="line"
+          aria-label={t("settings.sections")}
+          className="w-[224px] shrink-0 overflow-y-auto border-e border-border bg-sidebar/40 p-3"
+        >
+          {sections.map(({ id, label, icon: Icon }) => (
+            <TabsTrigger key={id} value={id} variant="line" className="group gap-2.5 text-body font-normal data-[state=active]:font-medium">
+              <Icon className="size-4 text-faint group-data-[state=active]:text-accent" />
+              <span className="truncate">{t(label)}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-            <div className="mt-4">
-              <div className="text-[13.5px] font-medium text-[var(--text-primary)]">{t("onboarding.theme")}</div>
-              <div className="mt-2 inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
-                {THEME_MODES.map(({ id, label, icon: Icon }) => {
-                  const active = appearance.themeMode === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => void rpc("setThemeMode", { themeMode: id }).catch(() => {})}
-                      className={`flex h-8 items-center gap-2 rounded-lg px-4 text-[13px] font-medium transition-colors duration-75 ${
-                        active
-                          ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      <Icon className={`h-3.5 w-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
-                      {t(label)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+        {/*
+          One section at a time. Each section brings its own <h2>; here it is the pane title,
+          and the dividers that separated sections on the old single page are dropped.
+        */}
+        <div
+          ref={paneRef}
+          className="min-w-0 flex-1 overflow-y-auto [&_section]:border-t-0 [&_section]:pt-0 [&_section_h2]:text-display [&_section_h2]:font-semibold [&_section_h2]:tracking-[-0.02em] [&_section_h2]:text-foreground [&_section_h2]:normal-case"
+        >
+          <TabsContent
+            value={current}
+            aria-label={t(currentSection.label)}
+            className="mx-auto flex max-w-[680px] flex-col gap-8 px-8 pt-6 pb-10 animate-view-enter"
+          >
+            {current === "account" && state.cloud && (
+              <CloudAccountSection account={state.cloud} offline={state.offline} />
+            )}
+            {current === "appearance" && (
+              <section>
+                <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  {t("settings.appearance")}
+                </h2>
 
-            <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-              <SettingRow
-                title={t("settings.pureBlack")}
-                subtitle={t("settings.pureBlackHint")}
-              >
-                <ToggleSwitch
-                  label={t("settings.pureBlack")}
-                  checked={desktopPrefs.amoledBlack}
-                  onChange={(amoledBlack) => updateDesktopPrefs({ amoledBlack })}
-                />
-              </SettingRow>
-              <SettingRow title={t("settings.appLanguage")} subtitle={t("settings.appLanguageHint")}>
-                <AppLanguageSelect />
-              </SettingRow>
-            </div>
+                <div className="mt-4">
+                  <div className="text-[13.5px] font-medium text-[var(--text-primary)]">{t("onboarding.theme")}</div>
+                  <div className="mt-2 inline-flex rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-1">
+                    {THEME_MODES.map(({ id, label, icon: Icon }) => {
+                      const active = appearance.themeMode === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => void rpc("setThemeMode", { themeMode: id }).catch(() => {})}
+                          className={`flex h-8 items-center gap-2 rounded-lg px-4 text-[13px] font-medium transition-colors duration-75 ${
+                            active
+                              ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          <Icon className={`h-3.5 w-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
+                          {t(label)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
 
-            <div className="mt-6">
-              <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                {t("settings.colorPalette")}
-              </div>
-              <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-                {t("settings.colorPaletteHint")}
-              </p>
+                <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+                  <SettingRow
+                    title={t("settings.pureBlack")}
+                    subtitle={t("settings.pureBlackHint")}
+                  >
+                    <ToggleSwitch
+                      label={t("settings.pureBlack")}
+                      checked={desktopPrefs.amoledBlack}
+                      onChange={(amoledBlack) => updateDesktopPrefs({ amoledBlack })}
+                    />
+                  </SettingRow>
+                  <SettingRow title={t("settings.appLanguage")} subtitle={t("settings.appLanguageHint")}>
+                    <AppLanguageSelect />
+                  </SettingRow>
+                </div>
 
-              <div className="mt-3 grid grid-cols-4 gap-2.5 sm:grid-cols-7">
-                {PALETTES.map((p) => {
-                  const active = appearance.colorTheme === p.id;
-                  const dots = resolvedDark ? p.darkDots : p.lightDots;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
-                      className={`relative flex flex-col items-center gap-2 rounded-xl border px-2 py-3 transition-all duration-100 ${
-                        active
-                          ? "border-[var(--accent)] bg-[var(--accent-soft)]"
-                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 hover:border-[var(--border-strong)]"
-                      }`}
-                    >
-                      {active && (
-                        <span className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
-                          <Check className="h-2.5 w-2.5 stroke-[3]" />
-                        </span>
-                      )}
-                      <div className="flex items-center -space-x-1.5 pt-0.5">
-                        {dots.map((hex, idx) => (
-                          <span
-                            key={idx}
-                            className="h-4 w-4 rounded-full ring-1 ring-black/25"
-                            style={{ backgroundColor: hex }}
-                          />
-                        ))}
-                      </div>
-                      <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                        {t(p.label)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </section>
-
-          {/* Reader defaults */}
-          <ReaderDefaultsSection state={state} />
-
-          <ReadAloudSection state={state} />
-
-          {/* Library updates */}
-          <LibraryUpdatesSection state={state} />
-
-          <BackupSection state={state} />
-
-          {/* Network */}
-          <section className="border-t border-[var(--border-hairline)] pt-6">
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              {t("settings.network")}
-            </h2>
-
-            <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 px-4 py-3.5">
-              <div className="flex items-center gap-3">
-                <WifiOff className="h-4 w-4 text-[var(--text-secondary)]" />
-                <div>
+                <div className="mt-6">
                   <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                    {t("settings.offlineMode")}
+                    {t("settings.colorPalette")}
                   </div>
-                  <div className="text-[12px] text-[var(--text-secondary)]">
-                    {t("settings.offlineModeHint")}
+                  <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                    {t("settings.colorPaletteHint")}
+                  </p>
+
+                  <div className="mt-3 grid grid-cols-4 gap-2.5 sm:grid-cols-7">
+                    {PALETTES.map((p) => {
+                      const active = appearance.colorTheme === p.id;
+                      const dots = resolvedDark ? p.darkDots : p.lightDots;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
+                          className={`relative flex flex-col items-center gap-2 rounded-xl border px-2 py-3 transition-all duration-100 ${
+                            active
+                              ? "border-[var(--accent)] bg-[var(--accent-soft)]"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 hover:border-[var(--border-strong)]"
+                          }`}
+                        >
+                          {active && (
+                            <span className="absolute end-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            </span>
+                          )}
+                          <div className="flex items-center -space-x-1.5 pt-0.5">
+                            {dots.map((hex, idx) => (
+                              <span
+                                key={idx}
+                                className="h-4 w-4 rounded-full ring-1 ring-black/25"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
+                            {t(p.label)}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
-              </div>
-              <ToggleSwitch
-                label={t("settings.offlineMode")}
-                checked={state.offline}
-                onChange={(offline) => void rpc("offline", { offline }).catch(() => {})}
-              />
-            </div>
-          </section>
+              </section>
 
-          {/* Data & storage */}
-          <DataStorageSection />
+            )}
+            {current === "reader" && <ReaderDefaultsSection state={state} />}
+            {current === "readAloud" && <ReadAloudSection state={state} />}
+            {current === "library" && <LibraryUpdatesSection state={state} />}
+            {current === "backup" && <BackupSection state={state} />}
+            {current === "network" && (
+              <section className="border-t border-[var(--border-hairline)] pt-6">
+                <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  {t("settings.network")}
+                </h2>
 
-          <GuidedToursSection />
-
-          {/* About, statistics & shortcuts */}
-          <section className="border-t border-[var(--border-hairline)] pt-6 pb-4">
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              {t("settings.about")}
-            </h2>
-            <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-              <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
-                    <BookOpen className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
-                      {t("settings.appName")}
+                <div className="mt-3 flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 px-4 py-3.5">
+                  <div className="flex items-center gap-3">
+                    <WifiOff className="h-4 w-4 text-[var(--text-secondary)]" />
+                    <div>
+                      <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
+                        {t("settings.offlineMode")}
+                      </div>
+                      <div className="text-[12px] text-[var(--text-secondary)]">
+                        {t("settings.offlineModeHint")}
+                      </div>
                     </div>
-                    <div className="select-text text-[12px] text-[var(--text-secondary)] tabular-nums">
-                      {appUpdate.version ? t("settings.versionNamed", { version: appUpdate.version }) : t("settings.versionUnavailable")}
-                      {hostApi ? ` · ${t("settings.extensionsApi", { version: hostApi })}` : ""}
+                  </div>
+                  <ToggleSwitch
+                    label={t("settings.offlineMode")}
+                    checked={state.offline}
+                    onChange={(offline) => void rpc("offline", { offline }).catch(() => {})}
+                  />
+                </div>
+              </section>
+
+            )}
+            {current === "storage" && <DataStorageSection />}
+            {current === "tours" && <GuidedToursSection />}
+            {current === "about" && (
+              <section className="border-t border-[var(--border-hairline)] pt-6 pb-4">
+                <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  {t("settings.about")}
+                </h2>
+                <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+                  <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+                        <BookOpen className="h-4 w-4" />
+                      </div>
+                      <div>
+                        <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                          {t("settings.appName")}
+                        </div>
+                        <div className="select-text text-[12px] text-[var(--text-secondary)] tabular-nums">
+                          {appUpdate.version ? t("settings.versionNamed", { version: appUpdate.version }) : t("settings.versionUnavailable")}
+                          {hostApi ? ` · ${t("settings.extensionsApi", { version: hostApi })}` : ""}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setShowStats(true)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                      >
+                        <BarChart3 className="h-3.5 w-3.5" />
+                        {t("settings.statistics")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenShortcuts}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                      >
+                        <Keyboard className="h-3.5 w-3.5" />
+                        {t("settings.shortcuts")}
+                      </button>
                     </div>
                   </div>
+                  <AppUpdateRows
+                    update={appUpdate}
+                    offline={state.offline}
+                    autoCheck={desktopPrefs.autoCheckAppUpdates}
+                    onAutoCheckChange={(autoCheckAppUpdates) => updateDesktopPrefs({ autoCheckAppUpdates })}
+                    skippedVersion={desktopPrefs.skippedUpdateVersion}
+                    onSkippedVersionChange={(skippedUpdateVersion) => updateDesktopPrefs({ skippedUpdateVersion })}
+                    onChannelChange={(updateChannel) => updateDesktopPrefs({ updateChannel })}
+                  />
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowStats(true)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                  >
-                    <BarChart3 className="h-3.5 w-3.5" />
-                    {t("settings.statistics")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenShortcuts}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-                  >
-                    <Keyboard className="h-3.5 w-3.5" />
-                    {t("settings.shortcuts")}
-                  </button>
-                </div>
-              </div>
-              <AppUpdateRows
-                update={appUpdate}
-                offline={state.offline}
-                autoCheck={desktopPrefs.autoCheckAppUpdates}
-                onAutoCheckChange={(autoCheckAppUpdates) => updateDesktopPrefs({ autoCheckAppUpdates })}
-                skippedVersion={desktopPrefs.skippedUpdateVersion}
-                onSkippedVersionChange={(skippedUpdateVersion) => updateDesktopPrefs({ skippedUpdateVersion })}
-                onChannelChange={(updateChannel) => updateDesktopPrefs({ updateChannel })}
-              />
-            </div>
-          </section>
+              </section>
+            )}
+          </TabsContent>
         </div>
-      </div>
+      </Tabs>
 
       {showStats && (
         <LibraryStatsModal
@@ -799,16 +881,16 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
           title={t("settings.autoMark")}
           subtitle={t("settings.autoMarkHint")}
         >
-          <select
-            aria-label={t("settings.autoMarkStrategy")}
+          <OptionSelect
+            label={t("settings.autoMarkStrategy")}
             value={settings.markAsReadStrategy}
-            onChange={(e) => patch({ markAsReadStrategy: e.target.value as MarkAsReadStrategy })}
-            className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
-          >
-            <option value="PARAGRAPHS_FROM_END">{t("settings.markNearEnd")}</option>
-            <option value="PERCENT">{t("settings.markPercent")}</option>
-            <option value="AT_END">{t("settings.markAtEnd")}</option>
-          </select>
+            onChange={(value) => patch({ markAsReadStrategy: value as MarkAsReadStrategy })}
+            options={[
+              { value: "PARAGRAPHS_FROM_END", label: t("settings.markNearEnd") },
+              { value: "PERCENT", label: t("settings.markPercent") },
+              { value: "AT_END", label: t("settings.markAtEnd") },
+            ]}
+          />
         </SettingRow>
 
         {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
@@ -969,18 +1051,12 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
                   : t("settings.frequencyTimeHint")
               }
             >
-              <select
-                aria-label={t("settings.frequencyAria")}
-                value={settings.intervalHours}
-                onChange={(e) => save({ intervalHours: Number(e.target.value) })}
-                className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
-              >
-                {intervals.map((hours) => (
-                  <option key={hours} value={hours}>
-                    {intervalLabel(hours, t)}
-                  </option>
-                ))}
-              </select>
+              <OptionSelect
+                label={t("settings.frequencyAria")}
+                value={String(settings.intervalHours)}
+                onChange={(value) => save({ intervalHours: Number(value) })}
+                options={intervals.map((hours) => ({ value: String(hours), label: intervalLabel(hours, t) }))}
+              />
             </SettingRow>
             <SettingRow
               title={t("settings.preferredTime")}
@@ -992,19 +1068,19 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
                     : t("settings.preferredTimeDaily")
               }
             >
-              <select
-                aria-label={t("settings.preferredTimeAria")}
-                value={settings.preferredMinutes ?? ""}
-                onChange={(e) => save({ preferredMinutes: e.target.value === "" ? null : Number(e.target.value) })}
-                className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
-              >
-                <option value="">{t("settings.anyTime")}</option>
-                {preferredTimes(settings.preferredMinutes, lang).map((time) => (
-                  <option key={time.minutes} value={time.minutes}>
-                    {time.label}
-                  </option>
-                ))}
-              </select>
+              <OptionSelect
+                label={t("settings.preferredTimeAria")}
+                value={settings.preferredMinutes == null ? "" : String(settings.preferredMinutes)}
+                onChange={(value) => save({ preferredMinutes: value === "" ? null : Number(value) })}
+                contentClassName="max-h-[min(320px,var(--radix-select-content-available-height))]"
+                options={[
+                  { value: "", label: t("settings.anyTime") },
+                  ...preferredTimes(settings.preferredMinutes, lang).map((time) => ({
+                    value: String(time.minutes),
+                    label: time.label,
+                  })),
+                ]}
+              />
             </SettingRow>
           </>
         )}
