@@ -527,7 +527,7 @@
   "nu.load": "Charger",
   "nu.loadHint": "Trouvez la note, les étiquettes et les groupes de traduction de ce roman sur NovelUpdates.",
   "nu.loadFrom": "Charger depuis NovelUpdates",
-  "nu.notLinked": "Non lié",
+  "nu.notLinked": "Non associé",
   "nu.ratingLabel": "Note NovelUpdates : {rating}",
   "nu.linkDialogTitle": "Associer à NovelUpdates",
   "detail.exportEpub": "Exporter en EPUB",

@@ -192,7 +192,7 @@
   "chapterList.localFile": "Pliku książki nie ma na tym komputerze",
   "chapterList.localFileBody": "Zaimportuj plik EPUB lub TXT na tym komputerze, aby go tu czytać.",
   "chapterList.importBook": "Importuj książkę",
-  "nu.notLinked": "Niepołączone",
+  "nu.notLinked": "Niepowiązane",
   "detail.continueChapter": "Kontynuuj rozdz. {number}",
   "detail.chapterFilter": "Pokaż rozdziały",
   "detail.moreActions": "Więcej akcji powieści",

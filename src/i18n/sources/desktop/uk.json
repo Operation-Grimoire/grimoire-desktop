@@ -192,7 +192,7 @@
   "chapterList.localFile": "Файлу книги немає на цьому комп'ютері",
   "chapterList.localFileBody": "Імпортуйте файл EPUB або TXT на цьому комп'ютері, щоб читати його тут.",
   "chapterList.importBook": "Імпортувати книгу",
-  "nu.notLinked": "Не пов’язано",
+  "nu.notLinked": "Не зв’язано",
   "detail.continueChapter": "Продовжити розд. {number}",
   "detail.chapterFilter": "Показати розділи",
   "detail.moreActions": "Інші дії з новелою",
