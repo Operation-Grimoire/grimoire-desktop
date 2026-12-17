@@ -292,6 +292,14 @@ class SystemSettingsTest {
         assertTrue(log.contains("SystemSettingsTest"))
         assertFalse(log.contains("sensitive message"))
         assertFalse(log.contains("private thread"))
+
+        class SensitiveSourceException : RuntimeException("private detail")
+        bytes.reset()
+        handler.uncaughtException(Thread.currentThread(), SensitiveSourceException())
+        val redacted = bytes.toString()
+        assertTrue(redacted.contains("Uncaught JVM failure (Throwable)"))
+        assertFalse(redacted.contains("SensitiveSourceException"))
+        assertFalse(redacted.contains("private detail"))
     }
 
     @Test fun failedConsentWriteLeavesAnalyticsOff() {
