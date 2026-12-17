@@ -10,6 +10,7 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -82,12 +83,22 @@ internal class Diagnostics(
     private fun enabled(field: String) = configured && saved.optBoolean(field, false)
 
     fun install() {
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
-            runCatching { crash("JVM", safeTrace(failure)) }
-            previous?.uncaughtException(thread, failure)
-        }
+        Thread.setDefaultUncaughtExceptionHandler(handler(Thread.getDefaultUncaughtExceptionHandler()))
     }
+
+    internal fun handler(previous: Thread.UncaughtExceptionHandler?, stderr: PrintStream = System.err) =
+        Thread.UncaughtExceptionHandler { thread, failure ->
+            val trace = runCatching { safeTrace(failure) }.getOrDefault("")
+            runCatching { crash("JVM", trace) }
+            if (previous != null) {
+                previous.uncaughtException(thread, failure)
+            } else {
+                // The shell retains stderr. Never print a raw exception message or arbitrary thread name.
+                val type = failure.javaClass.name.takeIf { it.startsWith("java.") || it.startsWith("kotlin.") }
+                    ?: "Throwable"
+                stderr.println("Uncaught JVM failure ($type)\n$trace")
+            }
+        }
 
     @Synchronized private fun crash(source: String, trace: String) {
         // Reserve a separate budget for JVM crashes even during a UI error loop.

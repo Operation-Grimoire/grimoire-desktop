@@ -8,6 +8,8 @@ import kotlinx.coroutines.test.runTest
 import okhttp3.Interceptor
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
@@ -256,6 +258,40 @@ class SystemSettingsTest {
         diagnostics.dispatch("privacySet", consent.put("enabled", false))
         crash(42)
         assertEquals(9, attempts)
+    }
+
+    @Test fun jvmCrashSurvivesUiBurstAndChainsPreviousHandler() {
+        val diagnostics = Diagnostics(folder.root.toPath(), "", "dev", clock = { 0L }) { false }
+        repeat(8) { diagnostics.dispatch("uiCrash", JSONObject().put("stack", "$it:1")) }
+        val failure = IllegalStateException("sensitive message")
+        val thread = Thread.currentThread()
+        var forwarded = 0
+        val handler = diagnostics.handler(Thread.UncaughtExceptionHandler { actualThread, actualFailure ->
+            assertSame(thread, actualThread)
+            assertSame(failure, actualFailure)
+            forwarded++
+        })
+        repeat(2) { handler.uncaughtException(thread, failure) }
+        assertEquals(2, forwarded)
+        val reports = diagnostics.dispatch("privacyStatus", JSONObject()).getJSONArray("reports")
+        assertEquals(8, reports.length())
+        assertTrue(reports.getString(6).contains("· UI"))
+        assertTrue(reports.getString(7).contains("· JVM"))
+        assertFalse(reports.toString().contains("sensitive message"))
+    }
+
+    @Test fun missingHandlerStillLogsRedactedFailureWhenDiskIsUnavailable() {
+        val dir = folder.newFolder().toPath()
+        val diagnostics = Diagnostics(dir, "", "dev") { false }
+        Files.delete(dir)
+        val bytes = ByteArrayOutputStream()
+        val handler = diagnostics.handler(null, PrintStream(bytes))
+        handler.uncaughtException(Thread("private thread"), IllegalStateException("sensitive message"))
+        val log = bytes.toString()
+        assertTrue(log.contains("java.lang.IllegalStateException"))
+        assertTrue(log.contains("SystemSettingsTest"))
+        assertFalse(log.contains("sensitive message"))
+        assertFalse(log.contains("private thread"))
     }
 
     @Test fun failedConsentWriteLeavesAnalyticsOff() {
