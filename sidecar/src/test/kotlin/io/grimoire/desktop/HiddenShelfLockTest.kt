@@ -410,8 +410,63 @@ class HiddenShelfLockTest {
         runBlocking { device.database.transaction { LibraryAccount(it).leave() } }
         assertNull(device.binding())
         assertTrue(runBlocking { device.lock.verify("1357") })
-        // Signed out, a change stays here.
+        // Signed out, a change stays here: nothing is queued, and no sync is asked for.
+        val requests = device.requests
         runBlocking { device.lock.change("2468") }
+        assertEquals(requests, device.requests)
+        assertNull(runBlocking { device.database.transaction { db -> view(db) } })
+        device.sync()
+        assertEquals(1, service.lockPushes.size)
+    }
+
+    @Test fun removingAPinStillOnItsWayReplacesIt() {
+        val service = FakeSyncService()
+        val device = Device(service)
+        device.sync()
+        runBlocking {
+            device.lock.create("1357")
+            device.lock.remove()
+        }
+        assertEquals(HiddenLock.DISABLED, runBlocking { device.database.transaction { db -> view(db) } }!!.pending!!.lock)
+        device.syncAndReconcile()
+        device.syncAndReconcile()
+        assertEquals(LocalPin.None, device.pin())
+        assertEquals(listOf(HiddenLock.DISABLED), service.lockPushes.map { it.lock })
+        assertTrue(service.lock?.enabled != true)
+    }
+
+    @Test fun aRefusedLockIsNotSentAgainAndANewPinReplacesIt() {
+        val service = FakeSyncService()
+        var refuse = true
+        service.lockAnswer = { if (refuse) HiddenLockResult.Rejected(Rejection.QUOTA_EXCEEDED) else null }
+        val device = Device(service)
+        device.synced("1357")
+        assertEquals(1, service.lockPushes.size)
+        assertEquals(Rejection.QUOTA_EXCEEDED, runBlocking { device.database.transaction { db -> view(db) } }!!.pending!!.rejection)
+        // Set aside: the same lock is not queued again by itself.
+        repeat(2) { device.syncAndReconcile() }
+        assertEquals(1, service.lockPushes.size)
+        assertNull(service.lock)
+
+        refuse = false
+        runBlocking { device.lock.change("2468") }
+        device.syncAndReconcile()
+        assertEquals(2, service.lockPushes.size)
+        assertEquals((device.pin() as LocalPin.Synced).hash, service.lock!!.pin)
+        assertNull(runBlocking { device.database.transaction { db -> view(db) } }!!.pending)
+    }
+
+    @Test fun anotherDevicesLockDropsARefusedOne() {
+        val service = FakeSyncService()
+        service.lockAnswer = { HiddenLockResult.Rejected(Rejection.QUOTA_EXCEEDED) }
+        val device = Device(service)
+        device.synced("1357")
+        service.lockAnswer = { null }
+        service.setLock(HiddenLock.enabled(hash("2468")), Hlc(System.currentTimeMillis(), 0, phone))
+        assertTrue(device.syncAndReconcile())
+        assertNull(runBlocking { device.database.transaction { db -> view(db) } }!!.pending)
+        assertTrue(runBlocking { device.lock.verify("2468") })
+        device.syncAndReconcile()
         assertEquals(1, service.lockPushes.size)
     }
 
@@ -529,6 +584,33 @@ class HiddenShelfLockTest {
             assertFalse(model.state.value.hiddenShelvesUnlocked)
             assertTrue(model.state.value.hiddenShelfPinConfigured)
             assertTrue(model.hiddenLock.verify("2468"))
+
+            // A relock while an unlock checks the old PIN: the unlock does not go through.
+            model.hiddenPinSynced(relock = true)
+            model.unlockHiddenShelves("2468", create = false)
+            withTimeout(10_000) { model.state.first { !it.busy && it.hiddenShelvesUnlocked } }
+            model.lockHiddenShelves()
+            withTimeout(10_000) { model.state.first { !it.busy && !it.hiddenShelvesUnlocked } }
+            Unit
+        } finally {
+            model.close()
+        }
+    }
+
+    @Test fun anUnlockRacingARelockIsRefused() = runBlocking {
+        val library = LocalLibrary(temp.newFolder().toPath()).also { opened += it }
+        val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(false))
+        try {
+            model.unlockHiddenShelves("1357", create = true)
+            withTimeout(10_000) { model.state.first { !it.busy && it.hiddenShelvesUnlocked } }
+            model.lockHiddenShelves()
+            withTimeout(10_000) { model.state.first { !it.busy && !it.hiddenShelvesUnlocked } }
+            // The relock lands while the PIN is being checked (PBKDF2 takes a while).
+            model.unlockHiddenShelves("1357", create = false)
+            model.hiddenPinSynced(relock = true)
+            val after = withTimeout(10_000) { model.state.first { !it.busy } }
+            assertFalse(after.hiddenShelvesUnlocked)
+            assertNotNull(after.error)
         } finally {
             model.close()
         }

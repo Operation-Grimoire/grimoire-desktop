@@ -447,12 +447,22 @@ class ReaderModel(
      */
     internal val hiddenLock = HiddenShelfLock(library)
 
+    /** How many times another device's lock locked the shelves. Written under [publishLock]. */
+    @Volatile private var relocks = 0L
+
     fun unlockHiddenShelves(
         pin: String,
         create: Boolean,
         categoryId: Long? = null,
         categoryHidden: Boolean? = null,
-    ) = operate {
+    ) {
+        // A lock another device set, taken from the moment this was asked until the PIN is checked, wins:
+        // the unlock does not go through.
+        val relocked = relocks
+        operate { unlockHiddenShelves(pin, create, categoryId, categoryHidden, relocked) }
+    }
+
+    private suspend fun unlockHiddenShelves(pin: String, create: Boolean, categoryId: Long?, categoryHidden: Boolean?, relocked: Long) {
         val existing = hiddenLock.configured()
         check(existing || create) { "Set a PIN for hidden shelves first" }
         check(!existing || !create) { "A hidden shelf PIN already exists" }
@@ -461,8 +471,11 @@ class ReaderModel(
         }
         if (create) hiddenLock.create(pin)
         else check(hiddenLock.verify(pin)) { "Incorrect hidden shelves PIN" }
-        if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
-        publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
+        synchronized(publishLock) {
+            check(relocks == relocked) { "The hidden shelves PIN changed on another device. Enter the new PIN" }
+            if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
+            publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
+        }
         downloadWorker.wake()
     }
 
@@ -489,6 +502,8 @@ class ReaderModel(
      */
     internal fun hiddenPinSynced(relock: Boolean) {
         if (closing.get()) return
+        // Also when nothing is unlocked yet: an unlock checking the replaced PIN must not go through.
+        if (relock) synchronized(publishLock) { relocks++ }
         val configured = hiddenLock.configured()
         if (relock && state.value.hiddenShelvesUnlocked) {
             if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
