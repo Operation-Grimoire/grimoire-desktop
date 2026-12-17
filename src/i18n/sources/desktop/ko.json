@@ -196,7 +196,7 @@
   "browse.searchSources": "소스 검색",
   "browse.noSourceMatch": "“{query}”와 일치하는 소스가 없어요",
   "browse.listing": "목록",
-  "extensions.moreActions": "확장 프로그램 추가 작업",
+  "extensions.moreActions": "확장 기능 추가 작업",
   "updates.moreActions": "업데이트 추가 작업",
   "history.recordShort": "기록",
   "history.moreActions": "기록 추가 작업"
