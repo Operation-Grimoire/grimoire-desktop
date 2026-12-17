@@ -5,11 +5,15 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
+import io.grimoire.api.source.sourceIdFor
 import io.grimoire.desktop.DownloadState.*
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.storage.DownloadCommit
 import io.grimoire.reading.storage.DownloadRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -260,6 +264,109 @@ class DownloadsListingTest {
                 model.delete(DownloadTarget(second))
                 assertEquals(listOf("https://images.example/own.png", "https://images.example/shared.png"), removed.toList())
             }
+        }
+    }
+
+    @Test
+    fun aSavedChapterStillInTheQueueIsCountedListedAndHandledAsQueued() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.add(first)
+            library.queue(first, 2, 3)
+            library.fail(first, 3)
+            // Committed outside the queue, so both entries stay in it beside the saved text.
+            library.save(first, 1, 2, 3)
+
+            val listed = library.list(opened = setOf(first)).single()
+            assertEquals(DownloadCounts(queued = 1, downloaded = 1, failed = 1), listed.counts)
+            assertEquals(listOf("/first/2" to QUEUED, "/first/1" to DOWNLOADED, "/first/3" to FAILED), listed.chapters!!.map { it.url to it.state })
+
+            withModel(library) { model ->
+                assertNull(model.delete(DownloadTarget(first)).error)
+                assertEquals(setOf("/first/2", "/first/3"), library.book(first)!!.downloaded)
+                assertEquals(listOf("/first/2"), library.waiting())
+                assertEquals(QueuedDownloadStatus.FAILED, library.entry(first, 3).status)
+            }
+        }
+    }
+
+    @Test
+    fun aRunningDownloadKeepsItsSlotAndItsIllustrations() = runBlocking {
+        val pkg = "io.grimoire.extension.imagefixture"
+        val key = NovelKey(sourceIdFor(pkg), "/story")
+        val image = "https://images.example/banner.png"
+        val manifest = sourceFixtureManifest(temp.newFolder().toPath(), pkg, "ImageSource", """
+            package $pkg;
+            import java.util.List;
+            import io.grimoire.api.model.lang.Language;
+            import io.grimoire.api.model.novel.*;
+            import io.grimoire.api.source.SourceInfo;
+            import io.grimoire.api.source.web.PageListSource;
+            import kotlin.coroutines.Continuation;
+
+            @SourceInfo(name = "Image Fixture", lang = Language.EN, baseUrl = "https://example.test")
+            public final class ImageSource implements PageListSource {
+                public String getName() { return "Image Fixture"; }
+                public Language getLang() { return Language.EN; }
+                public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
+                public Object getPageList(Chapter chapter, Continuation<? super List<NovelPage>> completion) {
+                    return List.of(new NovelPage(0, new PageContent.Image("$image")));
+                }
+            }
+        """.trimIndent())
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.add(key)
+            library.save(key, 1, pages = text + NovelPage(1, PageContent.Image(image)))
+            library.queue(key, 2, 3, 4)
+            val storing = CompletableDeferred<Unit>()
+            val stored = CompletableDeferred<Unit>()
+            val removed = CopyOnWriteArrayList<String>()
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true),
+                cacheImages = { storing.complete(Unit); stored.await() }, removeImages = { removed += it })
+            try {
+                assertNull(model.settle { load(manifest) }.error)
+                withTimeout(5_000) { storing.await() }
+                fun waiting() = library.novelQueue(key).filter { it.status == QueuedDownloadStatus.QUEUED }.map { it.key.url }
+
+                // The running chapter is downloading, not queued: neither action on queued chapters reaches it.
+                model.cancelDownloads(listOf(DownloadTarget(key, setOf("/story/2", "/story/3"))), setOf(QUEUED))
+                assertEquals(listOf("/story/2", "/story/4"), waiting())
+
+                // Its illustration is stored but not yet committed, so deleting the other chapter that shows it spares it.
+                assertNull(model.delete(DownloadTarget(key)).error)
+                assertEquals(emptyList<String>(), removed.toList())
+
+                model.cancelDownloads(listOf(DownloadTarget(key, setOf("/story/4"))), setOf(QUEUED))
+                stored.complete(Unit)
+                withTimeout(5_000) { while (model.clientState().downloadQueue.actives.isNotEmpty()) delay(10) }
+                assertEquals(setOf("/story/2"), library.book(key)!!.downloaded)
+
+                // Once saved, it is a chapter like any other, and its illustration goes with it.
+                // The ending download raises the queue revision too, so wait for the removal itself.
+                model.deleteDownloaded(listOf(DownloadTarget(key)))
+                withTimeout(5_000) { while (removed.isEmpty()) delay(10) }
+                assertEquals(listOf(image), removed.toList())
+                assertNull(model.state.value.error)
+            } finally { model.close() }
+        }
+    }
+
+    @Test
+    fun cancellingARunningDownloadStopsIt() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val key = NovelKey(sourceIdFor("io.grimoire.extension.queuefixture"), "/story")
+            library.add(key)
+            library.queue(key, 1)
+            val storing = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true),
+                cacheImages = { storing.complete(Unit); try { awaitCancellation() } finally { stopped.complete(Unit) } })
+            try {
+                model.load(queueFixtureManifest(temp.newFolder().toPath()))
+                withTimeout(5_000) { storing.await() }
+                model.cancelDownloads(listOf(DownloadTarget(key)), setOf(DOWNLOADING))
+                withTimeout(5_000) { stopped.await() }
+                assertEquals(emptyList<QueuedDownload>(), library.novelQueue(key))
+            } finally { model.close() }
         }
     }
 

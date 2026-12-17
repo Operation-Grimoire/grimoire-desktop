@@ -376,6 +376,11 @@ class ReaderModel(
     private var filterDefaults: List<FilterEntry> = emptyList()
     /** Novels whose chapters the Downloads screen shows. */
     @Volatile private var openedDownloads: Set<NovelKey> = emptySet()
+    /**
+     * Illustrations of the chapters downloading now, by queue id. No saved chapter refers to them until the download
+     * commits, so deleting other chapters must spare them. Its lock also orders storing images against removing them.
+     */
+    private val pendingImages = HashMap<Long, Set<String>>()
     private val downloadWorker = DesktopDownloadWorker(
         library, operationDispatcher,
         online = { networkEnabled.get() && !closing.get() },
@@ -386,6 +391,7 @@ class ReaderModel(
         changed = ::publishDownloadQueue,
         reportError = { message -> mutable.update { it.copy(error = message) } },
         concurrency = { state.value.downloadConcurrency },
+        ended = { entry -> synchronized(pendingImages) { pendingImages.remove(entry.id) } },
     )
 
     internal fun startDownloads() = downloadWorker.start()
@@ -1767,8 +1773,12 @@ class ReaderModel(
         // A chapter often repeats the novel's cover, which the library still shows.
         val covers = keys.map { it.novel }.distinct().mapNotNull(library::book)
             .flatMap { listOfNotNull(it.novel.thumbnailUrl, it.effectiveNovel().thumbnailUrl) }
-        val unused = images - library.protectedIllustrationUrls() - covers.toSet()
-        if (unused.isNotEmpty()) removeImages(unused)
+        synchronized(pendingImages) {
+            // Read before the saved chapters: a download that ends in between has committed its images by then.
+            val pending = pendingImages.values.flatten().toSet()
+            val unused = images - pending - library.protectedIllustrationUrls() - covers.toSet()
+            if (unused.isNotEmpty()) removeImages(unused)
+        }
     }
 
     fun pauseDownloads(paused: Boolean) {
@@ -1842,6 +1852,8 @@ class ReaderModel(
                 ?: throw ChapterDownloadUnavailable("The extension cannot download chapters")
             source.getPageList(chapter)
         }
+        val images = pages.mapNotNullTo(HashSet()) { (it.content as? PageContent.Image)?.url }
+        if (images.isNotEmpty()) synchronized(pendingImages) { pendingImages[entry.id] = images }
         cacheImages(pages)
         return pages
     }
