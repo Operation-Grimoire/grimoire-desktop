@@ -1,6 +1,10 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.source.sourceIdFor
+import io.grimoire.api.source.web.ChapterListSource
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.NovelSnapshot
@@ -168,8 +172,35 @@ class ChapterListingTest {
         model.listChapters(key)
         model.listChapters(key, retry = true)
         gate()[1].countDown()
-        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        // It lists nothing, so a second fetch would ask the source again rather than find the list stored.
+        model.await { it.chapterListing[key]?.loading == false }
+        delay(300)
         assertEquals(1, calls())
+        assertEquals(ChapterListing(empty = true), model.state.value.chapterListing[key])
+    }
+
+    @Test
+    fun aFetchThatWaitedForALibraryUpdateThatListedTheNovelDoesNotAskAgain() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val calls = AtomicInteger()
+            val source = object : ChapterListSource {
+                override val name = "Source"
+                override val lang = Language.EN
+                override suspend fun getNovelDetails(novel: Novel) = novel
+                override suspend fun getChapterList(novel: Novel) = listOf(Chapter("/c/1", "One", 0L, 1f)).also { calls.incrementAndGet() }
+            }
+            val key = NovelKey(sourceId, "/story")
+            library.remember(key, Novel("/story", "Story", Language.EN), emptyList())
+            val updater = LibraryUpdater(library) { source }
+            assertTrue(updater.refreshOne(key, onlyUnlisted = true) is RefreshOutcome.Updated)
+            assertEquals(1, calls.get())
+            // Listed meanwhile, as by the library update it waited for: the source is not asked again.
+            assertEquals(RefreshOutcome.Skipped, updater.refreshOne(key, onlyUnlisted = true))
+            assertEquals(1, calls.get())
+            // A refresh the user asks for still asks.
+            updater.refreshOne(key)
+            assertEquals(2, calls.get())
+        }
     }
 
     @Test
@@ -203,7 +234,7 @@ private const val GATE = "chapterlisting.test.gate"
 private const val PKG = "io.grimoire.extension.chapterlistingfixture"
 private const val WHOLE_BOOK_PKG = "io.grimoire.extension.wholebookfixture"
 
-/** `/story` has three chapters, `/empty` none, and `/broken` fails as a server error does; `/gated` waits for [GATE]. */
+/** `/story` has three chapters, `/empty` none, and `/broken` fails as a server error does; `/gated` waits for [GATE] and lists none. */
 private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "ListingSource", """
     package $PKG;
     import java.util.List;
@@ -229,6 +260,7 @@ private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PK
                 java.util.concurrent.CountDownLatch[] gate = (java.util.concurrent.CountDownLatch[]) System.getProperties().get("$GATE");
                 gate[0].countDown();
                 try { gate[1].await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
+                return List.of();
             }
             if (novel.getUrl().equals("/broken")) throw new IllegalStateException("HTTP 503");
             if (novel.getUrl().equals("/empty")) return List.of();
