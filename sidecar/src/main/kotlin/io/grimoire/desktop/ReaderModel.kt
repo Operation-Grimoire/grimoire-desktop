@@ -127,6 +127,25 @@ data class ReaderState(
     val sourceSettings: SourceSettingsPanel? = null,
     /** The quick-view sheet open over Browse; null while none is open. */
     val quickView: QuickView? = null,
+    /** Opened novels with no chapter list yet, such as one from another device: what fetching its first list came to. */
+    val chapterListing: Map<NovelKey, ChapterListing> = emptyMap(),
+)
+
+/**
+ * A novel opened with no chapters. Its first list is fetched once a session by itself, when the
+ * source is installed and the app is online; again only when the user asks. Gone once it has chapters.
+ */
+data class ChapterListing(
+    /** The list is being fetched. */
+    val loading: Boolean = false,
+    /** Why the last fetch failed, or null. */
+    val error: String? = null,
+    /** The last fetch worked, and the source lists no chapters. */
+    val empty: Boolean = false,
+    /** The source is installed, and is not one this app can list chapters of. */
+    val unsupported: Boolean = false,
+    /** What the device that added the novel called its source, for a source that is not installed here. */
+    val sourceName: String? = null,
 )
 
 /** A Browse result previewed without leaving the listing. Nothing is stored until it is added or opened. */
@@ -327,6 +346,8 @@ class ReaderModel(
     private val publishLock = Any()
     /** Outside-library novels already retried after a library update this session. */
     private val leftoverAttempts: MutableSet<NovelKey> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Novels whose first chapter list was fetched by itself this session: opening one again does not fetch it again. */
+    private val listAttempts: MutableSet<NovelKey> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val alertIds = AtomicLong(0)
     // The history worker is drained separately from navigation jobs before closing the store.
     private val historyScope = CoroutineScope(SupervisorJob() + operationDispatcher)
@@ -1982,6 +2003,9 @@ class ReaderModel(
                 settingsScope.coroutineContext.job.children.toList().joinAll()
                 withContext(Dispatchers.IO) { clear() }
                 leftoverAttempts.clear()
+                // The next sync brings the novels back with no chapter lists: each gets its one fetch again.
+                listAttempts.clear()
+                mutable.update { it.copy(chapterListing = emptyMap()) }
             } finally {
                 try { showReplacedLibrary() } finally { mutable.update { it.copy(busy = false) } }
             }
@@ -2068,6 +2092,71 @@ class ReaderModel(
                 } finally {
                     mutable.update { it.copy(retryingIssues = it.retryingIssues - key) }
                     if (!closing.get()) runCatching { publishUpdateResults(key) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Fetches the first chapter list of [key], a novel the window shows with no chapters, such as one
+     * another device added. By itself ([retry] false) it runs once a session per novel, so a source that
+     * fails or lists nothing is not asked again and again; [retry] is the user asking. Offline, without
+     * the source, or with one that has no chapter list, it only says so. One fetch at a time per novel,
+     * on the refresh path a library update takes, with its retries and its guards.
+     */
+    fun listChapters(key: NovelKey, retry: Boolean = false) {
+        requireVisible(key)
+        synchronized(operationLock) {
+            if (closing.get() || replacingLibrary) return
+            val book = library.book(key)
+            if (key.sourceId == ANDROID_LOCAL_SOURCE_ID || book?.chapters?.isNotEmpty() == true) {
+                if (key in state.value.chapterListing) mutable.update { it.copy(chapterListing = it.chapterListing - key) }
+                return
+            }
+            val current = state.value.chapterListing[key]
+            if (current?.loading == true) return
+            val sourceName = current?.sourceName ?: library.syncedSourceName(key)
+            val source = extensionFor(key.sourceId)?.source
+            val supported = source is ChapterListSource || source is CursorPaginatedSource
+            // Every answer leaves an entry, so the window never waits on one that does not come.
+            val start = book != null && !state.value.offline && supported && (listAttempts.add(key) || retry)
+            val listing = ChapterListing(
+                loading = start,
+                error = current?.error.takeUnless { start },
+                empty = current?.empty == true && !start,
+                unsupported = source != null && !supported,
+                sourceName = sourceName,
+            )
+            mutable.update { it.copy(chapterListing = it.chapterListing + (key to listing), error = if (start) null else it.error) }
+            if (!start) return
+            launchRefresh {
+                var outcome: RefreshOutcome? = null
+                var error: String? = null
+                try {
+                    outcome = updater.refreshOne(key, onlyUnlisted = true)
+                    if (outcome == RefreshOutcome.Failed) {
+                        error = library.updateIssues().firstOrNull { it.key == key }?.message ?: "The source could not be read"
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    error = describe(failure)
+                } finally {
+                    // The book first: a window that saw the fetch end before its chapters would ask again.
+                    if (!closing.get()) runCatching { publishUpdateResults(key) }
+                    val listed = runCatching { library.book(key)?.chapters?.isNotEmpty() == true }.getOrDefault(false)
+                    // Only a source that answered lists nothing. Cancelled, skipped or without its source
+                    // (removed while the fetch waited), the novel may be fetched by itself again.
+                    val answered = (outcome as? RefreshOutcome.Updated)?.let { it.warning != ISSUE_SOURCE_MISSING } == true
+                    if (!listed && error == null && !answered) listAttempts.remove(key)
+                    mutable.update { st ->
+                        st.copy(chapterListing = when {
+                            listed -> st.chapterListing - key
+                            // The library was replaced meanwhile: its entries are gone, and this one is too.
+                            key !in st.chapterListing -> st.chapterListing
+                            else -> st.chapterListing + (key to listing.copy(loading = false, error = error, empty = error == null && answered))
+                        })
+                    }
                 }
             }
         }

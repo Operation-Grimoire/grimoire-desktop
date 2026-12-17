@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowUp,
+  BookOpen,
   Bookmark,
   Check,
   CheckCheck,
@@ -18,6 +19,7 @@ import {
   Eye,
   EyeOff,
   FileDown,
+  FileUp,
   Folder,
   Hash,
   Loader2,
@@ -25,12 +27,15 @@ import {
   MoreHorizontal,
   Pencil,
   Play,
+  Puzzle,
   RefreshCw,
   Share2,
   Square,
   Star,
   Trash2,
+  TriangleAlert,
   User,
+  WifiOff,
   X,
 } from "lucide-react";
 import type { Chapter, ChapterSort, ReaderState } from "../api/types";
@@ -50,6 +55,7 @@ import { NovelUpdatesSection } from "../components/NovelUpdatesSection";
 import { ShareNovelModal } from "../components/ShareNovelModal";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
+import { chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
 
 const CHAPTER_SORTS: { id: ChapterSort; label: MessageKey }[] = [
   { id: "NUMBER_ASC", label: "detail.sortNumberAsc" },
@@ -245,6 +251,30 @@ export function BookDetailView({
     if (showEditModal && savedCover?.startsWith("data:")) setEditCover(savedCover);
   }, [savedCover, showEditModal]);
 
+  // A novel from another device arrives with no chapters: its first list is fetched when it opens.
+  // An ask that fails before the engine answers offers Load chapters instead of waiting on nothing.
+  const [listAskFailed, setListAskFailed] = useState<string | null>(null);
+  const listInput = book && {
+    sourceId: book.sourceId,
+    totalChapters: book.totalChapters,
+    installedSource: state.sources.find((s) => s.sourceId === book.sourceId)?.name ?? null,
+    offline: state.offline,
+    listing: book.chapterListing,
+    askFailed: listAskFailed === bookIdentity,
+  };
+  const listEmpty = listInput ? chapterListEmpty(listInput) : null;
+  const askForList = listInput ? shouldListChapters(listInput) : false;
+  const askForChapters = (retry: boolean) => {
+    if (!book) return;
+    const identity = bookIdentity;
+    setListAskFailed(null);
+    rpc("listChapters", { sourceId: book.sourceId, novelUrl: book.novelUrl, retry }).catch(() => setListAskFailed(identity));
+  };
+  useEffect(() => {
+    if (askForList) askForChapters(false);
+    // The engine ignores a repeated ask; the dependencies only keep from sending one on every state change.
+  }, [askForList, bookIdentity]);
+
   if (!book) return null;
 
   // Sources often repeat genres, sometimes with different casing.
@@ -252,7 +282,10 @@ export function BookDetailView({
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
   const bookSource = state.sources.find((s) => s.sourceId === book.sourceId);
-  const sourceName = isLocal ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB") : sourceInfo?.name ?? t("detail.sourceUninstalled");
+  const syncedSourceName = book.chapterListing?.sourceName;
+  const sourceName = isLocal
+    ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB")
+    : sourceInfo?.name ?? (syncedSourceName ? t("detail.sourceNotInstalled", { source: syncedSourceName }) : t("detail.sourceUninstalled"));
   const cover = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
   const resumeChapter = orderedChapters.find((c) => c.url === book.resumeChapterUrl && !c.locked);
   const startChapter =
@@ -398,11 +431,11 @@ export function BookDetailView({
                     ? t("detail.sourceUninstalled")
                     : t("detail.refreshFromSource")
               }
-              disabled={state.offline || !sourceInfo || state.busy}
+              disabled={state.offline || !sourceInfo || state.busy || Boolean(book.chapterListing?.loading)}
               onClick={() => rpc("refreshBook")}
               className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${state.busy ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${state.busy || book.chapterListing?.loading ? "animate-spin" : ""}`} />
             </button>}
           </div>
         }
@@ -1070,6 +1103,20 @@ export function BookDetailView({
               )}
             </div>
 
+            {listEmpty && (
+              <ChapterListEmptyState
+                empty={listEmpty}
+                onRetry={() => askForChapters(true)}
+                onImport={async () => {
+                  const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
+                  if (typeof path !== "string") return;
+                  // The import preview is on the Library screen.
+                  await rpc("showLibrary");
+                  await rpc("prepareBookImport", { path });
+                }}
+              />
+            )}
+
             <div ref={listRef} className="relative" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const ch = displayedChapters[item.index];
@@ -1640,3 +1687,91 @@ export function BookDetailView({
 const CHAPTER_ROW_HEIGHT = 53;
 
 // One formatter for every row; constructing Intl formatters per row is slow.
+
+/** The Chapters section of a novel with no chapters: why, and what the user can do about it. */
+function ChapterListEmptyState({
+  empty,
+  onRetry,
+  onImport,
+}: {
+  empty: ChapterListEmpty;
+  onRetry: () => void;
+  onImport: () => void;
+}) {
+  const { t } = useI18n();
+  let icon = <Loader2 className="h-5 w-5 animate-spin" />;
+  let title: string;
+  let body: string;
+  let action: { label: string; run: () => void } | null = null;
+  switch (empty.kind) {
+    case "loading":
+    case "idle": {
+      const source = empty.kind === "loading" ? empty.source : null;
+      title = t("chapterList.loading");
+      body = source ? t("chapterList.loadingFrom", { source }) : t("chapterList.loadingBody");
+      break;
+    }
+    case "sourceMissing":
+      icon = <Puzzle className="h-5 w-5" />;
+      title = empty.source ? t("chapterList.sourceMissing", { source: empty.source }) : t("chapterList.sourceMissingUnnamed");
+      body = t("chapterList.sourceMissingBody");
+      action = { label: t("chapterList.openExtensions"), run: () => void rpc("showExtensions").catch(() => {}) };
+      break;
+    case "offline":
+      icon = <WifiOff className="h-5 w-5" />;
+      title = t("chapterList.offline");
+      body = t("chapterList.offlineBody");
+      break;
+    case "unsupported":
+      icon = <Puzzle className="h-5 w-5" />;
+      title = t("chapterList.unsupported");
+      body = t("chapterList.unsupportedBody");
+      break;
+    case "failed":
+      icon = <TriangleAlert className="h-5 w-5" />;
+      title = t("chapterList.failed");
+      body = empty.message;
+      action = { label: t("chapterList.retry"), run: onRetry };
+      break;
+    case "notFetched":
+      icon = <RefreshCw className="h-5 w-5" />;
+      title = t("chapterList.notFetched");
+      body = t("chapterList.notFetchedBody");
+      action = { label: t("chapterList.load"), run: onRetry };
+      break;
+    case "empty":
+      icon = <BookOpen className="h-5 w-5" />;
+      title = t("chapterList.empty");
+      body = t("chapterList.emptyBody");
+      action = { label: t("chapterList.retry"), run: onRetry };
+      break;
+    case "localFile":
+      icon = <FileUp className="h-5 w-5" />;
+      title = t("chapterList.localFile");
+      body = t("chapterList.localFileBody");
+      action = { label: t("chapterList.importBook"), run: onImport };
+      break;
+  }
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="mt-4 flex flex-col items-center rounded-2xl border border-dashed border-[var(--border-hairline)] px-6 py-10 text-center"
+    >
+      <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-muted)]">
+        {icon}
+      </div>
+      <h3 className="mt-3.5 text-[14px] font-semibold text-[var(--text-primary)]">{title}</h3>
+      <p className="mt-1.5 max-w-[380px] text-[13px] leading-relaxed text-[var(--text-secondary)]">{body}</p>
+      {action && (
+        <button
+          type="button"
+          onClick={action.run}
+          className="mt-4 rounded-full bg-[var(--accent)] px-4 py-2 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 active:scale-[0.98]"
+        >
+          {action.label}
+        </button>
+      )}
+    </div>
+  );
+}

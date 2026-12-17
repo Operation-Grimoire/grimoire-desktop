@@ -235,6 +235,17 @@ test("every source session and clear-cookies string is translated in every langu
   }
 });
 
+test("every chapter-list empty state string is translated in every language", () => {
+  const keys = Object.keys(en).filter((k) => k.startsWith("chapterList.") || k === "detail.sourceNotInstalled");
+  assert.ok(keys.length >= 19, `${keys.length} chapter-list keys`);
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    const missing = keys.filter((k) => !catalog[k]);
+    assert.deepEqual(missing, [], `${code} is missing chapter-list strings`);
+    for (const key of keys) assert.deepEqual(placeholdersOf(catalog[key]), placeholdersOf(en[key]), `${code} ${key}`);
+  }
+});
+
 test("the neutral filter label Any never reads as a rating", () => {
   const map = readJson(join(i18nDir, "sources/android-map.json"));
   assert.notEqual([map["filters.any"]].flat()[0], "library_filter_rating_any");

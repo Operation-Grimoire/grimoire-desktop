@@ -73,7 +73,8 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  *   a reader still bound to the old one has to prepare again.
  * - A new chapter has no row to note. A change to a library book's chapter list is noted instead,
  *   and each chapter of it with no read state here takes what sync knows. A first list, such as
- *   that of a novel from another device, is noted apart, so that it does not wait as reading does.
+ *   that of a novel from another device, is noted apart, so that it does not wait as reading does,
+ *   and its chapters take the read state sync holds as the list is stored ([takeSyncedReadState]).
  * - There is no default-category row: a book in no category has `category_id` NULL. `is_default`
  *   only says where new books go on this computer, so that category syncs like any other and the
  *   flag itself stays here. A category another device hides loses the flag, as one hidden here does.
@@ -482,24 +483,7 @@ class DesktopLibraryMirror(
             listOf(key.sourceId, key.url),
         ) { it.text(0)!! }
 
-        /**
-         * Writes a chapter's read state as the app's reading-state protocol stores it, under a new
-         * intent revision: a command or reader bound to the old one is stale and prepares again.
-         */
-        private fun writeReadState(key: ChapterKey, read: Boolean, firstReadAt: Long?) {
-            val where = "WHERE source_id = ? AND novel_url = ? AND chapter_url = ?"
-            val args = listOf(key.novel.sourceId, key.novel.url, key.url)
-            val old = sql.query("SELECT state FROM reading_states $where", args) {
-                runCatching { decodeReadingStateRecord(it.text(0)!!) }.getOrNull()
-            }.firstOrNull()
-            val value = ReadingCompletionState(key, if (read) ReadStatus.READ else ReadStatus.UNREAD, firstReadAt)
-            val record = old?.copy(intentRevision = old.intentRevision + 1, value = value, visual = null, audio = null)
-                ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, value)
-            sql.execute(
-                "INSERT INTO reading_states VALUES (?, ?, ?, ?) ON CONFLICT(source_id, novel_url, chapter_url) DO UPDATE SET state = excluded.state",
-                args + encodeReadingStateRecord(record),
-            )
-        }
+        private fun writeReadState(key: ChapterKey, read: Boolean, firstReadAt: Long?) = writeReadState(sql, key, read, firstReadAt)
 
         // ---- What sync knows ----
 
@@ -1008,6 +992,52 @@ class DesktopLibraryMirror(
             "chapter_reopened" to "AFTER UPDATE OF opened_at ON opened_history WHEN OLD.opened_at IS NOT NEW.opened_at " +
                 "AND $OF_LIBRARY_BOOK BEGIN ${note(RESUME, OPENED, "NEW", chapter = "NEW.chapter_url")} END",
         ).mapKeys { PREFIX + it.key }
+
+        /**
+         * Writes a chapter's read state as the app's reading-state protocol stores it, under a new
+         * intent revision: a command or reader bound to the old one is stale and prepares again.
+         */
+        private fun writeReadState(sql: SyncSql, key: ChapterKey, read: Boolean, firstReadAt: Long?) {
+            val where = "WHERE source_id = ? AND novel_url = ? AND chapter_url = ?"
+            val args = listOf(key.novel.sourceId, key.novel.url, key.url)
+            val old = sql.query("SELECT state FROM reading_states $where", args) {
+                runCatching { decodeReadingStateRecord(it.text(0)!!) }.getOrNull()
+            }.firstOrNull()
+            val value = ReadingCompletionState(key, if (read) ReadStatus.READ else ReadStatus.UNREAD, firstReadAt)
+            val record = old?.copy(intentRevision = old.intentRevision + 1, value = value, visual = null, audio = null)
+                ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, value)
+            sql.execute(
+                "INSERT INTO reading_states VALUES (?, ?, ?, ?) ON CONFLICT(source_id, novel_url, chapter_url) DO UPDATE SET state = excluded.state",
+                args + encodeReadingStateRecord(record),
+            )
+        }
+
+        /**
+         * A library book from another device got its first chapter list here: each of [urls] with no
+         * read state here takes the read state sync holds for it now, in the transaction that stores
+         * the list, so the book shows what was read at once. The [LISTED] note the list leaves still
+         * weighs the chapters with the next sync, which finds them equal and sends nothing new.
+         *
+         * Only while this computer syncs: records left from an account that signed out are not taken.
+         */
+        fun takeSyncedReadState(sql: SyncSql, key: NovelKey, urls: Collection<String>) {
+            if (!synced(key) || urls.isEmpty()) return
+            if (sql.query("SELECT 1 FROM sync_state WHERE id = 1") { it.long(0) }.isEmpty()) return
+            val inLibrary = sql.query(
+                "SELECT favorite FROM books WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
+            ) { it.long(0) == 1L }.firstOrNull() == true
+            if (!inLibrary) return
+            val listed = urls.toHashSet()
+            val here = sql.query(
+                "SELECT chapter_url FROM reading_states WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
+            ) { it.text(0)!! }.toHashSet()
+            sql.query(
+                "SELECT chapterUrl, read, firstReadAt FROM sync_chapter_states WHERE novelId = ? AND (read != 0 OR firstReadAt IS NOT NULL)",
+                listOf(SyncIds.novelId(key.sourceId, key.url)),
+            ) { Triple(it.text(0)!!, it.long(1) != 0L, it.long(2)) }
+                .filter { (url) -> url in listed && url !in here }
+                .forEach { (url, read, firstReadAt) -> writeReadState(sql, ChapterKey(key, url), read, firstReadAt) }
+        }
 
         /** An imported book stays on this computer, and so does a novel whose address the service would refuse. */
         private fun synced(key: NovelKey) = key.sourceId != ANDROID_LOCAL_SOURCE_ID && SyncLimits.url(key.url) != null

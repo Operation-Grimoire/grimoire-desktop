@@ -375,8 +375,15 @@ internal class LibraryUpdater(
     }
 
     /** The retry action on the issues list: one novel, whether or not it is in the library. */
-    suspend fun refreshOne(key: NovelKey): RefreshOutcome = runLock.withLock {
+    suspend fun refreshOne(key: NovelKey): RefreshOutcome = refreshOne(key, onlyUnlisted = false)
+
+    /**
+     * With [onlyUnlisted], a novel that has chapters by the time no update runs is skipped: the library
+     * update this waited for listed it, and the source is not asked twice.
+     */
+    suspend fun refreshOne(key: NovelKey, onlyUnlisted: Boolean): RefreshOutcome = runLock.withLock {
         val book = library.book(key) ?: return@withLock RefreshOutcome.Skipped
+        if (onlyUnlisted && book.chapters.isNotEmpty()) return@withLock RefreshOutcome.Skipped
         refresh(book, requireFavorite = false)
     }
 

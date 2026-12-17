@@ -213,6 +213,20 @@ export interface SavedBook {
   chapters?: Chapter[];
   /** Per-novel new-chapter settings. */
   alerts: NewChapterAlerts;
+  /** The open novel only: fetching its first chapter list, while it has none. */
+  chapterListing?: ChapterListing | null;
+}
+
+/** A novel opened with no chapters, such as one another device added: what fetching its first list came to. */
+export interface ChapterListing {
+  loading: boolean;
+  error: string | null;
+  /** The source answered and lists no chapters. */
+  empty: boolean;
+  /** The installed source is not one this app can list chapters of. */
+  unsupported: boolean;
+  /** What the device that added the novel called its source. */
+  sourceName: string | null;
 }
 
 export type ReaderPage =

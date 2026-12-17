@@ -194,6 +194,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             portableProgress = old?.portableProgress.orEmpty().filterKeys { it in urls },
         )
         db.putBook(metadata)
+        // A novel from another device shows what was read there as soon as its first list arrives, not a sync later.
+        if (old != null && old.favorite && old.chapters.isEmpty() && chapters.isNotEmpty()) {
+            DesktopLibraryMirror.takeSyncedReadState(JdbcSyncSql(db), key, urls)
+        }
         db.query("SELECT chapter_url FROM reading_states WHERE source_id=? AND novel_url=?", key.sourceId, key.url) { it.getString(1) }
             .filter { it !in urls }.forEach { url ->
                 db.execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", key.sourceId, key.url, url)
@@ -279,6 +283,14 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     @Synchronized internal fun setUpdateIssue(key: NovelKey, title: String, severity: UpdateIssueSeverity, message: String) {
         write { if (book(key)?.favorite == true) putIssue(key, title, severity, message, System.currentTimeMillis()) }
+    }
+
+    /** What the device that added the novel called its source, as sync holds it; null when sync has no name for it. */
+    @Synchronized internal fun syncedSourceName(key: NovelKey): String? {
+        database.verifyMarker()
+        return db.query("SELECT sourceName FROM sync_novels WHERE id=?",
+            io.grimoire.reading.sync.SyncIds.novelId(key.sourceId, key.url)) { it.getString(1) }
+            .firstOrNull()?.trim()?.takeIf(String::isNotEmpty)
     }
 
     @Synchronized internal fun clearUpdateIssue(key: NovelKey) {
