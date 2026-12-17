@@ -81,6 +81,9 @@ abstract class AndroidDesktopConvergence {
                 }.sorted()
         }
 
+        /** What the app does when a sync has written to the library ([ReaderModel.publishSyncedLibrary]). */
+        fun published() = library.foldBooks(library.respelledBooks())
+
         /** Its source gives a book its chapter list, as opening it or a library update does. */
         fun fetch(n: Int, chapters: IntRange) {
             for (c in chapters) chapter(n, c)
@@ -140,6 +143,71 @@ abstract class AndroidDesktopConvergence {
     }
 
     private val hourAgo = System.currentTimeMillis() - 3_600_000
+
+    // ---- Added from Browse on both ----
+
+    /**
+     * A source whose listing gives `/n/1` and whose details give `https://site.test/n/1`, as NovelBuddy's do.
+     * Android keys the novel by the listing. So does this desktop: added on both, it is one novel.
+     */
+    @Test fun aNovelAddedFromBrowseOnBothIsOneNovel() {
+        val android = android()
+        val desktop = Desktop()
+        val listed = android.save(novel(1))
+        for (c in 1..2) android.save(chapter(listed, c, read = c == 1, firstReadAt = if (c == 1) hourAgo else null))
+        // What the desktop stores for the listing, keyed as Android keys it.
+        desktop.library.remember(desktop.key(1), Novel("/n/1", "Novel 1", Language.EN, author = "Author 1",
+            thumbnailUrl = "https://covers.test/1"), listOf(1, 2).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) })
+        desktop.library.favorite(desktop.key(1), true)
+        desktop.setRead(1, 2, read = true, firstReadAt = hourAgo + 60_000)
+        assertEquals(SyncIds.novelId(SOURCE, "/n/1"), SyncIds.novelId(desktop.key(1).sourceId, desktop.key(1).url))
+
+        android.synced()
+        desktop.synced()
+        android.synced()
+        assertConverged(desktop, android, listOf(
+            "novel /n/1|null|null|null|null|Novel 1",
+            "chapter /n/1/c/1|1|$hourAgo", "chapter /n/1/c/2|1|${hourAgo + 60_000}",
+        ))
+    }
+
+    /**
+     * The same novel, added on Android from Browse and on an older desktop, which keyed it by the URL the
+     * source's details gave: two sync ids, so two novels on both apps. The desktop folds its copy into the
+     * listing's once sync brings that one: one novel again on both, with what each had read.
+     */
+    @Test fun anOlderDesktopCopyFoldsIntoTheOneAndroidAddedFromBrowse() {
+        val android = android()
+        val desktop = Desktop()
+        val listed = android.save(novel(1))
+        for (c in 1..3) android.save(chapter(listed, c, read = c == 1, firstReadAt = if (c == 1) hourAgo else null))
+        val shelf = desktop.category("Shelf", order = 3)
+        val inFull = desktop.saveRaw("https://site.test/n/1", "Novel 1", "Author 1", "https://covers.test/1",
+            category = shelf, rating = 7, chapters = listOf("/c/1", "/c/2", "/c/3"))
+        desktop.markRead(inFull, "/c/3", hourAgo + 60_000)
+        assertTrue(SyncIds.novelId(SOURCE, "/n/1") != SyncIds.novelId(inFull.sourceId, inFull.url))
+
+        android.synced()
+        desktop.synced()
+        android.synced()
+        // Before the fold: two novels on both.
+        assertEquals(listOf("/n/1", "https://site.test/n/1"),
+            android.database.sql.query("SELECT url FROM novels WHERE favorite = 1 ORDER BY url") { it.text(0) })
+
+        desktop.published()
+        desktop.synced()
+        android.synced()
+        desktop.synced()
+        assertNull(desktop.library.book(inFull))
+        assertConverged(desktop, android, listOf(
+            "novel /n/1|Shelf@3|7|null|null|Novel 1",
+            "category Shelf|3|0",
+            "chapter /n/1/c/1|1|$hourAgo", "chapter /n/1/c/2|0|null", "chapter /n/1/c/3|1|${hourAgo + 60_000}",
+        ))
+        // The older copy left the library on Android too; nothing folds again.
+        assertEquals(0L, android.long("SELECT favorite FROM novels WHERE url = 'https://site.test/n/1'"))
+        assertTrue(desktop.library.respelledBooks().isEmpty())
+    }
 
     // ---- First sync ----
 

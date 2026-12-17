@@ -202,5 +202,10 @@
   "extensions.moreActions": "Więcej akcji rozszerzeń",
   "updates.moreActions": "Więcej akcji aktualizacji",
   "history.recordShort": "Zapisuj",
-  "history.moreActions": "Więcej akcji historii"
+  "history.moreActions": "Więcej akcji historii",
+  "nu.notLinked": "Niepowiązane",
+  "detail.continueChapter": "Kontynuuj rozdz. {number}",
+  "detail.chapterFilter": "Pokaż rozdziały",
+  "detail.moreActions": "Więcej akcji powieści",
+  "nu.ratingLabel": "Ocena NovelUpdates {rating}"
 }

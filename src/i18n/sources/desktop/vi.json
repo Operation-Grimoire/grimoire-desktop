@@ -199,5 +199,10 @@
   "extensions.moreActions": "Thao tác tiện ích khác",
   "updates.moreActions": "Thao tác cập nhật khác",
   "history.recordShort": "Ghi lại",
-  "history.moreActions": "Thao tác lịch sử khác"
+  "history.moreActions": "Thao tác lịch sử khác",
+  "nu.notLinked": "Chưa liên kết",
+  "detail.continueChapter": "Đọc tiếp ch. {number}",
+  "detail.chapterFilter": "Hiển thị chương",
+  "detail.moreActions": "Thao tác truyện khác",
+  "nu.ratingLabel": "Đánh giá NovelUpdates {rating}"
 }

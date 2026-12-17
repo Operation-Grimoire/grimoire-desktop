@@ -719,8 +719,29 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             if (contents.nuLinks.isNotEmpty()) {
                 setSetting("nu_links", encodeNuLinks(mergeNuLinks(nuLinks(), contents.nuLinks)))
             }
-            RestoredLibrary(restored.mapTo(HashSet()) { it.key }, added, marked, contents.novels.size - restored.size)
+            // A backup from Android keys a Browse-added novel as its listing did; an older desktop copy folds into it.
+            val folded = foldRespelledBooks(db)
+            RestoredLibrary(restored.mapTo(HashSet()) { folded[it.key] ?: it.key }, added, marked, contents.novels.size - restored.size)
         }
+    }
+
+    /** Books stored under an old desktop spelling of a key another book has, each with that key ([respelledBooks]). */
+    @Synchronized internal fun respelledBooks(): Map<NovelKey, NovelKey> {
+        database.verifyMarker()
+        return db.respelledBooks()
+    }
+
+    /**
+     * Folds each book stored under a key of [pairs] into the book of the key it maps to, another spelling
+     * of the same novel ([foldBook]), in one transaction. A pair whose first book is gone is skipped.
+     */
+    @Synchronized internal fun foldBooks(pairs: Map<NovelKey, NovelKey>) {
+        database.verifyMarker()
+        // Nothing to fold writes nothing: sync looks again after every write.
+        val present = pairs.filterKeys { db.storedBook(it) != null }
+        if (present.isEmpty()) return
+        if (pendingPositions.isNotEmpty()) flush()
+        write(invalidatesPositionEligibility = true) { present.forEach { (from, into) -> db.foldBook(from, into) } }
     }
 
     /**

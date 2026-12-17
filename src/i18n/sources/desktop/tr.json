@@ -200,5 +200,10 @@
   "extensions.moreActions": "Diğer uzantı işlemleri",
   "updates.moreActions": "Diğer güncelleme işlemleri",
   "history.recordShort": "Kaydet",
-  "history.moreActions": "Diğer geçmiş işlemleri"
+  "history.moreActions": "Diğer geçmiş işlemleri",
+  "nu.notLinked": "Bağlı değil",
+  "detail.continueChapter": "Böl. {number} ile devam et",
+  "detail.chapterFilter": "Bölümleri göster",
+  "detail.moreActions": "Diğer roman işlemleri",
+  "nu.ratingLabel": "NovelUpdates puanı {rating}"
 }

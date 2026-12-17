@@ -199,5 +199,10 @@
   "extensions.moreActions": "更多擴充功能操作",
   "updates.moreActions": "更多更新操作",
   "history.recordShort": "記錄",
-  "history.moreActions": "更多歷史紀錄操作"
+  "history.moreActions": "更多歷史紀錄操作",
+  "nu.notLinked": "未連結",
+  "detail.continueChapter": "繼續第 {number} 章",
+  "detail.chapterFilter": "顯示章節",
+  "detail.moreActions": "更多小說操作",
+  "nu.ratingLabel": "NovelUpdates 評分 {rating}"
 }

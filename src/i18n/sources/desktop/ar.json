@@ -204,5 +204,10 @@
   "extensions.moreActions": "إجراءات أخرى للإضافات",
   "updates.moreActions": "إجراءات أخرى للتحديثات",
   "history.recordShort": "تسجيل",
-  "history.moreActions": "إجراءات أخرى للسجل"
+  "history.moreActions": "إجراءات أخرى للسجل",
+  "nu.notLinked": "غير مرتبطة",
+  "detail.continueChapter": "متابعة الفصل {number}",
+  "detail.chapterFilter": "عرض الفصول",
+  "detail.moreActions": "إجراءات أخرى للرواية",
+  "nu.ratingLabel": "تقييم NovelUpdates {rating}"
 }

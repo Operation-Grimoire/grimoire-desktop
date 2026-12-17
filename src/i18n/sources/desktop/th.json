@@ -199,5 +199,10 @@
   "extensions.moreActions": "การทำงานอื่นของส่วนขยาย",
   "updates.moreActions": "การทำงานอื่นของการอัปเดต",
   "history.recordShort": "บันทึก",
-  "history.moreActions": "การทำงานอื่นของประวัติ"
+  "history.moreActions": "การทำงานอื่นของประวัติ",
+  "nu.notLinked": "ยังไม่ได้เชื่อมโยง",
+  "detail.continueChapter": "อ่านต่อตอนที่ {number}",
+  "detail.chapterFilter": "แสดงตอน",
+  "detail.moreActions": "การทำงานอื่นของนิยาย",
+  "nu.ratingLabel": "คะแนน NovelUpdates {rating}"
 }

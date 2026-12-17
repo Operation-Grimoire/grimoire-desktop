@@ -68,6 +68,7 @@ class EpubSourceTest {
         } finally {
             System.getProperties().remove(CALLS)
             System.getProperties().remove(BYTES)
+            System.getProperties().remove(ASKED)
         }
     }
 
@@ -187,7 +188,11 @@ class EpubSourceTest {
         assertEquals(0, calls())
 
         model.listChapters(key, retry = true)
-        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        val downloaded = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }.book!!
+        // Keyed by the listing URL, as Android keys it; the book is asked for with the URL the details give.
+        assertEquals(key, downloaded.key)
+        assertEquals("/book/0", downloaded.chapters.first().url)
+        assertEquals("https://example.test/book", System.getProperties()[ASKED])
         // Opened again from Browse, the source's details do not undo what the EPUB gave the stored book.
         model.showBrowse()
         val browsing = model.await { !it.busy && it.view == View.BROWSE && it.novels.isNotEmpty() }
@@ -324,6 +329,7 @@ class EpubSourceTest {
     private companion object {
         const val CALLS = "epubsource.test.calls"
         const val BYTES = "epubsource.test.bytes"
+        const val ASKED = "epubsource.test.asked"
         const val PKG = "io.grimoire.extension.epubsourcefixture"
         val CHAPTERS = listOf("Opening" to "<p>It began.</p>", "The Cat" to """<p>A cat appeared.</p><img src="images/art.png"/>""",
             "Closing" to "<p>It ended.</p>")
@@ -386,10 +392,12 @@ class EpubSourceTest {
                     return page == 1 ? List.of(new Novel("/book", "Listed", Language.EN)) : List.of();
                 }
                 public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
-                    return new Novel(novel.getUrl(), "Listed", Language.EN, null, "Them", "About", List.of(), NovelStatus.COMPLETED);
+                    String url = novel.getUrl().startsWith("https://") ? novel.getUrl() : "https://example.test" + novel.getUrl();
+                    return new Novel(url, "Listed", Language.EN, null, "Them", "About", List.of(), NovelStatus.COMPLETED);
                 }
                 public Object getEpub(Novel novel, Continuation<? super byte[]> completion) {
                     ((AtomicInteger) System.getProperties().get("$CALLS")).incrementAndGet();
+                    System.getProperties().put("$ASKED", novel.getUrl());
                     return (byte[]) System.getProperties().get("$BYTES");
                 }
             }

@@ -202,5 +202,10 @@
   "extensions.moreActions": "Інші дії з розширеннями",
   "updates.moreActions": "Інші дії з оновленнями",
   "history.recordShort": "Запис",
-  "history.moreActions": "Інші дії з історією"
+  "history.moreActions": "Інші дії з історією",
+  "nu.notLinked": "Не зв’язано",
+  "detail.continueChapter": "Продовжити розд. {number}",
+  "detail.chapterFilter": "Показати розділи",
+  "detail.moreActions": "Інші дії з новелою",
+  "nu.ratingLabel": "Оцінка NovelUpdates {rating}"
 }
