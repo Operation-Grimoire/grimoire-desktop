@@ -4,8 +4,9 @@ import type { AutoBackupSettings, ReaderState } from "../api/types";
 import { rpc } from "../api/client";
 import { currentLang, t as translate, useI18n, type MessageKey } from "../i18n";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { OptionSelect } from "./OptionSelect";
 import { SettingRow } from "./SettingRow";
-import { ToggleSwitch } from "../views/HistoryView";
+import { ToggleSwitch } from "./ToggleSwitch";
 
 const AUTO_INTERVALS: { hours: number; label?: MessageKey }[] = [
   { hours: 6 },
@@ -163,18 +164,12 @@ function AutomaticBackups({ state }: { state: ReaderState }) {
         </SettingRow>
         {settings.enabled && (
           <SettingRow title={t("backup.frequency")} subtitle={t("backup.frequencySubtitle")}>
-            <select
-              aria-label={t("backup.frequencyAria")}
-              value={settings.intervalHours}
-              onChange={(e) => save({ intervalHours: Number(e.target.value) })}
-              className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-2 text-[12.5px] text-[var(--text-primary)]"
-            >
-              {intervals.map((i) => (
-                <option key={i.hours} value={i.hours}>
-                  {i.label}
-                </option>
-              ))}
-            </select>
+            <OptionSelect
+              label={t("backup.frequencyAria")}
+              value={String(settings.intervalHours)}
+              onChange={(value) => save({ intervalHours: Number(value) })}
+              options={intervals.map((i) => ({ value: String(i.hours), label: i.label }))}
+            />
           </SettingRow>
         )}
       </div>

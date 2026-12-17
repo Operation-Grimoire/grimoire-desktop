@@ -160,5 +160,11 @@
   "sourceSession.active": "Phiên đang hoạt động",
   "sourceSession.signedInHint": "Grimoire đang giữ cookie cho {site}: một lần đăng nhập hoặc kiểm tra trình duyệt đã vượt qua.",
   "sourceSession.optionLabel": "{source} · phiên đang hoạt động",
-  "sourceSession.clearNamed": "Xóa cookie của {source}"
+  "sourceSession.clearNamed": "Xóa cookie của {source}",
+  "nav.groupRead": "Đọc",
+  "nav.groupDiscover": "Khám phá",
+  "nav.onlineTitle": "Trực tuyến — nhấp để làm việc ngoại tuyến",
+  "library.viewMode": "Chế độ xem",
+  "library.moreActions": "Thao tác thư viện khác",
+  "settings.sections": "Các mục cài đặt"
 }

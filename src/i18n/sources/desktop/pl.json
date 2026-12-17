@@ -163,5 +163,11 @@
   "sourceSession.active": "Sesja aktywna",
   "sourceSession.signedInHint": "Grimoire przechowuje pliki cookie dla {site}: logowanie lub zaliczoną weryfikację przeglądarki.",
   "sourceSession.optionLabel": "{source} · sesja aktywna",
-  "sourceSession.clearNamed": "Wyczyść pliki cookie {source}"
+  "sourceSession.clearNamed": "Wyczyść pliki cookie {source}",
+  "nav.groupRead": "Czytaj",
+  "nav.groupDiscover": "Odkrywaj",
+  "nav.onlineTitle": "Online — kliknij, aby pracować offline",
+  "library.viewMode": "Widok",
+  "library.moreActions": "Więcej akcji biblioteki",
+  "settings.sections": "Sekcje ustawień"
 }

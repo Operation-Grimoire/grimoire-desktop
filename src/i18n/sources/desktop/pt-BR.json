@@ -161,5 +161,11 @@
   "sourceSession.active": "Sessão ativa",
   "sourceSession.signedInHint": "O Grimoire guarda cookies de {site}: um login ou uma verificação do navegador concluída.",
   "sourceSession.optionLabel": "{source} · sessão ativa",
-  "sourceSession.clearNamed": "Limpar os cookies de {source}"
+  "sourceSession.clearNamed": "Limpar os cookies de {source}",
+  "nav.groupRead": "Ler",
+  "nav.groupDiscover": "Descobrir",
+  "nav.onlineTitle": "On-line — clique para trabalhar off-line",
+  "library.viewMode": "Visualização",
+  "library.moreActions": "Mais ações da biblioteca",
+  "settings.sections": "Seções das configurações"
 }

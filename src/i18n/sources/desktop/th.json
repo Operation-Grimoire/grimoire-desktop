@@ -160,5 +160,11 @@
   "sourceSession.active": "เซสชันใช้งานอยู่",
   "sourceSession.signedInHint": "Grimoire เก็บคุกกี้ของ {site}: การลงชื่อเข้าใช้หรือการตรวจสอบเบราว์เซอร์ที่ผ่านแล้ว",
   "sourceSession.optionLabel": "{source} · เซสชันใช้งานอยู่",
-  "sourceSession.clearNamed": "ล้างคุกกี้ของ {source}"
+  "sourceSession.clearNamed": "ล้างคุกกี้ของ {source}",
+  "nav.groupRead": "อ่าน",
+  "nav.groupDiscover": "ค้นพบ",
+  "nav.onlineTitle": "ออนไลน์ — คลิกเพื่อทำงานแบบออฟไลน์",
+  "library.viewMode": "มุมมอง",
+  "library.moreActions": "การทำงานอื่นของคลัง",
+  "settings.sections": "หมวดการตั้งค่า"
 }

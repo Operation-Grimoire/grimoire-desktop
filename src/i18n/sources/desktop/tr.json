@@ -161,5 +161,11 @@
   "sourceSession.active": "Oturum etkin",
   "sourceSession.signedInHint": "Grimoire, {site} için çerez tutuyor: bir oturum açma veya geçilen bir tarayıcı doğrulaması.",
   "sourceSession.optionLabel": "{source} · oturum etkin",
-  "sourceSession.clearNamed": "{source} çerezlerini temizle"
+  "sourceSession.clearNamed": "{source} çerezlerini temizle",
+  "nav.groupRead": "Oku",
+  "nav.groupDiscover": "Keşfet",
+  "nav.onlineTitle": "Çevrimiçi — çevrimdışı çalışmak için tıklayın",
+  "library.viewMode": "Görünüm",
+  "library.moreActions": "Diğer kitaplık işlemleri",
+  "settings.sections": "Ayar bölümleri"
 }

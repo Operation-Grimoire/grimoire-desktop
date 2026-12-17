@@ -6,6 +6,7 @@ import { FALLBACK_VOICE_KEY, TTS_RATES, voiceKey, voicePatch } from "../utils/re
 import { PitchControls, PreviewButton } from "./ReadAloudBar";
 import { SettingRow } from "./SettingRow";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { OptionSelect } from "./OptionSelect";
 import { languageLabel, VoiceSelect } from "./VoiceSelect";
 import { useI18n } from "../i18n";
 
@@ -33,18 +34,13 @@ export function ReadAloudSection({ state }: { state: ReaderState }) {
 
       <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
         <SettingRow title={t("readAloud.speed")} subtitle={t("readAloud.speedSummary")}>
-          <select
-            aria-label={t("readAloud.speed")}
-            value={prefs.ttsRate}
-            onChange={(e) => updatePrefs({ ttsRate: Number(e.target.value) })}
-            className="h-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[12.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-          >
-            {TTS_RATES.map((r) => (
-              <option key={r} value={r} className="bg-[var(--bg-canvas)]">
-                {r}×
-              </option>
-            ))}
-          </select>
+          <OptionSelect
+            label={t("readAloud.speed")}
+            value={String(prefs.ttsRate)}
+            onChange={(value) => updatePrefs({ ttsRate: Number(value) })}
+            className="w-[96px] tabular-nums"
+            options={TTS_RATES.map((r) => ({ value: String(r), label: `${r}×` }))}
+          />
         </SettingRow>
         <SettingRow title={t("readAloud.pitch")} subtitle={t("readAloud.pitchSummary")}>
           <PitchControls
@@ -80,7 +76,7 @@ export function ReadAloudSection({ state }: { state: ReaderState }) {
                   lang={lang}
                   prefs={prefs}
                   onSelect={(uri) => updatePrefs(voicePatch(lang, uri, prefs))}
-                  className="h-8 w-[190px] text-[12.5px]"
+                  className="w-[190px]"
                 />
                 <PreviewButton
                   name={name}

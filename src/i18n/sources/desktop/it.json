@@ -161,5 +161,11 @@
   "sourceSession.active": "Sessione attiva",
   "sourceSession.signedInHint": "Grimoire conserva cookie per {site}: un accesso o una verifica del browser superata.",
   "sourceSession.optionLabel": "{source} · sessione attiva",
-  "sourceSession.clearNamed": "Cancella i cookie di {source}"
+  "sourceSession.clearNamed": "Cancella i cookie di {source}",
+  "nav.groupRead": "Leggi",
+  "nav.groupDiscover": "Scopri",
+  "nav.onlineTitle": "Online: fai clic per lavorare offline",
+  "library.viewMode": "Vista",
+  "library.moreActions": "Altre azioni della libreria",
+  "settings.sections": "Sezioni delle impostazioni"
 }

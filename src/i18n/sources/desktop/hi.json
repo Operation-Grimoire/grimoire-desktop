@@ -161,5 +161,11 @@
   "sourceSession.active": "सत्र सक्रिय",
   "sourceSession.signedInHint": "Grimoire के पास {site} की कुकीज़ हैं: एक साइन-इन या पास की गई ब्राउज़र जांच।",
   "sourceSession.optionLabel": "{source} · सत्र सक्रिय",
-  "sourceSession.clearNamed": "{source} की कुकीज़ साफ़ करें"
+  "sourceSession.clearNamed": "{source} की कुकीज़ साफ़ करें",
+  "nav.groupRead": "पढ़ें",
+  "nav.groupDiscover": "खोजें",
+  "nav.onlineTitle": "ऑनलाइन — ऑफ़लाइन काम करने के लिए क्लिक करें",
+  "library.viewMode": "दृश्य",
+  "library.moreActions": "लाइब्रेरी की और कार्रवाइयाँ",
+  "settings.sections": "सेटिंग्स अनुभाग"
 }
