@@ -188,5 +188,9 @@
   "chapterList.unsupportedBody": "このソースはデスクトップで章リストを提供していません。",
   "chapterList.localFile": "本のファイルがこのコンピューターにありません",
   "chapterList.localFileBody": "ここで読むには、このコンピューターで EPUB または TXT ファイルをインポートしてください。",
-  "chapterList.importBook": "本をインポート"
+  "chapterList.importBook": "本をインポート",
+  "nu.notLinked": "未リンク",
+  "detail.continueChapter": "第{number}話から続ける",
+  "detail.chapterFilter": "表示する章",
+  "detail.moreActions": "小説のその他の操作"
 }

@@ -189,5 +189,9 @@
   "chapterList.unsupportedBody": "Cette source ne fournit pas de liste de chapitres sur ordinateur.",
   "chapterList.localFile": "Le fichier du livre n'est pas sur cet ordinateur",
   "chapterList.localFileBody": "Importez le fichier EPUB ou TXT sur cet ordinateur pour le lire ici.",
-  "chapterList.importBook": "Importer un livre"
+  "chapterList.importBook": "Importer un livre",
+  "nu.notLinked": "Non lié",
+  "detail.continueChapter": "Reprendre ch. {number}",
+  "detail.chapterFilter": "Afficher les chapitres",
+  "detail.moreActions": "Autres actions du roman"
 }

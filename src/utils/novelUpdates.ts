@@ -30,6 +30,39 @@ export function shouldAutoLoad(link: NuLink | null, info: NuBookInfo | null, off
   return link !== null && info === null && !offline;
 }
 
+/** What the collapsed NovelUpdates bar says about a novel, in one line. */
+export type NuSummary =
+  | { kind: "loading" }
+  | { kind: "matched"; title: string; rating: number | null }
+  | { kind: "ambiguous" }
+  | { kind: "notFound" }
+  | { kind: "error"; message: string }
+  | { kind: "linked"; title: string }
+  | { kind: "notLinked" };
+
+export function nuSummary(link: NuLink | null, info: NuBookInfo | null): NuSummary {
+  switch (info?.status) {
+    case "LOADING":
+      return { kind: "loading" };
+    case "MATCHED":
+      if (info.series) return { kind: "matched", title: info.series.title, rating: info.series.rating };
+      break;
+    case "AMBIGUOUS":
+      return { kind: "ambiguous" };
+    case "NOT_FOUND":
+      return { kind: "notFound" };
+    case "ERROR":
+      return { kind: "error", message: info.error ?? "" };
+  }
+  return link ? { kind: "linked", title: link.title ?? link.slug } : { kind: "notLinked" };
+}
+
+/** A NovelUpdates rating as the compact "4.3" the collapsed bar shows. */
+export function shortRating(rating: number | null): string | null {
+  if (rating == null || !Number.isFinite(rating)) return null;
+  return rating.toLocaleString(currentLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
 /** Library novels linked to [slug], in library order. */
 export function linkedNovels(links: NuLink[], library: SavedBook[], slug: string): SavedBook[] {
   const keys = new Set(links.filter((l) => l.slug === slug).map((l) => `${l.sourceId}\u0000${l.novelUrl}`));

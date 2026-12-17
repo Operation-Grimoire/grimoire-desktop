@@ -188,5 +188,9 @@
   "chapterList.unsupportedBody": "이 소스는 데스크톱에서 챕터 목록을 제공하지 않습니다.",
   "chapterList.localFile": "이 컴퓨터에 책 파일이 없습니다",
   "chapterList.localFileBody": "여기에서 읽으려면 이 컴퓨터에서 EPUB 또는 TXT 파일을 가져오세요.",
-  "chapterList.importBook": "책 가져오기"
+  "chapterList.importBook": "책 가져오기",
+  "nu.notLinked": "연결되지 않음",
+  "detail.continueChapter": "{number}화 이어 읽기",
+  "detail.chapterFilter": "표시할 챕터",
+  "detail.moreActions": "소설 추가 작업"
 }

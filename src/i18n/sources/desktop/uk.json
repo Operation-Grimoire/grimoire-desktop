@@ -191,5 +191,9 @@
   "chapterList.unsupportedBody": "Це джерело не надає список розділів на комп'ютері.",
   "chapterList.localFile": "Файлу книги немає на цьому комп'ютері",
   "chapterList.localFileBody": "Імпортуйте файл EPUB або TXT на цьому комп'ютері, щоб читати його тут.",
-  "chapterList.importBook": "Імпортувати книгу"
+  "chapterList.importBook": "Імпортувати книгу",
+  "nu.notLinked": "Не пов’язано",
+  "detail.continueChapter": "Продовжити розд. {number}",
+  "detail.chapterFilter": "Показати розділи",
+  "detail.moreActions": "Інші дії з новелою"
 }

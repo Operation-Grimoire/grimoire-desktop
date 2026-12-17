@@ -189,5 +189,9 @@
   "chapterList.unsupportedBody": "यह स्रोत डेस्कटॉप पर अध्यायों की सूची नहीं देता।",
   "chapterList.localFile": "किताब की फ़ाइल इस कंप्यूटर पर नहीं है",
   "chapterList.localFileBody": "यहाँ पढ़ने के लिए इस कंप्यूटर पर EPUB या TXT फ़ाइल इंपोर्ट करें।",
-  "chapterList.importBook": "किताब इंपोर्ट करें"
+  "chapterList.importBook": "किताब इंपोर्ट करें",
+  "nu.notLinked": "लिंक नहीं है",
+  "detail.continueChapter": "अध्याय {number} जारी रखें",
+  "detail.chapterFilter": "अध्याय दिखाएँ",
+  "detail.moreActions": "उपन्यास की और कार्रवाइयाँ"
 }

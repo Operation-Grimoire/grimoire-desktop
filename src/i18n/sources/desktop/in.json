@@ -188,5 +188,9 @@
   "chapterList.unsupportedBody": "Sumber ini tidak menyediakan daftar bab di desktop.",
   "chapterList.localFile": "File buku tidak ada di komputer ini",
   "chapterList.localFileBody": "Impor file EPUB atau TXT di komputer ini untuk membacanya di sini.",
-  "chapterList.importBook": "Impor buku"
+  "chapterList.importBook": "Impor buku",
+  "nu.notLinked": "Belum ditautkan",
+  "detail.continueChapter": "Lanjutkan bab {number}",
+  "detail.chapterFilter": "Tampilkan bab",
+  "detail.moreActions": "Tindakan novel lainnya"
 }

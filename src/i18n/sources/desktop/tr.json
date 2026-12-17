@@ -189,5 +189,9 @@
   "chapterList.unsupportedBody": "Bu kaynak masaüstünde bölüm listesi sağlamıyor.",
   "chapterList.localFile": "Kitap dosyası bu bilgisayarda değil",
   "chapterList.localFileBody": "Burada okumak için EPUB veya TXT dosyasını bu bilgisayarda içe aktarın.",
-  "chapterList.importBook": "Kitap içe aktar"
+  "chapterList.importBook": "Kitap içe aktar",
+  "nu.notLinked": "Bağlı değil",
+  "detail.continueChapter": "Böl. {number} ile devam et",
+  "detail.chapterFilter": "Bölümleri göster",
+  "detail.moreActions": "Diğer roman işlemleri"
 }

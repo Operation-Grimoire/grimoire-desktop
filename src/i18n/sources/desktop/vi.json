@@ -188,5 +188,9 @@
   "chapterList.unsupportedBody": "Nguồn này không cung cấp danh sách chương trên máy tính.",
   "chapterList.localFile": "Tệp sách không có trên máy tính này",
   "chapterList.localFileBody": "Nhập tệp EPUB hoặc TXT trên máy tính này để đọc tại đây.",
-  "chapterList.importBook": "Nhập sách"
+  "chapterList.importBook": "Nhập sách",
+  "nu.notLinked": "Chưa liên kết",
+  "detail.continueChapter": "Đọc tiếp ch. {number}",
+  "detail.chapterFilter": "Hiển thị chương",
+  "detail.moreActions": "Thao tác truyện khác"
 }

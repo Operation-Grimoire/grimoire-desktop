@@ -188,5 +188,9 @@
   "chapterList.unsupportedBody": "此來源在桌面版不提供章節清單。",
   "chapterList.localFile": "這台電腦上沒有該書的檔案",
   "chapterList.localFileBody": "在這台電腦上匯入 EPUB 或 TXT 檔案即可在這裡閱讀。",
-  "chapterList.importBook": "匯入書籍"
+  "chapterList.importBook": "匯入書籍",
+  "nu.notLinked": "未連結",
+  "detail.continueChapter": "繼續第 {number} 章",
+  "detail.chapterFilter": "顯示章節",
+  "detail.moreActions": "更多小說操作"
 }

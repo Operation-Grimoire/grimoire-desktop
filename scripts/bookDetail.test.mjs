@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+import { en } from "../src/i18n/en.ts";
+import { nuSummary } from "../src/utils/novelUpdates.ts";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+const NEW_KEYS = ["nu.notLinked", "detail.continueChapter", "detail.chapterFilter", "detail.moreActions"];
+
+test("the new novel page strings exist and are translated everywhere", () => {
+  for (const key of NEW_KEYS) assert.ok(key in en, `${key} is not in en.ts`);
+  assert.match(en["detail.continueChapter"], /\{number\}/);
+  const locales = readdirSync(new URL("../src/i18n/locales", import.meta.url)).filter((f) => f.endsWith(".json"));
+  assert.equal(locales.length, 18);
+  for (const file of locales) {
+    const catalog = JSON.parse(read(`src/i18n/locales/${file}`));
+    const missing = NEW_KEYS.filter((k) => !catalog[k]?.trim());
+    assert.deepEqual(missing, [], `${file} is missing strings`);
+    assert.match(catalog["detail.continueChapter"], /\{number\}/, `${file} drops the chapter number`);
+  }
+});
+
+const link = { sourceId: "1", novelUrl: "a", slug: "lantern", title: "The Lantern", linkedAt: 1 };
+const info = (status, extra = {}) => ({ sourceId: "1", novelUrl: "a", status, error: null, series: null, candidates: [], ...extra });
+
+test("the collapsed NovelUpdates bar sums the section up in one line", () => {
+  assert.deepEqual(nuSummary(null, null), { kind: "notLinked" });
+  assert.deepEqual(nuSummary(link, null), { kind: "linked", title: "The Lantern" });
+  assert.deepEqual(nuSummary({ ...link, title: null }, null), { kind: "linked", title: "lantern" });
+  assert.deepEqual(nuSummary(link, info("LOADING")), { kind: "loading" });
+  assert.deepEqual(nuSummary(null, info("AMBIGUOUS")), { kind: "ambiguous" });
+  assert.deepEqual(nuSummary(null, info("NOT_FOUND")), { kind: "notFound" });
+  assert.deepEqual(nuSummary(link, info("ERROR", { error: "Timed out" })), { kind: "error", message: "Timed out" });
+  assert.deepEqual(nuSummary(link, info("MATCHED", { series: { title: "Lantern Keeper", rating: 4.3 } })), {
+    kind: "matched",
+    title: "Lantern Keeper",
+    rating: 4.3,
+  });
+  // A match without its series falls back to the stored link.
+  assert.deepEqual(nuSummary(link, info("MATCHED")), { kind: "linked", title: "The Lantern" });
+});
+
+test("the NovelUpdates section is collapsed by default and remembers being opened", () => {
+  const prefs = read("src/utils/desktopPrefs.ts");
+  assert.match(prefs, /novelUpdatesSectionOpen: boolean;/);
+  assert.match(prefs, /novelUpdatesSectionOpen: false,/);
+  // Only an explicit true opens it, so old or damaged prefs stay collapsed.
+  assert.match(prefs, /novelUpdatesSectionOpen: rec\.novelUpdatesSectionOpen === true,/);
+  const section = read("src/components/NovelUpdatesSection.tsx");
+  assert.match(section, /from "@\/components\/ui\/collapsible"/);
+  assert.match(section, /const open = prefs\.novelUpdatesSectionOpen;/);
+  assert.match(section, /open=\{open\}\s+onOpenChange=\{\(next\) => setPrefs\(\{ novelUpdatesSectionOpen: next \}\)\}/);
+  // Collapsed, the bar still shows the summary line and its quick actions.
+  assert.match(section, /\{!open && line && \(/);
+  assert.match(section, /\{open \? full : quick\}/);
+});
+
+test("the novel page runs on the Radix primitives with a desktop action hierarchy", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  assert.doesNotMatch(view, /<select\b/, "BookDetailView still renders a native <select>");
+  assert.match(view, /<OptionSelect\s+size="sm"\s+label=\{t\("detail\.sortChapters"\)\}/);
+  assert.match(view, /<OptionSelect\s+label=\{t\("detail\.fieldStatus"\)\}/);
+  assert.match(view, /<ToggleGroup\s+type="single"/);
+  // One filled primary action in the hero.
+  assert.equal([...view.matchAll(/variant="primary"\s+size="lg"/g)].length, 1);
+  // Rare actions live in the header's overflow menu.
+  const overflow = view.slice(view.indexOf("overflow={"), view.indexOf("<div\n        ref={scrollRef}"));
+  for (const key of ["detail.editMetadataCover", "detail.exportEpub", "detail.migrateToAnother", "detail.shareCard", "detail.openInBrowserWindow", "common.openInBrowser", "detail.copySourceUrl"]) {
+    assert.ok(overflow.includes(`t("${key}")`), `${key} is not in the overflow menu`);
+  }
+  // The library control holds the shelf choice and removal.
+  assert.match(view, /<DropdownMenuRadioGroup[\s\S]+?setBookCategory[\s\S]+?library\.removeFromLibrary/);
+});
+
+test("selection replaces the chapter toolbar instead of floating a second bar", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  assert.match(view, /\{selectMode \? \(\s+<div\s+role="region"\s+aria-label=\{t\("detail\.selectionRegion"\)\}/);
+  assert.doesNotMatch(view, /fixed bottom-5/);
+});
+
+test("chapter row actions appear on hover and on keyboard focus", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  assert.match(view, /const reveal = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";/);
+});
+
+test("the chapter listing from #62 is kept as it was", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  assert.match(view, /const listEmpty = listInput \? chapterListEmpty\(listInput\) : null;/);
+  assert.match(view, /const askForList = listInput \? shouldListChapters\(listInput\) : false;/);
+  assert.match(view, /if \(askForList\) askForChapters\(false\);/);
+  assert.match(view, /<ChapterListEmptyState\s+empty=\{listEmpty\}\s+onRetry=\{\(\) => askForChapters\(true\)\}/);
+  assert.match(view, /function ChapterListEmptyState\(/);
+});
+
+test("the novel page files use logical sides so RTL mirrors", () => {
+  for (const file of ["src/views/BookDetailView.tsx", "src/components/NovelUpdatesSection.tsx", "src/components/NewChapterAlertsButton.tsx"]) {
+    const physical = [...read(file).matchAll(/(?<![\w-])-?(?:ml|mr|pl|pr|left|right|border-l|border-r|rounded-l|rounded-r)-[\w[.]+|\btext-(?:left|right)\b/g)];
+    assert.deepEqual(physical.map((m) => m[0]), [], `${file} uses physical left/right utilities`);
+  }
+});

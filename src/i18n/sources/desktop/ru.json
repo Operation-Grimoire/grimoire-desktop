@@ -191,5 +191,9 @@
   "chapterList.unsupportedBody": "Этот источник не предоставляет список глав на компьютере.",
   "chapterList.localFile": "Файла книги нет на этом компьютере",
   "chapterList.localFileBody": "Импортируйте файл EPUB или TXT на этом компьютере, чтобы читать его здесь.",
-  "chapterList.importBook": "Импортировать книгу"
+  "chapterList.importBook": "Импортировать книгу",
+  "nu.notLinked": "Не связано",
+  "detail.continueChapter": "Продолжить гл. {number}",
+  "detail.chapterFilter": "Показать главы",
+  "detail.moreActions": "Другие действия с новеллой"
 }
