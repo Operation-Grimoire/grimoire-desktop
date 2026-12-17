@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, Eye, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, Eye, Pin, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
 import type { BrowseMode, BrowseSource, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -10,7 +10,6 @@ import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
 import { NovelQuickViewSheet } from "../components/NovelQuickViewSheet";
 import { SourceWebMenu } from "../components/SourceWebMenu";
-import { SourceSessionBadge } from "../components/SourceSession";
 import { SourcePicker, ALL_SOURCES } from "../components/SourcePicker";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -106,7 +105,6 @@ export function BrowseView({
         right={
           state.sources.length > 0 ? (
             <div className="flex items-center gap-1.5">
-              {currentSource && <SourceSessionBadge sources={[currentSource]} />}
               {currentSource && <SourceWebMenu source={currentSource} offline={state.offline} />}
               {currentSource?.configurable && (
                 <IconButton
@@ -123,9 +121,8 @@ export function BrowseView({
                   aria-pressed={currentSourcePinned}
                   data-tour="browse-pin"
                   onClick={togglePinCurrentSource}
-                  className={currentSourcePinned ? "bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent" : undefined}
                 >
-                  {currentSourcePinned ? <PinOff /> : <Pin />}
+                  <Pin className={currentSourcePinned ? "fill-current" : undefined} />
                 </IconButton>
               )}
               <span className="flex" data-tour="browse-sources">

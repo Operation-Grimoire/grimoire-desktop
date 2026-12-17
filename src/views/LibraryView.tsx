@@ -67,7 +67,6 @@ import { useToast } from "../components/Toast";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { CARD_SIZE_MIN_PX, useDesktopPrefs, type CardSizePreset, type DesktopPrefs } from "../utils/desktopPrefs";
 import {
-  LIBRARY_ADULT_FILTERS,
   LIBRARY_SORTS,
   LIBRARY_STATUSES,
   LIBRARY_TYPES,
@@ -77,11 +76,12 @@ import {
   cycleStatus,
   filterLibrary,
   inLibraryTab,
+  nextTriState,
   ratingRangeActive,
+  savedTriState,
   statusState,
   totalOf,
   unreadOf,
-  type LibraryAdultFilter,
   type LibrarySort,
   type LibraryStatus,
   type LibraryTab,
@@ -98,7 +98,6 @@ const TYPE_LABELS: Record<LibraryTypeFilter, MessageKey> = {
   EPUB: "library.typeEpub",
   TXT: "library.typeTxt",
 };
-const ADULT_LABELS: Record<LibraryAdultFilter, MessageKey> = { ANY: "library.adultAny", HIDE: "library.adultHide", ONLY: "library.adultOnly" };
 const STATUS_LABELS: Record<LibraryStatus, MessageKey> = {
   ONGOING: "status.ongoing",
   COMPLETED: "status.completed",
@@ -154,9 +153,10 @@ function readLibraryView() {
       sortAsc: saved.sortAsc === true,
       unreadOnly: saved.unreadOnly === true,
       downloadedOnly: saved.downloadedOnly === true,
-      notifyOnly: saved.notifyOnly === true,
-      autoDownloadOnly: saved.autoDownloadOnly === true,
-      adultFilter: LIBRARY_ADULT_FILTERS.find((value) => value === saved.adultFilter) ?? "ANY",
+      // Older saves kept these two as switches, and 18+ as ONLY or HIDE.
+      notify: savedTriState(saved.notify, saved.notifyOnly === true ? "INCLUDE" : "ANY"),
+      autoDownload: savedTriState(saved.autoDownload, saved.autoDownloadOnly === true ? "INCLUDE" : "ANY"),
+      adult: savedTriState(saved.adult, saved.adultFilter === "ONLY" ? "INCLUDE" : saved.adultFilter === "HIDE" ? "EXCLUDE" : "ANY"),
       // Older saves kept one status and a minimum rating; they become an include list and a range.
       statusInclude: Array.isArray(saved.statusInclude) ? statusList(saved.statusInclude) : statusList([saved.statusFilter]),
       statusExclude: statusList(saved.statusExclude),
@@ -189,9 +189,9 @@ export function LibraryView({
   const [sortAsc, setSortAsc] = useState(savedView?.sortAsc ?? false);
   const [unreadOnly, setUnreadOnly] = useState(savedView?.unreadOnly ?? false);
   const [downloadedOnly, setDownloadedOnly] = useState(savedView?.downloadedOnly ?? false);
-  const [notifyOnly, setNotifyOnly] = useState(savedView?.notifyOnly ?? false);
-  const [autoDownloadOnly, setAutoDownloadOnly] = useState(savedView?.autoDownloadOnly ?? false);
-  const [adultFilter, setAdultFilter] = useState<LibraryAdultFilter>(savedView?.adultFilter ?? "ANY");
+  const [notify, setNotify] = useState<TriState>(savedView?.notify ?? "ANY");
+  const [autoDownload, setAutoDownload] = useState<TriState>(savedView?.autoDownload ?? "ANY");
+  const [adult, setAdult] = useState<TriState>(savedView?.adult ?? "ANY");
   const [statusInclude, setStatusInclude] = useState<string[]>(savedView?.statusInclude ?? []);
   const [statusExclude, setStatusExclude] = useState<string[]>(savedView?.statusExclude ?? []);
   const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>(savedView?.typeFilter ?? "ALL");
@@ -329,9 +329,9 @@ export function LibraryView({
         sortAsc,
         unreadOnly,
         downloadedOnly,
-        notifyOnly,
-        autoDownloadOnly,
-        adultFilter,
+        notify,
+        autoDownload,
+        adult,
         statusInclude,
         statusExclude,
         typeFilter,
@@ -349,9 +349,9 @@ export function LibraryView({
     sortAsc,
     unreadOnly,
     downloadedOnly,
-    notifyOnly,
-    autoDownloadOnly,
-    adultFilter,
+    notify,
+    autoDownload,
+    adult,
     statusInclude,
     statusExclude,
     typeFilter,
@@ -376,9 +376,9 @@ export function LibraryView({
   const activeFilterCount =
     (unreadOnly ? 1 : 0) +
     (downloadedOnly ? 1 : 0) +
-    (notifyOnly ? 1 : 0) +
-    (autoDownloadOnly ? 1 : 0) +
-    (adultFilter !== "ANY" ? 1 : 0) +
+    (notify !== "ANY" ? 1 : 0) +
+    (autoDownload !== "ANY" ? 1 : 0) +
+    (adult !== "ANY" ? 1 : 0) +
     (statusInclude.length + statusExclude.length > 0 ? 1 : 0) +
     (typeFilter !== "ALL" ? 1 : 0) +
     (sourceFilter !== "ALL" ? 1 : 0) +
@@ -389,6 +389,7 @@ export function LibraryView({
     () => new Set(state.sources.filter((s) => s.adult).map((s) => s.sourceId)),
     [state.sources],
   );
+  const epubSourceIds = useMemo(() => new Set(state.sources.filter((s) => s.epub).map((s) => s.sourceId)), [state.sources]);
   const includeHiddenInAll = desktopPrefs.includeHiddenInAll;
   const includeLocked = desktopPrefs.includeLockedInTotals;
   const tabCount = (tab: LibraryTab) =>
@@ -403,16 +404,17 @@ export function LibraryView({
         includeLockedInTotals: includeLocked,
         unreadOnly,
         downloadedOnly,
-        notifyOnly,
-        autoDownloadOnly,
+        notify,
+        autoDownload,
         statusInclude,
         statusExclude,
         type: typeFilter,
         source: sourceFilter,
         ratingMin,
         ratingMax,
-        adult: adultFilter,
+        adult,
         adultSourceIds,
+        epubSourceIds,
         query,
         sort: sortBy,
         ascending: sortAsc,
@@ -425,25 +427,26 @@ export function LibraryView({
       includeLocked,
       unreadOnly,
       downloadedOnly,
-      notifyOnly,
-      autoDownloadOnly,
+      notify,
+      autoDownload,
       statusInclude,
       statusExclude,
       typeFilter,
       sourceFilter,
       ratingMin,
       ratingMax,
-      adultFilter,
+      adult,
       adultSourceIds,
+      epubSourceIds,
       query,
       sortBy,
       sortAsc,
     ],
   );
 
-  /** EPUB follows Android's EPUB badge toggle; TXT books keep their plain label. */
-  const localBadge = (book: SavedBook): "EPUB" | "TXT" | null => {
-    const type = bookType(book);
+  /** EPUB follows Android's EPUB badge toggle, for imports and whole-book sources; TXT books keep their plain label. */
+  const formatBadge = (book: SavedBook): "EPUB" | "TXT" | null => {
+    const type = bookType(book, epubSourceIds);
     if (type === "EPUB") return desktopPrefs.showEpubBadge ? "EPUB" : null;
     return type === "TXT" ? "TXT" : null;
   };
@@ -467,9 +470,9 @@ export function LibraryView({
   const resetAllFilters = () => {
     setUnreadOnly(false);
     setDownloadedOnly(false);
-    setNotifyOnly(false);
-    setAutoDownloadOnly(false);
-    setAdultFilter("ANY");
+    setNotify("ANY");
+    setAutoDownload("ANY");
+    setAdult("ANY");
     setStatusInclude([]);
     setStatusExclude([]);
     setTypeFilter("ALL");
@@ -685,8 +688,6 @@ export function LibraryView({
                       <div className="flex flex-wrap gap-1.5">
                         <FilterChip label={t("library.filterUnread")} active={unreadOnly} onClick={() => setUnreadOnly((v) => !v)} />
                         <FilterChip label={t("library.filterDownloaded")} active={downloadedOnly} onClick={() => setDownloadedOnly((v) => !v)} />
-                        <FilterChip label={t("library.filterNotifications")} active={notifyOnly} onClick={() => setNotifyOnly((v) => !v)} />
-                        <FilterChip label={t("library.filterAutoDownload")} active={autoDownloadOnly} onClick={() => setAutoDownloadOnly((v) => !v)} />
                       </div>
 
                       <ToggleGroup
@@ -703,19 +704,13 @@ export function LibraryView({
                         ))}
                       </ToggleGroup>
 
-                      <ToggleGroup
-                        type="single"
-                        size="sm"
-                        value={adultFilter}
-                        onValueChange={(v) => v && setAdultFilter(v as LibraryAdultFilter)}
-                        className="-mt-2 w-full"
-                      >
-                        {LIBRARY_ADULT_FILTERS.map((a) => (
-                          <ToggleGroupItem key={a} value={a} className="flex-1">
-                            {t(ADULT_LABELS[a])}
-                          </ToggleGroupItem>
-                        ))}
-                      </ToggleGroup>
+                      <FilterSection title={t("library.alertsContent")} hint={t("library.statusHint")}>
+                        <div className="flex flex-wrap gap-1.5">
+                          <TriStateChip label={t("library.filterNotifications")} state={notify} onClick={() => setNotify(nextTriState)} />
+                          <TriStateChip label={t("library.filterAutoDownload")} state={autoDownload} onClick={() => setAutoDownload(nextTriState)} />
+                          <TriStateChip label={t("library.filterAdult")} state={adult} onClick={() => setAdult(nextTriState)} />
+                        </div>
+                      </FilterSection>
 
                       <FilterSection
                         title={t("library.yourRating")}
@@ -849,7 +844,7 @@ export function LibraryView({
                         <Eye />
                         {t("library.displayBadges")}
                       </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="w-56">
+                      <DropdownMenuSubContent className="w-72">
                         <DropdownMenuRadioGroup
                           value={desktopPrefs.cardSize}
                           onValueChange={(cardSize) => updateDesktopPrefs({ cardSize: cardSize as CardSizePreset })}
@@ -994,7 +989,7 @@ export function LibraryView({
                   totalChapters={book.totalChapters}
                   readCount={book.readCount}
                   userRating={desktopPrefs.showRatingBadge ? book.userRating : null}
-                  localType={localBadge(book)}
+                  format={formatBadge(book)}
                   selectable={selectMode}
                   selected={isSelected}
                   onClick={() => (selectMode ? toggleBookSelected(book) : openBook(book))}
@@ -1015,7 +1010,7 @@ export function LibraryView({
               const img = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
               const total = totalOf(book, includeLocked);
               const unread = unreadOf(book, includeLocked);
-              const local = localBadge(book);
+              const format = formatBadge(book);
               const pct = total > 0 ? Math.min(100, Math.round((book.readCount / total) * 100)) : 0;
               return (
                 <div
@@ -1068,9 +1063,9 @@ export function LibraryView({
                   </button>
 
                   <div className="flex shrink-0 items-center gap-2">
-                    {local && (
+                    {format && (
                       <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-                        {local}
+                        {format}
                       </span>
                     )}
                     {desktopPrefs.showRatingBadge && book.userRating != null && (

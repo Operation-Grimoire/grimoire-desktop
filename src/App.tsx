@@ -16,7 +16,7 @@ import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
-import { WindowControls } from "./components/WindowControls";
+import { WindowDragBar, WindowFrame } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
 import { GuidedTourHost } from "./components/GuidedTour";
@@ -40,9 +40,11 @@ const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], 
 
 export default function App() {
   return (
-    <UiProviders>
-      <AppShell />
-    </UiProviders>
+    <WindowFrame>
+      <UiProviders>
+        <AppShell />
+      </UiProviders>
+    </WindowFrame>
   );
 }
 
@@ -425,12 +427,7 @@ function AppShell() {
   if (fatalError) {
     return (
       <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-        <div
-          data-tauri-drag-region
-          className="flex h-[48px] shrink-0 items-center justify-end px-3"
-        >
-          <WindowControls />
-        </div>
+        <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
           <h1 className="mt-3 text-[16px] font-semibold">{t("engine.couldNotStart")}</h1>
@@ -474,12 +471,7 @@ function AppShell() {
   if (!state) {
     return (
       <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
-        <div
-          data-tauri-drag-region
-          className="flex h-[48px] shrink-0 items-center justify-end px-3"
-        >
-          <WindowControls />
-        </div>
+        <WindowDragBar />
         <div
           data-tauri-drag-region
           className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]"

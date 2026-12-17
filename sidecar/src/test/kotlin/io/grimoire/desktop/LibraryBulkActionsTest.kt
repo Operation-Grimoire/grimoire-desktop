@@ -5,6 +5,11 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncEdit
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -105,6 +110,45 @@ class LibraryBulkActionsTest {
                 assertNull(state.error)
                 assertEquals(1, commits.get())
                 assertTrue(checkNotNull(state.book).readChapters.isEmpty())
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    /** A bulk mark is the user's own choice, so sync sends it, in incognito too; a novel already in that state sends nothing. */
+    @Test
+    fun syncSendsWhatABulkMarkChanged() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.add(first)
+            lib.add(second)
+            val database = DesktopSyncDatabase(lib)
+            val mirror = DesktopLibraryMirror()
+            database.transaction { mirror.install(it) }
+            val store = SqlSyncStore(database, mirror)
+            store.transaction { saveState(SyncState("owner", "dev_a")) }
+            val stamp = Hlc(1, 0, "dev_b")
+            var seq = 0L
+            // Sends what is queued, and stores the read states as the service would return them.
+            suspend fun sentReads() = store.transaction {
+                val sent = queued(0, 1_000)
+                dequeue(sent.map { it.position })
+                sent.map { it.edit }.filterIsInstance<SyncEdit.PutChapterState>().mapNotNull { edit ->
+                    val read = edit.read?.read ?: return@mapNotNull null
+                    put(SyncRecord.ChapterState(edit.chapterId, edit.novelId, edit.chapterUrl, read, 1L, seq = ++seq, hlc = stamp), 1)
+                    edit.chapterUrl to read
+                }
+            }
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                sentReads()
+                model.setHistoryRecording(false)
+                model.settle { bulkMarkBooksRead(listOf(first), true) }
+                assertEquals(listOf("/first/c/1" to true, "/first/c/2" to true), sentReads())
+                model.settle { bulkMarkBooksRead(listOf(first), true) }
+                assertEquals(emptyList<Pair<String, Boolean>>(), sentReads())
+                model.settle { bulkMarkBooksRead(listOf(first, second), false) }
+                assertEquals(listOf("/first/c/1" to false, "/first/c/2" to false), sentReads())
             } finally {
                 model.close()
             }

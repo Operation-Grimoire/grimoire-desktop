@@ -48,6 +48,13 @@ test("text on filled accent and destructive buttons meets WCAG AA", () => {
   }
 });
 
+test("the signed-in dot on the header's website button meets the 3:1 non-text minimum", () => {
+  for (const { mode, palette, tokens } of combos) {
+    const ratio = contrast(tokens["--accent"], tokens["--bg-canvas"]);
+    assert.ok(ratio >= 3, `${palette} ${mode.name}: --accent on --bg-canvas is ${ratio.toFixed(2)}:1`);
+  }
+});
+
 test("text keeps its hierarchy: primary > secondary > muted on every surface", () => {
   for (const { mode, palette, tokens } of combos) {
     for (const bg of BACKGROUNDS) {

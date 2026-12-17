@@ -8,6 +8,8 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  ExternalLink,
+  Globe,
   Check,
   CheckCircle2,
   CircleCheck,
@@ -39,11 +41,14 @@ import type {
   ReaderTextAlign,
   DesktopReaderSettings,
 } from "../api/types";
-import { coverUrl, rpc } from "../api/client";
-import { WindowControls } from "../components/WindowControls";
+import { coverUrl, openExternalUrl, rpc } from "../api/client";
+import { openSourceBrowser } from "../api/sourceBrowser";
+import { platform } from "../utils/platform";
+import { WindowControls, useTrafficLights } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { sourcePage } from "../utils/sourcePage";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
@@ -53,6 +58,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -311,6 +317,7 @@ export function ReaderView({
   const speech = useReadAloud();
   const ttsOpen = Boolean(speech?.open);
 
+  const lights = useTrafficLights();
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
@@ -638,6 +645,9 @@ export function ReaderView({
 
   if (!book || !chapter) return null;
 
+  const webPage = sourcePage(chapter.webUrl, state.sources.find((s) => s.sourceId === book.sourceId), chapter.name);
+  const webWindow = webPage?.browser;
+
   const bookPercent =
     ordered.length > 0 && currentIdx >= 0
       ? Math.round(((currentIdx + chapterPercent / 100) / ordered.length) * 100)
@@ -727,6 +737,8 @@ export function ReaderView({
           chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
         }`}
         style={{
+          paddingLeft: lights ? 76 : undefined,
+          paddingRight: platform === "windows" ? 0 : undefined,
           backgroundColor: palette.barBg,
           borderBottom: `1px solid ${palette.border}`,
         }}
@@ -916,6 +928,24 @@ export function ReaderView({
                   {allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
                 </DropdownMenuItem>
               )}
+              {webPage && (
+                <>
+                  <DropdownMenuSeparator />
+                  {webWindow && (
+                    <DropdownMenuItem
+                      disabled={state.offline}
+                      onSelect={() => void openSourceBrowser(webWindow).catch((err) => showToast(String(err), "error"))}
+                    >
+                      <Globe />
+                      {t("detail.openInBrowserWindow")}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => void openExternalUrl(webPage.url).catch(() => {})}>
+                    <ExternalLink />
+                    {t("common.openInBrowser")}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -928,9 +958,8 @@ export function ReaderView({
           >
             {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
           </button>
-
-          <WindowControls tone={palette.controlTone} />
         </div>
+        <WindowControls tone={palette.controlTone} />
       </header>
 
       {/* Virtualized slide-over Table of Contents drawer */}

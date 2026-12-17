@@ -23,11 +23,10 @@ import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
 import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
+import { useTrafficLights } from "./WindowControls";
+import { platform } from "../utils/platform";
 
-const MOD_KEY =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
-    ? "Cmd"
-    : "Ctrl";
+const MOD_KEY = platform === "macos" ? "Cmd" : "Ctrl";
 
 interface SidebarProps {
   state: ReaderState;
@@ -52,6 +51,7 @@ export function Sidebar({
   onSetOffline,
 }: SidebarProps) {
   const { t, dir } = useI18n();
+  const lights = useTrafficLights() && dir === "ltr";
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const installedCount = state.extensionRows.filter(
@@ -79,14 +79,22 @@ export function Sidebar({
       {/* Brand header — native window drag region */}
       <div
         data-tauri-drag-region
-        className={cn("flex h-[52px] shrink-0 items-center", compact ? "justify-center" : "gap-2.5 px-1.5")}
+        className={cn(
+          "flex h-[52px] shrink-0 items-center",
+          compact ? "justify-center" : "gap-2.5 px-1.5",
+          // 12px sidebar padding + 64px clears the native buttons. Compact
+          // leaves this entire row empty, with the expand toggle below it.
+          lights && !compact && "ps-16",
+        )}
       >
-        <div
-          data-tauri-drag-region
-          className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"
-        >
-          <BookOpen className="size-4 stroke-[2]" />
-        </div>
+        {!lights && (
+          <div
+            data-tauri-drag-region
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"
+          >
+            <BookOpen className="size-4 stroke-[2]" />
+          </div>
+        )}
         {!compact && (
           <>
             <span data-tauri-drag-region className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
@@ -142,6 +150,20 @@ export function Sidebar({
             active={activeSection === "HISTORY"}
             onClick={() => onNavigate("HISTORY")}
           />
+          {state.downloadQueue && (
+            <SidebarItem
+              icon={Download}
+              label={t("nav.downloads")}
+              tourId="downloads"
+              shortcut={shortcutFor("DOWNLOADS")}
+              side={tipSide}
+              compact={compact}
+              count={state.downloadQueue.queued}
+              alert={Boolean(state.downloadQueue.failed)}
+              active={activeSection === "DOWNLOADS"}
+              onClick={() => onNavigate("DOWNLOADS")}
+            />
+          )}
         </NavGroup>
 
         <NavGroup label={t("nav.groupDiscover")} compact={compact}>
@@ -178,23 +200,6 @@ export function Sidebar({
             onClick={() => onNavigate("EXTENSIONS")}
           />
         </NavGroup>
-
-        {state.downloadQueue && (
-          <NavGroup compact={compact}>
-            <SidebarItem
-              icon={Download}
-              label={t("nav.downloads")}
-              tourId="downloads"
-              shortcut={shortcutFor("DOWNLOADS")}
-              side={tipSide}
-              compact={compact}
-              count={state.downloadQueue.queued}
-              alert={Boolean(state.downloadQueue.failed)}
-              active={activeSection === "DOWNLOADS"}
-              onClick={() => onNavigate("DOWNLOADS")}
-            />
-          </NavGroup>
-        )}
       </nav>
 
       <AppUpdateButton update={appUpdate} variant={compact ? "sidebar-compact" : "sidebar"} />
@@ -251,18 +256,18 @@ function NavGroup({
   first = false,
   children,
 }: {
-  label?: string;
+  label: string;
   compact: boolean;
   first?: boolean;
   children: ReactNode;
 }) {
   return (
     <div role="group" aria-label={label} className={cn("flex flex-col gap-0.5", !first && "mt-3")}>
-      {compact
-        ? !first && <div aria-hidden className="mx-2 mb-1.5 h-px bg-border" />
-        : label && (
-            <div className="px-2.5 pb-1 text-caption font-semibold tracking-wide text-faint uppercase">{label}</div>
-          )}
+      {compact ? (
+        !first && <div aria-hidden className="mx-2 mb-1.5 h-px bg-border" />
+      ) : (
+        <div className="px-2.5 pb-1 text-caption font-semibold tracking-wide text-faint uppercase">{label}</div>
+      )}
       {children}
     </div>
   );
