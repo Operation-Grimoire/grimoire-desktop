@@ -208,5 +208,13 @@
   "nu.ratingLabel": "NovelUpdates puanı {rating}",
   "detail.sortNumber": "Bölüm no.",
   "detail.sortDate": "Yüklenme tarihi",
-  "detail.sortChapters": "Bölümleri sırala"
+  "detail.sortChapters": "Bölümleri sırala",
+  "downloads.filterAria": "İndirme durumuna göre filtrele",
+  "downloads.moreActions": "Diğer indirme işlemleri",
+  "downloads.cancelSelected": "İndirmeleri iptal et",
+  "downloads.read": "Oku",
+  "downloads.readNamed": "{title} oku",
+  "downloads.deleteNamed": "{title} sil",
+  "queue.paused": "Duraklatıldı",
+  "queue.clearFailed": "Başarısızları temizle"
 }

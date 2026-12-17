@@ -94,7 +94,8 @@
   "queue.failedCount": {
     "other": "{count}개 실패"
   },
-  "queue.filterAll": "전체",
+  "queue.paused": "일시중지됨",
+  "queue.clearFailed": "실패 항목 지우기",
   "queue.filterQueued": "대기 중",
   "queue.filterFailed": "실패",
   "queue.downloadFailed": "다운로드 실패",
@@ -105,6 +106,30 @@
   "queue.removeNamed": "{title} 삭제",
   "queue.cancelNamed": "{title} 취소",
   "queue.parallel": "동시 다운로드",
+  "queue.parallelHint": "한 번에 다운로드할 챕터 수",
+  "downloads.empty": "다운로드 없음",
+  "downloads.noFilterMatches": "선택한 필터와 일치하는 다운로드가 없어요.",
+  "downloads.filterAria": "다운로드 상태로 필터링",
+  "downloads.filterDownloading": "다운로드 중",
+  "downloads.filterDone": "완료",
+  "downloads.countDownloaded": {
+    "other": "{count}개 다운로드됨"
+  },
+  "downloads.countDownloading": {
+    "other": "{count}개 다운로드 중"
+  },
+  "downloads.pause": "일시정지",
+  "downloads.resume": "재개",
+  "downloads.settings": "다운로드 설정",
+  "downloads.moreActions": "다운로드 추가 작업",
+  "downloads.cancelSelected": "다운로드 취소",
+  "downloads.expand": "펼치기",
+  "downloads.collapse": "접기",
+  "downloads.openNovel": "소설 열기",
+  "downloads.openNamed": "{title} 열기",
+  "downloads.read": "읽기",
+  "downloads.readNamed": "{title} 읽기",
+  "downloads.deleteNamed": "{title} 삭제",
   "filters.title": "필터",
   "filters.titleField": "제목",
   "filters.any": "전체",

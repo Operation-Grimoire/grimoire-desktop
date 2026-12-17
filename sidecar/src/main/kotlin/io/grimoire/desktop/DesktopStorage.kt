@@ -49,12 +49,13 @@ fun desktopReaderModel(
     startScheduler: Boolean = false,
     cacheImages: suspend (List<io.grimoire.api.model.novel.NovelPage>) -> Unit = {},
     cachedImage: (String) -> EpubImage? = { null },
+    removeImages: (Set<String>) -> Unit = {},
     challenges: BrowserChallenges? = null,
     novelUpdatesClient: NovelUpdatesClient = NovelUpdatesClient.http(),
 ): ReaderModel =
     ReaderModel(library, hostApi, networkEnabled, ChapterLoader(SavedChapterRepository(DesktopSavedChapterDao(library))),
         LibraryRepository(DesktopLibraryDao(library)), extensions = extensions,
-        startScheduler = startScheduler, cacheImages = cacheImages, cachedImage = cachedImage,
+        startScheduler = startScheduler, cacheImages = cacheImages, cachedImage = cachedImage, removeImages = removeImages,
         challenges = challenges, novelUpdatesClient = novelUpdatesClient).also { it.startDownloads() }
 
 class DesktopDownloadDao(private val library: LocalLibrary, private val queueId: Long? = null) : DownloadDao {

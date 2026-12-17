@@ -210,5 +210,13 @@
   "nu.ratingLabel": "Ocena NovelUpdates {rating}",
   "detail.sortNumber": "Nr rozdziału",
   "detail.sortDate": "Data przesłania",
-  "detail.sortChapters": "Sortuj rozdziały"
+  "detail.sortChapters": "Sortuj rozdziały",
+  "downloads.filterAria": "Filtruj według stanu pobierania",
+  "downloads.moreActions": "Więcej akcji pobierania",
+  "downloads.cancelSelected": "Anuluj pobieranie",
+  "downloads.read": "Czytaj",
+  "downloads.readNamed": "Czytaj {title}",
+  "downloads.deleteNamed": "Usuń {title}",
+  "queue.paused": "Wstrzymano",
+  "queue.clearFailed": "Wyczyść nieudane"
 }

@@ -207,5 +207,13 @@
   "nu.ratingLabel": "Rating NovelUpdates {rating}",
   "detail.sortNumber": "Nomor bab",
   "detail.sortDate": "Tanggal unggah",
-  "detail.sortChapters": "Urutkan bab"
+  "detail.sortChapters": "Urutkan bab",
+  "downloads.filterAria": "Filter menurut status unduhan",
+  "downloads.moreActions": "Tindakan unduhan lainnya",
+  "downloads.cancelSelected": "Batalkan unduhan",
+  "downloads.read": "Baca",
+  "downloads.readNamed": "Baca {title}",
+  "downloads.deleteNamed": "Hapus {title}",
+  "queue.paused": "Dijeda",
+  "queue.clearFailed": "Hapus yang gagal"
 }

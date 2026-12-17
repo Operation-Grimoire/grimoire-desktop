@@ -94,7 +94,8 @@
   "queue.failedCount": {
     "other": "ล้มเหลว {count}"
   },
-  "queue.filterAll": "ทั้งหมด",
+  "queue.paused": "หยุดชั่วคราว",
+  "queue.clearFailed": "ล้างรายการที่ล้มเหลว",
   "queue.filterQueued": "อยู่ในคิว",
   "queue.filterFailed": "ล้มเหลว",
   "queue.downloadFailed": "ดาวน์โหลดไม่สำเร็จ",
@@ -105,6 +106,30 @@
   "queue.removeNamed": "นำ {title} ออก",
   "queue.cancelNamed": "ยกเลิก {title}",
   "queue.parallel": "ดาวน์โหลดพร้อมกัน",
+  "queue.parallelHint": "จำนวนตอนที่ดาวน์โหลดพร้อมกัน",
+  "downloads.empty": "ไม่มีการดาวน์โหลด",
+  "downloads.noFilterMatches": "ไม่มีการดาวน์โหลดที่ตรงกับตัวกรองที่เลือก",
+  "downloads.filterAria": "กรองตามสถานะการดาวน์โหลด",
+  "downloads.filterDownloading": "กำลังดาวน์โหลด",
+  "downloads.filterDone": "เสร็จแล้ว",
+  "downloads.countDownloaded": {
+    "other": "ดาวน์โหลดแล้ว {count}"
+  },
+  "downloads.countDownloading": {
+    "other": "กำลังดาวน์โหลด {count}"
+  },
+  "downloads.pause": "หยุดชั่วคราว",
+  "downloads.resume": "ดำเนินการต่อ",
+  "downloads.settings": "การตั้งค่าการดาวน์โหลด",
+  "downloads.moreActions": "การทำงานอื่นของการดาวน์โหลด",
+  "downloads.cancelSelected": "ยกเลิกการดาวน์โหลด",
+  "downloads.expand": "ขยาย",
+  "downloads.collapse": "ยุบ",
+  "downloads.openNovel": "เปิดนิยาย",
+  "downloads.openNamed": "เปิด {title}",
+  "downloads.read": "อ่าน",
+  "downloads.readNamed": "อ่าน {title}",
+  "downloads.deleteNamed": "ลบ {title}",
   "filters.title": "ตัวกรอง",
   "filters.titleField": "ชื่อเรื่อง",
   "filters.any": "อะไรก็ได้",

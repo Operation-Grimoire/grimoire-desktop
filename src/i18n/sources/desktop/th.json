@@ -207,5 +207,13 @@
   "nu.ratingLabel": "คะแนน NovelUpdates {rating}",
   "detail.sortNumber": "หมายเลขตอน",
   "detail.sortDate": "วันที่อัปโหลด",
-  "detail.sortChapters": "จัดเรียงตอน"
+  "detail.sortChapters": "จัดเรียงตอน",
+  "downloads.filterAria": "กรองตามสถานะการดาวน์โหลด",
+  "downloads.moreActions": "การทำงานอื่นของการดาวน์โหลด",
+  "downloads.cancelSelected": "ยกเลิกการดาวน์โหลด",
+  "downloads.read": "อ่าน",
+  "downloads.readNamed": "อ่าน {title}",
+  "downloads.deleteNamed": "ลบ {title}",
+  "queue.paused": "หยุดชั่วคราว",
+  "queue.clearFailed": "ล้างรายการที่ล้มเหลว"
 }

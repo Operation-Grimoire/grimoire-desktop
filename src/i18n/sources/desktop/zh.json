@@ -207,5 +207,13 @@
   "nu.ratingLabel": "NovelUpdates 评分 {rating}",
   "detail.sortNumber": "章节编号",
   "detail.sortDate": "上传日期",
-  "detail.sortChapters": "章节排序"
+  "detail.sortChapters": "章节排序",
+  "downloads.filterAria": "按下载状态筛选",
+  "downloads.moreActions": "更多下载操作",
+  "downloads.cancelSelected": "取消下载",
+  "downloads.read": "阅读",
+  "downloads.readNamed": "阅读 {title}",
+  "downloads.deleteNamed": "删除 {title}",
+  "queue.paused": "已暂停",
+  "queue.clearFailed": "清除失败项"
 }

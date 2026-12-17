@@ -84,6 +84,7 @@ fun main(args: Array<String>) {
     val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
         cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
+        removeImages = coverProxy::removeImages,
         challenges = platform.challenges)
     options["--extension"]?.let { model.load(Paths.get(it)) }
 
@@ -381,11 +382,21 @@ private fun dispatchMethod(
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
         "showUpdates" -> model.showUpdates()
         "showDownloads" -> model.showDownloads()
-        "showDownloadPage" -> model.showDownloadPage(params.getInt("page"))
+        "openDownloadChapters" -> model.openDownloadChapters(params.novelKeys("books").toSet())
+        "openDownloadedBook" -> model.openDownloadedBook(NovelKey(params.sourceId(), params.getString("novelUrl")))
+        "readDownload" -> model.readDownload(
+            ChapterKey(NovelKey(params.sourceId(), params.getString("novelUrl")), params.getString("chapterUrl")),
+        )
+        "cancelDownloads" -> {
+            val states = params.getJSONArray("states").map { DownloadState.valueOf(it.toString()) }.toSet()
+            model.cancelDownloads(params.downloadTargets(), states)
+        }
+        "retryDownloads" -> model.retryDownloads(params.downloadTargets())
+        "moveDownloadsToTop" -> model.moveDownloadsToTop(params.downloadTargets())
+        "deleteDownloaded" -> model.deleteDownloaded(params.downloadTargets())
         "pauseDownloads" -> model.pauseDownloads(params.getBoolean("paused"))
         "setDownloadConcurrency" -> model.setDownloadConcurrency(params.getInt("count"))
         "cancelQueuedDownload" -> model.cancelQueuedDownload(params.getLong("id"))
-        "moveQueuedDownloadToTop" -> model.moveQueuedDownloadToTop(params.getLong("id"))
         "retryQueuedDownload" -> model.retryQueuedDownload(params.getLong("id"))
         "retryAllFailedDownloads" -> model.retryAllFailedDownloads()
         "clearFailedDownloads" -> model.clearFailedDownloads()
@@ -926,6 +937,7 @@ private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObje
                 .put("status", item.status.name)
                 .put("error", item.error ?: JSONObject.NULL)
         })))
+    .put("downloads", downloads?.let { novels -> JSONArray(novels.map { it.toJson() }) } ?: JSONObject.NULL)
     .put("lastLibraryUpdate", lastLibraryUpdate?.let { s ->
         JSONObject()
             .put("finishedAt", s.finishedAt)
@@ -1067,6 +1079,36 @@ private fun JSONObject.novelKeys(name: String): List<NovelKey> =
     getJSONArray(name).let { array ->
         (0 until array.length()).map { i -> array.getJSONObject(i).let { NovelKey(it.sourceId(), it.getString("novelUrl")) } }
     }
+
+/** `targets: [{sourceId, novelUrl, chapterUrls?}, …]`; without `chapterUrls` a target covers the whole novel. */
+private fun JSONObject.downloadTargets(): List<DownloadTarget> =
+    getJSONArray("targets").let { array ->
+        (0 until array.length()).map { i ->
+            val target = array.getJSONObject(i)
+            val urls = target.optJSONArray("chapterUrls")?.let { list -> (0 until list.length()).mapTo(HashSet()) { list.getString(it) } }
+            DownloadTarget(NovelKey(target.sourceId(), target.getString("novelUrl")), urls)
+        }
+    }
+
+private fun NovelDownloads.toJson(): JSONObject {
+    val novel = book.effectiveNovel()
+    return JSONObject()
+        .put("sourceId", book.key.sourceId.toString())
+        .put("novelUrl", book.key.url)
+        .put("title", novel.title)
+        .put("thumbnailUrl", novel.thumbnailUrl ?: JSONObject.NULL)
+        .put("counts", JSONObject()
+            .put("DOWNLOADING", counts.downloading)
+            .put("QUEUED", counts.queued)
+            .put("DOWNLOADED", counts.downloaded)
+            .put("FAILED", counts.failed))
+        .put("chapters", chapters?.let { rows ->
+            JSONArray(rows.map { row ->
+                JSONObject().put("url", row.url).put("name", row.name).put("state", row.state.name)
+                    .apply { row.error?.let { put("error", it) } }
+            })
+        } ?: JSONObject.NULL)
+}
 
 private fun Novel.toJson(): JSONObject = JSONObject()
     .put("url", url)
@@ -1243,6 +1285,22 @@ internal class CoverProxyServer(
             }
         }
         check(failed == 0) { "Could not remove $failed cached cover file${if (failed == 1) "" else "s"}" }
+    }
+
+    /** Removes the stored copies of [urls], except any being stored right now. */
+    fun removeImages(urls: Set<String>) {
+        for (hash in urls.map(::sha256)) {
+            synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+                if (inFlightHashes.containsKey(hash)) return@synchronized
+                try {
+                    Files.deleteIfExists(cacheDir.resolve("$hash.bin"))
+                    Files.deleteIfExists(cacheDir.resolve("$hash.mime"))
+                } catch (failure: java.io.IOException) {
+                    // The chapter is gone already; clearing the cover cache removes what is left.
+                    System.getLogger("ChapterDownload").log(System.Logger.Level.WARNING, "Could not remove a chapter illustration", failure)
+                }
+            }
+        }
     }
 
     private fun readImage(url: String, fetch: Boolean = true, withSession: Boolean = false): Image {

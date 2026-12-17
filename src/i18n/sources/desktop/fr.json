@@ -208,5 +208,13 @@
   "nu.ratingLabel": "Note NovelUpdates : {rating}",
   "detail.sortNumber": "N° de chapitre",
   "detail.sortDate": "Date de mise en ligne",
-  "detail.sortChapters": "Trier les chapitres"
+  "detail.sortChapters": "Trier les chapitres",
+  "downloads.filterAria": "Filtrer par état de téléchargement",
+  "downloads.moreActions": "Autres actions de téléchargement",
+  "downloads.cancelSelected": "Annuler les téléchargements",
+  "downloads.read": "Lire",
+  "downloads.readNamed": "Lire {title}",
+  "downloads.deleteNamed": "Supprimer {title}",
+  "queue.paused": "En pause",
+  "queue.clearFailed": "Effacer les échecs"
 }

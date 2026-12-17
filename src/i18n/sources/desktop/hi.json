@@ -208,5 +208,13 @@
   "nu.ratingLabel": "NovelUpdates रेटिंग {rating}",
   "detail.sortNumber": "अध्याय संख्या",
   "detail.sortDate": "अपलोड तिथि",
-  "detail.sortChapters": "अध्याय क्रमबद्ध करें"
+  "detail.sortChapters": "अध्याय क्रमबद्ध करें",
+  "downloads.filterAria": "डाउनलोड स्थिति से फ़िल्टर करें",
+  "downloads.moreActions": "डाउनलोड की और कार्रवाइयाँ",
+  "downloads.cancelSelected": "डाउनलोड रद्द करें",
+  "downloads.read": "पढ़ें",
+  "downloads.readNamed": "{title} पढ़ें",
+  "downloads.deleteNamed": "{title} हटाएँ",
+  "queue.paused": "रुका हुआ",
+  "queue.clearFailed": "विफल हटाएँ"
 }

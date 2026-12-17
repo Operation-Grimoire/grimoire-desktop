@@ -208,5 +208,13 @@
   "nu.ratingLabel": "Valutazione NovelUpdates {rating}",
   "detail.sortNumber": "N. capitolo",
   "detail.sortDate": "Data di caricamento",
-  "detail.sortChapters": "Ordina capitoli"
+  "detail.sortChapters": "Ordina capitoli",
+  "downloads.filterAria": "Filtra per stato del download",
+  "downloads.moreActions": "Altre azioni sui download",
+  "downloads.cancelSelected": "Annulla download",
+  "downloads.read": "Leggi",
+  "downloads.readNamed": "Leggi {title}",
+  "downloads.deleteNamed": "Elimina {title}",
+  "queue.paused": "In pausa",
+  "queue.clearFailed": "Rimuovi non riusciti"
 }

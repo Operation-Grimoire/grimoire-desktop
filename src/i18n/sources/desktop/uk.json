@@ -210,5 +210,13 @@
   "nu.ratingLabel": "Оцінка NovelUpdates {rating}",
   "detail.sortNumber": "Номер розділу",
   "detail.sortDate": "Дата завантаження",
-  "detail.sortChapters": "Сортувати розділи"
+  "detail.sortChapters": "Сортувати розділи",
+  "downloads.filterAria": "Фільтр за станом завантаження",
+  "downloads.moreActions": "Інші дії із завантаженнями",
+  "downloads.cancelSelected": "Скасувати завантаження",
+  "downloads.read": "Читати",
+  "downloads.readNamed": "Читати {title}",
+  "downloads.deleteNamed": "Видалити {title}",
+  "queue.paused": "Призупинено",
+  "queue.clearFailed": "Прибрати невдалі"
 }

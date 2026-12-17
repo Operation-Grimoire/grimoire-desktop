@@ -207,5 +207,13 @@
   "nu.ratingLabel": "NovelUpdates 평점 {rating}",
   "detail.sortNumber": "챕터 번호",
   "detail.sortDate": "업로드 날짜",
-  "detail.sortChapters": "챕터 정렬"
+  "detail.sortChapters": "챕터 정렬",
+  "downloads.filterAria": "다운로드 상태로 필터링",
+  "downloads.moreActions": "다운로드 추가 작업",
+  "downloads.cancelSelected": "다운로드 취소",
+  "downloads.read": "읽기",
+  "downloads.readNamed": "{title} 읽기",
+  "downloads.deleteNamed": "{title} 삭제",
+  "queue.paused": "일시중지됨",
+  "queue.clearFailed": "실패 항목 지우기"
 }

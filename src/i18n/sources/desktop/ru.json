@@ -210,5 +210,13 @@
   "nu.ratingLabel": "Оценка NovelUpdates {rating}",
   "detail.sortNumber": "Номер главы",
   "detail.sortDate": "Дата загрузки",
-  "detail.sortChapters": "Сортировать главы"
+  "detail.sortChapters": "Сортировать главы",
+  "downloads.filterAria": "Фильтр по состоянию загрузки",
+  "downloads.moreActions": "Другие действия с загрузками",
+  "downloads.cancelSelected": "Отменить загрузки",
+  "downloads.read": "Читать",
+  "downloads.readNamed": "Читать {title}",
+  "downloads.deleteNamed": "Удалить {title}",
+  "queue.paused": "Приостановлено",
+  "queue.clearFailed": "Убрать неудачные"
 }

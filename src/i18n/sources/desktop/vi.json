@@ -207,5 +207,13 @@
   "nu.ratingLabel": "Đánh giá NovelUpdates {rating}",
   "detail.sortNumber": "Số chương",
   "detail.sortDate": "Ngày đăng",
-  "detail.sortChapters": "Sắp xếp chương"
+  "detail.sortChapters": "Sắp xếp chương",
+  "downloads.filterAria": "Lọc theo trạng thái tải xuống",
+  "downloads.moreActions": "Thao tác tải xuống khác",
+  "downloads.cancelSelected": "Hủy các lượt tải xuống",
+  "downloads.read": "Đọc",
+  "downloads.readNamed": "Đọc {title}",
+  "downloads.deleteNamed": "Xóa {title}",
+  "queue.paused": "Đã tạm dừng",
+  "queue.clearFailed": "Xóa mục thất bại"
 }

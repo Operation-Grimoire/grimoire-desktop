@@ -212,5 +212,13 @@
   "nu.ratingLabel": "تقييم NovelUpdates {rating}",
   "detail.sortNumber": "رقم الفصل",
   "detail.sortDate": "تاريخ الرفع",
-  "detail.sortChapters": "ترتيب الفصول"
+  "detail.sortChapters": "ترتيب الفصول",
+  "downloads.filterAria": "التصفية حسب حالة التنزيل",
+  "downloads.moreActions": "إجراءات تنزيل أخرى",
+  "downloads.cancelSelected": "إلغاء التنزيلات",
+  "downloads.read": "قراءة",
+  "downloads.readNamed": "قراءة {title}",
+  "downloads.deleteNamed": "حذف {title}",
+  "queue.paused": "متوقف مؤقتًا",
+  "queue.clearFailed": "مسح الفاشلة"
 }

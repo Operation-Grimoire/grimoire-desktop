@@ -207,5 +207,13 @@
   "nu.ratingLabel": "NovelUpdates の評価 {rating}",
   "detail.sortNumber": "章番号",
   "detail.sortDate": "アップロード日",
-  "detail.sortChapters": "章を並べ替え"
+  "detail.sortChapters": "章を並べ替え",
+  "downloads.filterAria": "ダウンロード状況で絞り込む",
+  "downloads.moreActions": "ダウンロードのその他の操作",
+  "downloads.cancelSelected": "ダウンロードをキャンセル",
+  "downloads.read": "読む",
+  "downloads.readNamed": "{title}を読む",
+  "downloads.deleteNamed": "{title}を削除",
+  "queue.paused": "一時停止中",
+  "queue.clearFailed": "失敗したものを消去"
 }

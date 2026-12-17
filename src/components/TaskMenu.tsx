@@ -208,7 +208,7 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
             )}
             {state.downloadQueue && (state.downloadQueue.queued > 0 || state.downloadQueue.failed > 0) && (
               <div className="space-y-2 border-t border-border px-3 py-2.5">
-                <DownloadQueuePanel state={state} compact />
+                <DownloadQueuePanel state={state} />
                 <button type="button" className="text-[12px] text-accent hover:underline"
                   onClick={() => { setOpen(false); onOpenDownloads(); }}>
                   {t("tasks.openDownloads")}
