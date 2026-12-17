@@ -261,6 +261,7 @@ export const en = {
   "github.disabled": "This build has no OAuth client ID",
   "github.denied": "Authorization was denied",
   "github.expired": "Code expired before authorization completed",
+  "hidden.biometricFallback": "Biometric verification didn’t finish. Enter your PIN to unlock.",
   "privacy.reports": "Local crash reports",
   "github.hint": "Sign in to raise the GitHub API rate limit for extensions.",
   "github.storage": "Secure storage is unavailable.",

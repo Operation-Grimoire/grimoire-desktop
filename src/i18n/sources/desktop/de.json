@@ -1,4 +1,5 @@
 {
+  "hidden.biometricFallback": "Die biometrische Prüfung wurde nicht abgeschlossen. Gib zum Entsperren deine PIN ein.",
   "privacy.reports": "Lokale Absturzberichte",
   "github.hint": "Melde dich an, um das GitHub-API-Limit für Erweiterungen zu erhöhen.",
   "github.storage": "Sicherer Speicher ist nicht verfügbar.",

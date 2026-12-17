@@ -151,6 +151,7 @@
   "github.disabled": "Questa build non ha un client ID OAuth",
   "github.denied": "Autorizzazione negata",
   "github.expired": "Il codice è scaduto prima del completamento dell’autorizzazione",
+  "hidden.biometricFallback": "Verifica biometrica non completata. Inserisci il PIN per sbloccare.",
   "privacy.reports": "Rapporti sugli arresti anomali locali",
   "github.hint": "Accedi per aumentare il limite di richieste API di GitHub per le estensioni.",
   "github.storage": "Archivio sicuro non disponibile.",

@@ -1,4 +1,5 @@
 {
+  "hidden.biometricFallback": "La vérification biométrique n’a pas abouti. Saisissez votre code PIN pour déverrouiller.",
   "privacy.reports": "Rapports de plantage locaux",
   "github.hint": "Connectez-vous pour augmenter le quota de requêtes à l’API GitHub pour les extensions.",
   "github.storage": "Le stockage sécurisé est indisponible.",

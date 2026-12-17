@@ -70,7 +70,7 @@ internal class Diagnostics(
                 while (reports.length() > 0) reports.remove(0)
                 persist()
             }
-            "uiCrash" -> crash("UI", uiTrace(params.optString("stack")))
+            "uiCrash" -> uiTrace(params.optString("stack")).takeIf { it.isNotEmpty() }?.let { crash("UI", it) }
         }
         return JSONObject().put("configured", configured).put("analytics", enabled("analytics"))
             .put("crashes", enabled("crashes")).put("reports", JSONArray(reports.toString()))

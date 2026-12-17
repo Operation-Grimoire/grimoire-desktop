@@ -162,6 +162,7 @@
   "github.disabled": "Ta kompilacja nie ma identyfikatora klienta OAuth",
   "github.denied": "Odmówiono autoryzacji",
   "github.expired": "Kod wygasł przed zakończeniem autoryzacji",
+  "hidden.biometricFallback": "Nie ukończono weryfikacji biometrycznej. Wpisz PIN, aby odblokować.",
   "privacy.reports": "Lokalne raporty o awariach",
   "github.hint": "Zaloguj się, aby zwiększyć limit żądań API GitHub dla rozszerzeń.",
   "github.storage": "Bezpieczny magazyn jest niedostępny.",

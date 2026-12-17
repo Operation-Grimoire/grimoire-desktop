@@ -129,6 +129,7 @@
   "github.disabled": "Bản dựng này không có OAuth client ID",
   "github.denied": "Yêu cầu ủy quyền đã bị từ chối",
   "github.expired": "Mã đã hết hạn trước khi ủy quyền hoàn tất",
+  "hidden.biometricFallback": "Xác minh sinh trắc học chưa hoàn tất. Nhập mã PIN để mở khóa.",
   "privacy.reports": "Báo cáo sự cố cục bộ",
   "github.hint": "Đăng nhập để tăng giới hạn yêu cầu API GitHub cho tiện ích mở rộng.",
   "github.storage": "Không có bộ nhớ bảo mật.",

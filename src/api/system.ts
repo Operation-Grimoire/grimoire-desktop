@@ -7,6 +7,7 @@ export function query<T>(method: string, params: Record<string, unknown> = {}) {
 
 export function reportCrash(error: unknown) {
   const stack = uiLocations(error);
+  if (!stack) return;
   void query("uiCrash", { stack }).catch(() => {});
 }
 

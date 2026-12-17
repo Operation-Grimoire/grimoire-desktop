@@ -1,4 +1,5 @@
 {
+  "hidden.biometricFallback": "生物识别验证未完成。请输入 PIN 码解锁。",
   "privacy.reports": "本地崩溃报告",
   "github.hint": "登录以提高扩展的 GitHub API 请求上限。",
   "github.storage": "安全存储不可用。",

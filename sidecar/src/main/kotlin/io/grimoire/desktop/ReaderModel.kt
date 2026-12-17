@@ -447,9 +447,14 @@ class ReaderModel(
         downloadWorker.wake()
     }
 
-    internal fun verifiedShelfUnlock(verification: ShelfVerification, challenge: String) = operate {
-        check(verification.consume(challenge))
-        publishCategories { it.copy(hiddenShelvesUnlocked = true) }
+    // The native prompt can outlast an operation. Consume even a refused challenge and
+    // acknowledge the RPC only after publishing, so callers can reliably offer the PIN.
+    internal fun verifiedShelfUnlock(verification: ShelfVerification, challenge: String) {
+        synchronized(operationLock) {
+            check(verification.consume(challenge))
+            check(!closing.get() && !replacingLibrary && !state.value.busy)
+            publishCategories { it.copy(hiddenShelvesUnlocked = true, error = null) }
+        }
         downloadWorker.wake()
     }
 

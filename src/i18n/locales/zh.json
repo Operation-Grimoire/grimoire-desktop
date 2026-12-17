@@ -129,6 +129,7 @@
   "github.disabled": "此版本未配置 OAuth 客户端 ID",
   "github.denied": "授权被拒绝",
   "github.expired": "授权完成前验证码已过期",
+  "hidden.biometricFallback": "生物识别验证未完成。请输入 PIN 码解锁。",
   "privacy.reports": "本地崩溃报告",
   "github.hint": "登录以提高扩展的 GitHub API 请求上限。",
   "github.storage": "安全存储不可用。",

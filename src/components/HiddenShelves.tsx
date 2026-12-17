@@ -105,7 +105,7 @@ export function useHiddenShelves(state: ReaderState) {
               setPrompting(true);
               const verified = await invoke<boolean>("biometric_authenticate", { reason: t("hidden.unlock") }).catch(() => false);
               setPrompting(false);
-              if (!verified) setError(t("hidden.pinRange"));
+              if (!verified) setError(t("hidden.biometricFallback"));
             }}>
               {biometricName() || t("hidden.biometric")}
             </Button>

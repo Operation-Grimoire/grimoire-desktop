@@ -1,4 +1,5 @@
 {
+  "hidden.biometricFallback": "Nie ukończono weryfikacji biometrycznej. Wpisz PIN, aby odblokować.",
   "privacy.reports": "Lokalne raporty o awariach",
   "github.hint": "Zaloguj się, aby zwiększyć limit żądań API GitHub dla rozszerzeń.",
   "github.storage": "Bezpieczny magazyn jest niedostępny.",

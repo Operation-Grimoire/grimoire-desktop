@@ -129,6 +129,7 @@
   "github.disabled": "Build ini tidak memiliki client ID OAuth",
   "github.denied": "Otorisasi ditolak",
   "github.expired": "Kode kedaluwarsa sebelum otorisasi selesai",
+  "hidden.biometricFallback": "Verifikasi biometrik belum selesai. Masukkan PIN untuk membuka kunci.",
   "privacy.reports": "Laporan kerusakan lokal",
   "github.hint": "Masuk untuk menaikkan batas permintaan API GitHub untuk ekstensi.",
   "github.storage": "Penyimpanan aman tidak tersedia.",

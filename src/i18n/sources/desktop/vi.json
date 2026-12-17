@@ -1,4 +1,5 @@
 {
+  "hidden.biometricFallback": "Xác minh sinh trắc học chưa hoàn tất. Nhập mã PIN để mở khóa.",
   "privacy.reports": "Báo cáo sự cố cục bộ",
   "github.hint": "Đăng nhập để tăng giới hạn yêu cầu API GitHub cho tiện ích mở rộng.",
   "github.storage": "Không có bộ nhớ bảo mật.",

@@ -129,6 +129,7 @@
   "github.disabled": "此版本沒有 OAuth 用戶端 ID",
   "github.denied": "授權遭拒",
   "github.expired": "代碼在授權完成前已過期",
+  "hidden.biometricFallback": "生物辨識驗證未完成。請輸入 PIN 碼解鎖。",
   "privacy.reports": "本機當機報告",
   "github.hint": "登入以提高擴充功能的 GitHub API 請求上限。",
   "github.storage": "無法使用安全儲存空間。",

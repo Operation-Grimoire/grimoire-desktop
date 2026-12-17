@@ -19,6 +19,9 @@ test("rejected values, filenames, URL queries and exception messages stay out of
   error.stack = "Cookie: secret\nreader@https://example.org/?token=secret:77:12\n    at fn (/home/person/private.js:4:5)";
   assert.equal(uiLocations(error), "77:12\n4:5");
   assert.equal(uiLocations("Bearer secret"), "");
+  assert.equal(uiLocations(null), "");
+  error.stack = "Error without locations";
+  assert.equal(uiLocations(error), "");
   error.stack = "at foo:3:4\n".repeat(100);
   assert.equal(uiLocations(error).split("\n").length, 32);
 });

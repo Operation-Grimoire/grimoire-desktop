@@ -72,7 +72,8 @@ internal class GitHubDevice(
         val current = token
         val request = extensionRequest(chain.request(), current)
         return chain.proceed(request).also {
-            if (current != null && request.url.host == "api.github.com" && token == current) {
+            if (current != null && request.header("Authorization") != null &&
+                request.url.host == "api.github.com" && token == current) {
                 observeQuota(it)
                 if (it.code == 401) scope.launch {
                     synchronized(this@GitHubDevice) { if (token == current) disconnect() }

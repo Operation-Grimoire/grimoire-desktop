@@ -140,6 +140,7 @@
   "github.disabled": "Bu derlemede OAuth istemci kimliği yok",
   "github.denied": "Yetkilendirme reddedildi",
   "github.expired": "Kodun süresi yetkilendirme tamamlanmadan doldu",
+  "hidden.biometricFallback": "Biyometrik doğrulama tamamlanmadı. Kilidi açmak için PIN’inizi girin.",
   "privacy.reports": "Yerel çökme raporları",
   "github.hint": "Uzantılar için GitHub API istek sınırını artırmak üzere oturum açın.",
   "github.storage": "Güvenli depolama kullanılamıyor.",

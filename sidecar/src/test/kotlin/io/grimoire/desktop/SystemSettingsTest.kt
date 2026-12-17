@@ -1,6 +1,15 @@
 package io.grimoire.desktop
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.runTest
+import okhttp3.Interceptor
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.yield
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -33,6 +42,38 @@ class SystemSettingsTest {
         assertFalse(gate.enabled())
     }
 
+    @Test fun verifiedUnlockPublishesBeforeReturningOrRefusesTheRpc() = runBlocking {
+        val dir = folder.root.toPath()
+        val library = LocalLibrary(dir)
+        library.createHiddenShelfPin(HiddenShelfPin.hash("654321"))
+        val gate = ShelfVerification(dir.resolve("pref"), library::hiddenShelfPin)
+        val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(false))
+        val release = CompletableDeferred<Unit>()
+        try {
+            gate.configure(true, true)
+            fun refused(id: String) {
+                assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
+                assertFalse(model.state.value.hiddenShelvesUnlocked)
+            }
+            refused("bogus")
+            val busy = gate.challenge()!!
+            model.operate { release.await() }
+            refused(busy)
+            release.complete(Unit)
+            withTimeout(5000) { model.state.first { !it.busy } }
+            refused(busy)
+            val valid = gate.challenge()!!
+            model.verifiedShelfUnlock(gate, valid)
+            assertTrue(model.state.value.hiddenShelvesUnlocked)
+            model.lockHiddenShelves()
+            withTimeout(5000) { model.state.first { !it.busy && !it.hiddenShelvesUnlocked } }
+            refused(valid)
+        } finally {
+            release.complete(Unit)
+            model.close()
+        }
+    }
+
     @Test fun onlyExactGitHubOriginsReceiveCredentialsEvenOnRedirect() {
         val first = extensionRequest(Request.Builder().url("https://github.com/org/repo").build(), "example")
         assertEquals("Bearer example", first.header("Authorization"))
@@ -56,13 +97,53 @@ class SystemSettingsTest {
         assertEquals("failed", poll.next("unexpected", 30))
     }
 
-    @Test fun cancellationNeverPersistsAndSuccessfulFlowKeepsSecretsOutOfRpc() = runTest {
-        val store = object : CloudSessionStore {
-            var saved: String? = null
-            override fun read() = saved
-            override fun write(payload: String) { saved = payload }
-            override fun clear() { saved = null }
+    private class MemoryStore(var saved: String? = null) : CloudSessionStore {
+        override fun read() = saved
+        override fun write(payload: String) { saved = payload }
+        override fun clear() { saved = null }
+    }
+
+    @Test fun githubInterceptorFollowsRedirectWithoutLeakingAndHandlesQuotaAndRevocation() = runTest {
+        val store = MemoryStore("""{"login":"reader","token":"example"}""")
+        val auth = GitHubDevice(this, store, { true }, "client")
+        yield()
+        MockWebServer().use { server ->
+            // Give the interceptor production origins while OkHttp connects only to loopback.
+            // Keep the actual request headers and let OkHttp follow the server's redirect.
+            val client = OkHttpClient.Builder().addNetworkInterceptor { chain ->
+                val original = chain.request()
+                val host = when (original.url.encodedPath) {
+                    "/release" -> "github.com"
+                    "/asset" -> "cdn.test"
+                    else -> "api.github.com"
+                }
+                auth.intercept(object : Interceptor.Chain by chain {
+                    override fun request() = original.newBuilder().url("https://$host" + original.url.encodedPath).build()
+                    override fun proceed(request: Request) = chain.proceed(request.newBuilder().url(original.url).build())
+                })
+            }.build()
+            fun fetch(path: String) {
+                client.newCall(Request.Builder().url(server.url(path)).build()).execute().close()
+            }
+
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/asset")))
+            server.enqueue(MockResponse().setBody("asset"))
+            fetch("/release")
+            assertEquals("Bearer example", server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Authorization"))
+            assertNull(server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Authorization"))
+            server.enqueue(MockResponse().setHeader("X-RateLimit-Remaining", "83").setHeader("X-RateLimit-Limit", "100"))
+            fetch("/repos")
+            assertEquals("83 / 100", auth.dispatch("githubStatus").getString("quota"))
+            server.enqueue(MockResponse().setResponseCode(401))
+            fetch("/repos")
+            yield()
+            assertNull(store.saved)
+            assertEquals("idle", auth.dispatch("githubStatus").getString("status"))
         }
+    }
+
+    @Test fun cancellationNeverPersistsAndSuccessfulFlowKeepsSecretsOutOfRpc() = runTest {
+        val store = MemoryStore()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val body = when (chain.request().url.encodedPath) {
                 "/login/device/code" -> """{"device_code":"private","user_code":"SHOW","verification_uri":"$DEVICE_PAGE","expires_in":60}"""
@@ -116,9 +197,13 @@ class SystemSettingsTest {
         app.track(Usage.APP_OPENED)
         assertEquals(0, attempts)
         app.dispatch("privacySet", settings)
-        app.dispatch("uiCrash", JSONObject())
+        app.dispatch("uiCrash", JSONObject().put("stack", "23:4"))
         assertEquals(0, attempts)
         app.track(Usage.APP_OPENED)
+        assertEquals(1, attempts)
+        app.dispatch("privacySet", JSONObject().put("field", "crashes").put("enabled", true))
+        val ignored = app.dispatch("uiCrash", JSONObject().put("stack", "routine failure"))
+        assertEquals(1, ignored.getJSONArray("reports").length())
         assertEquals(1, attempts)
         open("").track(Usage.APP_OPENED)
         app.dispatch("privacySet", settings.put("enabled", false))

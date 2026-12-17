@@ -151,6 +151,7 @@
   "github.disabled": "Ce build n’a pas d’identifiant client OAuth",
   "github.denied": "L’autorisation a été refusée",
   "github.expired": "Le code a expiré avant la fin de l’autorisation",
+  "hidden.biometricFallback": "La vérification biométrique n’a pas abouti. Saisissez votre code PIN pour déverrouiller.",
   "privacy.reports": "Rapports de plantage locaux",
   "github.hint": "Connectez-vous pour augmenter le quota de requêtes à l’API GitHub pour les extensions.",
   "github.storage": "Le stockage sécurisé est indisponible.",
