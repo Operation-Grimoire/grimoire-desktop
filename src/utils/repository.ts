@@ -6,9 +6,11 @@ export interface RepositoryDraft {
   publicKey: string;
 }
 
-export function repositoryReview(repo: Pick<PendingRepository, "id" | "name" | "verified" | "fingerprint">) {
+export function repositoryReview(repo: Pick<PendingRepository, "id" | "indexUrl" | "name" | "verified" | "fingerprint">) {
+  const verified = repo.verified === true && !!repo.fingerprint?.trim();
   return {
     name: repo.name?.trim() || repo.id,
-    verified: repo.verified === true && !!repo.fingerprint?.trim(),
+    verified,
+    plaintext: !verified && repo.indexUrl.toLowerCase().startsWith("http://"),
   };
 }

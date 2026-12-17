@@ -399,6 +399,7 @@
   "extensions.verified": "تم التحقق",
   "extensions.unverified": "غير موثّق",
   "extensions.unsignedWarning": "لم يُقدَّم مفتاح عام. تشغّل إضافات هذا المستودع تعليمات برمجية على هذا الكمبيوتر دون التحقق من التوقيع. لا تضف إلا المستودعات التي تثق بها.",
+  "extensions.httpWarning": "يستخدم هذا المستودع بروتوكول HTTP غير المشفّر. قد يستبدل شخص على شبكتك الإضافات أو التحديثات بشيفرة ضارة. استخدم HTTPS أو أدخل مفتاحًا عامًا موثوقًا.",
   "extensions.removeTitle": "هل تريد إزالة {name}؟",
   "extensions.starting": "جارٍ البدء…",
   "extensions.update": "تحديث",

@@ -329,6 +329,7 @@
   "extensions.verified": "已驗證",
   "extensions.unverified": "未驗證",
   "extensions.unsignedWarning": "未提供公開金鑰。此儲存庫的擴充功能會在這台電腦上執行程式碼，且不會驗證簽章。請只新增您信任的儲存庫。",
+  "extensions.httpWarning": "此儲存庫使用未加密的 HTTP。網路上的其他人可能會將擴充功能或更新替換成惡意程式碼。請使用 HTTPS 或提供可信任的公開金鑰。",
   "extensions.removeTitle": "要移除 {name} 嗎？",
   "extensions.starting": "正在開始…",
   "extensions.update": "更新",

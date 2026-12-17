@@ -245,6 +245,7 @@
   "extensions.verified": "Verificado",
   "extensions.unverified": "Sin verificar",
   "extensions.unsignedWarning": "No se proporcionó ninguna clave pública. Las extensiones de este repositorio ejecutan código en este equipo sin verificar la firma. Añade solo repositorios de confianza.",
+  "extensions.httpWarning": "Este repositorio usa HTTP sin cifrar. Alguien en tu red podría sustituir extensiones o actualizaciones por código malicioso. Usa HTTPS o proporciona una clave pública de confianza.",
   "extensions.confirmTrust": "Confirmar confianza en el repositorio",
   "extensions.trustAndAdd": "Confiar y añadir",
   "extensions.addCustomRepo": "Añadir repositorio personalizado",

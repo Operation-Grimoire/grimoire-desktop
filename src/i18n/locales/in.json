@@ -329,6 +329,7 @@
   "extensions.verified": "Terverifikasi",
   "extensions.unverified": "Belum terverifikasi",
   "extensions.unsignedWarning": "Kunci publik tidak diberikan. Ekstensi dari repositori ini menjalankan kode di komputer ini tanpa verifikasi tanda tangan. Tambahkan hanya repositori yang Anda percayai.",
+  "extensions.httpWarning": "Repositori ini menggunakan HTTP tanpa enkripsi. Seseorang di jaringan Anda dapat mengganti ekstensi atau pembaruan dengan kode berbahaya. Gunakan HTTPS atau berikan kunci publik tepercaya.",
   "extensions.removeTitle": "Hapus {name}?",
   "extensions.starting": "Memulai…",
   "extensions.update": "Perbarui",

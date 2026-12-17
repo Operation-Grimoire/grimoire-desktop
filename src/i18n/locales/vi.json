@@ -329,6 +329,7 @@
   "extensions.verified": "Đã xác minh",
   "extensions.unverified": "Chưa xác minh",
   "extensions.unsignedWarning": "Bạn chưa cung cấp khóa công khai. Các tiện ích từ kho này chạy mã trên máy tính này mà không xác minh chữ ký. Chỉ thêm những kho bạn tin tưởng.",
+  "extensions.httpWarning": "Kho này dùng HTTP không mã hóa. Ai đó trên mạng của bạn có thể thay thế tiện ích hoặc bản cập nhật bằng mã độc. Hãy dùng HTTPS hoặc cung cấp khóa công khai đáng tin cậy.",
   "extensions.removeTitle": "Xóa {name}?",
   "extensions.starting": "Đang bắt đầu…",
   "extensions.update": "Cập nhật",

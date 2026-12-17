@@ -242,6 +242,7 @@
   "extensions.verified": "検証済み",
   "extensions.unverified": "未検証",
   "extensions.unsignedWarning": "公開鍵が指定されていません。このリポジトリの拡張機能は、署名を検証せずにこのコンピューターでコードを実行します。信頼できるリポジトリのみ追加してください。",
+  "extensions.httpWarning": "このリポジトリは暗号化されていない HTTP を使用します。ネットワーク上の第三者が拡張機能や更新を悪意のあるコードにすり替える可能性があります。HTTPS を使用するか、信頼できる公開鍵を指定してください。",
   "extensions.confirmTrust": "リポジトリを信頼するか確認",
   "extensions.trustAndAdd": "信頼して追加",
   "extensions.addCustomRepo": "カスタムリポジトリを追加",

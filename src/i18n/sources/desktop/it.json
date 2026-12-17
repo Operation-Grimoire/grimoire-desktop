@@ -245,6 +245,7 @@
   "extensions.verified": "Verificato",
   "extensions.unverified": "Non verificato",
   "extensions.unsignedWarning": "Non è stata fornita una chiave pubblica. Le estensioni di questo repository eseguono codice su questo computer senza verifica della firma. Aggiungi solo repository di cui ti fidi.",
+  "extensions.httpWarning": "Questo repository usa HTTP senza crittografia. Qualcuno nella tua rete potrebbe sostituire le estensioni o gli aggiornamenti con codice dannoso. Usa HTTPS o fornisci una chiave pubblica attendibile.",
   "extensions.confirmTrust": "Conferma la fiducia nel repository",
   "extensions.trustAndAdd": "Considera attendibile e aggiungi",
   "extensions.addCustomRepo": "Aggiungi repository personalizzato",

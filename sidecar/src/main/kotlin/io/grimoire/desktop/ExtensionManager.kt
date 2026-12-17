@@ -232,18 +232,24 @@ class ExtensionManager(
         val catalog = ExtensionIndex.parse(bytes)
         val claimed = catalog.repository
         val trust = RepositoryTrust(claimed, url, key)
-        require(repositories().none { it.trust.repository == claimed || it.trust.indexUrl == url }) { "Repository $claimed is already added" }
+        library.extensionRead { requireNewRepository(it, trust) }
         val orphaned = installed().count { it.repository == claimed && it.key != trust.ownerKey }
         val warning = if (orphaned == 0) null else
-            "$orphaned installed extension(s) came from $claimed under a different key. They stay disabled; remove and reinstall them to trust this key."
+            "$orphaned installed extension(s) from $claimed have a different signing key or unsigned index URL. " +
+                "They stay disabled. Remove and reinstall them only if you trust this repository."
         return PendingRepository(trust, name?.trim()?.takeIf { it.isNotEmpty() }, catalog, bytes, warning)
+    }
+
+    private fun requireNewRepository(db: Connection, trust: RepositoryTrust) {
+        val existing = db.query("SELECT repository FROM extension_repositories WHERE repository=? OR index_url=?",
+            trust.repository, trust.indexUrl) { it.getString(1) }
+        require(trust.repository !in existing) { "Repository ${trust.repository} is already added" }
+        require(existing.isEmpty()) { "This index URL is already used by ${existing.first()}" }
     }
 
     fun enroll(pending: PendingRepository, acceptUnsigned: Boolean = false) = library.extensionWrite { db ->
         require(pending.verified || acceptUnsigned) { "Unsigned repository requires confirmation" }
-        val existing = db.query("SELECT 1 FROM extension_repositories WHERE repository=? OR index_url=?",
-            pending.trust.repository, pending.trust.indexUrl) { 1 }
-        require(existing.isEmpty()) { "Repository ${pending.trust.repository} is already added" }
+        requireNewRepository(db, pending.trust)
         db.execute("""INSERT INTO extension_repositories(repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin,name)
             VALUES(?,?,?,?,?,?,1,0,?)""", pending.trust.repository, pending.trust.indexUrl, pending.trust.publicKey,
             pending.catalog.sequence, sha256(pending.bytes), pending.bytes, pending.name)

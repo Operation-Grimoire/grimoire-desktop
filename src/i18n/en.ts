@@ -793,6 +793,7 @@ export const en = {
   "extensions.verified": "Verified",
   "extensions.unverified": "Unverified",
   "extensions.unsignedWarning": "No public key was provided. Extensions from this repository run code on this computer without signature verification. Only add repositories you trust.",
+  "extensions.httpWarning": "This repository uses unencrypted HTTP. Someone on your network could replace extensions or updates with malicious code. Use HTTPS or provide a trusted public key.",
   "extensions.removeTitle": "Remove {name}?",
   "extensions.removeMessage": "This removes the extension from Desktop. Your saved library novels and downloaded chapters stay intact.",
   "extensions.removeRepoTitle": "Remove repository \"{id}\"?",

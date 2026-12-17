@@ -91,6 +91,16 @@ class RepositoryEnrollmentTest {
         }
     }
 
+    @Test fun unsignedBuiltinIsRejectedBeforeItIsStored() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                ExtensionManager(library, HostRuntime.apiVersion, fetcher, listOf(OFFICIAL_REPOSITORY.copy(publicKey = "")))
+            }
+            assertEquals("Built-in repositories require a key", failure.message)
+            assertEquals(0L, library.extensionRead { it.query("SELECT COUNT(*) FROM extension_repositories") { row -> row.getLong(1) }.single() })
+        }
+    }
+
     @Test fun signedRefreshFailsClosedAndCannotBeDowngraded() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val manager = ExtensionManager(library, HostRuntime.apiVersion, fetcher, emptyList())
@@ -108,7 +118,9 @@ class RepositoryEnrollmentTest {
             }
             assertDuplicate("community", "https://other.example.org/index.json")
             assertDuplicate("community", url)
-            assertDuplicate("other", url)
+            bytes = index("other")
+            val duplicate = assertThrows(IllegalArgumentException::class.java) { manager.check(url) }
+            assertEquals("This index URL is already used by community", duplicate.message)
             assertTrue(manager.refresh().single().contains("belongs"))
             bytes = index(sequence = 1)
             assertTrue(manager.refresh().single().contains("older"))

@@ -251,6 +251,7 @@
   "extensions.verified": "Zweryfikowano",
   "extensions.unverified": "Niezweryfikowane",
   "extensions.unsignedWarning": "Nie podano klucza publicznego. Rozszerzenia z tego repozytorium wykonują kod na tym komputerze bez weryfikacji podpisu. Dodawaj tylko zaufane repozytoria.",
+  "extensions.httpWarning": "To repozytorium używa nieszyfrowanego protokołu HTTP. Ktoś w Twojej sieci może podmienić rozszerzenia lub aktualizacje na złośliwy kod. Użyj HTTPS lub podaj zaufany klucz publiczny.",
   "extensions.confirmTrust": "Potwierdź zaufanie do repozytorium",
   "extensions.trustAndAdd": "Zaufaj i dodaj",
   "extensions.addCustomRepo": "Dodaj własne repozytorium",

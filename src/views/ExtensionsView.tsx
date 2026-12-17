@@ -414,6 +414,9 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
                       <TriangleAlert className="size-4" />{t("extensions.unverified")}
                     </div>
                     <p className="mt-1 text-body leading-5">{t("extensions.unsignedWarning")}</p>
+                    {review.plaintext && (
+                      <p className="mt-2 text-body font-semibold leading-5">{t("extensions.httpWarning")}</p>
+                    )}
                   </div>
                 )}
                 {pending.warning && <p className="text-meta text-warn">{pending.warning}</p>}

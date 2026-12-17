@@ -329,6 +329,7 @@
   "extensions.verified": "검증됨",
   "extensions.unverified": "검증되지 않음",
   "extensions.unsignedWarning": "공개 키가 제공되지 않았습니다. 이 저장소의 확장 프로그램은 서명 검증 없이 이 컴퓨터에서 코드를 실행합니다. 신뢰하는 저장소만 추가하세요.",
+  "extensions.httpWarning": "이 저장소는 암호화되지 않은 HTTP를 사용합니다. 네트워크의 누군가가 확장 프로그램이나 업데이트를 악성 코드로 바꿀 수 있습니다. HTTPS를 사용하거나 신뢰할 수 있는 공개 키를 제공하세요.",
   "extensions.removeTitle": "{name}을(를) 삭제할까요?",
   "extensions.starting": "시작하는 중…",
   "extensions.update": "업데이트",

@@ -242,6 +242,7 @@
   "extensions.verified": "已验证",
   "extensions.unverified": "未验证",
   "extensions.unsignedWarning": "未提供公钥。此仓库的扩展程序会在此计算机上运行代码，且不会验证签名。请仅添加你信任的仓库。",
+  "extensions.httpWarning": "此仓库使用未加密的 HTTP。网络中的其他人可能会将扩展程序或更新替换为恶意代码。请使用 HTTPS 或提供可信的公钥。",
   "extensions.confirmTrust": "确认信任此仓库",
   "extensions.trustAndAdd": "信任并添加",
   "extensions.addCustomRepo": "添加自定义仓库",

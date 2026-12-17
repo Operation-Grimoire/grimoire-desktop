@@ -245,6 +245,7 @@
   "extensions.verified": "Vérifié",
   "extensions.unverified": "Non vérifié",
   "extensions.unsignedWarning": "Aucune clé publique fournie. Les extensions de ce dépôt exécutent du code sur cet ordinateur sans vérification de signature. N’ajoutez que des dépôts de confiance.",
+  "extensions.httpWarning": "Ce dépôt utilise HTTP sans chiffrement. Une personne sur votre réseau pourrait remplacer les extensions ou les mises à jour par du code malveillant. Utilisez HTTPS ou fournissez une clé publique de confiance.",
   "extensions.confirmTrust": "Confirmer la confiance accordée au dépôt",
   "extensions.trustAndAdd": "Faire confiance et ajouter",
   "extensions.addCustomRepo": "Ajouter un dépôt personnalisé",

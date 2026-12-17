@@ -245,6 +245,7 @@
   "extensions.verified": "Verifiziert",
   "extensions.unverified": "Nicht verifiziert",
   "extensions.unsignedWarning": "Es wurde kein öffentlicher Schlüssel angegeben. Erweiterungen aus diesem Repository führen Code auf diesem Computer ohne Signaturprüfung aus. Füge nur Repositorys hinzu, denen du vertraust.",
+  "extensions.httpWarning": "Dieses Repository verwendet unverschlüsseltes HTTP. Jemand in deinem Netzwerk könnte Erweiterungen oder Updates durch Schadcode ersetzen. Verwende HTTPS oder gib einen vertrauenswürdigen öffentlichen Schlüssel an.",
   "extensions.confirmTrust": "Vertrauen in das Repository bestätigen",
   "extensions.trustAndAdd": "Vertrauen und hinzufügen",
   "extensions.addCustomRepo": "Eigenes Repository hinzufügen",

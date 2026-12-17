@@ -343,6 +343,7 @@
   "extensions.verified": "Doğrulandı",
   "extensions.unverified": "Doğrulanmadı",
   "extensions.unsignedWarning": "Açık anahtar sağlanmadı. Bu depodaki uzantılar imza doğrulaması olmadan bu bilgisayarda kod çalıştırır. Yalnızca güvendiğiniz depoları ekleyin.",
+  "extensions.httpWarning": "Bu depo şifrelenmemiş HTTP kullanıyor. Ağınızdaki biri uzantıları veya güncellemeleri kötü amaçlı kodla değiştirebilir. HTTPS kullanın veya güvenilir bir açık anahtar girin.",
   "extensions.removeTitle": "{name} kaldırılsın mı?",
   "extensions.starting": "Başlatılıyor…",
   "extensions.update": "Güncelle",

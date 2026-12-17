@@ -357,6 +357,7 @@
   "extensions.verified": "Verificado",
   "extensions.unverified": "Não verificado",
   "extensions.unsignedWarning": "Nenhuma chave pública foi fornecida. As extensões deste repositório executam código neste computador sem verificação de assinatura. Adicione apenas repositórios confiáveis.",
+  "extensions.httpWarning": "Este repositório usa HTTP sem criptografia. Alguém na sua rede pode substituir extensões ou atualizações por código malicioso. Use HTTPS ou forneça uma chave pública confiável.",
   "extensions.removeTitle": "Remover {name}?",
   "extensions.starting": "Iniciando…",
   "extensions.update": "Atualizar",
