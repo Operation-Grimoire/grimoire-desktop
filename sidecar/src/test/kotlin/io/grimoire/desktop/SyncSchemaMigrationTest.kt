@@ -64,7 +64,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(13L, db.scalar("PRAGMA user_version"))
+                assertEquals(14L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -184,7 +184,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(13L, db.scalar("PRAGMA user_version"))
+                assertEquals(14L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 val columns = db.query("PRAGMA table_info(sync_chapter_states)") { it.getString(2) }
                 assertTrue("$columns", columns.containsAll(listOf("chapterTitle", "chapterNumber")))
@@ -199,7 +199,7 @@ class SyncSchemaMigrationTest {
         downgradeToVersionTwelve(fresh)
         LocalLibrary(fresh).use { library ->
             library.extensionRead { db ->
-                assertEquals(13L, db.scalar("PRAGMA user_version"))
+                assertEquals(14L, db.scalar("PRAGMA user_version"))
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_state"))
             }
         }

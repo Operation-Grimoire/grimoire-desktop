@@ -1110,6 +1110,45 @@ class SyncSchedulerTest {
         }
     }
 
+    /**
+     * Sync brought Android's copy of a novel this computer stored under the source's full spelling of its
+     * listing URL. The open copy is not folded under the window; the next sync after it is closed folds it.
+     */
+    @Test fun anOpenOlderCopyIsFoldedOnlyOnceItIsClosed() = runBlocking {
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        val library = rows.library
+        val inFull = rows.saveRaw("https://site.test/n/1", "Novel 1", null, null, chapters = listOf("/c/1", "/c/2"))
+        rows.markRead(inFull, "/c/2", 1_000L)
+        val listing = rows.saveRaw("/n/1", "Novel 1", null, null)
+        val model = desktopReaderModel(library, "test", AtomicBoolean(false))
+        try {
+            for (open in listOf(inFull, listing)) {
+                model.openSaved(checkNotNull(library.book(open)))
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy && it.book?.key == open } }
+                // Nothing runs: only the open book keeps the fold back.
+                assertFalse(model.state.value.busy)
+                model.publishSyncedLibrary()
+                assertEquals(open, model.state.value.book?.key)
+                assertNotNull(library.book(inFull))
+                assertNotNull(library.book(listing))
+                // Library opens once the book's own load is done.
+                withTimeout(5_000) {
+                    while (model.state.value.view != View.LIBRARY || model.state.value.busy) {
+                        model.showLibrary()
+                        delay(10)
+                    }
+                }
+            }
+            assertNull(model.state.value.book)
+            model.publishSyncedLibrary()
+            assertNull(library.book(inFull))
+            assertEquals(setOf("/c/2"), library.book(listing)?.readChapters)
+            assertEquals(listOf(listing), model.state.value.library.map { it.key })
+        } finally {
+            model.close()
+        }
+    }
+
     /** A model that updates [Busy.shelf], or the whole library, and downloads from that shelf. Neither ends by itself. */
     private inner class Busy : AutoCloseable {
         private val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))

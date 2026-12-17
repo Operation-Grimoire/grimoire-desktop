@@ -23,12 +23,8 @@ private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_
 internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String) -> String?) {
     // Parent and child rows move one statement at a time; the keys only agree again at the end.
     execute("PRAGMA defer_foreign_keys=ON")
-    val book = query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url) {
-        readBookRow(it, emptyList())
-    }.single()
-    require(from == to || query("SELECT 1 FROM books WHERE source_id=? AND novel_url=?", to.sourceId, to.url) { true }.isEmpty()) {
-        "A book is already stored under the new key"
-    }
+    val book = storedBook(from) ?: error("No book is stored under the old key")
+    require(from == to || storedBook(to) == null) { "A book is already stored under the new key" }
     putBook(book.copy(
         key = to,
         novel = book.novel.copy(url = to.url),
@@ -37,6 +33,22 @@ internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String
         resumeChapterUrl = book.resumeChapterUrl?.let(chapter),
         portableProgress = book.portableProgress.mapNotNull { (url, progress) -> chapter(url)?.let { it to progress } }.toMap(),
     ))
+    moveChapterRows(from, to, chapter)
+    if (from != to) {
+        execute("UPDATE update_issues SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", to.sourceId, to.url, from.sourceId, from.url)
+        execute("DELETE FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
+        moveNuLink(from, to)
+    }
+}
+
+/** The `books` row under [key], without its downloads and read chapters, or null. */
+internal fun Connection.storedBook(key: NovelKey): SavedBook? =
+    query("SELECT $BOOK_COLUMNS FROM books WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+        readBookRow(it, emptyList())
+    }.singleOrNull()
+
+/** Moves every per-chapter row of [from] to [to], renaming each chapter by [chapter]. Rows [to] already has must be gone. */
+internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (String) -> String?) {
     val receipts = query("SELECT DISTINCT chapter_url FROM reading_state_receipts WHERE source_id=? AND novel_url=?",
         from.sourceId, from.url) { it.getString(1) }
     for (url in receipts) if (from != to || chapter(url) != url) {
@@ -75,10 +87,17 @@ internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String
             }
         }
     }
-    if (from != to) {
-        execute("UPDATE update_issues SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", to.sourceId, to.url, from.sourceId, from.url)
-        execute("DELETE FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
+}
+
+/** A NovelUpdates link of [from] goes to [to], unless [to] has its own. */
+internal fun Connection.moveNuLink(from: NovelKey, to: NovelKey) {
+    val stored = query("SELECT value FROM settings WHERE name='nu_links'") { it.getString(1) }.singleOrNull() ?: return
+    val links = decodeNuLinks(stored)
+    val moved = links.firstOrNull { it.key == from } ?: return
+    val next = links.filterNot { it.key == from }.let { rest ->
+        if (rest.any { it.key == to }) rest else rest + moved.copy(key = to)
     }
+    execute("UPDATE settings SET value=? WHERE name='nu_links'", encodeNuLinks(next))
 }
 
 /**
