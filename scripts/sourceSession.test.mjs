@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { hasSourceSession, sessionSitesLabel, sitesToClear, sourceOptionLabel, sourcesOfPackage } from "../src/utils/sourceSession.ts";
+import { t } from "../src/i18n/runtime.ts";
 
 const web = (site) => ({ baseUrl: `https://${site}`, site, loginUrl: null, loginSuccessUrl: null });
 const source = (sourceId, site, hasSessionCookies, pkg = "io.grimoire.extension.a") => ({
@@ -54,4 +55,17 @@ test("the sidecar publishes the flag and the clear RPC the UI calls", () => {
   assert.match(daemon, /"clearSourceCookies" -> clearSourceCookies\(.*params\.sourceId\(\)\)/);
   const client = readFileSync(new URL("../src/api/client.ts", import.meta.url), "utf8");
   assert.match(client, /rpc\("clearSourceCookies", \{ sourceId \}\)/);
+});
+
+test("Browse's header shows a session as a dot and a name, with the details in the menu", () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const browse = read("src/views/BrowseView.tsx");
+  assert.doesNotMatch(browse, /SourceSessionBadge/, "no session pill in the header");
+  const menu = read("src/components/SourceWebMenu.tsx");
+  assert.match(menu, /<DropdownMenuTrigger asChild>\s+<IconButton label=\{signedIn \? t\("sourceSession\.optionLabel", \{ source: title \}\) : title\}/);
+  assert.match(menu, /\{signedIn && \(\s+<span\s+aria-hidden\s+data-slot="session-dot"/);
+  for (const key of ["sourceSession.active", "sourceSession.signedInHint", "webMenu.logIn", "webMenu.openWindow", "webMenu.clearCookies"]) {
+    assert.ok(menu.includes(`t("${key}"`), `the menu lost ${key}`);
+  }
+  assert.equal(t("sourceSession.optionLabel", { source: t("webMenu.title") }), "Website and sign-in · session active");
 });

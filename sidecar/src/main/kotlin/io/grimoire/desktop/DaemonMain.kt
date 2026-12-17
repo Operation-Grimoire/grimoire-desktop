@@ -724,7 +724,7 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
 
-private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
+internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
@@ -807,8 +807,9 @@ private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObje
         includeChapters = true,
         downloadStatuses = bookDownloadStatuses,
         activeChapterKeys = if (downloadQueue.paused || offline) emptySet() else downloadQueue.actives.mapTo(HashSet()) { it.key },
-    )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL) ?: JSONObject.NULL)
-    .put("chapter", chapter?.toJson() ?: JSONObject.NULL)
+    )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL)
+        ?.put("webUrl", bookWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
+    .put("chapter", chapter?.toJson()?.put("webUrl", chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
         val obj = JSONObject().put("ordinal", mapped.canonicalOrdinal)
         when (val c = mapped.page.content) {

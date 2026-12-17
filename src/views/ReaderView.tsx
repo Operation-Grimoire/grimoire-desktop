@@ -8,6 +8,8 @@ import {
   ChevronRight,
   ChevronUp,
   Download,
+  ExternalLink,
+  Globe,
   Check,
   CheckCircle2,
   CircleCheck,
@@ -39,12 +41,14 @@ import type {
   ReaderTextAlign,
   DesktopReaderSettings,
 } from "../api/types";
-import { coverUrl, rpc } from "../api/client";
+import { coverUrl, openExternalUrl, rpc } from "../api/client";
+import { openSourceBrowser } from "../api/sourceBrowser";
 import { platform } from "../utils/platform";
 import { WindowControls, useTrafficLights } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { sourcePage } from "../utils/sourcePage";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
@@ -54,6 +58,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -640,6 +645,9 @@ export function ReaderView({
 
   if (!book || !chapter) return null;
 
+  const webPage = sourcePage(chapter.webUrl, state.sources.find((s) => s.sourceId === book.sourceId), chapter.name);
+  const webWindow = webPage?.browser;
+
   const bookPercent =
     ordered.length > 0 && currentIdx >= 0
       ? Math.round(((currentIdx + chapterPercent / 100) / ordered.length) * 100)
@@ -919,6 +927,24 @@ export function ReaderView({
                   {allImagesRevealed ? <EyeOff /> : <Eye />}
                   {allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
                 </DropdownMenuItem>
+              )}
+              {webPage && (
+                <>
+                  <DropdownMenuSeparator />
+                  {webWindow && (
+                    <DropdownMenuItem
+                      disabled={state.offline}
+                      onSelect={() => void openSourceBrowser(webWindow).catch((err) => showToast(String(err), "error"))}
+                    >
+                      <Globe />
+                      {t("detail.openInBrowserWindow")}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => void openExternalUrl(webPage.url).catch(() => {})}>
+                    <ExternalLink />
+                    {t("common.openInBrowser")}
+                  </DropdownMenuItem>
+                </>
               )}
             </DropdownMenuContent>
           </DropdownMenu>

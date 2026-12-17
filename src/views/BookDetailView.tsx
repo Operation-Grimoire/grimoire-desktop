@@ -58,6 +58,7 @@ import { OptionSelect } from "../components/OptionSelect";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
+import { sourcePage } from "../utils/sourcePage";
 import { chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -315,7 +316,6 @@ export function BookDetailView({
   const genres = uniqueGenres(book.novel.genres);
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
-  const bookSource = state.sources.find((s) => s.sourceId === book.sourceId);
   const syncedSourceName = book.chapterListing?.sourceName;
   const sourceName = isLocal
     ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB")
@@ -334,7 +334,11 @@ export function BookDetailView({
     : startChapter && startChapter.chapterNumber > 0
       ? t("detail.continueChapter", { number: chapterNumberFormat.format(startChapter.chapterNumber) })
       : t("detail.continueReading");
-  const isWebNovel = !isLocal && /^https?:\/\//i.test(book.novelUrl);
+  const webPage = isLocal ? null : sourcePage(book.webUrl, sourceInfo, book.novel.title);
+  const webWindow = webPage?.browser;
+  const openWebWindow = () => {
+    if (webWindow) openSourceBrowser(webWindow).catch((err) => showToast(String(err), "error"));
+  };
   const canMigrate = !isLocal && state.sources.some((s) => s.sourceId !== book.sourceId);
   const refreshing = state.busy || Boolean(book.chapterListing?.loading);
 
@@ -418,9 +422,9 @@ export function BookDetailView({
     if (path) await rpc("exportEpub", { path });
   };
 
-  const copyNovelUrl = () => {
+  const copyNovelUrl = (url: string) => {
     void navigator.clipboard
-      .writeText(book.novelUrl)
+      .writeText(url)
       .then(() => showToast(t("detail.copiedUrl"), "success"))
       .catch(() => showToast(t("detail.copyFailed"), "error"));
   };
@@ -513,19 +517,26 @@ export function BookDetailView({
         }
         actions={
           !isLocal && (
-            <IconButton
-              label={
-                state.offline
-                  ? t("detail.goOnlineToRefresh")
-                  : !sourceInfo
-                    ? t("detail.sourceUninstalled")
-                    : t("detail.refreshFromSource")
-              }
-              disabled={state.offline || !sourceInfo || refreshing}
-              onClick={() => rpc("refreshBook")}
-            >
-              <RefreshCw className={refreshing ? "animate-spin" : undefined} />
-            </IconButton>
+            <>
+              {webWindow && (
+                <IconButton label={t("detail.openInBrowserWindow")} disabled={state.offline} onClick={openWebWindow}>
+                  <Globe />
+                </IconButton>
+              )}
+              <IconButton
+                label={
+                  state.offline
+                    ? t("detail.goOnlineToRefresh")
+                    : !sourceInfo
+                      ? t("detail.sourceUninstalled")
+                      : t("detail.refreshFromSource")
+                }
+                disabled={state.offline || !sourceInfo || refreshing}
+                onClick={() => rpc("refreshBook")}
+              >
+                <RefreshCw className={refreshing ? "animate-spin" : undefined} />
+              </IconButton>
+            </>
           )
         }
         overflow={
@@ -556,32 +567,20 @@ export function BookDetailView({
                 <Share2 />
                 {t("detail.shareCard")}
               </DropdownMenuItem>
-              {isWebNovel && (
+              {webPage && (
                 <>
                   <DropdownMenuSeparator />
-                  {bookSource?.web && (
-                    <DropdownMenuItem
-                      disabled={state.offline}
-                      onSelect={() => {
-                        const web = bookSource.web!;
-                        openSourceBrowser({
-                          url: book.novelUrl,
-                          title: book.novel.title,
-                          sites: [web.site],
-                          purpose: "browse",
-                          label: bookSource.name,
-                        }).catch((err) => showToast(String(err), "error"));
-                      }}
-                    >
+                  {webWindow && (
+                    <DropdownMenuItem disabled={state.offline} onSelect={openWebWindow}>
                       <Globe />
                       {t("detail.openInBrowserWindow")}
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem onSelect={() => void openExternalUrl(book.novelUrl).catch(() => {})}>
+                  <DropdownMenuItem onSelect={() => void openExternalUrl(webPage.url).catch(() => {})}>
                     <ExternalLink />
                     {t("common.openInBrowser")}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={copyNovelUrl}>
+                  <DropdownMenuItem onSelect={() => copyNovelUrl(webPage.url)}>
                     <Copy />
                     {t("detail.copySourceUrl")}
                   </DropdownMenuItem>

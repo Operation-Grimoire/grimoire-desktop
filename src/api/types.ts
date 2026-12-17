@@ -182,6 +182,8 @@ export interface Chapter {
   downloaded?: boolean;
   read?: boolean;
   queueStatus?: "DOWNLOADING" | "QUEUED" | "FAILED" | null;
+  /** The open chapter only: its page on the source's site; null when it has none. */
+  webUrl?: string | null;
 }
 
 export interface ReadPosition {
@@ -217,6 +219,11 @@ export interface SavedBook {
   alerts: NewChapterAlerts;
   /** The open novel only: fetching its first chapter list, while it has none. */
   chapterListing?: ChapterListing | null;
+  /**
+   * The open novel only: its absolute page on the source's site, for opening and copying. [novelUrl] is often just a
+   * path. Null for imported books, and for a path whose source is not installed.
+   */
+  webUrl?: string | null;
 }
 
 /** A novel opened with no chapters, such as one another device added: what fetching its first list came to. */
