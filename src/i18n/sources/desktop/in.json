@@ -192,5 +192,6 @@
   "nu.notLinked": "Belum ditautkan",
   "detail.continueChapter": "Lanjutkan bab {number}",
   "detail.chapterFilter": "Tampilkan bab",
-  "detail.moreActions": "Tindakan novel lainnya"
+  "detail.moreActions": "Tindakan novel lainnya",
+  "nu.ratingLabel": "Rating NovelUpdates {rating}"
 }

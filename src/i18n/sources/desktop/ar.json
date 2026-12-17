@@ -197,5 +197,6 @@
   "nu.notLinked": "غير مرتبطة",
   "detail.continueChapter": "متابعة الفصل {number}",
   "detail.chapterFilter": "عرض الفصول",
-  "detail.moreActions": "إجراءات أخرى للرواية"
+  "detail.moreActions": "إجراءات أخرى للرواية",
+  "nu.ratingLabel": "تقييم NovelUpdates {rating}"
 }

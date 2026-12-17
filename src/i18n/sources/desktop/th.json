@@ -192,5 +192,6 @@
   "nu.notLinked": "ยังไม่ได้เชื่อมโยง",
   "detail.continueChapter": "อ่านต่อตอนที่ {number}",
   "detail.chapterFilter": "แสดงตอน",
-  "detail.moreActions": "การทำงานอื่นของนิยาย"
+  "detail.moreActions": "การทำงานอื่นของนิยาย",
+  "nu.ratingLabel": "คะแนน NovelUpdates {rating}"
 }

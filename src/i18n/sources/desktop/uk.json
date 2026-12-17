@@ -195,5 +195,6 @@
   "nu.notLinked": "Не пов’язано",
   "detail.continueChapter": "Продовжити розд. {number}",
   "detail.chapterFilter": "Показати розділи",
-  "detail.moreActions": "Інші дії з новелою"
+  "detail.moreActions": "Інші дії з новелою",
+  "nu.ratingLabel": "Оцінка NovelUpdates {rating}"
 }

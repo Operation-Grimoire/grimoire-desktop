@@ -543,6 +543,7 @@
   "nu.loadHint": "Дізнайтеся рейтинг, теги й групи перекладачів цієї новели на NovelUpdates.",
   "nu.loadFrom": "Завантажити з NovelUpdates",
   "nu.notLinked": "Не пов’язано",
+  "nu.ratingLabel": "Оцінка NovelUpdates {rating}",
   "nu.linkDialogTitle": "Зв’язати з NovelUpdates",
   "detail.exportEpub": "Експортувати в EPUB",
   "detail.sourceNotInstalled": "{source} (не встановлено)",

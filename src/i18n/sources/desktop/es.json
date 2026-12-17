@@ -193,5 +193,6 @@
   "nu.notLinked": "Sin vincular",
   "detail.continueChapter": "Continuar cap. {number}",
   "detail.chapterFilter": "Mostrar capítulos",
-  "detail.moreActions": "Más acciones de la novela"
+  "detail.moreActions": "Más acciones de la novela",
+  "nu.ratingLabel": "Valoración en NovelUpdates: {rating}"
 }

@@ -515,6 +515,7 @@
   "nu.loadHint": "Bu romanın puanını, etiketlerini ve çeviri gruplarını NovelUpdates’te bulun.",
   "nu.loadFrom": "NovelUpdates’ten yükle",
   "nu.notLinked": "Bağlı değil",
+  "nu.ratingLabel": "NovelUpdates puanı {rating}",
   "nu.linkDialogTitle": "NovelUpdates bağla",
   "detail.exportEpub": "EPUB olarak dışa aktar",
   "detail.sourceNotInstalled": "{source} (yüklü değil)",

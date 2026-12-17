@@ -515,6 +515,7 @@
   "nu.loadHint": "Finde Bewertung, Tags und Übersetzergruppen dieses Romans auf NovelUpdates.",
   "nu.loadFrom": "Von NovelUpdates laden",
   "nu.notLinked": "Nicht verknüpft",
+  "nu.ratingLabel": "NovelUpdates-Bewertung {rating}",
   "nu.linkDialogTitle": "Mit NovelUpdates verknüpfen",
   "detail.exportEpub": "Als EPUB exportieren",
   "detail.sourceNotInstalled": "{source} (nicht installiert)",

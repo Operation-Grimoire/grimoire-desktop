@@ -528,6 +528,7 @@
   "nu.loadHint": "Consulta la calificación, las etiquetas y los grupos de traducción de esta novela en NovelUpdates.",
   "nu.loadFrom": "Cargar desde NovelUpdates",
   "nu.notLinked": "Sin vincular",
+  "nu.ratingLabel": "Valoración en NovelUpdates: {rating}",
   "nu.linkDialogTitle": "Vincular con NovelUpdates",
   "detail.exportEpub": "Exportar como EPUB",
   "detail.sourceNotInstalled": "{source} (no instalada)",

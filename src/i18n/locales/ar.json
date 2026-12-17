@@ -571,6 +571,7 @@
   "nu.loadHint": "اعرف تقييم هذه الرواية ووسومها ومجموعات ترجمتها على NovelUpdates.",
   "nu.loadFrom": "تحميل من NovelUpdates",
   "nu.notLinked": "غير مرتبطة",
+  "nu.ratingLabel": "تقييم NovelUpdates {rating}",
   "nu.linkDialogTitle": "الربط بـ NovelUpdates",
   "detail.exportEpub": "تصدير بصيغة EPUB",
   "detail.sourceNotInstalled": "{source} (غير مثبّت)",

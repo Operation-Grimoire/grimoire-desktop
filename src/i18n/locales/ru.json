@@ -543,6 +543,7 @@
   "nu.loadHint": "Узнайте оценку, теги и группы переводчиков этой новеллы на NovelUpdates.",
   "nu.loadFrom": "Загрузить из NovelUpdates",
   "nu.notLinked": "Не связано",
+  "nu.ratingLabel": "Оценка NovelUpdates {rating}",
   "nu.linkDialogTitle": "Связать с NovelUpdates",
   "detail.exportEpub": "Экспорт в EPUB",
   "detail.sourceNotInstalled": "{source} (не установлен)",

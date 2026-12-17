@@ -195,5 +195,6 @@
   "nu.notLinked": "Не связано",
   "detail.continueChapter": "Продолжить гл. {number}",
   "detail.chapterFilter": "Показать главы",
-  "detail.moreActions": "Другие действия с новеллой"
+  "detail.moreActions": "Другие действия с новеллой",
+  "nu.ratingLabel": "Оценка NovelUpdates {rating}"
 }

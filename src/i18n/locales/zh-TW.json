@@ -501,6 +501,7 @@
   "nu.loadHint": "在 NovelUpdates 上查看這部小說的評分、標籤與翻譯組。",
   "nu.loadFrom": "從 NovelUpdates 載入",
   "nu.notLinked": "未連結",
+  "nu.ratingLabel": "NovelUpdates 評分 {rating}",
   "nu.linkDialogTitle": "連結 NovelUpdates",
   "detail.exportEpub": "匯出為 EPUB",
   "detail.sourceNotInstalled": "{source}（未安裝）",

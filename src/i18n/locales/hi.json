@@ -515,6 +515,7 @@
   "nu.loadHint": "NovelUpdates पर इस उपन्यास की रेटिंग, टैग और रिलीज़ ग्रुप देखें।",
   "nu.loadFrom": "NovelUpdates से लोड करें",
   "nu.notLinked": "लिंक नहीं है",
+  "nu.ratingLabel": "NovelUpdates रेटिंग {rating}",
   "nu.linkDialogTitle": "NovelUpdates लिंक करें",
   "detail.exportEpub": "EPUB के रूप में एक्सपोर्ट करें",
   "detail.sourceNotInstalled": "{source} (इंस्टॉल नहीं है)",

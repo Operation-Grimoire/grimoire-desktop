@@ -501,6 +501,7 @@
   "nu.loadHint": "Temukan rating, tag, dan grup rilis novel ini di NovelUpdates.",
   "nu.loadFrom": "Muat dari NovelUpdates",
   "nu.notLinked": "Belum ditautkan",
+  "nu.ratingLabel": "Rating NovelUpdates {rating}",
   "nu.linkDialogTitle": "Tautkan NovelUpdates",
   "detail.exportEpub": "Ekspor sebagai EPUB",
   "detail.sourceNotInstalled": "{source} (tidak terpasang)",

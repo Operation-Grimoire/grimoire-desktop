@@ -193,5 +193,6 @@
   "nu.notLinked": "लिंक नहीं है",
   "detail.continueChapter": "अध्याय {number} जारी रखें",
   "detail.chapterFilter": "अध्याय दिखाएँ",
-  "detail.moreActions": "उपन्यास की और कार्रवाइयाँ"
+  "detail.moreActions": "उपन्यास की और कार्रवाइयाँ",
+  "nu.ratingLabel": "NovelUpdates रेटिंग {rating}"
 }

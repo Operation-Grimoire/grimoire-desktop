@@ -501,6 +501,7 @@
   "nu.loadHint": "NovelUpdates에서 이 소설의 평점, 태그, 번역 그룹을 확인하세요.",
   "nu.loadFrom": "NovelUpdates에서 불러오기",
   "nu.notLinked": "연결되지 않음",
+  "nu.ratingLabel": "NovelUpdates 평점 {rating}",
   "nu.linkDialogTitle": "NovelUpdates 연결",
   "detail.exportEpub": "EPUB으로 내보내기",
   "detail.sourceNotInstalled": "{source} (설치되지 않음)",

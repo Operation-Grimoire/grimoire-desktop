@@ -193,5 +193,6 @@
   "nu.notLinked": "Bağlı değil",
   "detail.continueChapter": "Böl. {number} ile devam et",
   "detail.chapterFilter": "Bölümleri göster",
-  "detail.moreActions": "Diğer roman işlemleri"
+  "detail.moreActions": "Diğer roman işlemleri",
+  "nu.ratingLabel": "NovelUpdates puanı {rating}"
 }

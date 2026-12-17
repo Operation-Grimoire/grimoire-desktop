@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { en } from "../src/i18n/en.ts";
-import { nuSummary } from "../src/utils/novelUpdates.ts";
+import { nuSummary, shortRating } from "../src/utils/novelUpdates.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-const NEW_KEYS = ["nu.notLinked", "detail.continueChapter", "detail.chapterFilter", "detail.moreActions"];
+const NEW_KEYS = ["nu.notLinked", "nu.ratingLabel", "detail.continueChapter", "detail.chapterFilter", "detail.moreActions"];
 
 test("the new novel page strings exist and are translated everywhere", () => {
   for (const key of NEW_KEYS) assert.ok(key in en, `${key} is not in en.ts`);
@@ -39,6 +39,21 @@ test("the collapsed NovelUpdates bar sums the section up in one line", () => {
   });
   // A match without its series falls back to the stored link.
   assert.deepEqual(nuSummary(link, info("MATCHED")), { kind: "linked", title: "The Lantern" });
+});
+
+test("the collapsed bar shows a rating as one decimal, and nothing without one", () => {
+  assert.equal(shortRating(4.3), "4.3");
+  assert.equal(shortRating(4), "4.0");
+  assert.equal(shortRating(4.25), "4.3");
+  assert.equal(shortRating(null), null);
+  assert.equal(shortRating(Number.NaN), null);
+  assert.equal(shortRating(Number.POSITIVE_INFINITY), null);
+});
+
+test("the collapsed bar names its rating for screen readers and leaves quotes to the translations", () => {
+  const section = read("src/components/NovelUpdatesSection.tsx");
+  assert.match(section, /<span className="sr-only">\{t\("nu\.ratingLabel"/);
+  assert.doesNotMatch(section, /[“”]/);
 });
 
 test("the NovelUpdates section is collapsed by default and remembers being opened", () => {

@@ -501,6 +501,7 @@
   "nu.loadHint": "Xem điểm đánh giá, thẻ và nhóm dịch của truyện này trên NovelUpdates.",
   "nu.loadFrom": "Tải từ NovelUpdates",
   "nu.notLinked": "Chưa liên kết",
+  "nu.ratingLabel": "Đánh giá NovelUpdates {rating}",
   "nu.linkDialogTitle": "Liên kết NovelUpdates",
   "detail.exportEpub": "Xuất thành EPUB",
   "detail.sourceNotInstalled": "{source} (chưa cài đặt)",

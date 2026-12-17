@@ -501,6 +501,7 @@
   "nu.loadHint": "この小説の評価、タグ、翻訳グループを NovelUpdates で確認できます。",
   "nu.loadFrom": "NovelUpdates から読み込む",
   "nu.notLinked": "未リンク",
+  "nu.ratingLabel": "NovelUpdates の評価 {rating}",
   "nu.linkDialogTitle": "NovelUpdates とリンク",
   "detail.exportEpub": "EPUB としてエクスポート",
   "detail.sourceNotInstalled": "{source}（未インストール）",

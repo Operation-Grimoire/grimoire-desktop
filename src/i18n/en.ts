@@ -1171,6 +1171,7 @@ export const en = {
   "nu.loadHint": "Find this novel's rating, tags and release groups on NovelUpdates.",
   "nu.loadFrom": "Load from NovelUpdates",
   "nu.notLinked": "Not linked",
+  "nu.ratingLabel": "NovelUpdates rating {rating}",
   "nu.linkDialogTitle": "Link to NovelUpdates",
   // Book detail
   "detail.sortNumberAsc": "Chapter # ↑",

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ChevronDown, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Star } from "lucide-react";
 import type { ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
-import { EMPTY_NOVEL_UPDATES, bookInfoFor, linkFor, nuSummary, shortRating, shouldAutoLoad } from "../utils/novelUpdates";
+import { EMPTY_NOVEL_UPDATES, bookInfoFor, formatRating, linkFor, nuSummary, shortRating, shouldAutoLoad } from "../utils/novelUpdates";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { CoverImage } from "./CoverImage";
 import { NuLinkDialog, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "./NovelUpdatesParts";
@@ -83,14 +83,15 @@ export function NovelUpdatesSection({
           <span className="truncate">
             <Slotted
               render={(marker) => t("nu.linkedTo", { title: marker })}
-              slot={<span className="font-medium text-foreground">“{summary.title}”</span>}
+              slot={<span className="font-medium text-foreground">{summary.title}</span>}
             />
           </span>
           {rating && (
             <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
               <span aria-hidden>·</span>
               <Star className="ms-1 size-3 fill-current text-gold" />
-              {rating}
+              <span aria-hidden>{rating}</span>
+              <span className="sr-only">{t("nu.ratingLabel", { rating: formatRating(summary.rating) ?? rating })}</span>
             </span>
           )}
         </>
@@ -129,7 +130,7 @@ export function NovelUpdatesSection({
         <span className="truncate">
           <Slotted
             render={(marker) => t("nu.linkedTo", { title: marker })}
-            slot={<span className="font-medium text-foreground">“{summary.title}”</span>}
+            slot={<span className="font-medium text-foreground">{summary.title}</span>}
           />
         </span>
       );

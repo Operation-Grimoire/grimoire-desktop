@@ -501,6 +501,7 @@
   "nu.loadHint": "ดูคะแนน แท็ก และกลุ่มแปลของนิยายเรื่องนี้ใน NovelUpdates",
   "nu.loadFrom": "โหลดจาก NovelUpdates",
   "nu.notLinked": "ยังไม่ได้เชื่อมโยง",
+  "nu.ratingLabel": "คะแนน NovelUpdates {rating}",
   "nu.linkDialogTitle": "เชื่อมโยง NovelUpdates",
   "detail.exportEpub": "ส่งออกเป็น EPUB",
   "detail.sourceNotInstalled": "{source} (ยังไม่ได้ติดตั้ง)",

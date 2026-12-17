@@ -195,5 +195,6 @@
   "nu.notLinked": "Niepołączone",
   "detail.continueChapter": "Kontynuuj rozdz. {number}",
   "detail.chapterFilter": "Pokaż rozdziały",
-  "detail.moreActions": "Więcej akcji powieści"
+  "detail.moreActions": "Więcej akcji powieści",
+  "nu.ratingLabel": "Ocena NovelUpdates {rating}"
 }

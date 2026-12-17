@@ -192,5 +192,6 @@
   "nu.notLinked": "未連結",
   "detail.continueChapter": "繼續第 {number} 章",
   "detail.chapterFilter": "顯示章節",
-  "detail.moreActions": "更多小說操作"
+  "detail.moreActions": "更多小說操作",
+  "nu.ratingLabel": "NovelUpdates 評分 {rating}"
 }

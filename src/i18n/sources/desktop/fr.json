@@ -193,5 +193,6 @@
   "nu.notLinked": "Non lié",
   "detail.continueChapter": "Reprendre ch. {number}",
   "detail.chapterFilter": "Afficher les chapitres",
-  "detail.moreActions": "Autres actions du roman"
+  "detail.moreActions": "Autres actions du roman",
+  "nu.ratingLabel": "Note NovelUpdates : {rating}"
 }
