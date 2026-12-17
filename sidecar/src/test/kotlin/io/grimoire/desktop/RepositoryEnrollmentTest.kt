@@ -9,6 +9,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.net.InetAddress
 import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -47,7 +48,13 @@ class RepositoryEnrollmentTest {
     }
 
     @Test fun artifactDownloadsAllowHttpAndUpgradesButNeverDowngrade() {
-        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        // MockWebServer URLs use the bound address's canonical hostname, which varies by OS.
+        val loopback = InetAddress.getLoopbackAddress()
+        val cert = HeldCertificate.Builder().apply {
+            for (host in setOf(loopback.canonicalHostName, "localhost", "127.0.0.1", "::1")) {
+                addSubjectAlternativeName(host)
+            }
+        }.build()
         val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
         val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
         val downloads = HttpArtifactFetcher(AtomicBoolean(true),
@@ -56,6 +63,7 @@ class RepositoryEnrollmentTest {
         MockWebServer().use { http ->
             MockWebServer().use { https ->
                 https.useHttps(server.sslSocketFactory(), false)
+                https.start(loopback, 0)
                 val plain = http.url("/index.json")
                 val secure = https.url("/index.json")
                 fun redirect(to: okhttp3.HttpUrl) = MockResponse().setResponseCode(301).setHeader("Location", to)
