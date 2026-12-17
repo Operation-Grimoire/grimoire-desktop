@@ -1229,6 +1229,41 @@ class DesktopLibraryMirrorTest {
         a.assertQuiet()
     }
 
+    private fun Device.rename(n: Int, c: Int, name: String) = library.extensionWrite { db ->
+        val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE novel_url = '/n/$n'") { readBookRow(it, emptyList()) }.single()
+        db.putBook(book.copy(chapters = book.chapters.map { if (it.url == "/c/$c") it.copy(name = name) else it }))
+    }
+
+    /** A read state the service refused is asked about again when a rename weighs the chapter, as the user's own choice. */
+    @Test fun aRenameAsksAgainAboutARefusedReadState() {
+        val a = Device()
+        a.save(Book(1, chapters = listOf(1, 2)))
+        a.chapter(1, 1, read = true, firstReadAt = T)
+        a.sent()
+        a.pulledAll()
+        a.setRead(1, 1, read = false)
+        a.sync { for (entry in queued(0, 100)) replace(entry.copy(rejection = Rejection.QUOTA_EXCEEDED)) }
+        a.rename(1, 1, "Renamed")
+        assertEquals(listOf("novel 1 chapters"), a.notes())
+        assertEquals(listOf(state(1, 1).copy(read = ReadIntent(false, ReadCause.EXPLICIT), chapterTitle = "Renamed")), a.sent())
+        a.assertQuiet()
+    }
+
+    /** A rename found while the library is queued in chunks sends its label in a later chunk. */
+    @Test fun aRenameFoundWhileSeedingSendsItsLabelInALaterChunk() {
+        val a = Device()
+        a.save(Book(1, chapters = listOf(1, 2)))
+        a.chapter(1, 1, read = true, firstReadAt = T)
+        a.sent()
+        a.pulledAll()
+        a.rename(1, 1, "Renamed")
+        val between = ArrayList<List<String>>()
+        a.seed(5) { between += a.notes() }
+        assertEquals(listOf("chapter 1/1 label"), between.first())
+        assertEquals(listOf(state(1, 1).copy(chapterTitle = "Renamed")), a.edits())
+        assertEquals(emptyList<String>(), a.notes())
+    }
+
     /**
      * An older version sent no labels or resumes. Once sync holds all the account has, what it lacks goes:
      * before, a newer one from another device may be on its way.
