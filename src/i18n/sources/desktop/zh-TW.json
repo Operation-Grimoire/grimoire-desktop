@@ -221,5 +221,16 @@
   },
   "library.markedUnread": {
     "other": "已將 {count} 本書標為未讀"
-  }
+  },
+  "extensions.repoName": "儲存庫名稱（選填）",
+  "extensions.indexUrl": "索引網址",
+  "extensions.publicKey": "公開金鑰（選填，建議提供）",
+  "extensions.reviewRepo": "檢視儲存庫",
+  "extensions.verified": "已驗證",
+  "extensions.unverified": "未驗證",
+  "extensions.unsignedWarning": "未提供公開金鑰。此儲存庫的擴充功能會在這台電腦上執行程式碼，且不會驗證簽章。請只新增您信任的儲存庫。",
+  "extensions.confirmTrust": "確認信任此儲存庫",
+  "extensions.trustAndAdd": "信任並新增",
+  "extensions.addCustomRepo": "新增自訂儲存庫",
+  "extensions.publicKeyPlaceholder": "Ed25519 公開金鑰（base64）"
 }

@@ -221,5 +221,16 @@
   },
   "library.markedUnread": {
     "other": "책 {count}권을 안 읽음으로 표시했습니다"
-  }
+  },
+  "extensions.repoName": "저장소 이름(선택 사항)",
+  "extensions.indexUrl": "인덱스 URL",
+  "extensions.publicKey": "공개 키(선택 사항, 권장)",
+  "extensions.reviewRepo": "저장소 검토",
+  "extensions.verified": "검증됨",
+  "extensions.unverified": "검증되지 않음",
+  "extensions.unsignedWarning": "공개 키가 제공되지 않았습니다. 이 저장소의 확장 프로그램은 서명 검증 없이 이 컴퓨터에서 코드를 실행합니다. 신뢰하는 저장소만 추가하세요.",
+  "extensions.confirmTrust": "저장소 신뢰 여부 확인",
+  "extensions.trustAndAdd": "신뢰하고 추가",
+  "extensions.addCustomRepo": "사용자 지정 저장소 추가",
+  "extensions.publicKeyPlaceholder": "Ed25519 공개 키(base64)"
 }

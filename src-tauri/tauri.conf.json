@@ -56,6 +56,7 @@
     }
   },
   "plugins": {
+    "deep-link": { "desktop": { "schemes": ["grimoire"] } },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRCRTNGQkQyN0ZDMjQ2MEUKUldRT1JzSi8wdnZqU3g3M1dBOUJ1K29CbEJMdDJ1ZEZiQU5ncEpzeHBzbStrclliVkdwRVB0YWIK",
       "endpoints": [

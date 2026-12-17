@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { RepositoryDraft } from "./utils/repository";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
@@ -51,6 +54,29 @@ export default function App() {
 function AppShell() {
   const { t } = useI18n();
   const [state, setState] = useState<ReaderState | null>(null);
+  const [repoLink, setRepoLink] = useState<RepositoryDraft | null>(null);
+  const ready = state !== null;
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    const receive = async () => {
+      if (!active) return;
+      const draft = await invoke<RepositoryDraft | null>("take_repo_link");
+      if (!draft || !active) return;
+      await flushReaderBeforeNavigate();
+      await rpc("cancelRepository");
+      setRepoLink(draft);
+      await rpc("showExtensions");
+    };
+    const check = () => void receive().catch(() => {});
+    // Subscribe before draining the launch request so a second instance can't race startup.
+    const subscription = listen("repo-link-ready", check);
+    void subscription.then(check).catch(() => {});
+    return () => {
+      active = false;
+      void subscription.then((stop) => stop()).catch(() => {});
+    };
+  }, [ready]);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
   const [hostApi, setHostApi] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
@@ -595,7 +621,7 @@ function AppShell() {
               {state.view === "HISTORY" && (
                 <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} />}
+              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} repoLink={repoLink} setRepoLink={setRepoLink} />}
               {state.view === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
               {state.view === "SETTINGS" && (
                 <SettingsView

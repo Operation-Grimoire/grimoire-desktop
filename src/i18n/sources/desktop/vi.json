@@ -221,5 +221,16 @@
   },
   "library.markedUnread": {
     "other": "Đã đánh dấu {count} sách là chưa đọc"
-  }
+  },
+  "extensions.repoName": "Tên kho (không bắt buộc)",
+  "extensions.indexUrl": "URL chỉ mục",
+  "extensions.publicKey": "Khóa công khai (không bắt buộc, nên dùng)",
+  "extensions.reviewRepo": "Xem lại kho",
+  "extensions.verified": "Đã xác minh",
+  "extensions.unverified": "Chưa xác minh",
+  "extensions.unsignedWarning": "Bạn chưa cung cấp khóa công khai. Các tiện ích từ kho này chạy mã trên máy tính này mà không xác minh chữ ký. Chỉ thêm những kho bạn tin tưởng.",
+  "extensions.confirmTrust": "Xác nhận tin cậy kho",
+  "extensions.trustAndAdd": "Tin cậy và thêm",
+  "extensions.addCustomRepo": "Thêm kho tùy chỉnh",
+  "extensions.publicKeyPlaceholder": "Khóa công khai Ed25519 (base64)"
 }

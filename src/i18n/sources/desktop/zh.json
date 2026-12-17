@@ -221,5 +221,16 @@
   },
   "library.markedUnread": {
     "other": "已将 {count} 本书标为未读"
-  }
+  },
+  "extensions.repoName": "仓库名称（可选）",
+  "extensions.indexUrl": "索引网址",
+  "extensions.publicKey": "公钥（可选，建议填写）",
+  "extensions.reviewRepo": "查看仓库",
+  "extensions.verified": "已验证",
+  "extensions.unverified": "未验证",
+  "extensions.unsignedWarning": "未提供公钥。此仓库的扩展程序会在此计算机上运行代码，且不会验证签名。请仅添加你信任的仓库。",
+  "extensions.confirmTrust": "确认信任此仓库",
+  "extensions.trustAndAdd": "信任并添加",
+  "extensions.addCustomRepo": "添加自定义仓库",
+  "extensions.publicKeyPlaceholder": "Ed25519 公钥（base64）"
 }

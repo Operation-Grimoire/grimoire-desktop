@@ -18,7 +18,7 @@ import java.sql.Connection
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Downloads at most [limit] bytes; implementations must refuse anything but HTTPS. */
+/** Downloads at most [limit] bytes; implementations must refuse non-HTTP(S) URLs and HTTPS downgrades. */
 fun interface ArtifactFetcher {
     fun fetch(url: String, limit: Long): ByteArray
 
@@ -37,11 +37,11 @@ class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean) : ArtifactF
 
     override fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray {
         if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
-        require(url.startsWith("https://")) { "Extension downloads require HTTPS: $url" }
+        require(URI(url).scheme.lowercase() in setOf("http", "https")) { "Invalid download URL" }
         val request = Request.Builder().url(url).header("User-Agent", "Grimoire-Desktop/0.1").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
-            require(response.request.url.isHttps) { "Extension download left HTTPS: $url" }
+            require(!request.url.isHttps || response.request.url.isHttps) { "Extension download left HTTPS: $url" }
             val output = java.io.ByteArrayOutputStream()
             checkNotNull(response.body).byteStream().use { input ->
                 val buffer = ByteArray(64 * 1024)
@@ -89,24 +89,30 @@ internal data class RepositoryRecord(
     val enabled: Boolean,
     val builtin: Boolean,
     val catalogProblem: String? = null,
+    val name: String? = null,
 ) {
     /** The official key may rotate with a Desktop update; other repositories must keep their key. */
-    fun owns(record: InstalledRecord) = record.repository == trust.repository && (builtin || record.key == trust.publicKey)
+    fun owns(record: InstalledRecord) = record.repository == trust.repository && (builtin || record.key == trust.ownerKey)
 }
 
-/** A verified index whose key the user has not confirmed yet. */
+/** A checked index awaiting explicit user confirmation. */
 data class PendingRepository(
     val trust: RepositoryTrust,
-    val fingerprint: String,
+    val name: String?,
     val catalog: ExtensionCatalog,
     internal val bytes: ByteArray,
     val warning: String? = null,
-)
+) {
+    val fingerprint get() = trust.fingerprint
+    val verified get() = trust.verified
+}
 
 data class RepositoryView(
     val id: String,
     val indexUrl: String,
-    val fingerprint: String,
+    val fingerprint: String?,
+    val verified: Boolean,
+    val name: String?,
     val builtin: Boolean,
     val enabled: Boolean,
     val refreshed: Boolean,
@@ -156,9 +162,10 @@ class ExtensionManager(
         Files.list(staging).use { files -> files.forEach(Files::deleteIfExists) }
         library.extensionWrite { db ->
             builtins.forEach { trust ->
+                require(trust.verified) { "Built-in repositories require a key" }
                 // A rotated key discards the catalog the old key signed; installs wait for an index verified with the new key.
                 db.execute("""INSERT INTO extension_repositories(repository,index_url,public_key,builtin) VALUES(?,?,?,1)
-                    ON CONFLICT(repository) DO UPDATE SET index_url=excluded.index_url, public_key=excluded.public_key, builtin=1,
+                    ON CONFLICT(repository) DO UPDATE SET index_url=excluded.index_url, public_key=excluded.public_key, builtin=1, name=NULL,
                     catalog=CASE WHEN extension_repositories.public_key=excluded.public_key THEN extension_repositories.catalog ELSE NULL END""",
                     trust.repository, trust.indexUrl, trust.publicKey)
             }
@@ -175,7 +182,8 @@ class ExtensionManager(
     internal fun installed(): List<InstalledRecord> = library.extensionRead(::readInstalled)
 
     fun repositoryViews(): List<RepositoryView> = repositories().map { record ->
-        RepositoryView(record.trust.repository, record.trust.indexUrl, ExtensionIndex.fingerprint(record.trust.publicKey),
+        RepositoryView(record.trust.repository, record.trust.indexUrl, record.trust.fingerprint,
+            record.trust.verified, record.name,
             record.builtin, record.enabled, record.catalog != null, record.catalog?.extensions?.size ?: 0, record.catalogProblem)
     }
 
@@ -197,32 +205,34 @@ class ExtensionManager(
     }
 
     /** Downloads and verifies a repository the user wants to add. Nothing is stored yet. */
-    fun check(indexUrl: String, publicKey: String): PendingRepository {
+    fun check(indexUrl: String, publicKey: String = "", name: String? = null): PendingRepository {
         val url = indexUrl.trim()
         val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { null }
-        require(uri != null && uri.scheme == "https" && uri.host != null) { "Repository URL must use HTTPS" }
+        require(uri != null && uri.scheme?.lowercase() in setOf("http", "https") && uri.host != null &&
+            uri.userInfo == null && uri.path.endsWith(".json", ignoreCase = true)) { "Expected an HTTP(S) JSON index URL" }
         require(uri.rawQuery == null && uri.rawFragment == null) { "Repository URL cannot contain a query or fragment" }
         val key = publicKey.trim()
-        ExtensionIndex.publicKey(key)
+        if (key.isNotEmpty()) ExtensionIndex.publicKey(key)
         val bytes = fetcher.fetch(url, ExtensionIndex.MAX_INDEX_BYTES.toLong())
-        val signature = fetcher.fetch("$url.sig", ExtensionIndex.MAX_SIGNATURE_BYTES.toLong())
-        // The identifier is read from the index, but only trusted once the signature verifies.
-        val claimed = ExtensionIndex.parse(bytes).repository
+        if (key.isNotEmpty()) ExtensionIndex.verifySignature(bytes, fetchSignature(url), key)
+        val catalog = ExtensionIndex.parse(bytes)
+        val claimed = catalog.repository
         val trust = RepositoryTrust(claimed, url, key)
-        val catalog = ExtensionIndex.verify(bytes, signature, trust, null)
-        require(repositories().none { it.trust.repository == claimed }) { "Repository $claimed is already added" }
-        val orphaned = installed().count { it.repository == claimed && it.key != key }
+        require(repositories().none { it.trust.repository == claimed || it.trust.indexUrl == url }) { "Repository $claimed is already added" }
+        val orphaned = installed().count { it.repository == claimed && it.key != trust.ownerKey }
         val warning = if (orphaned == 0) null else
             "$orphaned installed extension(s) came from $claimed under a different key. They stay disabled; remove and reinstall them to trust this key."
-        return PendingRepository(trust, ExtensionIndex.fingerprint(key), catalog, bytes, warning)
+        return PendingRepository(trust, name?.trim()?.takeIf { it.isNotEmpty() }, catalog, bytes, warning)
     }
 
-    fun enroll(pending: PendingRepository) = library.extensionWrite { db ->
-        val existing = db.query("SELECT 1 FROM extension_repositories WHERE repository=?", pending.trust.repository) { 1 }
+    fun enroll(pending: PendingRepository, acceptUnsigned: Boolean = false) = library.extensionWrite { db ->
+        require(pending.verified || acceptUnsigned) { "Unsigned repository requires confirmation" }
+        val existing = db.query("SELECT 1 FROM extension_repositories WHERE repository=? OR index_url=?",
+            pending.trust.repository, pending.trust.indexUrl) { 1 }
         require(existing.isEmpty()) { "Repository ${pending.trust.repository} is already added" }
-        db.execute("""INSERT INTO extension_repositories(repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin)
-            VALUES(?,?,?,?,?,?,1,0)""", pending.trust.repository, pending.trust.indexUrl, pending.trust.publicKey,
-            pending.catalog.sequence, sha256(pending.bytes), pending.bytes)
+        db.execute("""INSERT INTO extension_repositories(repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin,name)
+            VALUES(?,?,?,?,?,?,1,0,?)""", pending.trust.repository, pending.trust.indexUrl, pending.trust.publicKey,
+            pending.catalog.sequence, sha256(pending.bytes), pending.bytes, pending.name)
     }
 
     fun setEnabled(repository: String, enabled: Boolean) = library.extensionWrite { db ->
@@ -263,7 +273,7 @@ class ExtensionManager(
 
         val artifact = InstalledArtifact(entry.metadata, entry.name, entry.lang, entry.artifact.sha256,
             libraryEntry?.coordinate, libraryEntry?.artifact?.sha256, entry.adultContent, entry.iconUrl)
-        commit(InstalledRecord(repository, record.trust.publicKey, artifact, existing?.current))
+        commit(InstalledRecord(repository, record.trust.ownerKey, artifact, existing?.current))
         val loaded = try {
             LocalExtension.load(sourceBytes, entry.metadata, libraryArtifact, hostApi, expectedName = entry.name)
         } catch (failure: Throwable) {
@@ -272,7 +282,7 @@ class ExtensionManager(
             throw failure
         }
         // The new version is active; a failure to forget the previous one is retried at the next startup.
-        runCatching { commit(InstalledRecord(repository, record.trust.publicKey, artifact, null)) }
+        runCatching { commit(InstalledRecord(repository, record.trust.ownerKey, artifact, null)) }
         return loaded
     }
 
@@ -376,9 +386,16 @@ class ExtensionManager(
 
     private fun fetchIndex(trust: RepositoryTrust, previous: AcceptedIndex?): Pair<ByteArray, ExtensionCatalog> {
         val bytes = fetcher.fetch(trust.indexUrl, ExtensionIndex.MAX_INDEX_BYTES.toLong())
-        val signature = fetcher.fetch("${trust.indexUrl}.sig", ExtensionIndex.MAX_SIGNATURE_BYTES.toLong())
-        return bytes to ExtensionIndex.verify(bytes, signature, trust, previous)
+        val catalog = if (trust.verified) {
+            ExtensionIndex.verify(bytes, fetchSignature(trust.indexUrl), trust, previous)
+        } else {
+            ExtensionIndex.validate(bytes, trust.repository, previous)
+        }
+        return bytes to catalog
     }
+
+    private fun fetchSignature(url: String) =
+        fetcher.fetch("$url.sig", ExtensionIndex.MAX_SIGNATURE_BYTES.toLong())
 
     private fun download(trust: RepositoryTrust, artifact: IndexArtifact, onProgress: (Long) -> Unit = {}): ByteArray {
         // Downloads stay in memory (at most 20 MiB) until verified; only publish() writes files.
@@ -420,7 +437,7 @@ class ExtensionManager(
     private fun delete(pkg: String) = library.extensionWrite { db -> db.execute("DELETE FROM installed_extensions WHERE pkg=?", pkg) }
 
     private fun readRepositories(db: Connection) = db.query(
-        "SELECT repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin FROM extension_repositories ORDER BY builtin DESC, repository",
+        "SELECT repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin,name FROM extension_repositories ORDER BY builtin DESC, repository",
     ) { row ->
         // A stored catalog this build cannot read is isolated to its repository; refreshing replaces it.
         val catalog = row.getBytes(6)?.let { bytes -> runCatching { ExtensionIndex.parse(bytes) } }
@@ -431,6 +448,7 @@ class ExtensionManager(
             row.getInt(7) == 1,
             row.getInt(8) == 1,
             catalog?.exceptionOrNull()?.let { "Stored catalog is unreadable; refresh to replace it" },
+            row.getString("name"),
         )
     }
 

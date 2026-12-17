@@ -221,5 +221,16 @@
   },
   "library.markedUnread": {
     "other": "{count} buku ditandai belum dibaca"
-  }
+  },
+  "extensions.repoName": "Nama repositori (opsional)",
+  "extensions.indexUrl": "URL indeks",
+  "extensions.publicKey": "Kunci publik (opsional, disarankan)",
+  "extensions.reviewRepo": "Tinjau repositori",
+  "extensions.verified": "Terverifikasi",
+  "extensions.unverified": "Belum terverifikasi",
+  "extensions.unsignedWarning": "Kunci publik tidak diberikan. Ekstensi dari repositori ini menjalankan kode di komputer ini tanpa verifikasi tanda tangan. Tambahkan hanya repositori yang Anda percayai.",
+  "extensions.confirmTrust": "Konfirmasi kepercayaan pada repositori",
+  "extensions.trustAndAdd": "Percayai dan tambahkan",
+  "extensions.addCustomRepo": "Tambahkan repositori khusus",
+  "extensions.publicKeyPlaceholder": "Kunci publik Ed25519 (base64)"
 }

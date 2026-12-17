@@ -221,5 +221,16 @@
   },
   "library.markedUnread": {
     "other": "ทำเครื่องหมายว่ายังไม่อ่าน {count} เล่ม"
-  }
+  },
+  "extensions.repoName": "ชื่อคลัง (ไม่บังคับ)",
+  "extensions.indexUrl": "URL ดัชนี",
+  "extensions.publicKey": "คีย์สาธารณะ (ไม่บังคับ แต่แนะนำ)",
+  "extensions.reviewRepo": "ตรวจสอบคลัง",
+  "extensions.verified": "ยืนยันแล้ว",
+  "extensions.unverified": "ยังไม่ยืนยัน",
+  "extensions.unsignedWarning": "ไม่ได้ระบุคีย์สาธารณะ ส่วนขยายจากคลังนี้จะเรียกใช้โค้ดบนคอมพิวเตอร์เครื่องนี้โดยไม่ตรวจสอบลายเซ็น เพิ่มเฉพาะคลังที่คุณเชื่อถือเท่านั้น",
+  "extensions.confirmTrust": "ยืนยันความเชื่อถือคลัง",
+  "extensions.trustAndAdd": "เชื่อถือและเพิ่ม",
+  "extensions.addCustomRepo": "เพิ่มคลังแบบกำหนดเอง",
+  "extensions.publicKeyPlaceholder": "คีย์สาธารณะ Ed25519 (base64)"
 }

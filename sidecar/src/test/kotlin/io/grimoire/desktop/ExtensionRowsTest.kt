@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -58,6 +59,23 @@ class ExtensionRowsTest {
     }
 
     private fun ExtensionManager.adultByStatus() = rows(emptyMap()).associate { "${it.pkg}:${it.status}" to it.adult }
+
+    @Test
+    fun unsignedCatalogRejectsTraversalAndArtifactSubstitution() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val item = entry(pkg, 1, "NONE")
+            val manager = ExtensionManager(library, HostRuntime.apiVersion, { url, _ ->
+                if (url.endsWith(".json")) catalog("community", item) else ByteArray(10)
+            }, emptyList())
+            item.put("file", "../sample.jar")
+            assertThrows(ExtensionIndexException::class.java) { manager.check(owner.indexUrl) }
+            item.put("file", "sample.jar")
+            manager.enroll(manager.check(owner.indexUrl), acceptUnsigned = true)
+            val failure = assertThrows(java.io.IOException::class.java) { manager.install("community", pkg) }
+            assertEquals("sample.jar: digest does not match the index", failure.message)
+            assertEquals(0, manager.installed().size)
+        }
+    }
 
     @Test
     fun theStoredRatingWinsOverTheCatalog() = withManager { library, manager ->

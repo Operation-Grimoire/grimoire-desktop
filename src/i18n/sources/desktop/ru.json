@@ -230,5 +230,16 @@
     "few": "Отмечены как непрочитанные: {count} книги",
     "many": "Отмечены как непрочитанные: {count} книг",
     "other": "Отмечены как непрочитанные: {count} книги"
-  }
+  },
+  "extensions.repoName": "Название репозитория (необязательно)",
+  "extensions.indexUrl": "URL индекса",
+  "extensions.publicKey": "Открытый ключ (необязательно, рекомендуется)",
+  "extensions.reviewRepo": "Проверить репозиторий",
+  "extensions.verified": "Проверен",
+  "extensions.unverified": "Не проверен",
+  "extensions.unsignedWarning": "Открытый ключ не указан. Расширения из этого репозитория запускают код на этом компьютере без проверки подписи. Добавляйте только те репозитории, которым доверяете.",
+  "extensions.confirmTrust": "Подтвердите доверие к репозиторию",
+  "extensions.trustAndAdd": "Доверять и добавить",
+  "extensions.addCustomRepo": "Добавить свой репозиторий",
+  "extensions.publicKeyPlaceholder": "Открытый ключ Ed25519 (base64)"
 }

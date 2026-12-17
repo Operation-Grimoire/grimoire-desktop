@@ -224,5 +224,16 @@
   "library.markedUnread": {
     "one": "{count} libro segnato come non letto",
     "other": "{count} libri segnati come non letti"
-  }
+  },
+  "extensions.repoName": "Nome del repository (facoltativo)",
+  "extensions.indexUrl": "URL dell’indice",
+  "extensions.publicKey": "Chiave pubblica (facoltativa, consigliata)",
+  "extensions.reviewRepo": "Esamina repository",
+  "extensions.verified": "Verificato",
+  "extensions.unverified": "Non verificato",
+  "extensions.unsignedWarning": "Non è stata fornita una chiave pubblica. Le estensioni di questo repository eseguono codice su questo computer senza verifica della firma. Aggiungi solo repository di cui ti fidi.",
+  "extensions.confirmTrust": "Conferma la fiducia nel repository",
+  "extensions.trustAndAdd": "Considera attendibile e aggiungi",
+  "extensions.addCustomRepo": "Aggiungi repository personalizzato",
+  "extensions.publicKeyPlaceholder": "Chiave pubblica Ed25519 (base64)"
 }
