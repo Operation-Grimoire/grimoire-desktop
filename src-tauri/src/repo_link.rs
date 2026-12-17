@@ -111,9 +111,20 @@ mod tests {
     }
 
     #[test]
+    fn accepts_unpadded_keys_and_rejects_valid_base64_of_the_wrong_size() {
+        let prefix = "grimoire://add-repo?url=https://x/i.json&key=";
+        let key = STANDARD_NO_PAD.encode([251; 32]);
+        assert_eq!(parse(&format!("{prefix}{key}")).unwrap().public_key, key);
+        for key in [STANDARD.encode([1; 16]), STANDARD.encode([1; 33])] {
+            assert!(parse(&format!("{prefix}{key}")).is_none());
+        }
+    }
+
+    #[test]
     fn rejects_spoofs_and_invalid_keys_without_unsigned_fallback() {
         for link in [
             "https://grimoireapp.org.evil/add-repo?url=https://x/i.json",
+            "https://grimoireapp.org:8443/add-repo?url=https://x/i.json",
             "https://grimoireapp.org/other?url=https://x/i.json",
             "grimoire://add-repo?name=X",
             "grimoire://add-repo?url=file:///i.json",

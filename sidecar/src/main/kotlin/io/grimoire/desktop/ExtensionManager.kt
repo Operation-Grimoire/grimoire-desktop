@@ -27,10 +27,24 @@ fun interface ArtifactFetcher {
         fetch(url, limit).also { onProgress(it.size.toLong()) }
 }
 
-class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean, github: okhttp3.Interceptor? = null) : ArtifactFetcher {
-    private val client = OkHttpClient.Builder()
+class HttpArtifactFetcher(
+    private val networkEnabled: AtomicBoolean,
+    github: okhttp3.Interceptor? = null,
+    builder: OkHttpClient.Builder = OkHttpClient.Builder(),
+) : ArtifactFetcher {
+    private val client = builder
         .apply { if (github != null) addNetworkInterceptor(github) }
-        .followSslRedirects(false)
+        // Inspect each hop before OkHttp follows it. HTTP can upgrade, but even a chain
+        // starting on HTTP must never return to plaintext after reaching HTTPS.
+        .addNetworkInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            val from = response.request.url
+            if (from.isHttps && response.isRedirect && response.header("Location")?.let(from::resolve)?.isHttps == false) {
+                response.close()
+                throw java.net.ProtocolException("Extension download left HTTPS")
+            }
+            response
+        }
         .callTimeout(2, TimeUnit.MINUTES)
         .build()
 
@@ -38,11 +52,10 @@ class HttpArtifactFetcher(private val networkEnabled: AtomicBoolean, github: okh
 
     override fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray {
         if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
-        require(URI(url).scheme.lowercase() in setOf("http", "https")) { "Invalid download URL" }
+        require(URI(url).scheme?.lowercase() in setOf("http", "https")) { "Invalid download URL" }
         val request = Request.Builder().url(url).header("User-Agent", "Grimoire-Desktop/0.1").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
-            require(!request.url.isHttps || response.request.url.isHttps) { "Extension download left HTTPS: $url" }
             val output = java.io.ByteArrayOutputStream()
             checkNotNull(response.body).byteStream().use { input ->
                 val buffer = ByteArray(64 * 1024)

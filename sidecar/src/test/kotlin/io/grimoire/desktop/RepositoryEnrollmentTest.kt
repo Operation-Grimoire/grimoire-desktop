@@ -1,5 +1,10 @@
 package io.grimoire.desktop
 
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -8,6 +13,7 @@ import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 
 class RepositoryEnrollmentTest {
     @get:Rule val temp = TemporaryFolder()
@@ -30,6 +36,61 @@ class RepositoryEnrollmentTest {
         } else bytes
     }
 
+    @Test fun rejectsInvalidIndexUrlsBeforeFetching() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val manager = ExtensionManager(library, HostRuntime.apiVersion, { _, _ -> error("Unexpected download") }, emptyList())
+            for (invalid in listOf("https://user@example.org/index.json", "https://example.org/index", "ftp://example.org/i.json")) {
+                val failure = assertThrows(IllegalArgumentException::class.java) { manager.check(invalid) }
+                assertEquals("Expected an HTTP(S) JSON index URL", failure.message)
+            }
+        }
+    }
+
+    @Test fun artifactDownloadsAllowHttpAndUpgradesButNeverDowngrade() {
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
+        val server = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val client = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        val downloads = HttpArtifactFetcher(AtomicBoolean(true),
+            builder = OkHttpClient.Builder().sslSocketFactory(client.sslSocketFactory(), client.trustManager))
+        assertThrows(IllegalArgumentException::class.java) { downloads.fetch("ftp://example.org/i.json", 10) }
+        MockWebServer().use { http ->
+            MockWebServer().use { https ->
+                https.useHttps(server.sslSocketFactory(), false)
+                val plain = http.url("/index.json")
+                val secure = https.url("/index.json")
+                fun redirect(to: okhttp3.HttpUrl) = MockResponse().setResponseCode(301).setHeader("Location", to)
+                http.enqueue(MockResponse().setBody("plain"))
+                assertEquals("plain", downloads.fetch(plain.toString(), 10).decodeToString())
+                http.enqueue(redirect(secure))
+                https.enqueue(MockResponse().setBody("secure"))
+                assertEquals("secure", downloads.fetch(plain.toString(), 10).decodeToString())
+                http.enqueue(MockResponse().setBody("unsafe"))
+                https.enqueue(redirect(plain))
+                assertThrows(java.net.ProtocolException::class.java) { downloads.fetch(secure.toString(), 10) }
+                assertEquals(2, http.requestCount)
+            }
+        }
+    }
+
+    @Test fun rpcPreservesTrustFieldsDuringReviewAndAfterEnrollment() {
+        for (verified in listOf(false, true)) {
+            LocalLibrary(temp.newFolder().toPath()).use { library ->
+                val manager = ExtensionManager(library, HostRuntime.apiVersion, fetcher, emptyList())
+                val pending = manager.check(url, if (verified) key else "", "My books")
+                val review = ReaderState(pendingRepository = pending).toJson { false }.getJSONObject("pendingRepository")
+                manager.enroll(pending, acceptUnsigned = !verified)
+                val saved = ReaderState(repositories = manager.repositoryViews()).toJson { false }
+                    .getJSONArray("repositories").getJSONObject(0)
+                for (repo in listOf(review, saved)) {
+                    assertEquals("My books", repo.getString("name"))
+                    assertEquals(verified, repo.getBoolean("verified"))
+                    if (verified) assertEquals(ExtensionIndex.fingerprint(key), repo.getString("fingerprint"))
+                    else assertEquals(org.json.JSONObject.NULL, repo.get("fingerprint"))
+                }
+            }
+        }
+    }
+
     @Test fun signedRefreshFailsClosedAndCannotBeDowngraded() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val manager = ExtensionManager(library, HostRuntime.apiVersion, fetcher, emptyList())
@@ -40,9 +101,14 @@ class RepositoryEnrollmentTest {
             assertNull(pending.name)
             assertEquals(ExtensionIndex.fingerprint(key), pending.fingerprint)
             manager.enroll(pending)
-            assertThrows(IllegalArgumentException::class.java) { manager.check(url) }
-            bytes = index("other")
-            assertThrows(IllegalArgumentException::class.java) { manager.check(url) }
+            fun assertDuplicate(id: String, indexUrl: String) {
+                bytes = index(id)
+                val failure = assertThrows(IllegalArgumentException::class.java) { manager.check(indexUrl) }
+                assertEquals("Repository $id is already added", failure.message)
+            }
+            assertDuplicate("community", "https://other.example.org/index.json")
+            assertDuplicate("community", url)
+            assertDuplicate("other", url)
             assertTrue(manager.refresh().single().contains("belongs"))
             bytes = index(sequence = 1)
             assertTrue(manager.refresh().single().contains("older"))
