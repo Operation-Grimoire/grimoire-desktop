@@ -2829,7 +2829,9 @@ class ReaderModel(
             }
         } catch (failure: ChapterLoadException) {
             error(when (failure.reason) {
-                ChapterLoadFailure.OFFLINE -> "Download this chapter before reading offline"
+                ChapterLoadFailure.OFFLINE -> if (extensionFor(book.key.sourceId)?.source is EpubSource) {
+                    "Go online and refresh this book to download it again"
+                } else "Download this chapter before reading offline"
                 ChapterLoadFailure.SOURCE_UNAVAILABLE -> "Install this novel's extension to read chapters that have not been downloaded"
                 ChapterLoadFailure.PAGES_UNSUPPORTED -> if (extensionFor(book.key.sourceId)?.source is EpubSource) {
                     "Refresh this book to download it again from its source"

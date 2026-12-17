@@ -164,6 +164,14 @@ class EpubSourceTest {
         model.read(listed.book!!.chapters[2])
         val failed = model.await { !it.busy && it.error != null }
         assertEquals("Refresh this book to download it again from its source", failed.error)
+        // Offline, it says to go online for the book, not to download the chapter.
+        model.clearError()
+        model.offline(true)
+        model.await { it.offline && !it.busy }
+        model.read(listed.book!!.chapters[2])
+        assertEquals("Go online and refresh this book to download it again", model.await { !it.busy && it.error != null }.error)
+        model.offline(false)
+        model.await { !it.offline }
         // Refresh downloads the book again.
         model.clearError()
         model.refreshBook()
@@ -315,6 +323,20 @@ class EpubSourceTest {
     }
 
     @Test
+    fun theEpubLanguageReplacesTheStoredOneOnlyWhenItGivesOne() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val key = NovelKey(sourceId, "/book")
+            library.remember(key, Novel("/book", "Listed", Language.EN), emptyList())
+            val (french, frenchChapters) = parseSourceEpub(book(language = "fr"), key.url, "Listed")
+            assertEquals(Language.FR, library.storeSourceEpub(key, french, frenchChapters, 1L)!!.novel.language)
+            library.remember(key, library.book(key)!!.novel.copy(language = Language.EN), library.book(key)!!.chapters)
+            val (unknown, chapters) = parseSourceEpub(book(language = null), key.url, "Listed")
+            assertEquals(Language.UNKNOWN, unknown.language)
+            assertEquals(Language.EN, library.storeSourceEpub(key, unknown, chapters, 2L)!!.novel.language)
+        }
+    }
+
+    @Test
     fun matchingKeepsUniqueTitlesThenPlacesOfABookOfTheSameLength() {
         fun chapters(vararg names: String) = names.mapIndexed { i, name -> io.grimoire.api.model.novel.Chapter("/b/$i", name, 0L, i + 1f) }
         val previous = chapters("One", "Two", "Three")
@@ -340,12 +362,12 @@ class EpubSourceTest {
         }
 
         /** An EPUB 3 with [chapters] (title to body), a nav document and a cover. */
-        fun book(chapters: List<Pair<String, String>> = CHAPTERS): ByteArray = epub { entry ->
+        fun book(chapters: List<Pair<String, String>> = CHAPTERS, language: String? = "en"): ByteArray = epub { entry ->
             val items = chapters.indices.joinToString("") { """<item id="c$it" href="c$it.xhtml"/>""" }
             val spine = chapters.indices.joinToString("") { """<itemref idref="c$it"/>""" }
             entry("OPS/book.opf", """
                 <package xmlns:dc="http://purl.org/dc/elements/1.1/">
-                  <metadata><dc:title>Downloaded Book</dc:title><dc:creator>Ada Author</dc:creator><dc:language>en</dc:language></metadata>
+                  <metadata><dc:title>Downloaded Book</dc:title><dc:creator>Ada Author</dc:creator>${language?.let { "<dc:language>$it</dc:language>" }.orEmpty()}</metadata>
                   <manifest><item id="nav" href="nav.xhtml" properties="nav"/>$items
                   <item id="art" href="images/art.png" properties="cover-image"/></manifest>
                   <spine>$spine</spine>
