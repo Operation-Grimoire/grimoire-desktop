@@ -140,6 +140,7 @@
   "readAloud.unavailable": "Mesin ucapan perangkat tidak tersedia",
   "readAloud.playError": "Tidak dapat memutar audio",
   "readAloud.voicesSummary": "Pilih suara yang membacakan setiap bahasa. Novel dicocokkan berdasarkan bahasa kontennya.",
+  "readAloud.emptyAccount": "Tambahkan suara ke akun ElevenLabs Anda, lalu uji kembali kuncinya.",
   "readAloud.model": "Model",
   "readAloud.test": "Uji kunci",
   "readAloud.verified": "Kunci terverifikasi",

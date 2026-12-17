@@ -347,6 +347,7 @@ export const en = {
   "readAloud.unavailable": "The device speech engine is unavailable",
   "readAloud.playError": "Could not play audio",
   "readAloud.voicesSummary": "Pick which voice reads each language. Novels are matched by their content language.",
+  "readAloud.emptyAccount": "Add a voice to your ElevenLabs account, then test the key again.",
   "readAloud.model": "Model",
   "readAloud.test": "Test key",
   "readAloud.verified": "Key verified",

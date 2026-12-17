@@ -140,6 +140,7 @@
   "readAloud.unavailable": "端末の音声エンジンを利用できません",
   "readAloud.playError": "音声を再生できませんでした",
   "readAloud.voicesSummary": "言語ごとに読み上げる音声を選択します。小説はコンテンツの言語で照合されます。",
+  "readAloud.emptyAccount": "ElevenLabs アカウントに音声を追加し、キーをもう一度テストしてください。",
   "readAloud.model": "モデル",
   "readAloud.test": "キーをテスト",
   "readAloud.verified": "キーを確認しました",

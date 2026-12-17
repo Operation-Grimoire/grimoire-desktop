@@ -209,6 +209,7 @@
   "detail.sortNumber": "N. capitolo",
   "detail.sortDate": "Data di caricamento",
   "detail.sortChapters": "Ordina capitoli",
+  "readAloud.emptyAccount": "Aggiungi una voce al tuo account ElevenLabs, poi prova di nuovo la chiave.",
   "readAloud.model": "Modello",
   "readAloud.storage": "Archivio sicuro non disponibile",
   "readAloud.test": "Prova chiave",

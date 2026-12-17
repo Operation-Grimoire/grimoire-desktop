@@ -208,6 +208,7 @@
   "detail.sortNumber": "Số chương",
   "detail.sortDate": "Ngày đăng",
   "detail.sortChapters": "Sắp xếp chương",
+  "readAloud.emptyAccount": "Thêm giọng nói vào tài khoản ElevenLabs của bạn rồi thử lại khóa.",
   "readAloud.model": "Mô hình",
   "readAloud.storage": "Bộ nhớ bảo mật không khả dụng",
   "readAloud.test": "Thử khóa",

@@ -162,6 +162,7 @@
   "readAloud.unavailable": "O mecanismo de voz do dispositivo não está disponível",
   "readAloud.playError": "Não foi possível reproduzir o áudio",
   "readAloud.voicesSummary": "Escolha qual voz lê cada idioma. As novels são associadas pelo idioma do conteúdo.",
+  "readAloud.emptyAccount": "Adicione uma voz à sua conta do ElevenLabs e teste a chave novamente.",
   "readAloud.model": "Modelo",
   "readAloud.test": "Testar chave",
   "readAloud.verified": "Chave verificada",

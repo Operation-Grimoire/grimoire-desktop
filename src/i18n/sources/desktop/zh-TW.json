@@ -208,6 +208,7 @@
   "detail.sortNumber": "章節編號",
   "detail.sortDate": "上傳日期",
   "detail.sortChapters": "章節排序",
+  "readAloud.emptyAccount": "請先在 ElevenLabs 帳戶中新增語音，然後再次測試金鑰。",
   "readAloud.model": "模型",
   "readAloud.storage": "無法使用安全儲存空間",
   "readAloud.test": "測試金鑰",

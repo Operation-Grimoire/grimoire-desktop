@@ -1,5 +1,11 @@
 package io.grimoire.desktop
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.rules.TemporaryFolder
+import java.util.concurrent.LinkedBlockingQueue
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -25,7 +31,7 @@ class ElevenLabsTest {
     private var online = true
     private fun client() = ElevenLabs(secrets, { online }, server.url("/").toString().dropLast(1))
     private val speech = client()
-    private fun rpc(name: String, params: JSONObject = JSONObject()) = speech.prepare("elevenLabs$name", params)()
+    private fun rpc(name: String, params: JSONObject = JSONObject()) = runBlocking { speech.prepare("elevenLabs$name", params)() }
     private fun save() = rpc("Set", JSONObject().put("key", key))
     private fun chunk(text: String = "こんにちは") = JSONObject().put("voice", "voice1")
         .put("model", "eleven_multilingual_v2").put("rate", 2).put("text", text)
@@ -47,10 +53,9 @@ class ElevenLabsTest {
             assertEquals("""{"hasElevenLabsApiKey":true}""", save().toString())
             assertEquals(key, secrets.read())
             client().use {
-                val restored = it.prepare("elevenLabsStatus", JSONObject())()
+                val restored = runBlocking { it.prepare("elevenLabsStatus", JSONObject())() }
                 assertEquals("""{"hasElevenLabsApiKey":true}""", restored.toString())
             }
-            assertFalse(ReaderState().toJson { false }.toString().contains(key))
             server.enqueue(MockResponse().setResponseCode(401).setBody(key))
             assertEquals("""{"error":"auth"}""", rpc("Test").toString())
             assertFalse(rpc("Clear").getBoolean("hasElevenLabsApiKey"))
@@ -127,12 +132,79 @@ class ElevenLabsTest {
         save()
         val queued = speech.prepare("elevenLabsSynthesize", chunk())
         rpc("Cancel")
-        assertEquals("cancelled", queued().getString("error"))
+        assertEquals("cancelled", runBlocking { queued() }.getString("error"))
         assertEquals(0, server.requestCount)
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val pending = CompletableFuture.supplyAsync { rpc("Synthesize", chunk()) }
         assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
         rpc("Cancel")
         assertTrue(pending.get(5, TimeUnit.SECONDS).has("error"))
+    }
+
+    @get:Rule val folder = TemporaryFolder()
+
+    @Test fun daemonStateAfterKeySaveContainsNoSecret() {
+        val responses = LinkedBlockingQueue<String>()
+        val transcript = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val account = object : CloudSessionStore {
+            override fun read(): String? = null
+            override fun write(payload: String) = error("unexpected sign-in")
+            override fun clear() {}
+        }
+        fun awaitFrame(matches: (JSONObject) -> Boolean): JSONObject {
+            while (true) {
+                val json = JSONObject(responses.poll(10, TimeUnit.SECONDS) ?: error("No daemon response"))
+                if (matches(json)) return json
+            }
+        }
+        var step = 0
+        runDaemon(mapOf("--data" to folder.root.absolutePath), {
+            when (step++) {
+                0 -> """{"id":1,"method":"elevenLabsSet","params":{"key":"$key"}}"""
+                1 -> {
+                    val result = awaitFrame { it.optInt("id") == 1 }.getJSONObject("result")
+                    assertTrue(result.getBoolean("hasElevenLabsApiKey"))
+                    assertEquals(key, secrets.read())
+                    """{"id":2,"method":"offline","params":{"offline":true}}"""
+                }
+                else -> {
+                    awaitFrame { it.optJSONObject("state")?.optBoolean("offline") == true }
+                    null
+                }
+            }
+        }, { line ->
+            transcript.add(line)
+            responses.add(line)
+        }, account, secrets)
+        assertTrue(transcript.none { key in it })
+    }
+
+    @Test fun synthesisWaitsForEarlierKeyChangeWithoutBeingCancelled() = runBlocking {
+        val set = speech.prepare("elevenLabsSet", JSONObject().put("key", key))
+        val next = speech.prepare("elevenLabsSynthesize", chunk())
+        server.enqueue(mp3())
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { next() }
+        assertFalse(pending.isCompleted)
+        assertTrue(set().getBoolean("hasElevenLabsApiKey"))
+        assertEquals("SUQz", pending.await().getString("audio"))
+        assertEquals(key, server.takeRequest().getHeader("xi-api-key"))
+    }
+
+    @Test fun catalogFollowsEncodedTokensAndRanksAcrossPages() {
+        save()
+        val page = """{"has_more":true,"next_page_token":"a&b","voices":[
+            {"voice_id":"p","voice_type":"personal","name":"Personal"}]}"""
+        server.enqueue(MockResponse().setBody(page))
+        server.enqueue(MockResponse().setBody("""{"has_more":false,"voices":[
+            {"voice_id":"d","voice_type":"default","name":"Default"}]}"""))
+        val voices = rpc("Voices").getJSONArray("voices")
+        assertEquals(2, voices.length())
+        assertEquals("d", voices.getJSONObject(0).getString("voiceURI"))
+        server.takeRequest()
+        val next = server.takeRequest()
+        assertEquals("a&b", next.requestUrl!!.queryParameter("next_page_token"))
+        assertEquals(key, next.getHeader("xi-api-key"))
+        repeat(2) { server.enqueue(MockResponse().setBody(page)) }
+        assertEquals("request", rpc("Voices").getString("error"))
     }
 }

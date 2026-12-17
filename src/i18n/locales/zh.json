@@ -140,6 +140,7 @@
   "readAloud.unavailable": "设备语音引擎不可用",
   "readAloud.playError": "无法播放音频",
   "readAloud.voicesSummary": "为每种语言选择朗读语音。小说会按内容语言匹配。",
+  "readAloud.emptyAccount": "请先在 ElevenLabs 账户中添加语音，然后重新测试密钥。",
   "readAloud.model": "模型",
   "readAloud.test": "测试密钥",
   "readAloud.verified": "密钥已验证",

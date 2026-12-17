@@ -209,6 +209,7 @@
   "detail.sortNumber": "Kapitelnummer",
   "detail.sortDate": "Upload-Datum",
   "detail.sortChapters": "Kapitel sortieren",
+  "readAloud.emptyAccount": "Füge deinem ElevenLabs-Konto eine Stimme hinzu und teste den Schlüssel erneut.",
   "readAloud.model": "Modell",
   "readAloud.storage": "Sicherer Speicher nicht verfügbar",
   "readAloud.test": "Schlüssel testen",

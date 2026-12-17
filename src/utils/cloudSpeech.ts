@@ -12,7 +12,7 @@ export interface CloudReply {
 export function speechError(code?: string) {
   switch (code) {
     case "unavailable": return t("readAloud.unavailable");
-    case "noVoice": return t("readAloud.noVoice");
+    case "emptyAccount": return t("readAloud.emptyAccount");
     case "auth": return t("readAloud.auth");
     case "plan": return t("readAloud.plan");
     case "limit": return t("readAloud.limit");
@@ -76,7 +76,7 @@ export function cloudSpeech(
         if (error) return fail(speechError(error));
         const voice = list.find(v => v.voiceURI === cloud.preferred) ??
           list.find(v => v.voiceURI === cloud.fallback) ?? list.find(v => v.default);
-        if (!voice) return fail(t("readAloud.noVoice"));
+        if (!voice) return fail(list.length ? t("readAloud.noVoice") : speechError("emptyAccount"));
         const synthesize = (chunk: string) => {
           const params = { text: chunk, voice: voice.voiceURI, model: cloud.model, rate };
           const id = JSON.stringify(params);

@@ -204,7 +204,7 @@ export function useSpeechVoices(cloud: boolean, enabled = true) {
     synth.addEventListener?.("voiceschanged", load);
     return () => synth.removeEventListener?.("voiceschanged", load);
   }, [cloud, enabled]);
-  if (cloud && remote.voices?.length === 0) return { voices: [], error: "noVoice" };
+  if (cloud && remote.voices?.length === 0) return { voices: [], error: "emptyAccount" };
   return cloud ? remote : { voices: local, error: window.speechSynthesis ? undefined : "unavailable" };
 }
 

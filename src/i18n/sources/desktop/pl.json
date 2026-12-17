@@ -211,6 +211,7 @@
   "detail.sortNumber": "Nr rozdziału",
   "detail.sortDate": "Data przesłania",
   "detail.sortChapters": "Sortuj rozdziały",
+  "readAloud.emptyAccount": "Dodaj głos do swojego konta ElevenLabs, a następnie ponownie sprawdź klucz.",
   "readAloud.model": "Model",
   "readAloud.storage": "Bezpieczny magazyn jest niedostępny",
   "readAloud.test": "Sprawdź klucz",

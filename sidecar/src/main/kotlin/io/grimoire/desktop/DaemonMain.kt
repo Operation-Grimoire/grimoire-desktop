@@ -62,6 +62,20 @@ fun main(args: Array<String>) {
     val options = args.toList().chunked(2).associate { it[0] to it[1] }
     require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
 
+    val account = cloudSessionAccount(options["--data"]?.let(Paths::get))
+    val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+    runDaemon(options, reader::readLine, { rpcOut.println(it); rpcOut.flush() },
+        cloudSessionStore(account),
+        cloudSessionStore(account, service = "io.grimoire.desktop.elevenlabs", label = "Grimoire ElevenLabs"))
+}
+
+internal fun runDaemon(
+    options: Map<String, String>,
+    readLine: () -> String?,
+    writeLine: (String) -> Unit,
+    sessionStore: CloudSessionStore,
+    speechStore: CloudSessionStore,
+) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
         System.getenv("APPDATA") ?: System.getProperty("user.home"),
         "GrimoireDesktop",
@@ -90,8 +104,7 @@ fun main(args: Array<String>) {
     val writeLock = Any()
     fun emit(json: JSONObject) {
         synchronized(writeLock) {
-            rpcOut.println(json.toString())
-            rpcOut.flush()
+            writeLine(json.toString())
         }
     }
 
@@ -112,8 +125,7 @@ fun main(args: Array<String>) {
     val local = syncAccounts(System.getenv())
     val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
         // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
-        val store = cloudSessionStore(cloudSessionAccount(options["--data"]?.let(Paths::get)))
-        CloudAuthService(daemonScope, store, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
+        CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
             expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) },
             signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
     } else null
@@ -142,8 +154,7 @@ fun main(args: Array<String>) {
             if (payload != lastStatePayload) {
                 lastStatePayload = payload
                 synchronized(writeLock) {
-                    rpcOut.println(payload)
-                    rpcOut.flush()
+                    writeLine(payload)
                 }
             }
         }
@@ -163,12 +174,10 @@ fun main(args: Array<String>) {
         }
     }
 
-    val speech = ElevenLabs(cloudSessionStore(cloudSessionAccount(options["--data"]?.let(Paths::get)),
-        service = "io.grimoire.desktop.elevenlabs", label = "Grimoire ElevenLabs"), networkEnabled::get)
-    val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+    val speech = ElevenLabs(speechStore, networkEnabled::get)
     try {
         while (true) {
-            val line = reader.readLine() ?: break
+            val line = readLine() ?: break
             if (line.isBlank()) continue
             val req = runCatching { JSONObject(line) }.getOrNull() ?: continue
             val id = if (req.has("id") && !req.isNull("id")) req.get("id") else null
@@ -734,7 +743,7 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("loading", loading)
     .put("error", error ?: JSONObject.NULL)
 
-internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
+private fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)

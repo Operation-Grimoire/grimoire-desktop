@@ -208,6 +208,7 @@
   "detail.sortNumber": "หมายเลขตอน",
   "detail.sortDate": "วันที่อัปโหลด",
   "detail.sortChapters": "จัดเรียงตอน",
+  "readAloud.emptyAccount": "เพิ่มเสียงในบัญชี ElevenLabs ของคุณ แล้วทดสอบคีย์อีกครั้ง",
   "readAloud.model": "โมเดล",
   "readAloud.storage": "พื้นที่จัดเก็บที่ปลอดภัยไม่พร้อมใช้งาน",
   "readAloud.test": "ทดสอบคีย์",

@@ -195,6 +195,7 @@
   "readAloud.unavailable": "محرّك الكلام على الجهاز غير متاح",
   "readAloud.playError": "تعذّر تشغيل الصوت",
   "readAloud.voicesSummary": "اختر الصوت الذي يقرأ كل لغة. تُطابَق الروايات حسب لغة محتواها.",
+  "readAloud.emptyAccount": "أضف صوتًا إلى حسابك في ElevenLabs، ثم اختبر المفتاح مرة أخرى.",
   "readAloud.model": "النموذج",
   "readAloud.test": "اختبار المفتاح",
   "readAloud.verified": "تم التحقق من المفتاح",

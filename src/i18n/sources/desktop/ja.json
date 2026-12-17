@@ -208,6 +208,7 @@
   "detail.sortNumber": "章番号",
   "detail.sortDate": "アップロード日",
   "detail.sortChapters": "章を並べ替え",
+  "readAloud.emptyAccount": "ElevenLabs アカウントに音声を追加し、キーをもう一度テストしてください。",
   "readAloud.model": "モデル",
   "readAloud.storage": "安全なストレージを利用できません",
   "readAloud.test": "キーをテスト",

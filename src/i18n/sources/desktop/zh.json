@@ -208,6 +208,7 @@
   "detail.sortNumber": "章节编号",
   "detail.sortDate": "上传日期",
   "detail.sortChapters": "章节排序",
+  "readAloud.emptyAccount": "请先在 ElevenLabs 账户中添加语音，然后重新测试密钥。",
   "readAloud.model": "模型",
   "readAloud.storage": "安全存储不可用",
   "readAloud.test": "测试密钥",

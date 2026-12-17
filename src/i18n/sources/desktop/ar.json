@@ -213,6 +213,7 @@
   "detail.sortNumber": "رقم الفصل",
   "detail.sortDate": "تاريخ الرفع",
   "detail.sortChapters": "ترتيب الفصول",
+  "readAloud.emptyAccount": "أضف صوتًا إلى حسابك في ElevenLabs، ثم اختبر المفتاح مرة أخرى.",
   "readAloud.model": "النموذج",
   "readAloud.storage": "التخزين الآمن غير متاح",
   "readAloud.test": "اختبار المفتاح",

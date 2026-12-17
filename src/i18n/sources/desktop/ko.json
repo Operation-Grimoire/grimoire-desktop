@@ -208,6 +208,7 @@
   "detail.sortNumber": "챕터 번호",
   "detail.sortDate": "업로드 날짜",
   "detail.sortChapters": "챕터 정렬",
+  "readAloud.emptyAccount": "ElevenLabs 계정에 음성을 추가한 후 키를 다시 테스트하세요.",
   "readAloud.model": "모델",
   "readAloud.storage": "보안 저장소를 사용할 수 없습니다",
   "readAloud.test": "키 테스트",

@@ -140,6 +140,7 @@
   "readAloud.unavailable": "Công cụ giọng nói của thiết bị không khả dụng",
   "readAloud.playError": "Không thể phát âm thanh",
   "readAloud.voicesSummary": "Chọn giọng đọc cho từng ngôn ngữ. Truyện được ghép theo ngôn ngữ nội dung.",
+  "readAloud.emptyAccount": "Thêm giọng nói vào tài khoản ElevenLabs của bạn rồi thử lại khóa.",
   "readAloud.model": "Mô hình",
   "readAloud.test": "Thử khóa",
   "readAloud.verified": "Đã xác minh khóa",

@@ -173,6 +173,7 @@
   "readAloud.unavailable": "Рушій мовлення пристрою недоступний",
   "readAloud.playError": "Не вдалося відтворити аудіо",
   "readAloud.voicesSummary": "Виберіть голос для кожної мови. Новели зіставляються за мовою вмісту.",
+  "readAloud.emptyAccount": "Додайте голос до свого облікового запису ElevenLabs і знову перевірте ключ.",
   "readAloud.model": "Модель",
   "readAloud.test": "Перевірити ключ",
   "readAloud.verified": "Ключ перевірено",

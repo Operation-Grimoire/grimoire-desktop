@@ -211,6 +211,7 @@
   "detail.sortNumber": "Номер главы",
   "detail.sortDate": "Дата загрузки",
   "detail.sortChapters": "Сортировать главы",
+  "readAloud.emptyAccount": "Добавьте голос в свой аккаунт ElevenLabs и снова проверьте ключ.",
   "readAloud.model": "Модель",
   "readAloud.storage": "Защищённое хранилище недоступно",
   "readAloud.test": "Проверить ключ",

@@ -140,6 +140,7 @@
   "readAloud.unavailable": "เอนจินเสียงพูดของอุปกรณ์ใช้งานไม่ได้",
   "readAloud.playError": "เล่นเสียงไม่ได้",
   "readAloud.voicesSummary": "เลือกเสียงที่ใช้อ่านแต่ละภาษา นิยายจะจับคู่ตามภาษาของเนื้อหา",
+  "readAloud.emptyAccount": "เพิ่มเสียงในบัญชี ElevenLabs ของคุณ แล้วทดสอบคีย์อีกครั้ง",
   "readAloud.model": "โมเดล",
   "readAloud.test": "ทดสอบคีย์",
   "readAloud.verified": "ยืนยันคีย์แล้ว",

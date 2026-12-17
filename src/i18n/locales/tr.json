@@ -151,6 +151,7 @@
   "readAloud.unavailable": "Cihazın konuşma motoru kullanılamıyor",
   "readAloud.playError": "Ses oynatılamadı",
   "readAloud.voicesSummary": "Her dili hangi sesin okuyacağını seçin. Romanlar içerik dillerine göre eşleştirilir.",
+  "readAloud.emptyAccount": "ElevenLabs hesabınıza bir ses ekleyin ve anahtarı tekrar test edin.",
   "readAloud.model": "Model",
   "readAloud.test": "Anahtarı test et",
   "readAloud.verified": "Anahtar doğrulandı",

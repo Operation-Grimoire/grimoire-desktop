@@ -140,6 +140,7 @@
   "readAloud.unavailable": "無法使用裝置的語音引擎",
   "readAloud.playError": "無法播放音訊",
   "readAloud.voicesSummary": "選擇每種語言要使用的語音。小說會依其內容語言配對。",
+  "readAloud.emptyAccount": "請先在 ElevenLabs 帳戶中新增語音，然後再次測試金鑰。",
   "readAloud.model": "模型",
   "readAloud.test": "測試金鑰",
   "readAloud.verified": "金鑰已驗證",

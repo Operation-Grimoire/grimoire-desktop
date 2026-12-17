@@ -209,6 +209,7 @@
   "detail.sortNumber": "अध्याय संख्या",
   "detail.sortDate": "अपलोड तिथि",
   "detail.sortChapters": "अध्याय क्रमबद्ध करें",
+  "readAloud.emptyAccount": "अपने ElevenLabs खाते में एक आवाज़ जोड़ें और फिर कुंजी दोबारा जाँचें।",
   "readAloud.model": "मॉडल",
   "readAloud.storage": "सुरक्षित संग्रहण उपलब्ध नहीं है",
   "readAloud.test": "कुंजी जाँचें",

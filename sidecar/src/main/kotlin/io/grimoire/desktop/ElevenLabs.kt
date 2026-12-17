@@ -1,5 +1,7 @@
 package io.grimoire.desktop
 
+import kotlinx.coroutines.CompletableDeferred
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -26,16 +28,22 @@ internal class ElevenLabs(
     private val cache = LinkedHashMap<String, ByteArray>(8, .75f, true)
     private class Failure(val code: String) : Exception()
 
-    /** Reserve in stdin order, before handing blocking work to IO. A skip can beat a queued request. */
-    fun prepare(method: String, params: JSONObject): () -> JSONObject {
+    private var lastWrite = CompletableDeferred(Unit)
+
+    /** Register in stdin order. Later requests wait for pending keyring changes without blocking IO threads. */
+    fun prepare(method: String, params: JSONObject): suspend () -> JSONObject {
+        val write = method == "elevenLabsSet" || method == "elevenLabsClear"
+        val completion = if (write) CompletableDeferred<Unit>() else null
+        val previous: CompletableDeferred<Unit>
         val ticket = synchronized(lock) {
-            if (method in setOf("elevenLabsCancel", "elevenLabsSynthesize", "elevenLabsSet", "elevenLabsClear")) {
-                cancel()
-            }
+            previous = lastWrite
+            if (completion != null) lastWrite = completion
+            if (write || method == "elevenLabsCancel" || method == "elevenLabsSynthesize") cancel()
             generation
         }
         return {
             try {
+                if (method != "elevenLabsCancel") previous.await()
                 dispatch(method, params, ticket)
             } catch (failure: Failure) {
                 JSONObject().put("error", failure.code)
@@ -44,6 +52,8 @@ internal class ElevenLabs(
             } catch (_: Exception) {
                 // Neither exception messages nor provider bodies belong on the wire or in logs.
                 JSONObject().put("error", "request")
+            } finally {
+                completion?.complete(Unit)
             }
         }
     }
@@ -59,10 +69,7 @@ internal class ElevenLabs(
                     if (key.length !in 1..512 || key.any { it !in '!'..'~' }) throw Failure("auth")
                     store.write(key)
                 } else store.clear()
-                synchronized(lock) {
-                    cancel()
-                    cache.clear()
-                }
+                synchronized(lock) { cache.clear() }
                 return result.put("hasElevenLabsApiKey", save)
             }
             "elevenLabsStatus" -> return result.put("hasElevenLabsApiKey", store.read() != null)
@@ -71,21 +78,7 @@ internal class ElevenLabs(
         if (!online()) throw Failure("offline")
         val request = Request.Builder().header("xi-api-key", key)
         if (method == "elevenLabsVoices" || method == "elevenLabsTest") {
-            val bytes = execute(request.url("$base/v2/voices?page_size=100").build(), null)
-            val voices = JSONObject(bytes.toString(Charsets.UTF_8)).getJSONArray("voices")
-            val categories = listOf("default", "personal", "workspace", "community")
-            val sorted = (0 until voices.length()).map(voices::getJSONObject)
-                .sortedBy { categories.indexOf(it.optString("voice_type")).takeIf { rank -> rank >= 0 } ?: 4 }
-            val list = JSONArray()
-            for (voice in sorted) {
-                val id = voice.getString("voice_id")
-                val name = voice.getString("name")
-                if (!id.matches(VOICE) || key in id || key in name) continue
-                list.put(JSONObject().put("voiceURI", id).put("name", name).put("lang", "")
-                    .put("default", voice.optString("voice_type") == "default")
-                    .put("community", voice.optString("voice_type") == "community"))
-            }
-            return result.put("voices", list)
+            return result.put("voices", listVoices(key))
         }
         require(method == "elevenLabsSynthesize")
         val voice = params.getString("voice")
@@ -96,7 +89,10 @@ internal class ElevenLabs(
             .put("speed", params.getDouble("rate").coerceIn(0.7, 1.2))
         val body = JSONObject().put("model_id", model).put("text", text).put("voice_settings", settings).toString()
         val cacheKey = "$voice:$body"
-        val bytes = synchronized(lock) { cache[cacheKey] } ?: execute(
+        val bytes = synchronized(lock) {
+            if (generation != ticket) throw Failure("cancelled")
+            cache[cacheKey]
+        } ?: execute(
             request.url("$base/v1/text-to-speech/$voice").header("Accept", "audio/mpeg")
                 .post(body.toRequestBody("application/json".toMediaType())).build(), ticket
         ).also {
@@ -111,8 +107,42 @@ internal class ElevenLabs(
         return result.put("audio", Base64.getEncoder().encodeToString(bytes))
     }
 
-    private fun execute(request: Request, ticket: Long?): ByteArray {
+    private fun listVoices(key: String): JSONArray {
+        val categories = listOf("default", "personal", "workspace", "community")
+        val voices = linkedMapOf<String, Pair<Int, JSONObject>>()
+        val tokens = mutableSetOf<String>()
+        var token: String? = null
+        val endpoint = "$base/v2/voices?page_size=100".toHttpUrl()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90)
+        do {
+            if (!online()) throw Failure("offline")
+            val url = endpoint.newBuilder().apply {
+                token?.let { addQueryParameter("next_page_token", it) }
+            }.build()
+            val request = Request.Builder().header("xi-api-key", key).url(url).build()
+            val page = JSONObject(execute(request, null, deadline).toString(Charsets.UTF_8))
+            val items = page.getJSONArray("voices")
+            for (i in 0 until items.length()) {
+                val voice = items.getJSONObject(i)
+                val id = voice.getString("voice_id")
+                val name = voice.getString("name")
+                if (!id.matches(VOICE) || key in id || key in name || name.length > 512) continue
+                val type = voice.optString("voice_type")
+                val rank = categories.indexOf(type).takeIf { it >= 0 } ?: categories.size
+                voices[id] = rank to JSONObject().put("voiceURI", id).put("name", name).put("lang", "")
+                    .put("default", type == "default").put("community", type == "community")
+            }
+            if (!page.optBoolean("has_more")) break
+            token = page.getString("next_page_token")
+            // Fail closed on malformed or runaway pagination instead of returning a partial catalog.
+            require(token.isNotBlank() && token.length <= 4096 && tokens.add(token) && tokens.size < 100)
+        } while (true)
+        return JSONArray(voices.values.sortedBy { it.first }.map { it.second })
+    }
+
+    private fun execute(request: Request, ticket: Long?, deadline: Long? = null): ByteArray {
         val call = client.newCall(request)
+        if (deadline != null) call.timeout().deadlineNanoTime(deadline)
         if (ticket != null) synchronized(lock) {
             if (generation != ticket) throw Failure("cancelled")
             active = call

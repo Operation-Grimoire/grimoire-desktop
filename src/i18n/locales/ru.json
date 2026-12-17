@@ -173,6 +173,7 @@
   "readAloud.unavailable": "Движок речи на устройстве недоступен",
   "readAloud.playError": "Не удалось воспроизвести аудио",
   "readAloud.voicesSummary": "Выберите голос для каждого языка. Новеллы сопоставляются по языку их контента.",
+  "readAloud.emptyAccount": "Добавьте голос в свой аккаунт ElevenLabs и снова проверьте ключ.",
   "readAloud.model": "Модель",
   "readAloud.test": "Проверить ключ",
   "readAloud.verified": "Ключ проверен",

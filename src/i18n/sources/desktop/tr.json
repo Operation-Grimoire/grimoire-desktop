@@ -209,6 +209,7 @@
   "detail.sortNumber": "Bölüm no.",
   "detail.sortDate": "Yüklenme tarihi",
   "detail.sortChapters": "Bölümleri sırala",
+  "readAloud.emptyAccount": "ElevenLabs hesabınıza bir ses ekleyin ve anahtarı tekrar test edin.",
   "readAloud.model": "Model",
   "readAloud.storage": "Güvenli depolama kullanılamıyor",
   "readAloud.test": "Anahtarı test et",

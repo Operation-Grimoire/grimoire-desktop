@@ -151,6 +151,7 @@
   "readAloud.unavailable": "Die Sprach-Engine des Geräts ist nicht verfügbar",
   "readAloud.playError": "Audio konnte nicht abgespielt werden",
   "readAloud.voicesSummary": "Wähle, welche Stimme welche Sprache vorliest. Romane werden anhand ihrer Inhaltssprache zugeordnet.",
+  "readAloud.emptyAccount": "Füge deinem ElevenLabs-Konto eine Stimme hinzu und teste den Schlüssel erneut.",
   "readAloud.model": "Modell",
   "readAloud.test": "Schlüssel testen",
   "readAloud.verified": "Schlüssel bestätigt",

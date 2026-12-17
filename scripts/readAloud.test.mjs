@@ -356,6 +356,32 @@ test("changed settings restart the paragraph now, or on resume", () => {
   assert.equal(t.log.spoken.length, 3);
 });
 
+test("settings changes cancel paused speech and ignore its late completion or failure", () => {
+  const t = playing();
+  t.controller.pause();
+  const cancels = t.log.cancels;
+  t.controller.settingsChanged();
+  assert.equal(t.log.cancels, cancels + 1);
+  t.end();
+  t.fail();
+  assert.equal(t.state.error, null);
+  assert.equal(t.state.phase, "paused");
+  t.controller.play();
+  assert.deepEqual(t.log.spoken, ["1a", "1a"]);
+  assert.equal(t.state.index, 0);
+});
+
+test("changing settings stops an active voice preview and ignores its late error", () => {
+  const t = setup();
+  t.controller.preview("a", "sample", OPTIONS);
+  assert.equal(t.state.previewKey, "a");
+  t.controller.settingsChanged();
+  assert.equal(t.state.previewKey, null);
+  assert.equal(t.log.cancels, 1);
+  t.fail();
+  assert.equal(t.state.error, null);
+});
+
 test("a preview pauses the chapter, never advances it, and toggles off", () => {
   const t = playing();
   t.controller.preview("a", "sample", OPTIONS);
@@ -677,4 +703,21 @@ test("pause during synthesis holds audio, prefetch is reused once, and stop disc
   assert.ok(!audios[1].played);
   assert.equal(failed.mock.callCount(), 0);
   assert.equal(engine.resume(), false);
+});
+
+test("empty accounts need a new voice, while nonempty accounts can select a non-default voice", async (ctx) => {
+  const original = globalThis.Audio;
+  ctx.after(() => { globalThis.Audio = original; });
+  globalThis.Audio = class { pause() {} removeAttribute() {} load() {} };
+  const messages = [];
+  for (const voices of [[], [{ voiceURI: "other", default: false }]]) {
+    const engine = cloudSpeech(async () => ({ voices }), async method => {
+      assert.equal(method, "elevenLabsCancel");
+      return {};
+    });
+    engine.speak("hello", speechOptions([], "ja", CLOUD), { onEnd: assert.fail, onError: m => messages.push(m) });
+    await settle();
+  }
+  assert.match(messages[0], /Add a voice to your ElevenLabs account/);
+  assert.match(messages[1], /pick one in/);
 });

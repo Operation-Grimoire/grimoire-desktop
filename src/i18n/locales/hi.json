@@ -151,6 +151,7 @@
   "readAloud.unavailable": "डिवाइस का स्पीच इंजन उपलब्ध नहीं है",
   "readAloud.playError": "ऑडियो नहीं चल सका",
   "readAloud.voicesSummary": "चुनें कि हर भाषा कौन-सी आवाज़ पढ़े। उपन्यासों का मिलान उनकी सामग्री की भाषा से होता है।",
+  "readAloud.emptyAccount": "अपने ElevenLabs खाते में एक आवाज़ जोड़ें और फिर कुंजी दोबारा जाँचें।",
   "readAloud.model": "मॉडल",
   "readAloud.test": "कुंजी जाँचें",
   "readAloud.verified": "कुंजी सत्यापित है",

@@ -173,6 +173,7 @@
   "readAloud.unavailable": "Silnik mowy urządzenia jest niedostępny",
   "readAloud.playError": "Nie udało się odtworzyć dźwięku",
   "readAloud.voicesSummary": "Wybierz, który głos czyta dany język. Powieści są dopasowywane według języka treści.",
+  "readAloud.emptyAccount": "Dodaj głos do swojego konta ElevenLabs, a następnie ponownie sprawdź klucz.",
   "readAloud.model": "Model",
   "readAloud.test": "Sprawdź klucz",
   "readAloud.verified": "Klucz zweryfikowany",
