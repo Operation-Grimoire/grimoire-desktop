@@ -167,5 +167,16 @@
   "nav.onlineTitle": "Çevrimiçi — çevrimdışı çalışmak için tıklayın",
   "library.viewMode": "Görünüm",
   "library.moreActions": "Diğer kitaplık işlemleri",
-  "settings.sections": "Ayar bölümleri"
+  "settings.sections": "Ayar bölümleri",
+  "reader.moreActions": "Diğer bölüm işlemleri",
+  "reader.tabText": "Metin",
+  "reader.tabLayout": "Düzen",
+  "reader.tabBehavior": "Davranış",
+  "browse.searchSources": "Kaynaklarda ara",
+  "browse.noSourceMatch": "“{query}” ile eşleşen kaynak yok",
+  "browse.listing": "Liste",
+  "extensions.moreActions": "Diğer uzantı işlemleri",
+  "updates.moreActions": "Diğer güncelleme işlemleri",
+  "history.recordShort": "Kaydet",
+  "history.moreActions": "Diğer geçmiş işlemleri"
 }

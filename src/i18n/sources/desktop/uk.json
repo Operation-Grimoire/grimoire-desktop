@@ -169,5 +169,16 @@
   "nav.onlineTitle": "У мережі — натисніть, щоб працювати офлайн",
   "library.viewMode": "Вигляд",
   "library.moreActions": "Інші дії з бібліотекою",
-  "settings.sections": "Розділи налаштувань"
+  "settings.sections": "Розділи налаштувань",
+  "reader.moreActions": "Інші дії з розділом",
+  "reader.tabText": "Текст",
+  "reader.tabLayout": "Макет",
+  "reader.tabBehavior": "Поведінка",
+  "browse.searchSources": "Пошук джерел",
+  "browse.noSourceMatch": "Немає джерел за запитом «{query}»",
+  "browse.listing": "Список",
+  "extensions.moreActions": "Інші дії з розширеннями",
+  "updates.moreActions": "Інші дії з оновленнями",
+  "history.recordShort": "Запис",
+  "history.moreActions": "Інші дії з історією"
 }

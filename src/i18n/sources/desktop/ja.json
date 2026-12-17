@@ -166,5 +166,16 @@
   "nav.onlineTitle": "オンライン — クリックしてオフラインで作業",
   "library.viewMode": "表示",
   "library.moreActions": "ライブラリのその他の操作",
-  "settings.sections": "設定のセクション"
+  "settings.sections": "設定のセクション",
+  "reader.moreActions": "章のその他の操作",
+  "reader.tabText": "テキスト",
+  "reader.tabLayout": "レイアウト",
+  "reader.tabBehavior": "動作",
+  "browse.searchSources": "ソースを検索",
+  "browse.noSourceMatch": "「{query}」に一致するソースはありません",
+  "browse.listing": "一覧",
+  "extensions.moreActions": "拡張機能のその他の操作",
+  "updates.moreActions": "アップデートのその他の操作",
+  "history.recordShort": "記録",
+  "history.moreActions": "履歴のその他の操作"
 }

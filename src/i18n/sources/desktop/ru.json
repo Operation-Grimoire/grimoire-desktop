@@ -169,5 +169,16 @@
   "nav.onlineTitle": "В сети — нажмите, чтобы работать офлайн",
   "library.viewMode": "Вид",
   "library.moreActions": "Другие действия с библиотекой",
-  "settings.sections": "Разделы настроек"
+  "settings.sections": "Разделы настроек",
+  "reader.moreActions": "Другие действия с главой",
+  "reader.tabText": "Текст",
+  "reader.tabLayout": "Макет",
+  "reader.tabBehavior": "Поведение",
+  "browse.searchSources": "Поиск источников",
+  "browse.noSourceMatch": "Нет источников по запросу «{query}»",
+  "browse.listing": "Список",
+  "extensions.moreActions": "Другие действия с расширениями",
+  "updates.moreActions": "Другие действия с обновлениями",
+  "history.recordShort": "Запись",
+  "history.moreActions": "Другие действия с историей"
 }

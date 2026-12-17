@@ -169,5 +169,16 @@
   "nav.onlineTitle": "Online — kliknij, aby pracować offline",
   "library.viewMode": "Widok",
   "library.moreActions": "Więcej akcji biblioteki",
-  "settings.sections": "Sekcje ustawień"
+  "settings.sections": "Sekcje ustawień",
+  "reader.moreActions": "Więcej akcji rozdziału",
+  "reader.tabText": "Tekst",
+  "reader.tabLayout": "Układ",
+  "reader.tabBehavior": "Zachowanie",
+  "browse.searchSources": "Szukaj źródeł",
+  "browse.noSourceMatch": "Żadne źródło nie pasuje do „{query}”",
+  "browse.listing": "Lista",
+  "extensions.moreActions": "Więcej akcji rozszerzeń",
+  "updates.moreActions": "Więcej akcji aktualizacji",
+  "history.recordShort": "Zapisuj",
+  "history.moreActions": "Więcej akcji historii"
 }

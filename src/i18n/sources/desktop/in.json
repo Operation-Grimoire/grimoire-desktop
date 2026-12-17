@@ -166,5 +166,16 @@
   "nav.onlineTitle": "Online — klik untuk bekerja offline",
   "library.viewMode": "Tampilan",
   "library.moreActions": "Tindakan pustaka lainnya",
-  "settings.sections": "Bagian pengaturan"
+  "settings.sections": "Bagian pengaturan",
+  "reader.moreActions": "Tindakan bab lainnya",
+  "reader.tabText": "Teks",
+  "reader.tabLayout": "Tata letak",
+  "reader.tabBehavior": "Perilaku",
+  "browse.searchSources": "Cari sumber",
+  "browse.noSourceMatch": "Tidak ada sumber yang cocok dengan “{query}”",
+  "browse.listing": "Daftar",
+  "extensions.moreActions": "Tindakan ekstensi lainnya",
+  "updates.moreActions": "Tindakan pembaruan lainnya",
+  "history.recordShort": "Rekam",
+  "history.moreActions": "Tindakan riwayat lainnya"
 }

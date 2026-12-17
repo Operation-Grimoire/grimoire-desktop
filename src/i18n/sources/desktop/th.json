@@ -166,5 +166,16 @@
   "nav.onlineTitle": "ออนไลน์ — คลิกเพื่อทำงานแบบออฟไลน์",
   "library.viewMode": "มุมมอง",
   "library.moreActions": "การทำงานอื่นของคลัง",
-  "settings.sections": "หมวดการตั้งค่า"
+  "settings.sections": "หมวดการตั้งค่า",
+  "reader.moreActions": "การทำงานอื่นของตอน",
+  "reader.tabText": "ข้อความ",
+  "reader.tabLayout": "เค้าโครง",
+  "reader.tabBehavior": "การทำงาน",
+  "browse.searchSources": "ค้นหาแหล่งที่มา",
+  "browse.noSourceMatch": "ไม่มีแหล่งที่มาที่ตรงกับ “{query}”",
+  "browse.listing": "รายการ",
+  "extensions.moreActions": "การทำงานอื่นของส่วนขยาย",
+  "updates.moreActions": "การทำงานอื่นของการอัปเดต",
+  "history.recordShort": "บันทึก",
+  "history.moreActions": "การทำงานอื่นของประวัติ"
 }

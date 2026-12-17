@@ -166,5 +166,16 @@
   "nav.onlineTitle": "在线 — 点击切换为离线工作",
   "library.viewMode": "视图",
   "library.moreActions": "更多书库操作",
-  "settings.sections": "设置分区"
+  "settings.sections": "设置分区",
+  "reader.moreActions": "更多章节操作",
+  "reader.tabText": "文字",
+  "reader.tabLayout": "布局",
+  "reader.tabBehavior": "行为",
+  "browse.searchSources": "搜索来源",
+  "browse.noSourceMatch": "没有与“{query}”匹配的来源",
+  "browse.listing": "列表",
+  "extensions.moreActions": "更多扩展操作",
+  "updates.moreActions": "更多更新操作",
+  "history.recordShort": "记录",
+  "history.moreActions": "更多历史操作"
 }

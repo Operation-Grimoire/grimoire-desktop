@@ -6,6 +6,7 @@ import { ModalDialog } from "./ModalDialog";
 import { CoverImage } from "./CoverImage";
 import { useToast } from "./Toast";
 import { useI18n } from "../i18n";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export function MigrateModal({
   book,
@@ -164,7 +165,7 @@ export function MigrateModal({
               </div>
             </div>
 
-            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--accent)] rtl:-scale-x-100" />
 
             <div className="flex min-w-0 items-center gap-2.5">
               <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
@@ -191,40 +192,20 @@ export function MigrateModal({
 
           {/* Transfer options */}
           <div className="flex flex-col gap-2.5 text-[13px]">
-            <label className="flex cursor-pointer items-center gap-2.5">
-              <input
-                type="checkbox"
-                checked={migrateChapters}
-                onChange={(e) => setMigrateChapters(e.target.checked)}
-                className="accent-[var(--accent)]"
-              />
+            <label className="flex cursor-default items-center gap-2.5">
+              <Checkbox checked={migrateChapters} onCheckedChange={(v) => setMigrateChapters(v === true)} />
               <span>{t("migrate.transferProgress", { count: preview.matchedReadCount })}</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5">
-              <input
-                type="checkbox"
-                checked={migrateCategory}
-                onChange={(e) => setMigrateCategory(e.target.checked)}
-                className="accent-[var(--accent)]"
-              />
+            <label className="flex cursor-default items-center gap-2.5">
+              <Checkbox checked={migrateCategory} onCheckedChange={(v) => setMigrateCategory(v === true)} />
               <span>{t("migrate.keepCategory")}</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5">
-              <input
-                type="checkbox"
-                checked={migrateRating}
-                onChange={(e) => setMigrateRating(e.target.checked)}
-                className="accent-[var(--accent)]"
-              />
+            <label className="flex cursor-default items-center gap-2.5">
+              <Checkbox checked={migrateRating} onCheckedChange={(v) => setMigrateRating(v === true)} />
               <span>{t("migrate.keepRating")}</span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2.5">
-              <input
-                type="checkbox"
-                checked={deleteOld}
-                onChange={(e) => setDeleteOld(e.target.checked)}
-                className="accent-[var(--accent)]"
-              />
+            <label className="flex cursor-default items-center gap-2.5">
+              <Checkbox checked={deleteOld} onCheckedChange={(v) => setDeleteOld(v === true)} />
               <span>{t("migrate.deleteOld")}</span>
             </label>
           </div>
@@ -301,7 +282,7 @@ export function MigrateModal({
                               novelUrl: novel.url,
                             }).catch(() => {})
                           }
-                          className="flex w-full items-center gap-3 px-3 py-2 text-left transition-colors hover:bg-[var(--row-hover)] disabled:opacity-45"
+                          className="flex w-full items-center gap-3 px-3 py-2 text-start transition-colors hover:bg-[var(--row-hover)] disabled:opacity-45"
                         >
                           <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                             <CoverImage

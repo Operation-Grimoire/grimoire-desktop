@@ -167,5 +167,16 @@
   "nav.onlineTitle": "ऑनलाइन — ऑफ़लाइन काम करने के लिए क्लिक करें",
   "library.viewMode": "दृश्य",
   "library.moreActions": "लाइब्रेरी की और कार्रवाइयाँ",
-  "settings.sections": "सेटिंग्स अनुभाग"
+  "settings.sections": "सेटिंग्स अनुभाग",
+  "reader.moreActions": "अध्याय की और कार्रवाइयाँ",
+  "reader.tabText": "टेक्स्ट",
+  "reader.tabLayout": "लेआउट",
+  "reader.tabBehavior": "व्यवहार",
+  "browse.searchSources": "स्रोत खोजें",
+  "browse.noSourceMatch": "“{query}” से कोई स्रोत मेल नहीं खाता",
+  "browse.listing": "सूची",
+  "extensions.moreActions": "एक्सटेंशन की और कार्रवाइयाँ",
+  "updates.moreActions": "अपडेट की और कार्रवाइयाँ",
+  "history.recordShort": "रिकॉर्ड करें",
+  "history.moreActions": "इतिहास की और कार्रवाइयाँ"
 }

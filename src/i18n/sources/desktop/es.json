@@ -167,5 +167,16 @@
   "nav.onlineTitle": "En línea: haz clic para trabajar sin conexión",
   "library.viewMode": "Vista",
   "library.moreActions": "Más acciones de la biblioteca",
-  "settings.sections": "Secciones de ajustes"
+  "settings.sections": "Secciones de ajustes",
+  "reader.moreActions": "Más acciones del capítulo",
+  "reader.tabText": "Texto",
+  "reader.tabLayout": "Diseño",
+  "reader.tabBehavior": "Comportamiento",
+  "browse.searchSources": "Buscar fuentes",
+  "browse.noSourceMatch": "Ninguna fuente coincide con «{query}»",
+  "browse.listing": "Listado",
+  "extensions.moreActions": "Más acciones de extensiones",
+  "updates.moreActions": "Más acciones de actualizaciones",
+  "history.recordShort": "Registrar",
+  "history.moreActions": "Más acciones del historial"
 }

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, Bookmark, BookmarkCheck, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
-import type { NuSeries, ReaderState, SavedBook } from "../api/types";
+import { ArrowLeft, ArrowUpDown, Bookmark, BookmarkCheck, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
+import type { NuSeries, NuTab, ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -8,7 +8,17 @@ import { EmptyState } from "../components/EmptyState";
 import { CoverImage } from "../components/CoverImage";
 import { ModalDialog } from "../components/ModalDialog";
 import { Chips, NuResultList, NuSearchStatus, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "../components/NovelUpdatesParts";
-import { useI18n } from "../i18n";
+import { useI18n, type MessageKey } from "../i18n";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   EMPTY_NOVEL_UPDATES,
   filterBookmarks,
@@ -17,6 +27,12 @@ import {
   linkedNovels,
   type BookmarkSort,
 } from "../utils/novelUpdates";
+
+const SORT_LABEL: Record<BookmarkSort, MessageKey> = {
+  ADDED_DESC: "nu.sortNewest",
+  ADDED_ASC: "nu.sortOldest",
+  TITLE: "library.sortTitle",
+};
 
 const pillClass =
   "inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40";
@@ -36,7 +52,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
   const submit = () => {
     if (query.trim() && !state.offline) void rpc("nuSearch", { query }).catch(() => {});
   };
-  const showTab = (tab: "SEARCH" | "BOOKMARKS") => void rpc("showNovelUpdates", { tab }).catch(() => {});
+  const showTab = (tab: NuTab) => void rpc("showNovelUpdates", { tab }).catch(() => {});
 
   return (
     <div className="flex h-full flex-col">
@@ -57,56 +73,61 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
             </h1>
           )
         }
-        right={
-          !page && nu.tab === "SEARCH" ? (
-            <SearchPill
-              value={query}
-              onChange={setQuery}
-              onSubmit={submit}
-              placeholder={state.offline ? t("nu.goOnlineToSearch") : t("nu.searchPlaceholder")}
-              ariaLabel={t("nu.searchLabel")}
-              className="w-[260px]"
-            />
-          ) : !page && nu.bookmarks.length > 0 ? (
-            <div className="flex items-center gap-2">
-              <select
-                aria-label={t("nu.sortSaved")}
-                value={sort}
-                onChange={(e) => setSort(e.target.value as BookmarkSort)}
-                className="h-8 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)]"
-              >
-                <option value="ADDED_DESC">{t("nu.sortNewest")}</option>
-                <option value="ADDED_ASC">{t("nu.sortOldest")}</option>
-                <option value="TITLE">{t("library.sortTitle")}</option>
-              </select>
-              <SearchPill value={bookmarkQuery} onChange={setBookmarkQuery} placeholder={t("nu.filterSaved")} ariaLabel={t("nu.filterSavedLabel")} className="w-[200px]" />
-            </div>
-          ) : null
-        }
       />
 
       {!page && (
-        <div role="tablist" aria-label={t("nu.title")} className="flex items-center gap-1.5 border-b border-[var(--border-hairline)] px-6 py-2">
-          {([
-            ["SEARCH", t("common.search"), null],
-            ["BOOKMARKS", t("nu.saved"), nu.bookmarks.length],
-          ] as const).map(([key, label, count]) => (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={nu.tab === key}
-              onClick={() => showTab(key)}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
-                nu.tab === key
-                  ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <span>{label}</span>
-              {count != null && <span className="text-[10.5px] tabular-nums opacity-70">{count}</span>}
-            </button>
-          ))}
+        <div className="flex items-center gap-3 border-b border-border px-6">
+          <Tabs value={nu.tab} onValueChange={(tab) => showTab(tab as NuTab)} className="gap-0">
+            <TabsList variant="line" aria-label={t("nu.title")} className="h-11 border-b-0">
+              <TabsTrigger variant="line" value="SEARCH">
+                {t("common.search")}
+              </TabsTrigger>
+              <TabsTrigger variant="line" value="BOOKMARKS">
+                {t("nu.saved")}
+                <span className="text-caption tabular-nums text-faint">{nu.bookmarks.length}</span>
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+          <div className="ms-auto flex items-center gap-2 py-2">
+            {nu.tab === "SEARCH" ? (
+              <SearchPill
+                value={query}
+                onChange={setQuery}
+                onSubmit={submit}
+                placeholder={state.offline ? t("nu.goOnlineToSearch") : t("nu.searchPlaceholder")}
+                ariaLabel={t("nu.searchLabel")}
+                className="h-8 w-[300px]"
+              />
+            ) : nu.bookmarks.length > 0 ? (
+              <>
+                <SearchPill
+                  value={bookmarkQuery}
+                  onChange={setBookmarkQuery}
+                  placeholder={t("nu.filterSaved")}
+                  ariaLabel={t("nu.filterSavedLabel")}
+                  className="h-8 w-[220px]"
+                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button aria-label={t("nu.sortSaved")}>
+                      <ArrowUpDown />
+                      {t(SORT_LABEL[sort])}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-[180px]">
+                    <DropdownMenuLabel>{t("nu.sortSaved")}</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup value={sort} onValueChange={(v) => setSort(v as BookmarkSort)}>
+                      {(Object.keys(SORT_LABEL) as BookmarkSort[]).map((key) => (
+                        <DropdownMenuRadioItem key={key} value={key}>
+                          {t(SORT_LABEL[key])}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            ) : null}
+          </div>
         </div>
       )}
 
@@ -143,7 +164,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                     disabled={state.offline}
                     onClick={() => openSeries(b.slug)}
                     title={state.offline ? t("nu.goOnlineToOpen") : b.title}
-                    className="block w-full text-left disabled:cursor-default"
+                    className="block w-full text-start disabled:cursor-default"
                   >
                     <div className="aspect-[2/3] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                       <CoverImage src={coverUrl(coverBaseUrl, b.coverUrl)} alt={b.title} />
@@ -156,7 +177,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                     title={t("nu.removeFromSaved")}
                     aria-label={t("nu.removeNamedFromSaved", { title: b.title })}
                     onClick={() => void rpc("nuRemoveBookmark", { slug: b.slug }).catch(() => {})}
-                    className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
+                    className="absolute end-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -186,7 +207,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
   if (!page.series) {
     return (
       <div className="flex flex-wrap items-center gap-2 py-6 text-[13px]">
-        <span role="alert" className="mr-auto text-[var(--danger)]">{page.error}</span>
+        <span role="alert" className="me-auto text-[var(--danger)]">{page.error}</span>
         <button type="button" className={pillClass} disabled={state.offline} onClick={() => openSeries(page.slug)}>
           <RefreshCw className="h-3.5 w-3.5" />
           {t("common.retry")}
@@ -320,7 +341,7 @@ function LibraryPicker({
                     ? void rpc("nuUnlink", { sourceId: b.sourceId, novelUrl: b.novelUrl }).catch(() => {})
                     : link(b)
                 }
-                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-[var(--row-hover)]"
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-[var(--row-hover)]"
               >
                 <div className="h-[54px] w-[38px] shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                   <CoverImage src={coverUrl(coverBaseUrl, b.novel.thumbnailUrl)} alt={b.novel.title} iconClassName="h-4 w-4 opacity-40" />

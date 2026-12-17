@@ -166,5 +166,16 @@
   "nav.onlineTitle": "온라인 — 클릭하면 오프라인으로 작업",
   "library.viewMode": "보기",
   "library.moreActions": "서재 추가 작업",
-  "settings.sections": "설정 섹션"
+  "settings.sections": "설정 섹션",
+  "reader.moreActions": "챕터 추가 작업",
+  "reader.tabText": "텍스트",
+  "reader.tabLayout": "레이아웃",
+  "reader.tabBehavior": "동작",
+  "browse.searchSources": "소스 검색",
+  "browse.noSourceMatch": "“{query}”와 일치하는 소스가 없어요",
+  "browse.listing": "목록",
+  "extensions.moreActions": "확장 프로그램 추가 작업",
+  "updates.moreActions": "업데이트 추가 작업",
+  "history.recordShort": "기록",
+  "history.moreActions": "기록 추가 작업"
 }

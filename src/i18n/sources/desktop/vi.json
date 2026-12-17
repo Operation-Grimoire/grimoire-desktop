@@ -166,5 +166,16 @@
   "nav.onlineTitle": "Trực tuyến — nhấp để làm việc ngoại tuyến",
   "library.viewMode": "Chế độ xem",
   "library.moreActions": "Thao tác thư viện khác",
-  "settings.sections": "Các mục cài đặt"
+  "settings.sections": "Các mục cài đặt",
+  "reader.moreActions": "Thao tác chương khác",
+  "reader.tabText": "Văn bản",
+  "reader.tabLayout": "Bố cục",
+  "reader.tabBehavior": "Hành vi",
+  "browse.searchSources": "Tìm nguồn",
+  "browse.noSourceMatch": "Không có nguồn nào khớp với “{query}”",
+  "browse.listing": "Danh sách",
+  "extensions.moreActions": "Thao tác tiện ích khác",
+  "updates.moreActions": "Thao tác cập nhật khác",
+  "history.recordShort": "Ghi lại",
+  "history.moreActions": "Thao tác lịch sử khác"
 }
