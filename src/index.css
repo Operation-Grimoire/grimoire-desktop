@@ -1,5 +1,133 @@
 @import "tailwindcss";
 
+/*
+ * Design-system tokens for the shadcn/ui primitives in src/components/ui.
+ *
+ * `inline` makes every utility read the palette variable at the element, so the
+ * 7 palettes x light/dark/AMOLED below keep working without per-component
+ * colors. The reader's [data-reader-theme] prose colors are separate and are not
+ * mapped here.
+ *
+ * Naming note: in stock shadcn `accent` is a neutral hover surface. In Grimoire,
+ * `accent` is the palette's brand color (as `--accent` always was), and the
+ * neutral hover/highlight surface is `highlight`.
+ */
+@theme inline {
+  /* Surfaces */
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
+  --color-sidebar: var(--bg-sidebar);
+  --color-card: var(--bg-surface);
+  --color-card-foreground: var(--text-primary);
+  --color-surface: var(--bg-surface);
+  --color-surface-hover: var(--bg-surface-hover);
+  --color-popover: var(--bg-elevated);
+  --color-popover-foreground: var(--text-primary);
+  --color-highlight: var(--row-hover);
+  --color-selected: var(--row-active);
+
+  /* Text */
+  --color-muted: var(--bg-surface);
+  --color-muted-foreground: var(--text-secondary);
+  --color-faint: var(--text-muted);
+
+  /* Brand */
+  --color-primary: var(--accent);
+  --color-primary-foreground: var(--accent-fg);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-foreground: var(--accent-fg);
+  --color-secondary: var(--bg-surface);
+  --color-secondary-foreground: var(--text-primary);
+
+  /* State */
+  --color-destructive: var(--danger);
+  --color-destructive-soft: var(--danger-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-gold: var(--premium-gold);
+  --color-gold-soft: var(--premium-gold-soft);
+
+  /* Lines */
+  --color-border: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--border-strong);
+  --color-ring: var(--accent);
+  --color-overlay: rgb(0 0 0 / 0.5);
+
+  /* Type scale: the only five UI sizes new code should use. */
+  --text-caption: 11px;
+  --text-caption--line-height: 14px;
+  --text-meta: 12.5px;
+  --text-meta--line-height: 16px;
+  --text-body: 13.5px;
+  --text-body--line-height: 20px;
+  --text-title: 15px;
+  --text-title--line-height: 20px;
+  --text-display: 22px;
+  --text-display--line-height: 28px;
+
+  /* Radius: controls, menus/cards, dialogs/sheets. Stock rounded-* are unchanged. */
+  --radius-control: 6px;
+  --radius-surface: 10px;
+  --radius-dialog: 14px;
+
+  /* Spacing rhythm (4/8/12/16/24/32 is the stock scale) plus named layout sizes. */
+  --spacing-toolbar: 44px;
+  --spacing-page: 24px;
+  --spacing-section: 24px;
+
+  /* Elevation for floating surfaces. */
+  --shadow-popover: 0 10px 30px -8px rgb(0 0 0 / 0.45), 0 2px 6px -2px rgb(0 0 0 / 0.3);
+
+  --animate-pop-in: popIn 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-fade-in: fadeIn 140ms ease-out;
+  --animate-sheet-in: sheetIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes popIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Sheets set --sheet-from-x / --sheet-from-y per side (mirrored in RTL). */
+@keyframes sheetIn {
+  from {
+    translate: var(--sheet-from-x, 0) var(--sheet-from-y, 0);
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+/*
+ * The primitives apply these behind state variants (data-[state=open]:animate-pop-in),
+ * so match the utility name anywhere in the class list, not only the bare class.
+ */
+@media (prefers-reduced-motion: reduce) {
+  [class*="animate-pop-in"],
+  [class*="animate-fade-in"],
+  [class*="animate-sheet-in"] {
+    animation: none !important;
+  }
+}
+
 @layer base {
   :root,
   [data-theme="dark"] {

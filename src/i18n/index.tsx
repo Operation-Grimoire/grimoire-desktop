@@ -71,6 +71,8 @@ interface I18nValue {
   locale: LocaleCode;
   /** BCP-47 tag of [locale], for `Intl`. */
   lang: string;
+  /** Text direction of [locale]; also set on `<html dir>`. */
+  dir: "ltr" | "rtl";
   /** What the user picked: a language, or "system". */
   preference: AppLocalePref;
   setPreference: (pref: AppLocalePref) => void;
@@ -114,6 +116,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     () => ({
       locale: state.locale,
       lang: htmlLangOf(state.locale),
+      dir: isRtlLocale(htmlLangOf(state.locale)) ? "rtl" : "ltr",
       preference: prefs.appLocale,
       setPreference,
       t: (key, params) => translateIn(state, key, params),
@@ -131,6 +134,7 @@ export function useI18n(): I18nValue {
   return {
     locale: getActiveLocale().locale,
     lang: currentLang(),
+    dir: isRtlLocale(currentLang()) ? "rtl" : "ltr",
     preference: readDesktopPrefs().appLocale,
     setPreference: () => {},
     t,
