@@ -16,6 +16,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
+import io.grimoire.reading.sync.RemoteFailure
+import io.grimoire.reading.sync.SyncBootstrap
+import io.grimoire.reading.sync.SyncRemoteException
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -56,8 +59,19 @@ class CloudAuthServiceTest {
     private val pending by lazy { temp.root.toPath().resolve(CloudAuthService.SIGN_OUT_PENDING) }
     private val expiredAccounts = java.util.concurrent.CopyOnWriteArrayList<String>()
 
+    /** The test service's own address: what a cell on this computer answers. */
+    private val here by lazy { SyncBootstrap("test-1", base, base.replaceFirst("http", "ws")) }
+
+    /** Where `GET /v1/bootstrap` was asked, and with which token. */
+    private val bootstraps = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String?>>()
+    @Volatile private var located: suspend () -> SyncBootstrap = { here }
+    private val bootstrap: suspend (String, suspend (Boolean) -> String?) -> SyncBootstrap = { endpoint, token ->
+        bootstraps += endpoint to token(false)
+        located()
+    }
+
     private suspend fun CoroutineScope.auth() = CloudAuthService(this, store, client, online::get,
-        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), { expiredAccounts += it }, pending, logged::add).also { it.restore() }
+        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), { expiredAccounts += it }, pending, logged::add, bootstrap).also { it.restore() }
 
     private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     private fun encode(text: String) = encode(text.toByteArray())
@@ -177,8 +191,8 @@ class CloudAuthServiceTest {
         assertEquals(12, server.requestCount)
     }
 
-    private fun seed(lifetime: Long = 20) {
-        store.saved = CloudCredentials("reader", "reader@example.org", "Reader", "refresh", token(), System.currentTimeMillis() / 1000 + lifetime).encode()
+    private fun seed(lifetime: Long = 20, cell: SyncBootstrap? = here) {
+        store.saved = CloudCredentials("reader", "reader@example.org", "Reader", "refresh", token(), System.currentTimeMillis() / 1000 + lifetime, cell).encode()
     }
 
     private fun cognito(action: String): JSONObject {
@@ -305,7 +319,7 @@ class CloudAuthServiceTest {
         rows.exec("INSERT INTO settings(name, value) VALUES ('last_synced_account', 'previous')")
         val model = desktopReaderModel(rows.library, "1.6.0", online)
         val auth = CloudAuthService(this, store, client, online::get, endpoint = base.dropLast(1),
-            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) })
+            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) }, bootstrap = bootstrap)
         auth.restore()
         val sync = DesktopSync(auth, rows.library, model, online, "test")
         val rpc = CloudAccountRpc(auth, sync)
@@ -370,7 +384,7 @@ class CloudAuthServiceTest {
         rows.exec("INSERT INTO settings(name, value) VALUES ('last_synced_account', 'previous')")
         val model = desktopReaderModel(rows.library, "1.6.0", online)
         val auth = CloudAuthService(this, store, client, online::get, endpoint = base.dropLast(1),
-            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) })
+            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) }, bootstrap = bootstrap)
         auth.restore()
         val sync = DesktopSync(auth, rows.library, model, online, "test")
         val rpc = CloudAccountRpc(auth, sync)
@@ -468,6 +482,129 @@ class CloudAuthServiceTest {
         } finally {
             worker.cancelAndJoin()
         }
+    }
+
+    private val cell = SyncBootstrap("eu-west-1", "https://api.eu.example.org/", "wss://ws.eu.example.org")
+
+    private suspend fun signIn(auth: CloudAuthService): String {
+        val id = token()
+        exchange(id)
+        jwks()
+        auth.start()
+        callback(withTimeout(5000) { opened.await() })
+        withTimeout(5000) { auth.identity.first { !it.signingIn } }
+        return id
+    }
+
+    @Test fun signInAsksWhereTheAccountLivesAndSendsEverythingThere() = runBlocking {
+        located = { cell }
+        val auth = auth()
+        val id = signIn(auth)
+        // Asked at the default API, with the token just given.
+        assertEquals(listOf(base.dropLast(1) to id), bootstraps)
+        val session = auth.current()!!
+        assertEquals("https://api.eu.example.org", session.endpoint)
+        assertEquals("wss://ws.eu.example.org", session.wsUrl)
+        // Kept with the session, so the next start goes there at once and asks nothing.
+        assertEquals(cell, CloudCredentials.decode(store.saved!!).cell)
+        val again = auth()
+        assertEquals("https://api.eu.example.org", again.current()!!.endpoint)
+        assertEquals("wss://ws.eu.example.org", again.current()!!.wsUrl)
+        assertEquals(1, bootstraps.size)
+        assertFalse(session.toString().contains(id))
+    }
+
+    @Test fun aBootstrapThatFailsLeavesTheDefaultApiAndIsAskedAgainLater() = runBlocking {
+        located = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "private words") }
+        val auth = auth()
+        val id = signIn(auth)
+        val first = auth.current()!!
+        assertEquals(base.dropLast(1), first.endpoint)
+        assertNull(first.wsUrl)
+        assertNull(CloudCredentials.decode(store.saved!!).cell)
+        assertEquals(listOf("Cloud sign-in could not find the account's cell (UNAVAILABLE)"), logged)
+        // Offline asks nothing.
+        online.set(false)
+        auth.locate()
+        assertEquals(1, bootstraps.size)
+        online.set(true)
+        located = { cell }
+        auth.locate()
+        val moved = auth.current()!!
+        assertEquals("https://api.eu.example.org", moved.endpoint)
+        assertEquals("wss://ws.eu.example.org", moved.wsUrl)
+        assertEquals(cell, CloudCredentials.decode(store.saved!!).cell)
+        // The session that sync held at the default API is over: sync starts again at the cell.
+        assertNull(first.idToken(false))
+        assertEquals(id, moved.idToken(false))
+        // Known now: nothing more is asked.
+        auth.locate()
+        assertEquals(2, bootstraps.size)
+        for (line in logged) assertFalse(line.contains("private words") || line.contains(id))
+    }
+
+    @Test fun aSessionKeptBeforeCellsAsksOnceWhenItStarts() = runBlocking {
+        seed(lifetime = 3600, cell = null)
+        located = { cell }
+        val auth = auth()
+        withTimeout(5000) { auth.session.first { it?.wsUrl != null } }
+        assertEquals("https://api.eu.example.org", auth.current()!!.endpoint)
+        assertEquals(1, bootstraps.size)
+        assertEquals(base.dropLast(1), bootstraps.single().first)
+        assertEquals(cell, CloudCredentials.decode(store.saved!!).cell)
+    }
+
+    @Test fun aKeptCellThatIsNotSafeCountsAsNone() {
+        val saved = JSONObject(CloudCredentials("reader", "r@example.org", null, "refresh", "id", 1, cell).encode())
+        saved.getJSONObject("cell").put("apiUrl", "http://api.example.org")
+        assertNull(CloudCredentials.decode(saved.toString()).cell)
+        saved.remove("cell")
+        assertNull(CloudCredentials.decode(saved.toString()).cell)
+        assertEquals(cell, CloudCredentials.decode(CloudCredentials("reader", "r@example.org", null, "refresh", "id", 1, cell).encode()).cell)
+    }
+
+    @Test fun aRenewedTokenKeepsTheCell() = runBlocking {
+        seed(cell = cell)
+        val auth = auth()
+        val session = auth.current()!!
+        val id = token { put("extra", "new") }
+        enqueue("""{"AuthenticationResult":{"IdToken":"$id"}}""")
+        jwks()
+        assertEquals(id, session.idToken(true))
+        assertEquals(cell, CloudCredentials.decode(store.saved!!).cell)
+        assertEquals("https://api.eu.example.org", session.endpoint)
+        assertTrue(bootstraps.isEmpty())
+    }
+
+    @Test fun signingOutForgetsTheCellAndTheNextAccountAsksAgain() = runBlocking {
+        seed(lifetime = 3600, cell = cell)
+        online.set(false)
+        val auth = auth()
+        auth.end("reader")
+        assertNull(store.saved)
+        assertNull(auth.current())
+        online.set(true)
+        located = { here }
+        signIn(auth)
+        assertEquals(1, bootstraps.size)
+        assertEquals(base.dropLast(1), auth.current()!!.endpoint)
+        assertEquals(here, CloudCredentials.decode(store.saved!!).cell)
+    }
+
+    @Test fun bootstrapOverHttpSendsTheTokenAndRefusesAnUnsafeCell() = runBlocking {
+        val ask = cellBootstrap(online::get)
+        enqueue("""{"homeRegion":"us-east-1","apiUrl":"https://api.grimoireapp.org","wsUrl":"wss://ws.grimoireapp.org"}""")
+        assertEquals(SyncBootstrap("us-east-1", "https://api.grimoireapp.org", "wss://ws.grimoireapp.org"), ask(base) { "id-token" })
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/v1/bootstrap", request.path)
+        assertEquals("Bearer id-token", request.getHeader("Authorization"))
+        enqueue("""{"homeRegion":"us-east-1","apiUrl":"http://api.example.org","wsUrl":"wss://ws.grimoireapp.org"}""")
+        assertThrows(Exception::class.java) { runBlocking { ask(base) { "id-token" } } }
+        online.set(false)
+        val count = server.requestCount
+        assertThrows(Exception::class.java) { runBlocking { ask(base) { "id-token" } } }
+        assertEquals(count, server.requestCount)
     }
 
     companion object {

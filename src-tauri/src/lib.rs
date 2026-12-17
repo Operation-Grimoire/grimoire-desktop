@@ -1,4 +1,5 @@
 mod app_update;
+mod power;
 mod save_png;
 mod sidecar;
 mod source_browser;
@@ -225,6 +226,8 @@ pub fn run() {
             }
             let manager = SidecarManager::spawn(app.handle().clone());
             app.manage(manager);
+            // Sync's nudge socket closes before the computer sleeps and opens again after it wakes.
+            power::watch(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {

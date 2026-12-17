@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.SyncBootstrap
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -22,7 +23,12 @@ internal const val ISSUER = "${COGNITO}us-east-1_QQIsYi1qe"
 
 internal class AuthFailure(val reason: String) : IOException("Cloud authentication failed")
 
-/** Stored only in the OS secret store. Never serialize this as window state. */
+/**
+ * Stored only in the OS secret store. Never serialize this as window state.
+ *
+ * [cell] is where the account lives (`GET /v1/bootstrap`): kept with the session it belongs to, so that
+ * signing out or in as someone else never leaves one account's addresses with another.
+ */
 internal class CloudCredentials(
     val sub: String,
     val email: String,
@@ -30,14 +36,28 @@ internal class CloudCredentials(
     val refreshToken: String,
     val idToken: String,
     val expires: Long,
+    val cell: SyncBootstrap? = null,
 ) {
+    fun withCell(cell: SyncBootstrap?) = CloudCredentials(sub, email, name, refreshToken, idToken, expires, cell)
+
     fun encode(): String = JSONObject().put("sub", sub).put("email", email).put("name", name)
-        .put("refreshToken", refreshToken).put("idToken", idToken).put("expires", expires).toString()
+        .put("refreshToken", refreshToken).put("idToken", idToken).put("expires", expires)
+        .apply {
+            if (cell != null) put("cell", JSONObject().put("homeRegion", cell.homeRegion).put("apiUrl", cell.apiUrl).put("wsUrl", cell.wsUrl))
+        }
+        .toString()
 
     companion object {
         fun decode(text: String) = with(JSONObject(text)) {
             CloudCredentials(required("sub"), required("email"), optString("name", null),
-                required("refreshToken"), required("idToken"), getLong("expires"))
+                required("refreshToken"), required("idToken"), getLong("expires"), optJSONObject("cell")?.let(::cell))
+        }
+
+        /** A cell that does not read, or names an address that is not safe, counts as none: it is asked for again. */
+        private fun cell(saved: JSONObject): SyncBootstrap? = try {
+            SyncBootstrap(saved.required("homeRegion"), saved.required("apiUrl"), saved.required("wsUrl"))
+        } catch (_: Exception) {
+            null
         }
     }
 }
@@ -71,7 +91,7 @@ internal class CloudAuthClient(
         val body = JSONObject().put("AuthFlow", "REFRESH_TOKEN_AUTH")
             .put("AuthParameters", JSONObject().put("REFRESH_TOKEN", old.refreshToken))
         val id = cognito("InitiateAuth", body).getJSONObject("AuthenticationResult").required("IdToken")
-        CloudCredentials(old.sub, old.email, old.name, old.refreshToken, id, verify(id, old.sub))
+        CloudCredentials(old.sub, old.email, old.name, old.refreshToken, id, verify(id, old.sub), old.cell)
     }
 
     fun revoke(token: String) = checked {

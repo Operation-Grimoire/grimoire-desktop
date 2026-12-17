@@ -31,6 +31,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,6 +67,9 @@ class SyncSchedulerTest {
         var sync: suspend () -> SyncReport = { SyncReport() }
         var connect: (SyncSession) -> Unit = {}
 
+        /** What the library says this computer is called, once registered. */
+        var deviceId: String? = "dev_here"
+
         /** What to do when the account of a session is being deleted. */
         var deleting: suspend (SyncSession) -> Unit = {}
 
@@ -84,6 +88,7 @@ class SyncSchedulerTest {
                         waiting = null
                         return this@Run.sync()
                     }
+                    override suspend fun deviceId() = this@Run.deviceId
                     override fun close() { events += "close ${on.accountId}" }
                 }
             },
@@ -104,6 +109,7 @@ class SyncSchedulerTest {
         fun focus() { scheduler.focused(); scope.runCurrent() }
         fun open() { scheduler.opened(); scope.runCurrent() }
         fun pause() { scheduler.readingPaused(); scope.runCurrent() }
+        fun nudge() { scheduler.nudged(); scope.runCurrent() }
 
         /** Moves to this second, and runs what is due by then. */
         fun until(second: Long) { scope.advanceTimeBy(second * 1000 - scope.currentTime); scope.runCurrent() }
@@ -138,6 +144,107 @@ class SyncSchedulerTest {
         run.online.value = true
         runCurrent()
         assertEquals(listOf(0L, 1L, 70L), run.syncs)
+    }
+
+    @Test fun aNudgeSyncsAtOnceEvenRightAfterTheLast() = runTest {
+        val run = Run(this)
+        run.until(5)
+        run.nudge()
+        assertEquals(listOf(0L, 5L), run.syncs)
+        // The five minutes count from it.
+        run.until(304)
+        assertEquals(listOf(0L, 5L), run.syncs)
+        run.until(305)
+        assertEquals(listOf(0L, 5L, 305L), run.syncs)
+    }
+
+    @Test fun aNudgeDuringASyncSyncsOnceMoreAfterIt() = runTest {
+        val run = Run(this)
+        val answer = CompletableDeferred<SyncReport>()
+        run.until(100)
+        run.sync = { answer.await() }
+        run.nudge()
+        run.until(101)
+        run.nudge()
+        run.nudge()
+        run.sync = { SyncReport() }
+        run.until(102)
+        answer.complete(SyncReport())
+        run.until(103)
+        assertEquals(listOf(0L, 100L, 102L), run.syncs)
+    }
+
+    @Test fun aNudgeWaitsOutTheServiceAndARefusalAndNothingOffline() = runTest {
+        val run = Run(this)
+        run.until(10)
+        run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "busy", retryAfterSeconds = 60) }
+        run.nudge()
+        assertEquals(listOf(0L, 10L), run.syncs)
+        run.until(20)
+        run.nudge()
+        assertEquals(listOf(0L, 10L), run.syncs)
+        run.sync = { SyncReport() }
+        run.until(70)
+        assertEquals(listOf(0L, 10L, 70L), run.syncs)
+        run.fail(RemoteFailure.QUOTA_EXCEEDED)
+        run.nudge()
+        assertEquals(listOf(0L, 10L, 70L, 70L), run.syncs)
+        run.sync = { SyncReport() }
+        run.until(80)
+        run.nudge()
+        assertEquals(listOf(0L, 10L, 70L, 70L), run.syncs)
+        run.until(70 + 1800)
+        assertEquals(listOf(0L, 10L, 70L, 70L, 1870L), run.syncs)
+        run.online.value = false
+        runCurrent()
+        run.until(1900)
+        run.nudge()
+        assertEquals(5, run.syncs.size)
+        // A nudge is never shown as a failure, nor makes one.
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun liveNamesARegisteredSessionUntilTheAccountRefusesIt() = runTest {
+        val run = Run(this, session = null)
+        assertNull(run.scheduler.live.value)
+        val a = Session("a")
+        run.session.value = a
+        runCurrent()
+        val live = run.scheduler.live.value!!
+        assertSame(a, live.session)
+        assertEquals("dev_here", live.deviceId)
+        assertEquals(1L, run.scheduler.synced.value)
+        // A failure of the network leaves it.
+        run.fail(RemoteFailure.UNAVAILABLE)
+        run.until(300)
+        assertSame(live, run.scheduler.live.value)
+        assertEquals(1L, run.scheduler.synced.value)
+        // The same session after another sync is the same live one: the socket stays.
+        run.sync = { SyncReport() }
+        run.nudge()
+        assertSame(live, run.scheduler.live.value)
+        assertEquals(2L, run.scheduler.synced.value)
+        run.fail(RemoteFailure.SIGNED_OUT)
+        run.nudge()
+        assertNull(run.scheduler.live.value)
+        run.sync = { SyncReport() }
+        run.nudge()
+        assertNotNull(run.scheduler.live.value)
+        run.session.value = null
+        runCurrent()
+        assertNull(run.scheduler.live.value)
+    }
+
+    @Test fun noLiveSessionWithoutADeviceOrWhileAChoiceIsOpen() = runTest {
+        val run = Run(this)
+        assertNotNull(run.scheduler.live.value)
+        run.deviceId = null
+        run.nudge()
+        assertNull(run.scheduler.live.value)
+        run.deviceId = "dev_here"
+        run.sync = { throw SyncAccountException("the store belongs to another account") }
+        run.nudge()
+        assertNull(run.scheduler.live.value)
     }
 
     @Test fun itSyncsAtTheStartAndEveryFiveMinutes() = runTest {

@@ -8,6 +8,7 @@ import { useChapterAlerts } from "./api/chapterAlerts";
 import { useBrowsingRecorder } from "./utils/browsingHistory";
 import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
+import { createUserActivity, watchUserActivity } from "./utils/userActivity";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
@@ -91,6 +92,12 @@ export default function App() {
   useEffect(() => {
     // Without a tray, closing quits the app as usual; the setting says so when it is turned on.
     if (readDesktopPrefs().closeToTray) void setCloseToTray(true).catch(() => {});
+  }, []);
+
+  // Someone using the window keeps sync's nudge socket open; half an hour without closes it.
+  useEffect(() => {
+    const activity = createUserActivity({ send: () => void rpc("userActive").catch(() => {}) });
+    return watchUserActivity(window, activity);
   }, []);
 
   // Track OS dark mode changes.

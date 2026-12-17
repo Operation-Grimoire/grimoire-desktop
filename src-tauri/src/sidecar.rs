@@ -18,7 +18,11 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_STDERR_LINES: usize = 24;
 
 /// What points the sidecar at a sync service on this computer (`LocalSyncAccount`). Debug builds only.
-const LOCAL_SYNC_ENV: [&str; 2] = ["GRIMOIRE_DEV_SYNC_ENDPOINT", "GRIMOIRE_DEV_SYNC_TOKEN_FILE"];
+const LOCAL_SYNC_ENV: [&str; 3] = [
+    "GRIMOIRE_DEV_SYNC_ENDPOINT",
+    "GRIMOIRE_DEV_SYNC_TOKEN_FILE",
+    "GRIMOIRE_DEV_SYNC_WS_ENDPOINT",
+];
 
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]

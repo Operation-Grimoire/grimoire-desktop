@@ -28,6 +28,25 @@ import kotlinx.coroutines.withTimeoutOrNull
 internal interface SyncClient : AutoCloseable {
     /** One whole sync: it sends what changed here, then takes what changed elsewhere. */
     suspend fun sync(): SyncReport
+
+    /** This computer's id with the account, once a sync registered it, or null. */
+    suspend fun deviceId(): String? = null
+
+    /** The sequence the saved sync cursor stands at ([io.grimoire.reading.sync.cursorSeq]), or null. */
+    suspend fun cursorSeq(): Long? = null
+}
+
+/**
+ * A session whose last sync went through, so this computer is one of the account's devices: what the
+ * Sync Nudge WebSocket needs to ask for a ticket. See [SyncScheduler.live].
+ */
+internal class LiveSync(val session: SyncSession, val deviceId: String, private val client: SyncClient) {
+    /** How far the local cursor stands, read from the library. */
+    suspend fun cursorSeq(): Long? = client.cursorSeq()
+
+    override fun equals(other: Any?) = other is LiveSync && other.session === session && other.deviceId == deviceId
+    override fun hashCode() = System.identityHashCode(session) * 31 + deviceId.hashCode()
+    override fun toString() = "LiveSync(account=${session.accountId}, deviceId=$deviceId)"
 }
 
 /** What waits in the library for the next sync. */
@@ -123,7 +142,20 @@ internal class SyncScheduler(
     private val focus = MutableStateFlow(0L)
     private val reading = MutableStateFlow(0L)
     private val manual = MutableStateFlow(0L)
+    private val nudges = MutableStateFlow(0L)
     private val idle = MutableStateFlow(0L)
+    private val passes = MutableStateFlow(0L)
+    private val alive = MutableStateFlow<LiveSync?>(null)
+
+    /**
+     * The running session once a sync of it went through, and so its device is registered. Null when
+     * nobody is signed in, while a choice is open, and after the account refused a sync (signed out, not
+     * provisioned, being deleted). A failure of the network leaves it as it is.
+     */
+    val live: StateFlow<LiveSync?> = alive.asStateFlow()
+
+    /** Counts the syncs that went through. */
+    val synced: StateFlow<Long> = passes.asStateFlow()
 
     /** How many times [run] has found nobody signed in and settled down to wait. */
     val signedOutPasses: StateFlow<Long> = idle.asStateFlow()
@@ -168,6 +200,13 @@ internal class SyncScheduler(
     fun readingPaused() = reading.update { it + 1 }
     fun syncNow() = manual.update { it + 1 }
 
+    /**
+     * Another device changed something, or the nudge socket just opened and may have missed that. A sync
+     * starts at once, unlike [focused], and after the one under way if there is one. It waits out what the
+     * service asked for, and does nothing while the last sync was refused in a way only time settles.
+     */
+    fun nudged() = nudges.update { it + 1 }
+
     /** The syncs of a session are under way, and a [syncNow] reaches them. */
     @Volatile private var turning = false
 
@@ -205,11 +244,13 @@ internal class SyncScheduler(
         // The last account's sync was cut short: what it had written is in the library all the same.
         if (unpublished) show()
         if (session == null) {
+            alive.value = null
             // That its account is being deleted is why nobody is signed in.
             shown.update { it.takeIf { (it as? SyncStatus.Failed)?.failure?.reason == RemoteFailure.ACCOUNT_DELETING } ?: SyncStatus.Off }
             idle.update { it + 1 }
             return
         }
+        alive.value = null
         // What was shown was about another session, or a question that may be answered by now.
         shown.value = SyncStatus.Waiting
         val client = try {
@@ -229,6 +270,7 @@ internal class SyncScheduler(
                 coroutineScope { Turns(session, it, signals(this)).run(); coroutineContext.cancelChildren() }
             } finally {
                 turning = false
+                alive.value = null
             }
         }
     }
@@ -246,10 +288,12 @@ internal class SyncScheduler(
         }
     }
 
-    private data class Signals(val online: Boolean, val focus: Long, val reading: Long, val writes: Long, val manual: Long)
+    private data class Signals(val online: Boolean, val focus: Long, val reading: Long, val writes: Long, val manual: Long, val nudge: Long)
 
     private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> =
-        combine(online, focus, reading, writes, manual, ::Signals).stateIn(scope)
+        combine(online, focus, reading, writes, combine(manual, nudges, ::Pair)) { online, focus, reading, writes, (manual, nudge) ->
+            Signals(online, focus, reading, writes, manual, nudge)
+        }.stateIn(scope)
 
     /** The syncs of one session, one after another. */
     private inner class Turns(private val session: SyncSession, private val client: SyncClient, private val signals: StateFlow<Signals>) {
@@ -295,6 +339,7 @@ internal class SyncScheduler(
                 if (change != null) {
                     if (change.online && !seen.online && !refused) due = soonest()
                     if (change.manual != seen.manual) due = soonest()
+                    if (change.nudge != seen.nudge && !refused) due = soonest()
                     if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = soonest()
                     if (change.reading != seen.reading) when (waitingKind) {
                         LocalChange.CHAPTERS -> changesDue = changesDue?.let { minOf(it, readingDue()) }
@@ -361,10 +406,19 @@ internal class SyncScheduler(
             } catch (failure: Exception) {
                 failure
             }
+            if (failure == null) {
+                remember()
+                passes.update { it + 1 }
+            } else if (failure is SyncAccountException || (failure as? SyncRemoteException)?.failure?.let { it in HALTING } == true) {
+                alive.value = null
+            }
             if (failure is AccountChoiceRequiredException || failure is SyncAccountException) {
                 // Found before anything is written. Only the user, or another session, can settle it.
                 unpublished = owed
                 syncing.report(failure)
+                // No more syncs of this session: a Sync now from here on starts sync over (requestSync), even
+                // one that comes as soon as the window shows the question, before these turns have wound down.
+                turning = false
                 shown.value = if (failure is AccountChoiceRequiredException) SyncStatus.ChoiceRequired(failure.switch)
                     else SyncStatus.Failed(SyncFailure(failure), null)
                 return false
@@ -383,6 +437,18 @@ internal class SyncScheduler(
             settle(failure)
             shown.value = if (failure == null) SyncStatus.Synced(report) else SyncStatus.Failed(SyncFailure(failure), due - clock())
             return true
+        }
+
+        /** After a sync that went through, this computer is registered: [live] names it. */
+        private suspend fun remember() {
+            val deviceId = try {
+                client.deviceId()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            alive.value = deviceId?.let { id -> alive.value?.takeIf { it.session === session && it.deviceId == id } ?: LiveSync(session, id, client) }
         }
 
         private fun settle(failure: Exception?) {
@@ -418,4 +484,14 @@ internal class SyncScheduler(
     }
 
     private fun name(failure: Exception): String = (failure as? SyncRemoteException)?.failure?.name ?: failure.javaClass.simpleName
+
+    private companion object {
+        /** Refusals of the account itself: no nudge socket for it until a sync goes through again. */
+        val HALTING = setOf(
+            RemoteFailure.SIGNED_OUT,
+            RemoteFailure.ACCOUNT_NOT_PROVISIONED,
+            RemoteFailure.ACCOUNT_DELETING,
+            RemoteFailure.ACCOUNT_UNAVAILABLE,
+        )
+    }
 }

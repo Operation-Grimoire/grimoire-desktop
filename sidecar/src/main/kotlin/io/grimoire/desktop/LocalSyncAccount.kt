@@ -22,10 +22,19 @@ import java.nio.file.Paths
  * Only this computer's own address is taken: `127.0.0.1`, `localhost` or `[::1]`. The token is read
  * from the file [TOKEN_FILE] names, before each request, so that it never appears in a process's
  * arguments and a service started again with a new token needs no restart here. Nothing logs it.
+ *
+ * Such a session asks no `GET /v1/bootstrap`: every request goes to [ENDPOINT]. Its Sync Nudge WebSocket
+ * is [WS_ENDPOINT], also on this computer, and without one it holds no socket.
  */
-internal class LocalSyncAccount private constructor(endpoint: String, private val tokenFile: Path) : SyncAccounts {
+internal class LocalSyncAccount private constructor(endpoint: String, private val tokenFile: Path, wsUrl: String?) : SyncAccounts {
     // The file is read again for each request, so a forced refresh has nothing more to do.
-    private val signedIn = MutableStateFlow<SyncSession?>(SyncSession(ACCOUNT, endpoint) { withContext(Dispatchers.IO) { readToken(tokenFile) } })
+    private val signedIn = MutableStateFlow<SyncSession?>(object : SyncSession {
+        override val accountId = ACCOUNT
+        override val endpoint = endpoint
+        override val wsUrl = wsUrl
+        override suspend fun idToken(forceRefresh: Boolean): String? = withContext(Dispatchers.IO) { readToken(tokenFile) }
+        override fun toString() = "LocalSyncSession(endpoint=$endpoint, wsUrl=$wsUrl)"
+    })
     override val session: StateFlow<SyncSession?> = signedIn.asStateFlow()
 
     /** Off until the app starts again: the variables still name the service. */
@@ -34,6 +43,9 @@ internal class LocalSyncAccount private constructor(endpoint: String, private va
     companion object {
         const val ENDPOINT = "GRIMOIRE_DEV_SYNC_ENDPOINT"
         const val TOKEN_FILE = "GRIMOIRE_DEV_SYNC_TOKEN_FILE"
+
+        /** Optional: the local service's Sync Nudge WebSocket, `ws://` or `wss://` to this computer. */
+        const val WS_ENDPOINT = "GRIMOIRE_DEV_SYNC_WS_ENDPOINT"
 
         /** The sync state in the library belongs to this name, whatever port the service has. */
         const val ACCOUNT = "local-dev"
@@ -57,24 +69,25 @@ internal class LocalSyncAccount private constructor(endpoint: String, private va
             } catch (failure: IOException) {
                 throw IllegalArgumentException("$TOKEN_FILE: ${failure.message}")
             }
-            return LocalSyncAccount(loopback(endpoint), tokenFile)
+            val ws = environment[WS_ENDPOINT]?.trim().orEmpty().takeIf { it.isNotEmpty() }
+            return LocalSyncAccount(loopback(endpoint), tokenFile, ws?.let { loopback(it, WS_ENDPOINT, "ws", "wss") })
         }
 
         /** The address without a trailing slash, when it is plain HTTP(S) to this computer and nothing more. */
-        internal fun loopback(endpoint: String): String {
+        internal fun loopback(endpoint: String, name: String = ENDPOINT, plain: String = "http", secure: String = "https"): String {
             val uri = try {
                 URI(endpoint)
             } catch (_: URISyntaxException) {
-                throw IllegalArgumentException("$ENDPOINT is not an address")
+                throw IllegalArgumentException("$name is not an address")
             }
-            require(uri.scheme == "http" || uri.scheme == "https") { "$ENDPOINT must be http:// or https://" }
+            require(uri.scheme == plain || uri.scheme == secure) { "$name must be $plain:// or $secure://" }
             require(uri.rawAuthority != null && uri.host?.lowercase() in LOOPBACK) {
-                "$ENDPOINT must be 127.0.0.1, localhost or [::1]"
+                "$name must be 127.0.0.1, localhost or [::1]"
             }
             require(uri.rawUserInfo == null && uri.rawQuery == null && uri.rawFragment == null) {
-                "$ENDPOINT must hold no user, query or fragment"
+                "$name must hold no user, query or fragment"
             }
-            require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") { "$ENDPOINT must have no path" }
+            require(uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") { "$name must have no path" }
             return "${uri.scheme}://${uri.rawAuthority}"
         }
 

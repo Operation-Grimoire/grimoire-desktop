@@ -77,6 +77,20 @@ class LocalSyncAccountTest {
         }
     }
 
+    @Test fun theNudgeSocketIsOptionalAndAlsoOnlyOnThisComputer() {
+        // Without it there is no socket: sync keeps to its own cadence. No bootstrap is ever asked.
+        assertNull(LocalSyncAccount.from(env("http://127.0.0.1:8080")).session.value!!.wsUrl)
+        for (address in listOf("ws://127.0.0.1:8081", "ws://localhost:9/", "wss://[::1]:8443")) {
+            val session = LocalSyncAccount.from(env("http://127.0.0.1:8080") + (LocalSyncAccount.WS_ENDPOINT to address)).session.value!!
+            assertEquals(address.trimEnd('/'), session.wsUrl)
+            assertEquals("http://127.0.0.1:8080", session.endpoint)
+        }
+        for (address in listOf("wss://ws.example.org", "ws://10.0.0.2:8081", "http://127.0.0.1:8081", "ws://localhost:8081/socket", "ws://localhost:8081?ticket=x")) {
+            val message = refused(env("http://127.0.0.1:8080") + (LocalSyncAccount.WS_ENDPOINT to address))
+            assertTrue(message, message.startsWith(LocalSyncAccount.WS_ENDPOINT))
+        }
+    }
+
     @Test fun theTokenComesFromItsFileAndOnlyFromThere() = runBlocking {
         assertTrue(refused(env("http://127.0.0.1:8080", file = null)).contains(LocalSyncAccount.TOKEN_FILE))
         refused(env("http://127.0.0.1:8080", file = Paths.get(temp.root.path, "missing")))
@@ -122,7 +136,7 @@ class LocalSyncAccountTest {
         val shell = Files.readString(Paths.get("..", "src-tauri", "src", "sidecar.rs"))
         val names = Regex("const LOCAL_SYNC_ENV: \\[&str; \\d+] = \\[([^]]*)]").find(shell)?.groupValues?.get(1)
             ?.split(',')?.map { it.trim().trim('"') }?.filter { it.isNotEmpty() }?.toSet()
-        assertEquals(setOf(LocalSyncAccount.ENDPOINT, LocalSyncAccount.TOKEN_FILE), names)
+        assertEquals(setOf(LocalSyncAccount.ENDPOINT, LocalSyncAccount.TOKEN_FILE, LocalSyncAccount.WS_ENDPOINT), names)
         assertTrue(Regex("""if !cfg!\(debug_assertions\) \{\s*for name in LOCAL_SYNC_ENV \{\s*cmd\.env_remove\(name\);""").containsMatchIn(shell))
     }
 }

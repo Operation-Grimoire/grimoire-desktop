@@ -3,7 +3,12 @@ package io.grimoire.desktop
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncSession
+import io.grimoire.reading.sync.NudgeConnector
+import io.grimoire.reading.sync.NudgeTiming
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -22,6 +27,11 @@ internal class DesktopSync(
     private val networkEnabled: AtomicBoolean,
     appVersion: String,
     times: SyncTimes = SyncTimes(),
+    /** Opens the Sync Nudge WebSocket. Null holds none: sync keeps to its own cadence. */
+    connector: NudgeConnector? = null,
+    /** Whether someone is at this computer, for the nudge socket. */
+    private val presence: DesktopPresence = DesktopPresence(),
+    nudgeTiming: NudgeTiming = NudgeTiming(),
 ) {
     private val device = syncDevice(appVersion)
     private val database = DesktopSyncDatabase(library)
@@ -36,19 +46,54 @@ internal class DesktopSync(
         times = times,
     )
 
+    private val nudges = connector?.let {
+        DesktopSyncNudges(
+            live = scheduler.live,
+            online = model.state.map { !it.offline }.distinctUntilChanged(),
+            present = presence.present,
+            woken = presence.woken,
+            hold = DesktopSyncNudges.holder(it, networkEnabled::get, scheduler::nudged, nudgeTiming),
+        )
+    }
+
     val status: StateFlow<SyncStatus> get() = scheduler.status
 
-    /** Runs until it is cancelled. With nobody signed in it only waits. */
-    suspend fun run() = scheduler.run()
+    /**
+     * Runs until it is cancelled. With nobody signed in it only waits. A session that does not know its
+     * cell yet asks for it after each sync that goes through, and the nudge socket follows the session.
+     */
+    suspend fun run() = coroutineScope {
+        launch { scheduler.synced.drop(1).collect { accounts.locate() } }
+        nudges?.let {
+            launch { it.run() }
+            launch { presence.run() }
+        }
+        scheduler.run()
+    }
 
-    /** The window has focus again. */
-    fun focused() = scheduler.focused()
+    /** The window has focus again: also someone is here, for the nudge socket. */
+    fun focused() {
+        presence.activity()
+        scheduler.focused()
+    }
+
+    /** Someone used the window. Only the nudge socket cares: it closes after half an hour without. */
+    fun active() = presence.activity()
+
+    /** The computer is about to sleep: the nudge socket closes. */
+    fun sleeping() = presence.sleeping()
+
+    /** The computer woke: the nudge socket opens again, with a catch-up sync. */
+    fun woke() = presence.woke()
 
     /** A novel of the library was opened. See [SyncScheduler.opened]. */
     fun opened() = scheduler.opened()
 
     /** The reader has stood still a while. See [SyncScheduler.readingPaused]. */
-    fun readingPaused() = scheduler.readingPaused()
+    fun readingPaused() {
+        presence.activity()
+        scheduler.readingPaused()
+    }
 
     /**
      * The user asked for a sync. While a choice is open, it asks again instead, with what the library
