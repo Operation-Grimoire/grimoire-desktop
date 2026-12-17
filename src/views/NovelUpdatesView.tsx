@@ -1,16 +1,15 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowUpDown, Bookmark, BookmarkCheck, ChevronsUpDown, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, Bookmark, BookmarkCheck, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
 import type { NuSeries, NuTab, ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
+import { SortTrigger } from "../components/SortTrigger";
 import { EmptyState } from "../components/EmptyState";
 import { CoverImage } from "../components/CoverImage";
 import { ModalDialog } from "../components/ModalDialog";
 import { Chips, NuResultList, NuSearchStatus, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "../components/NovelUpdatesParts";
 import { useI18n, type MessageKey } from "../i18n";
-import { Button } from "@/components/ui/button";
-import { controlIndicator } from "@/components/ui/control";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -97,7 +96,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                 onSubmit={submit}
                 placeholder={state.offline ? t("nu.goOnlineToSearch") : t("nu.searchPlaceholder")}
                 ariaLabel={t("nu.searchLabel")}
-                className="h-8 w-[300px]"
+                className="w-[300px]"
               />
             ) : nu.bookmarks.length > 0 ? (
               <>
@@ -106,15 +105,15 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                   onChange={setBookmarkQuery}
                   placeholder={t("nu.filterSaved")}
                   ariaLabel={t("nu.filterSavedLabel")}
-                  className="h-8 w-[220px]"
+                  className="w-[220px]"
                 />
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="control" aria-label={t("nu.sortSaved")} className="ps-2.5 pe-2">
-                      <ArrowUpDown className="text-muted-foreground" />
-                      {t(SORT_LABEL[sort])}
-                      <ChevronsUpDown className={controlIndicator} />
-                    </Button>
+                    <SortTrigger
+                      label={t(SORT_LABEL[sort])}
+                      ascending={sort !== "ADDED_DESC"}
+                      aria-label={`${t("nu.sortSaved")}: ${t(SORT_LABEL[sort])}`}
+                    />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="min-w-[180px]">
                     <DropdownMenuLabel>{t("nu.sortSaved")}</DropdownMenuLabel>

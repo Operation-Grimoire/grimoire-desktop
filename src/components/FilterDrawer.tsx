@@ -214,7 +214,6 @@ function FilterControl({
           <span className="text-body text-foreground">{entry.name}</span>
           <OptionSelect
             label={entry.name}
-            size="sm"
             value={String(typeof draft.state === "number" ? draft.state : 0)}
             onChange={(v) => onChange(path, Number(v))}
             options={entry.values.map((v, i) => ({ value: String(i), label: v }))}

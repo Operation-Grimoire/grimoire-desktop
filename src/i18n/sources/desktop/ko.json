@@ -204,5 +204,8 @@
   "detail.continueChapter": "{number}화 이어 읽기",
   "detail.chapterFilter": "표시할 챕터",
   "detail.moreActions": "소설 추가 작업",
-  "nu.ratingLabel": "NovelUpdates 평점 {rating}"
+  "nu.ratingLabel": "NovelUpdates 평점 {rating}",
+  "detail.sortNumber": "챕터 번호",
+  "detail.sortDate": "업로드 날짜",
+  "detail.sortChapters": "챕터 정렬"
 }

@@ -204,5 +204,8 @@
   "detail.continueChapter": "Lanjutkan bab {number}",
   "detail.chapterFilter": "Tampilkan bab",
   "detail.moreActions": "Tindakan novel lainnya",
-  "nu.ratingLabel": "Rating NovelUpdates {rating}"
+  "nu.ratingLabel": "Rating NovelUpdates {rating}",
+  "detail.sortNumber": "Nomor bab",
+  "detail.sortDate": "Tanggal unggah",
+  "detail.sortChapters": "Urutkan bab"
 }

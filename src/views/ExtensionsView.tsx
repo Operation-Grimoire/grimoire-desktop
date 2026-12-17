@@ -165,14 +165,14 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             value={query}
             onChange={setQuery}
             placeholder={t("extensions.searchPlaceholder")}
-            className="h-8 w-[220px]"
+            className="w-[220px]"
           />
         }
         actions={
           <>
             <Popover>
               <PopoverTrigger asChild>
-                <Button className={cn(activeFilterCount > 0 && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft")}>
+                <Button variant="control" className={cn(activeFilterCount > 0 && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft")}>
                   <SlidersHorizontal />
                   {t("extensions.filters")}
                   {activeFilterCount > 0 && (

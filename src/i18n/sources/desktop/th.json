@@ -204,5 +204,8 @@
   "detail.continueChapter": "อ่านต่อตอนที่ {number}",
   "detail.chapterFilter": "แสดงตอน",
   "detail.moreActions": "การทำงานอื่นของนิยาย",
-  "nu.ratingLabel": "คะแนน NovelUpdates {rating}"
+  "nu.ratingLabel": "คะแนน NovelUpdates {rating}",
+  "detail.sortNumber": "หมายเลขตอน",
+  "detail.sortDate": "วันที่อัปโหลด",
+  "detail.sortChapters": "จัดเรียงตอน"
 }

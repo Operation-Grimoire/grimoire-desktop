@@ -204,5 +204,8 @@
   "detail.continueChapter": "第{number}話から続ける",
   "detail.chapterFilter": "表示する章",
   "detail.moreActions": "小説のその他の操作",
-  "nu.ratingLabel": "NovelUpdates の評価 {rating}"
+  "nu.ratingLabel": "NovelUpdates の評価 {rating}",
+  "detail.sortNumber": "章番号",
+  "detail.sortDate": "アップロード日",
+  "detail.sortChapters": "章を並べ替え"
 }

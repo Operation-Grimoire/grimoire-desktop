@@ -13,7 +13,7 @@ const twMerge = extendTailwindMerge({
       text: ["caption", "meta", "body", "title", "display"],
       radius: ["control", "surface", "dialog"],
       spacing: ["toolbar", "page", "section"],
-      shadow: ["popover"],
+      shadow: ["control", "popover"],
       animate: ["pop-in", "fade-in", "sheet-in"],
     },
   },

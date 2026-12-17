@@ -205,5 +205,8 @@
   "detail.continueChapter": "Böl. {number} ile devam et",
   "detail.chapterFilter": "Bölümleri göster",
   "detail.moreActions": "Diğer roman işlemleri",
-  "nu.ratingLabel": "NovelUpdates puanı {rating}"
+  "nu.ratingLabel": "NovelUpdates puanı {rating}",
+  "detail.sortNumber": "Bölüm no.",
+  "detail.sortDate": "Yüklenme tarihi",
+  "detail.sortChapters": "Bölümleri sırala"
 }

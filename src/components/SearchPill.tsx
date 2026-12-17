@@ -14,6 +14,7 @@ interface SearchPillProps {
   tourTarget?: string;
 }
 
+/** The toolbar search field: the same 8px, 32px-high shape as the drop-downs and segmented filters beside it. */
 export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
   ({ value, onChange, onSubmit, placeholder, ariaLabel, className = "", tourTarget }, ref) => {
     const { t } = useI18n();
@@ -21,7 +22,7 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
       <div
         data-tour={tourTarget}
         className={cn(
-          "flex h-9 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 transition-colors focus-within:border-[var(--accent)]/60",
+          "flex h-8 items-center gap-2 rounded-lg border border-control-border bg-control px-2.5 transition-colors hover:border-control-border-hover focus-within:border-ring/60 hover:focus-within:border-ring/60",
           className,
         )}
       >

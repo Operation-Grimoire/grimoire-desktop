@@ -217,6 +217,7 @@ export function BrowseView({
             {filters && (
               <div className="inline-flex items-center">
                 <Button
+                  variant="control"
                   onClick={() => setFiltersOpen(true)}
                   aria-pressed={filtered}
                   className={cn(filtered && "rounded-e-none border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft")}
@@ -235,7 +236,7 @@ export function BrowseView({
                     disabled={state.busy}
                     onClick={() => void rpc("clearFilters").catch(() => {})}
                     variant="secondary"
-                    className="rounded-s-none border-s-0 border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft hover:text-accent"
+                    className="rounded-lg rounded-s-none border-s-0 border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft hover:text-accent"
                   >
                     <X />
                   </IconButton>
@@ -252,14 +253,9 @@ export function BrowseView({
                   placeholder={t("browse.searchPlaceholder", { source: state.sourceName ?? "" })}
                   className="flex-1"
                 />
-                <button
-                  type="button"
-                  onClick={submitSearch}
-                  disabled={!queryInput.trim() || state.busy}
-                  className="h-9 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-                >
+                <Button variant="primary" onClick={submitSearch} disabled={!queryInput.trim() || state.busy} className="rounded-lg">
                   {t("common.search")}
-                </button>
+                </Button>
               </div>
             )}
 
@@ -445,10 +441,9 @@ function GlobalSearchPanel({
           if (query.trim()) void rpc("searchAllSources", { query: query.trim(), languages: contentLanguages });
         }}>
         <SearchPill value={query} onChange={setQuery} placeholder={t("browse.searchInstalled")} className="w-full max-w-lg" />
-        <button type="submit" disabled={!query.trim() || busy}
-          className="rounded-full bg-[var(--accent)] px-4 text-sm text-[var(--accent-fg)] disabled:opacity-50">
+        <Button type="submit" variant="primary" disabled={!query.trim() || busy} className="rounded-lg">
           {t("common.search")}
-        </button>
+        </Button>
       </form>
       <div className="flex-1 overflow-y-auto px-6 py-4">
         {search.pending > 0 && <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">

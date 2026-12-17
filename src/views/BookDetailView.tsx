@@ -38,13 +38,14 @@ import {
   WifiOff,
   X,
 } from "lucide-react";
-import type { Chapter, ChapterSort, ReaderState } from "../api/types";
+import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
 import { useI18n, type MessageKey } from "../i18n";
 import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
+import { SortTrigger } from "../components/SortTrigger";
 import { NewChapterAlertsButton } from "../components/NewChapterAlertsButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ModalDialog } from "../components/ModalDialog";
@@ -56,6 +57,7 @@ import { ShareNovelModal } from "../components/ShareNovelModal";
 import { OptionSelect } from "../components/OptionSelect";
 import { useToast } from "../components/Toast";
 import { openSourceBrowser } from "../api/sourceBrowser";
+import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,12 +77,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
-const CHAPTER_SORTS: { id: ChapterSort; label: MessageKey }[] = [
-  { id: "NUMBER_ASC", label: "detail.sortNumberAsc" },
-  { id: "NUMBER_DESC", label: "detail.sortNumberDesc" },
-  { id: "DATE_DESC", label: "detail.sortDateDesc" },
-  { id: "DATE_ASC", label: "detail.sortDateAsc" },
-];
+const CHAPTER_SORT_FIELDS: Record<ChapterSortField, MessageKey> = {
+  NUMBER: "detail.sortNumber",
+  DATE: "detail.sortDate",
+};
 
 const STATUS_OPTIONS: { value: string; label: MessageKey }[] = [
   { value: "ONGOING", label: "status.ongoing" },
@@ -466,6 +466,13 @@ export function BookDetailView({
     setLastSelectedIdx(null);
   };
 
+  const { field: sortField, direction: sortDirection } = splitChapterSort(book.chapterSortOrder);
+  const changeChapterSort = (change: Parameters<typeof nextChapterSort>[1]) => {
+    const sort = nextChapterSort(book.chapterSortOrder, change);
+    if (sort) {
+      void rpc("setBookChapterSort", { sourceId: book.sourceId, novelUrl: book.novelUrl, sort }).catch(() => {});
+    }
+  };
   const unreadReadableUrls = orderedChapters
     .filter((c) => !c.locked && !c.read)
     .map((c) => c.url);
@@ -936,7 +943,6 @@ export function BookDetailView({
 
                 <ToggleGroup
                   type="single"
-                  size="sm"
                   aria-label={t("detail.chapterFilter")}
                   value={chapterFilter}
                   onValueChange={(value) => value && setChapterFilter(value as ChapterFilter)}
@@ -953,24 +959,45 @@ export function BookDetailView({
                   value={chapterQuery}
                   onChange={setChapterQuery}
                   placeholder={t("detail.filterChapters")}
-                  className="w-[160px] !h-7"
+                  className="w-[160px]"
                 />
 
-                <OptionSelect
-                  size="sm"
-                  label={t("detail.sortChapters")}
-                  value={book.chapterSortOrder}
-                  onChange={(sort) =>
-                    rpc("setBookChapterSort", { sourceId: book.sourceId, novelUrl: book.novelUrl, sort })
-                  }
-                  options={CHAPTER_SORTS.map((s) => ({ value: s.id, label: t(s.label) }))}
-                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <SortTrigger
+                      label={t(CHAPTER_SORT_FIELDS[sortField])}
+                      ascending={sortDirection === "ASC"}
+                      aria-label={`${t("detail.sortChapters")}: ${t(CHAPTER_SORT_FIELDS[sortField])}, ${t(sortDirection === "ASC" ? "library.ascending" : "library.descending")}`}
+                    />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuLabel>{t("detail.sortChapters")}</DropdownMenuLabel>
+                    <DropdownMenuRadioGroup
+                      value={sortField}
+                      onValueChange={(field) => changeChapterSort({ field: field as ChapterSortField })}
+                    >
+                      {(Object.keys(CHAPTER_SORT_FIELDS) as ChapterSortField[]).map((field) => (
+                        <DropdownMenuRadioItem key={field} value={field}>
+                          {t(CHAPTER_SORT_FIELDS[field])}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuRadioGroup
+                      value={sortDirection}
+                      onValueChange={(direction) => changeChapterSort({ direction: direction as SortDirection })}
+                    >
+                      <DropdownMenuRadioItem value="ASC">{t("library.ascending")}</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="DESC">{t("library.descending")}</DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
 
                 <Popover open={showJumpPopover} onOpenChange={setShowJumpPopover}>
                   <DropdownMenu>
                     <PopoverAnchor asChild>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={t("detail.bulkActions")}>
+                        <Button variant="ghost" size="icon" aria-label={t("detail.bulkActions")} className="rounded-lg">
                           <MoreHorizontal className="size-4" />
                         </Button>
                       </DropdownMenuTrigger>

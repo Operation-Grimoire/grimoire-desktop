@@ -1181,10 +1181,8 @@ export const en = {
   "nu.ratingLabel": "NovelUpdates rating {rating}",
   "nu.linkDialogTitle": "Link to NovelUpdates",
   // Book detail
-  "detail.sortNumberAsc": "Chapter # ↑",
-  "detail.sortNumberDesc": "Chapter # ↓",
-  "detail.sortDateDesc": "Upload date ↓",
-  "detail.sortDateAsc": "Upload date ↑",
+  "detail.sortNumber": "Chapter #",
+  "detail.sortDate": "Upload date",
   "detail.sourceUninstalled": "Source uninstalled",
   "detail.chooseCover": "Choose a cover image",
   "detail.images": "Images",

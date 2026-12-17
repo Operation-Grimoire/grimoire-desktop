@@ -205,5 +205,8 @@
   "detail.continueChapter": "Reprendre ch. {number}",
   "detail.chapterFilter": "Afficher les chapitres",
   "detail.moreActions": "Autres actions du roman",
-  "nu.ratingLabel": "Note NovelUpdates : {rating}"
+  "nu.ratingLabel": "Note NovelUpdates : {rating}",
+  "detail.sortNumber": "N° de chapitre",
+  "detail.sortDate": "Date de mise en ligne",
+  "detail.sortChapters": "Trier les chapitres"
 }

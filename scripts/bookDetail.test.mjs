@@ -1,12 +1,27 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
+import { nextChapterSort, splitChapterSort } from "../src/utils/chapterSort.ts";
 import { en } from "../src/i18n/en.ts";
 import { nuSummary, shortRating } from "../src/utils/novelUpdates.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 const NEW_KEYS = ["nu.notLinked", "nu.ratingLabel", "detail.continueChapter", "detail.chapterFilter", "detail.moreActions"];
+
+test("the sort menu changes one half of the saved chapter order and skips a choice already made", () => {
+  const all = ["NUMBER_ASC", "NUMBER_DESC", "DATE_ASC", "DATE_DESC"];
+  for (const sort of all) {
+    const { field, direction } = splitChapterSort(sort);
+    assert.equal(`${field}_${direction}`, sort);
+    assert.equal(nextChapterSort(sort, { field }), null);
+    assert.equal(nextChapterSort(sort, { direction }), null);
+  }
+  assert.equal(nextChapterSort("NUMBER_DESC", { field: "DATE" }), "DATE_DESC");
+  assert.equal(nextChapterSort("DATE_ASC", { field: "NUMBER" }), "NUMBER_ASC");
+  assert.equal(nextChapterSort("NUMBER_ASC", { direction: "DESC" }), "NUMBER_DESC");
+  assert.equal(nextChapterSort("DATE_DESC", { direction: "ASC" }), "DATE_ASC");
+});
 
 test("the new novel page strings exist and are translated everywhere", () => {
   for (const key of NEW_KEYS) assert.ok(key in en, `${key} is not in en.ts`);
@@ -74,7 +89,7 @@ test("the NovelUpdates section is collapsed by default and remembers being opene
 test("the novel page runs on the Radix primitives with a desktop action hierarchy", () => {
   const view = read("src/views/BookDetailView.tsx");
   assert.doesNotMatch(view, /<select\b/, "BookDetailView still renders a native <select>");
-  assert.match(view, /<OptionSelect\s+size="sm"\s+label=\{t\("detail\.sortChapters"\)\}/);
+  assert.match(view, /<SortTrigger\s+label=\{t\(CHAPTER_SORT_FIELDS\[sortField\]\)\}/);
   assert.match(view, /<OptionSelect\s+label=\{t\("detail\.fieldStatus"\)\}/);
   assert.match(view, /<ToggleGroup\s+type="single"/);
   // One filled primary action in the hero.

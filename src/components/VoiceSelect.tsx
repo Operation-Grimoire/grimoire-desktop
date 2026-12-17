@@ -23,7 +23,6 @@ export function VoiceSelect({
   lang,
   prefs,
   onSelect,
-  size = "md",
   className,
 }: {
   label: string;
@@ -31,7 +30,6 @@ export function VoiceSelect({
   lang: string;
   prefs: SpeechPrefs;
   onSelect: (voiceUri: string) => void;
-  size?: "sm" | "md";
   className?: string;
 }) {
   const { t } = useI18n();
@@ -53,7 +51,6 @@ export function VoiceSelect({
       value={selectedVoiceUri(voices, lang, prefs)}
       onChange={onSelect}
       groups={groups}
-      size={size}
       className={className}
       contentClassName="max-h-[min(360px,var(--radix-select-content-available-height))]"
     />

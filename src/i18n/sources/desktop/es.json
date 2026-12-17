@@ -205,5 +205,8 @@
   "detail.continueChapter": "Continuar cap. {number}",
   "detail.chapterFilter": "Mostrar capítulos",
   "detail.moreActions": "Más acciones de la novela",
-  "nu.ratingLabel": "Valoración en NovelUpdates: {rating}"
+  "nu.ratingLabel": "Valoración en NovelUpdates: {rating}",
+  "detail.sortNumber": "N.º de capítulo",
+  "detail.sortDate": "Fecha de subida",
+  "detail.sortChapters": "Ordenar capítulos"
 }

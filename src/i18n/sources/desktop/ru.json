@@ -207,5 +207,8 @@
   "detail.continueChapter": "Продолжить гл. {number}",
   "detail.chapterFilter": "Показать главы",
   "detail.moreActions": "Другие действия с новеллой",
-  "nu.ratingLabel": "Оценка NovelUpdates {rating}"
+  "nu.ratingLabel": "Оценка NovelUpdates {rating}",
+  "detail.sortNumber": "Номер главы",
+  "detail.sortDate": "Дата загрузки",
+  "detail.sortChapters": "Сортировать главы"
 }

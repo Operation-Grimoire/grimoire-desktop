@@ -1,6 +1,6 @@
 import type { ComponentProps } from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
-import { Check, ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
+import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { controlIndicator, controlSurface } from "./control";
 
@@ -19,16 +19,14 @@ export function SelectValue(props: ComponentProps<typeof SelectPrimitive.Value>)
 
 export function SelectTrigger({
   className,
-  size = "md",
   children,
   ...props
-}: ComponentProps<typeof SelectPrimitive.Trigger> & { size?: "sm" | "md" }) {
+}: ComponentProps<typeof SelectPrimitive.Trigger>) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
-      data-size={size}
       className={cn(
-        "group flex w-fit cursor-default items-center justify-between gap-1.5 rounded-control ps-2.5 pe-2 text-meta font-medium whitespace-nowrap select-none disabled:pointer-events-none disabled:opacity-50 data-[placeholder]:text-faint data-[size=md]:h-8 data-[size=sm]:h-7 data-[size=sm]:ps-2 data-[size=sm]:pe-1.5 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "group flex h-8 w-fit cursor-default items-center justify-between gap-1.5 ps-2.5 pe-2 text-meta whitespace-nowrap select-none disabled:pointer-events-none disabled:opacity-50 data-[placeholder]:text-faint *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         controlSurface,
         className,
       )}
@@ -36,7 +34,7 @@ export function SelectTrigger({
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronsUpDown className={controlIndicator} />
+        <ChevronDown className={controlIndicator} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );

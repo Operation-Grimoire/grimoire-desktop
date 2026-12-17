@@ -246,6 +246,14 @@ test("every chapter-list empty state string is translated in every language", ()
   }
 });
 
+test("the novel page's sort menu is translated in every language", () => {
+  const keys = ["detail.sortChapters", "detail.sortNumber", "detail.sortDate", "library.ascending", "library.descending"];
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    assert.deepEqual(keys.filter((k) => !(k in en) || !catalog[k]), [], code);
+  }
+});
+
 test("the neutral filter label Any never reads as a rating", () => {
   const map = readJson(join(i18nDir, "sources/android-map.json"));
   assert.notEqual([map["filters.any"]].flat()[0], "library_filter_rating_any");
