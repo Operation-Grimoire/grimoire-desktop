@@ -46,8 +46,9 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  * an imported book (source 0) and never a record with a negative source id, which no desktop key can hold.
  *
  * Labels and resumes go one way for now, as on Android: what another device sent is kept in the
- * records, and no row takes it. A label is what this computer's source calls the chapter. While
- * history recording is off (incognito), the chapter opened last stays on this computer.
+ * records, and no row takes it. A label is what this computer's source calls the chapter. The chapter
+ * opened last is the newest of a book's `opened_history`, which records nothing while history recording
+ * is off (incognito): what is read then stays on this computer.
  *
  * **Text is read as the service takes it** ([SyncLimits]): a title, an author or a name of more than
  * 500 characters is read as its first 500, and an empty author, cover or override as none, and a
@@ -139,8 +140,8 @@ class DesktopLibraryMirror(
                 "AND (${read("r")} OR ${firstRead("r")} IS NOT NULL) ORDER BY r.rowid",
         )
         sql.execute(
-            "$NOTE SELECT '$RESUME', '$BACKFILL', $NOW, source_id, novel_url, NULL, NULL FROM books " +
-                "WHERE favorite = 1 AND $SYNCED AND ${resumeUrl("books")} IS NOT NULL ORDER BY rowid",
+            "$NOTE SELECT '$RESUME', '$BACKFILL', $NOW, b.source_id, b.novel_url, NULL, NULL FROM books b " +
+                "WHERE b.favorite = 1 AND b.$SYNCED AND $HAS_HISTORY ORDER BY b.rowid",
         )
     }
 
@@ -179,7 +180,8 @@ class DesktopLibraryMirror(
 
     /**
      * One step of `SqlSyncStore.seedInChunks`: does what [collect] does, for the rows whose last change
-     * is the oldest, until about [limit] edits are queued. Returns whether notes are left.
+     * is the oldest, until about [limit] edits are queued. Returns whether notes are left that a pass
+     * could take now: before sync is settled, not those that only fill a gap, which wait in the table.
      *
      * What the mirror has to say does not depend on where the chunks end. All notes of a row are read
      * together, as [collect] reads them. The chapters of a novel that enters can be thousands, so each
@@ -474,13 +476,11 @@ class DesktopLibraryMirror(
             "SELECT state, chapter_url FROM reading_states WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
         ) { row -> row.text(1)!!.let { url -> url to readState(ChapterKey(key, url), row) } }.toMap()
 
-        /** The chapter to resume a book at: the one the reader opened last. */
-        private fun resumeUrlOf(key: NovelKey): String? = sql.query(
-            "SELECT ${resumeUrl("b")} FROM books b WHERE b.source_id = ? AND b.novel_url = ?", listOf(key.sourceId, key.url),
-        ) { it.text(0) }.firstOrNull()
-
-        /** History recording is off: what the reader opens stays on this computer. */
-        private fun incognito(): Boolean = sql.query("SELECT $RECORDING") { it.long(0) }.single() != 1L
+        /** The chapters of a book the reader opened, the last first. None were recorded in incognito. */
+        private fun opened(key: NovelKey): List<String> = sql.query(
+            "SELECT chapter_url FROM opened_history WHERE source_id = ? AND novel_url = ? ORDER BY opened_at DESC, id DESC",
+            listOf(key.sourceId, key.url),
+        ) { it.text(0)!! }
 
         /**
          * Writes a chapter's read state as the app's reading-state protocol stores it, under a new
@@ -607,7 +607,7 @@ class DesktopLibraryMirror(
             }
             if (edit != nothing) queue(edit, at)
             if (entering) {
-                if (settled()) resume(id, key, null, at) else if (resumeUrlOf(key) != null) later(RESUME, key, null)
+                if (settled()) resume(id, key, null, at) else if (opened(key).isNotEmpty()) later(RESUME, key, null)
             }
             val relisted = CHAPTERS in fields || LISTED in fields
             if (entering || relisted) weighChapters(key, id, entering, relisted && !entering, at)
@@ -738,19 +738,18 @@ class DesktopLibraryMirror(
         }
 
         /**
-         * Queues the chapter at [url] as where to resume the novel. Without a [url] it is the one the
-         * book resumes at here, and only if sync knows of none: it may be old. Nothing while history
-         * recording is off.
+         * Queues the chapter at [url] as where to resume the novel. Without a [url] it is the last one in
+         * this computer's history that is in the book's list, and only if sync knows of none: it may be old.
          */
         private suspend fun resume(novelId: String, key: NovelKey, url: String?, at: Long) {
-            if (incognito()) return
             var known = records.resume(novelId)?.let { it.chapterId to Label(it.chapterTitle, it.chapterNumber) }
             for (edit in waiting(RecordRef(RecordKind.RESUME, novelId), weighing = true)) {
                 if (edit is SyncEdit.PutResume) known = edit.chapterId to Label(edit.chapterTitle, edit.chapterNumber)
             }
             if (url == null && known != null) return
-            val chapter = (url ?: resumeUrlOf(key))?.takeIf { SyncLimits.url(it) != null } ?: return
-            val label = chapterList(key)[chapter] ?: return
+            val list = chapterList(key)
+            val chapter = (url ?: opened(key).firstOrNull { it in list })?.takeIf { SyncLimits.url(it) != null } ?: return
+            val label = list[chapter] ?: return
             val id = SyncIds.chapterId(novelId, chapter)
             if (known != id to label) queue(SyncEdit.PutResume(novelId, id, chapterTitle = label.title, chapterNumber = label.number), at)
         }
@@ -925,11 +924,9 @@ class DesktopLibraryMirror(
          */
         internal const val BACKFILL = "backfill"
 
-        /**
-         * History recording is on. Off, which is where it starts and what the window calls incognito,
-         * what the reader opens stays on this computer. See [LocalLibrary.historyRecording].
-         */
-        private const val RECORDING = "EXISTS (SELECT 1 FROM settings WHERE name = 'record_opened_history' AND value = '1')"
+        /** The book `b` has a chapter in this computer's history. */
+        private const val HAS_HISTORY =
+            "EXISTS (SELECT 1 FROM opened_history h WHERE h.source_id = b.source_id AND h.novel_url = b.novel_url)"
 
         /** What an empty category name is read as. */
         private const val NO_NAME = " "
@@ -950,10 +947,6 @@ class DesktopLibraryMirror(
         private fun note(kind: String, field: String, row: String, chapter: String = "NULL", category: String = "NULL", where: String = "") =
             if (row == "NULL") "$NOTE SELECT '$kind', '$field', $NOW, NULL, NULL, $chapter, $category$where;"
             else "$NOTE SELECT '$kind', '$field', $NOW, $row.source_id, $row.novel_url, $chapter, $category$where;"
-
-        /** What [SavedBook.resumeChapter] resumes at: the chapter the reader chose, or that of the saved position. */
-        private fun resumeUrl(row: String) =
-            "COALESCE(json_extract($row.metadata, '$.resumeChapterUrl'), json_extract($row.metadata, '$.position.chapterUrl'))"
 
         private fun read(row: String) = "(json_extract($row.state, '$.value.status') = 'READ')"
         private fun firstRead(row: String) = "json_extract($row.state, '$.value.firstReadAt')"
@@ -991,11 +984,6 @@ class DesktopLibraryMirror(
                 "WHEN OLD.source_id != NEW.source_id OR OLD.novel_url != NEW.novel_url BEGIN " +
                 note(NOVEL, LEFT, "OLD", where = " WHERE OLD.favorite = 1 AND OLD.$SYNCED") + " " +
                 note(NOVEL, MEMBERSHIP, "NEW", where = " WHERE NEW.favorite = 1 AND NEW.$SYNCED") + " END",
-            // The reader opened another chapter. While history recording is off it stays on this computer.
-            "novel_opened" to "AFTER UPDATE OF metadata ON books WHEN NEW.favorite = 1 AND NEW.$SYNCED " +
-                "AND ${resumeUrl("NEW")} IS NOT NULL AND ${resumeUrl("OLD")} IS NOT ${resumeUrl("NEW")} " +
-                "AND $RECORDING " +
-                "BEGIN ${note(RESUME, OPENED, "NEW", chapter = resumeUrl("NEW"))} END",
             "novel_removed" to "AFTER DELETE ON books WHEN OLD.favorite = 1 AND OLD.$SYNCED " +
                 "BEGIN ${note(NOVEL, LEFT, "OLD")} END",
             "category_added" to "AFTER INSERT ON categories BEGIN ${note(CATEGORY, CHANGED, "NULL", category = "NEW.id")} END",
@@ -1014,6 +1002,11 @@ class DesktopLibraryMirror(
             "chapter_moved" to "AFTER UPDATE OF source_id, novel_url, chapter_url ON reading_states " +
                 "WHEN (OLD.source_id != NEW.source_id OR OLD.novel_url != NEW.novel_url OR OLD.chapter_url != NEW.chapter_url) " +
                 "AND $OF_LIBRARY_BOOK BEGIN ${note(CHAPTER, NEW, "NEW", chapter = "NEW.chapter_url")} END",
+            // The reader opened a chapter: the history takes it, first or again. It records nothing in incognito.
+            "chapter_opened" to "AFTER INSERT ON opened_history WHEN $OF_LIBRARY_BOOK " +
+                "BEGIN ${note(RESUME, OPENED, "NEW", chapter = "NEW.chapter_url")} END",
+            "chapter_reopened" to "AFTER UPDATE OF opened_at ON opened_history WHEN OLD.opened_at IS NOT NEW.opened_at " +
+                "AND $OF_LIBRARY_BOOK BEGIN ${note(RESUME, OPENED, "NEW", chapter = "NEW.chapter_url")} END",
         ).mapKeys { PREFIX + it.key }
 
         /** An imported book stays on this computer, and so does a novel whose address the service would refuse. */

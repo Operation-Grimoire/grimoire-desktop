@@ -448,30 +448,34 @@ abstract class AndroidDesktopConvergence {
     internal fun AndroidInstall.syncLabels(): List<String> = labelRows { sql -> database.sql.query(sql) { it.text(0)!! } }
 
     /** A desktop book in the library whose source names its chapters [names], numbered [numbers]. */
-    private fun Desktop.book(n: Int, names: List<String>, numbers: List<Float>, resume: String? = null) =
+    private fun Desktop.book(n: Int, names: List<String>, numbers: List<Float>) =
         library.extensionWrite { db ->
             db.putBook(SavedBook(
                 key = key(n), novel = Novel("/n/$n", "Novel $n", Language.EN, initialized = true),
                 chapters = names.indices.map { Chapter("/c/${it + 1}", names[it], 0L, numbers[it]) },
-                favorite = true, resumeChapterUrl = resume, addedAt = 1,
+                favorite = true, addedAt = 1,
             ))
         }
+
+    /** The desktop reader opens a chapter with history recording on: the history takes it. */
+    private fun Desktop.open(n: Int, url: String, at: Long) =
+        library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(key(n), url), "Novel $n", url), at)
 
     /**
      * Each app sends the labels its source gives, as the service takes them: a title trimmed and cut to
      * 500 characters, a number from 0 to 1e9, and nothing for a blank title or a number out of range,
      * such as the -1 of a chapter with none. One value the service refuses would cost the whole push.
-     * Where to resume goes too, from the desktop only while history recording is on.
+     * Where to resume goes too: the chapter each opened last, from the history, which incognito leaves empty.
      */
     @Test fun chapterLabelsAndWhereToResumeReachTheOtherAppAsTheServiceTakesThem() {
         val android = android()
         val desktop = Desktop()
-        desktop.library.setHistoryRecording(true)
         val one = android.save(novel(1))
         android.save(chapter(one, 1, read = true, firstReadAt = hourAgo).copy(chapterNumber = 1f))
         android.save(chapter(one, 2, read = true, firstReadAt = hourAgo).copy(name = "   ", chapterNumber = -1f))
         android.save(chapter(one, 3, read = true, firstReadAt = hourAgo).copy(name = "a".repeat(600), chapterNumber = 2e9f))
-        desktop.book(2, listOf("  Spaced  ", "b".repeat(501), "", "Last"), listOf(0f, 1e9f, -1f, 1.5e9f), resume = "/c/2")
+        desktop.book(2, listOf("  Spaced  ", "b".repeat(501), "", "Last"), listOf(0f, 1e9f, -1f, 1.5e9f))
+        desktop.open(2, "/c/2", hourAgo)
         for (c in 1..4) desktop.markRead(desktop.key(2), "/c/$c", hourAgo)
         android.synced()
         android.open(one, "/c/3", hourAgo)
@@ -498,11 +502,9 @@ abstract class AndroidDesktopConvergence {
         android.open(one, "/c/1", hourAgo + 1)
         desktop.library.extensionWrite { db ->
             val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE novel_url = '/n/2'") { readBookRow(it, emptyList()) }.single()
-            db.putBook(book.copy(
-                chapters = book.chapters.map { if (it.url == "/c/1") it.copy(name = "Prologue", chapterNumber = 0.5f) else it },
-                resumeChapterUrl = "/c/1",
-            ))
+            db.putBook(book.copy(chapters = book.chapters.map { if (it.url == "/c/1") it.copy(name = "Prologue", chapterNumber = 0.5f) else it }))
         }
+        desktop.open(2, "/c/1", hourAgo + 1)
         android.synced()
         desktop.synced()
         android.synced()

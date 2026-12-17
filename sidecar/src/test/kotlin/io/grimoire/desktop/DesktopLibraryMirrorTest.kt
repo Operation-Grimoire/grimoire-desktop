@@ -1177,6 +1177,11 @@ class DesktopLibraryMirrorTest {
         ))
     }
 
+    /** The reader opens chapter [c] of book [n] with history recording on: the history takes it. */
+    private fun Device.open(n: Int, c: Int, at: Long = T + c) =
+        library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(key(n), "/c/$c"), "Novel $n", "Chapter $c"), at)
+
+    /** Where the book resumes here, which the reader writes in incognito too. Sync does not read it. */
     private fun Device.resumeAt(n: Int, url: String) = library.updateBookMetadata(key(n)) { it.copy(resumeChapterUrl = url) }
 
     private fun resume(n: Int, c: Int, title: String? = "Chapter $c", number: Double? = c.toDouble()) =
@@ -1232,20 +1237,24 @@ class DesktopLibraryMirrorTest {
         val a = Device()
         a.save(Book(1, chapters = (1..3).toList()))
         a.save(Book(2, chapters = listOf(1)))
-        a.resumeAt(1, "/c/2")
-        a.resumeAt(2, "/c/1")
+        a.save(Book(3, chapters = listOf(1)))
         for (c in 1..2) a.chapter(1, c, read = true, firstReadAt = T)
         a.sent()
-        a.library.setHistoryRecording(true)
+        // Opened while an older version ran: it noted nothing of them. Book 3 was read only in incognito.
+        a.exec("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}chapter_opened")
+        a.open(1, 1)
+        a.open(1, 2)
+        a.open(2, 1)
+        a.resumeAt(3, "/c/1")
         // As an older version left it: records with no label, no resume, and no notes that wait for one.
         a.sync { queued(0, 10_000).forEach { dequeue(listOf(it.position)) } }
         a.exec("DELETE FROM sync_changes")
         a.pull(chapterRecord(1, 1).copy(chapterTitle = null, chapterNumber = null), chapterRecord(1, 2))
         a.pull(SyncRecord.Resume(novelId(2), chapterId(2, 1), seq = ++seq, hlc = STAMP))
-        a.exec("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}novel_opened")
         a.install()
         assertEquals(listOf("chapter 1/1 backfill", "chapter 1/2 backfill", "resume 1 backfill", "resume 2 backfill"), a.notes())
-        // They wait for a full pull, through collecting and seeding alike.
+        // They wait for a full pull, through collecting and seeding alike, and the scheduler does not hurry for them.
+        assertEquals(LocalChange.CHAPTERS, a.library.localChange())
         assertEquals(emptyList<SyncEdit>(), a.edits())
         assertEquals(1, a.seed(5))
         assertEquals(4, a.notes().size)
@@ -1255,32 +1264,53 @@ class DesktopLibraryMirrorTest {
         a.assertQuiet()
     }
 
-    @Test fun whereToResumeGoesWhileHistoryIsRecorded() {
+    /** The chapter the reader opened last, as the history has it, with its label. */
+    @Test fun whereToResumeIsTheChapterOpenedLast() {
         val a = Device()
         a.save(Book(1, chapters = (1..3).toList()))
         a.sent()
         a.pulledAll()
-        // Recording is off until the user turns it on: the window calls that incognito.
-        a.resumeAt(1, "/c/2")
-        a.assertQuiet()
-        a.library.setHistoryRecording(true)
-        a.resumeAt(1, "/c/3")
+        a.open(1, 3)
         assertEquals(listOf("resume 1 opened"), a.notes())
+        // Reading is not in a hurry: a resume waits as chapters do.
+        assertEquals(LocalChange.CHAPTERS, a.library.localChange())
         assertEquals(listOf(resume(1, 3)), a.sent())
-        // The same chapter again is nothing new, and a newer resume with no label clears it.
-        a.resumeAt(1, "/c/3")
+        // The same chapter again is nothing new; another one is, and a newer resume with no label clears it.
+        a.open(1, 3, at = T + 10)
+        a.edits()
         a.assertQuiet()
         a.library.updateBookMetadata(a.key(1)) { book ->
             book.copy(chapters = book.chapters.map { if (it.url == "/c/1") it.copy(name = " ", chapterNumber = -1f) else it })
         }
-        a.resumeAt(1, "/c/1")
+        a.open(1, 1, at = T + 11)
         assertEquals(listOf(resume(1, 1, title = null, number = null)), a.sent())
-        a.library.setHistoryRecording(false)
-        a.resumeAt(1, "/c/2")
+        // Nor does a chapter that is not in the list go, nor one of a novel outside the library.
+        a.open(1, 9, at = T + 12)
+        a.edits()
         a.assertQuiet()
-        // Nor does a chapter that is not in the list.
-        a.library.setHistoryRecording(true)
-        a.resumeAt(1, "/c/9")
+        a.save(Book(2, favorite = false, chapters = listOf(1)))
+        a.open(2, 1)
+        a.assertQuiet()
+    }
+
+    /**
+     * In incognito the history records nothing, though the book still resumes where the reader left it.
+     * Sync reads only the history: what was read in incognito never goes, when the novel enters the
+     * library or with the backfill after an update.
+     */
+    @Test fun whatIsReadInIncognitoStaysOnThisComputer() {
+        val a = Device()
+        a.save(Book(1, favorite = false, chapters = (1..2).toList()))
+        a.save(Book(2, chapters = (1..2).toList()))
+        a.sent()
+        a.pulledAll()
+        a.resumeAt(1, "/c/2")
+        a.resumeAt(2, "/c/2")
+        a.assertQuiet()
+        a.exec("UPDATE books SET favorite = 1 WHERE novel_url = '/n/1'")
+        assertEquals(listOf(entered(1)), a.sent())
+        a.exec("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}chapter_opened")
+        a.install()
         a.edits()
         a.assertQuiet()
     }
@@ -1288,11 +1318,11 @@ class DesktopLibraryMirrorTest {
     /** A novel that enters says where to resume it, once sync holds all the account has, and only if sync knows of nowhere. */
     @Test fun aNovelThatEntersSaysWhereToResumeItWhenSyncKnowsNowhere() {
         val a = Device()
-        a.library.setHistoryRecording(true)
         a.save(Book(1, favorite = false, chapters = (1..2).toList()))
         a.save(Book(2, favorite = false, chapters = (1..2).toList()))
-        a.resumeAt(1, "/c/2")
-        a.resumeAt(2, "/c/2")
+        a.open(1, 2)
+        a.open(1, 1, at = T)
+        a.open(2, 2)
         a.pull(SyncRecord.Resume(novelId(2), chapterId(2, 1), seq = ++seq, hlc = STAMP, chapterTitle = "Chapter 1", chapterNumber = 1.0))
         a.exec("UPDATE books SET favorite = 1")
         assertEquals(listOf(entered(1), entered(2)), a.sent())

@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncClock
@@ -421,7 +422,6 @@ class DesktopSyncClientTest {
         val bodies = ArrayList<JSONObject>()
         serve { push -> bodies += push; MockResponse().setResponseCode(503) }
         val rows = library()
-        rows.library.setHistoryRecording(true)
         val client = client(rows)
         runBlocking { client.sync() }
         rows.save(Book(1, chapters = listOf(1, 2, 3)))
@@ -434,9 +434,9 @@ class DesktopSyncClientTest {
                         else -> it
                     }
                 },
-                resumeChapterUrl = "/c/3",
             )
         }
+        rows.library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(rows.key(1), "/c/3"), "Novel 1", "Chapter 3"), 1)
         val now = System.currentTimeMillis() - 1_000
         for (c in 1..3) rows.markRead(rows.key(1), "/c/$c", now)
         assertEquals(RemoteFailure.UNAVAILABLE, client.failure())
