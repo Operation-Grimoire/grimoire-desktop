@@ -1476,6 +1476,90 @@ class DesktopLibraryMirrorTest {
         assertEquals(listOf("1/1|1|$T", "1/2|0|null", "1/3|0|${T + 1}", "1/4|0|null"), a.chapters())
     }
 
+    /**
+     * A novel from another device, read there, as 0.1.0-alpha.3 and alpha.4 left it: the records came
+     * before its chapters, which a refresh listed later, and the note that list left is gone. Its chapters
+     * show what was read there with the first sync of the next run, with no note to weigh.
+     */
+    @Test fun chaptersListedBeforeThisVersionTakeTheReadStateSyncHoldsWithTheFirstSync() {
+        val a = Device()
+        a.pull(
+            novelRecord(1), chapterRecord(1, 1, firstReadAt = T), chapterRecord(1, 2, firstReadAt = T + 1),
+            chapterRecord(1, 3), chapterRecord(1, 4, read = false, firstReadAt = T + 3), chapterRecord(1, 6, firstReadAt = T + 5),
+        )
+        // The records found no chapter to show.
+        assertEquals(emptyList<String>(), a.chapters())
+        for (c in 1..5) a.chapter(1, c)
+        // A row that is unread and never read, such as one a reader prepared, holds nothing either.
+        a.setRead(1, 3, read = false, firstReadAt = null)
+        a.exec("DELETE FROM sync_changes")
+        // Sync ran meanwhile in this run, and finds nothing to weigh.
+        a.assertQuiet()
+        assertEquals(emptySet<String>(), a.library.book(a.key(1))!!.readChapters)
+
+        // The app starts again, on this version.
+        val mirror = DesktopLibraryMirror(Random(7))
+        val store = SqlSyncStore(a.database, mirror)
+        assertEquals(emptyList<QueuedEdit>(), runBlocking { store.transaction { queued(0, 100) } })
+        assertEquals(listOf("1/1|1|$T", "1/2|1|${T + 1}", "1/3|1|null", "1/4|0|${T + 3}", "1/5|0|null"), a.chapters())
+        assertEquals(setOf("/c/1", "/c/2", "/c/3"), a.library.book(a.key(1))!!.readChapters)
+        a.assertQuiet()
+        // What it wrote is the window's to show, though it pulled and sent nothing.
+        assertTrue(mirror.takeWritten())
+        assertTrue(!mirror.takeWritten())
+
+        // A chapter listed later still takes its record, with its own note.
+        a.chapter(1, 6)
+        assertEquals(listOf("novel 1 chapters"), a.notes())
+        assertEquals(emptyList<QueuedEdit>(), runBlocking { store.transaction { queued(0, 100) } })
+        assertEquals("1/6|1|${T + 5}", a.chapters().last())
+        assertTrue(mirror.takeWritten())
+    }
+
+    @Test fun whatSyncHoldsDoesNotUndoAChangeMadeHereThatWaitsToBeSent() {
+        val a = Device()
+        a.pull(novelRecord(1), chapterRecord(1, 1, firstReadAt = T), chapterRecord(1, 2, firstReadAt = T))
+        a.chapter(1, 1)
+        a.chapter(1, 2)
+        a.exec("DELETE FROM sync_changes")
+        // Read here, then marked unread again, before any sync: the user's last word.
+        a.setRead(1, 1, read = true)
+        a.setRead(1, 1, read = false, firstReadAt = null)
+        val unread = state(1, 1).copy(read = ReadIntent(false, ReadCause.EXPLICIT))
+        // The app starts again, on this version: its first sync weighs the change, then what sync holds.
+        val store = SqlSyncStore(a.database, DesktopLibraryMirror(Random(7)))
+        assertEquals(listOf<SyncEdit>(unread), runBlocking { store.transaction { queued(0, 100) } }.map { it.edit })
+        assertEquals(listOf("1/1|0|null", "1/2|1|$T"), a.chapters())
+        // Another run weighs the library again, and the edit that waits still wins. The service keeps the
+        // earliest first read, so the chapter shows it, as it will once the edit is answered.
+        runBlocking { SqlSyncStore(a.database, DesktopLibraryMirror(Random(8))).transaction { queued(0, 100) } }
+        assertEquals(listOf("1/1|0|$T", "1/2|1|$T"), a.chapters())
+        assertEquals(listOf<SyncEdit>(unread), a.edits())
+    }
+
+    /**
+     * What the owner saw: Sync now in the running app. The chapters take what sync holds as the engine
+     * collects, and the service has nothing new, so the report is empty: the mirror says it wrote.
+     */
+    @Test fun aSyncThatOnlyGaveChaptersTheirReadStateSaysItWroteTheLibrary() = runBlocking {
+        val a = Device()
+        a.pull(novelRecord(1))
+        a.chapter(1, 1)
+        a.chapter(1, 2)
+        a.engine.sync()
+        a.mirror.takeWritten()
+        // Another device reads a chapter this one does not list yet: there is nothing to show it on.
+        service[chapterRecord(1, 3).ref] = chapterRecord(1, 3, firstReadAt = T)
+        a.engine.sync()
+        assertEquals(listOf("1/1|0|null", "1/2|0|null"), a.chapters())
+        assertTrue(!a.mirror.takeWritten())
+        // A library update lists it, and the next sync gives it its read state.
+        a.chapter(1, 3)
+        assertEquals(SyncReport(), a.engine.sync())
+        assertEquals(setOf("/c/3"), a.library.book(a.key(1))!!.readChapters)
+        assertTrue(a.mirror.takeWritten())
+    }
+
     @Test fun aRecordIsWrittenOverTheRow() {
         val a = Device()
         val fantasy = a.category("Fantasy", order = 1)
