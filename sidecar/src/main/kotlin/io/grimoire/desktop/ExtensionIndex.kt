@@ -12,7 +12,12 @@ import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
 
 /** An enrolled repository: the key is supplied out of band, never fetched from the repository. */
-data class RepositoryTrust(val repository: String, val indexUrl: String, val publicKey: String)
+data class RepositoryTrust(val repository: String, val indexUrl: String, val publicKey: String) {
+    val verified get() = publicKey.isNotEmpty()
+    val fingerprint get() = if (verified) ExtensionIndex.fingerprint(publicKey) else null
+    // An unsigned catalog at another URL must never inherit ownership by claiming the same id.
+    internal val ownerKey get() = if (verified) publicKey else "unsigned:$indexUrl"
+}
 
 data class IndexArtifact(val file: String, val sha256: String, val size: Long)
 
@@ -72,16 +77,25 @@ object ExtensionIndex {
 
     /** Verifies the signature over the exact bytes before parsing anything else. */
     fun verify(bytes: ByteArray, signature: ByteArray, trust: RepositoryTrust, previous: AcceptedIndex?): ExtensionCatalog {
+        verifySignature(bytes, signature, trust.publicKey)
+        return validate(bytes, trust.repository, previous)
+    }
+
+    internal fun verifySignature(bytes: ByteArray, signature: ByteArray, key: String) {
         if (bytes.size > MAX_INDEX_BYTES) fail("The extension index is too large")
+        if (signature.size > MAX_SIGNATURE_BYTES) fail("The index signature is too large")
         val decoded = try { Base64.getDecoder().decode(String(signature, Charsets.US_ASCII).trim()) }
         catch (_: IllegalArgumentException) { fail("The index signature is not valid base64") }
         val verifier = Signature.getInstance("Ed25519")
-        verifier.initVerify(publicKey(trust.publicKey))
+        verifier.initVerify(publicKey(key))
         verifier.update(bytes)
         val valid = try { decoded.size == 64 && verifier.verify(decoded) } catch (_: java.security.SignatureException) { false }
         if (!valid) fail("The index signature does not match the repository key")
+    }
+
+    internal fun validate(bytes: ByteArray, repository: String, previous: AcceptedIndex?): ExtensionCatalog {
         val catalog = parse(bytes)
-        if (catalog.repository != trust.repository) fail("The index belongs to repository ${catalog.repository}, not ${trust.repository}")
+        if (catalog.repository != repository) fail("The index belongs to repository ${catalog.repository}, not $repository")
         if (previous != null) {
             if (catalog.sequence < previous.sequence) fail("The index is older than the one already accepted")
             if (catalog.sequence == previous.sequence && sha256(bytes) != previous.sha256) fail("The index changed without a new sequence")
@@ -90,6 +104,7 @@ object ExtensionIndex {
     }
 
     fun parse(bytes: ByteArray): ExtensionCatalog = try {
+        if (bytes.size > MAX_INDEX_BYTES) fail("The extension index is too large")
         val root = JSONObject(String(bytes, Charsets.UTF_8))
         if (root.opt("format") != 1) fail("Unsupported extension index format")
         val repository = root.getString("repository").also { if (it.isBlank()) fail("Missing repository identifier") }

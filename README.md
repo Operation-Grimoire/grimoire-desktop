@@ -10,6 +10,14 @@ The builds are not signed with a Windows or Apple developer certificate, so the 
 
 Grimoire checks for new versions shortly after launch and every 6 hours. When one is ready, an **Update Grimoire** button appears in the sidebar. Nothing installs until you choose to. You can check by hand or turn automatic checks off in Settings → About.
 
+## Extension repositories
+
+Open **Extensions → ⋯ → Repositories** and enter the desktop JSON index URL. The display name is optional. Use HTTPS and supply the publisher’s base64 Ed25519 public key whenever possible. Choose **Review repository** and compare the fingerprint with one you obtained independently from the publisher before choosing **Trust & add**.
+
+An **Unverified** repository has no signing key. Its extensions run code on your computer. A file hash checks the download against the index, but anyone who can replace an unsigned index can also replace the hashes. Only add repositories you trust.
+
+An installed app can open links such as `grimoire://add-repo?name=Books&url=https%3A%2F%2Fexample.org%2Findex.json`. Publishers can include a URL-encoded `key` parameter. Desktop also accepts `https://grimoireapp.org/add-repo` with the same parameters when passed to the app. Browsers normally open HTTPS links on the web. Links only fill in the form.
+
 ## Reading and moving your library
 
 - Choose **All sources** in Browse to search the installed extensions that support search.

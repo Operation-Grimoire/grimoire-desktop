@@ -290,7 +290,9 @@ export interface RepositoryView {
   enabled: boolean;
   builtin: boolean;
   refreshed: boolean;
-  fingerprint: string;
+  fingerprint: string | null;
+  name: string | null;
+  verified: boolean;
   extensionCount: number;
   problem: string | null;
 }
@@ -298,7 +300,9 @@ export interface RepositoryView {
 export interface PendingRepository {
   id: string;
   indexUrl: string;
-  fingerprint: string;
+  fingerprint: string | null;
+  name: string | null;
+  verified: boolean;
   extensionCount: number;
   warning: string | null;
 }

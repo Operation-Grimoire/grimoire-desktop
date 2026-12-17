@@ -1,6 +1,7 @@
 mod app_update;
 mod biometric;
 mod power;
+mod repo_link;
 mod save_png;
 mod sidecar;
 mod source_browser;
@@ -267,7 +268,12 @@ pub fn run() {
     // Opening the app while it sits in the tray shows that window; a second copy could not open the same
     // library anyway. An app with a data folder of its own (development, smoke tests) runs beside the installed one.
     if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| tray::show_main_window(app)));
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            tray::show_main_window(app);
+            if let [_, link] = args.as_slice() {
+                repo_link::receive(app, link);
+            }
+        }));
     }
     let context = tauri::generate_context!();
     #[cfg(target_os = "macos")]
@@ -279,6 +285,8 @@ pub fn run() {
         context
     };
     let app = builder
+        .manage(repo_link::PendingLink::default())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -288,6 +296,18 @@ pub fn run() {
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
                 window_state::restore(app.handle(), &window);
+            }
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                if let Err(error) = app.deep_link().register_all() {
+                    eprintln!("Could not register grimoire links: {error}");
+                }
+            }
+            if let [_, link] = std::env::args_os().collect::<Vec<_>>().as_slice() {
+                if let Some(link) = link.to_str() {
+                    repo_link::receive(app.handle(), link);
+                }
             }
             let manager = SidecarManager::spawn(app.handle().clone());
             app.manage(manager);
@@ -302,6 +322,7 @@ pub fn run() {
             main_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
+            repo_link::take_repo_link,
             get_initial_state,
             rpc_call,
             biometric::biometric_available,
@@ -329,6 +350,12 @@ pub fn run() {
             source_browser::close_without_saving(app_handle);
             if let Some(sidecar) = app_handle.try_state::<Arc<SidecarManager>>() {
                 sidecar.shutdown();
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                repo_link::receive(app_handle, url.as_str());
             }
         }
         // A click on the Dock icon while the window is hidden.

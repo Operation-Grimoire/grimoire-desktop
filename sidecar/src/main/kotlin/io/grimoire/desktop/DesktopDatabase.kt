@@ -85,6 +85,9 @@ internal class DesktopDatabase(
                 // SQL14: a Browse-added novel is keyed by its listing URL, as on Android. An older desktop key
                 // that spells out the same URL in full folds into it where both are stored (see NovelRespelling).
                 if (oldVersion < 14L) foldRespelledBooks(connection)
+                if (oldVersion < 15L && "name" !in connection.query("PRAGMA table_info(extension_repositories)") { it.getString(2) }) {
+                    connection.execute("ALTER TABLE extension_repositories ADD COLUMN name TEXT")
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -298,7 +301,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 14L
+private const val DESKTOP_SCHEMA_VERSION = 15L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.
@@ -406,7 +409,7 @@ private const val CREATE_OPENED_HISTORY = """CREATE TABLE opened_history(
 /** SQL5: trusted repositories and installed extension artifacts. */
 private fun createExtensionTables(db: Connection) {
     db.execute("""CREATE TABLE extension_repositories(
-        repository TEXT PRIMARY KEY, index_url TEXT NOT NULL, public_key TEXT NOT NULL,
+        repository TEXT PRIMARY KEY, index_url TEXT NOT NULL, public_key TEXT NOT NULL, name TEXT,
         sequence INTEGER NOT NULL DEFAULT 0, index_sha256 TEXT, catalog BLOB,
         enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
         builtin INTEGER NOT NULL DEFAULT 0 CHECK(builtin IN (0,1)))""")

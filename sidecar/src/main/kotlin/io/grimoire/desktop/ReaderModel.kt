@@ -744,24 +744,24 @@ class ReaderModel(
         publishExtensions("${row.name} is removed. Its library entries and saved chapters are kept.")
     }
 
-    fun checkRepository(indexUrl: String, publicKey: String) = operate {
+    fun checkRepository(indexUrl: String, publicKey: String, name: String? = null) = operate {
         val manager = extensions ?: return@operate
         check(!state.value.offline) { "Go online to add a repository" }
-        val pending = manager.check(indexUrl, publicKey)
+        val pending = manager.check(indexUrl, publicKey, name)
         mutable.update { it.copy(pendingRepository = pending, extensionNotice = null) }
     }
 
-    fun confirmRepository() = operate {
+    fun confirmRepository(acceptUnsigned: Boolean = false) = operate {
         val manager = extensions ?: return@operate
         val pending = state.value.pendingRepository ?: return@operate
-        manager.enroll(pending)
+        manager.enroll(pending, acceptUnsigned)
         mutable.update { it.copy(pendingRepository = null) }
         // Packages it owns under this key load now instead of after a restart.
         val (loaded, failures) = manager.loadInstalled { it.repository == pending.trust.repository && it.pkg !in installed }
         sourceSettings.locked { installed.putAll(loaded.onEach { (_, extension) -> configure(extension) }) }
         extensionFailures = extensionFailures.filterKeys { it !in loaded } + failures
         publishSources()
-        publishExtensions("${pending.trust.repository} is trusted")
+        publishExtensions(null)
     }
 
     fun cancelRepository() = mutable.update { it.copy(pendingRepository = null) }
@@ -2627,7 +2627,7 @@ class ReaderModel(
             if (restored.keys.any { it in hidden }) add("Hidden books stay locked. Unlock hidden shelves from Library")
             val repos = contents.repositories.map { it.indexUrl }.toSet() -
                 extensions?.repositoryViews().orEmpty().map { it.indexUrl }.toSet()
-            if (repos.isNotEmpty()) add("${plural(repos.size, "repository")} not added — desktop needs each repository's signing key: ${repos.joinToString()}")
+            if (repos.isNotEmpty()) add("${plural(repos.size, "repository")} not added — review each repository before adding it: ${repos.joinToString()}")
         }
         val fetching = updateBooks(incomplete)
         val lists = when {
