@@ -70,6 +70,10 @@ fun main(args: Array<String>) {
 
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
+    val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", online = networkEnabled::get)
+    diagnostics.install()
+    val github = GitHubDevice(daemonScope, githubStore(options["--data"]?.let(Paths::get)), networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
     val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
         sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
@@ -81,7 +85,8 @@ fun main(args: Array<String>) {
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
-    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled), listOf(OFFICIAL_REPOSITORY))
+    val verification = ShelfVerification(data.resolve("biometric"), library::hiddenShelfPin)
+    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
         cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
         removeImages = coverProxy::removeImages,
@@ -96,7 +101,6 @@ fun main(args: Array<String>) {
         }
     }
 
-    val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val positionFlushes = Channel<Unit>(Channel.CONFLATED)
     val flushJob = daemonScope.launch {
         for (signal in positionFlushes) {
@@ -127,6 +131,8 @@ fun main(args: Array<String>) {
         auth?.restore()
         commands.run()
     }
+    diagnostics.track(Usage.APP_OPENED)
+    var reading = false
     var lastStatePayload: String? = null
     val stateJob = daemonScope.launch {
         // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
@@ -136,6 +142,8 @@ fun main(args: Array<String>) {
         combine(snapshots, cloud?.state ?: flowOf(null), ::Pair).collectLatest { (snapshot, account) ->
             val (state, challenge, nu) = snapshot
             val client = model.clientState(state)
+            if (!reading && client.view == View.READER && client.historyRecording) diagnostics.track(Usage.READER_OPENED)
+            reading = client.view == View.READER
             val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                 .put("novelUpdates", nu.toJson(client.lockedNovels))
                 .put("cloud", account)
@@ -174,6 +182,40 @@ fun main(args: Array<String>) {
             val method = req.optString("method", "")
             val params = req.optJSONObject("params") ?: JSONObject()
 
+            fun result(action: () -> Any?) {
+                val response = JSONObject().put("type", "response").put("id", id)
+                try {
+                    response.put("result", action()).put("ok", true)
+                } catch (_: Exception) {
+                    response.put("ok", false).put("error", "Settings operation failed")
+                }
+                if (id != null) emit(response)
+            }
+            when (method) {
+                "githubStatus", "githubStart", "githubCancel", "githubSignOut" -> {
+                    daemonScope.launch { result { github.dispatch(method) } }
+                    continue
+                }
+                "privacyStatus", "privacySet", "uiCrash", "clearReports" -> {
+                    result { diagnostics.dispatch(method, params) }
+                    continue
+                }
+                "shelfChallenge" -> { result { verification.challenge() }; continue }
+                "biometricStatus", "biometricSet" -> {
+                    result {
+                        if (method == "biometricSet") {
+                            verification.configure(params.getBoolean("enabled"), model.state.value.hiddenShelvesUnlocked)
+                        }
+                        verification.enabled()
+                    }
+                    continue
+                }
+                "verifiedShelfUnlock" -> {
+                    result { model.verifiedShelfUnlock(verification, params.getString("challenge")); null }
+                    continue
+                }
+                "installExtension" -> diagnostics.track(Usage.EXTENSION_INSTALL_REQUESTED)
+            }
             if (method == "windowFocused") {
                 sync.focused()
                 continue

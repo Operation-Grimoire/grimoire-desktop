@@ -1460,6 +1460,7 @@ dependencies = [
 name = "grimoire-desktop"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "dunce",
  "gio",
  "reqwest",
@@ -1472,6 +1473,8 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
  "tokio",
+ "windows",
+ "windows-future",
 ]
 
 [[package]]

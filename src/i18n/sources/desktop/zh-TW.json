@@ -1,4 +1,8 @@
 {
+  "hidden.biometricFallback": "生物辨識驗證未完成。請輸入 PIN 碼解鎖。",
+  "privacy.reports": "本機當機報告",
+  "github.hint": "登入以提高擴充功能的 GitHub API 請求上限。",
+  "github.storage": "無法使用安全儲存空間。",
   "common.justNow": "剛剛",
   "common.none": "無",
   "common.on": "開",
