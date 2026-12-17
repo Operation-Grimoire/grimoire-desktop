@@ -8,9 +8,11 @@ import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +23,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -34,13 +38,19 @@ class ChapterListingTest {
 
     private fun calls() = (System.getProperties()[CALLS] as AtomicInteger).get()
 
-    private fun opened(test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+    @Suppress("UNCHECKED_CAST")
+    private fun gate() = System.getProperties()[GATE] as Array<CountDownLatch>
+
+    private fun opened(
+        source: (Path) -> Path = ::fixture, test: suspend (ReaderModel, LocalLibrary) -> Unit,
+    ) = runBlocking {
         System.getProperties()[CALLS] = AtomicInteger()
+        System.getProperties()[GATE] = arrayOf(CountDownLatch(1), CountDownLatch(1))
         try {
             LocalLibrary(temp.newFolder().toPath()).use { library ->
                 val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
                 try {
-                    model.load(fixture(temp.newFolder().toPath()))
+                    model.load(source(temp.newFolder().toPath()))
                     model.await { !it.busy && it.sources.isNotEmpty() }
                     test(model, library)
                 } finally {
@@ -48,7 +58,9 @@ class ChapterListingTest {
                 }
             }
         } finally {
+            gate()[1].countDown()
             System.getProperties().remove(CALLS)
+            System.getProperties().remove(GATE)
         }
     }
 
@@ -147,6 +159,31 @@ class ChapterListingTest {
     }
 
     @Test
+    fun oneFetchAtATimeWhateverTheWindowOrTheUserAsks() = opened { model, library ->
+        val key = pulled(model, library, "/gated")
+        model.listChapters(key)
+        withContext(Dispatchers.IO) { assertTrue(gate()[0].await(10, TimeUnit.SECONDS)) }
+        assertEquals(true, model.state.value.chapterListing[key]?.loading)
+        // While it loads, neither the window asking again nor Try again starts a second one.
+        model.listChapters(key)
+        model.listChapters(key, retry = true)
+        gate()[1].countDown()
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        assertEquals(1, calls())
+    }
+
+    @Test
+    fun aSourceWithNoChapterListHereSaysSoAndFetchesNothing() = opened(::wholeBookFixture) { model, library ->
+        val key = pulled(model, library, "/story", source = sourceIdFor(WHOLE_BOOK_PKG))
+        model.listChapters(key)
+        assertEquals(ChapterListing(unsupported = true), model.state.value.chapterListing[key])
+        model.listChapters(key, retry = true)
+        delay(200)
+        assertEquals(ChapterListing(unsupported = true), model.state.value.chapterListing[key])
+        assertEquals(0, calls())
+    }
+
+    @Test
     fun withoutItsSourceItSaysWhichSourceItNeeds() = opened { model, library ->
         val key = pulled(model, library, "/story", source = sourceId + 1, sourceName = "Elsewhere Novels")
         model.listChapters(key)
@@ -160,9 +197,13 @@ class ChapterListingTest {
 
 /** Counts the fixture's chapter-list calls; the fixture has its own class loader. */
 private const val CALLS = "chapterlisting.test.calls"
-private const val PKG = "io.grimoire.extension.chapterlistingfixture"
 
-/** `/story` has three chapters, `/empty` none, and `/broken` fails as a server error does. */
+/** The latches `/gated` reports it started on, and waits for. */
+private const val GATE = "chapterlisting.test.gate"
+private const val PKG = "io.grimoire.extension.chapterlistingfixture"
+private const val WHOLE_BOOK_PKG = "io.grimoire.extension.wholebookfixture"
+
+/** `/story` has three chapters, `/empty` none, and `/broken` fails as a server error does; `/gated` waits for [GATE]. */
 private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "ListingSource", """
     package $PKG;
     import java.util.List;
@@ -184,9 +225,36 @@ private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PK
         }
         public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
             ((AtomicInteger) System.getProperties().get("$CALLS")).incrementAndGet();
+            if (novel.getUrl().equals("/gated")) {
+                java.util.concurrent.CountDownLatch[] gate = (java.util.concurrent.CountDownLatch[]) System.getProperties().get("$GATE");
+                gate[0].countDown();
+                try { gate[1].await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
+            }
             if (novel.getUrl().equals("/broken")) throw new IllegalStateException("HTTP 503");
             if (novel.getUrl().equals("/empty")) return List.of();
             return List.of(new Chapter("/c/1", "One", 0L, 1f), new Chapter("/c/2", "Two", 0L, 2f), new Chapter("/c/3", "Three", 0L, 3f));
+        }
+    }
+""".trimIndent())
+
+/** A source with details and no chapter list, as one that delivers whole books is. */
+private fun wholeBookFixture(directory: Path): Path = sourceFixtureManifest(directory, WHOLE_BOOK_PKG, "WholeBookSource", """
+    package $WHOLE_BOOK_PKG;
+    import java.util.List;
+    import io.grimoire.api.model.lang.Language;
+    import io.grimoire.api.model.novel.*;
+    import io.grimoire.api.source.SourceInfo;
+    import io.grimoire.api.source.feature.PopularSource;
+    import kotlin.coroutines.Continuation;
+
+    @SourceInfo(name = "Whole Book Fixture", lang = Language.EN, baseUrl = "https://example.test")
+    public final class WholeBookSource implements PopularSource {
+        public String getName() { return "Whole Book Fixture"; }
+        public Language getLang() { return Language.EN; }
+        public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) { return List.of(); }
+        public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+            ((java.util.concurrent.atomic.AtomicInteger) System.getProperties().get("$CALLS")).incrementAndGet();
+            return novel;
         }
     }
 """.trimIndent())

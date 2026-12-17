@@ -2003,6 +2003,9 @@ class ReaderModel(
                 settingsScope.coroutineContext.job.children.toList().joinAll()
                 withContext(Dispatchers.IO) { clear() }
                 leftoverAttempts.clear()
+                // The next sync brings the novels back with no chapter lists: each gets its one fetch again.
+                listAttempts.clear()
+                mutable.update { it.copy(chapterListing = emptyMap()) }
             } finally {
                 try { showReplacedLibrary() } finally { mutable.update { it.copy(busy = false) } }
             }
@@ -2106,28 +2109,32 @@ class ReaderModel(
         synchronized(operationLock) {
             if (closing.get() || replacingLibrary) return
             val book = library.book(key)
-            if (book == null || key.sourceId == ANDROID_LOCAL_SOURCE_ID || book.chapters.isNotEmpty()) {
+            if (key.sourceId == ANDROID_LOCAL_SOURCE_ID || book?.chapters?.isNotEmpty() == true) {
                 if (key in state.value.chapterListing) mutable.update { it.copy(chapterListing = it.chapterListing - key) }
                 return
             }
             val current = state.value.chapterListing[key]
             if (current?.loading == true) return
+            val sourceName = current?.sourceName ?: library.syncedSourceName(key)
             val source = extensionFor(key.sourceId)?.source
             val supported = source is ChapterListSource || source is CursorPaginatedSource
-            val start = !state.value.offline && supported && (listAttempts.add(key) || retry)
+            // Every answer leaves an entry, so the window never waits on one that does not come.
+            val start = book != null && !state.value.offline && supported && (listAttempts.add(key) || retry)
             val listing = ChapterListing(
                 loading = start,
                 error = current?.error.takeUnless { start },
                 empty = current?.empty == true && !start,
                 unsupported = source != null && !supported,
-                sourceName = current?.sourceName ?: library.syncedSourceName(key),
+                sourceName = sourceName,
             )
             mutable.update { it.copy(chapterListing = it.chapterListing + (key to listing), error = if (start) null else it.error) }
             if (!start) return
             launchRefresh {
+                var outcome: RefreshOutcome? = null
                 var error: String? = null
                 try {
-                    if (updater.refreshOne(key) == RefreshOutcome.Failed) {
+                    outcome = updater.refreshOne(key, onlyUnlisted = true)
+                    if (outcome == RefreshOutcome.Failed) {
                         error = library.updateIssues().firstOrNull { it.key == key }?.message ?: "The source could not be read"
                     }
                 } catch (cancelled: CancellationException) {
@@ -2137,10 +2144,18 @@ class ReaderModel(
                 } finally {
                     // The book first: a window that saw the fetch end before its chapters would ask again.
                     if (!closing.get()) runCatching { publishUpdateResults(key) }
-                    val listed = library.book(key)?.chapters?.isNotEmpty() == true
+                    val listed = runCatching { library.book(key)?.chapters?.isNotEmpty() == true }.getOrDefault(false)
+                    // Only a source that answered lists nothing. Cancelled, skipped or without its source
+                    // (removed while the fetch waited), the novel may be fetched by itself again.
+                    val answered = (outcome as? RefreshOutcome.Updated)?.let { it.warning != ISSUE_SOURCE_MISSING } == true
+                    if (!listed && error == null && !answered) listAttempts.remove(key)
                     mutable.update { st ->
-                        st.copy(chapterListing = if (listed) st.chapterListing - key
-                            else st.chapterListing + (key to listing.copy(loading = false, error = error, empty = error == null)))
+                        st.copy(chapterListing = when {
+                            listed -> st.chapterListing - key
+                            // The library was replaced meanwhile: its entries are gone, and this one is too.
+                            key !in st.chapterListing -> st.chapterListing
+                            else -> st.chapterListing + (key to listing.copy(loading = false, error = error, empty = error == null && answered))
+                        })
                     }
                 }
             }

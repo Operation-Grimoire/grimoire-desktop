@@ -14,8 +14,10 @@ export type ChapterListEmpty =
   | { kind: "failed"; message: string }
   /** The source answered, and lists no chapters. */
   | { kind: "empty" }
-  /** Nothing fetched yet: the fetch is about to start, or the user can start it. */
-  | { kind: "idle" };
+  /** The window asked and has no answer yet: the fetch is about to start. */
+  | { kind: "idle" }
+  /** Nothing stands in the way and nothing was fetched, and the engine will not fetch by itself: the user can. */
+  | { kind: "notFetched" };
 
 export interface ChapterListInput {
   sourceId: string;
@@ -24,6 +26,8 @@ export interface ChapterListInput {
   installedSource: string | null;
   offline: boolean;
   listing: ChapterListing | null | undefined;
+  /** The window's last ask failed before the engine answered. */
+  askFailed?: boolean;
 }
 
 /** Imported books have source 0: their chapters come from the file, never from a source. */
@@ -41,7 +45,7 @@ export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | nu
   if (input.offline) return { kind: "offline" };
   if (listing?.error) return { kind: "failed", message: listing.error };
   if (listing?.empty) return { kind: "empty" };
-  return { kind: "idle" };
+  return listing == null && !input.askFailed ? { kind: "idle" } : { kind: "notFetched" };
 }
 
 /**
@@ -52,6 +56,6 @@ export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | nu
  */
 export function shouldListChapters(input: ChapterListInput): boolean {
   const empty = chapterListEmpty(input);
-  if (empty == null || empty.kind === "localFile" || empty.kind === "loading") return false;
-  return input.listing == null || empty.kind === "idle";
+  if (empty == null || empty.kind === "localFile" || empty.kind === "loading" || input.askFailed) return false;
+  return input.listing == null || empty.kind === "notFetched";
 }

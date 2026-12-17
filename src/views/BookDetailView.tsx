@@ -252,18 +252,26 @@ export function BookDetailView({
   }, [savedCover, showEditModal]);
 
   // A novel from another device arrives with no chapters: its first list is fetched when it opens.
+  // An ask that fails before the engine answers offers Load chapters instead of waiting on nothing.
+  const [listAskFailed, setListAskFailed] = useState<string | null>(null);
   const listInput = book && {
     sourceId: book.sourceId,
     totalChapters: book.totalChapters,
     installedSource: state.sources.find((s) => s.sourceId === book.sourceId)?.name ?? null,
     offline: state.offline,
     listing: book.chapterListing,
+    askFailed: listAskFailed === bookIdentity,
   };
   const listEmpty = listInput ? chapterListEmpty(listInput) : null;
   const askForList = listInput ? shouldListChapters(listInput) : false;
+  const askForChapters = (retry: boolean) => {
+    if (!book) return;
+    const identity = bookIdentity;
+    setListAskFailed(null);
+    rpc("listChapters", { sourceId: book.sourceId, novelUrl: book.novelUrl, retry }).catch(() => setListAskFailed(identity));
+  };
   useEffect(() => {
-    if (!askForList || !book) return;
-    void rpc("listChapters", { sourceId: book.sourceId, novelUrl: book.novelUrl }).catch(() => {});
+    if (askForList) askForChapters(false);
     // The engine ignores a repeated ask; the dependencies only keep from sending one on every state change.
   }, [askForList, bookIdentity]);
 
@@ -1098,7 +1106,7 @@ export function BookDetailView({
             {listEmpty && (
               <ChapterListEmptyState
                 empty={listEmpty}
-                onRetry={() => void rpc("listChapters", { sourceId: book.sourceId, novelUrl: book.novelUrl, retry: true }).catch(() => {})}
+                onRetry={() => askForChapters(true)}
                 onImport={async () => {
                   const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
                   if (typeof path !== "string") return;
@@ -1724,6 +1732,12 @@ function ChapterListEmptyState({
       title = t("chapterList.failed");
       body = empty.message;
       action = { label: t("chapterList.retry"), run: onRetry };
+      break;
+    case "notFetched":
+      icon = <RefreshCw className="h-5 w-5" />;
+      title = t("chapterList.notFetched");
+      body = t("chapterList.notFetchedBody");
+      action = { label: t("chapterList.load"), run: onRetry };
       break;
     case "empty":
       icon = <BookOpen className="h-5 w-5" />;

@@ -41,11 +41,23 @@ test("without its source it asks once, to learn the source's name from sync, and
   assert.equal(chapterListEmpty({ ...missing, offline: true }).kind, "sourceMissing");
 });
 
-test("offline it waits, and fetches once back online", () => {
+test("offline it waits, and asks once back online", () => {
   const offline = { ...synced, offline: true, listing: listing({}) };
   assert.deepEqual(chapterListEmpty(offline), { kind: "offline" });
   assert.equal(shouldListChapters(offline), false);
   assert.equal(shouldListChapters({ ...offline, offline: false }), true);
+});
+
+test("an answer that starts nothing offers Load chapters, never an endless spinner", () => {
+  // The engine answered and did not fetch: its one fetch by itself is used up, or it was cut short.
+  const declined = { ...synced, listing: listing({}) };
+  assert.deepEqual(chapterListEmpty(declined), { kind: "notFetched" });
+  // Asking again is harmless: the engine ignores it, and the answer does not change, so the window does not loop.
+  assert.equal(shouldListChapters(declined), true);
+  // The ask itself failed: Load chapters, and no ask by itself until the user taps it.
+  const failedAsk = { ...synced, askFailed: true };
+  assert.deepEqual(chapterListEmpty(failedAsk), { kind: "notFetched" });
+  assert.equal(shouldListChapters(failedAsk), false);
 });
 
 test("a source with no chapter list here says so", () => {
