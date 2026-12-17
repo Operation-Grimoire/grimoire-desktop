@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chapterListEmpty, shouldListChapters } from "../src/utils/chapterListing.ts";
+
+const synced = { sourceId: "42", totalChapters: 0, installedSource: "NovelBuddy", offline: false, listing: null };
+const listing = (over) => ({ loading: false, error: null, empty: false, unsupported: false, sourceName: null, ...over });
+
+test("a novel with chapters has no empty state and fetches nothing", () => {
+  const listed = { ...synced, totalChapters: 12 };
+  assert.equal(chapterListEmpty(listed), null);
+  assert.equal(shouldListChapters(listed), false);
+});
+
+test("a synced novel with its source installed fetches its first list once, then shows it loading", () => {
+  assert.deepEqual(chapterListEmpty(synced), { kind: "idle" });
+  assert.equal(shouldListChapters(synced), true);
+  const loading = { ...synced, listing: listing({ loading: true }) };
+  assert.deepEqual(chapterListEmpty(loading), { kind: "loading", source: "NovelBuddy" });
+  assert.equal(shouldListChapters(loading), false);
+});
+
+test("an empty answer or a failure is shown and not fetched again by itself", () => {
+  const empty = { ...synced, listing: listing({ empty: true }) };
+  assert.deepEqual(chapterListEmpty(empty), { kind: "empty" });
+  assert.equal(shouldListChapters(empty), false);
+  const failed = { ...synced, listing: listing({ error: "The source is having problems (HTTP 503)" }) };
+  assert.deepEqual(chapterListEmpty(failed), { kind: "failed", message: "The source is having problems (HTTP 503)" });
+  assert.equal(shouldListChapters(failed), false);
+});
+
+test("without its source it asks once, to learn the source's name from sync, and then names it", () => {
+  const opened = { ...synced, installedSource: null };
+  assert.deepEqual(chapterListEmpty(opened), { kind: "sourceMissing", source: null });
+  assert.equal(shouldListChapters(opened), true);
+  const missing = { ...opened, listing: listing({ sourceName: "NovelBuddy" }) };
+  assert.deepEqual(chapterListEmpty(missing), { kind: "sourceMissing", source: "NovelBuddy" });
+  assert.equal(shouldListChapters(missing), false);
+  // Once the source is installed, it fetches.
+  assert.equal(shouldListChapters({ ...missing, installedSource: "NovelBuddy" }), true);
+  // Missing and offline: installing the source is still the first thing to do.
+  assert.equal(chapterListEmpty({ ...missing, offline: true }).kind, "sourceMissing");
+});
+
+test("offline it waits, and fetches once back online", () => {
+  const offline = { ...synced, offline: true, listing: listing({}) };
+  assert.deepEqual(chapterListEmpty(offline), { kind: "offline" });
+  assert.equal(shouldListChapters(offline), false);
+  assert.equal(shouldListChapters({ ...offline, offline: false }), true);
+});
+
+test("a source with no chapter list here says so", () => {
+  const unsupported = { ...synced, listing: listing({ unsupported: true }) };
+  assert.deepEqual(chapterListEmpty(unsupported), { kind: "unsupported", source: "NovelBuddy" });
+  assert.equal(shouldListChapters(unsupported), false);
+});
+
+test("an imported book with no chapters asks for its file, never for a source", () => {
+  const imported = { ...synced, sourceId: "0", installedSource: null };
+  assert.deepEqual(chapterListEmpty(imported), { kind: "localFile" });
+  assert.equal(shouldListChapters(imported), false);
+});

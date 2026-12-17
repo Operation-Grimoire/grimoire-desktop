@@ -1395,9 +1395,27 @@ class DesktopLibraryMirrorTest {
         // The chapter list is fetched later: each new chapter takes the state sync holds for it.
         a.library.applyRefresh(a.key(1), Novel("/n/1", "Novel 1", Language.EN, initialized = true),
             (1..3).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }, requireFavorite = true, now = 1L)
-        assertEquals(listOf("novel 1 listed"), a.notes())
+        // At once, in the transaction that stores the list: no sync has to run first.
+        assertEquals(listOf("1/1|1|$T", "1/2|0|${T + 1}", "1/3|0|null"), a.chapters())
+        assertEquals(setOf("/c/1"), a.library.book(a.key(1))!!.readChapters)
+        assertTrue("novel 1 listed" in a.notes())
+        // The next sync finds the chapters as sync has them, and sends nothing.
         a.assertQuiet()
         assertEquals(listOf("1/1|1|$T", "1/2|0|${T + 1}", "1/3|0|null"), a.chapters())
+    }
+
+    @Test fun aFirstListTakesNothingFromAnAccountThatLeftOrForABookOutOfTheLibrary() {
+        val a = Device()
+        a.pull(novelRecord(1), chapterRecord(1, 1, firstReadAt = T), novelRecord(2), chapterRecord(2, 1, firstReadAt = T))
+        val chapters = listOf(Chapter("/c/1", "Chapter 1", 0L, 1f))
+        // The novel left the library before its list came: its chapters are not sync's to write.
+        a.library.favorite(a.key(2), false)
+        a.library.applyRefresh(a.key(2), Novel("/n/2", "Novel 2", Language.EN), chapters, requireFavorite = false, now = 1L)
+        assertEquals(emptySet<String>(), a.library.book(a.key(2))!!.readChapters)
+        // Signed out: the records an account left are not taken.
+        runBlocking { a.database.transaction { it.execute("DELETE FROM sync_state", emptyList()) } }
+        a.library.applyRefresh(a.key(1), Novel("/n/1", "Novel 1", Language.EN), chapters, requireFavorite = true, now = 1L)
+        assertEquals(emptySet<String>(), a.library.book(a.key(1))!!.readChapters)
     }
 
     @Test fun aLibraryUpdateListsANovelFromTheServiceAndItsChaptersTakeWhatSyncKnowsAtOnce() = runBlocking {
@@ -1421,7 +1439,10 @@ class DesktopLibraryMirrorTest {
         assertEquals(emptyList<DesktopUpdateIssue>(), a.library.updateIssues())
         val book = a.library.book(a.key(1))!!
         assertTrue(!book.chaptersIncomplete && book.chapters.size == 3 && book.novel.language == Language.EN)
-        assertEquals(listOf("novel 1 listed"), a.notes())
+        // What was read elsewhere shows before any sync runs.
+        assertEquals(setOf("/c/1"), book.readChapters)
+        assertEquals(listOf("1/1|1|$T", "1/2|0|null", "1/3|0|${T + 1}"), a.chapters())
+        assertTrue("novel 1 listed" in a.notes())
         // Sync takes it up with the next edit, not a reading session later.
         assertEquals(LocalChange.EDIT, a.library.localChange())
         a.assertQuiet()
