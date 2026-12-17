@@ -101,6 +101,26 @@ class RepositoryEnrollmentTest {
         }
     }
 
+    @Test fun staleUnsignedConfirmationsCannotReplaceAnEnrolledIdOrUrl() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val manager = ExtensionManager(library, HostRuntime.apiVersion, fetcher, emptyList())
+            val original = manager.check(url, key)
+            val duplicateId = manager.check("https://other.example.org/index.json")
+            bytes = index("other")
+            val duplicateUrl = manager.check(url)
+            manager.enroll(original)
+            val idError = assertThrows(IllegalArgumentException::class.java) {
+                manager.enroll(duplicateId, acceptUnsigned = true)
+            }
+            assertEquals("Repository community is already added", idError.message)
+            val urlError = assertThrows(IllegalArgumentException::class.java) {
+                manager.enroll(duplicateUrl, acceptUnsigned = true)
+            }
+            assertEquals("This index URL is already used by community", urlError.message)
+            assertEquals(original.trust, manager.repositories().single().trust)
+        }
+    }
+
     @Test fun signedRefreshFailsClosedAndCannotBeDowngraded() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val manager = ExtensionManager(library, HostRuntime.apiVersion, fetcher, emptyList())

@@ -99,7 +99,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
   }, [repoLink, setRepoLink]);
 
   const [confirmRemoveExt, setConfirmRemoveExt] = useState<ExtensionRow | null>(null);
-  const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<string | null>(null);
+  const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<ReaderState["repositories"][number] | null>(null);
   const [confirmClearCookies, setConfirmClearCookies] = useState<{ name: string; sources: BrowseSource[] } | null>(null);
 
   const contentLanguages = prefs.contentLanguages;
@@ -461,7 +461,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
                         )}
                       </div>
                       <ToggleSwitch
-                        label={t("extensions.enableRepo", { id: repo.id })}
+                        label={t("extensions.enableRepo", { id: repositoryReview(repo).name })}
                         checked={repo.enabled}
                         onChange={(enabled) =>
                           void rpc("setRepositoryEnabled", { repository: repo.id, enabled }).catch(() => {})
@@ -470,8 +470,8 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
                       {!repo.builtin && (
                         <button
                           type="button"
-                          aria-label={t("extensions.removeRepo", { id: repo.id })}
-                          onClick={() => setConfirmRemoveRepo(repo.id)}
+                          aria-label={t("extensions.removeRepo", { id: repositoryReview(repo).name })}
+                          onClick={() => setConfirmRemoveRepo(repo)}
                           className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
@@ -530,12 +530,12 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
 
       {confirmRemoveRepo && (
         <ConfirmDialog
-          title={t("extensions.removeRepoTitle", { id: confirmRemoveRepo })}
+          title={t("extensions.removeRepoTitle", { id: repositoryReview(confirmRemoveRepo).name })}
           message={t("extensions.removeRepoMessage")}
           confirmLabel={t("common.remove")}
           onCancel={() => setConfirmRemoveRepo(null)}
           onConfirm={() => {
-            const id = confirmRemoveRepo;
+            const id = confirmRemoveRepo.id;
             setConfirmRemoveRepo(null);
             void rpc("removeRepository", { repository: id }).catch(() => {});
           }}
