@@ -3,14 +3,18 @@ import { extendTailwindMerge } from "tailwind-merge";
 
 /**
  * tailwind-merge only knows Tailwind's stock scale, so it must be told about our
- * `@theme` type scale; otherwise `text-caption` and `text-foreground` would be
- * treated as the same group and one would silently drop the other.
+ * `@theme` tokens; otherwise `text-caption` and `text-foreground` would be
+ * treated as the same group and one would silently drop the other, and
+ * `p-page` would not replace `p-4`.
  */
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
       text: ["caption", "meta", "body", "title", "display"],
       radius: ["control", "surface", "dialog"],
+      spacing: ["toolbar", "page", "section"],
+      shadow: ["popover"],
+      animate: ["pop-in", "fade-in", "sheet-in"],
     },
   },
 });

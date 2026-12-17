@@ -18,7 +18,7 @@ const tabsListVariants = cva("inline-flex items-center data-[orientation=vertica
 });
 
 const tabsTriggerVariants = cva(
-  "inline-flex cursor-default items-center justify-center gap-1.5 whitespace-nowrap text-meta font-medium text-muted-foreground transition-colors outline-none select-none hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[orientation=vertical]:justify-start [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+  "inline-flex cursor-default items-center justify-center gap-1.5 whitespace-nowrap text-meta font-medium text-muted-foreground transition-colors select-none hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[orientation=vertical]:justify-start [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
   {
     variants: {
       variant: {
@@ -73,5 +73,5 @@ export function TabsTrigger({
 }
 
 export function TabsContent({ className, ...props }: ComponentProps<typeof TabsPrimitive.Content>) {
-  return <TabsPrimitive.Content data-slot="tabs-content" className={cn("min-w-0 flex-1 outline-none", className)} {...props} />;
+  return <TabsPrimitive.Content data-slot="tabs-content" className={cn("min-w-0 flex-1", className)} {...props} />;
 }

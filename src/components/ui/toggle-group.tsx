@@ -35,7 +35,7 @@ export function ToggleGroupItem({ className, ...props }: ComponentProps<typeof T
       data-slot="toggle-group-item"
       data-size={size}
       className={cn(
-        "inline-flex h-full min-w-7 cursor-default items-center justify-center gap-1.5 rounded-control px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none select-none hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[size=md]:text-meta data-[size=sm]:px-2 data-[size=sm]:text-caption data-[state=on]:bg-popover data-[state=on]:text-foreground data-[state=on]:shadow-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
+        "inline-flex h-full min-w-7 cursor-default items-center justify-center gap-1.5 rounded-control px-2.5 font-medium whitespace-nowrap text-muted-foreground transition-colors select-none hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[size=md]:text-meta data-[size=sm]:px-2 data-[size=sm]:text-caption data-[state=on]:bg-popover data-[state=on]:text-foreground data-[state=on]:shadow-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
         className,
       )}
       {...props}

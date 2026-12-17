@@ -57,7 +57,7 @@ export function DropdownMenuItem({
   return (
     <DropdownMenuPrimitive.Item
       data-slot="dropdown-menu-item"
-      data-inset={inset}
+      data-inset={inset || undefined}
       data-variant={variant}
       className={cn(
         menuItem,
@@ -125,7 +125,7 @@ export function DropdownMenuLabel({
   return (
     <DropdownMenuPrimitive.Label
       data-slot="dropdown-menu-label"
-      data-inset={inset}
+      data-inset={inset || undefined}
       className={cn("px-2 pt-1.5 pb-1 text-caption font-semibold text-faint data-[inset]:ps-8", className)}
       {...props}
     />
@@ -165,7 +165,7 @@ export function DropdownMenuSubTrigger({
   return (
     <DropdownMenuPrimitive.SubTrigger
       data-slot="dropdown-menu-sub-trigger"
-      data-inset={inset}
+      data-inset={inset || undefined}
       className={cn(menuItem, "data-[inset]:ps-8 data-[state=open]:bg-highlight", className)}
       {...props}
     >

@@ -116,10 +116,14 @@
   }
 }
 
+/*
+ * The primitives apply these behind state variants (data-[state=open]:animate-pop-in),
+ * so match the utility name anywhere in the class list, not only the bare class.
+ */
 @media (prefers-reduced-motion: reduce) {
-  .animate-pop-in,
-  .animate-fade-in,
-  .animate-sheet-in {
+  [class*="animate-pop-in"],
+  [class*="animate-fade-in"],
+  [class*="animate-sheet-in"] {
     animation: none !important;
   }
 }

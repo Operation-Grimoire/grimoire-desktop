@@ -35,6 +35,17 @@ test("cn knows the custom type scale and radius tokens", () => {
   assert.equal(cn("text-meta", "text-body"), "text-body");
   assert.equal(cn("text-[12px]", "text-title"), "text-title");
   assert.equal(cn("rounded-control", "rounded-surface"), "rounded-surface");
+  assert.equal(cn("p-4", "p-page"), "p-page");
+  assert.equal(cn("h-8", "h-toolbar"), "h-toolbar");
+  assert.equal(cn("shadow-md", "shadow-popover"), "shadow-popover");
+  assert.equal(cn("animate-spin", "animate-pop-in"), "animate-pop-in");
+});
+
+test("reduced motion also stops the variant-prefixed primitive animations", () => {
+  const reduce = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  for (const name of ["animate-pop-in", "animate-fade-in", "animate-sheet-in"]) {
+    assert.ok(reduce.includes(`[class*="${name}"]`), `${name} is not matched as a substring`);
+  }
 });
 
 test("every color token reads a Grimoire palette variable, not a stock shadcn color", () => {
@@ -127,6 +138,21 @@ test("primitives are RTL-safe and don't fall back to native tooltips", () => {
     assert.deepEqual(physical.map((m) => m[0]), [], `${file} uses physical left/right utilities`);
     assert.doesNotMatch(src, /\stitle=\{/, `${file} uses a native title tooltip`);
   }
+});
+
+test("focusable controls keep the global focus-visible outline", () => {
+  for (const file of ["switch", "checkbox", "toggle-group", "tabs"]) {
+    assert.doesNotMatch(read(`src/components/ui/${file}.tsx`), /outline-none/, `${file} hides the focus outline`);
+  }
+  const select = read("src/components/ui/select.tsx");
+  const trigger = select.slice(select.indexOf("export function SelectTrigger"), select.indexOf("export function SelectContent"));
+  assert.doesNotMatch(trigger, /outline-none/, "SelectTrigger hides the focus outline");
+});
+
+test("boolean inset never renders data-inset=\"false\"", () => {
+  const menu = read("src/components/ui/dropdown-menu.tsx");
+  assert.doesNotMatch(menu, /data-inset=\{inset\}/);
+  assert.equal([...menu.matchAll(/data-inset=\{inset \|\| undefined\}/g)].length, 3);
 });
 
 test("the app wraps its tree in UiProviders driven by the i18n direction", () => {
