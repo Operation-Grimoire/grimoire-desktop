@@ -263,7 +263,7 @@ export function HistoryView({
                             <ChevronDown className="h-3.5 w-3.5" />
                           )}
                           <span>{day}</span>
-                          <span className="tabular-nums opacity-70">({entries.length})</span>
+                          <span className="tabular-nums opacity-80">({entries.length})</span>
                         </button>
                       </h2>
                       {!collapsed && (
@@ -428,7 +428,7 @@ function BrowsingHistoryList({
               >
                 {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                 <span>{day}</span>
-                <span className="tabular-nums opacity-70">({list.length})</span>
+                <span className="tabular-nums opacity-80">({list.length})</span>
               </button>
             </h2>
             {!collapsed && (

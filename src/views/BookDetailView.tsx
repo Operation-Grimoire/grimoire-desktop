@@ -944,7 +944,7 @@ export function BookDetailView({
                   {filters.map(([id, label, count]) => (
                     <ToggleGroupItem key={id} value={id}>
                       {label}
-                      <span className="text-[10.5px] tabular-nums opacity-70">{count}</span>
+                      <span className="text-[10.5px] tabular-nums opacity-80">{count}</span>
                     </ToggleGroupItem>
                   ))}
                 </ToggleGroup>

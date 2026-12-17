@@ -2,11 +2,12 @@ import type { ComponentProps } from "react";
 import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
+import { controlSurface } from "./control";
 
 /**
  * Hierarchy: one `primary` per region, `secondary` for the next one or two
  * actions, `ghost` for toolbars and tertiary actions, `destructive` for actions
- * that delete. Heights: sm 28, md 32, lg 36.
+ * that delete, `control` for a closed drop-down that shows its current choice. Heights: sm 28, md 32, lg 36.
  */
 export const buttonVariants = cva(
   "inline-flex shrink-0 cursor-default items-center justify-center gap-1.5 whitespace-nowrap rounded-control font-medium transition-[background-color,color,border-color,opacity] select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5",
@@ -18,7 +19,8 @@ export const buttonVariants = cva(
           "border border-border bg-secondary text-secondary-foreground hover:border-border-strong hover:bg-surface-hover",
         ghost:
           "text-muted-foreground hover:bg-highlight hover:text-foreground data-[state=open]:bg-highlight data-[state=open]:text-foreground",
-        destructive: "bg-destructive text-white hover:opacity-90 active:opacity-80",
+        destructive: "bg-destructive text-destructive-foreground hover:opacity-90 active:opacity-80",
+        control: `group ${controlSurface}`,
       },
       size: {
         sm: "h-7 px-2.5 text-meta",

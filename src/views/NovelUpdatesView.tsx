@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, ArrowUpDown, Bookmark, BookmarkCheck, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowUpDown, Bookmark, BookmarkCheck, ChevronsUpDown, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
 import type { NuSeries, NuTab, ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -10,6 +10,7 @@ import { ModalDialog } from "../components/ModalDialog";
 import { Chips, NuResultList, NuSearchStatus, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "../components/NovelUpdatesParts";
 import { useI18n, type MessageKey } from "../i18n";
 import { Button } from "@/components/ui/button";
+import { controlIndicator } from "@/components/ui/control";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -109,9 +110,10 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                 />
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button aria-label={t("nu.sortSaved")}>
-                      <ArrowUpDown />
+                    <Button variant="control" aria-label={t("nu.sortSaved")} className="ps-2.5 pe-2">
+                      <ArrowUpDown className="text-muted-foreground" />
                       {t(SORT_LABEL[sort])}
+                      <ChevronsUpDown className={controlIndicator} />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="min-w-[180px]">

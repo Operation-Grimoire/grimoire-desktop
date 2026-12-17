@@ -518,7 +518,7 @@ export function LibraryView({
                     <Button variant="ghost" disabled={selectedBooks.length === 0 || state.busy}>
                       <Folder className="text-accent" />
                       {t("library.moveToShelf")}
-                      <ChevronDown className="text-faint" />
+                      <ChevronDown className="text-muted-foreground" />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-52">
@@ -1583,7 +1583,7 @@ function CategoryTab({
       }`}
     >
       <span>{label}</span>
-      <span className="text-[10.5px] opacity-70 tabular-nums">{count}</span>
+      <span className="text-[10.5px] opacity-80 tabular-nums">{count}</span>
     </button>
   );
 }
