@@ -69,6 +69,11 @@ class SyncSchedulerTest {
 
         /** What the library says this computer is called, once registered. */
         var deviceId: String? = "dev_here"
+        var deviceFailure: Exception? = null
+
+        /** What asking where the account lives does. */
+        var locate: suspend () -> Unit = {}
+        var located = 0
 
         /** What to do when the account of a session is being deleted. */
         var deleting: suspend (SyncSession) -> Unit = {}
@@ -76,6 +81,7 @@ class SyncSchedulerTest {
         val accounts = object : SyncAccounts {
             override val session = this@Run.session
             override suspend fun end(accountId: String) { this@Run.session.update { on -> on?.takeUnless { it.accountId == accountId } } }
+            override suspend fun locate() { located++; this@Run.locate() }
         }
         val scheduler = SyncScheduler(
             accounts,
@@ -88,7 +94,7 @@ class SyncSchedulerTest {
                         waiting = null
                         return this@Run.sync()
                     }
-                    override suspend fun deviceId() = this@Run.deviceId
+                    override suspend fun deviceId() = deviceFailure?.let { throw it } ?: this@Run.deviceId
                     override fun close() { events += "close ${on.accountId}" }
                 }
             },
@@ -233,6 +239,62 @@ class SyncSchedulerTest {
         run.session.value = null
         runCurrent()
         assertNull(run.scheduler.live.value)
+    }
+
+    @Test fun everyRefusalOfTheAccountClosesTheSocketButNotABusyService() = runTest {
+        for (failure in RemoteFailure.values()) {
+            val run = Run(this)
+            assertNotNull(run.scheduler.live.value)
+            run.fail(failure)
+            run.nudge()
+            val halts = failure in setOf(RemoteFailure.SIGNED_OUT, RemoteFailure.ACCOUNT_NOT_PROVISIONED,
+                RemoteFailure.ACCOUNT_DELETING, RemoteFailure.ACCOUNT_UNAVAILABLE)
+            assertEquals(failure.name, halts, run.scheduler.live.value == null)
+            run.job.cancel()
+        }
+    }
+
+    @Test fun aDeviceThatCannotBeReadOpensNoSocketAndSaysWhy() = runTest {
+        val run = Run(this, session = null)
+        run.deviceFailure = IOException("private words")
+        run.session.value = Session("a")
+        runCurrent()
+        assertNull(run.scheduler.live.value)
+        assertEquals(listOf("IOException"), run.logged)
+        // The same failure again is not news; reading it again opens the socket.
+        run.nudge()
+        assertEquals(listOf("IOException"), run.logged)
+        run.deviceFailure = null
+        run.nudge()
+        assertNotNull(run.scheduler.live.value)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun whereTheAccountLivesIsAskedAtTheStartAndAfterEachSyncThatGoesThrough() = runTest {
+        val run = Run(this, session = null)
+        assertEquals(1, run.located)
+        val cell = object : SyncSession {
+            override val accountId = "a"
+            override val endpoint = "https://api.cell.test"
+            override val wsUrl = "wss://ws.cell.test"
+            override suspend fun idToken(forceRefresh: Boolean): String? = error("Only a real client asks")
+        }
+        // The first sync goes to the default API; the session then moves to the cell, and sync starts over there.
+        run.locate = { if (run.session.value?.endpoint == "https://sync.test") run.session.value = cell }
+        run.session.value = Session("a")
+        runCurrent()
+        assertEquals(listOf("open a", "close a", "open a"), run.events)
+        assertEquals(listOf(0L, 0L), run.syncs)
+        assertEquals("wss://ws.cell.test", run.scheduler.live.value!!.session.wsUrl)
+        val asked = run.located
+        // A failed sync asks nothing; one that goes through asks again, and finds it known.
+        run.fail(RemoteFailure.UNAVAILABLE)
+        run.nudge()
+        assertEquals(asked, run.located)
+        run.sync = { SyncReport() }
+        run.nudge()
+        assertEquals(asked + 1, run.located)
+        assertEquals(listOf("open a", "close a", "open a"), run.events)
     }
 
     @Test fun noLiveSessionWithoutADeviceOrWhileAChoiceIsOpen() = runTest {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -233,8 +234,15 @@ internal class SyncScheduler(
         }
     }
 
-    /** Runs until it is cancelled. A sync under way is cancelled with it, and loses nothing. */
-    suspend fun run() {
+    /**
+     * Runs until it is cancelled. A sync under way is cancelled with it, and loses nothing.
+     *
+     * A session that does not know where its account lives yet asks ([SyncAccounts.locate]) at the start and
+     * after each sync that goes through, outside the syncs: moving the session there starts sync over.
+     */
+    suspend fun run() = coroutineScope {
+        // Every value, the first too: one that is conflated away still leaves the latest to answer.
+        launch { passes.collect { accounts.locate() } }
         combine(accounts.session, pauses, ::Pair).collectLatest { (session, pauses) ->
             turn.withLock { if (pauses.now == 0) run(session) }
         }
@@ -324,6 +332,7 @@ internal class SyncScheduler(
         private var retryAfter = times.retry
         private val syncing = Failures()
         private val looking = Failures()
+        private val registering = Failures()
 
         /** Returns when no later sync of this session can work. */
         suspend fun run() {
@@ -442,10 +451,12 @@ internal class SyncScheduler(
         /** After a sync that went through, this computer is registered: [live] names it. */
         private suspend fun remember() {
             val deviceId = try {
-                client.deviceId()
+                client.deviceId().also { registering.report(null) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                // No nudge socket until the next sync reads it; the log says why, by name only.
+                registering.report(failure)
                 null
             }
             alive.value = deviceId?.let { id -> alive.value?.takeIf { it.session === session && it.deviceId == id } ?: LiveSync(session, id, client) }

@@ -7,7 +7,6 @@ import io.grimoire.reading.sync.NudgeConnector
 import io.grimoire.reading.sync.NudgeTiming
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -58,12 +57,8 @@ internal class DesktopSync(
 
     val status: StateFlow<SyncStatus> get() = scheduler.status
 
-    /**
-     * Runs until it is cancelled. With nobody signed in it only waits. A session that does not know its
-     * cell yet asks for it after each sync that goes through, and the nudge socket follows the session.
-     */
+    /** Runs until it is cancelled. With nobody signed in it only waits. The nudge socket follows the session. */
     suspend fun run() = coroutineScope {
-        launch { scheduler.synced.drop(1).collect { accounts.locate() } }
         nudges?.let {
             launch { it.run() }
             launch { presence.run() }

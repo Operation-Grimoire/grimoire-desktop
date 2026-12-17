@@ -554,6 +554,41 @@ class CloudAuthServiceTest {
         assertEquals(cell, CloudCredentials.decode(store.saved!!).cell)
     }
 
+    @Test fun aCellFoundAfterSignOutIsNeverInstalled() = runBlocking {
+        seed(lifetime = 3600, cell = null)
+        online.set(false)
+        val auth = auth()
+        online.set(true)
+        val answer = CompletableDeferred<SyncBootstrap>()
+        val asked = CompletableDeferred<Unit>()
+        located = { asked.complete(Unit); answer.await() }
+        val lookup = launch(Dispatchers.Default) { auth.locate() }
+        withTimeout(5000) { asked.await() }
+        // Signed out (offline, so no revocation is sent) while the bootstrap is in flight.
+        online.set(false)
+        auth.end("reader")
+        answer.complete(cell)
+        withTimeout(5000) { lookup.join() }
+        assertNull(auth.current())
+        assertNull(store.saved)
+        assertTrue(logged.isEmpty())
+    }
+
+    @Test fun aCellThatCannotBeKeptIsUsedAllTheSame() = runBlocking {
+        seed(lifetime = 3600, cell = null)
+        online.set(false)
+        val auth = auth()
+        val saved = store.saved
+        online.set(true)
+        located = { cell }
+        store.locked = true
+        auth.locate()
+        assertEquals("https://api.eu.example.org", auth.current()!!.endpoint)
+        assertEquals("wss://ws.eu.example.org", auth.current()!!.wsUrl)
+        assertEquals(saved, store.saved)
+        assertEquals(listOf("Cloud sync could not keep the account's cell"), logged)
+    }
+
     @Test fun aKeptCellThatIsNotSafeCountsAsNone() {
         val saved = JSONObject(CloudCredentials("reader", "r@example.org", null, "refresh", "id", 1, cell).encode())
         saved.getJSONObject("cell").put("apiUrl", "http://api.example.org")
