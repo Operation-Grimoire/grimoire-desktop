@@ -14,8 +14,6 @@ import {
   HardDriveDownload,
   Headphones,
   Type,
-  Minus,
-  Plus,
   List,
   Lock,
   Search,
@@ -30,6 +28,7 @@ import {
   Minimize2,
   Info,
   Sparkles,
+  MoreHorizontal,
 } from "lucide-react";
 import type {
   Chapter,
@@ -38,6 +37,7 @@ import type {
   ReaderFont,
   ReaderState,
   ReaderTextAlign,
+  DesktopReaderSettings,
 } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { WindowControls } from "../components/WindowControls";
@@ -47,7 +47,19 @@ import { renderSafeHtml } from "../utils/safeHtml";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
-import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
+import { READER_WIDTH_PX, useDesktopPrefs, type DesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
+import { ToggleSwitch } from "../components/ToggleSwitch";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Slider } from "@/components/ui/slider";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
 import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
 import { readAloudShortcut } from "../utils/readAloudVoices";
 import { t as translate, useI18n, type MessageKey } from "../i18n";
@@ -281,7 +293,6 @@ export function ReaderView({
   const { showToast } = useToast();
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const settingsDialogRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
@@ -381,16 +392,6 @@ export function ReaderView({
       unlistenPromise.then((fn) => fn()).catch(() => {});
     };
   }, []);
-
-  // Move focus into the typography popover when opened and restore focus on close.
-  useEffect(() => {
-    if (!showSettings) return;
-    const opener = document.activeElement as HTMLElement | null;
-    settingsDialogRef.current?.focus();
-    return () => {
-      if (opener?.isConnected) opener.focus();
-    };
-  }, [showSettings]);
 
   useEffect(() => {
     setFindActiveIdx(0);
@@ -755,20 +756,6 @@ export function ReaderView({
         </div>
 
         <div className="flex items-center gap-1">
-          {settings.hideInlineImages && imageOrdinals.length > 0 && (
-            <button
-              type="button"
-              title={allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
-              aria-label={allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
-              onClick={() => {
-                setRevealedImages(allImagesRevealed ? new Set() : new Set(imageOrdinals));
-              }}
-              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${hoverBtnClass}`}
-            >
-              {allImagesRevealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-          )}
-
           <button
             type="button"
             onClick={() => {
@@ -825,62 +812,112 @@ export function ReaderView({
             <List className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            disabled={state.busy}
-            title={ordered[currentIdx]?.read ? t("reader.markUnread") : t("reader.markRead")}
-            aria-label={ordered[currentIdx]?.read ? t("reader.markUnread") : t("reader.markRead")}
-            data-tour="reader-mark-read"
-            onClick={() => {
-              const nextRead = !ordered[currentIdx]?.read;
-              autoMarkedFor.current = chapterKey;
-              void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: nextRead })
-                .then(() => showToast(nextRead ? t("reader.markedRead") : t("reader.markedUnread"), "success"))
-                .catch(() => {});
-            }}
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-55 ${hoverBtnClass}`}
-          >
-            {ordered[currentIdx]?.read ? (
-              <CircleCheck className="h-4 w-4 text-[var(--accent)]" />
-            ) : (
-              <CheckCircle2 className="h-4 w-4 opacity-75" />
-            )}
-          </button>
+          <Popover open={showSettings} onOpenChange={setShowSettings}>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                onClick={() => setShowToc(false)}
+                title={t("reader.typographyShortcut")}
+                aria-label={t("reader.typography")}
+                data-tour="reader-settings"
+                className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
+                  showSettings ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
+                }`}
+              >
+                <Type className="h-3.5 w-3.5" />
+                {t("reader.fontSample")}
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={8}
+              aria-label={t("reader.typography")}
+              // A click on the page closes the panel without also toggling the reader bars.
+              onPointerDownOutside={(e) => {
+                if (scrollRef.current?.contains(e.target as Node)) e.preventDefault();
+              }}
+              className="w-[340px] p-0"
+            >
+              <TypographyPanel
+                settings={settings}
+                desktopPrefs={desktopPrefs}
+                updateDesktopPrefs={updateDesktopPrefs}
+                updateSettings={updateSettings}
+                textAlign={book.readerTextAlign}
+                setAlignment={setAlignment}
+                onHideImagesChange={() => setRevealedImages(new Set())}
+                preview={
+                  <div
+                    dir={textDir}
+                    className="rounded-control border px-3 py-2.5 transition-colors duration-150"
+                    style={{
+                      backgroundColor: palette.bg,
+                      color: palette.fg,
+                      borderColor: palette.border,
+                      fontFamily: FONT_FAMILIES[settings.font],
+                      fontSize: `${Math.min(settings.fontSize, 20)}px`,
+                      lineHeight: settings.lineHeightTimes10 / 10,
+                      textAlign: cssAlign,
+                    }}
+                  >
+                    <p className="line-clamp-2">
+                      {settings.grimoireEasterEgg
+                        ? highlightGrimoireNode(previewSnippet, toggleGrimoireEgg, "prev")
+                        : previewSnippet}
+                    </p>
+                  </div>
+                }
+              />
+            </PopoverContent>
+          </Popover>
 
-          <button
-            type="button"
-            disabled={saved || state.busy || state.offline}
-            onClick={() => {
-              void rpc("download")
-                .then(() => showToast(t("reader.queuedOffline"), "success"))
-                .catch(() => {});
-            }}
-            title={saved ? t("reader.savedOffline") : t("reader.saveOffline")}
-            aria-label={saved ? t("reader.savedOffline") : t("reader.saveOffline")}
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors disabled:opacity-55 ${hoverBtnClass}`}
-          >
-            {saved ? (
-              <HardDriveDownload className="h-4 w-4 text-[var(--accent)]" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShowSettings((v) => !v);
-              setShowToc(false);
-            }}
-            title={t("reader.typographyShortcut")}
-            data-tour="reader-settings"
-            className={`flex h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors ${
-              showSettings ? "bg-[var(--accent-soft)] text-[var(--accent)]" : hoverBtnClass
-            }`}
-          >
-            <Type className="h-3.5 w-3.5" />
-            {t("reader.fontSample")}
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                title={t("reader.moreActions")}
+                aria-label={t("reader.moreActions")}
+                data-tour="reader-mark-read"
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors data-[state=open]:bg-[var(--accent-soft)] data-[state=open]:text-[var(--accent)] ${hoverBtnClass}`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[220px]">
+              <DropdownMenuItem
+                disabled={state.busy}
+                onSelect={() => {
+                  const nextRead = !ordered[currentIdx]?.read;
+                  autoMarkedFor.current = chapterKey;
+                  void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: nextRead })
+                    .then(() => showToast(nextRead ? t("reader.markedRead") : t("reader.markedUnread"), "success"))
+                    .catch(() => {});
+                }}
+              >
+                {ordered[currentIdx]?.read ? <CircleCheck className="text-accent" /> : <CheckCircle2 />}
+                {ordered[currentIdx]?.read ? t("reader.markUnread") : t("reader.markRead")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={saved || state.busy || state.offline}
+                onSelect={() => {
+                  void rpc("download")
+                    .then(() => showToast(t("reader.queuedOffline"), "success"))
+                    .catch(() => {});
+                }}
+              >
+                {saved ? <HardDriveDownload className="text-accent" /> : <Download />}
+                {saved ? t("reader.savedOffline") : t("reader.saveOffline")}
+              </DropdownMenuItem>
+              {settings.hideInlineImages && imageOrdinals.length > 0 && (
+                <DropdownMenuItem
+                  onSelect={() => setRevealedImages(allImagesRevealed ? new Set() : new Set(imageOrdinals))}
+                >
+                  {allImagesRevealed ? <EyeOff /> : <Eye />}
+                  {allImagesRevealed ? t("reader.hideImages") : t("reader.revealImages")}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
 
           <button
             type="button"
@@ -969,282 +1006,6 @@ export function ReaderView({
           >
             <X className="h-3.5 w-3.5" />
           </button>
-        </div>
-      )}
-
-      {/* Typography & reader settings popover with live chapter preview */}
-      {showSettings && (
-        <div
-          ref={settingsDialogRef}
-          role="dialog"
-          aria-label={t("reader.typography")}
-          tabIndex={-1}
-          className="absolute right-5 top-[60px] z-30 max-h-[calc(100vh-80px)] w-[356px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 text-[var(--text-primary)] shadow-2xl outline-none animate-modal-enter"
-        >
-          {/* Pinned live chapter preview card matching Android ReaderPreviewCard */}
-          <div
-            dir={textDir}
-            className="mb-4 rounded-xl border px-3.5 py-3 transition-colors duration-150"
-            style={{
-              backgroundColor: palette.bg,
-              color: palette.fg,
-              borderColor: palette.border,
-              fontFamily: FONT_FAMILIES[settings.font],
-              fontSize: `${Math.min(settings.fontSize, 20)}px`,
-              lineHeight: settings.lineHeightTimes10 / 10,
-              textAlign: cssAlign,
-            }}
-          >
-            <p className="line-clamp-3">
-              {settings.grimoireEasterEgg
-                ? highlightGrimoireNode(previewSnippet, toggleGrimoireEgg, "prev")
-                : previewSnippet}
-            </p>
-          </div>
-
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t("onboarding.theme")}
-          </div>
-          <div className="mt-2 grid grid-cols-5 gap-1.5">
-            <button
-              type="button"
-              onClick={() => updateSettings({ colorTheme: "" })}
-              className={`flex h-9 items-center justify-center rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11.5px] font-medium text-[var(--text-primary)] transition-transform active:scale-95 ${
-                settings.colorTheme === null ? "ring-2 ring-[var(--accent)]" : ""
-              }`}
-            >
-              {t("settings.auto")}
-            </button>
-            {(["LIGHT", "SEPIA", "DARK", "BLACK"] as ReaderColorTheme[]).map((theme) => {
-              const th = READER_THEMES[theme];
-              const active = settings.colorTheme === theme;
-              return (
-                <button
-                  key={theme}
-                  type="button"
-                  onClick={() => updateSettings({ colorTheme: theme })}
-                  className={`flex h-9 items-center justify-center rounded-lg border text-[11.5px] font-medium transition-transform active:scale-95 ${
-                    active ? "ring-2 ring-[var(--accent)]" : ""
-                  }`}
-                  style={{ backgroundColor: th.bg, color: th.fg, borderColor: th.border }}
-                >
-                  {t(READER_THEME_LABELS[theme])}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t("settings.typeface")}
-          </div>
-          <div className="mt-2 grid grid-cols-3 gap-1.5">
-            {(
-              [
-                ["DEFAULT", "settings.fontSans"],
-                ["SERIF", "settings.fontSerif"],
-                ["MONOSPACE", "settings.fontMono"],
-              ] as [ReaderFont, MessageKey][]
-            ).map(([f, label]) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => updateSettings({ font: f })}
-                style={{ fontFamily: FONT_FAMILIES[f] }}
-                className={`h-8 rounded-lg border text-[12.5px] font-medium transition-colors ${
-                  settings.font === f
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {t(label)}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t("settings.readingWidth")}
-          </div>
-          <div className="mt-2 grid grid-cols-4 gap-1.5">
-            {(Object.keys(READER_WIDTH_PX) as ReaderWidthPreset[]).map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                onClick={() => updateDesktopPrefs({ readerWidth: preset })}
-                className={`h-8 rounded-lg border text-[11.5px] font-medium transition-colors ${
-                  desktopPrefs.readerWidth === preset
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {t(READER_WIDTH_PX[preset].label)}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t("reader.alignmentNovel")}
-          </div>
-          <div className="mt-2 grid grid-cols-5 gap-1">
-            {(
-              [
-                ["AUTO", t("settings.auto"), null],
-                ["LEFT", t("settings.alignLeft"), AlignLeft],
-                ["CENTER", t("settings.alignCenter"), AlignCenter],
-                ["RIGHT", t("settings.alignRight"), AlignRight],
-                ["JUSTIFY", t("settings.alignJustify"), AlignJustify],
-              ] as const
-            ).map(([a, label, Icon]) => (
-              <button
-                key={a}
-                type="button"
-                title={label}
-                onClick={() => setAlignment(a)}
-                className={`flex h-8 items-center justify-center rounded-lg border text-[11px] font-medium transition-colors ${
-                  book.readerTextAlign === a
-                    ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                {Icon ? <Icon className="h-3.5 w-3.5" /> : label}
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 flex flex-col gap-3">
-            <Stepper
-              label={t("settings.fontSize")}
-              value={`${settings.fontSize}px`}
-              onDec={() => updateSettings({ fontSize: Math.max(12, settings.fontSize - 1) })}
-              onInc={() => updateSettings({ fontSize: Math.min(32, settings.fontSize + 1) })}
-            />
-            <Stepper
-              label={t("settings.lineHeight")}
-              value={(settings.lineHeightTimes10 / 10).toFixed(1)}
-              onDec={() =>
-                updateSettings({ lineHeightTimes10: Math.max(10, settings.lineHeightTimes10 - 1) })
-              }
-              onInc={() =>
-                updateSettings({ lineHeightTimes10: Math.min(30, settings.lineHeightTimes10 + 1) })
-              }
-            />
-            <Stepper
-              label={t("settings.paragraphSpacing")}
-              value={`${settings.paragraphSpacing}px`}
-              onDec={() =>
-                updateSettings({ paragraphSpacing: Math.max(0, settings.paragraphSpacing - 2) })
-              }
-              onInc={() =>
-                updateSettings({ paragraphSpacing: Math.min(32, settings.paragraphSpacing + 2) })
-              }
-            />
-          </div>
-
-          <div className="mt-4 border-t border-[var(--border-hairline)] pt-3">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              {t("settings.autoMark")}
-            </div>
-            <div className="mt-2 grid grid-cols-3 gap-1">
-              {(
-                [
-                  ["PERCENT", `${settings.markAsReadThreshold}%`],
-                  ["PARAGRAPHS_FROM_END", t("settings.markNearEnd")],
-                  ["AT_END", t("settings.markAtEnd")],
-                ] as [MarkAsReadStrategy, string][]
-              ).map(([s, label]) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => updateSettings({ markAsReadStrategy: s })}
-                  className={`h-8 rounded-lg border text-[11px] font-medium transition-colors ${
-                    settings.markAsReadStrategy === s
-                      ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {settings.markAsReadStrategy === "PERCENT" && (
-            <div className="mt-2.5">
-              <Stepper
-                label={t("settings.readThreshold")}
-                value={`${settings.markAsReadThreshold}%`}
-                onDec={() =>
-                  updateSettings({ markAsReadThreshold: Math.max(50, settings.markAsReadThreshold - 5) })
-                }
-                onInc={() =>
-                  updateSettings({ markAsReadThreshold: Math.min(100, settings.markAsReadThreshold + 5) })
-                }
-              />
-            </div>
-          )}
-
-          {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
-            <div className="mt-2.5">
-              <Stepper
-                label={t("settings.paragraphsFromEnd")}
-                value={String(settings.markAsReadParagraphsFromEnd)}
-                onDec={() =>
-                  updateSettings({
-                    markAsReadParagraphsFromEnd: Math.max(0, settings.markAsReadParagraphsFromEnd - 1),
-                  })
-                }
-                onInc={() =>
-                  updateSettings({
-                    markAsReadParagraphsFromEnd: Math.min(20, settings.markAsReadParagraphsFromEnd + 1),
-                  })
-                }
-              />
-            </div>
-          )}
-
-          <div className="mt-3.5 flex flex-col gap-2 border-t border-[var(--border-hairline)] pt-3 text-[12px] text-[var(--text-secondary)]">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={settings.hideInlineImages}
-                className="accent-[var(--accent)]"
-                onChange={(e) => {
-                  setRevealedImages(new Set());
-                  updateSettings({ hideInlineImages: e.target.checked });
-                }}
-              />
-              {t("reader.hideImagesPrivacy")}
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={settings.grimoireEasterEgg}
-                className="accent-[var(--accent)]"
-                onChange={(e) => updateSettings({ grimoireEasterEgg: e.target.checked })}
-              />
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" />
-              {t("settings.shimmer")}
-            </label>
-            <div className="mt-0.5 flex items-center justify-between">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={settings.showChapterPercent}
-                  onChange={(e) => updateSettings({ showChapterPercent: e.target.checked })}
-                  className="accent-[var(--accent)]"
-                />
-                {t("reader.showChapterPercent")}
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={settings.showBookPercent}
-                  onChange={(e) => updateSettings({ showBookPercent: e.target.checked })}
-                  className="accent-[var(--accent)]"
-                />
-                {t("reader.showBookPercent")}
-              </label>
-            </div>
-          </div>
         </div>
       )}
 
@@ -1571,40 +1332,322 @@ function TocDrawer({
   );
 }
 
-function Stepper({
-  label,
-  value,
-  onDec,
-  onInc,
+type TypographyTab = "text" | "layout" | "behavior";
+/** The last tab used, so T reopens where the reader left off. */
+let lastTypographyTab: TypographyTab = "text";
+
+const SECTION_LABEL = "text-caption font-semibold uppercase tracking-wider text-faint";
+const CHOICE =
+  "flex h-8 items-center justify-center rounded-control border text-meta font-medium transition-colors";
+const CHOICE_ON = "border-accent bg-accent-soft text-accent";
+const CHOICE_OFF = "border-border bg-surface text-muted-foreground hover:text-foreground";
+
+/** Typography and reader behaviour, split into tabs so the panel stays short and the page stays visible. */
+function TypographyPanel({
+  settings,
+  desktopPrefs,
+  updateDesktopPrefs,
+  updateSettings,
+  textAlign,
+  setAlignment,
+  onHideImagesChange,
+  preview,
 }: {
-  label: string;
-  value: string;
-  onDec: () => void;
-  onInc: () => void;
+  settings: DesktopReaderSettings;
+  desktopPrefs: DesktopPrefs;
+  updateDesktopPrefs: (patch: Partial<DesktopPrefs>) => void;
+  updateSettings: (patch: Record<string, unknown>) => void;
+  textAlign: ReaderTextAlign;
+  setAlignment: (align: ReaderTextAlign) => void;
+  onHideImagesChange: () => void;
+  preview: React.ReactNode;
 }) {
   const { t } = useI18n();
+  const [tab, setTab] = useState<TypographyTab>(lastTypographyTab);
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-[12.5px] text-[var(--text-secondary)]">{label}</span>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-label={t("settings.decreaseNamed", { name: label })}
-          onClick={onDec}
-          className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-        >
-          <Minus className="h-3 w-3" />
-        </button>
-        <span className="w-12 text-center text-[12.5px] font-medium tabular-nums">{value}</span>
-        <button
-          type="button"
-          aria-label={t("settings.increaseNamed", { name: label })}
-          onClick={onInc}
-          className="flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-        >
-          <Plus className="h-3 w-3" />
-        </button>
+    <Tabs
+      value={tab}
+      onValueChange={(value) => {
+        lastTypographyTab = value as TypographyTab;
+        setTab(value as TypographyTab);
+      }}
+      className="gap-0"
+    >
+      <div className="flex flex-col gap-3 border-b border-border p-3">
+        {preview}
+        <TabsList className="grid w-full grid-cols-3">
+          <TabsTrigger value="text">{t("reader.tabText")}</TabsTrigger>
+          <TabsTrigger value="layout">{t("reader.tabLayout")}</TabsTrigger>
+          <TabsTrigger value="behavior">{t("reader.tabBehavior")}</TabsTrigger>
+        </TabsList>
       </div>
+
+      <TabsContent value="text" className="flex flex-col gap-4 p-4">
+        <div>
+          <div className={SECTION_LABEL}>{t("onboarding.theme")}</div>
+          <div className="mt-2 grid grid-cols-5 gap-1.5">
+            <button
+              type="button"
+              aria-pressed={settings.colorTheme === null}
+              onClick={() => updateSettings({ colorTheme: "" })}
+              className={cn(
+                "flex h-9 items-center justify-center rounded-control border border-border-strong bg-surface text-caption font-medium text-foreground transition-transform active:scale-95",
+                settings.colorTheme === null && "ring-2 ring-accent",
+              )}
+            >
+              {t("settings.auto")}
+            </button>
+            {(["LIGHT", "SEPIA", "DARK", "BLACK"] as ReaderColorTheme[]).map((theme) => {
+              const th = READER_THEMES[theme];
+              const active = settings.colorTheme === theme;
+              return (
+                <button
+                  key={theme}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => updateSettings({ colorTheme: theme })}
+                  className={cn(
+                    "flex h-9 items-center justify-center rounded-control border text-caption font-medium transition-transform active:scale-95",
+                    active && "ring-2 ring-accent",
+                  )}
+                  style={{ backgroundColor: th.bg, color: th.fg, borderColor: th.border }}
+                >
+                  {t(READER_THEME_LABELS[theme])}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <div className={SECTION_LABEL}>{t("settings.typeface")}</div>
+          <div className="mt-2 grid grid-cols-3 gap-1.5">
+            {(
+              [
+                ["DEFAULT", "settings.fontSans"],
+                ["SERIF", "settings.fontSerif"],
+                ["MONOSPACE", "settings.fontMono"],
+              ] as [ReaderFont, MessageKey][]
+            ).map(([f, label]) => (
+              <button
+                key={f}
+                type="button"
+                aria-pressed={settings.font === f}
+                onClick={() => updateSettings({ font: f })}
+                style={{ fontFamily: FONT_FAMILIES[f] }}
+                className={cn(CHOICE, settings.font === f ? CHOICE_ON : CHOICE_OFF)}
+              >
+                {t(label)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <LiveSlider
+          label={t("settings.fontSize")}
+          format={(v) => `${v}px`}
+          min={12}
+          max={32}
+          step={1}
+          value={settings.fontSize}
+          onChange={(fontSize) => updateSettings({ fontSize })}
+        />
+        <LiveSlider
+          label={t("settings.lineHeight")}
+          format={(v) => (v / 10).toFixed(1)}
+          min={10}
+          max={30}
+          step={1}
+          value={settings.lineHeightTimes10}
+          onChange={(lineHeightTimes10) => updateSettings({ lineHeightTimes10 })}
+        />
+        <LiveSlider
+          label={t("settings.paragraphSpacing")}
+          format={(v) => `${v}px`}
+          min={0}
+          max={32}
+          step={2}
+          value={settings.paragraphSpacing}
+          onChange={(paragraphSpacing) => updateSettings({ paragraphSpacing })}
+        />
+      </TabsContent>
+
+      <TabsContent value="layout" className="flex flex-col gap-4 p-4">
+        <div>
+          <div className={SECTION_LABEL}>{t("settings.readingWidth")}</div>
+          <ToggleGroup
+            type="single"
+            aria-label={t("settings.readingWidth")}
+            value={desktopPrefs.readerWidth}
+            onValueChange={(value) => value && updateDesktopPrefs({ readerWidth: value as ReaderWidthPreset })}
+            className="mt-2 grid w-full grid-cols-4"
+          >
+            {(Object.keys(READER_WIDTH_PX) as ReaderWidthPreset[]).map((preset) => (
+              <ToggleGroupItem key={preset} value={preset}>
+                {t(READER_WIDTH_PX[preset].label)}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+
+        <div>
+          <div className={SECTION_LABEL}>{t("reader.alignmentNovel")}</div>
+          <ToggleGroup
+            type="single"
+            aria-label={t("reader.alignmentNovel")}
+            value={textAlign}
+            onValueChange={(value) => value && setAlignment(value as ReaderTextAlign)}
+            className="mt-2 grid w-full grid-cols-5"
+          >
+            {(
+              [
+                ["AUTO", t("settings.auto"), null],
+                ["LEFT", t("settings.alignLeft"), AlignLeft],
+                ["CENTER", t("settings.alignCenter"), AlignCenter],
+                ["RIGHT", t("settings.alignRight"), AlignRight],
+                ["JUSTIFY", t("settings.alignJustify"), AlignJustify],
+              ] as const
+            ).map(([a, label, Icon]) => (
+              <ToggleGroupItem key={a} value={a} aria-label={label}>
+                {Icon ? <Icon /> : label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+      </TabsContent>
+
+      <TabsContent value="behavior" className="flex flex-col gap-4 p-4">
+        <div>
+          <div className={SECTION_LABEL}>{t("settings.autoMark")}</div>
+          <ToggleGroup
+            type="single"
+            aria-label={t("settings.autoMarkStrategy")}
+            value={settings.markAsReadStrategy}
+            onValueChange={(value) => value && updateSettings({ markAsReadStrategy: value as MarkAsReadStrategy })}
+            className="mt-2 grid w-full grid-cols-3"
+          >
+            <ToggleGroupItem value="PERCENT">{`${settings.markAsReadThreshold}%`}</ToggleGroupItem>
+            <ToggleGroupItem value="PARAGRAPHS_FROM_END">{t("settings.markNearEnd")}</ToggleGroupItem>
+            <ToggleGroupItem value="AT_END">{t("settings.markAtEnd")}</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+
+        {settings.markAsReadStrategy === "PERCENT" && (
+          <LiveSlider
+            label={t("settings.readThreshold")}
+            format={(v) => `${v}%`}
+            min={50}
+            max={100}
+            step={5}
+            value={settings.markAsReadThreshold}
+            onChange={(markAsReadThreshold) => updateSettings({ markAsReadThreshold })}
+          />
+        )}
+        {settings.markAsReadStrategy === "PARAGRAPHS_FROM_END" && (
+          <LiveSlider
+            label={t("settings.paragraphsFromEnd")}
+            format={String}
+            min={0}
+            max={20}
+            step={1}
+            value={settings.markAsReadParagraphsFromEnd}
+            onChange={(markAsReadParagraphsFromEnd) => updateSettings({ markAsReadParagraphsFromEnd })}
+          />
+        )}
+
+        <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+          <SwitchRow
+            label={t("reader.showChapterPercent")}
+            checked={settings.showChapterPercent}
+            onChange={(showChapterPercent) => updateSettings({ showChapterPercent })}
+          />
+          <SwitchRow
+            label={t("reader.showBookPercent")}
+            checked={settings.showBookPercent}
+            onChange={(showBookPercent) => updateSettings({ showBookPercent })}
+          />
+          <SwitchRow
+            label={t("reader.hideImagesPrivacy")}
+            checked={settings.hideInlineImages}
+            onChange={(hideInlineImages) => {
+              onHideImagesChange();
+              updateSettings({ hideInlineImages });
+            }}
+          />
+          <SwitchRow
+            label={
+              <span className="inline-flex items-center gap-1.5">
+                <Sparkles className="size-3.5 text-accent" />
+                {t("settings.shimmer")}
+              </span>
+            }
+            ariaLabel={t("settings.shimmer")}
+            checked={settings.grimoireEasterEgg}
+            onChange={(grimoireEasterEgg) => updateSettings({ grimoireEasterEgg })}
+          />
+        </div>
+      </TabsContent>
+    </Tabs>
+  );
+}
+
+function SwitchRow({
+  label,
+  ariaLabel,
+  checked,
+  onChange,
+}: {
+  label: React.ReactNode;
+  ariaLabel?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 text-meta text-muted-foreground">
+      <span>{label}</span>
+      <ToggleSwitch label={ariaLabel ?? String(label)} checked={checked} onChange={onChange} />
+    </div>
+  );
+}
+
+/** A labelled slider that moves smoothly while the saved value catches up with each step. */
+function LiveSlider({
+  label,
+  format,
+  min,
+  max,
+  step,
+  value,
+  onChange,
+}: {
+  label: string;
+  format: (value: number) => string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? value;
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between text-meta">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-medium tabular-nums text-foreground">{format(shown)}</span>
+      </div>
+      <Slider
+        aria-label={label}
+        min={min}
+        max={max}
+        step={step}
+        value={[shown]}
+        onValueChange={([next]) => {
+          setDraft(next);
+          if (next !== shown) onChange(next);
+        }}
+        onValueCommit={() => setDraft(null)}
+      />
     </div>
   );
 }

@@ -1,15 +1,20 @@
-import { useEffect, useRef, useState } from "react";
-import { Headphones, Minus, Pause, Play, Plus, SkipBack, SkipForward, SlidersHorizontal, Square, Volume2, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Headphones, Minus, Pause, Play, Plus, Settings2, SkipBack, SkipForward, Square, Volume2, X } from "lucide-react";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { readAloud, toggleVoicePreview, useReadAloud, useSpeechVoices } from "../utils/readAloudRuntime";
 import { clampPitch, TTS_PITCH, TTS_RATES, voicePatch } from "../utils/readAloudVoices";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { useToast } from "./Toast";
 import { VoiceSelect } from "./VoiceSelect";
+import { IconButton } from "@/components/ui/icon-button";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Slider } from "@/components/ui/slider";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
 
-const iconButton =
-  "flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] disabled:opacity-30";
+const RATE_MIN = TTS_RATES[0];
+const RATE_MAX = TTS_RATES[TTS_RATES.length - 1];
 
 /** Floating read-aloud player. App renders it, so it stays up while the next chapter loads. */
 export function ReadAloudBar({ lang }: { lang: string }) {
@@ -19,9 +24,6 @@ export function ReadAloudBar({ lang }: { lang: string }) {
   const [prefs, updatePrefs] = useDesktopPrefs();
   const { showToast } = useToast();
   const [showOptions, setShowOptions] = useState(false);
-  const barRef = useRef<HTMLDivElement>(null);
-  const optionsRef = useRef<HTMLDivElement>(null);
-  const optionsButtonRef = useRef<HTMLButtonElement>(null);
 
   const open = Boolean(snapshot?.open);
   const error = snapshot?.error ?? null;
@@ -37,28 +39,6 @@ export function ReadAloudBar({ lang }: { lang: string }) {
     if (!open) setShowOptions(false);
   }, [open]);
 
-  useEffect(() => {
-    if (!showOptions) return;
-    optionsRef.current?.focus();
-    const onPointerDown = (e: PointerEvent) => {
-      if (!barRef.current?.contains(e.target as Node)) setShowOptions(false);
-    };
-    // Capture: the reader and the app would otherwise take Escape as "go back".
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      setShowOptions(false);
-      optionsButtonRef.current?.focus();
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [showOptions]);
-
   if (!readAloud || !snapshot?.open) return null;
   const controller = readAloud;
   const { phase, index, chapter, previewKey } = snapshot;
@@ -66,95 +46,70 @@ export function ReadAloudBar({ lang }: { lang: string }) {
   const loading = phase === "loading" || !chapter;
   const active = phase === "playing" || phase === "loading";
   const previewing = previewKey === "reader";
+  const rate = Math.min(RATE_MAX, Math.max(RATE_MIN, prefs.ttsRate));
 
   return (
     <div
-      ref={barRef}
       role="region"
       aria-label={t("readAloud.controls")}
-      className="fixed bottom-5 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2 text-[12px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+      className="fixed bottom-5 start-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-dialog border border-border-strong bg-popover py-1.5 ps-3.5 pe-2 text-meta text-popover-foreground shadow-popover animate-pop-in rtl:translate-x-1/2"
     >
-      {showOptions && (
-        <div
-          ref={optionsRef}
-          role="dialog"
-          aria-label={t("readAloud.options")}
-          tabIndex={-1}
-          className="absolute bottom-[calc(100%+8px)] right-0 flex w-[290px] flex-col gap-3 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl outline-none"
-        >
-          <PitchStepper value={prefs.ttsPitch} onChange={(ttsPitch) => updatePrefs({ ttsPitch })} />
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[12.5px] text-[var(--text-secondary)]">{t("readAloud.autoAdvance")}</span>
-            <ToggleSwitch
-              label={t("readAloud.autoAdvance")}
-              checked={prefs.ttsAutoAdvance}
-              onChange={(ttsAutoAdvance) => updatePrefs({ ttsAutoAdvance })}
-            />
-          </div>
-          <PreviewButton active={previewing} onClick={() => toggleVoicePreview("reader", lang)} />
-        </div>
-      )}
-
-      <Headphones className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-      <div className="flex items-center gap-1">
-        <button
-          type="button"
+      <Headphones className="size-4 shrink-0 text-accent" />
+      <div className="flex items-center gap-0.5">
+        <IconButton
+          size="sm"
+          side="top"
           disabled={loading || index <= 0}
-          aria-label={t("readAloud.previousParagraph")}
-          title={t("readAloud.previousParagraphKey")}
+          label={t("readAloud.previousParagraph")}
+          tooltip={t("readAloud.previousParagraphKey")}
           onClick={() => controller.step(-1)}
-          className={iconButton}
+          className="rounded-full"
         >
-          <SkipBack className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={!loading && count === 0}
-          aria-label={active ? t("readAloud.pause") : phase === "paused" ? t("readAloud.resume") : t("readAloud.start")}
-          title={active ? t("readAloud.pauseKey") : phase === "paused" ? t("readAloud.resumeKey") : t("readAloud.playKey")}
-          onClick={() => controller.toggle()}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
-          {active ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5 fill-current pl-0.5" />}
-        </button>
-        <button
-          type="button"
+          <SkipBack className="rtl:-scale-x-100" />
+        </IconButton>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              disabled={!loading && count === 0}
+              aria-label={active ? t("readAloud.pause") : phase === "paused" ? t("readAloud.resume") : t("readAloud.start")}
+              onClick={() => controller.toggle()}
+              className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-40"
+            >
+              {active ? <Pause className="size-3.5" /> : <Play className="size-3.5 fill-current ps-0.5" />}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="top">
+            {active ? t("readAloud.pauseKey") : phase === "paused" ? t("readAloud.resumeKey") : t("readAloud.playKey")}
+          </TooltipContent>
+        </Tooltip>
+        <IconButton
+          size="sm"
+          side="top"
           disabled={loading || index + 1 >= count}
-          aria-label={t("readAloud.nextParagraph")}
-          title={t("readAloud.nextParagraphKey")}
+          label={t("readAloud.nextParagraph")}
+          tooltip={t("readAloud.nextParagraphKey")}
           onClick={() => controller.step(1)}
-          className={iconButton}
+          className="rounded-full"
         >
-          <SkipForward className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
+          <SkipForward className="rtl:-scale-x-100" />
+        </IconButton>
+        <IconButton
+          size="sm"
+          side="top"
           disabled={phase === "idle"}
-          aria-label={t("readAloud.stopAria")}
-          title={t("readAloud.stop")}
+          label={t("readAloud.stopAria")}
+          tooltip={t("readAloud.stop")}
           onClick={() => controller.stop()}
-          className={iconButton}
+          className="rounded-full"
         >
-          <Square className="h-3 w-3 fill-current" />
-        </button>
+          <Square className="size-3 fill-current" />
+        </IconButton>
       </div>
 
-      <span role="status" className="whitespace-nowrap text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+      <span role="status" className="whitespace-nowrap text-caption tabular-nums text-muted-foreground">
         {loading ? t("common.loading") : count > 0 ? t("readAloud.paragraphProgress", { current: index + 1, total: count }) : t("readAloud.noText")}
       </span>
-
-      <select
-        aria-label={t("readAloud.speed")}
-        value={prefs.ttsRate}
-        onChange={(e) => updatePrefs({ ttsRate: Number(e.target.value) })}
-        className="h-7 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2 text-[11.5px] tabular-nums text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none"
-      >
-        {TTS_RATES.map((r) => (
-          <option key={r} value={r} className="bg-[var(--bg-canvas)]">
-            {r}×
-          </option>
-        ))}
-      </select>
 
       {voices.length > 0 && (
         <VoiceSelect
@@ -168,39 +123,93 @@ export function ReadAloudBar({ lang }: { lang: string }) {
         />
       )}
 
-      <button
-        ref={optionsButtonRef}
-        type="button"
-        aria-label={t("readAloud.options")}
-        title={t("readAloud.optionsHint")}
-        aria-expanded={showOptions}
-        onClick={() => setShowOptions((v) => !v)}
-        className={showOptions ? `${iconButton} bg-[var(--accent-soft)] text-[var(--accent)]` : iconButton}
-      >
-        <SlidersHorizontal className="h-3.5 w-3.5" />
-      </button>
+      <Popover open={showOptions} onOpenChange={setShowOptions}>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label={t("readAloud.options")}
+                className={cn(
+                  "flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-highlight hover:text-foreground",
+                  showOptions && "bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent",
+                )}
+              >
+                <Settings2 className="size-3.5" />
+              </button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="top">{t("readAloud.optionsHint")}</TooltipContent>
+        </Tooltip>
+        <PopoverContent
+          side="top"
+          align="end"
+          sideOffset={10}
+          aria-label={t("readAloud.options")}
+          className="flex w-[290px] flex-col gap-4 p-4"
+        >
+          <SliderRow
+            label={t("readAloud.speed")}
+            value={`${rate.toFixed(2)}×`}
+            slider={
+              <Slider
+                aria-label={t("readAloud.speed")}
+                min={RATE_MIN}
+                max={RATE_MAX}
+                step={0.25}
+                value={[rate]}
+                onValueChange={([ttsRate]) => updatePrefs({ ttsRate })}
+              />
+            }
+          />
+          <SliderRow
+            label={t("readAloud.pitch")}
+            value={`${prefs.ttsPitch.toFixed(2)}×`}
+            slider={
+              <Slider
+                aria-label={t("readAloud.pitch")}
+                min={TTS_PITCH.min}
+                max={TTS_PITCH.max}
+                step={TTS_PITCH.step}
+                value={[prefs.ttsPitch]}
+                onValueChange={([pitch]) => updatePrefs({ ttsPitch: clampPitch(pitch) })}
+              />
+            }
+          />
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-meta text-muted-foreground">{t("readAloud.autoAdvance")}</span>
+            <ToggleSwitch
+              label={t("readAloud.autoAdvance")}
+              checked={prefs.ttsAutoAdvance}
+              onChange={(ttsAutoAdvance) => updatePrefs({ ttsAutoAdvance })}
+            />
+          </div>
+          <PreviewButton active={previewing} onClick={() => toggleVoicePreview("reader", lang)} />
+        </PopoverContent>
+      </Popover>
 
-      <button
-        type="button"
-        aria-label={t("readAloud.close")}
-        title={t("readAloud.closeKey")}
+      <IconButton
+        size="sm"
+        side="top"
+        label={t("readAloud.close")}
+        tooltip={t("readAloud.closeKey")}
         onClick={() => controller.close()}
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+        className="rounded-full text-faint"
       >
-        <X className="h-3.5 w-3.5" />
-      </button>
+        <X />
+      </IconButton>
     </div>
   );
 }
 
-function PitchStepper({ value, onChange }: { value: number; onChange: (pitch: number) => void }) {
-  const { t } = useI18n();
-  const button =
-    "flex h-7 w-7 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)] transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-30";
+function SliderRow({ label, value, slider }: { label: string; value: string; slider: ReactNode }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-[12.5px] text-[var(--text-secondary)]">{t("readAloud.pitch")}</span>
-      <PitchControls value={value} onChange={onChange} buttonClass={button} />
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between text-meta">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-medium tabular-nums text-foreground">{value}</span>
+      </div>
+      {slider}
     </div>
   );
 }

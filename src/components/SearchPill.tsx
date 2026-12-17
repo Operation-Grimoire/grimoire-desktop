@@ -1,6 +1,7 @@
 import { forwardRef } from "react";
 import { Search, X } from "lucide-react";
 import { useI18n } from "../i18n";
+import { cn } from "@/lib/utils";
 
 interface SearchPillProps {
   value: string;
@@ -19,7 +20,10 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
     return (
       <div
         data-tour={tourTarget}
-        className={`flex h-9 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 transition-colors focus-within:border-[var(--accent)]/60 ${className}`}
+        className={cn(
+          "flex h-9 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 transition-colors focus-within:border-[var(--accent)]/60",
+          className,
+        )}
       >
         <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
         <input

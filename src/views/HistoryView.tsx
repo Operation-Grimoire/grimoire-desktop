@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { BookOpen, ChevronDown, ChevronRight, Compass, EyeOff, History, Play, SearchX, Trash2 } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, Compass, EyeOff, History, MoreHorizontal, Play, SearchX, Trash2 } from "lucide-react";
 import type { HistoryEntry, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -10,6 +10,14 @@ import { CoverImage } from "../components/CoverImage";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { t as translate, useI18n } from "../i18n";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { browsingKey, removeBrowsingEntries, useBrowsingHistory, visibleBrowsingEntries, type BrowsingEntry } from "../utils/browsingHistory";
 
 type HistoryTab = "READING" | "BROWSING";
@@ -111,6 +119,8 @@ export function HistoryView({
     [filteredHistory, lang],
   );
 
+  const hasItems = (tab === "READING" ? state.history.length : visibleBrowsing.length) > 0;
+
   const toggleDay = (day: string) => {
     setCollapsedDays((prev) => {
       const next = new Set(prev);
@@ -123,235 +133,208 @@ export function HistoryView({
   return (
     <div className="flex h-full flex-col">
       <HeaderBar
-        left={
-          <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+        title={
+          <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
             {t("history.title")}
           </h1>
         }
-        right={
-          <div className="flex items-center gap-2">
-            {(tab === "READING" ? state.history.length : visibleBrowsing.length) > 0 && (
-              <>
-                <SearchPill
-                  value={query}
-                  onChange={setQuery}
-                  placeholder={t("history.searchPlaceholder")}
-                  ariaLabel={tab === "READING" ? t("history.searchReading") : t("history.searchBrowsing")}
-                  className="w-[210px]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--danger)]"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t("history.clearAll")}
-                </button>
-              </>
-            )}
-          </div>
+        search={
+          hasItems ? (
+            <SearchPill
+              value={query}
+              onChange={setQuery}
+              placeholder={t("history.searchPlaceholder")}
+              ariaLabel={tab === "READING" ? t("history.searchReading") : t("history.searchBrowsing")}
+              className="h-8 w-[220px]"
+            />
+          ) : undefined
         }
-      />
-
-      <div
-        role="tablist"
-        aria-label={t("history.tabs")}
-        className="flex items-center gap-1.5 border-b border-[var(--border-hairline)] px-6 py-2"
-      >
-        {([
-          ["READING", t("history.reading"), state.history.length],
-          ["BROWSING", t("history.browsing"), visibleBrowsing.length],
-        ] as const).map(([key, label, count]) => (
-          <button
-            key={key}
-            id={`history-tab-${key}`}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            aria-controls="history-panel"
-            tabIndex={tab === key ? 0 : -1}
-            onClick={() => selectTab(key)}
-            onKeyDown={(e) => {
-              // Two tabs: every arrow, Home and End moves to the other one.
-              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-              e.preventDefault();
-              const next = e.key === "Home" ? "READING" : e.key === "End" ? "BROWSING" : key === "READING" ? "BROWSING" : "READING";
-              selectTab(next);
-              document.getElementById(`history-tab-${next}`)?.focus();
-            }}
-            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
-              tab === key
-                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <span>{label}</span>
-            <span className="text-[10.5px] opacity-70 tabular-nums">{count}</span>
-          </button>
-        ))}
-      </div>
-
-      <div
-        ref={scrollRef}
-        id="history-panel"
-        role="tabpanel"
-        aria-labelledby={`history-tab-${tab}`}
-        className="flex-1 overflow-y-auto animate-view-enter"
-      >
-        <div className="mx-auto max-w-[780px] px-6 py-5">
-          {/* Recording / Incognito toggle card */}
-          <div
-            className={`flex items-center justify-between gap-4 rounded-xl border px-4 py-3.5 transition-colors ${
-              state.historyRecording
-                ? "border-[var(--border-hairline)] bg-[var(--bg-surface)]/70"
-                : "border-[var(--warn)]/35 bg-[var(--warn-soft)]/50"
-            }`}
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              {!state.historyRecording && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--warn-soft)] text-[var(--warn)]">
-                  <EyeOff className="h-4 w-4" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-medium text-[var(--text-primary)]">
-                  {state.historyRecording ? t("history.record") : t("history.incognitoActive")}
-                </div>
-                <div className="text-[12px] text-[var(--text-secondary)]">
-                  {state.historyRecording
-                    ? t("history.recordHint")
-                    : t("history.pausedHint")}
-                </div>
-              </div>
-            </div>
+        actions={
+          <label className="flex h-8 cursor-default items-center gap-2 rounded-control px-2 text-meta text-muted-foreground">
+            {t("history.recordShort")}
             <ToggleSwitch
               label={t("history.record")}
               checked={state.historyRecording}
-              onChange={(checked) => rpc("setHistoryRecording", { enabled: checked })}
+              onChange={(checked) => void rpc("setHistoryRecording", { enabled: checked }).catch(() => {})}
             />
-          </div>
+          </label>
+        }
+        overflow={
+          hasItems ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" aria-label={t("history.moreActions")}>
+                  <MoreHorizontal className="size-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[180px]">
+                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmClear(true)}>
+                  <Trash2 />
+                  {t("history.clearAll")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : undefined
+        }
+      />
 
-          {tab === "BROWSING" ? (
-            <BrowsingHistoryList
-              entries={visibleBrowsing}
-              groups={browsingGroups}
-              query={query}
-              recording={state.historyRecording}
-              coverBaseUrl={coverBaseUrl}
-              sourceNames={sourceNames}
-              collapsedDays={collapsedDays}
-              onToggleDay={toggleDay}
-              onClearQuery={() => setQuery("")}
-              onRemove={(entry) => updateBrowsing((list) => removeBrowsingEntries(list, new Set([browsingKey(entry)])))}
-            />
-          ) : state.history.length === 0 ? (
-            <EmptyState
-              icon={History}
-              title={t("history.readingEmpty")}
-              subtitle={
-                state.historyRecording
-                  ? t("history.readingEmptyHint")
-                  : t("history.readingEmptyPaused")
-              }
-            />
-          ) : groups.length === 0 ? (
-            <EmptyState
-              icon={SearchX}
-              title={t("history.noMatches")}
-              subtitle={t("history.noReadingMatches", { query: query.trim() })}
-              actionLabel={t("common.clearSearch")}
-              onAction={() => setQuery("")}
-            />
-          ) : (
-            <div className="mt-6 flex flex-col gap-5">
-              {groups.map(([day, entries]) => {
-                const collapsed = collapsedDays.has(day);
-                return (
-                  <section key={day}>
-                    <h2 className="mb-2">
-                      <button
-                        type="button"
-                        aria-expanded={!collapsed}
-                        onClick={() => toggleDay(day)}
-                        className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      >
-                        {collapsed ? (
-                          <ChevronRight className="h-3.5 w-3.5" />
-                        ) : (
-                          <ChevronDown className="h-3.5 w-3.5" />
-                        )}
-                        <span>{day}</span>
-                        <span className="tabular-nums opacity-70">({entries.length})</span>
-                      </button>
-                    </h2>
-                    {!collapsed && (
-                      <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
-                        {entries.map((entry) => {
-                          const rawCover = coverByNovel.get(`${entry.sourceId}:${entry.novelUrl}`) ?? null;
-                          const img = coverUrl(coverBaseUrl, rawCover);
-                          const time = new Date(entry.openedAtMillis).toLocaleTimeString(lang, {
-                            hour: "numeric",
-                            minute: "2-digit",
-                          });
-                          return (
-                            <div
-                              key={entry.id}
-                              className="group flex items-center gap-3.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--row-hover)]"
-                            >
-                              <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                                <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => rpc("readHistory", { id: entry.id })}
-                                className="min-w-0 flex-1 text-left"
-                              >
-                                <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
-                                  {entry.novelTitle}
-                                </div>
-                                <div className="truncate text-[12px] text-[var(--text-secondary)]">
-                                  {entry.chapterTitle} · {time}
-                                </div>
-                              </button>
-                              <button
-                                type="button"
-                                title={t("history.openDetails")}
-                                aria-label={t("history.openDetailsNamed", { title: entry.novelTitle })}
-                                onClick={() => rpc("openHistoryBook", { id: entry.id })}
-                                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
-                              >
-                                <BookOpen className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                title={t("history.resumeChapter")}
-                                aria-label={t("history.resumeChapter")}
-                                onClick={() => rpc("readHistory", { id: entry.id })}
-                                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-                              >
-                                <Play className="h-3.5 w-3.5 fill-current" />
-                              </button>
-                              <button
-                                type="button"
-                                title={t("history.removeEntry")}
-                                aria-label={t("history.removeEntry")}
-                                onClick={() => rpc("removeHistory", { id: entry.id })}
-                                className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
-          )}
+      <Tabs value={tab} onValueChange={(v) => selectTab(v as HistoryTab)} className="min-h-0 flex-1 gap-0">
+        <div className="border-b border-border px-6">
+          <TabsList variant="line" aria-label={t("history.tabs")} className="h-11 border-b-0">
+            {([
+              ["READING", t("history.reading"), state.history.length],
+              ["BROWSING", t("history.browsing"), visibleBrowsing.length],
+            ] as const).map(([key, label, count]) => (
+              <TabsTrigger key={key} variant="line" value={key}>
+                {label}
+                <span className="text-caption tabular-nums text-faint">{count}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
         </div>
-      </div>
+
+        <TabsContent
+          value={tab}
+          forceMount
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto animate-view-enter"
+        >
+          <div className="mx-auto max-w-[780px] px-6 py-5">
+            {/* Paused recording: say so where the missing entries would be. */}
+            {!state.historyRecording && (
+              <div className="flex items-center gap-3 rounded-surface border border-warn/35 bg-warn-soft/50 px-4 py-3">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-control bg-warn-soft text-warn">
+                  <EyeOff className="size-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-body font-medium text-foreground">{t("history.incognitoActive")}</div>
+                  <div className="text-meta text-muted-foreground">{t("history.pausedHint")}</div>
+                </div>
+              </div>
+            )}
+
+            {tab === "BROWSING" ? (
+              <BrowsingHistoryList
+                entries={visibleBrowsing}
+                groups={browsingGroups}
+                query={query}
+                recording={state.historyRecording}
+                coverBaseUrl={coverBaseUrl}
+                sourceNames={sourceNames}
+                collapsedDays={collapsedDays}
+                onToggleDay={toggleDay}
+                onClearQuery={() => setQuery("")}
+                onRemove={(entry) => updateBrowsing((list) => removeBrowsingEntries(list, new Set([browsingKey(entry)])))}
+              />
+            ) : state.history.length === 0 ? (
+              <EmptyState
+                icon={History}
+                title={t("history.readingEmpty")}
+                subtitle={
+                  state.historyRecording
+                    ? t("history.readingEmptyHint")
+                    : t("history.readingEmptyPaused")
+                }
+              />
+            ) : groups.length === 0 ? (
+              <EmptyState
+                icon={SearchX}
+                title={t("history.noMatches")}
+                subtitle={t("history.noReadingMatches", { query: query.trim() })}
+                actionLabel={t("common.clearSearch")}
+                onAction={() => setQuery("")}
+              />
+            ) : (
+              <div className="mt-6 flex flex-col gap-5">
+                {groups.map(([day, entries]) => {
+                  const collapsed = collapsedDays.has(day);
+                  return (
+                    <section key={day}>
+                      <h2 className="mb-2">
+                        <button
+                          type="button"
+                          aria-expanded={!collapsed}
+                          onClick={() => toggleDay(day)}
+                          className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                        >
+                          {collapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                          <span>{day}</span>
+                          <span className="tabular-nums opacity-70">({entries.length})</span>
+                        </button>
+                      </h2>
+                      {!collapsed && (
+                        <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+                          {entries.map((entry) => {
+                            const rawCover = coverByNovel.get(`${entry.sourceId}:${entry.novelUrl}`) ?? null;
+                            const img = coverUrl(coverBaseUrl, rawCover);
+                            const time = new Date(entry.openedAtMillis).toLocaleTimeString(lang, {
+                              hour: "numeric",
+                              minute: "2-digit",
+                            });
+                            return (
+                              <div
+                                key={entry.id}
+                                className="group flex items-center gap-3.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--row-hover)]"
+                              >
+                                <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                                  <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => rpc("readHistory", { id: entry.id })}
+                                  className="min-w-0 flex-1 text-start"
+                                >
+                                  <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+                                    {entry.novelTitle}
+                                  </div>
+                                  <div className="truncate text-[12px] text-[var(--text-secondary)]">
+                                    {entry.chapterTitle} · {time}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  title={t("history.openDetails")}
+                                  aria-label={t("history.openDetailsNamed", { title: entry.novelTitle })}
+                                  onClick={() => rpc("openHistoryBook", { id: entry.id })}
+                                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={t("history.resumeChapter")}
+                                  aria-label={t("history.resumeChapter")}
+                                  onClick={() => rpc("readHistory", { id: entry.id })}
+                                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+                                >
+                                  <Play className="h-3.5 w-3.5 fill-current" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title={t("history.removeEntry")}
+                                  aria-label={t("history.removeEntry")}
+                                  onClick={() => rpc("removeHistory", { id: entry.id })}
+                                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </TabsContent>
+      </Tabs>
 
       {confirmClear && tab === "READING" && (
         <ConfirmDialog
@@ -472,7 +455,7 @@ function BrowsingHistoryList({
                             title: entry.title,
                           }).catch(() => {})
                         }
-                        className="min-w-0 flex-1 text-left"
+                        className="min-w-0 flex-1 text-start"
                       >
                         <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{entry.title}</div>
                         <div className="truncate text-[12px] text-[var(--text-secondary)]">

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, ChevronDown, Eye, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
-import type { BrowseMode, ReaderState } from "../api/types";
+import { Compass, Flame, Clock, Search, Puzzle, WifiOff, Eye, Pin, PinOff, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
+import type { BrowseMode, BrowseSource, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
@@ -11,7 +11,11 @@ import { FilterDrawer } from "../components/FilterDrawer";
 import { NovelQuickViewSheet } from "../components/NovelQuickViewSheet";
 import { SourceWebMenu } from "../components/SourceWebMenu";
 import { SourceSessionBadge } from "../components/SourceSession";
-import { sourceOptionLabel } from "../utils/sourceSession";
+import { SourcePicker, ALL_SOURCES } from "../components/SourcePicker";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
 import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
@@ -62,6 +66,14 @@ export function BrowseView({
       : [...desktopPrefs.pinnedSources, id];
     updateDesktopPrefs({ pinnedSources: next });
   };
+  const iconByPackage = useMemo(
+    () => new Map(state.extensionRows.filter((r) => r.iconUrl).map((r) => [r.pkg, r.iconUrl!])),
+    [state.extensionRows],
+  );
+  const iconFor = (source: BrowseSource) => {
+    const icon = source.pkg ? iconByPackage.get(source.pkg) : undefined;
+    return icon ? coverUrl(coverBaseUrl, icon) : null;
+  };
   const libraryKeys = useMemo(
     () => new Set(state.library.map((b) => `${b.sourceId}:${b.novelUrl}`)),
     [state.library],
@@ -97,68 +109,37 @@ export function BrowseView({
               {currentSource && <SourceSessionBadge sources={[currentSource]} />}
               {currentSource && <SourceWebMenu source={currentSource} offline={state.offline} />}
               {currentSource?.configurable && (
-                <button
-                  type="button"
-                  title={t("browse.sourceSettings")}
-                  aria-label={t("browse.sourceSettingsNamed", { source: currentSource.name })}
+                <IconButton
+                  label={t("browse.sourceSettingsNamed", { source: currentSource.name })}
+                  tooltip={t("browse.sourceSettings")}
                   onClick={() => void rpc("openSourceSettings", { sourceId: currentSource.sourceId }).catch(() => {})}
-                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
                 >
-                  <Settings2 className="h-3.5 w-3.5" />
-                </button>
+                  <Settings2 />
+                </IconButton>
               )}
               {!state.globalSearch && state.browseSource && (
-                <button
-                  type="button"
-                  title={t("browse.pinToTop")}
-                  aria-label={t("browse.pinToTop")}
+                <IconButton
+                  label={t("browse.pinToTop")}
                   aria-pressed={currentSourcePinned}
                   data-tour="browse-pin"
                   onClick={togglePinCurrentSource}
-                  className={`flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
-                    currentSourcePinned
-                      ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-                  }`}
+                  className={currentSourcePinned ? "bg-accent-soft text-accent hover:bg-accent-soft hover:text-accent" : undefined}
                 >
-                  {currentSourcePinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-                </button>
+                  {currentSourcePinned ? <PinOff /> : <Pin />}
+                </IconButton>
               )}
-              <div className="relative flex items-center" data-tour="browse-sources">
-                <select
-                  aria-label={t("browse.selectSource")}
-                  value={state.globalSearch ? "all" : state.browseSource ?? ""}
-                  onChange={(e) => e.target.value === "all"
-                    ? rpc("showGlobalSearch") : rpc("selectSource", { sourceId: e.target.value })}
-                  className="h-8 appearance-none rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] pl-3.5 pr-8 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--border-strong)] focus:border-[var(--accent)] focus:outline-none"
-                >
-                  <option value="all" className="bg-[var(--bg-canvas)]">{t("browse.allSources")}</option>
-                  {pinnedSourcesList.length > 0 && (
-                    <optgroup label={t("browse.pinned")} className="bg-[var(--bg-canvas)]">
-                      {pinnedSourcesList.map((s) => (
-                        <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                          ★ {sourceOptionLabel(s, `${s.name} (${s.lang.toUpperCase()})`)}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {sourcesByLanguage.map((group) => (
-                    <optgroup key={group.lang} label={group.label} className="bg-[var(--bg-canvas)]">
-                      {group.sources.map((s) => (
-                        <option key={s.sourceId} value={s.sourceId} className="bg-[var(--bg-canvas)]">
-                          {sourceOptionLabel(s, s.name)}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                  {hiddenSourceCount > 0 && (
-                    <option disabled value="__hidden-by-language__" className="bg-[var(--bg-canvas)]">
-                      {t("browse.hiddenByLanguage", { count: hiddenSourceCount })}
-                    </option>
-                  )}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[var(--text-muted)]" />
-              </div>
+              <span className="flex" data-tour="browse-sources">
+                <SourcePicker
+                  value={state.globalSearch ? ALL_SOURCES : state.browseSource ?? ""}
+                  pinned={pinnedSourcesList}
+                  groups={sourcesByLanguage.map((g) => ({ key: g.lang, label: g.label, sources: g.sources }))}
+                  hiddenCount={hiddenSourceCount}
+                  iconFor={iconFor}
+                  onSelect={(id) =>
+                    void (id === ALL_SOURCES ? rpc("showGlobalSearch") : rpc("selectSource", { sourceId: id })).catch(() => {})
+                  }
+                />
+              </span>
             </div>
           ) : null
         }
@@ -216,58 +197,48 @@ export function BrowseView({
         <div className="flex flex-1 flex-col overflow-hidden animate-view-enter">
           {/* Controls strip */}
           <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-hairline)] px-6 py-3">
-            <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+            <ToggleGroup
+              type="single"
+              aria-label={t("browse.listing")}
+              value={state.browseMode ?? ""}
+              onValueChange={(mode) => mode && void rpc("setBrowseMode", { mode }).catch(() => {})}
+            >
               {state.browseModes.map((mode) => {
                 const { label, icon: Icon } = MODE_META[mode];
-                const active = state.browseMode === mode;
                 return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => rpc("setBrowseMode", { mode })}
-                    className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-[12.5px] font-medium transition-colors duration-75 ${
-                      active
-                        ? "bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    <Icon className={`h-3.5 w-3.5 ${active ? "text-[var(--accent)]" : ""}`} />
+                  <ToggleGroupItem key={mode} value={mode} className="group">
+                    <Icon className="group-data-[state=on]:text-accent" />
                     {t(label)}
-                  </button>
+                  </ToggleGroupItem>
                 );
               })}
-            </div>
+            </ToggleGroup>
 
             {filters && (
               <div className="inline-flex items-center">
-                <button
-                  type="button"
+                <Button
                   onClick={() => setFiltersOpen(true)}
                   aria-pressed={filtered}
-                  className={`flex h-8 items-center gap-1.5 border px-3 text-[12.5px] font-medium transition-colors ${
-                    filtered
-                      ? "rounded-l-full border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-                      : "rounded-full border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
+                  className={cn(filtered && "rounded-e-none border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft")}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <SlidersHorizontal />
                   {t("browse.filters")}
                   {filtered && filters.activeCount > 0 && (
-                    <span className="rounded-full bg-[var(--accent)] px-1.5 text-[10.5px] font-semibold text-[var(--accent-fg)]">
+                    <span className="rounded-full bg-accent px-1.5 text-caption font-semibold text-accent-foreground">
                       {filters.activeCount}
                     </span>
                   )}
-                </button>
+                </Button>
                 {filtered && (
-                  <button
-                    type="button"
-                    aria-label={t("browse.clearFilters")}
+                  <IconButton
+                    label={t("browse.clearFilters")}
                     disabled={state.busy}
-                    onClick={() => rpc("clearFilters")}
-                    className="flex h-8 items-center rounded-r-full border border-l-0 border-[var(--accent)] bg-[var(--accent-soft)] px-2 text-[var(--accent)] transition-opacity hover:opacity-80 disabled:opacity-50"
+                    onClick={() => void rpc("clearFilters").catch(() => {})}
+                    variant="secondary"
+                    className="rounded-s-none border-s-0 border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft hover:text-accent"
                   >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                    <X />
+                  </IconButton>
                 )}
               </div>
             )}
@@ -292,15 +263,20 @@ export function BrowseView({
               </div>
             )}
 
-            <button
-              type="button"
-              title={desktopPrefs.browseView === "GRID" ? t("browse.showList") : t("browse.showGrid")}
-              aria-label={desktopPrefs.browseView === "GRID" ? t("browse.showList") : t("browse.showGrid")}
-              onClick={() => updateDesktopPrefs({ browseView: desktopPrefs.browseView === "GRID" ? "LIST" : "GRID" })}
-              className="ml-auto flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            <ToggleGroup
+              type="single"
+              aria-label={t("library.viewMode")}
+              value={desktopPrefs.browseView}
+              onValueChange={(value) => value && updateDesktopPrefs({ browseView: value as "GRID" | "LIST" })}
+              className="ms-auto"
             >
-              {desktopPrefs.browseView === "GRID" ? <List className="h-3.5 w-3.5" /> : <LayoutGrid className="h-3.5 w-3.5" />}
-            </button>
+              <ToggleGroupItem value="GRID" aria-label={t("browse.showGrid")}>
+                <LayoutGrid />
+              </ToggleGroupItem>
+              <ToggleGroupItem value="LIST" aria-label={t("browse.showList")}>
+                <List />
+              </ToggleGroupItem>
+            </ToggleGroup>
           </div>
 
           {/* Results */}
@@ -340,7 +316,7 @@ export function BrowseView({
                             e.preventDefault();
                             if (state.browseSource) openQuickView(state.browseSource, novel.url);
                           }}
-                          className="flex min-w-0 flex-1 items-center gap-3.5 px-3.5 py-2.5 text-left"
+                          className="flex min-w-0 flex-1 items-center gap-3.5 px-3.5 py-2.5 text-start"
                         >
                           <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
                             <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
@@ -363,7 +339,7 @@ export function BrowseView({
                           title={t("cover.quickView")}
                           aria-label={t("cover.quickViewOf", { title: novel.title })}
                           onClick={() => state.browseSource && openQuickView(state.browseSource, novel.url)}
-                          className="mr-2.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
+                          className="me-2.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
                         >
                           <Eye className="h-4 w-4" />
                         </button>

@@ -75,6 +75,9 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  *   and each chapter of it with no read state here takes what sync knows. A first list, such as
  *   that of a novel from another device, is noted apart, so that it does not wait as reading does,
  *   and its chapters take the read state sync holds as the list is stored ([takeSyncedReadState]).
+ *   The first sync of each run also gives every listed chapter that is unread here what sync holds
+ *   for it ([Pass.reconcile]): a list stored before this version, whose note is gone, takes it too.
+ *   What the mirror writes outside a pull, the window is told of ([takeWritten]).
  * - There is no default-category row: a book in no category has `category_id` NULL. `is_default`
  *   only says where new books go on this computer, so that category syncs like any other and the
  *   flag itself stays here. A category another device hides loses the flag, as one hidden here does.
@@ -103,7 +106,23 @@ class DesktopLibraryMirror(
     /** Books sync put in the library in this transaction. The next [collect] weighs them; until then they are not written. */
     private val entering = HashSet<NovelKey>()
 
+    /** Whether this session has compared every listed chapter with the read state sync holds ([Pass.reconcile]). */
+    private var reconciled = false
+
+    /** [reconciled] once the transaction that did it goes through. */
+    private var reconciling = false
+
+    /** Set when the mirror writes to the library outside a pull: see [takeWritten]. */
+    @Volatile private var written = false
+
+    /**
+     * Whether the mirror wrote to the library since the last call. Weighing what changed here can give
+     * a chapter the read state sync holds, which no pull counts, so the window has to be shown it.
+     */
+    fun takeWritten(): Boolean = written.also { written = false }
+
     private fun forget() {
+        reconciling = false
         chapterLists.clear()
         libraryRows = null
         entering.clear()
@@ -161,15 +180,19 @@ class DesktopLibraryMirror(
         forget()
         before = lastNote(sql)
         // Without a sync state nothing can be stamped: the notes wait.
-        if (before == 0L || sync.state() == null) return
-        val notes = notes(sql)
+        if (sync.state() == null) return
         val settled = settled(sync)
+        val taken = if (before == 0L) emptyList() else notes(sql).filter { settled || !it.waits }
         // A chapter whose note waits is weighed with its novel now, and again once its note's turn comes.
-        val taken = notes.filter { settled || !it.waits }
         val pass = Pass(sql, sync, taken.mapNotNullTo(HashSet()) { it.chapter })
         for (note in taken) pass.take(note)
         // What waits for the account's own records stays until a pull has brought them.
-        sql.execute("DELETE FROM sync_changes WHERE id <= ?${if (settled) "" else " AND field != '$BACKFILL'"}", listOf(before))
+        if (before != 0L) sql.execute("DELETE FROM sync_changes WHERE id <= ?${if (settled) "" else " AND field != '$BACKFILL'"}", listOf(before))
+        // After the notes, whose edits now wait in the queue and so win over what sync holds.
+        if (!reconciled) {
+            pass.reconcile()
+            reconciling = true
+        }
     }
 
     /** How many notes wait. */
@@ -259,6 +282,7 @@ class DesktopLibraryMirror(
     }
 
     override suspend fun settle(sql: SyncSql) {
+        if (reconciling) reconciled = true
         forget()
         sql.execute("DELETE FROM sync_changes WHERE id > ? AND field NOT IN ('$ENTERED', '$BACKFILL')", listOf(before))
     }
@@ -328,7 +352,10 @@ class DesktopLibraryMirror(
      * A chapter's read state here, and its [label] in its book's chapter list. A chapter with no
      * `reading_states` row is unread with no first read.
      */
-    private class ChapterRow(val key: ChapterKey, val read: Boolean, val firstReadAt: Long?, val label: Label = Label.NONE)
+    private class ChapterRow(val key: ChapterKey, val read: Boolean, val firstReadAt: Long?, val label: Label = Label.NONE) {
+        /** Unread and never read: as a chapter with no row, it takes what sync knows. */
+        val isUnread get() = !read && firstReadAt == null
+    }
 
     /** What a chapter is called, as the service takes it. The source may give no title, no number, or neither. */
     internal data class Label(val title: String?, val number: Double?) {
@@ -483,7 +510,10 @@ class DesktopLibraryMirror(
             listOf(key.sourceId, key.url),
         ) { it.text(0)!! }
 
-        private fun writeReadState(key: ChapterKey, read: Boolean, firstReadAt: Long?) = writeReadState(sql, key, read, firstReadAt)
+        private fun writeReadState(key: ChapterKey, read: Boolean, firstReadAt: Long?) {
+            writeReadState(sql, key, read, firstReadAt)
+            written = true
+        }
 
         // ---- What sync knows ----
 
@@ -535,6 +565,33 @@ class DesktopLibraryMirror(
             return known
         }
 
+        /**
+         * Gives each listed chapter of the library that is unread here the read state sync holds for it,
+         * as [show] would have when its record came. A record that came before the chapter was listed
+         * here found no chapter to show, and a list stored by an older version, or by a library update,
+         * is weighed only with the note it left. What a queued edit says wins, as in [chapterChanged].
+         */
+        suspend fun reconcile() {
+            sql.query("SELECT source_id, novel_url FROM books WHERE favorite = 1 AND $SYNCED") { NovelKey(it.long(0)!!, it.text(1)!!) }
+                .filter { synced(it) && it !in entering }
+                .forEach { key ->
+                    val novelId = SyncIds.novelId(key.sourceId, key.url)
+                    val held = sql.query(
+                        "SELECT chapterUrl FROM sync_chapter_states WHERE novelId = ? AND (read != 0 OR firstReadAt IS NOT NULL)",
+                        listOf(novelId),
+                    ) { it.text(0)!! }
+                    if (held.isEmpty()) return@forEach
+                    val list = chapterList(key)
+                    val here = chapterRows(key)
+                    for (url in held) {
+                        val chapter = ChapterKey(key, url)
+                        if (url !in list || chapter in noted) continue
+                        val row = here[url] ?: unread(chapter)
+                        if (row.isUnread) chapterChanged(novelId, row, emptySet(), clock.wallMillis())
+                    }
+                }
+        }
+
         // ---- From the app to sync ----
 
         /** [fields] can say the book left: its row is gone, or no longer in the library. */
@@ -570,6 +627,7 @@ class DesktopLibraryMirror(
                     edit = edit.copy(category = row.category?.let { Choice.Set(categoryId(it, at)) } ?: Choice.Clear)
                 } else if (entering) {
                     sql.execute("UPDATE books SET category_id = ? WHERE source_id = ? AND novel_url = ?", listOf(category) + where)
+                    written = true
                 }
             }
             if (row.rating != known.rating) {
@@ -577,6 +635,7 @@ class DesktopLibraryMirror(
                     edit = edit.copy(rating = row.rating?.let { Choice.Set(it) } ?: Choice.Clear)
                 } else if (entering) {
                     sql.execute("UPDATE books SET user_rating = ? WHERE source_id = ? AND novel_url = ?", listOf(known.rating?.toLong()) + where)
+                    written = true
                 }
             }
             if (row.overrides != known.overrides) {
@@ -587,6 +646,7 @@ class DesktopLibraryMirror(
                         "UPDATE books SET override_title = ?, override_author = ? WHERE source_id = ? AND novel_url = ?",
                         listOf(known.overrides.title, known.overrides.author) + where,
                     )
+                    written = true
                 }
             }
             if (edit != nothing) queue(edit, at)
@@ -614,7 +674,7 @@ class DesktopLibraryMirror(
             ) { it.text(0)!! to Label(it.text(1), it.double(2)) }
             val urls = LinkedHashSet<String>()
             if (entering) urls += here.keys
-            urls += synced.filter { (url, _) -> entering || url !in here }.map { it.first }
+            urls += synced.filter { (url, _) -> entering || here[url]?.isUnread != false }.map { it.first }
             val renamed = if (!relisted) emptySet() else synced.filter { (url, label) ->
                 here[url]?.let { (it.read || it.firstReadAt != null) && !it.label.isEmpty && it.label != label } == true
             }.mapTo(HashSet()) { it.first }
@@ -1028,9 +1088,15 @@ class DesktopLibraryMirror(
             ) { it.long(0) == 1L }.firstOrNull() == true
             if (!inLibrary) return
             val listed = urls.toHashSet()
+            // A row that is unread and was never read says no more than no row.
             val here = sql.query(
-                "SELECT chapter_url FROM reading_states WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
-            ) { it.text(0)!! }.toHashSet()
+                "SELECT chapter_url, state FROM reading_states WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
+            ) { row ->
+                row.text(0)!!.takeIf {
+                    runCatching { decodeReadingStateRecord(row.text(1)!!).value }.getOrNull()
+                        ?.let { it.status == ReadStatus.READ || it.firstReadAt != null } == true
+                }
+            }.filterNotNullTo(HashSet())
             sql.query(
                 "SELECT chapterUrl, read, firstReadAt FROM sync_chapter_states WHERE novelId = ? AND (read != 0 OR firstReadAt IS NOT NULL)",
                 listOf(SyncIds.novelId(key.sourceId, key.url)),

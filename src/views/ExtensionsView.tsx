@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Cookie,
@@ -6,6 +6,7 @@ import {
   Download,
   FolderOpen,
   Info,
+  MoreHorizontal,
   Puzzle,
   RefreshCw,
   SearchX,
@@ -22,7 +23,17 @@ import { SearchPill } from "../components/SearchPill";
 import { ModalDialog } from "../components/ModalDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
-import { ToggleSwitch } from "./HistoryView";
+import { ToggleSwitch } from "../components/ToggleSwitch";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { configurableSourceFor } from "../utils/sourceSettings";
 import { hasSourceSession, sourcesOfPackage } from "../utils/sourceSession";
@@ -64,9 +75,6 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
   const [query, setQuery] = useState("");
   const [section, setSection] = useState<ExtensionSection>("ALL");
   const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
-  const [showFilters, setShowFilters] = useState(false);
-  const filterButtonRef = useRef<HTMLButtonElement>(null);
-  const filterPanelRef = useRef<HTMLDivElement>(null);
   const [prefs, updatePrefs] = useDesktopPrefs();
   const [showRepos, setShowRepos] = useState(false);
   const [repoUrl, setRepoUrl] = useState("");
@@ -91,26 +99,6 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
   );
   const activeFilterCount = (contentLanguages.length > 0 ? 1 : 0) + (adultFilter !== "ALL" ? 1 : 0);
   const narrowed = activeFilterCount > 0 || query.trim() !== "";
-
-  useEffect(() => {
-    if (!showFilters) return;
-    // Keyboard users land in the popover, and Escape hands focus back to the button that opened it.
-    filterPanelRef.current?.querySelector<HTMLElement>("button")?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setShowFilters(false);
-      filterButtonRef.current?.focus();
-    };
-    const close = () => setShowFilters(false);
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("click", close);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("click", close);
-    };
-  }, [showFilters]);
 
   const resetFilters = () => {
     setQuery("");
@@ -172,170 +160,135 @@ export function ExtensionsView({ state, coverBaseUrl }: { state: ReaderState; co
             {t("extensions.title")}
           </h1>
         }
-        right={
-          <div className="flex items-center gap-2">
+        search={
+          <SearchPill
+            value={query}
+            onChange={setQuery}
+            placeholder={t("extensions.searchPlaceholder")}
+            className="h-8 w-[220px]"
+          />
+        }
+        actions={
+          <>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button className={cn(activeFilterCount > 0 && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft")}>
+                  <SlidersHorizontal />
+                  {t("extensions.filters")}
+                  {activeFilterCount > 0 && (
+                    <span className="rounded-full bg-accent px-1.5 text-caption font-semibold text-accent-foreground">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" aria-label={t("extensions.filters")} className="w-[328px] p-4">
+                <div className="text-caption font-semibold uppercase tracking-wider text-faint">
+                  {t("extensions.adultContent")}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {ADULT_FILTERS.map(([key, label]) => (
+                    <FilterChip key={key} label={t(label)} active={adultFilter === key} onClick={() => setAdultFilter(key)} />
+                  ))}
+                </div>
+
+                {languages.length > 1 && (
+                  <>
+                    <div className="mt-4 flex items-center justify-between">
+                      <span className="text-caption font-semibold uppercase tracking-wider text-faint">
+                        {t("extensions.contentLanguages")}
+                      </span>
+                      <span className="text-caption text-faint">
+                        {contentLanguages.length === 0 ? t("common.all") : t("common.selectedCount", { count: contentLanguages.length })}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-caption leading-snug text-muted-foreground">{t("extensions.savedNote")}</p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <FilterChip
+                        label={t("extensions.allLanguages")}
+                        active={contentLanguages.length === 0}
+                        onClick={() => updatePrefs({ contentLanguages: [] })}
+                      />
+                      {languages.map((code) => (
+                        <FilterChip
+                          key={code}
+                          label={languageLabel(code)}
+                          active={contentLanguages.length === 0 || contentLanguages.includes(code)}
+                          onClick={() =>
+                            updatePrefs({ contentLanguages: toggleContentLanguage(code, contentLanguages, languages) })
+                          }
+                        />
+                      ))}
+                    </div>
+                  </>
+                )}
+
+                {activeFilterCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="mt-3 text-meta font-medium text-accent hover:underline"
+                  >
+                    {t("extensions.resetFilters")}
+                  </button>
+                )}
+              </PopoverContent>
+            </Popover>
             {updateCount > 0 && (
-              <button
-                type="button"
+              <Button
+                variant="primary"
                 disabled={state.offline || state.busy}
                 onClick={() => void rpc("updateAllExtensions").catch(() => {})}
-                className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                <Download className="h-3.5 w-3.5" />
+                <Download />
                 {t("extensions.updateAllCount", { count: updateCount })}
-              </button>
+              </Button>
             )}
-            <SearchPill
-              value={query}
-              onChange={setQuery}
-              placeholder={t("extensions.searchPlaceholder")}
-              className="w-[210px]"
-            />
-            <button
-              ref={filterButtonRef}
-              type="button"
-              title={t("extensions.filter")}
-              aria-label={t("extensions.filter")}
-              aria-expanded={showFilters}
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowFilters((v) => !v);
-              }}
-              className={`relative flex h-8 w-8 items-center justify-center rounded-full border transition-colors ${
-                showFilters || activeFilterCount > 0
-                  ? "border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--accent)]"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              {activeFilterCount > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--accent)] text-[9px] font-bold text-[var(--accent-fg)]">
-                  {activeFilterCount}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              title={t("extensions.refreshRepos")}
-              disabled={state.offline || state.busy}
-              onClick={() => rpc("refreshRepositories")}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${state.busy ? "animate-spin" : ""}`} />
-            </button>
-            <button
-              type="button"
-              title={t("extensions.repositories")}
-              onClick={() => setShowRepos(true)}
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-            >
-              <Database className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          </>
+        }
+        overflow={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={t("extensions.moreActions")}>
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-[220px]">
+              <DropdownMenuItem disabled={state.offline || state.busy} onSelect={() => void rpc("refreshRepositories").catch(() => {})}>
+                <RefreshCw className={state.busy ? "animate-spin" : undefined} />
+                {t("extensions.refreshRepos")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setShowRepos(true)}>
+                <Database />
+                {t("extensions.repositories")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         }
       />
 
       {/* Section tabs */}
-      <div
-        role="tablist"
-        aria-label={t("extensions.show")}
-        className="flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-hairline)] px-6 py-2"
-      >
-        {SECTIONS.map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={section === key}
-            onClick={() => setSection(key)}
-            className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors ${
-              section === key
-                ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-                : "text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-            }`}
-          >
-            <span>{t(label)}</span>
-            <span className="text-[10.5px] opacity-70 tabular-nums">{sectionCount[key]}</span>
-          </button>
-        ))}
+      <div className="flex items-center gap-3 border-b border-border px-6">
+        <Tabs value={section} onValueChange={(v) => setSection(v as ExtensionSection)} className="gap-0">
+          <TabsList variant="line" aria-label={t("extensions.show")} className="h-11 border-b-0">
+            {SECTIONS.map(([key, label]) => (
+              <TabsTrigger key={key} variant="line" value={key}>
+                {t(label)}
+                <span className="text-caption tabular-nums text-faint">{sectionCount[key]}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         {activeFilterCount > 0 && (
           <button
             type="button"
             onClick={resetFilters}
-            className="ml-auto shrink-0 text-[11.5px] font-medium text-[var(--accent)] hover:underline"
+            className="ms-auto shrink-0 text-caption font-medium text-accent hover:underline"
           >
             {t("extensions.clearFilters")}
           </button>
         )}
       </div>
-
-      {/* Filter popover */}
-      {showFilters && (
-        <div
-          ref={filterPanelRef}
-          onClick={(e) => e.stopPropagation()}
-          role="dialog"
-          aria-label={t("extensions.filters")}
-          className="absolute right-5 top-[58px] z-30 max-h-[calc(100vh-84px)] w-[328px] overflow-y-auto rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl animate-modal-enter"
-        >
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t("extensions.adultContent")}
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {ADULT_FILTERS.map(([key, label]) => (
-              <FilterChip
-                key={key}
-                label={t(label)}
-                active={adultFilter === key}
-                onClick={() => setAdultFilter(key)}
-              />
-            ))}
-          </div>
-
-          {languages.length > 1 && (
-            <>
-              <div className="mt-4 flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  {t("extensions.contentLanguages")}
-                </span>
-                <span className="text-[11px] text-[var(--text-muted)]">
-                  {contentLanguages.length === 0 ? t("common.all") : t("common.selectedCount", { count: contentLanguages.length })}
-                </span>
-              </div>
-              <p className="mt-1 text-[11.5px] leading-snug text-[var(--text-secondary)]">
-                {t("extensions.savedNote")}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                <FilterChip
-                  label={t("extensions.allLanguages")}
-                  active={contentLanguages.length === 0}
-                  onClick={() => updatePrefs({ contentLanguages: [] })}
-                />
-                {languages.map((code) => (
-                  <FilterChip
-                    key={code}
-                    label={languageLabel(code)}
-                    active={contentLanguages.length === 0 || contentLanguages.includes(code)}
-                    onClick={() =>
-                      updatePrefs({ contentLanguages: toggleContentLanguage(code, contentLanguages, languages) })
-                    }
-                  />
-                ))}
-              </div>
-            </>
-          )}
-
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="mt-3 text-[12px] font-medium text-[var(--accent)] hover:underline"
-            >
-              {t("extensions.resetFilters")}
-            </button>
-          )}
-        </div>
-      )}
 
       <div className="flex-1 overflow-y-auto animate-view-enter">
         <div className="mx-auto max-w-[820px] px-6 py-5 flex flex-col gap-6">

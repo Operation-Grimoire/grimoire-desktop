@@ -87,6 +87,8 @@ internal class DesktopSyncClient(
         database.transaction { sql -> sql.query("SELECT cursor FROM sync_state WHERE id = 1 AND account = ?", listOf(accountId)) { it.text(0) }.firstOrNull() },
     )
 
+    override fun takeLibraryWritten(): Boolean = mirror.takeWritten()
+
     override fun close() = connection.close()
 }
 
