@@ -339,6 +339,7 @@ internal fun sourcesJson(sources: List<BrowseSource>, hasSessionCookies: (String
             .put("web", s.web?.toJson() ?: JSONObject.NULL)
             .put("hasSessionCookies", s.web?.let { hasSessionCookies(it.site) } ?: false)
             .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
+            .put("epub", s.epub)
     })
 
 private fun BrowserChallenge.toJson(): JSONObject = JSONObject()

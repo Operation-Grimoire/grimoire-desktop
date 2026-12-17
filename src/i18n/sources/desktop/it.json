@@ -208,5 +208,21 @@
   "nu.ratingLabel": "Valutazione NovelUpdates {rating}",
   "detail.sortNumber": "N. capitolo",
   "detail.sortDate": "Data di caricamento",
-  "detail.sortChapters": "Ordina capitoli"
+  "detail.sortChapters": "Ordina capitoli",
+  "library.alertsContent": "Avvisi e contenuti",
+  "library.displayBadges": "Visualizzazione e badge",
+  "library.unreadBadge": "Badge dei non letti",
+  "library.tabsTotals": "Schede e totali",
+  "library.statusHint": "Fai clic per includere, di nuovo per escludere",
+  "library.queueAllChapters": "Metti in coda i capitoli sbloccati non ancora salvati",
+  "library.goOnlineToDownload": "Vai online per scaricare i capitoli",
+  "lightbox.save": "Salva immagine",
+  "library.markedRead": {
+    "one": "{count} libro segnato come letto",
+    "other": "{count} libri segnati come letti"
+  },
+  "library.markedUnread": {
+    "one": "{count} libro segnato come non letto",
+    "other": "{count} libri segnati come non letti"
+  }
 }

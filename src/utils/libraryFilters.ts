@@ -8,21 +8,17 @@ export const LIBRARY_SORTS = [
 ] as const satisfies readonly (readonly [string, MessageKey])[];
 export type LibrarySort = (typeof LIBRARY_SORTS)[number][0];
 
-/** Android's `NovelTypeFilter`: local books split into EPUB and TXT. */
+/** Android's `NovelTypeFilter`: EPUB also covers novels from whole-book sources. */
 export const LIBRARY_TYPES = ["ALL", "WEB", "EPUB", "TXT"] as const;
 export type LibraryTypeFilter = (typeof LIBRARY_TYPES)[number];
-
-/** Android's library `AdultFilter`, judged by the source's declared rating. */
-export const LIBRARY_ADULT_FILTERS = ["ANY", "HIDE", "ONLY"] as const;
-export type LibraryAdultFilter = (typeof LIBRARY_ADULT_FILTERS)[number];
 
 /** A category id, every visible book, or books with no category (shown when the All tab is off). */
 export type LibraryTab = number | "ALL" | "NONE";
 
 export type BookType = "WEB" | "EPUB" | "TXT";
 
-export function bookType(book: Pick<SavedBook, "sourceId" | "novelUrl">): BookType {
-  if (book.sourceId !== "0") return "WEB";
+export function bookType(book: Pick<SavedBook, "sourceId" | "novelUrl">, epubSourceIds: ReadonlySet<string>): BookType {
+  if (book.sourceId !== "0") return epubSourceIds.has(book.sourceId) ? "EPUB" : "WEB";
   return book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB";
 }
 
@@ -40,8 +36,23 @@ export function unreadOf(book: Counts, includeLocked: boolean): number {
 
 export const LIBRARY_STATUSES = ["ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;
 export type LibraryStatus = (typeof LIBRARY_STATUSES)[number];
-/** A status filter chip, as Android's tri-state rows: ignored, required, or ruled out. */
-export type TriState = "ANY" | "INCLUDE" | "EXCLUDE";
+/** A filter chip's state, as Android's tri-state rows: ignored, required, or ruled out. */
+const TRI_STATES = ["ANY", "INCLUDE", "EXCLUDE"] as const;
+export type TriState = (typeof TRI_STATES)[number];
+
+/** Any → include → exclude → any, like tapping Android's tri-state checkbox. */
+export function nextTriState(state: TriState): TriState {
+  return TRI_STATES[(TRI_STATES.indexOf(state) + 1) % TRI_STATES.length];
+}
+
+/** A stored tri-state filter; `legacy` is what an older save held instead. */
+export function savedTriState(value: unknown, legacy: TriState = "ANY"): TriState {
+  return TRI_STATES.find((state) => state === value) ?? legacy;
+}
+
+function allows(state: TriState, matches: boolean): boolean {
+  return state === "ANY" || matches === (state === "INCLUDE");
+}
 
 export const RATING_MIN = 1;
 export const RATING_MAX = 10;
@@ -57,7 +68,7 @@ export function statusState(status: string, include: readonly string[], exclude:
   return "ANY";
 }
 
-/** Any → include → exclude → any, like tapping Android's tri-state checkbox. */
+/** {@link nextTriState} for one status in the include and exclude lists. */
 export function cycleStatus(
   status: string,
   include: readonly string[],
@@ -82,8 +93,9 @@ export interface LibraryFilterOptions {
   includeLockedInTotals: boolean;
   unreadOnly: boolean;
   downloadedOnly: boolean;
-  notifyOnly: boolean;
-  autoDownloadOnly: boolean;
+  /** New-chapter notifications, for free or locked chapters. */
+  notify: TriState;
+  autoDownload: TriState;
   /** When not empty, only these statuses show. */
   statusInclude: readonly string[];
   /** These statuses never show. */
@@ -93,8 +105,10 @@ export interface LibraryFilterOptions {
   /** User rating range, 1–10 inclusive; the full range is off. */
   ratingMin: number;
   ratingMax: number;
-  adult: LibraryAdultFilter;
+  /** 18+ content, judged by the source's declared rating. */
+  adult: TriState;
   adultSourceIds: ReadonlySet<string>;
+  epubSourceIds: ReadonlySet<string>;
   query: string;
   sort: LibrarySort;
   ascending: boolean;
@@ -117,12 +131,12 @@ export function filterLibrary(books: readonly SavedBook[], o: LibraryFilterOptio
     if (!inLibraryTab(b, o.tab, o.hiddenCategoryIds, o.includeHiddenInAll)) return false;
     if (o.unreadOnly && unreadOf(b, o.includeLockedInTotals) <= 0) return false;
     if (o.downloadedOnly && b.downloadedCount <= 0) return false;
-    if (o.notifyOnly && !(b.alerts?.notify || b.alerts?.notifyLocked)) return false;
-    if (o.autoDownloadOnly && !b.alerts?.autoDownload) return false;
+    if (!allows(o.notify, !!(b.alerts?.notify || b.alerts?.notifyLocked))) return false;
+    if (!allows(o.autoDownload, !!b.alerts?.autoDownload)) return false;
     const status = b.novel.status || "UNKNOWN";
     if (o.statusInclude.length > 0 && !o.statusInclude.includes(status)) return false;
     if (o.statusExclude.includes(status)) return false;
-    if (o.type !== "ALL" && bookType(b) !== o.type) return false;
+    if (o.type !== "ALL" && bookType(b, o.epubSourceIds) !== o.type) return false;
     if (o.source !== "ALL" && b.sourceId !== o.source) return false;
     if (
       ratingRangeActive(o.ratingMin, o.ratingMax) &&
@@ -130,8 +144,7 @@ export function filterLibrary(books: readonly SavedBook[], o: LibraryFilterOptio
     ) {
       return false;
     }
-    if (o.adult === "HIDE" && o.adultSourceIds.has(b.sourceId)) return false;
-    if (o.adult === "ONLY" && !o.adultSourceIds.has(b.sourceId)) return false;
+    if (!allows(o.adult, o.adultSourceIds.has(b.sourceId))) return false;
     if (!q) return true;
     return b.novel.title.toLowerCase().includes(q) || (b.novel.author?.toLowerCase().includes(q) ?? false);
   });

@@ -17,8 +17,8 @@ interface CoverCardProps {
   readCount?: number;
   userRating?: number | null;
   inLibrary?: boolean;
-  /** Imported book format badge (EPUB or TXT). */
-  localType?: "EPUB" | "TXT" | null;
+  /** Book format badge (EPUB or TXT). */
+  format?: "EPUB" | "TXT" | null;
   selectable?: boolean;
   selected?: boolean;
   onClick: () => void;
@@ -40,7 +40,7 @@ export function CoverCard({
   readCount,
   userRating,
   inLibrary = false,
-  localType = null,
+  format = null,
   selectable = false,
   selected = false,
   onClick,
@@ -92,7 +92,7 @@ export function CoverCard({
           {selectable && (
             <span
               aria-hidden="true"
-              className={`absolute left-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-md border shadow-sm transition-colors ${
+              className={`absolute start-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-md border shadow-sm transition-colors ${
                 selected
                   ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
                   : "border-white/50 bg-black/55 text-transparent backdrop-blur-sm"
@@ -104,7 +104,12 @@ export function CoverCard({
 
           {/* Top-left badges matching Android NovelCoverCard (unread + downloaded + inLibrary) */}
           {!selectable && (
-            <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1">
+            // Wraps rather than run under the rating or locked badge at the other end.
+            <div
+              className={`absolute start-2 top-2 flex flex-wrap items-center gap-1 ${
+                typeof userRating === "number" || (showLockedBadge && lockedCount > 0) ? "end-12" : "end-2"
+              }`}
+            >
               {inLibrary && (
                 <span className="flex items-center gap-0.5 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs">
                   <Bookmark className="h-2.5 w-2.5 fill-current" />
@@ -122,16 +127,16 @@ export function CoverCard({
                   {downloadedCount}
                 </span>
               )}
-              {localType && (
+              {format && (
                 <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
-                  {localType}
+                  {format}
                 </span>
               )}
             </div>
           )}
 
           {/* Top-right stacked badges: rating, locked count (premium gold), or total chapters */}
-          <div className="absolute right-2 top-2 flex flex-col items-end gap-1">
+          <div className="absolute end-2 top-2 flex flex-col items-end gap-1">
             {typeof userRating === "number" ? (
               <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-semibold text-[#f1c75b] backdrop-blur-md tabular-nums">
                 <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
@@ -174,7 +179,7 @@ export function CoverCard({
           title={t("cover.quickView")}
           aria-label={t("cover.quickViewOf", { title })}
           onClick={onQuickView}
-          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/72 text-white opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-150 hover:bg-black/88 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
+          className="absolute end-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/72 text-white opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-150 hover:bg-black/88 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
         >
           <Eye className="h-4 w-4" />
         </button>
