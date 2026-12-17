@@ -460,6 +460,27 @@ export interface DownloadQueue {
   items: DownloadQueueItem[];
 }
 
+/** Where a chapter stands on the Downloads screen, in the order a novel lists them. */
+export type DownloadChapterState = "DOWNLOADING" | "QUEUED" | "DOWNLOADED" | "FAILED";
+
+export interface DownloadChapter {
+  url: string;
+  name: string;
+  state: DownloadChapterState;
+  error?: string;
+}
+
+/** A novel with at least one saved, running, waiting or failed chapter. */
+export interface NovelDownloads {
+  sourceId: string;
+  novelUrl: string;
+  title: string;
+  thumbnailUrl: string | null;
+  counts: Record<DownloadChapterState, number>;
+  /** Null until `openDownloadChapters` asks for this novel's chapters. */
+  chapters: DownloadChapter[] | null;
+}
+
 export interface MigrationPreview {
   targetSourceId: string;
   targetSourceName: string;
@@ -545,6 +566,8 @@ export interface ReaderState {
   libraryUpdate: LibraryUpdateProgress | null;
   chapterDownload: { bookTitle: string; chapterTitle: string; done: number; total: number } | null;
   downloadQueue?: DownloadQueue;
+  /** Set only while the Downloads screen is open: novels in progress first. */
+  downloads?: NovelDownloads[] | null;
   lastLibraryUpdate: LibraryUpdateSummary | null;
   lastDownloadRun: DownloadRunSummary | null;
   libraryUpdateSettings: LibraryUpdateSettings;

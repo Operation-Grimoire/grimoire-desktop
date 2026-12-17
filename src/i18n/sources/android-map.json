@@ -116,6 +116,24 @@
   "detail.startReading": "tour_step_novel_read_title",
   "detail.unknown": "library_status_unknown",
   "detail.yourRating": "novel_your_rating",
+  "downloads.collapse": "action_collapse",
+  "downloads.countDownloaded": [
+    "downloads_count_downloaded",
+    "count"
+  ],
+  "downloads.countDownloading": [
+    "downloads_count_downloading",
+    "count"
+  ],
+  "downloads.empty": "downloads_empty",
+  "downloads.expand": "action_expand",
+  "downloads.filterDone": "downloads_filter_done",
+  "downloads.filterDownloading": "downloads_filter_downloading",
+  "downloads.noFilterMatches": "downloads_no_filter_matches",
+  "downloads.openNovel": "updates_open_novel",
+  "downloads.pause": "action_pause",
+  "downloads.resume": "action_resume",
+  "downloads.settings": "downloads_settings",
   "extensions.adultContent": "extensions_adult_content",
   "extensions.all": "extensions_all",
   "extensions.allLanguages": "onboarding_languages_all",
@@ -297,11 +315,11 @@
     "downloads_count_failed",
     "count"
   ],
-  "queue.filterAll": "filter_all",
   "queue.filterFailed": "downloads_filter_failed",
   "queue.filterQueued": "downloads_filter_queued",
   "queue.moveToTop": "downloads_move_to_top",
   "queue.parallel": "downloads_parallel",
+  "queue.parallelHint": "downloads_parallel_summary",
   "queue.queued": "status_queued",
   "queue.queuedCount": [
     "downloads_count_queued",

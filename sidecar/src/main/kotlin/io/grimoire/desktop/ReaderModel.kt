@@ -93,6 +93,8 @@ data class ReaderState(
     val libraryUpdate: LibraryUpdateProgress? = null,
     val chapterDownload: ChapterDownloadProgress? = null,
     val downloadQueue: DownloadQueueSnapshot = DownloadQueueSnapshot(),
+    /** Every novel with downloads, set by [ReaderModel.clientState] while the Downloads screen is open. */
+    val downloads: List<NovelDownloads>? = null,
     /** Chapters downloaded at once, 1..5 as Android's "Parallel downloads". */
     val downloadConcurrency: Int = 1,
     /** Active per-chapter queue statuses for the currently open book (keyed by chapter URL, unpaginated). */
@@ -288,6 +290,7 @@ class ReaderModel(
     startScheduler: Boolean = false,
     private val cacheImages: suspend (List<NovelPage>) -> Unit = {},
     private val cachedImage: (String) -> EpubImage? = { null },
+    private val removeImages: (Set<String>) -> Unit = {},
     private val challenges: BrowserChallenges? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     novelUpdatesClient: NovelUpdatesClient = NovelUpdatesClient.http(),
@@ -373,7 +376,13 @@ class ReaderModel(
     @Volatile private var filterSource: Source? = null
     private var filterList: List<Filter<*>> = emptyList()
     private var filterDefaults: List<FilterEntry> = emptyList()
-    @Volatile private var downloadPage = 0
+    /** Novels whose chapters the Downloads screen shows. */
+    @Volatile private var openedDownloads: Set<NovelKey> = emptySet()
+    /**
+     * Illustrations of the chapters downloading now, by queue id. No saved chapter refers to them until the download
+     * commits, so deleting other chapters must spare them. Its lock also orders storing images against removing them.
+     */
+    private val pendingImages = HashMap<Long, Set<String>>()
     private val downloadWorker = DesktopDownloadWorker(
         library, operationDispatcher,
         online = { networkEnabled.get() && !closing.get() },
@@ -384,6 +393,7 @@ class ReaderModel(
         changed = ::publishDownloadQueue,
         reportError = { message -> mutable.update { it.copy(error = message) } },
         concurrency = { state.value.downloadConcurrency },
+        ended = { entry -> synchronized(pendingImages) { pendingImages.remove(entry.id) } },
     )
 
     internal fun startDownloads() = downloadWorker.start()
@@ -394,7 +404,7 @@ class ReaderModel(
         val hiddenIds = library.hiddenCategoryIds()
         val canSeeHidden = hiddenIds.isEmpty() || snapshot.hiddenShelvesUnlocked && state.value.hiddenShelvesUnlocked
         val sources = downloadSources()
-        val queue = library.downloadQueue(downloadPage, downloadWorker.activeIds, canSeeHidden, sources)
+        val queue = library.downloadQueue(0, downloadWorker.activeIds, canSeeHidden, sources)
         val next = if (queue.active == null && queue.runnableQueued > 0 && downloadWorker.draining && networkEnabled.get()) {
             library.nextDownload(sources, canSeeHidden)
         } else null
@@ -406,8 +416,15 @@ class ReaderModel(
         } else {
             emptyMap()
         }
+        val downloads = if (snapshot.view != View.DOWNLOADS) null else library.novelDownloads(
+            known = snapshot.library.associateBy { it.key },
+            running = if (queue.paused || !networkEnabled.get()) emptyList() else queue.actives,
+            opened = openedDownloads,
+            includeHidden = canSeeHidden,
+        )
         val withQueue = snapshot.copy(
             downloadQueue = queue,
+            downloads = downloads,
             chapterDownload = download,
             bookDownloadStatuses = bookStatuses,
             lastDownloadRun = downloadWorker.lastRun,
@@ -1685,13 +1702,85 @@ class ReaderModel(
     }
 
     fun showDownloads() = navigate {
-        downloadPage = 0
         publishView { it.leaveBook(View.DOWNLOADS) }
     }
 
-    fun showDownloadPage(page: Int) {
-        downloadPage = page.coerceAtLeast(0)
+    /** The Downloads screen's open novels; only their chapters are published. */
+    fun openDownloadChapters(keys: Set<NovelKey>) {
+        openedDownloads = keys
         publishDownloadQueue()
+    }
+
+    /** Opens a novel from the Downloads screen, which also lists novels that have left the library. */
+    fun openDownloadedBook(key: NovelKey) = navigate {
+        requireVisible(key)
+        val stored = library.book(key) ?: error("This novel is no longer available")
+        publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.DOWNLOADS) }
+    }
+
+    fun readDownload(key: ChapterKey) = navigate {
+        val book = library.book(key.novel) ?: error("This novel is no longer available")
+        val chapter = book.chapters.find { it.url == key.url && !it.locked }
+            ?: error("This chapter is locked or unavailable")
+        readChapter(book, chapter, View.DOWNLOADS)
+    }
+
+    /** The queue entries of [targets] that the Downloads screen shows in one of [states]. */
+    private fun queuedIn(targets: List<DownloadTarget>, states: Set<DownloadState>): List<Long> {
+        val unlocked = state.value.hiddenShelvesUnlocked
+        val running = if (networkEnabled.get() && !library.downloadsPaused()) downloadWorker.activeIds.toSet() else emptySet()
+        return library.queuedDownloads(targets, unlocked).filter { it.stateAmong(running) in states }.map { it.id }
+    }
+
+    /** Takes the waiting, running or failed chapters of [targets] out of the queue; saved ones are not touched. */
+    fun cancelDownloads(targets: List<DownloadTarget>, states: Set<DownloadState>) {
+        val ids = queuedIn(targets, states).toSet()
+        library.cancelDownloads(ids.toList(), state.value.hiddenShelvesUnlocked)
+        downloadWorker.interruptWhere { it.id in ids }
+        publishDownloadQueue()
+        downloadWorker.wake()
+    }
+
+    fun retryDownloads(targets: List<DownloadTarget>) {
+        library.retryDownloads(queuedIn(targets, setOf(DownloadState.FAILED)), state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
+        downloadWorker.wake()
+    }
+
+    /** The waiting chapters of [targets] download next and keep their order; running ones keep their slots. */
+    fun moveDownloadsToTop(targets: List<DownloadTarget>) {
+        library.moveDownloadsToTop(queuedIn(targets, setOf(DownloadState.QUEUED)), state.value.hiddenShelvesUnlocked)
+        publishDownloadQueue()
+    }
+
+    /** Deletes the saved chapters of [targets]. Imported books are skipped, as on Android: their text has no other source. */
+    fun deleteDownloaded(targets: List<DownloadTarget>) = background("Could not delete downloads") {
+        targets.forEach { requireVisible(it.novel) }
+        val keys = targets.filter { it.novel.sourceId != ANDROID_LOCAL_SOURCE_ID }.flatMap { target ->
+            val pending = library.bookDownloadStatuses(target.novel).keys
+            library.book(target.novel)?.downloaded.orEmpty().map { ChapterKey(target.novel, it) }
+                .filter { it in target && it.url !in pending }
+        }
+        deleteSavedChapters(keys.distinct())
+        publishUpdateResults(null)
+        publishDownloadQueue()
+    }
+
+    /** Deletes saved text and the illustrations only it used. */
+    private fun deleteSavedChapters(keys: List<ChapterKey>) {
+        if (keys.isEmpty()) return
+        val images = library.illustrationUrls(keys)
+        library.deleteDownloads(keys)
+        if (images.isEmpty()) return
+        // A chapter often repeats the novel's cover, which the library still shows.
+        val covers = keys.map { it.novel }.distinct().mapNotNull(library::book)
+            .flatMap { listOfNotNull(it.novel.thumbnailUrl, it.effectiveNovel().thumbnailUrl) }
+        synchronized(pendingImages) {
+            // Read before the saved chapters: a download that ends in between has committed its images by then.
+            val pending = pendingImages.values.flatten().toSet()
+            val unused = images - pending - library.protectedIllustrationUrls() - covers.toSet()
+            if (unused.isNotEmpty()) removeImages(unused)
+        }
     }
 
     fun pauseDownloads(paused: Boolean) {
@@ -1713,12 +1802,6 @@ class ReaderModel(
         if (library.cancelDownload(id, state.value.hiddenShelvesUnlocked)) downloadWorker.interrupt(id)
         publishDownloadQueue()
         downloadWorker.wake()
-    }
-
-    /** Downloads already running keep their slots; the moved entry takes the next free one. */
-    fun moveQueuedDownloadToTop(id: Long) {
-        library.moveDownloadToTop(id, state.value.hiddenShelvesUnlocked)
-        publishDownloadQueue()
     }
 
     fun retryQueuedDownload(id: Long) {
@@ -1771,6 +1854,8 @@ class ReaderModel(
                 ?: throw ChapterDownloadUnavailable("The extension cannot download chapters")
             source.getPageList(chapter)
         }
+        val images = pages.mapNotNullTo(HashSet()) { (it.content as? PageContent.Image)?.url }
+        if (images.isNotEmpty()) synchronized(pendingImages) { pendingImages[entry.id] = images }
         cacheImages(pages)
         return pages
     }
@@ -2556,9 +2641,7 @@ class ReaderModel(
 
     fun deleteDownloads(chapterUrls: List<String>) = operate {
         val book = state.value.book ?: error("Open a novel first")
-        chapterUrls.distinct().forEach { url ->
-            library.deleteDownload(ChapterKey(book.key, url))
-        }
+        deleteSavedChapters(chapterUrls.distinct().map { ChapterKey(book.key, it) })
         downloadWorker.interruptWhere { it.key.novel == book.key && it.key.url in chapterUrls }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }
         publishDownloadQueue()
