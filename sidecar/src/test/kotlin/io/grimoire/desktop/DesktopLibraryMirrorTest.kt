@@ -1420,15 +1420,23 @@ class DesktopLibraryMirrorTest {
 
     @Test fun aFirstListLeavesAReadStateHereAndABookOutOfTheLibraryAlone() {
         val a = Device()
-        a.pull(novelRecord(1), chapterRecord(1, 1, firstReadAt = T), chapterRecord(1, 2, firstReadAt = T), novelRecord(2), chapterRecord(2, 1))
+        a.pull(
+            novelRecord(1), chapterRecord(1, 1, firstReadAt = T), chapterRecord(1, 2, firstReadAt = T), chapterRecord(1, 3, firstReadAt = T),
+            novelRecord(2), chapterRecord(2, 1),
+        )
         // A chapter that has a read state here keeps it.
         a.chapter(1, 1)
         a.chapter(1, 2, read = false, firstReadAt = T - 5)
         a.chapter(2, 1)
+        // A row that is unread and was never read holds nothing to keep.
+        a.chapter(1, 3)
+        a.setRead(1, 3, read = false, firstReadAt = null)
         fun state(n: Int, c: Int) = a.library.readReadingState(ChapterKey(a.key(n), "/c/$c"))?.let { "${it.status}|${it.firstReadAt}" }
-        runBlocking { a.database.transaction { DesktopLibraryMirror.takeSyncedReadState(it, a.key(1), listOf("/c/1", "/c/2")) } }
+        assertEquals("UNREAD|null", state(1, 3))
+        runBlocking { a.database.transaction { DesktopLibraryMirror.takeSyncedReadState(it, a.key(1), listOf("/c/1", "/c/2", "/c/3")) } }
         assertEquals("READ|$T", state(1, 1))
         assertEquals("UNREAD|${T - 5}", state(1, 2))
+        assertEquals("READ|$T", state(1, 3))
         // Out of the library, sync's records are not the book's.
         a.library.favorite(a.key(2), false)
         runBlocking { a.database.transaction { DesktopLibraryMirror.takeSyncedReadState(it, a.key(2), listOf("/c/1")) } }
@@ -1508,7 +1516,8 @@ class DesktopLibraryMirrorTest {
         assertTrue(mirror.takeWritten())
         assertTrue(!mirror.takeWritten())
 
-        // A chapter listed later still takes its record, with its own note.
+        // A chapter listed later still takes its record, with its own note, also over a row that holds nothing.
+        a.setRead(1, 6, read = false, firstReadAt = null)
         a.chapter(1, 6)
         assertEquals(listOf("novel 1 chapters"), a.notes())
         assertEquals(emptyList<QueuedEdit>(), runBlocking { store.transaction { queued(0, 100) } })
