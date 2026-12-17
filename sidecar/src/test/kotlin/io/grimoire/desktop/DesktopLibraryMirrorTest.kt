@@ -1547,7 +1547,7 @@ class DesktopLibraryMirrorTest {
     }
 
     /**
-     * What the owner saw: Sync now in the running app. The chapters take what sync holds as the engine
+     * Sync now in the running app. The chapters take what sync holds as the engine
      * collects, and the service has nothing new, so the report is empty: the mirror says it wrote.
      */
     @Test fun aSyncThatOnlyGaveChaptersTheirReadStateSaysItWroteTheLibrary() = runBlocking {
