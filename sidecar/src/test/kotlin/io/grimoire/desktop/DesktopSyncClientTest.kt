@@ -1,11 +1,13 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice.Platform
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
+import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
@@ -24,6 +26,7 @@ import okio.Buffer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -408,6 +411,50 @@ class DesktopSyncClientTest {
         assertEquals((1..most).map { "/n/$it" }, pushed)
         assertEquals(emptyList<String>(), rows.notes())
         assertEquals(0L, rows.long("SELECT COUNT(*) FROM sync_outbox"))
+    }
+
+    /**
+     * What the service takes of a chapter's label, and nothing else: one value it refuses would fail the
+     * whole push. A title is trimmed and cut to 500 characters; a blank one, and a number below 0, such
+     * as the -1 of a chapter with none, or above 1e9, are left out.
+     */
+    @Test fun chapterLabelsAndWhereToResumeGoOutAsTheServiceTakesThem() {
+        val bodies = ArrayList<JSONObject>()
+        serve { push -> bodies += push; MockResponse().setResponseCode(503) }
+        val rows = library()
+        val client = client(rows)
+        runBlocking { client.sync() }
+        rows.save(Book(1, chapters = listOf(1, 2, 3)))
+        rows.library.updateBookMetadata(rows.key(1)) { book ->
+            book.copy(
+                chapters = book.chapters.map {
+                    when (it.url) {
+                        "/c/2" -> it.copy(name = "  ", chapterNumber = -1f)
+                        "/c/3" -> it.copy(name = " " + "z".repeat(501), chapterNumber = 2e9f)
+                        else -> it
+                    }
+                },
+            )
+        }
+        rows.library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(rows.key(1), "/c/3"), "Novel 1", "Chapter 3"), 1)
+        val now = System.currentTimeMillis() - 1_000
+        for (c in 1..3) rows.markRead(rows.key(1), "/c/$c", now)
+        assertEquals(RemoteFailure.UNAVAILABLE, client.failure())
+
+        val mutations = bodies.last().getJSONArray("mutations").map { it as JSONObject }
+        val chapters = mutations.mapNotNull { it.optJSONObject("putChapterState") }.associateBy { it.getString("chapterUrl") }
+        assertEquals(setOf("/c/1", "/c/2", "/c/3"), chapters.keys)
+        assertEquals("Chapter 1", chapters.getValue("/c/1").getString("chapterTitle"))
+        assertEquals(1.0, chapters.getValue("/c/1").getDouble("chapterNumber"), 0.0)
+        assertFalse(chapters.getValue("/c/2").has("chapterTitle") || chapters.getValue("/c/2").has("chapterNumber"))
+        assertEquals("z".repeat(500), chapters.getValue("/c/3").getString("chapterTitle"))
+        assertFalse(chapters.getValue("/c/3").has("chapterNumber"))
+        val resume = mutations.mapNotNull { it.optJSONObject("putResume") }.single()
+        val novelId = SyncIds.novelId(LibraryRows.SOURCE, "/n/1")
+        assertEquals(novelId, resume.getString("novelId"))
+        assertEquals(SyncIds.chapterId(novelId, "/c/3"), resume.getString("chapterId"))
+        assertEquals("z".repeat(500), resume.getString("chapterTitle"))
+        assertFalse(resume.has("chapterNumber"))
     }
 
     // ---- The clocks ----

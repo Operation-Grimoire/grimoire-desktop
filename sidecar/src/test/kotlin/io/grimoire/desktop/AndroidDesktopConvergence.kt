@@ -1,11 +1,15 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.state.ReadStatus
 import io.grimoire.reading.sync.EARLIEST_FIRST_READ
 import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncRemote
 import io.grimoire.reading.sync.SyncReport
@@ -25,7 +29,9 @@ import java.util.Random
  * install has the Android app's tables and Android's own mirror ([AndroidLibraryMirror]) on the same
  * store and engine. Each scenario is written the way each app writes its rows, and checks that both
  * show the same synced library: the novels in it, their category, rating and the title and author the
- * user gave them, the categories, and each chapter's read flag and first read.
+ * user gave them, the categories, and each chapter's read flag and first read. Chapter labels and where
+ * to resume a novel go one way on both apps: each keeps what the other sent in its sync records, which
+ * [syncLabels] compares.
  *
  * [AndroidDesktopSyncTest] runs the scenarios through an in-memory service, and
  * [AndroidDesktopSyncServiceTest] through the service's local build.
@@ -422,6 +428,100 @@ abstract class AndroidDesktopConvergence {
                 "chapter /n/1/c/1|1|$hourAgo", "chapter /n/2/c/1|1|$hourAgo",
             ),
         )
+    }
+
+    // ---- Chapter labels and where to resume ----
+
+    /** The labels and resumes a device's sync records hold, the same on every device that pulled them all. */
+    private fun labelRows(query: (String) -> List<String>) =
+        query(
+            "SELECT 'chapter ' || chapterUrl || '|' || IFNULL(chapterTitle, '-') || '|' || IFNULL(chapterNumber, '-') " +
+                "FROM sync_chapter_states",
+        ).sorted() + query(
+            "SELECT 'resume ' || r.id || '|' || IFNULL(c.chapterUrl, r.chapterId) || '|' || IFNULL(r.chapterTitle, '-') || '|' || " +
+                "IFNULL(r.chapterNumber, '-') FROM sync_resumes r LEFT JOIN sync_chapter_states c ON c.id = r.chapterId",
+        ).sorted()
+
+    internal fun Desktop.syncLabels(): List<String> =
+        labelRows { sql -> library.extensionRead { db -> db.query(sql) { it.getString(1) } } }
+
+    internal fun AndroidInstall.syncLabels(): List<String> = labelRows { sql -> database.sql.query(sql) { it.text(0)!! } }
+
+    /** A desktop book in the library whose source names its chapters [names], numbered [numbers]. */
+    private fun Desktop.book(n: Int, names: List<String>, numbers: List<Float>) =
+        library.extensionWrite { db ->
+            db.putBook(SavedBook(
+                key = key(n), novel = Novel("/n/$n", "Novel $n", Language.EN, initialized = true),
+                chapters = names.indices.map { Chapter("/c/${it + 1}", names[it], 0L, numbers[it]) },
+                favorite = true, addedAt = 1,
+            ))
+        }
+
+    /** The desktop reader opens a chapter with history recording on: the history takes it. */
+    private fun Desktop.open(n: Int, url: String, at: Long) =
+        library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(key(n), url), "Novel $n", url), at)
+
+    /**
+     * Each app sends the labels its source gives, as the service takes them: a title trimmed and cut to
+     * 500 characters, a number from 0 to 1e9, and nothing for a blank title or a number out of range,
+     * such as the -1 of a chapter with none. One value the service refuses would cost the whole push.
+     * Where to resume goes too: the chapter each opened last, from the history, which incognito leaves empty.
+     */
+    @Test fun chapterLabelsAndWhereToResumeReachTheOtherAppAsTheServiceTakesThem() {
+        val android = android()
+        val desktop = Desktop()
+        val one = android.save(novel(1))
+        android.save(chapter(one, 1, read = true, firstReadAt = hourAgo).copy(chapterNumber = 1f))
+        android.save(chapter(one, 2, read = true, firstReadAt = hourAgo).copy(name = "   ", chapterNumber = -1f))
+        android.save(chapter(one, 3, read = true, firstReadAt = hourAgo).copy(name = "a".repeat(600), chapterNumber = 2e9f))
+        desktop.book(2, listOf("  Spaced  ", "b".repeat(501), "", "Last"), listOf(0f, 1e9f, -1f, 1.5e9f))
+        desktop.open(2, "/c/2", hourAgo)
+        for (c in 1..4) desktop.markRead(desktop.key(2), "/c/$c", hourAgo)
+        android.synced()
+        android.open(one, "/c/3", hourAgo)
+        desktop.synced()
+        android.synced()
+        // What waited for the first full pull: the desktop's resume.
+        desktop.synced()
+        android.synced()
+
+        val chapter = { n: Int, c: Int -> SyncIds.chapterId(SyncIds.novelId(SOURCE, "/n/$n"), "/c/$c") }
+        val expected = listOf(
+            "chapter /c/1|Chapter 1|1.0", "chapter /c/1|Spaced|0.0", "chapter /c/2|-|-", "chapter /c/2|${"b".repeat(500)}|1000000000.0",
+            "chapter /c/3|-|-", "chapter /c/3|${"a".repeat(500)}|-", "chapter /c/4|Last|-",
+        ).sorted() + listOf(
+            "resume ${SyncIds.novelId(SOURCE, "/n/1")}|/c/3|${"a".repeat(500)}|-",
+            "resume ${SyncIds.novelId(SOURCE, "/n/2")}|/c/2|${"b".repeat(500)}|1000000000.0",
+        ).sorted()
+        assertEquals(expected, desktop.syncLabels())
+        assertEquals(expected, android.syncLabels())
+        assertTrue(chapter(1, 1) != chapter(2, 1))
+
+        // Each source renames a chapter read on it, and each reader opens another: the newest label wins everywhere.
+        android.exec("UPDATE chapters SET name = 'Chapter One' WHERE novelId = ? AND url = '/c/1'", one)
+        android.open(one, "/c/1", hourAgo + 1)
+        desktop.library.extensionWrite { db ->
+            val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE novel_url = '/n/2'") { readBookRow(it, emptyList()) }.single()
+            db.putBook(book.copy(chapters = book.chapters.map { if (it.url == "/c/1") it.copy(name = "Prologue", chapterNumber = 0.5f) else it }))
+        }
+        desktop.open(2, "/c/1", hourAgo + 1)
+        android.synced()
+        desktop.synced()
+        android.synced()
+        val renamed = expected.map {
+            when (it) {
+                "chapter /c/1|Chapter 1|1.0" -> "chapter /c/1|Chapter One|1.0"
+                "chapter /c/1|Spaced|0.0" -> "chapter /c/1|Prologue|0.5"
+                "resume ${SyncIds.novelId(SOURCE, "/n/1")}|/c/3|${"a".repeat(500)}|-" -> "resume ${SyncIds.novelId(SOURCE, "/n/1")}|/c/1|Chapter One|1.0"
+                "resume ${SyncIds.novelId(SOURCE, "/n/2")}|/c/2|${"b".repeat(500)}|1000000000.0" -> "resume ${SyncIds.novelId(SOURCE, "/n/2")}|/c/1|Prologue|0.5"
+                else -> it
+            }
+        }.let { it.filter { row -> row.startsWith("chapter") }.sorted() + it.filter { row -> row.startsWith("resume") }.sorted() }
+        assertEquals(renamed, desktop.syncLabels())
+        assertEquals(renamed, android.syncLabels())
+        assertEquals(SyncReport(), desktop.synced())
+        desktop.assertQuiet()
+        android.assertQuietAfterSync()
     }
 
     internal companion object {

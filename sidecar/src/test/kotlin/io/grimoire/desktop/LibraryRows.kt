@@ -157,7 +157,7 @@ internal open class LibraryRows(val library: LocalLibrary) {
     fun notes(): List<String> = library.extensionRead { db ->
         db.query("SELECT kind, field, novel_url, chapter_url, category_id FROM sync_changes ORDER BY id") {
             val row = when (it.getString(1)) {
-                "novel" -> it.getString(3).removePrefix("/n/")
+                "novel", "resume" -> it.getString(3).removePrefix("/n/")
                 "chapter" -> it.getString(3).removePrefix("/n/") + "/" + it.getString(4).removePrefix("/c/")
                 else -> it.getLong(5).toString()
             }

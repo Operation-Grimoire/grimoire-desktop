@@ -4,7 +4,13 @@ import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncRecords
 import io.grimoire.reading.sync.SyncSchema
+import io.grimoire.reading.sync.SyncState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -58,7 +64,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(12L, db.scalar("PRAGMA user_version"))
+                assertEquals(13L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -154,6 +160,51 @@ class SyncSchemaMigrationTest {
         }
     }
 
+    /**
+     * Version 13 adds chapter labels and resumes to the sync store and keeps every row. A store that synced
+     * pulls every record again, since the version before passed over resumes and kept no labels.
+     */
+    @Test
+    fun versionTwelveGainsLabelsAndResumesAndPullsEverythingAgain() {
+        val dir = temp.newFolder().toPath()
+        val record = SyncRecord.ChapterState(
+            SyncIds.chapterId(SyncIds.novelId(7L, "/novel/1"), "/c/1"), SyncIds.novelId(7L, "/novel/1"), "/c/1", true, null,
+            seq = 3, hlc = Hlc(1_700_000_000_000L, 0, "dev_a"),
+        )
+        LocalLibrary(dir).use { library ->
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            runBlocking {
+                store.transaction {
+                    saveState(SyncState("owner", "dev_a", cursor = "c1.1.3"))
+                    put(record, 1)
+                }
+            }
+        }
+        downgradeToVersionTwelve(dir)
+
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(13L, db.scalar("PRAGMA user_version"))
+                assertSyncTables(db)
+                val columns = db.query("PRAGMA table_info(sync_chapter_states)") { it.getString(2) }
+                assertTrue("$columns", columns.containsAll(listOf("chapterTitle", "chapterNumber")))
+                assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
+            }
+            // The record stays, with no label yet.
+            assertEquals(record, runBlocking { DesktopSyncDatabase(library).transaction { SyncRecords(it).chapterState(record.chapterId) } })
+        }
+        // A store that never synced has nothing to pull again: opening it changes nothing more.
+        val fresh = temp.newFolder().toPath()
+        LocalLibrary(fresh).use { }
+        downgradeToVersionTwelve(fresh)
+        LocalLibrary(fresh).use { library ->
+            library.extensionRead { db ->
+                assertEquals(13L, db.scalar("PRAGMA user_version"))
+                assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_state"))
+            }
+        }
+    }
+
     @Test
     fun aDeletedCategoryDetachesItsBooksThroughTheColumn() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
@@ -208,9 +259,19 @@ class SyncSchemaMigrationTest {
             db.execute("INSERT INTO categories SELECT * FROM categories_v9")
             db.execute("DROP TABLE categories_v9")
             db.execute("UPDATE sqlite_sequence SET seq=? WHERE name='categories'", sequence)
-            for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states",
+            for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states", "sync_resumes",
                 "sync_changes", "sync_category_rows")) db.execute("DROP TABLE $table")
             db.execute("PRAGMA user_version=8")
+        }
+    }
+
+    /** Rewrites a store of this version into the version 12 layout: no resumes and no chapter labels in the sync store. */
+    private fun downgradeToVersionTwelve(dir: Path) {
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE sync_resumes")
+            db.execute("ALTER TABLE sync_chapter_states DROP COLUMN chapterTitle")
+            db.execute("ALTER TABLE sync_chapter_states DROP COLUMN chapterNumber")
+            db.execute("PRAGMA user_version=12")
         }
     }
 

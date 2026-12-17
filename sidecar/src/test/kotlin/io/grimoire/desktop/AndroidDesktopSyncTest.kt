@@ -46,6 +46,7 @@ class AndroidDesktopSyncTest : AndroidDesktopConvergence() {
                 is SyncEdit.PutNovel -> "novel ${it.sourceId} ${it.novelUrl}"
                 is SyncEdit.PutChapterState -> "chapter ${it.novelId} ${it.chapterUrl}"
                 is SyncEdit.PutCategory, is SyncEdit.DeleteCategory -> "category"
+                is SyncEdit.PutResume -> "resume ${it.novelId}"
             }
         }
         assertEquals(listOf("novel $SOURCE /n/1"), sent)

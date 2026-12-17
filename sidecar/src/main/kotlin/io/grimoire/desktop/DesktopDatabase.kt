@@ -2,6 +2,7 @@ package io.grimoire.desktop
 
 import io.grimoire.reading.*
 import io.grimoire.reading.storage.downloadDigest
+import io.grimoire.reading.sync.SyncSchema
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -79,6 +80,8 @@ internal class DesktopDatabase(
                     DesktopSyncSchema.create(connection)
                     encodeImportedChapters(connection)
                 }
+                // SQL13: chapter labels and resumes in the sync store. A store that synced before pulls every record again.
+                if (oldVersion < 13L) SyncSchema.upgrade(JdbcSyncSql(connection))
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -292,7 +295,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 12L
+private const val DESKTOP_SCHEMA_VERSION = 13L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

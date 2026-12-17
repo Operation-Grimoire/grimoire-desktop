@@ -93,11 +93,17 @@ class DesktopLibraryMirrorTest {
             is SyncEdit.DeleteCategory -> SyncRecord.Deleted(edit.target, ++seq, hlc)
             is SyncEdit.PutChapterState -> {
                 val old = service[edit.target] as? SyncRecord.ChapterState
+                // The label is one group: with neither, it stays.
+                val labelled = edit.chapterTitle != null || edit.chapterNumber != null
                 SyncRecord.ChapterState(
                     edit.chapterId, edit.novelId, edit.chapterUrl, edit.read?.read ?: old?.read ?: false,
                     listOfNotNull(old?.firstReadAt, edit.firstReadAt).minOrNull(), seq = ++seq, hlc = hlc,
+                    chapterTitle = if (labelled) edit.chapterTitle else old?.chapterTitle,
+                    chapterNumber = if (labelled) edit.chapterNumber else old?.chapterNumber,
                 )
             }
+            is SyncEdit.PutResume ->
+                SyncRecord.Resume(edit.novelId, edit.chapterId, edit.anchor, ++seq, hlc, edit.chapterTitle, edit.chapterNumber)
         }
         service[record.ref] = record
         return record
@@ -154,6 +160,9 @@ class DesktopLibraryMirrorTest {
             all
         }.map { it.edit }
 
+        /** A full pull has ended: sync holds all the account has. */
+        fun pulledAll() = sync { saveState(state()!!.copy(cursor = "c", fullResync = false)) }
+
         /** Records another device changed arrive from the service. */
         fun pull(vararg records: SyncRecord) = sync {
             for (record in records) {
@@ -178,7 +187,9 @@ class DesktopLibraryMirrorTest {
     private fun put(n: Int) = SyncEdit.PutNovel(novelId(n), SOURCE, "/n/$n")
     private fun snapshot(n: Int) = NovelSnapshot("Novel $n", "Author $n", "https://covers.test/$n")
     private fun entered(n: Int, base: Long = 0) = put(n).copy(membership = Membership(true, base), snapshot = snapshot(n))
-    private fun state(n: Int, c: Int) = SyncEdit.PutChapterState(chapterId(n, c), novelId(n), "/c/$c")
+    /** A chapter's label is what its source calls it: [LibraryRows] names chapter c "Chapter c", number c. */
+    private fun state(n: Int, c: Int) =
+        SyncEdit.PutChapterState(chapterId(n, c), novelId(n), "/c/$c", chapterTitle = "Chapter $c", chapterNumber = c.toDouble())
     private fun read(cause: ReadCause = ReadCause.EXPLICIT) = ReadIntent(true, cause)
 
     private fun novelRecord(
@@ -187,7 +198,10 @@ class DesktopLibraryMirrorTest {
     ) = SyncRecord.Novel(novelId(n), SOURCE, "/n/$n", inLibrary, revision, snapshot(n), overrides, category, rating, ++seq, STAMP)
 
     private fun chapterRecord(n: Int, c: Int, read: Boolean = true, firstReadAt: Long? = null) =
-        SyncRecord.ChapterState(chapterId(n, c), novelId(n), "/c/$c", read, firstReadAt, seq = ++seq, hlc = STAMP)
+        SyncRecord.ChapterState(
+            chapterId(n, c), novelId(n), "/c/$c", read, firstReadAt, seq = ++seq, hlc = STAMP,
+            chapterTitle = "Chapter $c", chapterNumber = c.toDouble(),
+        )
 
     private fun categoryRecord(id: String, name: String, order: Int = 0, hidden: Boolean = false) =
         SyncRecord.Category(id, name, order, hidden, ++seq, STAMP)
@@ -832,7 +846,8 @@ class DesktopLibraryMirrorTest {
         a.setRead(1, 4, read = false)
         a.setRead(1, 4, read = true)
         a.setRead(1, 4, read = false)
-        assertEquals(listOf(state(1, 4).copy(read = ReadIntent(false, ReadCause.EXPLICIT))), a.sent())
+        // It goes with the label its source gives it now.
+        assertEquals(listOf(state(1, 4).copy(read = ReadIntent(false, ReadCause.EXPLICIT), chapterTitle = "Renamed")), a.sent())
         assertEquals("1/4|0|null", a.chapters().last())
     }
 
@@ -873,7 +888,11 @@ class DesktopLibraryMirrorTest {
 
         // As a re-key moves a chapter: its list entry and every row of it.
         a.library.extensionWrite { db -> db.rekeyBook(a.key(1), a.key(1)) { if (it == "/c/1") "/c/9" else it } }
-        assertEquals(listOf(state(1, 9).copy(read = read(ReadCause.BULK), firstReadAt = T)), a.sent())
+        // The entry keeps its name and number under its new URL.
+        assertEquals(
+            listOf(state(1, 9).copy(read = read(ReadCause.BULK), firstReadAt = T, chapterTitle = "Chapter 1", chapterNumber = 1.0)),
+            a.sent(),
+        )
         // Unread, and now on the URL of a chapter the service holds as read: it takes that state.
         a.library.extensionWrite { db -> db.rekeyBook(a.key(1), a.key(1)) { if (it == "/c/8") "/c/2" else it } }
         a.assertQuiet()
@@ -912,7 +931,9 @@ class DesktopLibraryMirrorTest {
         assertEquals(
             listOf(
                 SyncEdit.PutNovel(moved, SOURCE + 1, "/n/1", Membership(true, 0), snapshot(1)),
-                SyncEdit.PutChapterState(SyncIds.chapterId(moved, "/c/1"), moved, "/c/1", read(ReadCause.BULK), T),
+                SyncEdit.PutChapterState(
+                    SyncIds.chapterId(moved, "/c/1"), moved, "/c/1", read(ReadCause.BULK), T, chapterTitle = "Chapter 1", chapterNumber = 1.0,
+                ),
                 put(1).copy(membership = Membership(false, 4)),
                 put(2).copy(membership = Membership(false, 5)),
             ),
@@ -1115,7 +1136,11 @@ class DesktopLibraryMirrorTest {
         val near = a.saveRaw("/n/3", "Novel 3", "Author 3", "https://covers.test/3", chapters = listOf(address("/c/", 2049), "/c/3"))
         a.markRead(near, address("/c/", 2049), T)
         a.markRead(near, "/c/3", T)
-        assertEquals(listOf(entered(3), state(3, 3).copy(read = read(ReadCause.BULK), firstReadAt = T)), a.sent())
+        // [saveRaw] names each chapter by its place in the list.
+        assertEquals(
+            listOf(entered(3), state(3, 3).copy(read = read(ReadCause.BULK), firstReadAt = T, chapterTitle = "Chapter 1", chapterNumber = 1.0)),
+            a.sent(),
+        )
         a.assertQuiet()
 
         // Nor does a later change to one of them go out.
@@ -1134,10 +1159,212 @@ class DesktopLibraryMirrorTest {
                 SyncEdit.PutNovel(novelId, SOURCE, edge.url, Membership(true, 0), NovelSnapshot("Novel 4")),
                 SyncEdit.PutChapterState(
                     SyncIds.chapterId(novelId, address("/c/", 2048)), novelId, address("/c/", 2048), read(ReadCause.BULK), T,
+                    chapterTitle = "Chapter 0", chapterNumber = 0.0,
                 ),
             ),
             a.sent(),
         )
+    }
+
+    // ---- Chapter labels and where to resume ----
+
+    /** A book in the library whose source names its chapters [names], numbered [numbers]. */
+    private fun Device.labelled(n: Int, names: List<String>, numbers: List<Float>) = library.extensionWrite { db ->
+        db.putBook(SavedBook(
+            key = key(n), novel = Novel("/n/$n", "Novel $n", Language.EN, author = "Author $n", thumbnailUrl = "https://covers.test/$n",
+                initialized = true),
+            chapters = names.indices.map { Chapter("/c/${it + 1}", names[it], 0L, numbers[it]) }, favorite = true, addedAt = 1,
+        ))
+    }
+
+    /** The reader opens chapter [c] of book [n] with history recording on: the history takes it. */
+    private fun Device.open(n: Int, c: Int, at: Long = T + c) =
+        library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(key(n), "/c/$c"), "Novel $n", "Chapter $c"), at)
+
+    /** Where the book resumes here, which the reader writes in incognito too. Sync does not read it. */
+    private fun Device.resumeAt(n: Int, url: String) = library.updateBookMetadata(key(n)) { it.copy(resumeChapterUrl = url) }
+
+    private fun resume(n: Int, c: Int, title: String? = "Chapter $c", number: Double? = c.toDouble()) =
+        SyncEdit.PutResume(novelId(n), chapterId(n, c), chapterTitle = title, chapterNumber = number)
+
+    /**
+     * A label goes as the service takes it, or the whole push would fail: the title trimmed and cut to 500
+     * characters, which a character of two `Char`s counts as one, the number from 0 to 1e9 and as the
+     * source wrote it, and a blank title or a number out of range, such as the -1 of a chapter with none, not at all.
+     */
+    @Test fun aChaptersLabelGoesAsTheServiceTakesIt() {
+        val a = Device()
+        val names = listOf("  Trimmed  ", "   ", "x".repeat(600), "", "\uD83D\uDE00".repeat(501), "Twelve point one", "Top")
+        val numbers = listOf(3f, -1f, 2e9f, 0f, 1e9f, 12.1f, 1_000_000_000.5f)
+        a.labelled(1, names, numbers)
+        for (c in names.indices) a.markRead(a.key(1), "/c/${c + 1}", T)
+        val labels = a.sent().filterIsInstance<SyncEdit.PutChapterState>().map { it.chapterTitle to it.chapterNumber }
+        assertEquals(
+            listOf(
+                "Trimmed" to 3.0, null to null, "x".repeat(500) to null, null to 0.0, "\uD83D\uDE00".repeat(500) to 1e9,
+                "Twelve point one" to 12.1, "Top" to 1e9,
+            ),
+            labels,
+        )
+        a.assertQuiet()
+    }
+
+    /** The source renames a chapter read here: its label goes alone. One nobody read is not sync's to hold. */
+    @Test fun aRenamedChapterReadHereSendsItsLabel() {
+        val a = Device()
+        a.save(Book(1, chapters = (1..3).toList()))
+        a.chapter(1, 1, read = true, firstReadAt = T)
+        a.chapter(1, 2, firstReadAt = T)
+        a.sent()
+        a.pulledAll()
+        a.library.extensionWrite { db ->
+            val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE novel_url = '/n/1'") { readBookRow(it, emptyList()) }.single()
+            db.putBook(book.copy(chapters = book.chapters.map { it.copy(name = "New ${it.name}", chapterNumber = it.chapterNumber + 0.5f) }))
+        }
+        assertEquals(listOf("novel 1 chapters"), a.notes())
+        assertEquals(
+            listOf(1, 2).map { state(1, it).copy(chapterTitle = "New Chapter $it", chapterNumber = it + 0.5) },
+            a.sent(),
+        )
+        a.assertQuiet()
+    }
+
+    private fun Device.rename(n: Int, c: Int, name: String) = library.extensionWrite { db ->
+        val book = db.query("SELECT $BOOK_COLUMNS FROM books WHERE novel_url = '/n/$n'") { readBookRow(it, emptyList()) }.single()
+        db.putBook(book.copy(chapters = book.chapters.map { if (it.url == "/c/$c") it.copy(name = name) else it }))
+    }
+
+    /** A read state the service refused is asked about again when a rename weighs the chapter, as the user's own choice. */
+    @Test fun aRenameAsksAgainAboutARefusedReadState() {
+        val a = Device()
+        a.save(Book(1, chapters = listOf(1, 2)))
+        a.chapter(1, 1, read = true, firstReadAt = T)
+        a.sent()
+        a.pulledAll()
+        a.setRead(1, 1, read = false)
+        a.sync { for (entry in queued(0, 100)) replace(entry.copy(rejection = Rejection.QUOTA_EXCEEDED)) }
+        a.rename(1, 1, "Renamed")
+        assertEquals(listOf("novel 1 chapters"), a.notes())
+        assertEquals(listOf(state(1, 1).copy(read = ReadIntent(false, ReadCause.EXPLICIT), chapterTitle = "Renamed")), a.sent())
+        a.assertQuiet()
+    }
+
+    /** A rename found while the library is queued in chunks sends its label in a later chunk. */
+    @Test fun aRenameFoundWhileSeedingSendsItsLabelInALaterChunk() {
+        val a = Device()
+        a.save(Book(1, chapters = listOf(1, 2)))
+        a.chapter(1, 1, read = true, firstReadAt = T)
+        a.sent()
+        a.pulledAll()
+        a.rename(1, 1, "Renamed")
+        val between = ArrayList<List<String>>()
+        a.seed(5) { between += a.notes() }
+        assertEquals(listOf("chapter 1/1 label"), between.first())
+        assertEquals(listOf(state(1, 1).copy(chapterTitle = "Renamed")), a.edits())
+        assertEquals(emptyList<String>(), a.notes())
+    }
+
+    /**
+     * An older version sent no labels or resumes. Once sync holds all the account has, what it lacks goes:
+     * before, a newer one from another device may be on its way.
+     */
+    @Test fun whatAnOlderVersionDidNotSendFillsOnlyTheGapsOnceSyncHoldsTheAccount() {
+        val a = Device()
+        a.save(Book(1, chapters = (1..3).toList()))
+        a.save(Book(2, chapters = listOf(1)))
+        a.save(Book(3, chapters = listOf(1)))
+        for (c in 1..2) a.chapter(1, c, read = true, firstReadAt = T)
+        a.sent()
+        // Opened while an older version ran: it noted nothing of them. Book 3 was read only in incognito.
+        a.exec("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}chapter_opened")
+        a.open(1, 1)
+        a.open(1, 2)
+        a.open(2, 1)
+        a.resumeAt(3, "/c/1")
+        // As an older version left it: records with no label, no resume, and no notes that wait for one.
+        a.sync { queued(0, 10_000).forEach { dequeue(listOf(it.position)) } }
+        a.exec("DELETE FROM sync_changes")
+        a.pull(chapterRecord(1, 1).copy(chapterTitle = null, chapterNumber = null), chapterRecord(1, 2))
+        a.pull(SyncRecord.Resume(novelId(2), chapterId(2, 1), seq = ++seq, hlc = STAMP))
+        a.install()
+        assertEquals(listOf("chapter 1/1 backfill", "chapter 1/2 backfill", "resume 1 backfill", "resume 2 backfill"), a.notes())
+        // They wait for a full pull, through collecting and seeding alike, and the scheduler does not hurry for them.
+        assertEquals(LocalChange.CHAPTERS, a.library.localChange())
+        assertEquals(emptyList<SyncEdit>(), a.edits())
+        assertEquals(1, a.seed(5))
+        assertEquals(4, a.notes().size)
+
+        a.pulledAll()
+        assertEquals(listOf(state(1, 1), resume(1, 2)), a.sent())
+        a.assertQuiet()
+    }
+
+    /** The chapter the reader opened last, as the history has it, with its label. */
+    @Test fun whereToResumeIsTheChapterOpenedLast() {
+        val a = Device()
+        a.save(Book(1, chapters = (1..3).toList()))
+        a.sent()
+        a.pulledAll()
+        a.open(1, 3)
+        assertEquals(listOf("resume 1 opened"), a.notes())
+        // Reading is not in a hurry: a resume waits as chapters do.
+        assertEquals(LocalChange.CHAPTERS, a.library.localChange())
+        assertEquals(listOf(resume(1, 3)), a.sent())
+        // The same chapter again is nothing new; another one is, and a newer resume with no label clears it.
+        a.open(1, 3, at = T + 10)
+        a.edits()
+        a.assertQuiet()
+        a.library.updateBookMetadata(a.key(1)) { book ->
+            book.copy(chapters = book.chapters.map { if (it.url == "/c/1") it.copy(name = " ", chapterNumber = -1f) else it })
+        }
+        a.open(1, 1, at = T + 11)
+        assertEquals(listOf(resume(1, 1, title = null, number = null)), a.sent())
+        // Nor does a chapter that is not in the list go, nor one of a novel outside the library.
+        a.open(1, 9, at = T + 12)
+        a.edits()
+        a.assertQuiet()
+        a.save(Book(2, favorite = false, chapters = listOf(1)))
+        a.open(2, 1)
+        a.assertQuiet()
+    }
+
+    /**
+     * In incognito the history records nothing, though the book still resumes where the reader left it.
+     * Sync reads only the history: what was read in incognito never goes, when the novel enters the
+     * library or with the backfill after an update.
+     */
+    @Test fun whatIsReadInIncognitoStaysOnThisComputer() {
+        val a = Device()
+        a.save(Book(1, favorite = false, chapters = (1..2).toList()))
+        a.save(Book(2, chapters = (1..2).toList()))
+        a.sent()
+        a.pulledAll()
+        a.resumeAt(1, "/c/2")
+        a.resumeAt(2, "/c/2")
+        a.assertQuiet()
+        a.exec("UPDATE books SET favorite = 1 WHERE novel_url = '/n/1'")
+        assertEquals(listOf(entered(1)), a.sent())
+        a.exec("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}chapter_opened")
+        a.install()
+        a.edits()
+        a.assertQuiet()
+    }
+
+    /** A novel that enters says where to resume it, once sync holds all the account has, and only if sync knows of nowhere. */
+    @Test fun aNovelThatEntersSaysWhereToResumeItWhenSyncKnowsNowhere() {
+        val a = Device()
+        a.save(Book(1, favorite = false, chapters = (1..2).toList()))
+        a.save(Book(2, favorite = false, chapters = (1..2).toList()))
+        a.open(1, 2)
+        a.open(1, 1, at = T)
+        a.open(2, 2)
+        a.pull(SyncRecord.Resume(novelId(2), chapterId(2, 1), seq = ++seq, hlc = STAMP, chapterTitle = "Chapter 1", chapterNumber = 1.0))
+        a.exec("UPDATE books SET favorite = 1")
+        assertEquals(listOf(entered(1), entered(2)), a.sent())
+        assertEquals(listOf("resume 1 backfill", "resume 2 backfill"), a.notes())
+        a.pulledAll()
+        assertEquals(listOf(resume(1, 2)), a.sent())
+        a.assertQuiet()
     }
 
     // ---- From sync to the app ----

@@ -79,6 +79,8 @@ Open **Settings → Account & sync** and choose **Sign in**. Complete sign-in in
 
 Sync keeps your library, categories and read state up to date across devices. With no saved session, Desktop waits for sign-in before contacting the sync service or installing library triggers.
 
+**Chapter labels and where to resume.** Each chapter's read state goes with its label: the title and number its source gives it, as the service takes them (a title trimmed and cut to 500 characters, a number from 0 to 1,000,000,000; a blank title or a number out of range, such as the -1 of a chapter with none, is left out). The chapter opened last in each novel goes too, as where to resume it. It comes from the reading history, which records nothing in incognito, so what is read then stays on this computer. What other devices send of these is kept in the sync store and not shown yet, as on Android. A label or a resume that only fills a gap in what sync holds, such as after an update from a version that sent none, waits until a full pull has brought what the account already has.
+
 How it works is described in Android's [account sync](https://github.com/Operation-Grimoire/grimoire/blob/master/docs/sync.md). The engine, the store and the service's HTTP API come from `reading-core`. These parts in `sidecar/` are the desktop's own:
 
 | Part | Role |
