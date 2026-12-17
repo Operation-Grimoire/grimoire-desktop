@@ -56,14 +56,15 @@ class SystemSettingsTest {
         val release = CompletableDeferred<Unit>()
         try {
             gate.configure(true, true)
-            fun refused(id: String) {
-                assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
+            fun refused(id: String, reason: String = "Invalid shelf challenge") {
+                val error = assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
+                assertEquals(reason, error.message)
                 assertFalse(model.state.value.hiddenShelvesUnlocked)
             }
             refused("bogus")
             val busy = gate.challenge()!!
             model.operate { release.await() }
-            refused(busy)
+            refused(busy, "Reader operation in progress")
             release.complete(Unit)
             withTimeout(5000) { model.state.first { !it.busy } }
             refused(busy)
@@ -74,7 +75,7 @@ class SystemSettingsTest {
             withTimeout(5000) { model.state.first { !it.busy && !it.hiddenShelvesUnlocked } }
             refused(valid)
             val duringRestore = gate.challenge()!!
-            model.replaceLibrary { refused(duringRestore) }
+            model.replaceLibrary { refused(duringRestore, "Library replacement in progress") }
             refused(duringRestore)
         } finally {
             release.complete(Unit)
@@ -90,7 +91,8 @@ class SystemSettingsTest {
         gate.configure(true, true)
         val id = gate.challenge()!!
         model.close()
-        assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
+        val error = assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
+        assertEquals("Grimoire is closing", error.message)
         assertFalse(model.state.value.hiddenShelvesUnlocked)
         assertFalse(gate.consume(id))
     }

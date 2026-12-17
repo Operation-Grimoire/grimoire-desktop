@@ -451,8 +451,10 @@ class ReaderModel(
     // acknowledge the RPC only after publishing, so callers can reliably offer the PIN.
     internal fun verifiedShelfUnlock(verification: ShelfVerification, challenge: String) {
         synchronized(operationLock) {
-            check(verification.consume(challenge))
-            check(!closing.get() && !replacingLibrary && !state.value.busy)
+            check(verification.consume(challenge)) { "Invalid shelf challenge" }
+            check(!closing.get()) { "Grimoire is closing" }
+            check(!replacingLibrary) { "Library replacement in progress" }
+            check(!state.value.busy) { "Reader operation in progress" }
             publishCategories { it.copy(hiddenShelvesUnlocked = true, error = null) }
         }
         downloadWorker.wake()
