@@ -275,6 +275,13 @@ internal fun mergeNovelMetadata(old: Novel, fetched: Novel): Novel = old.copy(
     language = fetched.language.takeIf { it != Language.UNKNOWN && it != Language.MULTI } ?: old.language,
 )
 
+/**
+ * What a stored novel's chapter list is asked for with: its details, under the URL the source's details
+ * gave, as Android asks. The book stays keyed as it was stored.
+ */
+internal fun chapterListNovel(stored: Novel, fetched: Novel): Novel =
+    mergeNovelMetadata(stored, fetched).copy(url = fetched.url.ifBlank { stored.url })
+
 internal fun metadataRegressed(old: Novel, fetched: Novel): Boolean =
     (fetched.title.isBlank() && old.title.isNotBlank()) ||
         (!old.thumbnailUrl.isNullOrBlank() && fetched.thumbnailUrl.isNullOrBlank())
@@ -416,7 +423,7 @@ internal class LibraryUpdater(
             return RefreshOutcome.Failed
         }
         val chapters = try {
-            retrySourceCall { sourceChapters(source, mergeNovelMetadata(book.novel, fetched)) }
+            retrySourceCall { sourceChapters(source, chapterListNovel(book.novel, fetched)) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {

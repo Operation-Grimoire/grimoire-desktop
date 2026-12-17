@@ -82,6 +82,9 @@ internal class DesktopDatabase(
                 }
                 // SQL13: chapter labels and resumes in the sync store. A store that synced before pulls every record again.
                 if (oldVersion < 13L) SyncSchema.upgrade(JdbcSyncSql(connection))
+                // SQL14: a Browse-added novel is keyed by its listing URL, as on Android. An older desktop key
+                // that spells out the same URL in full folds into it where both are stored (see NovelRespelling).
+                if (oldVersion < 14L) foldRespelledBooks(connection)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -295,7 +298,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 13L
+private const val DESKTOP_SCHEMA_VERSION = 14L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

@@ -158,8 +158,10 @@ data class QuickView(
     val sourceName: String,
     /** What the sheet shows: the stored copy, or the listing until the source's details arrive. */
     val novel: Novel,
-    /** The source's own details, stored when the novel is added or opened; null for a stored copy. */
+    /** The source's own details, stored when the novel is added or opened; null for a stored copy. Keyed as [listing]. */
     val fetched: Novel? = null,
+    /** The URL the source's details gave, when they were fetched; an older desktop stored the novel under it. */
+    val sourceUrl: String? = null,
     /** Null until the chapter list is loaded. */
     val chapters: List<Chapter>? = null,
     val loading: Boolean = false,
@@ -992,18 +994,43 @@ class ReaderModel(
         openCatalogNovel(sourceId, novel)
     }
 
+    /**
+     * Keyed by the listing's URL, as Android keys it, never by the URL the source's details give:
+     * the sync id is made from the key, so both apps have to agree on it.
+     */
     private suspend fun openCatalogNovel(sourceId: Long, novel: Novel, origin: View = View.BROWSE) {
         val loaded = extensionFor(sourceId) ?: error("This source is no longer installed")
-        requireVisible(NovelKey(loaded.sourceId, novel.url))
+        val key = NovelKey(loaded.sourceId, novel.url)
+        requireVisible(key)
         val source = loaded.source
         check(source is ChapterListSource || source is CursorPaginatedSource) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(novel)
-        requireVisible(NovelKey(loaded.sourceId, details.url))
-        val chapters = sourceChapters(source, details).distinctBy { it.url }
+        // The chapter list is asked for with the source's own details, as Android asks.
+        val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url })).distinctBy { it.url }
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
-        val book = library.remember(NovelKey(loaded.sourceId, details.url), details, chapters)
+        adoptListingKey(key, details.url)
+        val book = library.remember(key, details.copy(url = key.url), chapters)
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
     }
+
+    /**
+     * An older desktop stored a novel from Browse under the URL its source's details gave ([detailsUrl]).
+     * Opened from its listing again, that copy folds into [listing], with all that was kept for it.
+     * Only when the details URL is the listing's written out in full ([isAbsoluteSpellingOf]): two
+     * listings whose details agree otherwise can be two novels, as Android keeps them.
+     */
+    private fun adoptListingKey(listing: NovelKey, detailsUrl: String?) {
+        val old = olderDesktopKey(listing, detailsUrl) ?: return
+        if (library.book(old) == null) return
+        requireVisible(old)
+        // A download of the old copy in flight would write under a key that is gone; it starts again under the new one.
+        downloadWorker.interruptWhere { it.key.novel == old }
+        library.foldBooks(mapOf(old to listing))
+        downloadWorker.wake()
+    }
+
+    private fun olderDesktopKey(listing: NovelKey, detailsUrl: String?): NovelKey? =
+        detailsUrl?.takeIf { isAbsoluteSpellingOf(it, listing.url) }?.let { NovelKey(listing.sourceId, it) }
 
     /** Previews a listed novel without leaving Browse. A stored copy is shown as it is; any other is loaded from its source. */
     fun openQuickView(sourceId: Long, url: String) = synchronized(operationLock) {
@@ -1047,12 +1074,15 @@ class ReaderModel(
         }
         try {
             val details = source.getNovelDetails(preview.listing)
-            val key = NovelKey(preview.key.sourceId, details.url)
-            requireVisible(key)
-            val fetched = mergeNovelMetadata(preview.listing, details).copy(url = details.url)
-            val shown = library.book(key)?.copy(novel = fetched)?.effectiveNovel() ?: fetched
-            show { it.copy(key = key, novel = shown, fetched = fetched) }
-            val chapters = sourceChapters(source, fetched).distinctBy { it.url }
+            // Keyed by the listing, as Android keys it; the source's own URL only asks for the chapters.
+            val fetched = mergeNovelMetadata(preview.listing, details)
+            // An older desktop's copy is shown as the one it becomes when the novel is added.
+            val stored = library.book(preview.key) ?: olderDesktopKey(preview.key, details.url)?.let { old ->
+                library.book(old)?.also { requireVisible(old) }
+            }
+            val shown = stored?.copy(novel = fetched)?.effectiveNovel() ?: fetched
+            show { it.copy(novel = shown, fetched = fetched, sourceUrl = details.url) }
+            val chapters = sourceChapters(source, fetched.copy(url = details.url.ifBlank { fetched.url })).distinctBy { it.url }
             check(chapters.isNotEmpty()) { "The source returned no chapters" }
             show { it.copy(chapters = chapters, loading = false) }
         } catch (cancelled: CancellationException) {
@@ -1108,8 +1138,9 @@ class ReaderModel(
 
     private fun storeQuickView(preview: QuickView): SavedBook {
         val chapters = checkNotNull(preview.chapters) { "The chapter list is still loading" }
-        return preview.fetched?.let { library.remember(preview.key, it, chapters) }
-            ?: library.book(preview.key) ?: error("Novel is no longer stored")
+        val fetched = preview.fetched ?: return library.book(preview.key) ?: error("Novel is no longer stored")
+        adoptListingKey(preview.key, preview.sourceUrl)
+        return library.remember(preview.key, fetched, chapters)
     }
 
     fun showLibrary() {
@@ -1310,10 +1341,9 @@ class ReaderModel(
         }
         try {
             val details = source.getNovelDetails(candidate)
-            val targetKey = NovelKey(targetSourceId, details.url)
-            requireVisible(targetKey)
-            val merged = mergeNovelMetadata(candidate, details).copy(url = details.url)
-            val chapters = sourceChapters(source, merged).distinctBy { it.url }
+            // The target is keyed by the search result, as Android keys it.
+            val merged = mergeNovelMetadata(candidate, details)
+            val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
             check(chapters.isNotEmpty()) { "The source returned no chapters" }
             val matched = matchMigratedReadChapters(sourceBook, chapters)
             val preview = MigrationPreview(
@@ -1602,7 +1632,7 @@ class ReaderModel(
         val source = loaded.source
         check(source is ChapterListSource || source is CursorPaginatedSource) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(current.novel)
-        val chapters = sourceChapters(source, mergeNovelMetadata(current.novel, details))
+        val chapters = sourceChapters(source, chapterListNovel(current.novel, details))
         val outcome = library.applyRefresh(current.key, details, chapters, requireFavorite = false, System.currentTimeMillis())
         publishUpdateResults(current.key)
         (outcome as? RefreshOutcome.Updated)?.warning?.let { error(it) }
@@ -1951,9 +1981,29 @@ class ReaderModel(
         }
     }
 
+    /**
+     * Another device keys a novel added from Browse by its listing URL; a copy this computer stored
+     * under the source's full spelling of it before this version folds into that one. The open book
+     * waits for a later pass: the window and the reader hold its key. A failure leaves both copies,
+     * and never keeps what sync wrote from being shown.
+     */
+    private fun foldRespelledBooks() {
+        try {
+            val open = state.value.book?.key
+            val folded = library.respelledBooks().filter { (from, into) -> from != open && into != open }
+            if (folded.isEmpty()) return
+            downloadWorker.interruptWhere { it.key.novel in folded }
+            library.foldBooks(folded)
+            downloadWorker.wake()
+        } catch (failure: Exception) {
+            System.getLogger("NovelRespelling").log(System.Logger.Level.WARNING, "Could not fold older novel keys (${failure.javaClass.simpleName})")
+        }
+    }
+
     /** Shows what a sync wrote: novels, shelves and read state, also of the open book. */
     internal fun publishSyncedLibrary() {
         if (closing.get()) return
+        foldRespelledBooks()
         synchronized(publishLock) {
             val saved = library.saved()
             val categories = library.categories()
