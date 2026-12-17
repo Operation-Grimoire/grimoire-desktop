@@ -18,7 +18,7 @@ export function ToggleGroup({
       data-slot="toggle-group"
       data-size={size}
       className={cn(
-        "inline-flex w-fit items-center gap-0.5 rounded-surface bg-surface p-0.5 data-[size=md]:h-8 data-[size=sm]:h-7",
+        "inline-flex w-fit items-center gap-0.5 rounded-lg bg-surface p-0.5 data-[size=md]:h-8 data-[size=sm]:h-7",
         className,
       )}
       {...props}

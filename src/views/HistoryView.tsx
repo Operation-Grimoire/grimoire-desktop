@@ -145,7 +145,7 @@ export function HistoryView({
               onChange={setQuery}
               placeholder={t("history.searchPlaceholder")}
               ariaLabel={tab === "READING" ? t("history.searchReading") : t("history.searchBrowsing")}
-              className="h-8 w-[220px]"
+              className="w-[220px]"
             />
           ) : undefined
         }

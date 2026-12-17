@@ -204,5 +204,8 @@
   "detail.continueChapter": "继续第 {number} 章",
   "detail.chapterFilter": "显示章节",
   "detail.moreActions": "更多小说操作",
-  "nu.ratingLabel": "NovelUpdates 评分 {rating}"
+  "nu.ratingLabel": "NovelUpdates 评分 {rating}",
+  "detail.sortNumber": "章节编号",
+  "detail.sortDate": "上传日期",
+  "detail.sortChapters": "章节排序"
 }

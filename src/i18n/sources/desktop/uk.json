@@ -207,5 +207,8 @@
   "detail.continueChapter": "Продовжити розд. {number}",
   "detail.chapterFilter": "Показати розділи",
   "detail.moreActions": "Інші дії з новелою",
-  "nu.ratingLabel": "Оцінка NovelUpdates {rating}"
+  "nu.ratingLabel": "Оцінка NovelUpdates {rating}",
+  "detail.sortNumber": "Номер розділу",
+  "detail.sortDate": "Дата завантаження",
+  "detail.sortChapters": "Сортувати розділи"
 }

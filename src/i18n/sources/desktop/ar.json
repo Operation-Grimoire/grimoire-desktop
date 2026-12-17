@@ -209,5 +209,8 @@
   "detail.continueChapter": "متابعة الفصل {number}",
   "detail.chapterFilter": "عرض الفصول",
   "detail.moreActions": "إجراءات أخرى للرواية",
-  "nu.ratingLabel": "تقييم NovelUpdates {rating}"
+  "nu.ratingLabel": "تقييم NovelUpdates {rating}",
+  "detail.sortNumber": "رقم الفصل",
+  "detail.sortDate": "تاريخ الرفع",
+  "detail.sortChapters": "ترتيب الفصول"
 }

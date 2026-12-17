@@ -40,7 +40,6 @@ export function OptionSelect({
   onChange,
   options,
   groups,
-  size = "md",
   disabled,
   className,
   contentClassName,
@@ -51,7 +50,6 @@ export function OptionSelect({
   onChange: (value: string) => void;
   options?: SelectOption[];
   groups?: SelectOptionGroup[];
-  size?: "sm" | "md";
   disabled?: boolean;
   className?: string;
   contentClassName?: string;
@@ -59,7 +57,7 @@ export function OptionSelect({
   const sections: SelectOptionGroup[] = groups ?? [{ options: options ?? [] }];
   return (
     <Select value={toItem(value)} onValueChange={(next) => onChange(fromItem(next))} disabled={disabled}>
-      <SelectTrigger aria-label={label} size={size} className={cn("max-w-[240px] min-w-0", className)}>
+      <SelectTrigger aria-label={label} className={cn("max-w-[240px] min-w-0", className)}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent className={cn("max-w-[320px]", contentClassName)}>

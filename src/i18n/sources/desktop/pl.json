@@ -207,5 +207,8 @@
   "detail.continueChapter": "Kontynuuj rozdz. {number}",
   "detail.chapterFilter": "Pokaż rozdziały",
   "detail.moreActions": "Więcej akcji powieści",
-  "nu.ratingLabel": "Ocena NovelUpdates {rating}"
+  "nu.ratingLabel": "Ocena NovelUpdates {rating}",
+  "detail.sortNumber": "Nr rozdziału",
+  "detail.sortDate": "Data przesłania",
+  "detail.sortChapters": "Sortuj rozdziały"
 }

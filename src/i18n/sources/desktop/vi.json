@@ -204,5 +204,8 @@
   "detail.continueChapter": "Đọc tiếp ch. {number}",
   "detail.chapterFilter": "Hiển thị chương",
   "detail.moreActions": "Thao tác truyện khác",
-  "nu.ratingLabel": "Đánh giá NovelUpdates {rating}"
+  "nu.ratingLabel": "Đánh giá NovelUpdates {rating}",
+  "detail.sortNumber": "Số chương",
+  "detail.sortDate": "Ngày đăng",
+  "detail.sortChapters": "Sắp xếp chương"
 }

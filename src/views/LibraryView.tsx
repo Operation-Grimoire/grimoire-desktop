@@ -2,9 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowDown,
-  ArrowDownWideNarrow,
   ArrowUp,
-  ArrowUpNarrowWide,
   BarChart3,
   BookCheck,
   BookX,
@@ -36,6 +34,7 @@ import { UNCATEGORIZED_ID, type DesktopCategory, type ReaderState, type SavedBoo
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
+import { SortTrigger } from "../components/SortTrigger";
 import { CoverCard } from "../components/CoverCard";
 import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
@@ -628,7 +627,7 @@ export function LibraryView({
                 value={query}
                 onChange={setQuery}
                 placeholder={t("library.searchPlaceholder")}
-                className="h-8 w-[220px]"
+                className="w-[220px]"
                 tourTarget="library-search"
               />
             )
@@ -640,10 +639,11 @@ export function LibraryView({
                 <span data-tour="library-filter" className="inline-flex items-center gap-1.5">
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" aria-label={`${t("library.sortBy")}: ${t(sortLabel)}`}>
-                      {sortAsc ? <ArrowUpNarrowWide /> : <ArrowDownWideNarrow />}
-                      <span className="max-w-[120px] truncate">{t(sortLabel)}</span>
-                    </Button>
+                    <SortTrigger
+                      label={t(sortLabel)}
+                      ascending={sortAsc}
+                      aria-label={`${t("library.sortBy")}: ${t(sortLabel)}, ${t(sortAsc ? "library.ascending" : "library.descending")}`}
+                    />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end" className="w-52">
                     <DropdownMenuLabel>{t("library.sortBy")}</DropdownMenuLabel>
@@ -665,7 +665,7 @@ export function LibraryView({
                 <Popover open={showFilters} onOpenChange={setShowFilters}>
                   <PopoverTrigger asChild>
                     <Button
-                      variant="ghost"
+                      variant="control"
                       className={activeFilterCount > 0 ? "text-accent hover:text-accent" : undefined}
                     >
                       <SlidersHorizontal />
@@ -1593,7 +1593,6 @@ function RatingSelect({ label, value, onChange }: { label: string; value: number
   return (
     <OptionSelect
       label={label}
-      size="sm"
       value={String(value)}
       onChange={(v) => onChange(Number(v))}
       className="w-[84px] tabular-nums"

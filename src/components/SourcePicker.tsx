@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronsUpDown, Globe2, Search } from "lucide-react";
+import { Check, ChevronDown, Globe2, Search } from "lucide-react";
 import type { BrowseSource } from "../api/types";
 import { hasSourceSession } from "../utils/sourceSession";
 import { ALL_SOURCES, initialPickerIndex, sourcePickerList, type PickerGroup } from "../utils/sourcePicker";
@@ -127,14 +127,14 @@ export function SourcePicker({
           aria-controls={open ? listId : undefined}
           aria-label={t("browse.selectSource")}
           className={cn(
-            "group flex h-8 max-w-[260px] min-w-[180px] cursor-default items-center gap-2 rounded-control ps-2 pe-2 text-meta font-medium",
+            "group flex h-8 max-w-[260px] min-w-[180px] cursor-default items-center gap-2 ps-2 pe-2 text-meta",
             controlSurface,
           )}
         >
           {current ? <SourceIcon source={current} src={iconFor(current)} /> : <AllIcon />}
           <span className="min-w-0 flex-1 truncate text-start">{current ? current.name : t("browse.allSources")}</span>
           {current && hasSourceSession(current) && <SessionDot label={t("sourceSession.active")} />}
-          <ChevronsUpDown className={controlIndicator} />
+          <ChevronDown className={controlIndicator} />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[300px] flex-col p-0" onOpenAutoFocus={(e) => e.preventDefault()}>

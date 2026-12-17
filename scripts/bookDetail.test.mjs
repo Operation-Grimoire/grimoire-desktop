@@ -74,7 +74,7 @@ test("the NovelUpdates section is collapsed by default and remembers being opene
 test("the novel page runs on the Radix primitives with a desktop action hierarchy", () => {
   const view = read("src/views/BookDetailView.tsx");
   assert.doesNotMatch(view, /<select\b/, "BookDetailView still renders a native <select>");
-  assert.match(view, /<OptionSelect\s+size="sm"\s+label=\{t\("detail\.sortChapters"\)\}/);
+  assert.match(view, /<SortTrigger\s+label=\{t\(CHAPTER_SORT_FIELDS\[sortField\]\)\}/);
   assert.match(view, /<OptionSelect\s+label=\{t\("detail\.fieldStatus"\)\}/);
   assert.match(view, /<ToggleGroup\s+type="single"/);
   // One filled primary action in the hero.
