@@ -578,6 +578,54 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return checkNotNull(book(key))
     }
 
+    /**
+     * Stores the book an [io.grimoire.api.source.epub.EpubSource] delivered for [key]: its chapters, each
+     * downloaded, as `<novel URL>/<index>` from 0, the URLs Android gives them, so read state syncs. [epub]
+     * is the parsed file; its title, author and language replace the stored ones when it has them, and its
+     * cover is used only when the source shows none. Downloading the book again keeps each chapter's state
+     * where its title, or its place in a book of the same length, says it is the same chapter. A novel from
+     * another device takes what was read there as its chapters arrive. Null when [key] is not stored.
+     */
+    @Synchronized internal fun storeSourceEpub(key: NovelKey, epub: Novel, chapters: List<ImportedChapter>, now: Long): SavedBook? {
+        require(key.sourceId != ANDROID_LOCAL_SOURCE_ID && chapters.isNotEmpty())
+        if (pendingPositions.isNotEmpty()) flush()
+        write(invalidatesPositionEligibility = true) {
+            val current = book(key) ?: return@write
+            val listed = chapters.mapIndexed { index, chapter ->
+                Chapter(sourceEpubChapterUrl(key.url, index), chapter.title, 0L, (index + 1).toFloat())
+            }
+            val prior = matchPreviousBookChapters(current.chapters, listed.map { it.name })
+            val target = HashMap<String, String>()
+            prior.forEachIndexed { index, old -> if (old != null) target[old.url] = listed[index].url }
+            if (current.chapters.isNotEmpty() && current.chapters.any { target[it.url] != it.url }) {
+                db.rekeyBook(key, key) { url -> target[url] }
+            }
+            val stored = checkNotNull(book(key))
+            val novel = stored.novel.copy(
+                title = epub.title.ifBlank { stored.novel.title },
+                author = epub.author?.takeIf(String::isNotBlank) ?: stored.novel.author,
+                language = epub.language.takeIf { it != io.grimoire.api.model.lang.Language.UNKNOWN } ?: stored.novel.language,
+                thumbnailUrl = stored.novel.thumbnailUrl?.takeIf(String::isNotBlank) ?: epub.thumbnailUrl,
+            )
+            // A novel from another device that had no chapters yet takes what was read there.
+            storeBook(key, stored, novel, listed, now)
+            listed.zip(chapters).forEach { (chapter, parsed) -> putSourceEpubContent(key, chapter, parsed) }
+        }
+        return book(key)
+    }
+
+    private fun putSourceEpubContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
+        val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
+        val payload = encodeChapterContent(pages)
+        db.execute("""INSERT INTO contents
+            (source_id,novel_url,chapter_url,has_content,content,content_version,digest,revision,word_count)
+            VALUES(?,?,?,1,?,?,?,?,?) ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET
+            has_content=1, content=excluded.content, content_version=excluded.content_version, digest=excluded.digest,
+            revision=excluded.revision, word_count=excluded.word_count, receipt_attempt=NULL, active_attempt=NULL,
+            active_owner=NULL, base_revision=NULL""", key.sourceId, key.url, chapter.url, payload.content,
+            payload.version, downloadDigest(payload), UUID.randomUUID().toString(), chapterWordCount(pages))
+    }
+
     private fun insertImportedContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
         val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
         val payload = encodeChapterContent(pages)

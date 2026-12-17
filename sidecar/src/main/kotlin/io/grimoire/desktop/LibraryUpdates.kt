@@ -5,8 +5,6 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.source.Source
-import io.grimoire.api.source.web.ChapterListSource
-import io.grimoire.api.source.web.CursorPaginatedSource
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import kotlinx.coroutines.CancellationException
@@ -401,8 +399,9 @@ internal class LibraryUpdater(
             library.setUpdateIssue(book.key, title, UpdateIssueSeverity.WARNING, ISSUE_SOURCE_MISSING)
             return RefreshOutcome.Updated(0, ISSUE_SOURCE_MISSING)
         }
-        // Self-contained sources (EPUB-style) have no chapter list to refresh.
-        if (source !is ChapterListSource && source !is CursorPaginatedSource) {
+        // A whole-book source (EpubSource) has no chapter list to refresh: its chapters come with the book,
+        // downloaded when the reader asks, as on Android. Any other source without a list is skipped too.
+        if (!hasChapterList(source)) {
             library.clearUpdateIssue(book.key)
             return RefreshOutcome.Skipped
         }
@@ -416,7 +415,7 @@ internal class LibraryUpdater(
             return RefreshOutcome.Failed
         }
         val chapters = try {
-            retrySourceCall { sourceChapters(source, mergeNovelMetadata(book.novel, fetched)) }
+            retrySourceCall { sourceChapters(source, mergeNovelMetadata(book.novel, fetched), UPDATE_PAGE_WINDOW) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
