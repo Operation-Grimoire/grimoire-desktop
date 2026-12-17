@@ -156,7 +156,7 @@
   "readAloud.cloudSummary": "ElevenLabs의 자연스러운 클라우드 음성을 스트리밍해요. 네트워크 연결이 필요하며 계정에서 글자 수에 따라 요금이 청구돼요.",
   "readAloud.apiKey": "API 키",
   "readAloud.auth": "ElevenLabs: API 키가 잘못됐거나 무료 요금제의 API 접근이 비활성화되어 있어요",
-  "readAloud.plan": "ElevenLabs: 현재 요금제에서는 사용할 수 없어요. 설정 → 읽어주기을 확인하세요",
+  "readAloud.plan": "ElevenLabs: 현재 요금제에서는 사용할 수 없어요. 설정 → 읽어주기를 확인하세요",
   "readAloud.limit": "ElevenLabs: 요청 한도 또는 글자 수 할당량을 초과했어요",
   "readAloud.request": "ElevenLabs 요청 실패",
   "readAloud.missing": "클라우드 음성을 선택하려면 설정 → 읽어주기에서 ElevenLabs API 키를 추가하세요.",
