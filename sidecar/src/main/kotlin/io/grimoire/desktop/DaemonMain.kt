@@ -107,6 +107,8 @@ internal fun runDaemon(
         cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
         removeImages = coverProxy::removeImages,
         challenges = platform.challenges)
+    // Biometric unlock follows the PIN here when it is re-hashed or replaced, and goes when it is removed.
+    model.hiddenLock.pinChanged = verification::rebind
     options["--extension"]?.let { model.load(Paths.get(it)) }
 
     val writeLock = Any()
@@ -435,6 +437,8 @@ private fun dispatchMethod(
             categoryHidden = if (params.has("categoryHidden") && !params.isNull("categoryHidden")) params.getBoolean("categoryHidden") else null,
         )
         "lockHiddenShelves" -> model.lockHiddenShelves()
+        "changeHiddenShelfPin" -> model.changeHiddenShelfPin(params.getString("pin"))
+        "removeHiddenShelfPin" -> model.removeHiddenShelfPin()
         "prepareRestore" -> model.prepareRestore(Paths.get(params.getString("path")))
         "confirmRestore" -> model.confirmRestore()
         "cancelRestore" -> model.cancelRestore()

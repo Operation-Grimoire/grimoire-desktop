@@ -257,5 +257,16 @@
   "reader.moreActions": "अध्याय की और कार्रवाइयाँ",
   "reader.tabText": "टेक्स्ट",
   "reader.tabLayout": "लेआउट",
-  "reader.tabBehavior": "व्यवहार"
+  "reader.tabBehavior": "व्यवहार",
+  "hidden.pinTitle": "छिपी शेल्फ़ का PIN",
+  "hidden.pinSyncedHint": "इस डिवाइस पर जाँचा जाता है, ऑफ़लाइन भी। अगर आप सिंक करते हैं, तो वही PIN आपके दूसरे डिवाइस भी अनलॉक करता है।",
+  "hidden.pinLockedHint": "PIN बदलने या हटाने के लिए छिपी शेल्फ़ अनलॉक करें।",
+  "hidden.noPinHint": "अभी कोई PIN नहीं है। PIN सेट करने तक छिपी शेल्फ़ छिपी रहेंगी।",
+  "hidden.savePin": "PIN सहेजें",
+  "hidden.removePinMessage": "नया PIN सेट करने तक छिपी शेल्फ़ छिपी रहेंगी। अगर आप सिंक करते हैं, तो PIN आपके दूसरे डिवाइस से भी हट जाएगा।",
+  "hidden.pinChanged": "PIN बदल गया।",
+  "hidden.pinRemoved": "PIN हटा दिया गया। छिपी शेल्फ़ छिपी रहेंगी।",
+  "library.pinDigits": "छिपी शेल्फ़ के PIN के लिए 4 से 8 अंक इस्तेमाल करें",
+  "library.pinCreateHint": "4–8 अंक चुनें और उनकी पुष्टि करें। भूला हुआ PIN वापस नहीं पाया जा सकता।",
+  "library.pinPlaceholder": "PIN (4–8 अंक)"
 }

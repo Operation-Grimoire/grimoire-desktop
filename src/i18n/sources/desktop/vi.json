@@ -254,5 +254,16 @@
   "reader.moreActions": "Thao tác chương khác",
   "reader.tabText": "Văn bản",
   "reader.tabLayout": "Bố cục",
-  "reader.tabBehavior": "Hành vi"
+  "reader.tabBehavior": "Hành vi",
+  "hidden.pinTitle": "Mã PIN của kệ ẩn",
+  "hidden.pinSyncedHint": "Được kiểm tra trên thiết bị này, kể cả khi ngoại tuyến. Nếu bạn đồng bộ, cùng mã PIN sẽ mở khóa các thiết bị khác của bạn.",
+  "hidden.pinLockedHint": "Mở khóa các kệ ẩn để đổi hoặc xóa mã PIN.",
+  "hidden.noPinHint": "Chưa có mã PIN. Các kệ ẩn vẫn bị ẩn cho đến khi bạn đặt mã.",
+  "hidden.savePin": "Lưu mã PIN",
+  "hidden.removePinMessage": "Các kệ ẩn vẫn bị ẩn cho đến khi bạn đặt mã PIN mới. Nếu bạn đồng bộ, mã PIN cũng sẽ bị xóa khỏi các thiết bị khác của bạn.",
+  "hidden.pinChanged": "Đã đổi mã PIN.",
+  "hidden.pinRemoved": "Đã xóa mã PIN. Các kệ ẩn vẫn bị ẩn.",
+  "library.pinDigits": "Dùng 4 đến 8 chữ số cho mã PIN của kệ ẩn",
+  "library.pinCreateHint": "Chọn 4–8 chữ số và xác nhận. Không thể khôi phục mã PIN nếu bạn quên.",
+  "library.pinPlaceholder": "Mã PIN (4–8 chữ số)"
 }

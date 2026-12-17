@@ -257,5 +257,16 @@
   "reader.moreActions": "Weitere Kapitelaktionen",
   "reader.tabText": "Text",
   "reader.tabLayout": "Layout",
-  "reader.tabBehavior": "Verhalten"
+  "reader.tabBehavior": "Verhalten",
+  "hidden.pinTitle": "PIN für ausgeblendete Regale",
+  "hidden.pinSyncedHint": "Wird auf diesem Gerät geprüft, auch offline. Wenn du synchronisierst, entsperrt dieselbe PIN deine anderen Geräte.",
+  "hidden.pinLockedHint": "Entsperre ausgeblendete Regale, um die PIN zu ändern oder zu entfernen.",
+  "hidden.noPinHint": "Noch keine PIN. Ausgeblendete Regale bleiben ausgeblendet, bis du eine festlegst.",
+  "hidden.savePin": "PIN speichern",
+  "hidden.removePinMessage": "Ausgeblendete Regale bleiben ausgeblendet, bis du eine neue PIN festlegst. Wenn du synchronisierst, wird die PIN auch auf deinen anderen Geräten entfernt.",
+  "hidden.pinChanged": "PIN geändert.",
+  "hidden.pinRemoved": "PIN entfernt. Ausgeblendete Regale bleiben ausgeblendet.",
+  "library.pinDigits": "Verwende 4 bis 8 Ziffern für die PIN deiner ausgeblendeten Regale",
+  "library.pinCreateHint": "Wähle 4–8 Ziffern und bestätige sie. Eine vergessene PIN lässt sich nicht wiederherstellen.",
+  "library.pinPlaceholder": "PIN (4–8 Ziffern)"
 }

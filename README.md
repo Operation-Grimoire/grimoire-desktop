@@ -31,7 +31,7 @@ An installed app can open links such as `grimoire://add-repo?name=Books&url=http
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. Book details can export saved chapters as an EPUB with available illustrations.
 - Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
 - **NovelUpdates** in the sidebar searches novelupdates.com, opens series pages (rating, genres, tags, other names, release groups and reviews), and keeps saved series. A novel's page has a NovelUpdates section that finds its series or links one by hand. Saved series and links work offline and travel in backups the way Android writes them. If NovelUpdates asks for a browser check, use **Verify in browser**.
-- Hidden shelves stay locked after restore and when Desktop restarts. Set a desktop PIN using the lock button in Library. Backup files include hidden shelf contents and should be kept private.
+- Hidden shelves stay locked after restore and when Desktop restarts. Set a PIN of 4 to 8 digits using the lock button in Library. When you sync, the same PIN locks hidden shelves on every device, and it is always checked on this computer, offline too. Change or remove it in **Settings → Privacy**: removing it keeps hidden shelves hidden until a new PIN is set. A PIN from an older version keeps working and is upgraded at its next unlock. Backup files include hidden shelf contents and should be kept private.
 - Choose the app language in Settings → Appearance, or on the first welcome screen. **System default** follows the operating system's preferred languages. Grimoire ships the same 18 translations as Android, and Arabic is laid out right to left. A string with no translation yet shows in English.
 
 ## Architecture
@@ -59,7 +59,7 @@ To change the app icon, edit `src-tauri/icons/icon.svg` and run `npm run icons`.
 
 ## Device security and privacy
 
-In **Settings → Privacy**, unlock hidden shelves with the PIN before enabling Windows Hello or Touch ID. Enrollment is local to this library and computer. The PIN stays available when the operating system cannot verify you.
+In **Settings → Privacy**, unlock hidden shelves with the PIN before enabling Windows Hello or Touch ID. Enrollment is local to this library and computer, and so is whether hidden shelves are unlocked: a PIN changed on another device locks them here at once. The PIN stays available when the operating system cannot verify you.
 
 The eight most recent crash reports stay in the library data directory. The viewer can copy, save or clear them. Reports omit exception messages, file paths and URLs. Crash uploads and anonymous usage analytics are separate options, both off by default. Enabling uploads only affects future crashes. Usage events cover app launch, opening the reader outside incognito mode and requesting extension installation.
 

@@ -257,5 +257,16 @@
   "reader.moreActions": "Mais ações do capítulo",
   "reader.tabText": "Texto",
   "reader.tabLayout": "Layout",
-  "reader.tabBehavior": "Comportamento"
+  "reader.tabBehavior": "Comportamento",
+  "hidden.pinTitle": "PIN das estantes ocultas",
+  "hidden.pinSyncedHint": "Verificado neste dispositivo, mesmo offline. Se você sincroniza, o mesmo PIN desbloqueia seus outros dispositivos.",
+  "hidden.pinLockedHint": "Desbloqueie as estantes ocultas para alterar ou remover o PIN.",
+  "hidden.noPinHint": "Ainda não há PIN. As estantes ocultas continuam ocultas até você definir um.",
+  "hidden.savePin": "Salvar PIN",
+  "hidden.removePinMessage": "As estantes ocultas continuam ocultas até você definir um novo PIN. Se você sincroniza, o PIN também é removido dos seus outros dispositivos.",
+  "hidden.pinChanged": "PIN alterado.",
+  "hidden.pinRemoved": "PIN removido. As estantes ocultas continuam ocultas.",
+  "library.pinDigits": "Use de 4 a 8 dígitos para o PIN das estantes ocultas",
+  "library.pinCreateHint": "Escolha de 4 a 8 dígitos e confirme. Um PIN esquecido não pode ser recuperado.",
+  "library.pinPlaceholder": "PIN (4–8 dígitos)"
 }

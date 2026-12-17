@@ -979,12 +979,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             WHERE categories.is_hidden=1 AND source_id=? AND novel_url=?""", key.sourceId, key.url) { true }.isNotEmpty()
     }
 
-    @Synchronized internal fun hiddenShelfPin(): String? = setting("hidden_shelf_pin")
-
-    @Synchronized internal fun createHiddenShelfPin(hash: String) = write {
-        check(hiddenShelfPin() == null) { "A hidden shelf PIN already exists" }
-        setSetting("hidden_shelf_pin", hash)
-    }
+    /** The PIN's hash as [HiddenShelfLock] keeps it ([LocalPin]), or null for none. Only [HiddenShelfLock] writes it. */
+    @Synchronized internal fun hiddenShelfPin(): String? = setting(HiddenShelfLock.PIN)
 
     @Synchronized fun createCategory(name: String): List<DesktopCategory> {
         val clean = name.trim()

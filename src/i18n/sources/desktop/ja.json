@@ -254,5 +254,16 @@
   "reader.moreActions": "章のその他の操作",
   "reader.tabText": "テキスト",
   "reader.tabLayout": "レイアウト",
-  "reader.tabBehavior": "動作"
+  "reader.tabBehavior": "動作",
+  "hidden.pinTitle": "非表示の棚の PIN",
+  "hidden.pinSyncedHint": "このデバイスで確認され、オフラインでも使えます。同期している場合は、同じ PIN でほかのデバイスもロック解除できます。",
+  "hidden.pinLockedHint": "PIN を変更または削除するには、非表示の棚のロックを解除してください。",
+  "hidden.noPinHint": "PIN はまだ設定されていません。設定するまで、非表示の棚は非表示のままです。",
+  "hidden.savePin": "PIN を保存",
+  "hidden.removePinMessage": "新しい PIN を設定するまで、非表示の棚は非表示のままです。同期している場合は、ほかのデバイスからも PIN が削除されます。",
+  "hidden.pinChanged": "PIN を変更しました。",
+  "hidden.pinRemoved": "PIN を削除しました。非表示の棚は非表示のままです。",
+  "library.pinDigits": "非表示の棚の PIN には 4〜8 桁の数字を使ってください",
+  "library.pinCreateHint": "4〜8 桁の数字を選んで確認してください。忘れた PIN は復元できません。",
+  "library.pinPlaceholder": "PIN（4〜8 桁）"
 }

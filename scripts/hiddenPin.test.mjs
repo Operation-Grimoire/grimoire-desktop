@@ -1,0 +1,48 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { en } from "../src/i18n/en.ts";
+import { LOCALES } from "../src/i18n/locales.ts";
+import { ANY_PIN, NEW_PIN } from "../src/utils/system.ts";
+
+const catalog = (code) => JSON.parse(readFileSync(new URL(`../src/i18n/locales/${code}.json`, import.meta.url), "utf8"));
+const source = (path) => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
+
+test("a new PIN is 4 to 8 ASCII digits, as reading-core's HiddenPin takes", () => {
+  for (const pin of ["0000", "2468", "12345678"]) assert.ok(NEW_PIN.test(pin), pin);
+  for (const pin of ["", "123", "123456789", "12a4", " 1234", "١٢٣٤", "１２３４"]) assert.ok(!NEW_PIN.test(pin), pin);
+});
+
+test("a PIN from before synced PINs (up to 12 digits) still unlocks", () => {
+  for (const pin of ["2468", "123456", "123456789012"]) assert.ok(ANY_PIN.test(pin), pin);
+  for (const pin of ["123", "1234567890123", "12a4"]) assert.ok(!ANY_PIN.test(pin), pin);
+});
+
+test("removing the PIN says hidden shelves stay hidden, in every language", () => {
+  assert.match(en["hidden.removePinMessage"], /stay hidden/);
+  assert.match(en["hidden.pinRemoved"], /stay hidden/);
+  assert.doesNotMatch(en["hidden.removePin"], /unhide/i);
+  const keys = ["hidden.pinRange", "hidden.pinTitle", "hidden.pinSyncedHint", "hidden.pinLockedHint", "hidden.noPinHint",
+    "hidden.changePin", "hidden.savePin", "hidden.removePin", "hidden.removePinTitle", "hidden.removePinMessage",
+    "hidden.pinChanged", "hidden.pinRemoved", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"];
+  for (const { code } of LOCALES.filter((l) => l.code !== "en")) {
+    const strings = catalog(code);
+    for (const key of keys) assert.ok(strings[key]?.trim(), `${code} ${key}`);
+    for (const key of ["hidden.pinRange", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"]) {
+      assert.match(strings[key], /4/, `${code} ${key}`);
+      assert.doesNotMatch(strings[key], /12/, `${code} ${key}`);
+    }
+  }
+  for (const key of ["hidden.pinRange", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"]) {
+    assert.doesNotMatch(en[key], /6|12/, key);
+  }
+});
+
+test("the PIN forms take 4 to 8 digits for a new PIN and offer change and removal", () => {
+  const shelves = source("components/HiddenShelves.tsx");
+  const library = source("views/LibraryView.tsx");
+  assert.doesNotMatch(shelves + library, /\{6,12\}|length < 6/);
+  assert.match(shelves, /"changeHiddenShelfPin"/);
+  assert.match(shelves, /"removeHiddenShelfPin"/);
+  assert.match(source("components/SystemSettings.tsx"), /<HiddenPinSettings state=\{state\} \/>/);
+});

@@ -257,5 +257,16 @@
   "reader.moreActions": "Autres actions du chapitre",
   "reader.tabText": "Texte",
   "reader.tabLayout": "Mise en page",
-  "reader.tabBehavior": "Comportement"
+  "reader.tabBehavior": "Comportement",
+  "hidden.pinTitle": "Code PIN des étagères masquées",
+  "hidden.pinSyncedHint": "Vérifié sur cet appareil, même hors ligne. Si vous synchronisez, le même code PIN déverrouille vos autres appareils.",
+  "hidden.pinLockedHint": "Déverrouillez les étagères masquées pour modifier ou supprimer le code PIN.",
+  "hidden.noPinHint": "Pas encore de code PIN. Les étagères masquées restent masquées jusqu’à ce que vous en définissiez un.",
+  "hidden.savePin": "Enregistrer le code PIN",
+  "hidden.removePinMessage": "Les étagères masquées restent masquées jusqu’à ce que vous définissiez un nouveau code PIN. Si vous synchronisez, le code PIN est aussi supprimé de vos autres appareils.",
+  "hidden.pinChanged": "Code PIN modifié.",
+  "hidden.pinRemoved": "Code PIN supprimé. Les étagères masquées restent masquées.",
+  "library.pinDigits": "Utilisez 4 à 8 chiffres pour le code PIN de vos étagères masquées",
+  "library.pinCreateHint": "Choisissez 4 à 8 chiffres et confirmez-les. Un code PIN oublié ne peut pas être récupéré.",
+  "library.pinPlaceholder": "Code PIN (4 à 8 chiffres)"
 }

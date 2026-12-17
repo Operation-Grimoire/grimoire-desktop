@@ -39,6 +39,7 @@ import { CoverCard } from "../components/CoverCard";
 import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { useHiddenShelves } from "../components/HiddenShelves";
+import { ANY_PIN, NEW_PIN } from "../utils/system";
 import { OptionSelect } from "../components/OptionSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -1203,7 +1204,7 @@ export function LibraryView({
                 onSubmit={(e) => {
                   e.preventDefault();
                   const pin = shelfPinInput.trim();
-                  if (!/^\d{6,12}$/.test(pin)) {
+                  if (!(shelfPinPrompt.create ? NEW_PIN : ANY_PIN).test(pin)) {
                     showToast(t("library.pinDigits"), "info");
                     return;
                   }
@@ -1240,8 +1241,8 @@ export function LibraryView({
                     autoFocus
                     aria-label={t("library.pinAria")}
                     value={shelfPinInput}
-                    onChange={(e) => setShelfPinInput(e.target.value.replace(/\D/g, "").slice(0, 12))}
-                    placeholder={t("library.pinPlaceholder")}
+                    onChange={(e) => setShelfPinInput(e.target.value.replace(/\D/g, "").slice(0, shelfPinPrompt.create ? 8 : 12))}
+                    placeholder={shelfPinPrompt.create ? t("library.pinPlaceholder") : t("hidden.pin")}
                     className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[12.5px] tracking-widest focus:border-[var(--accent)] focus:outline-none"
                   />
                   {shelfPinPrompt.create && (
@@ -1250,7 +1251,7 @@ export function LibraryView({
                       inputMode="numeric"
                       aria-label={t("library.confirmPinAria")}
                       value={shelfPinConfirm}
-                      onChange={(e) => setShelfPinConfirm(e.target.value.replace(/\D/g, "").slice(0, 12))}
+                      onChange={(e) => setShelfPinConfirm(e.target.value.replace(/\D/g, "").slice(0, 8))}
                       placeholder={t("library.confirmPin")}
                       className="h-8 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 text-[12.5px] tracking-widest focus:border-[var(--accent)] focus:outline-none"
                     />
@@ -1271,8 +1272,8 @@ export function LibraryView({
                       type="submit"
                       disabled={
                         state.busy ||
-                        shelfPinInput.length < 6 ||
-                        (shelfPinPrompt.create && shelfPinConfirm.length < 6)
+                        shelfPinInput.length < 4 ||
+                        (shelfPinPrompt.create && shelfPinConfirm.length < 4)
                       }
                       className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-[11.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
                     >
