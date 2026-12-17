@@ -94,7 +94,8 @@
   "queue.failedCount": {
     "other": "{count}件失敗"
   },
-  "queue.filterAll": "すべて",
+  "queue.paused": "一時停止中",
+  "queue.clearFailed": "失敗したものを消去",
   "queue.filterQueued": "待機中",
   "queue.filterFailed": "失敗",
   "queue.downloadFailed": "ダウンロードに失敗しました",
@@ -105,6 +106,30 @@
   "queue.removeNamed": "{title} を削除",
   "queue.cancelNamed": "{title} をキャンセル",
   "queue.parallel": "同時ダウンロード",
+  "queue.parallelHint": "同時にダウンロードする章の数",
+  "downloads.empty": "ダウンロードはありません",
+  "downloads.noFilterMatches": "選択したフィルタに一致するダウンロードはありません。",
+  "downloads.filterAria": "ダウンロード状況で絞り込む",
+  "downloads.filterDownloading": "ダウンロード中",
+  "downloads.filterDone": "完了",
+  "downloads.countDownloaded": {
+    "other": "{count}件ダウンロード済み"
+  },
+  "downloads.countDownloading": {
+    "other": "{count}件ダウンロード中"
+  },
+  "downloads.pause": "一時停止",
+  "downloads.resume": "再開",
+  "downloads.settings": "ダウンロード設定",
+  "downloads.moreActions": "ダウンロードのその他の操作",
+  "downloads.cancelSelected": "ダウンロードをキャンセル",
+  "downloads.expand": "展開",
+  "downloads.collapse": "折りたたむ",
+  "downloads.openNovel": "小説を開く",
+  "downloads.openNamed": "{title} を開く",
+  "downloads.read": "読む",
+  "downloads.readNamed": "{title}を読む",
+  "downloads.deleteNamed": "{title}を削除",
   "filters.title": "フィルタ",
   "filters.titleField": "タイトル",
   "filters.any": "指定なし",

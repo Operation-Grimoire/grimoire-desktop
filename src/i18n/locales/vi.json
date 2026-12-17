@@ -94,7 +94,8 @@
   "queue.failedCount": {
     "other": "{count} thất bại"
   },
-  "queue.filterAll": "Tất cả",
+  "queue.paused": "Đã tạm dừng",
+  "queue.clearFailed": "Xóa mục thất bại",
   "queue.filterQueued": "Đang chờ",
   "queue.filterFailed": "Thất bại",
   "queue.downloadFailed": "Tải xuống thất bại",
@@ -105,6 +106,30 @@
   "queue.removeNamed": "Xóa {title}",
   "queue.cancelNamed": "Hủy {title}",
   "queue.parallel": "Tải song song",
+  "queue.parallelHint": "Số chương được tải cùng lúc",
+  "downloads.empty": "Không có bản tải xuống",
+  "downloads.noFilterMatches": "Không có bản tải xuống nào khớp với bộ lọc đã chọn.",
+  "downloads.filterAria": "Lọc theo trạng thái tải xuống",
+  "downloads.filterDownloading": "Đang tải",
+  "downloads.filterDone": "Xong",
+  "downloads.countDownloaded": {
+    "other": "{count} đã tải"
+  },
+  "downloads.countDownloading": {
+    "other": "{count} đang tải"
+  },
+  "downloads.pause": "Tạm dừng",
+  "downloads.resume": "Tiếp tục",
+  "downloads.settings": "Cài đặt tải xuống",
+  "downloads.moreActions": "Thao tác tải xuống khác",
+  "downloads.cancelSelected": "Hủy các lượt tải xuống",
+  "downloads.expand": "Mở rộng",
+  "downloads.collapse": "Thu gọn",
+  "downloads.openNovel": "Mở truyện",
+  "downloads.openNamed": "Mở {title}",
+  "downloads.read": "Đọc",
+  "downloads.readNamed": "Đọc {title}",
+  "downloads.deleteNamed": "Xóa {title}",
   "filters.title": "Bộ lọc",
   "filters.titleField": "Tiêu đề",
   "filters.any": "Bất kỳ",

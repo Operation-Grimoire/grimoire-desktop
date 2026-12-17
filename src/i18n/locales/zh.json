@@ -94,7 +94,8 @@
   "queue.failedCount": {
     "other": "失败 {count} 个"
   },
-  "queue.filterAll": "全部",
+  "queue.paused": "已暂停",
+  "queue.clearFailed": "清除失败项",
   "queue.filterQueued": "排队中",
   "queue.filterFailed": "失败",
   "queue.downloadFailed": "下载失败",
@@ -105,6 +106,30 @@
   "queue.removeNamed": "移除{title}",
   "queue.cancelNamed": "取消{title}",
   "queue.parallel": "并行下载",
+  "queue.parallelHint": "同时下载的章节数",
+  "downloads.empty": "暂无下载",
+  "downloads.noFilterMatches": "没有符合所选筛选条件的下载。",
+  "downloads.filterAria": "按下载状态筛选",
+  "downloads.filterDownloading": "下载中",
+  "downloads.filterDone": "已完成",
+  "downloads.countDownloaded": {
+    "other": "已下载 {count} 个"
+  },
+  "downloads.countDownloading": {
+    "other": "下载中 {count} 个"
+  },
+  "downloads.pause": "暂停",
+  "downloads.resume": "继续",
+  "downloads.settings": "下载设置",
+  "downloads.moreActions": "更多下载操作",
+  "downloads.cancelSelected": "取消下载",
+  "downloads.expand": "展开",
+  "downloads.collapse": "收起",
+  "downloads.openNovel": "打开小说",
+  "downloads.openNamed": "打开 {title}",
+  "downloads.read": "阅读",
+  "downloads.readNamed": "阅读 {title}",
+  "downloads.deleteNamed": "删除 {title}",
   "filters.title": "筛选",
   "filters.titleField": "标题",
   "filters.any": "不限",
