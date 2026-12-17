@@ -269,7 +269,7 @@ private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PK
     }
 """.trimIndent())
 
-/** A source with details and no chapter list, as one that delivers whole books is. */
+/** A source with details and neither a chapter list nor whole books. */
 private fun wholeBookFixture(directory: Path): Path = sourceFixtureManifest(directory, WHOLE_BOOK_PKG, "WholeBookSource", """
     package $WHOLE_BOOK_PKG;
     import java.util.List;

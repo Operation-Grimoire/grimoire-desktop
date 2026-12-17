@@ -162,6 +162,27 @@ internal fun parseLocalBook(path: Path): ImportedBook {
     return ImportedBook(novel, chapters, extension, hash, bytes, numbering)
 }
 
+/**
+ * The EPUB an [io.grimoire.api.source.epub.EpubSource] delivered for a novel, read with the same parser,
+ * limits and temporary-file handling as an imported file. [url] is the novel's own URL at its source;
+ * [fallback] names a book whose package gives no title. Fails on an empty, oversized, corrupt or
+ * unreadable file, or one with no readable chapter.
+ */
+internal fun parseSourceEpub(bytes: ByteArray, url: String, fallback: String): Pair<Novel, List<ImportedChapter>> {
+    require(bytes.size in 1..MAX_BOOK_BYTES) { "The source's EPUB must be between 1 byte and 32 MB" }
+    val staged = Files.createTempFile("grimoire-source-", ".epub")
+    val (novel, chapters) = try {
+        Files.write(staged, bytes)
+        readEpub(staged, url, fallback.ifBlank { "Untitled book" })
+    } catch (corrupt: java.util.zip.ZipException) {
+        throw IllegalArgumentException("The source's file is not a valid EPUB", corrupt)
+    } finally {
+        Files.deleteIfExists(staged)
+    }
+    require(chapters.isNotEmpty()) { "The book contains no readable chapters" }
+    return novel to chapters
+}
+
 private fun localNovel(url: String, title: String, lang: String = "", author: String? = null, cover: String? = null) =
     Novel(url, title, languageOf(lang), author = author, thumbnailUrl = cover, status = NovelStatus.COMPLETED, initialized = true)
 

@@ -11,10 +11,8 @@ import io.grimoire.api.source.Source
 import io.grimoire.api.source.feature.ConfigurableSource
 import io.grimoire.api.source.feature.FilterSource
 import io.grimoire.api.source.feature.SearchSource
-import io.grimoire.api.source.web.ChapterListSource
-import io.grimoire.api.source.web.CursorPaginatedSource
+import io.grimoire.api.source.epub.EpubSource
 import io.grimoire.api.source.web.PageListSource
-import io.grimoire.api.source.web.getAllChapters
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.ChapterLoader
@@ -1003,8 +1001,16 @@ class ReaderModel(
         val key = NovelKey(loaded.sourceId, novel.url)
         requireVisible(key)
         val source = loaded.source
-        check(source is ChapterListSource || source is CursorPaginatedSource) { "This source's chapter list is unsupported" }
+        check(hasChapterList(source) || source is EpubSource) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(novel)
+        if (source is EpubSource) {
+            // A whole-book source lists its chapters once the book is downloaded, which the reader asks for
+            // (Load chapters): a download may be large or count against the user's quota at the source.
+            adoptListingKey(key, details.url)
+            val book = library.rememberSourceBook(key, details.copy(url = key.url))
+            publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
+            return
+        }
         // The chapter list is asked for with the source's own details, as Android asks.
         val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url })).distinctBy { it.url }
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
@@ -1082,6 +1088,11 @@ class ReaderModel(
             }
             val shown = stored?.copy(novel = fetched)?.effectiveNovel() ?: fetched
             show { it.copy(novel = shown, fetched = fetched, sourceUrl = details.url) }
+            // A whole-book source has its chapters only once the book is downloaded, as on Android.
+            if (source is EpubSource) {
+                show { it.copy(chapters = stored?.chapters.orEmpty(), loading = false) }
+                return
+            }
             val chapters = sourceChapters(source, fetched.copy(url = details.url.ifBlank { fetched.url })).distinctBy { it.url }
             check(chapters.isNotEmpty()) { "The source returned no chapters" }
             show { it.copy(chapters = chapters, loading = false) }
@@ -1140,6 +1151,7 @@ class ReaderModel(
         val chapters = checkNotNull(preview.chapters) { "The chapter list is still loading" }
         val fetched = preview.fetched ?: return library.book(preview.key) ?: error("Novel is no longer stored")
         adoptListingKey(preview.key, preview.sourceUrl)
+        if (extensionFor(preview.key.sourceId)?.source is EpubSource) return library.rememberSourceBook(preview.key, fetched)
         return library.remember(preview.key, fetched, chapters)
     }
 
@@ -1330,7 +1342,7 @@ class ReaderModel(
             ?: error("Target novel is no longer in search results")
         val loaded = extensionFor(targetSourceId) ?: error("Target extension is not installed")
         val source = loaded.source
-        check(source is ChapterListSource || source is CursorPaginatedSource) {
+        check(hasChapterList(source)) {
             "This source does not support chapter lists"
         }
         mutable.update { st ->
@@ -1630,12 +1642,32 @@ class ReaderModel(
         check(!state.value.offline) { "Go online to refresh this novel" }
         val loaded = extensionFor(current.key.sourceId) ?: error("This novel's source is not installed")
         val source = loaded.source
-        check(source is ChapterListSource || source is CursorPaginatedSource) { "This source's chapter list is unsupported" }
+        if (source is EpubSource) {
+            // Refreshing a whole-book novel downloads the book again: chapters keep their read state.
+            downloadSourceEpub(current.key, source)
+            publishUpdateResults(current.key)
+            return@operate
+        }
+        check(hasChapterList(source)) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(current.novel)
         val chapters = sourceChapters(source, chapterListNovel(current.novel, details))
         val outcome = library.applyRefresh(current.key, details, chapters, requireFavorite = false, System.currentTimeMillis())
         publishUpdateResults(current.key)
         (outcome as? RefreshOutcome.Updated)?.warning?.let { error(it) }
+    }
+
+    /**
+     * Downloads the book [source] delivers for [key] and stores its chapters, read with the importer's
+     * parser and limits (Android's `downloadBook`). The bytes are held only while they are read.
+     */
+    private suspend fun downloadSourceEpub(key: NovelKey, source: EpubSource): SavedBook {
+        val stored = library.book(key) ?: error("This novel is no longer available")
+        // Asked for with the source's own details, under the URL they give, as Android asks; the book stays
+        // keyed by its listing URL.
+        val bytes = source.getEpub(chapterListNovel(stored.novel, source.getNovelDetails(stored.novel)))
+        val (epub, chapters) = withContext(Dispatchers.IO) { parseSourceEpub(bytes, key.url, stored.effectiveNovel().title) }
+        return library.storeSourceEpub(key, epub, chapters, System.currentTimeMillis())
+            ?: error("This novel is no longer available")
     }
 
     fun downloadChapters(chapterUrls: List<String>) = operate {
@@ -1731,7 +1763,9 @@ class ReaderModel(
             val book = library.book(key.novel) ?: throw ChapterDownloadUnavailable("Novel is missing from the library")
             val chapter = book.chapters.firstOrNull { it.url == key.url && !it.locked }
                 ?: throw ChapterDownloadUnavailable("Chapter is unavailable or locked")
-            val source = extensionFor(key.novel.sourceId)?.source as? PageListSource
+            val extension = extensionFor(key.novel.sourceId)?.source
+            if (extension is EpubSource) throw ChapterDownloadUnavailable("Refresh this book to download it again from its source")
+            val source = extension as? PageListSource
                 ?: throw ChapterDownloadUnavailable("The extension cannot download chapters")
             source.getPageList(chapter)
         }
@@ -2170,9 +2204,12 @@ class ReaderModel(
             if (current?.loading == true) return
             val sourceName = current?.sourceName ?: library.syncedSourceName(key)
             val source = extensionFor(key.sourceId)?.source
-            val supported = source is ChapterListSource || source is CursorPaginatedSource
-            // Every answer leaves an entry, so the window never waits on one that does not come.
-            val start = book != null && !state.value.offline && supported && (listAttempts.add(key) || retry)
+            val wholeBook = source is EpubSource
+            val supported = hasChapterList(source) || wholeBook
+            // Every answer leaves an entry, so the window never waits on one that does not come. A whole
+            // book is downloaded only when the user asks (Load chapters), never on opening, as on Android.
+            val start = book != null && !state.value.offline && supported &&
+                (if (wholeBook) retry else listAttempts.add(key) || retry)
             val listing = ChapterListing(
                 loading = start,
                 error = current?.error.takeUnless { start },
@@ -2186,7 +2223,10 @@ class ReaderModel(
                 var outcome: RefreshOutcome? = null
                 var error: String? = null
                 try {
-                    outcome = updater.refreshOne(key, onlyUnlisted = true)
+                    outcome = if (source is EpubSource) {
+                        downloadSourceEpub(key, source)
+                        RefreshOutcome.Updated(0)
+                    } else updater.refreshOne(key, onlyUnlisted = true)
                     if (outcome == RefreshOutcome.Failed) {
                         error = library.updateIssues().firstOrNull { it.key == key }?.message ?: "The source could not be read"
                     }
@@ -2789,9 +2829,13 @@ class ReaderModel(
             }
         } catch (failure: ChapterLoadException) {
             error(when (failure.reason) {
-                ChapterLoadFailure.OFFLINE -> "Download this chapter before reading offline"
+                ChapterLoadFailure.OFFLINE -> if (extensionFor(book.key.sourceId)?.source is EpubSource) {
+                    "Go online and refresh this book to download it again"
+                } else "Download this chapter before reading offline"
                 ChapterLoadFailure.SOURCE_UNAVAILABLE -> "Install this novel's extension to read chapters that have not been downloaded"
-                ChapterLoadFailure.PAGES_UNSUPPORTED -> "This source cannot provide chapter pages"
+                ChapterLoadFailure.PAGES_UNSUPPORTED -> if (extensionFor(book.key.sourceId)?.source is EpubSource) {
+                    "Refresh this book to download it again from its source"
+                } else "This source cannot provide chapter pages"
             })
         }
         publishChapter(book, chapter, loadedChapter)
@@ -2999,8 +3043,3 @@ private fun plural(count: Int, noun: String): String {
 private const val SCHEDULER_TICK_MS = 60_000L
 private const val UPDATER_SHUTDOWN_MS = 3_000L
 
-internal suspend fun sourceChapters(source: Source, novel: Novel): List<Chapter> = when (source) {
-    is CursorPaginatedSource -> source.getAllChapters(novel)
-    is ChapterListSource -> source.getChapterList(novel)
-    else -> error("This source's chapter list is unsupported")
-}

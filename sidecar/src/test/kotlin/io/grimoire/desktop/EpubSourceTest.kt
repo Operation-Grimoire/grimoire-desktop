@@ -1,0 +1,428 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.api.model.novel.PageContent
+import io.grimoire.api.source.epub.EpubSource
+import io.grimoire.api.source.sourceIdFor
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.NovelSnapshot
+import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import javax.imageio.ImageIO
+import kotlin.io.path.listDirectoryEntries
+
+/** Whole books an [EpubSource] delivers: downloaded on request, read with the importer, stored offline. */
+class EpubSourceTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val sourceId = sourceIdFor(PKG)
+    private val stamp = Hlc(1_700_000_000_000L, 0, "dev_other")
+    private var seq = 0L
+
+    private fun calls() = (System.getProperties()[CALLS] as AtomicInteger).get()
+
+    private fun serve(bytes: ByteArray) {
+        System.getProperties()[BYTES] = bytes
+    }
+
+    private fun opened(test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+        System.getProperties()[CALLS] = AtomicInteger()
+        serve(book())
+        try {
+            LocalLibrary(temp.newFolder().toPath()).use { library ->
+                val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
+                try {
+                    model.load(fixture(temp.newFolder().toPath()))
+                    model.await { !it.busy && it.sources.isNotEmpty() }
+                    test(model, library)
+                } finally {
+                    model.close()
+                }
+            }
+        } finally {
+            System.getProperties().remove(CALLS)
+            System.getProperties().remove(BYTES)
+            System.getProperties().remove(ASKED)
+        }
+    }
+
+    private suspend fun ReaderModel.await(condition: (ReaderState) -> Boolean) = withTimeout(10_000) { state.first(condition) }
+
+    /** Sync brings the novel from another device, with its first two chapters read there and the third not. */
+    private suspend fun pulled(model: ReaderModel, library: LocalLibrary, url: String = "/book"): NovelKey {
+        val key = NovelKey(sourceId, url)
+        val novelId = SyncIds.novelId(key.sourceId, key.url)
+        val database = DesktopSyncDatabase(library)
+        val mirror = DesktopLibraryMirror()
+        database.transaction { mirror.install(it) }
+        SqlSyncStore(database, mirror).transaction {
+            saveState(SyncState("owner", "dev_a"))
+            put(SyncRecord.Novel(novelId, key.sourceId, key.url, true, 1, NovelSnapshot("Synced", "Them", null, "Book Fixture"),
+                null, null, 9, ++seq, stamp), 1)
+            for ((chapter, read) in listOf("$url/0" to true, "$url/1" to true, "$url/2" to false)) {
+                put(SyncRecord.ChapterState(SyncIds.chapterId(novelId, chapter), novelId, chapter, read, 1_700_000_000_000L,
+                    seq = ++seq, hlc = stamp), 1)
+            }
+        }
+        val book = checkNotNull(library.book(key))
+        assertTrue(book.favorite && book.chapters.isEmpty())
+        model.openSaved(book)
+        model.await { it.view == View.BOOK && !it.busy && it.book?.key == key }
+        return key
+    }
+
+    private fun stagedFiles(): Int = Paths.get(System.getProperty("java.io.tmpdir"))
+        .listDirectoryEntries("grimoire-source-*.epub").size
+
+    @Test
+    fun theBookIsDownloadedWhenAskedAndReadsOfflineWithItsIllustrationAndSyncedReads() = opened { model, library ->
+        val staged = stagedFiles()
+        val key = pulled(model, library)
+        // Opening it, the window asks by itself: a whole book is not downloaded until the user asks.
+        model.listChapters(key)
+        assertEquals(ChapterListing(sourceName = "Book Fixture"), model.state.value.chapterListing[key])
+        delay(200)
+        assertEquals(0, calls())
+
+        model.listChapters(key, retry = true)
+        val listed = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        assertEquals(1, calls())
+        val book = listed.book!!
+        // In reading order, numbered as Android numbers them, so read state syncs.
+        assertEquals(listOf("/book/0", "/book/1", "/book/2"), book.chapters.map { it.url })
+        assertEquals(listOf("Opening", "The Cat", "Closing"), book.chapters.map { it.name })
+        assertEquals(listOf(1f, 2f, 3f), book.chapters.map { it.chapterNumber })
+        // What was read on the other device is read here as soon as the chapters arrive.
+        assertEquals(setOf("/book/0", "/book/1"), book.readChapters)
+        assertEquals(book.chapters.map { it.url }.toSet(), book.downloaded)
+        // The EPUB's title, author and cover fill in the novel, which sync knew only by name.
+        assertEquals("Downloaded Book", book.novel.title)
+        assertEquals("Ada Author", book.novel.author)
+        assertTrue(book.novel.thumbnailUrl!!.startsWith("data:image/png;base64,"))
+        assertEquals(staged, stagedFiles())
+
+        // Read offline: the illustration is inside the chapter.
+        model.offline(true)
+        model.await { it.offline }
+        model.read(book.chapters[1])
+        val reader = model.await { it.view == View.READER && !it.busy }
+        assertNull(reader.error)
+        val image = reader.pages.map { it.content }.filterIsInstance<PageContent.Image>().single()
+        assertTrue(image.url.startsWith("data:image/png;base64,"))
+        assertEquals("A cat appeared.", reader.pages.map { it.content }.filterIsInstance<PageContent.Text>().first().text)
+    }
+
+    @Test
+    fun refreshDownloadsTheBookAgainAndKeepsReadStateByTitle() = opened { model, library ->
+        val key = pulled(model, library)
+        model.listChapters(key, retry = true)
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        // A new edition adds a foreword: each chapter keeps its state by its title, not its place.
+        serve(book(chapters = listOf("Foreword" to "Words first.") + CHAPTERS))
+        model.refreshBook()
+        val refreshed = model.await { !it.busy && it.book?.chapters?.size == 4 }
+        assertNull(refreshed.error)
+        assertEquals(2, calls())
+        assertEquals(listOf("Foreword", "Opening", "The Cat", "Closing"), refreshed.book!!.chapters.map { it.name })
+        assertEquals(setOf("/book/1", "/book/2"), refreshed.book!!.readChapters)
+        assertEquals(4, refreshed.book!!.downloaded.size)
+    }
+
+    @Test
+    fun aDeletedChapterAsksForTheBookAgainWhenRead() = opened { model, library ->
+        val key = pulled(model, library)
+        model.listChapters(key, retry = true)
+        val listed = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        model.deleteDownloads(listOf("/book/2"))
+        model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == false }
+        model.read(listed.book!!.chapters[2])
+        val failed = model.await { !it.busy && it.error != null }
+        assertEquals("Refresh this book to download it again from its source", failed.error)
+        // Offline, it says to go online for the book, not to download the chapter.
+        model.clearError()
+        model.offline(true)
+        model.await { it.offline && !it.busy }
+        model.read(listed.book!!.chapters[2])
+        assertEquals("Go online and refresh this book to download it again", model.await { !it.busy && it.error != null }.error)
+        model.offline(false)
+        model.await { !it.offline }
+        // Refresh downloads the book again.
+        model.clearError()
+        model.refreshBook()
+        val back = model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == true }
+        assertNull(back.error)
+        assertEquals(2, calls())
+    }
+
+    @Test
+    fun browsingPreviewsAndOpensWithoutDownloadingAndKeepsWhatTheBookGave() = opened { model, library ->
+        val key = NovelKey(sourceId, "/book")
+        model.showBrowse()
+        model.await { !it.busy && it.novels.isNotEmpty() }
+        // Quick View shows the details and no chapters: the book is not downloaded to preview it.
+        model.openQuickView(sourceId, "/book")
+        val preview = model.await { it.quickView?.loading == false }.quickView!!
+        assertNull(preview.error)
+        assertEquals(emptyList<io.grimoire.api.model.novel.Chapter>(), preview.chapters)
+        model.openQuickViewDetails()
+        val opened = model.await { it.view == View.BOOK && !it.busy && it.book?.key == key }
+        assertTrue(opened.book!!.chapters.isEmpty())
+        assertEquals(0, calls())
+
+        model.listChapters(key, retry = true)
+        val downloaded = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }.book!!
+        // Keyed by the listing URL, as Android keys it; the book is asked for with the URL the details give.
+        assertEquals(key, downloaded.key)
+        assertEquals("/book/0", downloaded.chapters.first().url)
+        assertEquals("https://example.test/book", System.getProperties()[ASKED])
+        // Opened again from Browse, the source's details do not undo what the EPUB gave the stored book.
+        model.showBrowse()
+        val browsing = model.await { !it.busy && it.view == View.BROWSE && it.novels.isNotEmpty() }
+        model.details(browsing.novels.single())
+        val again = model.await { it.view == View.BOOK && !it.busy && it.book?.key == key }.book!!
+        assertNull(model.state.value.error)
+        assertEquals(3, again.chapters.size)
+        assertEquals(3, again.downloaded.size)
+        assertEquals("Downloaded Book", again.novel.title)
+        assertEquals("Ada Author", again.novel.author)
+        assertTrue(again.novel.thumbnailUrl!!.startsWith("data:image/png;base64,"))
+        // The source's details still fill what the book did not give.
+        assertEquals("About", again.novel.description)
+        assertEquals(1, calls())
+    }
+
+    @Test
+    fun aQueuedChapterOfAWholeBookFailsAndAsksForTheBookAgain() = opened { model, library ->
+        val key = pulled(model, library)
+        model.listChapters(key, retry = true)
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        model.deleteDownloads(listOf("/book/2"))
+        model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == false }
+        model.downloadChapters(listOf("/book/2"))
+        model.await { !it.busy }
+        model.startDownloads()
+        val entry = withTimeout(10_000) {
+            while (library.downloadQueue(0, null, true).items.none { it.status == QueuedDownloadStatus.FAILED }) delay(50)
+            library.downloadQueue(0, null, true).items.single { it.key == ChapterKey(key, "/book/2") }
+        }
+        assertEquals("Refresh this book to download it again from its source", entry.error)
+        // The book is not downloaded once per chapter.
+        assertEquals(1, calls())
+        assertTrue(library.downloaded(ChapterKey(key, "/book/2")) == null)
+    }
+
+    @Test
+    fun aCorruptFileIsReportedAndStoresNothing() = opened { model, library ->
+        val key = pulled(model, library)
+        serve("not a zip at all".toByteArray())
+        val staged = stagedFiles()
+        model.listChapters(key, retry = true)
+        val failed = model.await { it.chapterListing[key]?.let { l -> !l.loading && l.error != null } == true }
+        assertEquals("The source could not be read: The source's file is not a valid EPUB", failed.chapterListing[key]!!.error)
+        assertTrue(library.book(key)!!.chapters.isEmpty())
+        assertEquals(staged, stagedFiles())
+        // Try again, with a good file this time.
+        serve(book())
+        model.listChapters(key, retry = true)
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+    }
+
+    @Test
+    fun emptyOversizedAndChapterlessFilesAreRejectedBeforeStoring() {
+        fun rejected(bytes: ByteArray): String = try {
+            parseSourceEpub(bytes, "/book", "Book")
+            fail("Expected a rejection")
+            ""
+        } catch (expected: IllegalArgumentException) {
+            expected.message!!
+        }
+        assertEquals("The source's EPUB must be between 1 byte and 32 MB", rejected(ByteArray(0)))
+        assertEquals("The source's EPUB must be between 1 byte and 32 MB", rejected(ByteArray(32 * 1024 * 1024 + 1)))
+        assertEquals("The book contains no readable chapters", rejected(book(chapters = listOf("Blank" to ""))))
+        // A small file that unpacks past the limit (a zip bomb) is refused while it is read.
+        val bomb = book(chapters = listOf("Big" to "<p>${"a".repeat(33 * 1024 * 1024)}</p>"))
+        assertTrue(bomb.size < 1024 * 1024)
+        assertEquals("Unpacked book content exceeds 32 MB", rejected(bomb))
+    }
+
+    @Test
+    fun aLibraryUpdateLeavesTheBookAloneAndNeverDownloadsIt() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val downloads = AtomicInteger()
+            val source = object : EpubSource {
+                override val name = "Book"
+                override val lang = Language.EN
+                override suspend fun getNovelDetails(novel: Novel) = error("Not asked")
+                override suspend fun getEpub(novel: Novel): ByteArray = book().also { downloads.incrementAndGet() }
+            }
+            val key = NovelKey(sourceId, "/book")
+            library.remember(key, Novel("/book", "Book", Language.EN), emptyList())
+            library.favorite(key, true)
+            library.setUpdateIssue(key, "Book", UpdateIssueSeverity.WARNING, ISSUE_SOURCE_MISSING)
+            val updater = LibraryUpdater(library) { source }
+            val summary = updater.run(listOf(library.book(key)!!), 2, { _, _, _ -> }, { _, _ -> })
+            assertEquals(0, summary.newChapters)
+            assertEquals(0, summary.errors)
+            assertEquals(RefreshOutcome.Skipped, updater.refreshOne(key))
+            assertEquals(0, downloads.get())
+            // A stale issue from before the source was installed is cleared.
+            assertTrue(library.updateIssues().isEmpty())
+
+            // Stored once, the book's chapters are not news either.
+            val (epub, chapters) = parseSourceEpub(source.getEpub(library.book(key)!!.novel), key.url, "Book")
+            val stored = library.storeSourceEpub(key, epub, chapters, 5_000L)!!
+            assertEquals(3, stored.chapters.size)
+            assertTrue(library.libraryUpdates().isEmpty())
+            assertEquals(RefreshOutcome.Skipped, updater.refreshOne(key))
+            assertEquals(3, library.book(key)!!.chapters.size)
+            assertNotNull(library.downloaded(ChapterKey(key, "/book/0")))
+        }
+    }
+
+    @Test
+    fun aBookWithoutASourceCoverTakesTheEpubCover() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val key = NovelKey(sourceId, "/book")
+            library.remember(key, Novel("/book", "Listed", Language.EN), emptyList())
+            val (epub, chapters) = parseSourceEpub(book(), key.url, "Listed")
+            val stored = library.storeSourceEpub(key, epub, chapters, 1L)!!
+            assertTrue(stored.novel.thumbnailUrl!!.startsWith("data:image/png;base64,"))
+            // A cover the source shows is kept.
+            library.remember(key, stored.novel.copy(thumbnailUrl = "https://example.test/cover.jpg"), stored.chapters)
+            val again = library.storeSourceEpub(key, epub, chapters, 2L)!!
+            assertEquals("https://example.test/cover.jpg", again.novel.thumbnailUrl)
+            // Not stored: nothing to fill in.
+            assertNull(library.storeSourceEpub(NovelKey(sourceId, "/other"), epub, chapters, 3L))
+        }
+    }
+
+    @Test
+    fun theEpubLanguageReplacesTheStoredOneOnlyWhenItGivesOne() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val key = NovelKey(sourceId, "/book")
+            library.remember(key, Novel("/book", "Listed", Language.EN), emptyList())
+            val (french, frenchChapters) = parseSourceEpub(book(language = "fr"), key.url, "Listed")
+            assertEquals(Language.FR, library.storeSourceEpub(key, french, frenchChapters, 1L)!!.novel.language)
+            library.remember(key, library.book(key)!!.novel.copy(language = Language.EN), library.book(key)!!.chapters)
+            val (unknown, chapters) = parseSourceEpub(book(language = null), key.url, "Listed")
+            assertEquals(Language.UNKNOWN, unknown.language)
+            assertEquals(Language.EN, library.storeSourceEpub(key, unknown, chapters, 2L)!!.novel.language)
+        }
+    }
+
+    @Test
+    fun matchingKeepsUniqueTitlesThenPlacesOfABookOfTheSameLength() {
+        fun chapters(vararg names: String) = names.mapIndexed { i, name -> io.grimoire.api.model.novel.Chapter("/b/$i", name, 0L, i + 1f) }
+        val previous = chapters("One", "Two", "Three")
+        assertEquals(listOf(null, "/b/0", "/b/1", "/b/2"),
+            matchPreviousBookChapters(previous, listOf("Zero", "One", "Two", "Three")).map { it?.url })
+        // Same length, titles changed: by place.
+        assertEquals(listOf("/b/0", "/b/1", "/b/2"), matchPreviousBookChapters(previous, listOf("I", "II", "III")).map { it?.url })
+        // Repeated titles never match by title, and a different length never by place.
+        assertEquals(listOf(null, null), matchPreviousBookChapters(chapters("Same", "Same", "X"), listOf("Same", "Same")).map { it?.url })
+    }
+
+    private companion object {
+        const val CALLS = "epubsource.test.calls"
+        const val BYTES = "epubsource.test.bytes"
+        const val ASKED = "epubsource.test.asked"
+        const val PKG = "io.grimoire.extension.epubsourcefixture"
+        val CHAPTERS = listOf("Opening" to "<p>It began.</p>", "The Cat" to """<p>A cat appeared.</p><img src="images/art.png"/>""",
+            "Closing" to "<p>It ended.</p>")
+
+        fun png(): ByteArray {
+            val image = BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB).apply { setRGB(0, 0, 0xFF0000) }
+            return ByteArrayOutputStream().also { check(ImageIO.write(image, "png", it)) }.toByteArray()
+        }
+
+        /** An EPUB 3 with [chapters] (title to body), a nav document and a cover. */
+        fun book(chapters: List<Pair<String, String>> = CHAPTERS, language: String? = "en"): ByteArray = epub { entry ->
+            val items = chapters.indices.joinToString("") { """<item id="c$it" href="c$it.xhtml"/>""" }
+            val spine = chapters.indices.joinToString("") { """<itemref idref="c$it"/>""" }
+            entry("OPS/book.opf", """
+                <package xmlns:dc="http://purl.org/dc/elements/1.1/">
+                  <metadata><dc:title>Downloaded Book</dc:title><dc:creator>Ada Author</dc:creator>${language?.let { "<dc:language>$it</dc:language>" }.orEmpty()}</metadata>
+                  <manifest><item id="nav" href="nav.xhtml" properties="nav"/>$items
+                  <item id="art" href="images/art.png" properties="cover-image"/></manifest>
+                  <spine>$spine</spine>
+                </package>
+            """.trimIndent().toByteArray())
+            val links = chapters.withIndex().joinToString("") { (i, c) -> """<li><a href="c$i.xhtml">${c.first}</a></li>""" }
+            entry("OPS/nav.xhtml", """<html><body><nav epub:type="toc"><ol>$links</ol></nav></body></html>""".toByteArray())
+            chapters.forEachIndexed { i, (title, body) ->
+                entry("OPS/c$i.xhtml", "<html><body><h1>$title</h1>$body</body></html>".toByteArray())
+            }
+            entry("OPS/images/art.png", png())
+        }
+
+        fun epub(entries: ((String, ByteArray) -> Unit) -> Unit): ByteArray = ByteArrayOutputStream().also { out ->
+            ZipOutputStream(out).use { zip ->
+                fun entry(name: String, bytes: ByteArray) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
+                entry("META-INF/container.xml",
+                    """<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>""".toByteArray())
+                entries(::entry)
+            }
+        }.toByteArray()
+
+        /** Hands out the bytes the test put in [BYTES], counting each download in [CALLS]. */
+        fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "BookSource", """
+            package $PKG;
+            import java.util.List;
+            import java.util.concurrent.atomic.AtomicInteger;
+            import io.grimoire.api.model.lang.Language;
+            import io.grimoire.api.model.novel.*;
+            import io.grimoire.api.source.SourceInfo;
+            import io.grimoire.api.source.epub.EpubSource;
+            import io.grimoire.api.source.feature.PopularSource;
+            import kotlin.coroutines.Continuation;
+
+            @SourceInfo(name = "Book Fixture", lang = Language.EN, baseUrl = "https://example.test")
+            public final class BookSource implements PopularSource, EpubSource {
+                public String getName() { return "Book Fixture"; }
+                public Language getLang() { return Language.EN; }
+                public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) {
+                    return page == 1 ? List.of(new Novel("/book", "Listed", Language.EN)) : List.of();
+                }
+                public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+                    String url = novel.getUrl().startsWith("https://") ? novel.getUrl() : "https://example.test" + novel.getUrl();
+                    return new Novel(url, "Listed", Language.EN, null, "Them", "About", List.of(), NovelStatus.COMPLETED);
+                }
+                public Object getEpub(Novel novel, Continuation<? super byte[]> completion) {
+                    ((AtomicInteger) System.getProperties().get("$CALLS")).incrementAndGet();
+                    System.getProperties().put("$ASKED", novel.getUrl());
+                    return (byte[]) System.getProperties().get("$BYTES");
+                }
+            }
+        """.trimIndent())
+    }
+}
