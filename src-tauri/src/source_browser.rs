@@ -3,6 +3,11 @@
 //! site (HttpOnly included, read through the webview's cookie manager) and its user agent go to
 //! the JVM sidecar, which uses them for source requests.
 //!
+//! A browser check is often shown by another host than the one the app asked for: a mirrored
+//! source redirects to another mirror or gateway, and Cloudflare sets its clearance there. A
+//! verify visit therefore also saves the cookies the browser would send to each top-level page
+//! the window reached during the visit (see [`Scope`]), and nothing for third-party frames.
+//!
 //! The window loads remote pages, so it has no IPC capability (see `capabilities/`), and it uses
 //! its own profile folder on Windows and Linux. macOS cannot choose the folder; there it shares
 //! the app's default website data store.
@@ -19,11 +24,19 @@ pub const LABEL: &str = "source-browser";
 const CLEANUP_LABEL: &str = "source-browser-cleanup";
 const CLOSED_EVENT: &str = "source-browser://closed";
 const MAX_SITES: usize = 8;
+/// Top-level hosts a verify visit may follow (redirects to another mirror, a gateway).
+const MAX_HOSTS: usize = 16;
+/// WKWebView's cookie read gives up after one second; a fresh window can take longer to answer.
+const COOKIE_READ_ATTEMPTS: usize = 3;
 
 #[derive(Clone, Debug)]
 struct Session {
     /// Registrable domains whose cookies are handed to the sidecar.
     sites: Vec<String>,
+    /// Top-level hosts the window reached during a verify visit; their cookies are saved too.
+    hosts: Vec<String>,
+    /// A verify visit: follow the window's top-level navigation (see [`Scope`]).
+    follow_navigation: bool,
     user_agent: Option<String>,
     login_url: String,
     success_url: Option<String>,
@@ -37,7 +50,7 @@ struct Session {
     /// The browser's cookies for `sites` when the visit started or was last saved. One missing at
     /// the next save was dropped in the browser (a sign-out), so the sidecar drops it too.
     known: HashSet<CookieId>,
-    /// Cookie values when the visit started, to tell whether the visit changed anything (a solved
+    /// Cookie values when the visit started (every site, as a later redirect can reach any), to tell whether the visit changed anything (a solved
     /// browser check sets a new clearance cookie). None when they could not be read.
     visit_start: Option<HashMap<CookieId, String>>,
 }
@@ -60,12 +73,17 @@ pub struct OpenRequest {
     sites: Vec<String>,
     user_agent: Option<String>,
     success_url: Option<String>,
+    /// Save the cookies of the pages the window reaches too (a browser check on a redirected mirror).
+    #[serde(default)]
+    follow_navigation: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClosedPayload {
     sites: Vec<String>,
+    /// Hosts the visit followed beyond `sites` (a redirect to another mirror), for messages.
+    hosts: Vec<String>,
     imported: usize,
     /// Cookies that are new, or have a new value, since the visit started; None when unknown.
     changed: Option<usize>,
@@ -99,6 +117,56 @@ fn in_sites(domain: &str, sites: &[String]) -> bool {
     sites.iter().any(|site| domain == *site || domain.ends_with(&format!(".{site}")))
 }
 
+/// True when the browser sends a cookie for `domain` to `host` (RFC 6265 domain match): the host
+/// itself or a parent domain of it. A parent with no dot (a top-level domain) never matches; the
+/// browser refuses such cookies, and the sidecar refuses public suffixes too.
+fn sent_to_host(domain: &str, host: &str) -> bool {
+    let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+    !domain.is_empty() && (host == domain || (domain.contains('.') && host.ends_with(&format!(".{domain}"))))
+}
+
+/// The cookies a visit saves: those of the source's sites and their subdomains, and those the
+/// browser would send to a top-level page the visit reached. Never other sites' cookies, so a
+/// third-party frame, or a site the profile visited earlier, stays out.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Scope {
+    sites: Vec<String>,
+    hosts: Vec<String>,
+}
+
+impl Scope {
+    fn of(session: &Session) -> Self {
+        Scope { sites: session.sites.clone(), hosts: session.hosts.clone() }
+    }
+
+    fn contains(&self, domain: &str) -> bool {
+        in_sites(domain, &self.sites) || self.hosts.iter().any(|host| sent_to_host(domain, host))
+    }
+}
+
+/// The host of a top-level page a verify visit reached, when it is a web page.
+fn page_host(url: &Url) -> Option<String> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    valid_site(&host).then_some(host)
+}
+
+/// Adds `host` to the hosts a verify visit follows. False when it was known, covered by the
+/// sites already, or over the cap.
+fn follow_host(session: &mut Session, host: String) -> bool {
+    if !session.follow_navigation
+        || in_sites(&host, &session.sites)
+        || session.hosts.contains(&host)
+        || session.hosts.len() >= MAX_HOSTS
+    {
+        return false;
+    }
+    session.hosts.push(host);
+    true
+}
+
 /// The cookie as the sidecar's `importBrowserCookies` reads it. The webview's cookie API strips the
 /// leading dot that marks a domain cookie, so cookies count as domain cookies except `__Host-`
 /// ones, which are host-only by definition. Cloudflare's `cf_clearance` is a domain cookie.
@@ -125,23 +193,43 @@ fn cookie_id(cookie: &Cookie<'_>) -> CookieId {
     )
 }
 
-/// The browser's cookies for `sites`. WebView2 deadlocks when cookies are read on the event-loop
-/// thread, so this reads them on a blocking thread.
-async fn site_cookies(window: WebviewWindow, sites: Vec<String>) -> Result<Vec<Cookie<'static>>, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        window
-            .cookies()
-            .map(|all| all.into_iter().filter(|c| in_sites(c.domain().unwrap_or_default(), &sites)).collect())
-            .map_err(|e| format!("Could not read browser cookies: {e}"))
-    })
-    .await
-    .map_err(|e| format!("Could not read browser cookies: {e}"))?
+/// Runs `read` until it succeeds, [`COOKIE_READ_ATTEMPTS`] times at most. WKWebView answers a
+/// cookie read on the main thread and wry stops waiting after a second; a window that was just
+/// built, or a busy main thread, can miss that, and a lost read used to keep the browser check up.
+fn read_with_retries<T, E: std::fmt::Display>(mut read: impl FnMut() -> Result<T, E>) -> Result<T, String> {
+    let mut last = String::new();
+    for attempt in 0..COOKIE_READ_ATTEMPTS {
+        match read() {
+            Ok(value) => return Ok(value),
+            Err(e) => last = e.to_string(),
+        }
+        if attempt + 1 < COOKIE_READ_ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    }
+    Err(format!("Could not read browser cookies: {last}"))
 }
 
-/// Starts a visit: records what the browser already holds for `sites`, so a later save can tell
-/// what it dropped and what changed. Without it a save only adds cookies, the safe failure.
-async fn start_visit(app: &AppHandle, window: WebviewWindow, sites: Vec<String>) {
-    let cookies = site_cookies(window, sites).await;
+/// All of the browser's cookies. WebView2 deadlocks when cookies are read on the event-loop
+/// thread, so this reads them on a blocking thread.
+async fn all_cookies(window: WebviewWindow) -> Result<Vec<Cookie<'static>>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_with_retries(|| window.cookies()))
+        .await
+        .map_err(|e| format!("Could not read browser cookies: {e}"))?
+}
+
+/// The browser's cookies within `scope`.
+async fn scoped_cookies(window: WebviewWindow, scope: &Scope) -> Result<Vec<Cookie<'static>>, String> {
+    let all = all_cookies(window).await?;
+    Ok(all.into_iter().filter(|c| scope.contains(c.domain().unwrap_or_default())).collect())
+}
+
+/// Starts a visit: records what the browser already holds, so a later save can tell what it
+/// dropped and what changed. Every site is recorded, since a redirect can take the visit to any;
+/// only the identities and values stay in memory, and only the visit's scope is ever sent. Without
+/// it a save only adds cookies, the safe failure.
+async fn start_visit(app: &AppHandle, window: WebviewWindow) {
+    let cookies = all_cookies(window).await;
     let state = app.state::<SourceBrowser>();
     if let Ok(mut guard) = state.session.lock() {
         if let Some(session) = guard.as_mut() {
@@ -160,8 +248,8 @@ fn changed_since(start: &HashMap<CookieId, String>, cookies: &[Cookie<'_>]) -> u
 }
 
 /// Cookies the browser held before and no longer does: the sidecar removes its copies.
-fn dropped(known: &HashSet<CookieId>, now: &HashSet<CookieId>, sites: &[String]) -> Vec<Value> {
-    let mut gone: Vec<&CookieId> = known.difference(now).filter(|(_, domain, _)| in_sites(domain, sites)).collect();
+fn dropped(known: &HashSet<CookieId>, now: &HashSet<CookieId>, scope: &Scope) -> Vec<Value> {
+    let mut gone: Vec<&CookieId> = known.difference(now).filter(|(_, domain, _)| scope.contains(domain)).collect();
     gone.sort();
     gone.into_iter().map(|(name, domain, path)| json!({ "name": name, "domain": domain, "path": path })).collect()
 }
@@ -218,8 +306,10 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
 
     let state = app.state::<SourceBrowser>();
     let _opening = state.open_lock.lock().await;
-    let session = Session {
+    let mut session = Session {
         sites,
+        hosts: Vec::new(),
+        follow_navigation: request.follow_navigation,
         user_agent: user_agent.clone(),
         login_url: url.to_string(),
         success_url,
@@ -230,6 +320,10 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         known: HashSet::new(),
         visit_start: None,
     };
+    // The page the check is on may be outside the source's site (another mirror).
+    if let Some(host) = page_host(&url) {
+        follow_host(&mut session, host);
+    }
 
     if let Some(window) = app.get_webview_window(LABEL) {
         // Reuse the open window: its user agent and profile stay the same.
@@ -252,12 +346,17 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
                 current.sites = sites;
                 current.login_url = session.login_url.clone();
                 current.success_url = session.success_url.clone();
+                // A verify visit follows the window from here on; earlier followed hosts stay, as
+                // their cookies are not saved yet.
+                current.follow_navigation = session.follow_navigation;
+                for host in session.hosts.iter().cloned() {
+                    follow_host(current, host);
+                }
             } else {
                 *guard = Some(session);
             }
         }
-        let sites = state.session.lock().ok().and_then(|guard| guard.as_ref().map(|s| s.sites.clone()));
-        start_visit(&app, window.clone(), sites.unwrap_or_default()).await;
+        start_visit(&app, window.clone()).await;
         let _ = window.set_title(&title);
         window.navigate(url).map_err(|e| format!("Could not open the page: {e}"))?;
         let _ = window.unminimize();
@@ -265,7 +364,6 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         return Ok(());
     }
 
-    let session_sites = session.sites.clone();
     if let Ok(mut guard) = state.session.lock() {
         *guard = Some(session);
     }
@@ -280,10 +378,21 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         // shares this profile, so the session lands in the right cookie store.
         .on_new_window(|_, _| NewWindowResponse::Allow)
         .on_page_load(|window, payload| {
-            if payload.event() != PageLoadEvent::Finished || !matches!(payload.url().scheme(), "http" | "https") {
+            if !matches!(payload.url().scheme(), "http" | "https") {
                 return;
             }
             let app = window.app_handle().clone();
+            // A verify visit follows the window's top-level page, wherever a redirect took it.
+            if let Some(host) = page_host(payload.url()) {
+                if let Ok(mut guard) = app.state::<SourceBrowser>().session.lock() {
+                    if let Some(session) = guard.as_mut() {
+                        follow_host(session, host);
+                    }
+                }
+            }
+            if payload.event() != PageLoadEvent::Finished {
+                return;
+            }
             let done = app
                 .state::<SourceBrowser>()
                 .session
@@ -309,7 +418,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         }
         format!("Could not open the source browser: {e}")
     })?;
-    start_visit(&app, window.clone(), session_sites).await;
+    start_visit(&app, window.clone()).await;
     if let Err(e) = window.navigate(url) {
         let _ = window.destroy();
         return Err(format!("Could not open the page: {e}"));
@@ -352,7 +461,7 @@ pub async fn clear_source_browser_site(app: AppHandle, site: String) -> Result<u
     let target = window.clone();
     // WebView2 deadlocks when cookies are read on the event-loop thread.
     let removed = tauri::async_runtime::spawn_blocking(move || -> Result<usize, String> {
-        let cookies = target.cookies().map_err(|e| format!("Could not read browser cookies: {e}"))?;
+        let cookies = read_with_retries(|| target.cookies())?;
         let mut removed = 0;
         for cookie in cookies {
             if in_sites(cookie.domain().unwrap_or_default(), &sites) && target.delete_cookie(cookie).is_ok() {
@@ -404,7 +513,14 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
                 let _ = app.emit_to(
                     "main",
                     CLOSED_EVENT,
-                    ClosedPayload { sites: session.sites, imported: 0, changed: Some(0), closed: true, error: None },
+                    ClosedPayload {
+                    sites: session.sites,
+                    hosts: session.hosts,
+                    imported: 0,
+                    changed: Some(0),
+                    closed: true,
+                    error: None,
+                },
                 );
             }
         }
@@ -446,7 +562,8 @@ fn capture(app: AppHandle, close: bool) {
             if let Ok(mut guard) = state.session.lock() {
                 if let Some(current) = guard.as_mut() {
                     // The saved state is the new starting point; sites added meanwhile keep theirs.
-                    current.known.retain(|(_, domain, _)| !in_sites(domain, &session.sites));
+                    let scope = Scope::of(&session);
+                    current.known.retain(|(_, domain, _)| !scope.contains(domain));
                     current.known.extend(now);
                 }
             }
@@ -472,7 +589,7 @@ fn capture(app: AppHandle, close: bool) {
         let _ = app.emit_to(
             "main",
             CLOSED_EVENT,
-            ClosedPayload { sites: session.sites.clone(), imported, changed, closed, error },
+            ClosedPayload { sites: session.sites.clone(), hosts: session.hosts.clone(), imported, changed, closed, error },
         );
         if closed {
             if let Some(window) = window {
@@ -482,16 +599,17 @@ fn capture(app: AppHandle, close: bool) {
     });
 }
 
-/// Saves the browser's cookies for the session's sites; returns how many were sent, how many
-/// changed during the visit, and the cookies the browser now holds.
+/// Saves the browser's cookies for the session's scope; returns how many were sent, how many
+/// changed during the visit, and the cookies the browser now holds within that scope.
 async fn import(
     app: &AppHandle,
     window: WebviewWindow,
     session: &Session,
 ) -> Result<(usize, Option<usize>, HashSet<CookieId>), String> {
-    let cookies = site_cookies(window, session.sites.clone()).await?;
+    let scope = Scope::of(session);
+    let cookies = scoped_cookies(window, &scope).await?;
     let now: HashSet<CookieId> = cookies.iter().map(cookie_id).collect();
-    let removed = dropped(&session.known, &now, &session.sites);
+    let removed = dropped(&session.known, &now, &scope);
     let json: Vec<Value> = cookies.iter().map(cookie_json).collect();
     let sidecar = app
         .try_state::<Arc<SidecarManager>>()
@@ -523,6 +641,112 @@ mod tests {
         assert!(!in_sites("", &sites));
     }
 
+    fn session(sites: &[&str], follow_navigation: bool) -> Session {
+        Session {
+            sites: sites.iter().map(|s| s.to_string()).collect(),
+            hosts: Vec::new(),
+            follow_navigation,
+            user_agent: None,
+            login_url: String::new(),
+            success_url: None,
+            capturing: false,
+            closing: false,
+            save_failed: false,
+            reported: false,
+            known: HashSet::new(),
+            visit_start: None,
+        }
+    }
+
+    /// The Z-Library loop: the source asked mirror A, was redirected to mirror B and the check was on
+    /// B. The visit opened with A's site only, so B's clearance was never saved and the check came back.
+    #[test]
+    fn a_verify_visit_saves_the_clearance_of_the_mirror_it_was_redirected_to() {
+        let mut visit = session(&["z-lib.gd"], true);
+        let clearance = Cookie::build(("cf_clearance", "v")).domain(".z-library.ec").path("/").build();
+        assert!(!Scope::of(&visit).contains(clearance.domain().unwrap()));
+        assert!(follow_host(&mut visit, page_host(&Url::parse("https://z-library.ec/s/x").unwrap()).unwrap()));
+        let scope = Scope::of(&visit);
+        assert!(scope.contains(clearance.domain().unwrap()));
+        // A host-only cookie of a subdomain the page is on, and the parent's domain cookie.
+        assert!(follow_host(&mut visit, "www.z-lib.fm".into()));
+        let scope = Scope::of(&visit);
+        assert!(scope.contains("www.z-lib.fm"));
+        assert!(scope.contains("z-lib.fm"));
+        // Not a sibling subdomain, another site, or a top-level domain.
+        assert!(!scope.contains("dl.z-lib.fm"));
+        assert!(!scope.contains("google.com"));
+        assert!(!scope.contains("fm"));
+        assert!(!scope.contains("ec"));
+        assert!(!scope.contains(""));
+    }
+
+    #[test]
+    fn only_verify_visits_follow_navigation() {
+        // Signing in may pass through an identity provider; its cookies stay in the browser.
+        let mut login = session(&["example.com"], false);
+        assert!(!follow_host(&mut login, "accounts.google.com".into()));
+        assert!(Scope::of(&login).hosts.is_empty());
+        let mut verify = session(&["example.com"], true);
+        // The source's own site is covered already; a host is followed once; the list is capped.
+        assert!(!follow_host(&mut verify, "www.example.com".into()));
+        assert!(follow_host(&mut verify, "mirror.example.org".into()));
+        assert!(!follow_host(&mut verify, "mirror.example.org".into()));
+        for n in 1..MAX_HOSTS {
+            assert!(follow_host(&mut verify, format!("m{n}.example.net")));
+        }
+        assert!(!follow_host(&mut verify, "over.example.net".into()));
+        assert_eq!(verify.hosts.len(), MAX_HOSTS);
+    }
+
+    #[test]
+    fn only_web_pages_are_followed() {
+        assert_eq!(page_host(&Url::parse("https://Mirror.Example.org./x").unwrap()), Some("mirror.example.org".into()));
+        assert_eq!(page_host(&Url::parse("about:blank").unwrap()), None);
+        assert_eq!(page_host(&Url::parse("file:///etc/passwd").unwrap()), None);
+        assert_eq!(page_host(&Url::parse("http://127.0.0.1:8080/").unwrap()), Some("127.0.0.1".into()));
+    }
+
+    #[test]
+    fn a_dropped_cookie_of_a_followed_host_is_removed_too() {
+        let id = |name: &str, domain: &str| (name.to_string(), domain.to_string(), "/".to_string());
+        let mut visit = session(&["z-lib.gd"], true);
+        follow_host(&mut visit, "z-library.ec".into());
+        let known: HashSet<CookieId> = [id("old", "z-library.ec"), id("other", "unrelated.org")].into();
+        let removed = dropped(&known, &HashSet::new(), &Scope::of(&visit));
+        assert_eq!(removed, vec![json!({ "name": "old", "domain": "z-library.ec", "path": "/" })]);
+    }
+
+    /// WKWebView's read can time out once while the main thread is busy or the store is still opening.
+    #[test]
+    fn a_cookie_read_that_times_out_once_is_retried() {
+        let mut calls = 0;
+        let read = read_with_retries(|| {
+            calls += 1;
+            if calls == 1 { Err("timed out waiting for cookies response") } else { Ok(calls) }
+        });
+        assert_eq!(read, Ok(2));
+        let mut calls = 0;
+        let read: Result<(), String> = read_with_retries(|| {
+            calls += 1;
+            Err("down")
+        });
+        assert_eq!(calls, COOKIE_READ_ATTEMPTS);
+        assert_eq!(read, Err("Could not read browser cookies: down".into()));
+    }
+
+    #[test]
+    fn a_verify_request_asks_to_follow_navigation() {
+        let request: OpenRequest = serde_json::from_value(json!({
+            "url": "https://z-library.ec/s/x", "title": "Verify", "sites": ["z-library.ec"], "followNavigation": true,
+        }))
+        .unwrap();
+        assert!(request.follow_navigation);
+        let request: OpenRequest =
+            serde_json::from_value(json!({ "url": "https://example.com", "title": "Log in", "sites": ["example.com"] })).unwrap();
+        assert!(!request.follow_navigation);
+    }
+
     #[test]
     fn success_url_ignores_the_login_page() {
         let login = "https://example.com/login?next=/";
@@ -537,10 +761,10 @@ mod tests {
     #[test]
     fn only_cookies_the_browser_dropped_are_removed() {
         let id = |name: &str, domain: &str| (name.to_string(), domain.to_string(), "/".to_string());
-        let sites = vec!["example.com".to_string()];
+        let scope = Scope { sites: vec!["example.com".to_string()], hosts: Vec::new() };
         let known: HashSet<CookieId> = [id("session", "example.com"), id("kept", "www.example.com"), id("other", "other.org")].into();
         let now: HashSet<CookieId> = [id("kept", "www.example.com"), id("new", "example.com")].into();
-        let removed = dropped(&known, &now, &sites);
+        let removed = dropped(&known, &now, &scope);
         assert_eq!(removed, vec![json!({ "name": "session", "domain": "example.com", "path": "/" })]);
         let cookie = Cookie::build(("sid", "1")).domain(".Example.com").build();
         assert_eq!(cookie_id(&cookie), id("sid", "example.com"));

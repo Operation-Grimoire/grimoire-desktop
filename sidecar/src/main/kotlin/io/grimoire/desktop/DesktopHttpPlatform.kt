@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.CookieJar
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,14 +31,14 @@ class DesktopHttpPlatform(
 
     override val cookieJar: CookieJar = session.cookieJar
     override val cookies: SourceCookieStore = store
-    override val networkInterceptors: List<Interceptor> = listOf(session.networkInterceptor)
     override val userAgent: String get() = store.browserUserAgent ?: DEFAULT_USER_AGENT
 
-    override val interceptors = listOf(
-        Interceptor { chain ->
-            if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
-            chain.proceed(chain.request())
-        },
+    /**
+     * Network interceptors see every hop of a redirect, so a mirror that forwards to another domain
+     * gets that domain's cookies and, when it holds a clearance, the browser's user agent. An
+     * application interceptor sees only the first address, whose site may hold no clearance at all.
+     */
+    override val networkInterceptors: List<Interceptor> = listOf(
         // A source may set its own user agent; a clearance cookie only works with the browser's.
         Interceptor { chain ->
             val request = chain.request()
@@ -48,14 +49,27 @@ class DesktopHttpPlatform(
                 chain.proceed(request.newBuilder().header("User-Agent", browser).build())
             }
         },
+        session.networkInterceptor,
+    )
+
+    override val interceptors = listOf(
+        Interceptor { chain ->
+            if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
+            chain.proceed(chain.request())
+        },
         Interceptor { chain ->
             val request = chain.request()
             val response = chain.proceed(request)
+            // After redirects this is the address that actually answered, often another mirror.
+            val answered = response.request.url.toString()
+            val asked = request.url.toString()
+            if (answered != asked) challenges.redirected(asked, answered)
             if (!response.isSourceBrowserChallenge()) return@Interceptor response
             response.close()
-            val url = request.url.toString()
-            challenges.detected(url)
-            throw BrowserCheckRequired(url)
+            // The browser check belongs to the host that showed it, so the source browser opens that
+            // host and saves its cookies, not those of the address the source asked for.
+            challenges.detected(answered)
+            throw BrowserCheckRequired(answered)
         },
     )
 
@@ -88,6 +102,27 @@ class BrowserChallenges {
 
     val state: StateFlow<BrowserChallenge?> = mutable.asStateFlow()
 
+    /** Recent redirects (first address to final one), newest last, so a source's own challenge report can be placed. */
+    private val redirects = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MAX_REDIRECTS
+    }
+
+    /** Called by the HTTP stack when a request to [from] was answered by [to] after redirects. */
+    fun redirected(from: String, to: String) = synchronized(lock) {
+        if (from.length <= MAX_URL && to.length <= MAX_URL) redirects[from] = to
+    }
+
+    /**
+     * The address that showed the browser check. A source that spots a check in a page itself reports
+     * the address it asked for; when the HTTP stack saw that address redirect, the check is on the
+     * redirect's target (another mirror or a gateway), and that is the site the browser must verify.
+     */
+    internal fun challengedUrl(url: String): String {
+        // The source may report the address as it wrote it; the HTTP stack records OkHttp's spelling.
+        val key = url.trim().toHttpUrlOrNull()?.toString() ?: url
+        return synchronized(lock) { redirects[key] ?: url }
+    }
+
     /** Called by the HTTP stack for every challenged request. */
     fun detected(url: String) = synchronized(lock) {
         val site = siteOf(url) ?: return
@@ -106,10 +141,11 @@ class BrowserChallenges {
     fun failed(failure: Throwable, retry: () -> Boolean): Boolean {
         val check = generateSequence(failure) { it.cause }.take(8).filterIsInstance<CloudflareException>().firstOrNull()
             ?: return false
-        val site = siteOf(check.url) ?: return true
+        val url = challengedUrl(check.url)
+        val site = siteOf(url) ?: return true
         synchronized(lock) {
             retryAction = retry
-            mutable.value = BrowserChallenge(check.url, site, retryable = true, error = failure.message ?: failure.javaClass.simpleName)
+            mutable.value = BrowserChallenge(url, site, retryable = true, error = failure.message ?: failure.javaClass.simpleName)
         }
         return true
     }
@@ -139,5 +175,10 @@ class BrowserChallenges {
     fun dismiss() = synchronized(lock) {
         retryAction = null
         mutable.value = null
+    }
+
+    private companion object {
+        const val MAX_REDIRECTS = 64
+        const val MAX_URL = 2048
     }
 }
