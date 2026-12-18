@@ -503,7 +503,38 @@ class BookLockerTest {
         assertTrue(desktop.view(tale.key.url)!!.inCloud)
     }
 
-    @Test fun aSyncBeforeTheServiceForgetsTheFileDoesNotBringItBack() {
+    @Test fun aDeleteThatFailsSaysSoAndOneTheLockerNoLongerNeedsIsDone() {
+        locker.enabled = true
+        val desktop = Desktop()
+        val tale = desktop.import(epub())
+        desktop.sync()
+
+        locker.unavailable = true
+        assertFalse(runBlocking { desktop.books.deleteFromCloud(tale.key.url) })
+        val failed = desktop.view(tale.key.url)!!
+        assertEquals(BookTransfer.Failed(BookFileProblem.UNAVAILABLE, upload = false, delete = true), failed.transfer)
+        assertTrue(failed.inCloud)
+        // The window offers the delete again, not an upload.
+        val file = bookLockerJson(null, mapOf(tale.key.url to failed)).getJSONObject("files").getJSONObject(tale.key.url)
+        assertEquals(true, file.get("delete"))
+        assertEquals(false, file.get("upload"))
+        assertEquals(BookFileProblem.UNAVAILABLE.wire, file.get("problem"))
+
+        // Gone from the locker by another way: asking again is done, and the book stays here.
+        locker.unavailable = false
+        locker.lateRecord = true
+        locker.delete(LocalBooks.parse(tale.key.url)!!.novelId)
+        assertTrue(runBlocking { desktop.books.deleteFromCloud(tale.key.url) })
+        val done = desktop.view(tale.key.url)!!
+        assertNull(done.transfer)
+        assertFalse(done.inCloud)
+        assertTrue(done.keptLocal)
+        assertNotNull(desktop.library.importedOriginal(tale.key))
+        val after = bookLockerJson(null, mapOf(tale.key.url to done)).getJSONObject("files").getJSONObject(tale.key.url)
+        assertFalse(after.has("delete"))
+    }
+
+        @Test fun aSyncBeforeTheServiceForgetsTheFileDoesNotBringItBack() {
         locker.enabled = true
         val desktop = Desktop()
         val tale = desktop.import(epub())
@@ -632,6 +663,7 @@ class BookLockerTest {
         }
 
         override suspend fun deleteFile(novelId: String): DeletedBookFile {
+            if (unavailable) throw BookLockerUnavailableException("No storage (HTTP 503)")
             files[novelId] ?: throw BookNotFoundException(novelId, "None (HTTP 404)")
             delete(novelId)
             return DeletedBookFile(service.record(RecordRef(RecordKind.NOVEL, novelId)) as SyncRecord.Novel, bytes)
