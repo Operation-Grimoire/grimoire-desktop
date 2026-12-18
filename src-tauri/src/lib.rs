@@ -239,11 +239,14 @@ fn configure_mac_titlebar(window: &mut tauri::utils::config::WindowConfig) {
     window.decorations = true;
     window.title_bar_style = tauri::TitleBarStyle::Overlay;
     window.hidden_title = true;
-    // Wry adds y to the native button height (14pt) to size the title bar.
-    window.traffic_light_position = Some(tauri::utils::config::LogicalPosition {
-        x: 12.0,
-        y: 52.0 - 14.0,
-    });
+    // tao (`inset_traffic_lights`) grows the native title-bar container to the button height plus
+    // y, measured from the window top, and leaves each button's bottom-origin y alone. The buttons
+    // keep their distance from the container's bottom edge, so they move down one point per point
+    // of y; y is neither the buttons' top edge nor their center. On a real Mac, y = 38 put the
+    // button centers at 35.75pt. The 52pt bars center their content at 26.5pt (1pt window border
+    // plus 25.5pt of the 51pt above the header's bottom border), so y = 38 - 9.25 = 28.75. We round
+    // to 29 to stay on whole points, which keeps the buttons sharp on 1x and 2x screens.
+    window.traffic_light_position = Some(tauri::utils::config::LogicalPosition { x: 12.0, y: 29.0 });
 }
 
 #[test]
@@ -259,7 +262,7 @@ fn mac_titlebar_preserves_window_geometry() {
     assert!(matches!(window.title_bar_style, tauri::TitleBarStyle::Overlay));
     assert_eq!((window.width, window.height), (1240.0, 840.0));
     let position = window.traffic_light_position.unwrap();
-    assert_eq!((position.x, position.y), (12.0, 38.0));
+    assert_eq!((position.x, position.y), (12.0, 29.0));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

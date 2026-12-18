@@ -26,11 +26,21 @@ test("window captions render the platform shape, state and physical Mac inset", 
     }],
   });
   t.after(() => server.close());
-  const { CaptionButtons, WindowControls, WindowDragBar } =
+  const { CaptionButtons, MAC_LIGHTS_CLEARANCE, WindowControls, WindowDragBar } =
     await server.ssrLoadModule("/src/components/WindowControls.tsx");
+  // lib.rs puts the green button's right edge at 72pt; content keeps 12pt clear of it.
+  assert.equal(MAC_LIGHTS_CLEARANCE, 84);
   assert.equal(renderToStaticMarkup(createElement(WindowControls)), "");
   const bar = renderToStaticMarkup(createElement(WindowDragBar));
-  assert.match(bar, /padding-left:76px/);
+  assert.match(bar, /padding-left:84px/);
+  const { HeaderBar } = await server.ssrLoadModule("/src/components/HeaderBar.tsx");
+  const header = renderToStaticMarkup(createElement(HeaderBar, { title: "Library" }));
+  assert.match(header, /padding-inline-start:var\(--header-start, 20px\)/);
+  assert.match(header, /rtl:pe-\[84px\]/);
+  const sidebar = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/components/Sidebar.tsx", import.meta.url), "utf8"));
+  assert.match(sidebar, /lights && !compact && "ps-\[72px\]"/);
+  const app = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"));
+  assert.match(app, /"--header-start": `\$\{MAC_LIGHTS_CLEARANCE - 60\}px`/);
   assert.doesNotMatch(bar, /<button/);
 
   for (const system of ["windows", "linux"]) {
