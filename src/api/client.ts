@@ -125,18 +125,19 @@ export async function rpc(method: string, params?: Record<string, unknown>): Pro
 }
 
 /**
- * Removes the engine's cookies for source [sourceId]'s site and its subdomains, which signs it out there.
- * The sidecar republishes `hasSessionCookies` for every source on that site. It rejects a source with no website.
- * The source browser keeps its own copy: use `clearSourceCookies` in `sourceBrowser.ts`, which clears both.
- */
-/**
- * Remembers the hosts a sign-in or browse visit of [sourceId] ended on (the account's own mirror) as the source's sites,
- * so its signed-in mark and Clear cookies cover them. Host names only; the sidecar drops sign-in providers.
+ * Remembers the host a sign-in of [sourceId] ended on (the account's own mirror) as one of the source's sites, so its
+ * signed-in mark and Clear cookies cover it. Host names only; the sidecar drops sign-in providers.
  */
 export async function rememberSourceSitesRpc(sourceId: string, hosts: string[]): Promise<void> {
   await rpc("rememberSourceSites", { sourceId, hosts });
 }
 
+/**
+ * Removes the engine's cookies for source [sourceId]'s sites (the mirror it is on and its other mirrors) and their
+ * subdomains, which signs it out there, and forgets the mirrors a sign-in taught it. The sidecar republishes
+ * `hasSessionCookies` for every source on those sites. It rejects a source with no website.
+ * The source browser keeps its own copy: use `clearSourceCookies` in `sourceBrowser.ts`, which clears both.
+ */
 export async function clearSourceCookiesRpc(sourceId: string): Promise<void> {
   await rpc("clearSourceCookies", { sourceId });
 }

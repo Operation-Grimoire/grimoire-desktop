@@ -4,12 +4,15 @@ import { clearSourceCookiesRpc, rememberSourceSitesRpc } from "./client";
 import type { BrowseSource } from "./types";
 import { t } from "../i18n/runtime.ts";
 import { sourceSites } from "../utils/sourcePage.ts";
+import { mirrorToRemember } from "../utils/browserCheck.ts";
 
 /** Sent when the source browser saved its cookies (and closed, unless saved on demand). */
 export interface SourceBrowserClosed {
   sites: string[];
   /** Hosts a verify visit followed beyond `sites`, such as the mirror a redirect led to. */
   hosts?: string[];
+  /** The page a login visit ended on, when its cookies were saved (the account's own mirror). */
+  finalHost?: string | null;
   /** Cookies handed to the engine. */
   imported: number;
   /** Cookies that are new, or have a new value, since the visit started; null when unknown. */
@@ -132,11 +135,8 @@ function ensureCloseListener() {
   closeListener ??= listen<SourceBrowserClosed>("source-browser://closed", (event) => {
     const current = session;
     if (event.payload.closed) setSession(null);
-    // The mirror a sign-in ended on becomes one of the source's sites.
-    const hosts = event.payload.hosts ?? [];
-    if (current?.sourceId && current.purpose !== "verify" && hosts.length > 0 && !event.payload.error) {
-      void rememberSourceSitesRpc(current.sourceId, hosts).catch(() => {});
-    }
+    const remember = mirrorToRemember(event.payload, current);
+    if (remember) void rememberSourceSitesRpc(remember.sourceId, [remember.host]).catch(() => {});
     for (const handler of closeHandlers) handler(event.payload, current);
   }).catch(() => {
     closeListener = null;

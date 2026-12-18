@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { chapterFailureAction, chapterListEmpty, shouldRetryAfterBrowser } from "../src/utils/chapterListing.ts";
 import { sourcePage, sourceSites } from "../src/utils/sourcePage.ts";
+import { mirrorToRemember } from "../src/utils/browserCheck.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -65,10 +66,25 @@ test("a visit names its source, so the mirror a sign-in ends on is remembered as
   assert.equal(sourcePage("https://z-lib.gd/book/1", { ...zlib, sourceId: "9" }, "Book")?.browser?.sourceId, "9");
   const api = read("src/api/sourceBrowser.ts");
   assert.match(api, /sourceId: source\.sourceId/);
-  assert.match(api, /current\.purpose !== "verify"/);
-  assert.match(api, /rememberSourceSitesRpc\(current\.sourceId, hosts\)/);
+  assert.match(api, /rememberSourceSitesRpc\(remember\.sourceId, \[remember\.host\]\)/);
   assert.match(read("src/api/client.ts"), /rpc\("rememberSourceSites", \{ sourceId, hosts \}\)/);
   assert.match(read("sidecar/src/main/kotlin/io/grimoire/desktop/DaemonMain.kt"), /"rememberSourceSites" ->/);
+});
+
+test("only a login that saved a cookie teaches the source the mirror it ended on", () => {
+  const login = { sourceId: "9", purpose: "login" };
+  const ended = { finalHost: "personal-mirror.1lib.sk", changed: 2, imported: 5, error: null };
+  assert.deepEqual(mirrorToRemember(ended, login), { sourceId: "9", host: "personal-mirror.1lib.sk" });
+  assert.equal(mirrorToRemember(ended, { ...login, purpose: "browse" }), null, "a browse visit may end on any site");
+  assert.equal(mirrorToRemember(ended, { ...login, purpose: "verify" }), null);
+  assert.equal(mirrorToRemember(ended, { purpose: "login" }), null, "no source named");
+  assert.equal(mirrorToRemember(ended, null), null);
+  assert.equal(mirrorToRemember({ ...ended, finalHost: null }), null);
+  assert.equal(mirrorToRemember({ ...ended, finalHost: null }, login), null, "it ended on a sign-in provider or its own site");
+  assert.equal(mirrorToRemember({ ...ended, changed: 0 }, login), null, "nothing was signed in");
+  assert.equal(mirrorToRemember({ ...ended, changed: null, imported: 0 }, login), null);
+  assert.deepEqual(mirrorToRemember({ ...ended, changed: null }, login), { sourceId: "9", host: "personal-mirror.1lib.sk" });
+  assert.equal(mirrorToRemember({ ...ended, error: "failed" }, login), null);
 });
 
 test("the novel page renders the action beside Try again and asks again when the window closes", () => {
@@ -88,6 +104,6 @@ test("login and browse visits tell the source browser their purpose, so it saves
   assert.match(api, /purpose: options\.purpose/);
   assert.match(api, /sites: sourceSites\(web\)/);
   const rust = read("src-tauri/src/source_browser.rs");
-  assert.match(rust, /Some\("login" \| "browse"\)/);
+  assert.match(rust, /self\.purpose\.as_deref\(\) == Some\("login"\)/);
   assert.match(rust, /"accounts\.google\.com"|"google\.com"/);
 });

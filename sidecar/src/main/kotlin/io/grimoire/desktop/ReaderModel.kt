@@ -585,8 +585,8 @@ class ReaderModel(
         learnedSites(sourceId) + challenges?.redirectedSites(site).orEmpty()
 
     /**
-     * Remembers the hosts a sign-in or browse visit of [sourceId] ended on (the account's own mirror) as the source's
-     * sites, so its signed-in mark and Clear cookies cover them, also after a restart.
+     * Remembers the hosts a sign-in of [sourceId] ended on (the account's own mirror) as the source's sites, so its
+     * signed-in mark and Clear cookies cover them, also after a restart.
      */
     fun rememberSourceSites(sourceId: Long, hosts: List<String>) {
         val source = state.value.sources.firstOrNull { it.sourceId == sourceId } ?: return
@@ -595,6 +595,15 @@ class ReaderModel(
         if (next == known) return
         library.setSourceMirrorSites(sourceId, next)
         mirrorSites[sourceId] = next
+        val sources = browseSources()
+        mutable.update { it.copy(sources = sources) }
+    }
+
+    /** Forgets what sign-ins taught about [sourceId]'s mirrors: Clear cookies signs it out everywhere it was. */
+    fun forgetSourceSites(sourceId: Long) {
+        if (learnedSites(sourceId).isEmpty()) return
+        library.setSourceMirrorSites(sourceId, emptyList())
+        mirrorSites[sourceId] = emptyList()
         val sources = browseSources()
         mutable.update { it.copy(sources = sources) }
     }

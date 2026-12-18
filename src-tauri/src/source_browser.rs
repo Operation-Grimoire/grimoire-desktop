@@ -9,11 +9,12 @@
 //! the window reached during the visit (see [`Scope`]), and nothing for third-party frames.
 //!
 //! A sign-in on a mirrored source ends on yet another host (Z-Library sends `z-library.sk` through
-//! `singlelogin.re` to the account's own mirror), which sets the session there. A login or browse
-//! visit therefore also saves the cookies the browser sends to the page the window rests on when
+//! `singlelogin.re` to the account's own mirror), which sets the session there. A login visit
+//! therefore also saves the cookies the browser sends to the page the window rests on when
 //! the visit is saved: that final top-level host only, never the hops before it, and never when it
 //! is a sign-in provider (see [`IDENTITY_PROVIDERS`]), so a Google or Apple account stays in the
-//! browser.
+//! browser. A browse visit does not: the user may follow any link away from the source, and its
+//! end says nothing about the source.
 //!
 //! The window loads remote pages, so it has no IPC capability (see `capabilities/`), and it uses
 //! its own profile folder on Windows and Linux. macOS cannot choose the folder; there it shares
@@ -76,7 +77,7 @@ struct Session {
     hosts: Vec<String>,
     /// A verify visit: follow the window's top-level navigation (see [`Scope`]).
     follow_navigation: bool,
-    /// A login or browse visit: also save the cookies of the page the window ends on (see [`Scope`]).
+    /// A login visit: also save the cookies of the page the window ends on (see [`Scope`]).
     capture_final_host: bool,
     /// The host of the top-level page the window is on now; None on a page that is not http(s).
     final_host: Option<String>,
@@ -119,15 +120,15 @@ pub struct OpenRequest {
     /// Save the cookies of the pages the window reaches too (a browser check on a redirected mirror).
     #[serde(default)]
     follow_navigation: bool,
-    /// `login`, `verify` or `browse`. A login or browse visit also saves the cookies of the page the
-    /// window ends on, such as the mirror a sign-in redirected to.
+    /// `login`, `verify` or `browse`. A login visit also saves the cookies of the page the window
+    /// ends on, such as the mirror a sign-in redirected to.
     #[serde(default)]
     purpose: Option<String>,
 }
 
 impl OpenRequest {
     fn captures_final_host(&self) -> bool {
-        matches!(self.purpose.as_deref(), Some("login" | "browse"))
+        self.purpose.as_deref() == Some("login")
     }
 }
 
@@ -137,6 +138,9 @@ struct ClosedPayload {
     sites: Vec<String>,
     /// Hosts the visit followed beyond `sites` (a redirect to another mirror), for messages.
     hosts: Vec<String>,
+    /// The page a login visit ended on, when its cookies were saved: the app remembers its site as
+    /// the source's (the account's own mirror). Never a sign-in provider or one of `sites`.
+    final_host: Option<String>,
     imported: usize,
     /// Cookies that are new, or have a new value, since the visit started; None when unknown.
     changed: Option<usize>,
@@ -185,14 +189,14 @@ fn is_identity_provider(host: &str) -> bool {
 }
 
 /// The cookies a visit saves: those of the source's sites and their subdomains, those the browser
-/// would send to a top-level page a verify visit reached, and for a login or browse visit those it
-/// would send to the page the window ends on. Never other sites' cookies, so a third-party frame,
+/// would send to a top-level page a verify visit reached, and for a login visit those it would send
+/// to the page the window ends on. Never other sites' cookies, so a third-party frame,
 /// a sign-in provider passed on the way, or a site the profile visited earlier, stays out.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Scope {
     sites: Vec<String>,
     hosts: Vec<String>,
-    /// The final top-level host of a login or browse visit, when it may be saved.
+    /// The final top-level host of a login visit, when it may be saved.
     final_host: Option<String>,
 }
 
@@ -607,6 +611,7 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
                     ClosedPayload {
                     sites: session.sites,
                     hosts: session.hosts,
+                    final_host: None,
                     imported: 0,
                     changed: Some(0),
                     closed: true,
@@ -677,10 +682,19 @@ fn capture(app: AppHandle, close: bool) {
             ),
             Err(err) => (0, Some(0), Some(err)),
         };
+        let scope = Scope::of(&session);
         let _ = app.emit_to(
             "main",
             CLOSED_EVENT,
-            ClosedPayload { sites: session.sites.clone(), hosts: Scope::of(&session).extra_hosts(), imported, changed, closed, error },
+            ClosedPayload {
+                sites: session.sites.clone(),
+                hosts: scope.extra_hosts(),
+                final_host: scope.final_host,
+                imported,
+                changed,
+                closed,
+                error,
+            },
         );
         if closed {
             if let Some(window) = window {
@@ -858,13 +872,14 @@ mod tests {
     }
 
     #[test]
-    fn only_login_and_browse_visits_save_the_final_host() {
+    fn only_login_visits_save_the_final_host() {
         let request = |purpose: Option<&str>| -> OpenRequest {
             serde_json::from_value(json!({ "url": "https://z-library.sk/login", "title": "t", "sites": ["z-library.sk"], "purpose": purpose }))
                 .unwrap()
         };
         assert!(request(Some("login")).captures_final_host());
-        assert!(request(Some("browse")).captures_final_host());
+        // A browse visit may end on any site the user followed a link to.
+        assert!(!request(Some("browse")).captures_final_host());
         assert!(!request(Some("verify")).captures_final_host());
         assert!(!request(None).captures_final_host());
         // A verify visit follows its hops instead; a session that does not capture ignores the final host.
