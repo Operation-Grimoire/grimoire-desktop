@@ -448,8 +448,6 @@ export const en = {
   // Source browser window
   "sourceBrowser.theSource": "the source",
   "sourceBrowser.noNewCookies": "No new cookies from {source}, so the browser check is still needed.",
-  "sourceBrowser.savedRetry": "Saved the {source} session. If you passed the check, choose Retry.",
-  "sourceBrowser.savedTryAgain": "Saved the {source} session. If you passed the check, close the card and try again.",
   "sourceBrowser.checkSaved": "Browser check saved for {source}. Try again.",
   "sourceBrowser.signInSaved": "Saved your sign-in for {source}",
   "sourceBrowser.nothingSaved": "Nothing new was saved for {source}",

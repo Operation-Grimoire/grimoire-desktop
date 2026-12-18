@@ -7,6 +7,8 @@ import { t } from "../i18n/runtime.ts";
 /** Sent when the source browser saved its cookies (and closed, unless saved on demand). */
 export interface SourceBrowserClosed {
   sites: string[];
+  /** Hosts a verify visit followed beyond `sites`, such as the mirror a redirect led to. */
+  hosts?: string[];
   /** Cookies handed to the engine. */
   imported: number;
   /** Cookies that are new, or have a new value, since the visit started; null when unknown. */
@@ -52,6 +54,8 @@ export async function openSourceBrowser(options: {
   purpose: SourceBrowserPurpose;
   label: string;
   successUrl?: string | null;
+  /** Also save the cookies of the pages the window reaches (a browser check on a redirected mirror). */
+  followNavigation?: boolean;
 }): Promise<void> {
   ensureCloseListener();
   // Set first: a window closed before invoke resolves must still clear this session.
@@ -66,6 +70,7 @@ export async function openSourceBrowser(options: {
         // The engine sends this user agent with the cookies; Cloudflare ties clearance to it.
         userAgent: navigator.userAgent,
         successUrl: options.successUrl ?? null,
+        followNavigation: options.followNavigation ?? false,
       },
     });
   } catch (err) {

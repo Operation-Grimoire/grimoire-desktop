@@ -10,6 +10,7 @@ import {
   subscribeSourceBrowser,
 } from "../api/sourceBrowser";
 import { useToast } from "./Toast";
+import { verifyBrowserOptions, verifyOutcome } from "../utils/browserCheck";
 import { t as translate, useI18n } from "../i18n";
 
 const CARD =
@@ -51,17 +52,13 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       const label = closed?.label ?? event.sites[0] ?? t("sourceBrowser.theSource");
       const pending = challengeRef.current;
       if (closed?.purpose === "verify" && pending && event.sites.includes(pending.site)) {
-        // Nothing changed (closed before the check was solved, or the session was discarded): keep the card.
-        if (event.changed === 0) {
+        const outcome = verifyOutcome(event, pending.retryable);
+        // Nothing new (closed before the check was solved, or the session was discarded): keep the card.
+        if (outcome === "unchanged") {
           showToast(t("sourceBrowser.noNewCookies", { source: label }), "info");
           return;
         }
-        // The starting cookies could not be read, so a solved check cannot be told apart: keep the card.
-        if (event.changed === null) {
-          showToast(t(pending.retryable ? "sourceBrowser.savedRetry" : "sourceBrowser.savedTryAgain", { source: label }), "info", 6000);
-          return;
-        }
-        if (pending.retryable) {
+        if (outcome === "retry") {
           void rpc("retryBrowserChallenge").catch(() => {});
         } else {
           void rpc("dismissBrowserChallenge").catch(() => {});
@@ -159,13 +156,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
           className={PRIMARY}
           onClick={() => {
             setOpening(true);
-            openSourceBrowser({
-              url: challenge.url,
-              title: t("sourceBrowser.verifyTitle", { source: label }),
-              sites: [challenge.site],
-              purpose: "verify",
-              label,
-            })
+            openSourceBrowser(verifyBrowserOptions(challenge, label, t("sourceBrowser.verifyTitle", { source: label })))
               .catch((err) => showToast(String(err), "error"))
               .finally(() => setOpening(false));
           }}
