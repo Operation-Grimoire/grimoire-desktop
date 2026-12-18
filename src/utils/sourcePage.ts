@@ -22,7 +22,7 @@ export interface SourcePage {
  */
 export function sourcePage(
   webUrl: string | null | undefined,
-  source: Pick<BrowseSource, "name" | "web"> & Partial<Pick<BrowseSource, "sourceId">> | null | undefined,
+  source: Pick<BrowseSource, "name" | "web"> | null | undefined,
   title: string,
 ): SourcePage | null {
   if (!webUrl || !/^https?:\/\//i.test(webUrl)) return null;
@@ -31,7 +31,7 @@ export function sourcePage(
     url: webUrl,
     browser:
       source?.web && site
-        ? { url: webUrl, title, sites: sourceSites(source.web), purpose: "browse", label: source.name, ...(source.sourceId ? { sourceId: source.sourceId } : {}) }
+        ? { url: webUrl, title, sites: sourceSites(source.web), purpose: "browse", label: source.name }
         : null,
   };
 }

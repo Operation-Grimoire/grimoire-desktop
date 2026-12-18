@@ -119,7 +119,7 @@ class LiveSourceWebTest {
     }
 
     @Test
-    fun theMirrorALoginEndedOnIsRememberedButNeverASignInProvider() {
+    fun aRedirectedMirrorIsRememberedButNeverASignInProvider() {
         assertEquals(listOf("1lib.sk", "z-lib.gd"),
             learnedMirrorSites(listOf("z-lib.gd"), listOf("personal-mirror.1lib.sk", "accounts.google.com", "z-library.sk"), "z-library.sk"))
         assertEquals("already known: nothing changes", listOf("1lib.sk"), learnedMirrorSites(listOf("1lib.sk"), listOf("x.1lib.sk"), null))
@@ -140,13 +140,11 @@ class LiveSourceWebTest {
     }
 
     @Test
-    fun clearCookiesForgetsTheMirrorsASignInTaughtAndUnknownSourcesLearnNothing() = kotlinx.coroutines.runBlocking {
+    fun clearCookiesForgetsTheMirrorsTheSourceWasRedirectedTo() = kotlinx.coroutines.runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             library.setSourceMirrorSites(7, listOf("1lib.sk"))
             val model = desktopReaderModel(library, "1.6.0", java.util.concurrent.atomic.AtomicBoolean(true))
             try {
-                model.rememberSourceSites(99, listOf("personal-mirror.1lib.sk"))
-                assertEquals("a source that is not loaded learns nothing", emptyList<String>(), library.sourceMirrorSites(99))
                 model.forgetSourceSites(7)
                 assertEquals(emptyList<String>(), library.sourceMirrorSites(7))
                 model.forgetSourceSites(7)

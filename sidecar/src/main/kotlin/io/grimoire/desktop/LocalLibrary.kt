@@ -379,8 +379,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     }
 
     /**
-     * Sites a sign-in or browse visit of source [sourceId] ended on (the account's own mirror), newest first, so its
-     * session there counts as the source's and Clear cookies reaches it after a restart. Never cookie data.
+     * Sites source [sourceId]'s requests were redirected to (another mirror, the account's own mirror), newest first,
+     * so its session there counts as the source's and Clear cookies reaches it after a restart. Never cookie data.
      */
     @Synchronized internal fun sourceMirrorSites(sourceId: Long): List<String> =
         setting("source_mirror_sites:$sourceId")?.split(',')?.filter { it.isNotBlank() }.orEmpty()

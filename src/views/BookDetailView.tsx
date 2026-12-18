@@ -378,7 +378,7 @@ export function BookDetailView({
     const options =
       failureAction.kind === "signIn"
         ? sourceLoginOptions(sourceInfo)
-        : { url: failureAction.url, title: book.novel.title, sites: sourceSites(failureWeb), purpose: "browse" as const, label: sourceInfo.name, sourceId: sourceInfo.sourceId };
+        : { url: failureAction.url, title: book.novel.title, sites: sourceSites(failureWeb), purpose: "browse" as const, label: sourceInfo.name };
     if (!options) return;
     retryAfterBrowser.current = bookIdentity;
     openSourceBrowser(options).catch((err) => {

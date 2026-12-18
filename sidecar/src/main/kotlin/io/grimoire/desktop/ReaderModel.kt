@@ -581,25 +581,25 @@ class ReaderModel(
     private fun learnedSites(sourceId: Long): List<String> =
         mirrorSites.getOrPut(sourceId) { runCatching { library.sourceMirrorSites(sourceId) }.getOrDefault(emptyList()) }
 
-    private fun knownSites(sourceId: Long, site: String): List<String> =
-        learnedSites(sourceId) + challenges?.redirectedSites(site).orEmpty()
-
     /**
-     * Remembers the hosts a sign-in of [sourceId] ended on (the account's own mirror) as the source's sites, so its
-     * signed-in mark and Clear cookies cover them, also after a restart.
+     * The source's learned sites. A site the source's own requests were redirected to (another mirror, the account's
+     * mirror after a sign-in) is remembered, so its signed-in mark and Clear cookies cover it after a restart too. Only
+     * the source's own requests teach this: where a browser window ended up never does, as the user may have followed
+     * any link there.
      */
-    fun rememberSourceSites(sourceId: Long, hosts: List<String>) {
-        val source = state.value.sources.firstOrNull { it.sourceId == sourceId } ?: return
-        val known = learnedSites(sourceId)
-        val next = learnedMirrorSites(known, hosts, source.web?.site)
-        if (next == known) return
-        library.setSourceMirrorSites(sourceId, next)
-        mirrorSites[sourceId] = next
-        val sources = browseSources()
-        mutable.update { it.copy(sources = sources) }
+    private fun knownSites(sourceId: Long, site: String): List<String> {
+        val learned = learnedSites(sourceId)
+        val redirected = challenges?.redirectedSites(site).orEmpty()
+        if (redirected.all { it in learned }) return learned
+        val next = learnedMirrorSites(learned, redirected, site)
+        if (next != learned) {
+            runCatching { library.setSourceMirrorSites(sourceId, next) }
+            mirrorSites[sourceId] = next
+        }
+        return next
     }
 
-    /** Forgets what sign-ins taught about [sourceId]'s mirrors: Clear cookies signs it out everywhere it was. */
+    /** Forgets the mirrors [sourceId]'s requests were redirected to: Clear cookies signs it out everywhere it was. */
     fun forgetSourceSites(sourceId: Long) {
         if (learnedSites(sourceId).isEmpty()) return
         library.setSourceMirrorSites(sourceId, emptyList())

@@ -124,8 +124,8 @@ private inline fun <T> guarded(read: () -> T?): T? = try {
 }
 
 /**
- * The sites to remember for a source after a browser visit ended on [hosts]: each host's registrable domain, never a
- * sign-in provider's, newest first ahead of [known], at most [MAX_SOURCE_SITES].
+ * The sites to remember for a source whose requests to [site] were redirected to [hosts] (hosts or sites): each one's
+ * registrable domain, never a sign-in provider's, newest first ahead of [known], at most [MAX_SOURCE_SITES].
  */
 internal fun learnedMirrorSites(known: List<String>, hosts: List<String>, site: String?): List<String> {
     val learned = hosts.asSequence().take(MAX_SOURCE_SITES * 2).mapNotNull { host -> siteOf("https://${host.trim()}/") }

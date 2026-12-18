@@ -396,11 +396,6 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
         }
         "clearSourceCookies" -> clearSourceCookies(model.liveSources(), platform.store, params.sourceId())
             .also { model.forgetSourceSites(params.sourceId()) }
-        "rememberSourceSites" -> {
-            val hosts = params.optJSONArray("hosts") ?: JSONArray()
-            require(hosts.length() <= MAX_SOURCE_SITES * 2) { "Too many hosts" }
-            model.rememberSourceSites(params.sourceId(), (0 until hosts.length()).map { hosts.optString(it, "") })
-        }
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
         else -> return false

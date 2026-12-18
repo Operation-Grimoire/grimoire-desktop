@@ -1,18 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { clearSourceCookiesRpc, rememberSourceSitesRpc } from "./client";
+import { clearSourceCookiesRpc } from "./client";
 import type { BrowseSource } from "./types";
 import { t } from "../i18n/runtime.ts";
 import { sourceSites } from "../utils/sourcePage.ts";
-import { mirrorToRemember } from "../utils/browserCheck.ts";
 
 /** Sent when the source browser saved its cookies (and closed, unless saved on demand). */
 export interface SourceBrowserClosed {
   sites: string[];
   /** Hosts a verify visit followed beyond `sites`, such as the mirror a redirect led to. */
   hosts?: string[];
-  /** The page a login visit ended on, when the visit set a cookie there and it was saved (the account's own mirror). */
-  finalHost?: string | null;
   /** Cookies handed to the engine. */
   imported: number;
   /** Cookies that are new, or have a new value, since the visit started; null when unknown. */
@@ -29,8 +26,6 @@ export interface SourceBrowserSession {
   purpose: SourceBrowserPurpose;
   /** Display name of the source or site, for messages. */
   label: string;
-  /** The source the visit is for, so the mirror it ends on is remembered as that source's. */
-  sourceId?: string;
 }
 
 let session: SourceBrowserSession | null = null;
@@ -60,14 +55,13 @@ export async function openSourceBrowser(options: {
   purpose: SourceBrowserPurpose;
   label: string;
   successUrl?: string | null;
-  sourceId?: string;
   /** Also save the cookies of the pages the window reaches (a browser check on a redirected mirror). */
   followNavigation?: boolean;
 }): Promise<void> {
   ensureCloseListener();
   // Set first: a window closed before invoke resolves must still clear this session.
   const previous = session;
-  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label, sourceId: options.sourceId });
+  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label });
   try {
     await invoke<void>("open_source_browser", {
       request: {
@@ -99,7 +93,6 @@ export function sourceLoginOptions(source: BrowseSource) {
     sites: sourceSites(web),
     purpose: (login ? "login" : "browse") as SourceBrowserPurpose,
     label: source.name,
-    sourceId: source.sourceId,
     successUrl: web.loginSuccessUrl,
   };
 }
@@ -135,8 +128,6 @@ function ensureCloseListener() {
   closeListener ??= listen<SourceBrowserClosed>("source-browser://closed", (event) => {
     const current = session;
     if (event.payload.closed) setSession(null);
-    const remember = mirrorToRemember(event.payload, current);
-    if (remember) void rememberSourceSitesRpc(remember.sourceId, [remember.host]).catch(() => {});
     for (const handler of closeHandlers) handler(event.payload, current);
   }).catch(() => {
     closeListener = null;

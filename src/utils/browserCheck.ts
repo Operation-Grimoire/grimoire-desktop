@@ -1,5 +1,4 @@
 import type { BrowserChallenge } from "../api/types";
-import type { SourceBrowserClosed, SourceBrowserSession } from "../api/sourceBrowser";
 
 /** What the source browser reported when a verify visit saved its cookies. */
 export interface VerifyResult {
@@ -35,18 +34,4 @@ export function verifyBrowserOptions(challenge: BrowserChallenge, label: string,
     label,
     followNavigation: true,
   };
-}
-
-/**
- * The mirror a sign-in ended on, to remember as the source's site: only after a login visit for a known source that
- * saved without an error and set or changed a cookie, and only the page it ended on (never a host an earlier visit in
- * the same window followed, nor a browse visit's, which may be any site the user followed a link to).
- */
-export function mirrorToRemember(
-  event: Pick<SourceBrowserClosed, "finalHost" | "changed" | "imported" | "error">,
-  session: Pick<SourceBrowserSession, "sourceId" | "purpose"> | null,
-): { sourceId: string; host: string } | null {
-  if (!session?.sourceId || session.purpose !== "login" || !event.finalHost || event.error) return null;
-  const saved = event.changed === null ? event.imported > 0 : event.changed > 0;
-  return saved ? { sourceId: session.sourceId, host: event.finalHost } : null;
 }

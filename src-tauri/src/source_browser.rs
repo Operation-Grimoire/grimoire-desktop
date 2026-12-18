@@ -138,9 +138,6 @@ struct ClosedPayload {
     sites: Vec<String>,
     /// Hosts the visit followed beyond `sites` (a redirect to another mirror), for messages.
     hosts: Vec<String>,
-    /// The page a login visit ended on, when its cookies were saved: the app remembers its site as
-    /// the source's (the account's own mirror). Never a sign-in provider or one of `sites`.
-    final_host: Option<String>,
     imported: usize,
     /// Cookies that are new, or have a new value, since the visit started; None when unknown.
     changed: Option<usize>,
@@ -630,7 +627,6 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
                     ClosedPayload {
                     sites: session.sites,
                     hosts: session.hosts,
-                    final_host: None,
                     imported: 0,
                     changed: Some(0),
                     closed: true,
@@ -703,14 +699,12 @@ fn capture(app: AppHandle, close: bool) {
             Err(err) => (0, Some(0), Some(err)),
         };
         let hosts = saved.as_ref().map_or_else(|| session.hosts.clone(), Scope::extra_hosts);
-        let final_host = saved.and_then(|scope| scope.final_host);
         let _ = app.emit_to(
             "main",
             CLOSED_EVENT,
             ClosedPayload {
                 sites: session.sites.clone(),
                 hosts,
-                final_host,
                 imported,
                 changed,
                 closed,
@@ -832,7 +826,8 @@ mod tests {
 
     /// Z-Library's sign-in: `z-library.sk` sends the window through `singlelogin.re` (and here a
     /// Google account chooser) to the account's own mirror, which sets `remix_userid` and
-    /// `remix_userkey`. The visit opened with `z-library.sk` only, so those were dropped before.
+    /// `remix_userkey`. The visit opened with `z-library.sk` only; the final host's cookies must still
+    /// be saved.
     #[test]
     fn a_login_saves_the_mirror_it_ends_on_but_never_the_hops_before_it() {
         let mut login = session(&["z-library.sk"], false);
