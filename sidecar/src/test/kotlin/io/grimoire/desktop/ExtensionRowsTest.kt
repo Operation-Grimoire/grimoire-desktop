@@ -6,6 +6,9 @@ import io.grimoire.reading.storage.SavedChapterRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -14,6 +17,7 @@ import kotlinx.coroutines.test.runTest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -96,6 +100,64 @@ class ExtensionRowsTest {
             clock = { testScheduler.currentTime })
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun failedLaunchRetriesOnlyAfterReconnectDebounce() = runTest {
+        var calls = 0
+        val model = scheduledModel { if (++calls == 1) error("temporary failure") }
+        try {
+            runCurrent()
+            assertEquals(1, calls)
+            for (wait in listOf(59_000L, 1_000L)) {
+                model.offline(true)
+                advanceTimeBy(wait)
+                model.offline(false)
+                runCurrent()
+                assertEquals(if (wait == 59_000L) 1 else 2, calls)
+            }
+            assertEquals(ExtensionStatus.UPDATE, model.state.value.extensionRows.single().status)
+        } finally { model.close() }
+    }
+
+    private suspend fun TestScope.overlapLaunch(firstVisit: Boolean, fail: Boolean) = withContext(Dispatchers.IO) {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val model = scheduledModel(Dispatchers.IO) {
+            calls.incrementAndGet()
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            if (fail) error("temporary failure")
+        }
+        try {
+            assertEquals(true, started.await(5, TimeUnit.SECONDS))
+            assertEquals(false, model.state.value.repositories.single().refreshed)
+            if (firstVisit) {
+                model.showExtensions()
+                assertEquals(View.EXTENSIONS, model.state.value.view)
+            } else model.refreshRepositories()
+            release.countDown()
+            val state = withTimeout(5_000) { model.state.first { !it.busy } }
+            assertEquals(1, calls.get())
+            if (fail) assertEquals("owner: temporary failure", state.extensionNotice)
+            else assertEquals(ExtensionStatus.UPDATE, state.extensionRows.single().status)
+        } finally {
+            release.countDown()
+            model.close()
+        }
+    }
+
+    @Test
+    fun firstVisitDuringLaunchShowsRowsAndSharesFailures() = runTest {
+        overlapLaunch(firstVisit = true, fail = false)
+        overlapLaunch(firstVisit = true, fail = true)
+    }
+
+    @Test
+    fun manualRefreshDuringLaunchReusesTheFailure() = runTest {
+        overlapLaunch(firstVisit = false, fail = true)
+    }
+
     @Test
     fun closingInterruptsAnActiveLaunchCheck() = runTest {
         val started = CountDownLatch(1)
@@ -106,7 +168,7 @@ class ExtensionRowsTest {
             finally { stopped.countDown() }
         }
         // Real time for the IO dispatcher and the model's bounded shutdown.
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
+        withContext(Dispatchers.IO) {
             try {
                 assertEquals(true, started.await(5, TimeUnit.SECONDS))
                 assertEquals(false, model.state.value.busy)

@@ -681,14 +681,15 @@ class ReaderModel(
         refreshSourceSettings()
     }
 
-    private fun publishExtensions(notice: String? = null) {
+    private fun publishExtensions(notice: String? = null, preserveNotice: Boolean = false) {
         val manager = extensions ?: return
         val rows = manager.rows(extensionFailures)
         val repositories = manager.repositoryViews()
         mutable.update { current ->
             // A failure only stays while its row does, so a removed repository or package leaves no stale Retry.
             val installs = current.extensionInstalls.filter { install -> install.error == null || rows.any(install::isFor) }
-            current.copy(extensionRows = rows, repositories = repositories, extensionNotice = notice, extensionInstalls = installs)
+            current.copy(extensionRows = rows, repositories = repositories, extensionInstalls = installs,
+                extensionNotice = if (preserveNotice) current.extensionNotice else notice)
         }
     }
 
@@ -718,8 +719,10 @@ class ReaderModel(
                         refreshCatalogs(background = true, justConnected = justConnected)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (_: Exception) {
-                        // Keep the last published rows and retry on the next tick.
+                    } catch (failure: Exception) {
+                        // Keep URLs and credentials out of diagnostics.
+                        System.getLogger("ExtensionCatalog").log(System.Logger.Level.WARNING,
+                            "Background extension check failed (${failure.javaClass.simpleName})")
                     }
                     justConnected = false
                     delay(SCHEDULER_TICK_MS)
@@ -728,11 +731,17 @@ class ReaderModel(
         }
     }
 
-    fun refreshRepositories() = operate { refreshCatalogs() }
-
-    private suspend fun refreshCatalogs(background: Boolean = false, justConnected: Boolean = false) {
-        val manager = extensions ?: return
+    fun refreshRepositories() {
         val previous = lastCatalogCheck
+        operate { refreshCatalogs(previous = previous) }
+    }
+
+    private suspend fun refreshCatalogs(
+        background: Boolean = false,
+        justConnected: Boolean = false,
+        previous: CatalogCheck? = lastCatalogCheck,
+    ) {
+        val manager = extensions ?: return
         catalogLock.withLock {
             if (closing.get()) return
             val latest = lastCatalogCheck
@@ -754,8 +763,11 @@ class ReaderModel(
                 result
             }
             if (!closing.get()) {
-                val notice = if (background) state.value.extensionNotice else failures.takeIf { it.isNotEmpty() }?.joinToString("\n")
-                publishExtensions(notice)
+                if (background && failures.isNotEmpty()) {
+                    System.getLogger("ExtensionCatalog").log(System.Logger.Level.WARNING,
+                        "Background extension check failed for ${failures.size} repositories")
+                }
+                publishExtensions(failures.takeIf { it.isNotEmpty() }?.joinToString("\n"), preserveNotice = background)
             }
         }
     }
@@ -1323,6 +1335,7 @@ class ReaderModel(
     }
 
     fun showExtensions() {
+        val previous = lastCatalogCheck
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
                 mutable.update { it.leaveBook(View.EXTENSIONS) }
@@ -1330,13 +1343,12 @@ class ReaderModel(
         }
         navigate {
             showSection(View.EXTENSIONS)
-            // An in-flight background check will publish its rows. Don't hold navigation up for it.
-            if (!catalogLock.tryLock()) return@navigate
-            try { publishExtensions() } finally { catalogLock.unlock() }
-            // First visit online: fetch catalogs never downloaded. Failures stay on this screen.
-            val manager = extensions
-            if (manager != null && !state.value.offline && manager.repositoryViews().any { it.enabled && !it.refreshed }) {
-                try { refreshCatalogs() } catch (failure: Exception) { publishExtensions(failure.message) }
+            mutable.update { it.copy(extensionNotice = null) }
+            // A first visit joins an in-flight check so its failures still appear on this screen.
+            if (!state.value.offline && state.value.repositories.any { it.enabled && !it.refreshed }) {
+                try { refreshCatalogs(previous = previous) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { publishExtensions(failure.message) }
             }
         }
     }
