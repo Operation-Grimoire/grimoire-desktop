@@ -44,7 +44,7 @@ import type {
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { openSourceBrowser } from "../api/sourceBrowser";
 import { platform } from "../utils/platform";
-import { WindowControls, useTrafficLights } from "../components/WindowControls";
+import { MAC_LIGHTS_CLEARANCE, WindowControls, useTrafficLights } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
@@ -737,7 +737,7 @@ export function ReaderView({
           chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
         }`}
         style={{
-          paddingLeft: lights ? 76 : undefined,
+          paddingLeft: lights ? MAC_LIGHTS_CLEARANCE : undefined,
           paddingRight: platform === "windows" ? 0 : undefined,
           backgroundColor: palette.barBg,
           borderBottom: `1px solid ${palette.border}`,

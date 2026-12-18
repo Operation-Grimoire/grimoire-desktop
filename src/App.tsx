@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { RepositoryDraft } from "./utils/repository";
@@ -19,7 +19,7 @@ import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
-import { WindowDragBar, WindowFrame } from "./components/WindowControls";
+import { MAC_LIGHTS_CLEARANCE, WindowDragBar, WindowFrame, useTrafficLights } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
 import { GuidedTourHost } from "./components/GuidedTour";
@@ -52,7 +52,8 @@ export default function App() {
 }
 
 function AppShell() {
-  const { t } = useI18n();
+  const { t, dir } = useI18n();
+  const lights = useTrafficLights() && dir === "ltr";
   const [state, setState] = useState<ReaderState | null>(null);
   const [repoLink, setRepoLink] = useState<RepositoryDraft | null>(null);
   const ready = state !== null;
@@ -602,7 +603,16 @@ function AppShell() {
               onToggleIncognito={() => setIncognito(state.historyRecording)}
               onSetOffline={(offline) => void rpc("offline", { offline }).catch(() => {})}
             />
-            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+            {/* The traffic lights reach past the 60px compact sidebar, so page headers there
+                start MAC_LIGHTS_CLEARANCE - 60 = 24px into the content. */}
+            <main
+              className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]"
+              style={
+                lights && desktopPrefs.sidebarCompact
+                  ? ({ "--header-start": `${MAC_LIGHTS_CLEARANCE - 60}px` } as CSSProperties)
+                  : undefined
+              }
+            >
               {state.view === "LIBRARY" && (
                 <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
               )}

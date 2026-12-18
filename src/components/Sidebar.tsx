@@ -82,9 +82,9 @@ export function Sidebar({
         className={cn(
           "flex h-[52px] shrink-0 items-center",
           compact ? "justify-center" : "gap-2.5 px-1.5",
-          // 12px sidebar padding + 64px clears the native buttons. Compact
-          // leaves this entire row empty, with the expand toggle below it.
-          lights && !compact && "ps-16",
+          // 12px sidebar padding + 72px = MAC_LIGHTS_CLEARANCE. Compact leaves
+          // this row empty, with the expand toggle below it.
+          lights && !compact && "ps-[72px]",
         )}
       >
         {!lights && (

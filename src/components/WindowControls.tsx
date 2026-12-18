@@ -26,6 +26,13 @@ function useWindowFlag(query: "isFullscreen" | "isMaximized", enabled = true) {
   return value;
 }
 
+/**
+ * Space that content beside the macOS traffic lights leaves from the window's left edge. With
+ * `traffic_light_position.x = 12` in lib.rs, the green button ends at 72pt. That leaves 12pt
+ * before the first title, button or label.
+ */
+export const MAC_LIGHTS_CLEARANCE = 84;
+
 const TrafficLights = createContext(platform === "macos");
 
 export function WindowFrame({ children }: { children: ReactNode }) {
@@ -43,7 +50,7 @@ export function WindowDragBar() {
     <div
       data-tauri-drag-region
       className="flex h-[52px] shrink-0 items-center justify-end rtl:justify-start"
-      style={{ paddingLeft: lights ? 76 : 0, paddingRight: platform === "linux" ? 12 : 0 }}
+      style={{ paddingLeft: lights ? MAC_LIGHTS_CLEARANCE : 0, paddingRight: platform === "linux" ? 12 : 0 }}
     >
       <WindowControls />
     </div>
