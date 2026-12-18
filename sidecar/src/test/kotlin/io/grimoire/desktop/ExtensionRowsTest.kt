@@ -1,5 +1,23 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.ChapterLoader
+import io.grimoire.reading.storage.LibraryRepository
+import io.grimoire.reading.storage.SavedChapterRepository
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -9,7 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The 18+ flag on extension rows. Installing needs a signed artifact, so these tests write the
+ * Extension ratings and scheduled catalog checks. Installing needs a signed artifact, so these tests write the
  * repository catalogs and installed records straight into the extension tables.
  */
 class ExtensionRowsTest {
@@ -47,18 +65,188 @@ class ExtensionRowsTest {
         db.execute("UPDATE extension_repositories SET enabled=0 WHERE repository=?", repository)
     }
 
-    private fun ExtensionManager.storeInstalled(library: LocalLibrary, rating: String?, versionCode: Int = 1, sha256: String = sha) {
+    private fun ExtensionManager.storeInstalled(library: LocalLibrary, rating: String?, versionCode: Int = 1, sha256: String = sha, key: String = owner.publicKey) {
         val artifact = InstalledArtifact(
             ExtensionMetadata(pkg, "$pkg.Source", versionCode, "1.$versionCode", 1, HostRuntime.apiVersion, emptyList()),
             "sample", "en", sha256, null, null, rating,
         )
         library.extensionWrite { db ->
             db.execute("INSERT INTO installed_extensions VALUES(?,?,?,?,?,?,?,?,?)",
-                pkg, owner.repository, owner.publicKey, encode(artifact).toString(), sha256, null, null, null, 0L)
+                pkg, owner.repository, key, encode(artifact).toString(), sha256, null, null, null, 0L)
         }
     }
 
     private fun ExtensionManager.adultByStatus() = rows(emptyMap()).associate { "${it.pkg}:${it.status}" to it.adult }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.scheduledModel(
+        dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        fetch: () -> Unit,
+    ): ReaderModel {
+        val library = LocalLibrary(temp.newFolder().toPath())
+        val trust = owner.copy(publicKey = "")
+        val manager = ExtensionManager(library, HostRuntime.apiVersion, { _, _ ->
+            fetch()
+            catalog(owner.repository, entry(pkg, 2, "NONE"))
+        }, emptyList())
+        library.extensionWrite { db ->
+            db.execute("INSERT INTO extension_repositories(repository,index_url,public_key,enabled,builtin) VALUES(?,?,?,1,0)",
+                trust.repository, trust.indexUrl, trust.publicKey)
+        }
+        manager.storeInstalled(library, null, key = trust.ownerKey)
+        return ReaderModel(library, HostRuntime.apiVersion, AtomicBoolean(true),
+            ChapterLoader(SavedChapterRepository(DesktopSavedChapterDao(library))), LibraryRepository(DesktopLibraryDao(library)),
+            operationDispatcher = dispatcher, extensions = manager, startScheduler = true,
+            clock = { testScheduler.currentTime })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun failedLaunchRetriesOnlyAfterReconnectDebounce() = runTest {
+        var calls = 0
+        val model = scheduledModel { if (++calls == 1) error("temporary failure") }
+        try {
+            runCurrent()
+            assertEquals(1, calls)
+            for (wait in listOf(59_000L, 1_000L)) {
+                model.offline(true)
+                advanceTimeBy(wait)
+                model.offline(false)
+                runCurrent()
+                assertEquals(if (wait == 59_000L) 1 else 2, calls)
+            }
+            assertEquals(ExtensionStatus.UPDATE, model.state.value.extensionRows.single().status)
+        } finally { model.close() }
+    }
+
+    private suspend fun TestScope.overlapLaunch(firstVisit: Boolean, fail: Boolean) = withContext(Dispatchers.IO) {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val model = scheduledModel(Dispatchers.IO) {
+            calls.incrementAndGet()
+            started.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+            if (fail) error("temporary failure")
+        }
+        try {
+            assertEquals(true, started.await(5, TimeUnit.SECONDS))
+            assertEquals(false, model.state.value.repositories.single().refreshed)
+            if (firstVisit) {
+                model.showExtensions()
+                assertEquals(View.EXTENSIONS, model.state.value.view)
+            } else model.refreshRepositories()
+            release.countDown()
+            val state = withTimeout(5_000) { model.state.first { !it.busy } }
+            assertEquals(1, calls.get())
+            if (fail) assertEquals("owner: temporary failure", state.extensionNotice)
+            else assertEquals(ExtensionStatus.UPDATE, state.extensionRows.single().status)
+        } finally {
+            release.countDown()
+            model.close()
+        }
+    }
+
+    @Test
+    fun firstVisitDuringLaunchShowsRowsAndSharesFailures() = runTest {
+        overlapLaunch(firstVisit = true, fail = false)
+        overlapLaunch(firstVisit = true, fail = true)
+    }
+
+    @Test
+    fun manualRefreshDuringLaunchReusesTheFailure() = runTest {
+        overlapLaunch(firstVisit = false, fail = true)
+    }
+
+    @Test
+    fun closingInterruptsAnActiveLaunchCheck() = runTest {
+        val started = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val model = scheduledModel(Dispatchers.IO) {
+            started.countDown()
+            try { CountDownLatch(1).await(10, TimeUnit.SECONDS) }
+            finally { stopped.countDown() }
+        }
+        // Real time for the IO dispatcher and the model's bounded shutdown.
+        withContext(Dispatchers.IO) {
+            try {
+                assertEquals(true, started.await(5, TimeUnit.SECONDS))
+                assertEquals(false, model.state.value.busy)
+            } finally { model.close() }
+            assertEquals(0L, stopped.count)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun launchAndPeriodicChecksPublishQuietlyAndStopOnClose() = runTest {
+        var calls = 0
+        val model = scheduledModel { if (++calls > 1) error("temporary failure") }
+        val period = 6 * 60 * 60_000L
+        try {
+            runCurrent()
+            val initial = model.state.value
+            assertEquals(View.LIBRARY, initial.view)
+            assertEquals(ExtensionStatus.UPDATE, initial.extensionRows.single().status)
+            assertEquals(false, initial.busy)
+            advanceTimeBy(period)
+            assertEquals(1, calls)
+            runCurrent()
+            assertEquals(2, calls)
+            assertEquals(initial.extensionRows, model.state.value.extensionRows)
+            assertEquals(null, model.state.value.error)
+            assertEquals(null, model.state.value.extensionNotice)
+            advanceTimeBy(10 * 60_000L)
+            assertEquals(2, calls)
+        } finally { model.close() }
+        advanceTimeBy(period * 2)
+        assertEquals(2, calls)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun manualRefreshResetsTheScheduledInterval() = runTest {
+        var calls = 0
+        val model = scheduledModel { calls++ }
+        val hour = 60 * 60_000L
+        try {
+            advanceTimeBy(hour)
+            assertEquals(1, calls)
+            model.refreshRepositories()
+            runCurrent()
+            assertEquals(2, calls)
+            advanceTimeBy(6 * hour)
+            assertEquals(2, calls)
+            runCurrent()
+            assertEquals(3, calls)
+        } finally { model.close() }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun offlineStartupAndReconnectOnlyCheckWhenDue() = runTest {
+        var calls = 0
+        val model = scheduledModel { calls++ }
+        try {
+            model.offline(true)
+            runCurrent()
+            assertEquals(0, calls)
+            model.offline(false)
+            runCurrent()
+            assertEquals(1, calls)
+            model.offline(true)
+            runCurrent()
+            model.offline(false)
+            runCurrent()
+            assertEquals(1, calls)
+            model.offline(true)
+            advanceTimeBy(7 * 60 * 60_000L)
+            assertEquals(1, calls)
+            model.offline(false)
+            runCurrent()
+            assertEquals(2, calls)
+        } finally { model.close() }
+    }
 
     @Test
     fun unsignedCatalogRejectsTraversalAndArtifactSubstitution() {

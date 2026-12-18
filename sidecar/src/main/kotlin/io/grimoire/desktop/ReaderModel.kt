@@ -27,7 +27,10 @@ import io.grimoire.reading.encodeChapterContent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -536,6 +539,11 @@ class ReaderModel(
         interruptHiddenDownload()
     }
 
+    // Only extension operations share this lock. Catalog downloads never claim the reader's busy flag.
+    private val catalogLock = Mutex()
+    private data class CatalogCheck(val completedAt: Long, val failures: List<String>)
+    @Volatile private var lastCatalogCheck: CatalogCheck? = null
+
     init {
         // Installed extensions load from the local store before the first frame; no network access.
         extensions?.let { manager ->
@@ -551,6 +559,7 @@ class ReaderModel(
             }
         }
         if (startScheduler) {
+            if (extensions != null) startCatalogScheduler()
             startLibraryUpdateScheduler()
             startAutoBackupScheduler()
         }
@@ -672,14 +681,15 @@ class ReaderModel(
         refreshSourceSettings()
     }
 
-    private fun publishExtensions(notice: String? = null) {
+    private fun publishExtensions(notice: String? = null, preserveNotice: Boolean = false) {
         val manager = extensions ?: return
         val rows = manager.rows(extensionFailures)
         val repositories = manager.repositoryViews()
         mutable.update { current ->
             // A failure only stays while its row does, so a removed repository or package leaves no stale Retry.
             val installs = current.extensionInstalls.filter { install -> install.error == null || rows.any(install::isFor) }
-            current.copy(extensionRows = rows, repositories = repositories, extensionNotice = notice, extensionInstalls = installs)
+            current.copy(extensionRows = rows, repositories = repositories, extensionInstalls = installs,
+                extensionNotice = if (preserveNotice) current.extensionNotice else notice)
         }
     }
 
@@ -699,22 +709,78 @@ class ReaderModel(
             projection = null, observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null) }
     }
 
-    fun refreshRepositories() = operate { refreshCatalogs() }
-
-    private fun refreshCatalogs() {
-        val manager = extensions ?: return
-        check(!state.value.offline) { "Go online to refresh extension repositories" }
-        val failures = manager.refresh()
-        publishExtensions(failures.takeIf { it.isNotEmpty() }?.joinToString("\n"))
+    private fun startCatalogScheduler() {
+        updaterScope.launch {
+            state.map { it.offline }.distinctUntilChanged().collectLatest { offline ->
+                if (offline) return@collectLatest
+                var justConnected = true
+                while (isActive) {
+                    try {
+                        refreshCatalogs(background = true, justConnected = justConnected)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        // Keep URLs and credentials out of diagnostics.
+                        System.getLogger("ExtensionCatalog").log(System.Logger.Level.WARNING,
+                            "Background extension check failed (${failure.javaClass.simpleName})")
+                    }
+                    justConnected = false
+                    delay(SCHEDULER_TICK_MS)
+                }
+            }
+        }
     }
 
-    fun installExtension(row: ExtensionRow) = operate {
-        val manager = extensions ?: return@operate
+    fun refreshRepositories() {
+        val previous = lastCatalogCheck
+        operate { refreshCatalogs(previous = previous) }
+    }
+
+    private suspend fun refreshCatalogs(
+        background: Boolean = false,
+        justConnected: Boolean = false,
+        previous: CatalogCheck? = lastCatalogCheck,
+    ) {
+        val manager = extensions ?: return
+        catalogLock.withLock {
+            if (closing.get()) return
+            val latest = lastCatalogCheck
+            if (background) {
+                if (!networkEnabled.get() || state.value.offline) return
+                if (latest != null) {
+                    // Retry a failed check sooner on reconnect, but debounce rapid offline toggles.
+                    val retry = justConnected && latest.failures.isNotEmpty()
+                    val interval = if (retry) SCHEDULER_TICK_MS else CATALOG_INTERVAL_MS
+                    if (clock() - latest.completedAt < interval) return
+                }
+            }
+            check(!state.value.offline) { "Go online to refresh extension repositories" }
+            // A manual request made during a scheduled fetch shares its result, including any errors.
+            val failures = if (latest != null && latest !== previous) latest.failures else {
+                val context = currentCoroutineContext()
+                val result = runInterruptible { manager.refresh { context.ensureActive() } }
+                lastCatalogCheck = CatalogCheck(clock(), result)
+                result
+            }
+            if (!closing.get()) {
+                if (background && failures.isNotEmpty()) {
+                    System.getLogger("ExtensionCatalog").log(System.Logger.Level.WARNING,
+                        "Background extension check failed for ${failures.size} repositories")
+                }
+                publishExtensions(failures.takeIf { it.isNotEmpty() }?.joinToString("\n"), preserveNotice = background)
+            }
+        }
+    }
+
+    private fun operateOnExtensions(action: suspend () -> Unit) = operate { catalogLock.withLock { action() } }
+
+    fun installExtension(row: ExtensionRow) = operateOnExtensions {
+        val manager = extensions ?: return@operateOnExtensions
         check(!state.value.offline) { "Go online to install extensions" }
         check(sessionExtension?.packageName != row.pkg) { "Close the local copy of ${row.name} first" }
         val loaded = try { installTracked(manager, row) }
         finally { publishExtensions() }
-        if (loaded == null) return@operate
+        if (loaded == null) return@operateOnExtensions
         val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
         extensionFailures = extensionFailures - row.pkg
         runCatching { replaced?.close() }
@@ -753,13 +819,13 @@ class ReaderModel(
         }
     }
 
-    fun updateAllExtensions() = operate {
-        val manager = extensions ?: return@operate
+    fun updateAllExtensions() = operateOnExtensions {
+        val manager = extensions ?: return@operateOnExtensions
         check(!state.value.offline) { "Go online to update extensions" }
         val pending = state.value.extensionRows.filter {
             it.status == ExtensionStatus.UPDATE && sessionExtension?.packageName != it.pkg
         }
-        if (pending.isEmpty()) return@operate
+        if (pending.isEmpty()) return@operateOnExtensions
         var updatedCount = 0
         val failedNames = mutableListOf<String>()
         for (row in pending) {
@@ -782,8 +848,8 @@ class ReaderModel(
         publishExtensions(notice)
     }
 
-    fun removeExtension(row: ExtensionRow) = operate {
-        val manager = extensions ?: return@operate
+    fun removeExtension(row: ExtensionRow) = operateOnExtensions {
+        val manager = extensions ?: return@operateOnExtensions
         manager.remove(row.pkg)
         extensionFailures = extensionFailures - row.pkg
         mutable.update { it.copy(extensionInstalls = it.extensionInstalls.filterNot { install -> install.pkg == row.pkg }) }
@@ -792,16 +858,16 @@ class ReaderModel(
         publishExtensions("${row.name} is removed. Its library entries and saved chapters are kept.")
     }
 
-    fun checkRepository(indexUrl: String, publicKey: String, name: String? = null) = operate {
-        val manager = extensions ?: return@operate
+    fun checkRepository(indexUrl: String, publicKey: String, name: String? = null) = operateOnExtensions {
+        val manager = extensions ?: return@operateOnExtensions
         check(!state.value.offline) { "Go online to add a repository" }
         val pending = manager.check(indexUrl, publicKey, name)
         mutable.update { it.copy(pendingRepository = pending, extensionNotice = null) }
     }
 
-    fun confirmRepository(acceptUnsigned: Boolean = false) = operate {
-        val manager = extensions ?: return@operate
-        val pending = state.value.pendingRepository ?: return@operate
+    fun confirmRepository(acceptUnsigned: Boolean = false) = operateOnExtensions {
+        val manager = extensions ?: return@operateOnExtensions
+        val pending = state.value.pendingRepository ?: return@operateOnExtensions
         manager.enroll(pending, acceptUnsigned)
         mutable.update { it.copy(pendingRepository = null) }
         // Packages it owns under this key load now instead of after a restart.
@@ -814,13 +880,13 @@ class ReaderModel(
 
     fun cancelRepository() = mutable.update { it.copy(pendingRepository = null) }
 
-    fun setRepositoryEnabled(repository: String, enabled: Boolean) = operate {
-        extensions?.setEnabled(repository, enabled) ?: return@operate
+    fun setRepositoryEnabled(repository: String, enabled: Boolean) = operateOnExtensions {
+        extensions?.setEnabled(repository, enabled) ?: return@operateOnExtensions
         publishExtensions()
     }
 
-    fun removeRepository(repository: String) = operate {
-        val manager = extensions ?: return@operate
+    fun removeRepository(repository: String) = operateOnExtensions {
+        val manager = extensions ?: return@operateOnExtensions
         manager.removeRepository(repository)
         mutable.update { it.copy(extensionInstalls = it.extensionInstalls.filterNot { install -> install.repository == repository }) }
         // Revoked trust stops its extensions now, not only after a restart.
@@ -1269,6 +1335,7 @@ class ReaderModel(
     }
 
     fun showExtensions() {
+        val previous = lastCatalogCheck
         synchronized(operationLock) {
             if (!state.value.busy && !closing.get() && state.value.view != View.READER) {
                 mutable.update { it.leaveBook(View.EXTENSIONS) }
@@ -1276,11 +1343,12 @@ class ReaderModel(
         }
         navigate {
             showSection(View.EXTENSIONS)
-            publishExtensions()
-            // First visit online: fetch catalogs never downloaded. Failures stay on this screen.
-            val manager = extensions
-            if (manager != null && !state.value.offline && manager.repositoryViews().any { it.enabled && !it.refreshed }) {
-                try { refreshCatalogs() } catch (failure: Exception) { publishExtensions(failure.message) }
+            mutable.update { it.copy(extensionNotice = null) }
+            // A first visit joins an in-flight check so its failures still appear on this screen.
+            if (!state.value.offline && state.value.repositories.any { it.enabled && !it.refreshed }) {
+                try { refreshCatalogs(previous = previous) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { publishExtensions(failure.message) }
             }
         }
     }
@@ -3186,6 +3254,7 @@ private fun plural(count: Int, noun: String): String {
     val word = if (count == 1) noun else if (noun.endsWith("y")) noun.dropLast(1) + "ies" else noun + "s"
     return "%,d %s".format(count, word)
 }
+private const val CATALOG_INTERVAL_MS = 6 * 60 * 60_000L
 private const val SCHEDULER_TICK_MS = 60_000L
 private const val UPDATER_SHUTDOWN_MS = 3_000L
 

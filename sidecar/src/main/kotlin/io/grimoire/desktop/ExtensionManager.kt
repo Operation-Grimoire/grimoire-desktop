@@ -202,9 +202,11 @@ class ExtensionManager(
     }
 
     /** Refreshes every enabled repository; returns one message per repository that failed. */
-    fun refresh(): List<String> = repositories().filter { it.enabled }.mapNotNull { record ->
+    fun refresh(checkActive: () -> Unit = {}): List<String> = repositories().filter { it.enabled }.mapNotNull { record ->
+        checkActive()
         try {
             val (bytes, catalog) = fetchIndex(record.trust, record.accepted)
+            checkActive()
             val accepted = AcceptedIndex(catalog.sequence, sha256(bytes))
             if (accepted != record.accepted || record.catalog == null) library.extensionWrite { db ->
                 val stored = db.query("SELECT sequence FROM extension_repositories WHERE repository=?", record.trust.repository) { it.getLong(1) }.single()

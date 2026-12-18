@@ -54,9 +54,6 @@ export function Sidebar({
   const lights = useTrafficLights() && dir === "ltr";
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
-  const installedCount = state.extensionRows.filter(
-    (r) => r.status === "INSTALLED" || r.status === "UPDATE",
-  ).length;
   const extensionUpdates = state.extensionRows.filter((r) => r.status === "UPDATE").length;
   // Shortcut numbers keep their long-standing order (see App.tsx), independent of the grouping.
   const shortcutFor = (view: ViewName): string | undefined => {
@@ -194,7 +191,7 @@ export function Sidebar({
             side={tipSide}
             compact={compact}
             buttonRef={extensionsButton}
-            count={extensionUpdates > 0 ? extensionUpdates : installedCount}
+            count={extensionUpdates}
             highlightCount={extensionUpdates > 0}
             active={activeSection === "EXTENSIONS"}
             onClick={() => onNavigate("EXTENSIONS")}
