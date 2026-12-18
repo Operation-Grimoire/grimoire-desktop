@@ -64,7 +64,7 @@ import { useToast } from "../components/Toast";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
-import { chapterFailureAction, chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
+import { chapterFailureAction, chapterListEmpty, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -334,10 +334,10 @@ export function BookDetailView({
   useEffect(
     () =>
       onSourceBrowserClosed((event) => {
+        if (!event.closed) return;
         const pending = retryAfterBrowser.current;
-        if (!event.closed || pending == null) return;
         retryAfterBrowser.current = null;
-        if (pending === latestRetry.current.identity) latestRetry.current.ask(true);
+        if (shouldRetryAfterBrowser(event, pending, latestRetry.current.identity)) latestRetry.current.ask(true);
       }),
     [],
   );
@@ -378,7 +378,7 @@ export function BookDetailView({
     const options =
       failureAction.kind === "signIn"
         ? sourceLoginOptions(sourceInfo)
-        : { url: failureAction.url, title: book.novel.title, sites: sourceSites(failureWeb), purpose: "browse" as const, label: sourceInfo.name };
+        : { url: failureAction.url, title: book.novel.title, sites: sourceSites(failureWeb), purpose: "browse" as const, label: sourceInfo.name, sourceId: sourceInfo.sourceId };
     if (!options) return;
     retryAfterBrowser.current = bookIdentity;
     openSourceBrowser(options).catch((err) => {

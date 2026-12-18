@@ -35,27 +35,30 @@ data class SourceWeb(
 internal const val MAX_SOURCE_SITES = 8
 
 /**
- * Reads [source]'s website. Extension getters can fail; such a source simply has no website here. [redirectedSites]
- * gives the sites requests to a site were recently redirected to (see [BrowserChallenges.redirectedSites]).
+ * Reads [source]'s website. Extension getters can fail; such a source simply has no website here. [extraSites] gives
+ * the source's other known sites for its current site: where a sign-in ended and where its requests were recently
+ * redirected (see [BrowserChallenges.redirectedSites]). Declared mirrors come first, then those, [MAX_SOURCE_SITES] in all.
  */
-fun sourceWeb(source: Source, redirectedSites: (String) -> List<String> = { emptyList() }): SourceWeb? {
+fun sourceWeb(source: Source, extraSites: (String) -> List<String> = { emptyList() }): SourceWeb? {
     val web = sourceWebOf(source) ?: return null
     val declared = (source as? MultiHostSource)?.let { multi -> guarded { multi.hosts }.orEmpty().mapNotNull { siteOf(it) } }.orEmpty()
-    val mirrors = (declared + redirectedSites(web.site)).filter { it != web.site }.distinct().take(MAX_SOURCE_SITES - 1)
+    val known = extraSites(web.site).filterNot(::isIdentityProviderSite)
+    val mirrors = (declared + known).filter { it != web.site }.distinct().take(MAX_SOURCE_SITES - 1)
     return if (mirrors.isEmpty()) web else web.copy(mirrorSites = mirrors)
 }
 
 /**
  * [sources] with each website read again from the live source ([lookup] finds it), so a mirrored source that rotated
- * to another mirror opens and signs in on that one. A source that is no longer loaded keeps what it had.
+ * to another mirror opens and signs in on that one. A source that is no longer loaded keeps what it had. [extraSites]
+ * gives a source's other known sites by source id and current site.
  */
 internal fun refreshSourceWebs(
     sources: List<BrowseSource>,
     lookup: (Long) -> Source?,
-    redirectedSites: (String) -> List<String> = { emptyList() },
+    extraSites: (Long, String) -> List<String> = { _, _ -> emptyList() },
 ): List<BrowseSource> = sources.map { browse ->
     val live = lookup(browse.sourceId) ?: return@map browse
-    val web = sourceWeb(live, redirectedSites)
+    val web = sourceWeb(live) { site -> extraSites(browse.sourceId, site) }
     if (web == browse.web) browse else browse.copy(web = web)
 }
 
@@ -118,4 +121,14 @@ private inline fun <T> guarded(read: () -> T?): T? = try {
     throw fatal
 } catch (_: Throwable) {
     null
+}
+
+/**
+ * The sites to remember for a source after a browser visit ended on [hosts]: each host's registrable domain, never a
+ * sign-in provider's, newest first ahead of [known], at most [MAX_SOURCE_SITES].
+ */
+internal fun learnedMirrorSites(known: List<String>, hosts: List<String>, site: String?): List<String> {
+    val learned = hosts.asSequence().take(MAX_SOURCE_SITES * 2).mapNotNull { host -> siteOf("https://${host.trim()}/") }
+        .filter { it != site && !isIdentityProviderSite(it) }.toList()
+    return (learned + known).distinct().take(MAX_SOURCE_SITES)
 }

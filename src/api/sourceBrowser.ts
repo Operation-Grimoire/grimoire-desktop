@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { clearSourceCookiesRpc } from "./client";
+import { clearSourceCookiesRpc, rememberSourceSitesRpc } from "./client";
 import type { BrowseSource } from "./types";
 import { t } from "../i18n/runtime.ts";
 import { sourceSites } from "../utils/sourcePage.ts";
@@ -26,6 +26,8 @@ export interface SourceBrowserSession {
   purpose: SourceBrowserPurpose;
   /** Display name of the source or site, for messages. */
   label: string;
+  /** The source the visit is for, so the mirror it ends on is remembered as that source's. */
+  sourceId?: string;
 }
 
 let session: SourceBrowserSession | null = null;
@@ -55,13 +57,14 @@ export async function openSourceBrowser(options: {
   purpose: SourceBrowserPurpose;
   label: string;
   successUrl?: string | null;
+  sourceId?: string;
   /** Also save the cookies of the pages the window reaches (a browser check on a redirected mirror). */
   followNavigation?: boolean;
 }): Promise<void> {
   ensureCloseListener();
   // Set first: a window closed before invoke resolves must still clear this session.
   const previous = session;
-  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label });
+  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label, sourceId: options.sourceId });
   try {
     await invoke<void>("open_source_browser", {
       request: {
@@ -93,6 +96,7 @@ export function sourceLoginOptions(source: BrowseSource) {
     sites: sourceSites(web),
     purpose: (login ? "login" : "browse") as SourceBrowserPurpose,
     label: source.name,
+    sourceId: source.sourceId,
     successUrl: web.loginSuccessUrl,
   };
 }
@@ -128,6 +132,11 @@ function ensureCloseListener() {
   closeListener ??= listen<SourceBrowserClosed>("source-browser://closed", (event) => {
     const current = session;
     if (event.payload.closed) setSession(null);
+    // The mirror a sign-in ended on becomes one of the source's sites.
+    const hosts = event.payload.hosts ?? [];
+    if (current?.sourceId && current.purpose !== "verify" && hosts.length > 0 && !event.payload.error) {
+      void rememberSourceSitesRpc(current.sourceId, hosts).catch(() => {});
+    }
     for (const handler of closeHandlers) handler(event.payload, current);
   }).catch(() => {
     closeListener = null;

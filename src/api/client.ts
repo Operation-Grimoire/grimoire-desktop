@@ -129,6 +129,14 @@ export async function rpc(method: string, params?: Record<string, unknown>): Pro
  * The sidecar republishes `hasSessionCookies` for every source on that site. It rejects a source with no website.
  * The source browser keeps its own copy: use `clearSourceCookies` in `sourceBrowser.ts`, which clears both.
  */
+/**
+ * Remembers the hosts a sign-in or browse visit of [sourceId] ended on (the account's own mirror) as the source's sites,
+ * so its signed-in mark and Clear cookies cover them. Host names only; the sidecar drops sign-in providers.
+ */
+export async function rememberSourceSitesRpc(sourceId: string, hosts: string[]): Promise<void> {
+  await rpc("rememberSourceSites", { sourceId, hosts });
+}
+
 export async function clearSourceCookiesRpc(sourceId: string): Promise<void> {
   await rpc("clearSourceCookies", { sourceId });
 }

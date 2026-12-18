@@ -97,6 +97,49 @@ class LiveSourceWebTest {
     }
 
     @Test
+    fun sitesAreCappedAtTheSourceBrowsersLimitWithTheActiveMirrorFirst() {
+        @SourceInfo(name = "Many", lang = Language.EN, baseUrl = "https://m0.org")
+        class Many : HttpSource(), MultiHostSource {
+            override val name = "Many"
+            override val lang = Language.EN
+            override val hosts = (0 until 10).map { "https://m$it.org" }
+            override val activeHost get() = "https://m3.org"
+            override fun setActiveHost(host: String) = Unit
+            override val baseUrl get() = activeHost
+            override suspend fun getNovelDetails(novel: Novel) = novel
+        }
+        val web = sourceWeb(Many()) { listOf("learned.net", "accounts.google.com") }!!
+        assertEquals(MAX_SOURCE_SITES, web.sites.size)
+        assertEquals("m3.org", web.sites.first())
+        assertFalse("declared mirrors rank first, so a learned one is cut", "learned.net" in web.sites)
+
+        val few = sourceWeb(Mirrored()) { listOf("learned.net", "accounts.google.com") }!!
+        assertEquals("learned sites follow the declared ones; a sign-in provider never counts",
+            listOf("z-lib.gd", "1lib.sk", "learned.net"), few.mirrorSites)
+    }
+
+    @Test
+    fun theMirrorALoginEndedOnIsRememberedButNeverASignInProvider() {
+        assertEquals(listOf("1lib.sk", "z-lib.gd"),
+            learnedMirrorSites(listOf("z-lib.gd"), listOf("personal-mirror.1lib.sk", "accounts.google.com", "z-library.sk"), "z-library.sk"))
+        assertEquals("already known: nothing changes", listOf("1lib.sk"), learnedMirrorSites(listOf("1lib.sk"), listOf("x.1lib.sk"), null))
+        assertEquals("garbage is ignored", emptyList<String>(), learnedMirrorSites(emptyList(), listOf("", "bad host", "login.live.com"), null))
+        val many = learnedMirrorSites((0 until 10).map { "k$it.org" }, listOf("new.org"), null)
+        assertEquals(MAX_SOURCE_SITES, many.size)
+        assertEquals("new.org", many.first())
+    }
+
+    @Test
+    fun rememberedMirrorSitesOutliveARestart() {
+        val folder = temp.newFolder().toPath()
+        LocalLibrary(folder).use { it.setSourceMirrorSites(7, listOf("1lib.sk", "z-lib.gd")) }
+        LocalLibrary(folder).use { library ->
+            assertEquals(listOf("1lib.sk", "z-lib.gd"), library.sourceMirrorSites(7))
+            assertEquals(emptyList<String>(), library.sourceMirrorSites(8))
+        }
+    }
+
+    @Test
     fun theSignedInMarkAndClearCookiesCoverEveryMirror() {
         DesktopCookieStore(temp.root.toPath().resolve(DesktopCookieStore.FILE_NAME), saveDelayMillis = 60_000).use { store ->
             val cookie = checkNotNull(DesktopCookieStore.browserCookie(JSONObject(mapOf(

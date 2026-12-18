@@ -90,3 +90,12 @@ export function chapterFailureAction(
   const page = webUrl && /^https?:\/\//i.test(webUrl) ? webUrl : web.baseUrl;
   return /^https?:\/\//i.test(page) ? { kind: "openBrowser", url: page } : null;
 }
+
+/**
+ * Whether a source browser window that just reported back should ask for the failed list again: only once it closed
+ * (a save on demand keeps it open), only when this page opened it ([pending] is the novel it was opened for), and only
+ * while that novel is still the open one.
+ */
+export function shouldRetryAfterBrowser(event: { closed: boolean }, pending: string | null, current: string): boolean {
+  return event.closed && pending != null && pending === current;
+}

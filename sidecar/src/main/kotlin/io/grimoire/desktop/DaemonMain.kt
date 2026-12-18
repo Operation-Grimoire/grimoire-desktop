@@ -395,6 +395,11 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
             platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
         }
         "clearSourceCookies" -> clearSourceCookies(model.liveSources(), platform.store, params.sourceId())
+        "rememberSourceSites" -> {
+            val hosts = params.optJSONArray("hosts") ?: JSONArray()
+            require(hosts.length() <= MAX_SOURCE_SITES * 2) { "Too many hosts" }
+            model.rememberSourceSites(params.sourceId(), (0 until hosts.length()).map { hosts.optString(it, "") })
+        }
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
         else -> return false
@@ -403,8 +408,9 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
 }
 
 /**
- * Removes the cookies of source [sourceId]'s site and its subdomains, and so its sign-in. Other sites keep theirs;
- * a source sharing the site loses its session too, as the browser would. The store's [DesktopCookieStore.sessionDomains]
+ * Removes the cookies of source [sourceId]'s sites and their subdomains, and so its sign-in: the site it is on now and
+ * its other mirrors ([SourceWeb.mirrorSites]). Other sites keep theirs; a source sharing one of those sites loses its
+ * session there too, as the browser would. The store's [DesktopCookieStore.sessionDomains]
  * changes with it, which republishes the window's state. Returns how many cookies were removed.
  */
 internal fun clearSourceCookies(sources: List<BrowseSource>, store: DesktopCookieStore, sourceId: Long): Int {

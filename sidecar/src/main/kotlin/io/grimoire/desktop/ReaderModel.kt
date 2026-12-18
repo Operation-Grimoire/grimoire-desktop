@@ -573,14 +573,36 @@ class ReaderModel(
 
     /** [sources] with each website read from the live source: the mirror it is on now, and its other mirrors. */
     internal fun liveSources(sources: List<BrowseSource> = state.value.sources): List<BrowseSource> =
-        refreshSourceWebs(sources, { extensionFor(it)?.source }, ::redirectedSites)
+        refreshSourceWebs(sources, { extensionFor(it)?.source }, ::knownSites)
 
-    private fun redirectedSites(site: String): List<String> = challenges?.redirectedSites(site).orEmpty()
+    /** Sites learned from browser visits, by source; read from the library once. */
+    private val mirrorSites = java.util.concurrent.ConcurrentHashMap<Long, List<String>>()
+
+    private fun learnedSites(sourceId: Long): List<String> =
+        mirrorSites.getOrPut(sourceId) { runCatching { library.sourceMirrorSites(sourceId) }.getOrDefault(emptyList()) }
+
+    private fun knownSites(sourceId: Long, site: String): List<String> =
+        learnedSites(sourceId) + challenges?.redirectedSites(site).orEmpty()
+
+    /**
+     * Remembers the hosts a sign-in or browse visit of [sourceId] ended on (the account's own mirror) as the source's
+     * sites, so its signed-in mark and Clear cookies cover them, also after a restart.
+     */
+    fun rememberSourceSites(sourceId: Long, hosts: List<String>) {
+        val source = state.value.sources.firstOrNull { it.sourceId == sourceId } ?: return
+        val known = learnedSites(sourceId)
+        val next = learnedMirrorSites(known, hosts, source.web?.site)
+        if (next == known) return
+        library.setSourceMirrorSites(sourceId, next)
+        mirrorSites[sourceId] = next
+        val sources = browseSources()
+        mutable.update { it.copy(sources = sources) }
+    }
 
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
         .map {
-            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source, ::redirectedSites),
+            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source) { site -> knownSites(it.sourceId, site) },
                 it.packageName, it.source is ConfigurableSource, it.source is EpubSource)
         }
         .sortedBy { it.name.lowercase() }
