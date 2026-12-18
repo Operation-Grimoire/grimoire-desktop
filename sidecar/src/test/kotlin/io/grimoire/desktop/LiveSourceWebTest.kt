@@ -140,6 +140,24 @@ class LiveSourceWebTest {
     }
 
     @Test
+    fun clearCookiesForgetsTheMirrorsASignInTaughtAndUnknownSourcesLearnNothing() = kotlinx.coroutines.runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.setSourceMirrorSites(7, listOf("1lib.sk"))
+            val model = desktopReaderModel(library, "1.6.0", java.util.concurrent.atomic.AtomicBoolean(true))
+            try {
+                model.rememberSourceSites(99, listOf("personal-mirror.1lib.sk"))
+                assertEquals("a source that is not loaded learns nothing", emptyList<String>(), library.sourceMirrorSites(99))
+                model.forgetSourceSites(7)
+                assertEquals(emptyList<String>(), library.sourceMirrorSites(7))
+                model.forgetSourceSites(7)
+                assertEquals(emptyList<String>(), library.sourceMirrorSites(7))
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun theSignedInMarkAndClearCookiesCoverEveryMirror() {
         DesktopCookieStore(temp.root.toPath().resolve(DesktopCookieStore.FILE_NAME), saveDelayMillis = 60_000).use { store ->
             val cookie = checkNotNull(DesktopCookieStore.browserCookie(JSONObject(mapOf(

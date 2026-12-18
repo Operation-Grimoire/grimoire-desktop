@@ -11,7 +11,7 @@ export interface SourceBrowserClosed {
   sites: string[];
   /** Hosts a verify visit followed beyond `sites`, such as the mirror a redirect led to. */
   hosts?: string[];
-  /** The page a login visit ended on, when its cookies were saved (the account's own mirror). */
+  /** The page a login visit ended on, when the visit set a cookie there and it was saved (the account's own mirror). */
   finalHost?: string | null;
   /** Cookies handed to the engine. */
   imported: number;
@@ -78,8 +78,8 @@ export async function openSourceBrowser(options: {
         userAgent: navigator.userAgent,
         successUrl: options.successUrl ?? null,
         followNavigation: options.followNavigation ?? false,
-        // A login or browse visit also saves the page it ends on (the mirror a sign-in redirected to), never a
-        // sign-in provider passed on the way.
+        // A login visit also saves the page it ends on when it signed in there (the mirror a sign-in redirected
+        // to), never a sign-in provider passed on the way.
         purpose: options.purpose,
       },
     });

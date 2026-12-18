@@ -226,6 +226,25 @@ impl Scope {
     }
 }
 
+/// `scope` without its final host unless the visit set or changed a cookie the browser sends to
+/// that host itself (not one of the source's sites). A sign-in that ends on the account's mirror
+/// sets its session there; a login window the user then took to some other site (a forum, an ad)
+/// set nothing of its own there, so that site's cookies stay in the browser. Without a readable
+/// start every cookie counts as new, so a sign-in is not lost to a WKWebView timeout.
+fn signed_in_scope(mut scope: Scope, start: Option<&HashMap<CookieId, String>>, cookies: &[Cookie<'_>]) -> Scope {
+    let Some(host) = scope.final_host.as_deref() else { return scope };
+    let set_there = cookies.iter().any(|c| {
+        let domain = c.domain().unwrap_or_default();
+        sent_to_host(domain, host)
+            && !in_sites(domain, &scope.sites)
+            && start.is_none_or(|start| start.get(&cookie_id(c)).map(String::as_str) != Some(c.value()))
+    });
+    if !set_there {
+        scope.final_host = None;
+    }
+    scope
+}
+
 /// The host of a top-level page the visit reached, when it is a web page.
 fn page_host(url: &Url) -> Option<String> {
     if !matches!(url.scheme(), "http" | "https") {
@@ -654,15 +673,16 @@ fn capture(app: AppHandle, close: bool) {
         // A failed save keeps the window open, so the session is not lost to a passing error.
         let closed = close && result.is_ok();
         let state = app.state::<SourceBrowser>();
-        let result = result.map(|(count, changed, now)| {
+        let mut saved = None;
+        let result = result.map(|(count, changed, now, scope)| {
             if let Ok(mut guard) = state.session.lock() {
                 if let Some(current) = guard.as_mut() {
                     // The saved state is the new starting point; sites added meanwhile keep theirs.
-                    let scope = Scope::of(&session);
                     current.known.retain(|(_, domain, _)| !scope.contains(domain));
                     current.known.extend(now);
                 }
             }
+            saved = Some(scope);
             (count, changed)
         });
         if let Ok(mut guard) = state.session.lock() {
@@ -682,14 +702,15 @@ fn capture(app: AppHandle, close: bool) {
             ),
             Err(err) => (0, Some(0), Some(err)),
         };
-        let scope = Scope::of(&session);
+        let hosts = saved.as_ref().map_or_else(|| session.hosts.clone(), Scope::extra_hosts);
+        let final_host = saved.and_then(|scope| scope.final_host);
         let _ = app.emit_to(
             "main",
             CLOSED_EVENT,
             ClosedPayload {
                 sites: session.sites.clone(),
-                hosts: scope.extra_hosts(),
-                final_host: scope.final_host,
+                hosts,
+                final_host,
                 imported,
                 changed,
                 closed,
@@ -705,14 +726,17 @@ fn capture(app: AppHandle, close: bool) {
 }
 
 /// Saves the browser's cookies for the session's scope; returns how many were sent, how many
-/// changed during the visit, and the cookies the browser now holds within that scope.
+/// changed during the visit, the cookies the browser now holds within that scope, and the scope.
 async fn import(
     app: &AppHandle,
     window: WebviewWindow,
     session: &Session,
-) -> Result<(usize, Option<usize>, HashSet<CookieId>), String> {
-    let scope = Scope::of(session);
-    let cookies = scoped_cookies(window, &scope).await?;
+) -> Result<(usize, Option<usize>, HashSet<CookieId>, Scope), String> {
+    let wide = Scope::of(session);
+    let cookies = scoped_cookies(window, &wide).await?;
+    // The final host only counts when the visit signed in there.
+    let scope = signed_in_scope(wide, session.visit_start.as_ref(), &cookies);
+    let cookies: Vec<Cookie<'static>> = cookies.into_iter().filter(|c| scope.contains(c.domain().unwrap_or_default())).collect();
     let now: HashSet<CookieId> = cookies.iter().map(cookie_id).collect();
     let removed = dropped(&session.known, &now, &scope);
     let json: Vec<Value> = cookies.iter().map(cookie_json).collect();
@@ -728,7 +752,7 @@ async fn import(
         )
         .await?;
     let changed = session.visit_start.as_ref().map(|start| changed_since(start, &cookies));
-    Ok((json.len(), changed, now))
+    Ok((json.len(), changed, now, scope))
 }
 
 #[cfg(test)]
@@ -845,6 +869,34 @@ mod tests {
         ];
         let saved: Vec<&str> = jar.iter().filter(|c| scope.contains(c.domain().unwrap_or_default())).map(|c| c.name()).collect();
         assert_eq!(saved, vec!["remix_userid", "remix_userkey"]);
+    }
+
+    /// After signing in, the user followed a link to a forum and pressed Done there. The forum set
+    /// nothing during the visit, so its cookies are not the source's, even though the sign-in
+    /// changed a cookie on the source's own site.
+    #[test]
+    fn a_login_saves_the_final_host_only_when_it_signed_in_there() {
+        let mut login = session(&["z-library.sk"], false);
+        page_loaded(&mut login, &Url::parse("https://www.forum.example/thread/1").unwrap());
+        let cookie = |name: &str, value: &str, domain: &str| Cookie::build((name.to_string(), value.to_string())).domain(domain.to_string()).path("/").build();
+        let start: HashMap<CookieId, String> =
+            [cookie("forum_sid", "old", ".forum.example")].iter().map(|c| (cookie_id(c), c.value().to_string())).collect();
+        let now = [cookie("forum_sid", "old", ".forum.example"), cookie("remix_userid", "1", "z-library.sk")];
+        let scope = signed_in_scope(Scope::of(&login), Some(&start), &now);
+        assert_eq!(scope.final_host, None);
+        assert!(!scope.contains(".forum.example"));
+        assert!(scope.contains("z-library.sk"));
+
+        // The account's mirror set its session during the visit: it is saved.
+        let mut login = session(&["z-library.sk"], false);
+        page_loaded(&mut login, &Url::parse("https://personal-mirror.1lib.sk/").unwrap());
+        let now = [cookie("remix_userkey", "k", ".1lib.sk")];
+        let scope = signed_in_scope(Scope::of(&login), Some(&HashMap::new()), &now);
+        assert_eq!(scope.final_host.as_deref(), Some("personal-mirror.1lib.sk"));
+        // An unreadable start counts every cookie as new, so a lost read does not lose the sign-in.
+        assert!(signed_in_scope(Scope::of(&login), None, &now).final_host.is_some());
+        // Nothing for the mirror at all: nothing of it is saved.
+        assert_eq!(signed_in_scope(Scope::of(&login), None, &[]).final_host, None);
     }
 
     #[test]
