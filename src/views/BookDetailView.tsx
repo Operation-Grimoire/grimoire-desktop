@@ -683,11 +683,11 @@ export function BookDetailView({
                   status={lockerStatus}
                   action={lockerAction}
                   offline={state.offline}
-                  onAction={() =>
-                    bookFileRequest(
-                      lockerAction === "download" ? "bookLockerDownload" : lockerAction === "delete" ? "bookLockerDelete" : "bookLockerUploadAgain",
-                    )
-                  }
+                  onAction={() => {
+                    // Deleting again asks first, as Delete from cloud in the menu does.
+                    if (lockerAction === "delete") setConfirmCloudDelete(true);
+                    else bookFileRequest(lockerAction === "download" ? "bookLockerDownload" : "bookLockerUploadAgain");
+                  }}
                 />
               )}
 

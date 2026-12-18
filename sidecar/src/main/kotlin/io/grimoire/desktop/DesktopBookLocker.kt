@@ -24,6 +24,7 @@ import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -70,7 +71,7 @@ sealed interface BookTransfer {
 
     data object Deleting : BookTransfer
 
-    data class Failed(val problem: BookFileProblem, val upload: Boolean) : BookTransfer
+    data class Failed(val problem: BookFileProblem, val upload: Boolean, val delete: Boolean = false) : BookTransfer
 }
 
 /** One imported book's file as this computer sees it: here, in the Book Locker, or both. */
@@ -387,8 +388,8 @@ internal class DesktopBookLocker(
                 published()
             }
         } catch (cancelled: CancellationException) {
-            // Do not leave a newly downloaded file behind when importing it was cancelled.
-            if (!hadFile) withContext(Dispatchers.IO) { Files.deleteIfExists(target) }
+            // Do not leave a newly downloaded file behind when importing it was cancelled; the coroutine is cancelled already.
+            if (!hadFile) withContext(NonCancellable + Dispatchers.IO) { runCatching { Files.deleteIfExists(target) } }
             set(novelUrl, null)
             throw cancelled
         }
@@ -421,7 +422,7 @@ internal class DesktopBookLocker(
         val key = LocalBooks.parse(novelUrl) ?: return false
         val running = session() ?: return false
         set(novelUrl, BookTransfer.Deleting)
-        val outcome = transfer(running.accountId, upload = false) {
+        val outcome = transfer(running.accountId, upload = false, delete = true) {
             val deleted = lockers.use(running) { it.deleteFile(key.novelId) }
             _status.value?.takeIf { it.account == running.accountId }?.let {
                 remember(running.accountId, it.status.copy(bookBytes = deleted.bookBytes))
@@ -464,7 +465,7 @@ internal class DesktopBookLocker(
     }
 
     /** Runs [block], and says what went wrong in it, or null when nothing did. */
-    private suspend fun transfer(account: String, upload: Boolean, block: suspend () -> Unit): BookTransfer.Failed? {
+    private suspend fun transfer(account: String, upload: Boolean, delete: Boolean = false, block: suspend () -> Unit): BookTransfer.Failed? {
         val problem = try {
             block()
             return null
@@ -496,7 +497,7 @@ internal class DesktopBookLocker(
         } catch (_: Exception) {
             BookFileProblem.FAILED
         }
-        return BookTransfer.Failed(problem, upload)
+        return BookTransfer.Failed(problem, upload, delete)
     }
 
     private class UnreadableBookException(cause: Throwable) : Exception(cause)
@@ -540,7 +541,9 @@ internal fun bookLockerJson(status: BookLockerStatus?, views: Map<String, BookFi
                 else -> null
             })
             .put("problem", failed?.problem?.wire)
-            .put("upload", failed?.upload))
+            .put("upload", failed?.upload)
+            // Which request failed: a download and a delete both say upload = false.
+            .put("delete", failed?.delete))
     }
     return JSONObject()
         .put("enabled", status?.enabled)

@@ -22,6 +22,8 @@ export interface BookLockerFile {
   problem?: BookFileProblem;
   /** The problem came from an upload (true) or a download or delete (false). */
   upload?: boolean;
+  /** The problem came from Delete from cloud. */
+  delete?: boolean;
 }
 
 /** The signed-in account's Book Locker, as the sidecar projects it. Absent while signed out. */
@@ -38,7 +40,7 @@ export interface BookLocker {
 /** What the Book Locker line of one imported book says. */
 export type BookFileStatus =
   | { kind: "uploading" | "downloading" | "deleting" }
-  | { kind: "failed"; problem: BookFileProblem; upload: boolean }
+  | { kind: "failed"; problem: BookFileProblem; upload: boolean; delete?: boolean }
   /** Only in the cloud: Download from cloud brings it here. */
   | { kind: "cloudOnly" }
   /** Here and in the cloud: Delete from cloud is offered. */
@@ -54,7 +56,11 @@ export type BookFileStatus =
 
 export function bookFileStatus(locker: BookLocker, file: BookLockerFile): BookFileStatus {
   if (file.transfer) return { kind: file.transfer };
-  if (file.problem) return { kind: "failed", problem: file.problem, upload: Boolean(file.upload) };
+  if (file.problem) {
+    return file.delete
+      ? { kind: "failed", problem: file.problem, upload: false, delete: true }
+      : { kind: "failed", problem: file.problem, upload: Boolean(file.upload) };
+  }
   if (file.inCloud) return file.local ? { kind: "saved" } : { kind: "cloudOnly" };
   if (!file.local) return { kind: "missing" };
   if (file.keptLocal) return { kind: "keptLocal" };
@@ -108,8 +114,8 @@ export function bookFileAction(status: BookFileStatus, file: BookLockerFile): "d
     case "failed":
       if (status.problem === "tooLarge" || status.problem === "blocked" || status.problem === "unreadable") return null;
       if (!status.upload && file.inCloud && !file.local) return "download";
-      // A Delete from cloud that failed: the copy is still there.
-      if (!status.upload && file.inCloud) return "delete";
+      // A Delete from cloud that failed, never a download that did: the copy is still there.
+      if (status.delete && file.inCloud) return "delete";
       return file.local ? "uploadAgain" : null;
     default: return null;
   }

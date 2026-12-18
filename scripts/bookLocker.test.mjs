@@ -58,8 +58,11 @@ test("failures say why and offer only what can help", () => {
   const unreadable = file({ local: false, inCloud: true, problem: "unreadable", upload: false });
   assert.equal(bookFileAction(bookFileStatus(locker(), unreadable), unreadable), null);
   // A Delete from cloud that failed tries the delete again, never an upload.
-  const deleteFailed = file({ inCloud: true, problem: "unavailable", upload: false });
+  const deleteFailed = file({ inCloud: true, problem: "unavailable", upload: false, delete: true });
   assert.equal(bookFileAction(bookFileStatus(locker(), deleteFailed), deleteFailed), "delete");
+  // A download that failed before the file came here another way is never taken for a delete.
+  const downloadFailed = file({ inCloud: true, problem: "failed", upload: false });
+  assert.equal(bookFileAction(bookFileStatus(locker(), downloadFailed), downloadFailed), "uploadAgain");
   const gone = file({ local: false, inCloud: false, problem: "notFound", upload: false });
   assert.equal(bookFileAction(bookFileStatus(locker(), gone), gone), null);
   for (const problem of ["tooLarge", "storageFull", "blocked", "unavailable", "notFound", "damaged", "unreadable", "failed"]) {
