@@ -268,5 +268,18 @@
   "hidden.pinRemoved": "Code PIN supprimé. Les étagères masquées restent masquées.",
   "library.pinDigits": "Utilisez 4 à 8 chiffres pour le code PIN de vos étagères masquées",
   "library.pinCreateHint": "Choisissez 4 à 8 chiffres et confirmez-les. Un code PIN oublié ne peut pas être récupéré.",
-  "library.pinPlaceholder": "Code PIN (4 à 8 chiffres)"
+  "library.pinPlaceholder": "Code PIN (4 à 8 chiffres)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "Dans votre Book Locker",
+  "bookLocker.download": "Télécharger depuis le cloud",
+  "bookLocker.deleting": "Suppression du cloud…",
+  "bookLocker.delete": "Supprimer du cloud",
+  "bookLocker.deleteTitle": "Supprimer du cloud ?",
+  "bookLocker.unreadable": "Cet ordinateur ne peut pas ouvrir ce fichier",
+  "bookLocker.badge": "Cloud uniquement",
+  "bookLocker.usage": "Book Locker : {used} sur {limit}",
+  "bookLocker.fullHint": "Supprimez des livres du cloud pour libérer de l'espace, ou gérez votre compte.",
+  "bookLocker.keptFileTitle": "Le fichier du livre est sur cet ordinateur",
+  "bookLocker.keptFile": "Ouvrez-le pour afficher ses chapitres ici.",
+  "bookLocker.openFile": "Ouvrir le livre"
 }

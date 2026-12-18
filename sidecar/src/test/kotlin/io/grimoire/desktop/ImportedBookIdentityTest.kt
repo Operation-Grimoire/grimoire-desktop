@@ -111,11 +111,16 @@ class ImportedBookIdentityTest {
             val old = ImportedBookIdentity.decoded(novel.url, "${novel.url}/$stored")
             assertEquals("${novel.url}/$stored", ImportedBookIdentity.encoded(novel.url, old))
         }
-        // No id for what has none on another device: a number, a TXT file, a source's novel.
+        // No id for what has none on another device: an EPUB chapter's number, a chapter of another book, a source's novel.
         assertNull(ImportedBookIdentity.syncChapterId(ChapterKey(novel, "${novel.url}/1")))
         assertNull(ImportedBookIdentity.syncChapterId(ChapterKey(novel, "epub:sha256:other/a.xhtml")))
-        assertNull(ImportedBookIdentity.syncNovelId(NovelKey(ANDROID_LOCAL_SOURCE_ID, "txt:sha256:$hash")))
         assertNull(ImportedBookIdentity.syncNovelId(NovelKey(7L, novel.url)))
+        // A TXT file is keyed the same way (reading-core 0.6.0's LocalBooks), and its chapters are their numbers.
+        val text = NovelKey(ANDROID_LOCAL_SOURCE_ID, "txt:sha256:$hash")
+        val textId = SyncIds.novelId(-1L, text.url)
+        assertEquals(textId, ImportedBookIdentity.syncNovelId(text))
+        assertEquals(SyncIds.chapterId(textId, "${text.url}/2"), ImportedBookIdentity.syncChapterId(ChapterKey(text, "${text.url}/2")))
+        assertNull(ImportedBookIdentity.syncChapterId(ChapterKey(text, "${text.url}/a.xhtml")))
     }
 
     /** Names that percent-encoding, a Unicode letter, a plus sign or `..` make look like another file. */

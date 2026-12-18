@@ -268,5 +268,18 @@
   "hidden.pinRemoved": "PIN quitado. Los estantes ocultos siguen ocultos.",
   "library.pinDigits": "Usa de 4 a 8 dígitos para el PIN de tus estantes ocultos",
   "library.pinCreateHint": "Elige de 4 a 8 dígitos y confírmalos. Un PIN olvidado no se puede recuperar.",
-  "library.pinPlaceholder": "PIN (4–8 dígitos)"
+  "library.pinPlaceholder": "PIN (4–8 dígitos)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "En tu Book Locker",
+  "bookLocker.download": "Descargar de la nube",
+  "bookLocker.deleting": "Eliminando de la nube…",
+  "bookLocker.delete": "Eliminar de la nube",
+  "bookLocker.deleteTitle": "¿Eliminar de la nube?",
+  "bookLocker.unreadable": "Este ordenador no puede abrir este archivo",
+  "bookLocker.badge": "Solo en la nube",
+  "bookLocker.usage": "Book Locker: {used} de {limit}",
+  "bookLocker.fullHint": "Elimina libros de la nube para liberar espacio o gestiona tu cuenta.",
+  "bookLocker.keptFileTitle": "El archivo del libro está en este ordenador",
+  "bookLocker.keptFile": "Ábrelo para ver sus capítulos aquí.",
+  "bookLocker.openFile": "Abrir libro"
 }

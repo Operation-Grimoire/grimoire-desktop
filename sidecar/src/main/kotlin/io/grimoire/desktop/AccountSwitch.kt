@@ -101,7 +101,8 @@ internal class LibraryAccount(private val sql: SyncSql) {
     /**
      * Empties the library for [accountId]'s: the novels with their chapters, read state and queued
      * downloads, the shelves and the reading history. The original files of imported books stay in
-     * the data folder. Call [LocalLibrary.forgetPositions] when the transaction is done.
+     * the data folder: a book the new account has comes back with its file, with no download. Call
+     * [LocalLibrary.forgetPositions] when the transaction is done.
      */
     suspend fun replaceLibrary(accountId: String) {
         // First, or every row that goes would be noted as a removal.

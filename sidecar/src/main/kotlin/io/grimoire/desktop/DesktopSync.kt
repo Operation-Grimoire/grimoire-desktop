@@ -31,12 +31,23 @@ internal class DesktopSync(
     /** Whether someone is at this computer, for the nudge socket. */
     private val presence: DesktopPresence = DesktopPresence(),
     nudgeTiming: NudgeTiming = NudgeTiming(),
+    /** The Book Locker of a session. */
+    lockers: BookLockers = httpBookLockers(networkEnabled::get),
 ) {
     private val device = syncDevice(appVersion)
     private val database = DesktopSyncDatabase(library)
-    private val scheduler = SyncScheduler(
+
+    /** Imported books' files in the Book Locker: uploaded after each sync, downloaded and deleted when asked. */
+    val books: DesktopBookLocker = DesktopBookLocker(
+        database, library, lockers,
+        session = { accounts.current() },
+        changed = { scheduler.syncNow() },
+        published = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
+    )
+
+    private val scheduler: SyncScheduler = SyncScheduler(
         accounts,
-        connect = { session -> DesktopSyncClient(library, session, device, networkEnabled::get) },
+        connect = { session -> DesktopSyncClient(library, session, device, networkEnabled::get, books = books) },
         online = model.state.map { !it.offline }.distinctUntilChanged(),
         writes = library.writes,
         waiting = { withContext(Dispatchers.IO) { library.localChange() } },
@@ -104,6 +115,9 @@ internal class DesktopSync(
      */
     suspend fun syncNow() = scheduler.requestSync()
 
+    /** The account signed in now, or null. */
+    suspend fun currentAccount(): String? = accounts.current()?.accountId
+
     /** How many times sync has found nobody signed in and settled down to wait. */
     internal val signedOutPasses: StateFlow<Long> get() = scheduler.signedOutPasses
 
@@ -141,6 +155,7 @@ internal class DesktopSync(
     private suspend fun replaceLocalLibrary(accountId: String) = model.replaceLibrary {
         database.transaction { LibraryAccount(it).replaceLibrary(accountId) }
         library.forgetPositions()
+        books.reset()
     }
 
     /**
@@ -176,6 +191,7 @@ internal class DesktopSync(
 
     /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */
     private suspend fun leave(session: SyncSession) {
+        books.reset()
         try {
             database.leaveAccount(session.accountId)
         } finally {

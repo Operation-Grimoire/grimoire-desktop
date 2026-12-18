@@ -1,13 +1,23 @@
 package io.grimoire.desktop
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The only projection of native account state sent to the webview. */
-internal class CloudAccountRpc(private val auth: CloudAuthService, private val sync: DesktopSync) {
-    val state = combine(auth.identity, sync.status) { identity, status ->
+internal class CloudAccountRpc(
+    /** Null for [LocalSyncAccount]: no sign-in, and [identity] names the service on this computer. */
+    private val auth: CloudAuthService?,
+    private val sync: DesktopSync,
+    /** Goes up with every write to the library: an import can add a book whose file the Book Locker takes. */
+    libraryWrites: Flow<Long> = flowOf(0L),
+    identity: Flow<CloudIdentity> = auth?.identity ?: flowOf(CloudIdentity()),
+) {
+    val state = combine(identity, sync.status, sync.books.version, libraryWrites) { identity, status, _, _ ->
         val failure = (status as? SyncStatus.Failed)?.failure
         val signedIn = identity.email != null
         val choice = (status as? SyncStatus.ChoiceRequired)?.takeIf { signedIn }
@@ -32,15 +42,38 @@ internal class CloudAccountRpc(private val auth: CloudAuthService, private val s
             .put("accountMismatch", choice?.let {
                 JSONObject().put("id", it.id).put("novels", it.switch.novels).put("importedBooks", it.switch.importedBooks)
             })
+            .put("bookLocker", bookLocker(signedIn))
+    }
+
+    /** The account's Book Locker and each imported book's file. Only while someone is signed in. */
+    private suspend fun bookLocker(signedIn: Boolean): JSONObject? {
+        if (!signedIn) return null
+        val account = sync.currentAccount() ?: return null
+        val views = runCatching { sync.books.views(account) }.getOrElse { return null }
+        return bookLockerJson(sync.books.status.value?.takeIf { it.account == account }?.status, views)
+    }
+
+    /** Runs a Book Locker request for one book: a download can take minutes, so these never wait behind each other. */
+    suspend fun book(method: String, params: JSONObject): Boolean {
+        val url = params.getString("novelUrl")
+        return when (method) {
+            "bookLockerDownload" -> sync.books.download(url)
+            "bookLockerDelete" -> sync.books.deleteFromCloud(url)
+            "bookLockerUploadAgain" -> {
+                sync.books.uploadAgain(url)
+                true
+            }
+            else -> false
+        }
     }
 
     suspend fun dispatch(method: String, params: JSONObject) {
         when (method) {
-            "startCloudSignIn" -> auth.start()
-            "cancelCloudSignIn" -> auth.cancel()
+            "startCloudSignIn" -> auth?.start()
+            "cancelCloudSignIn" -> auth?.cancel()
             // The account forgets this computer too, if the service answers within a few seconds:
             // the next sign-in registers it again under a new id.
-            "signOutCloud" -> if (auth.current() != null) sync.signOutCleanup() else auth.forget()
+            "signOutCloud" -> if (auth == null || auth.current() != null) sync.signOutCleanup() else auth.forget()
             "syncCloudNow" -> sync.syncNow()
             "resolveCloudAccountSwitch" -> {
                 val question = sync.status.value as? SyncStatus.ChoiceRequired ?: return
@@ -52,6 +85,7 @@ internal class CloudAccountRpc(private val auth: CloudAuthService, private val s
 
     companion object {
         val methods = setOf("startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
+        val bookMethods = setOf("bookLockerDownload", "bookLockerDelete", "bookLockerUploadAgain")
     }
 }
 
@@ -82,3 +116,7 @@ internal class CloudCommands(capacity: Int = 8) {
         for (command in queue) command()
     }
 }
+
+/** What the window shows for [LocalSyncAccount]: the service's address while it syncs, signed out after Sign out. */
+internal fun localSyncIdentity(accounts: SyncAccounts): Flow<CloudIdentity> =
+    accounts.session.map { session -> session?.let { CloudIdentity(email = it.endpoint, name = "Local sync") } ?: CloudIdentity() }

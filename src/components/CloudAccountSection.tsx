@@ -2,6 +2,7 @@ import { useState } from "react";
 import { openExternalUrl, rpc } from "../api/client";
 import { currentLang, useI18n } from "../i18n";
 import { cloudError, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
+import { bookLockerFull, bookLockerUsage, formatBytes } from "../utils/bookLocker";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 
@@ -15,6 +16,9 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
   const [dismissed, setDismissed] = useState<string>();
   const [replacing, setReplacing] = useState<string>();
   const mismatch = account.accountMismatch;
+  const lang = currentLang();
+  const usage = account.email ? bookLockerUsage(account.bookLocker) : null;
+  const lockerFull = Boolean(account.email) && bookLockerFull(account.bookLocker);
 
   async function act(method: string, params?: Record<string, unknown>) {
     if (busy) return;
@@ -39,8 +43,19 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
         </div>
       )}
       <p role="status" className="mt-1 text-[var(--text-secondary)]">
-        {cloudStatus(account, offline, currentLang(), t)}
+        {cloudStatus(account, offline, lang, t)}
       </p>
+      {usage && (
+        <p className="mt-1 tabular-nums text-[var(--text-secondary)]">
+          {t("bookLocker.usage", { used: formatBytes(usage.used, lang), limit: formatBytes(usage.limit, lang) })}
+        </p>
+      )}
+      {lockerFull && (
+        <div role="alert" className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2">
+          <p className="font-medium text-[var(--danger)]">{t("bookLocker.full")}</p>
+          <p className="mt-0.5 text-[var(--text-secondary)]">{t("bookLocker.fullHint")}</p>
+        </div>
+      )}
       {account.error && <p role="alert" className="mt-1 text-[var(--danger)]">{t(cloudError(account.error))}</p>}
       <div className="mt-3 flex flex-wrap gap-2">
         {account.email ? (

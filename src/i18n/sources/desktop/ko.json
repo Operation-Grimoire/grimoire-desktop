@@ -265,5 +265,18 @@
   "hidden.pinRemoved": "PIN이 삭제됐어요. 숨긴 책장은 계속 숨겨져요.",
   "library.pinDigits": "숨긴 책장 PIN은 4~8자리 숫자로 설정하세요",
   "library.pinCreateHint": "4~8자리 숫자를 선택하고 확인하세요. 잊어버린 PIN은 복구할 수 없어요.",
-  "library.pinPlaceholder": "PIN(4~8자리)"
+  "library.pinPlaceholder": "PIN(4~8자리)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "내 Book Locker에 있음",
+  "bookLocker.download": "클라우드에서 다운로드",
+  "bookLocker.deleting": "클라우드에서 삭제하는 중…",
+  "bookLocker.delete": "클라우드에서 삭제",
+  "bookLocker.deleteTitle": "클라우드에서 삭제할까요?",
+  "bookLocker.unreadable": "이 컴퓨터에서 이 파일을 열 수 없습니다",
+  "bookLocker.badge": "클라우드에만 있음",
+  "bookLocker.usage": "Book Locker: {used} / {limit}",
+  "bookLocker.fullHint": "클라우드에서 책을 삭제해 공간을 확보하거나 계정을 관리하세요.",
+  "bookLocker.keptFileTitle": "책 파일이 이 컴퓨터에 있습니다",
+  "bookLocker.keptFile": "열면 여기에 챕터가 표시됩니다.",
+  "bookLocker.openFile": "책 열기"
 }

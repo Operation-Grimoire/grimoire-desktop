@@ -268,5 +268,18 @@
   "hidden.pinRemoved": "PIN rimosso. Gli scaffali nascosti restano nascosti.",
   "library.pinDigits": "Usa da 4 a 8 cifre per il PIN degli scaffali nascosti",
   "library.pinCreateHint": "Scegli da 4 a 8 cifre e confermale. Un PIN dimenticato non si può recuperare.",
-  "library.pinPlaceholder": "PIN (4–8 cifre)"
+  "library.pinPlaceholder": "PIN (4–8 cifre)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "Nel tuo Book Locker",
+  "bookLocker.download": "Scarica dal cloud",
+  "bookLocker.deleting": "Eliminazione dal cloud…",
+  "bookLocker.delete": "Elimina dal cloud",
+  "bookLocker.deleteTitle": "Eliminare dal cloud?",
+  "bookLocker.unreadable": "Questo computer non può aprire questo file",
+  "bookLocker.badge": "Solo nel cloud",
+  "bookLocker.usage": "Book Locker: {used} di {limit}",
+  "bookLocker.fullHint": "Elimina libri dal cloud per liberare spazio, oppure gestisci il tuo account.",
+  "bookLocker.keptFileTitle": "Il file del libro è su questo computer",
+  "bookLocker.keptFile": "Aprilo per mostrare qui i suoi capitoli.",
+  "bookLocker.openFile": "Apri libro"
 }

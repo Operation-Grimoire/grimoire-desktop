@@ -71,3 +71,24 @@ test("an imported book with no chapters asks for its file, never for a source", 
   assert.deepEqual(chapterListEmpty(imported), { kind: "localFile" });
   assert.equal(shouldListChapters(imported), false);
 });
+
+test("an imported book whose file is only in the Book Locker offers it from the cloud, never asks a source", () => {
+  const imported = { ...synced, sourceId: "0", installedSource: null };
+  const cloudOnly = { ...imported, bookFile: { status: { kind: "cloudOnly" }, inCloud: true, local: false } };
+  assert.deepEqual(chapterListEmpty(cloudOnly), { kind: "cloudFile", status: { kind: "cloudOnly" } });
+  assert.equal(shouldListChapters(cloudOnly), false);
+  const downloading = { ...imported, bookFile: { status: { kind: "downloading" }, inCloud: true, local: false } };
+  assert.equal(chapterListEmpty(downloading).kind, "cloudFile");
+  // Nothing in the cloud: only importing the file again helps.
+  const gone = { ...imported, bookFile: { status: { kind: "missing" }, inCloud: false, local: false } };
+  assert.deepEqual(chapterListEmpty(gone), { kind: "localFile" });
+});
+
+test("an imported book with no chapters whose file is here offers to open it, never to import it again", () => {
+  const imported = { ...synced, sourceId: "0", installedSource: null };
+  const kept = { ...imported, bookFile: { status: { kind: "saved" }, inCloud: true, local: true } };
+  assert.deepEqual(chapterListEmpty(kept), { kind: "keptFile", status: { kind: "saved" } });
+  assert.equal(shouldListChapters(kept), false);
+  const keptOnly = { ...imported, bookFile: { status: { kind: "keptLocal" }, inCloud: false, local: true } };
+  assert.equal(chapterListEmpty(keptOnly).kind, "keptFile");
+});

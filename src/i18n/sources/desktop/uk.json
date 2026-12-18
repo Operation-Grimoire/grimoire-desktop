@@ -274,5 +274,18 @@
   "hidden.pinRemoved": "PIN-код вилучено. Приховані полиці залишаються прихованими.",
   "library.pinDigits": "Використовуйте від 4 до 8 цифр для PIN-коду прихованих полиць",
   "library.pinCreateHint": "Виберіть від 4 до 8 цифр і підтвердьте їх. Забутий PIN-код відновити неможливо.",
-  "library.pinPlaceholder": "PIN-код (4–8 цифр)"
+  "library.pinPlaceholder": "PIN-код (4–8 цифр)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "У вашому Book Locker",
+  "bookLocker.download": "Завантажити з хмари",
+  "bookLocker.deleting": "Видалення з хмари…",
+  "bookLocker.delete": "Видалити з хмари",
+  "bookLocker.deleteTitle": "Видалити з хмари?",
+  "bookLocker.unreadable": "Цей комп'ютер не може відкрити цей файл",
+  "bookLocker.badge": "Лише в хмарі",
+  "bookLocker.usage": "Book Locker: {used} з {limit}",
+  "bookLocker.fullHint": "Видаліть книги з хмари, щоб звільнити місце, або керуйте обліковим записом.",
+  "bookLocker.keptFileTitle": "Файл книги є на цьому комп'ютері",
+  "bookLocker.keptFile": "Відкрийте його, щоб показати тут розділи.",
+  "bookLocker.openFile": "Відкрити книгу"
 }

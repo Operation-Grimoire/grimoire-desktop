@@ -265,5 +265,18 @@
   "hidden.pinRemoved": "ลบ PIN แล้ว ชั้นที่ซ่อนยังคงซ่อนอยู่",
   "library.pinDigits": "ใช้ตัวเลข 4 ถึง 8 หลักสำหรับ PIN ของชั้นที่ซ่อน",
   "library.pinCreateHint": "เลือกตัวเลข 4–8 หลักแล้วยืนยัน หากลืม PIN จะกู้คืนไม่ได้",
-  "library.pinPlaceholder": "PIN (4–8 หลัก)"
+  "library.pinPlaceholder": "PIN (4–8 หลัก)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "ใน Book Locker ของคุณ",
+  "bookLocker.download": "ดาวน์โหลดจากคลาวด์",
+  "bookLocker.deleting": "กำลังลบออกจากคลาวด์…",
+  "bookLocker.delete": "ลบออกจากคลาวด์",
+  "bookLocker.deleteTitle": "ลบออกจากคลาวด์ไหม",
+  "bookLocker.unreadable": "คอมพิวเตอร์เครื่องนี้เปิดไฟล์นี้ไม่ได้",
+  "bookLocker.badge": "อยู่บนคลาวด์เท่านั้น",
+  "bookLocker.usage": "Book Locker: {used} จาก {limit}",
+  "bookLocker.fullHint": "ลบหนังสือออกจากคลาวด์เพื่อเพิ่มพื้นที่ว่าง หรือจัดการบัญชีของคุณ",
+  "bookLocker.keptFileTitle": "ไฟล์หนังสืออยู่ในคอมพิวเตอร์เครื่องนี้",
+  "bookLocker.keptFile": "เปิดไฟล์เพื่อแสดงบทต่างๆ ที่นี่",
+  "bookLocker.openFile": "เปิดหนังสือ"
 }

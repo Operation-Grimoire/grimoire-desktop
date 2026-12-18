@@ -13,6 +13,10 @@ import {
   CheckSquare,
   ChevronDown,
   Clock,
+  Cloud,
+  CloudDownload,
+  CloudOff,
+  CloudUpload,
   Copy,
   Crosshair,
   Download,
@@ -60,6 +64,7 @@ import { openSourceBrowser } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage } from "../utils/sourcePage";
 import { chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
+import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -129,6 +134,7 @@ export function BookDetailView({
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMigrateModal, setShowMigrateModal] = useState(false);
   const [showShareCard, setShowShareCard] = useState(false);
+  const [confirmCloudDelete, setConfirmCloudDelete] = useState(false);
   const [chapterMenu, setChapterMenu] = useState<{
     x: number;
     y: number;
@@ -289,6 +295,15 @@ export function BookDetailView({
   // A novel from another device arrives with no chapters: its first list is fetched when it opens.
   // An ask that fails before the engine answers offers Load chapters instead of waiting on nothing.
   const [listAskFailed, setListAskFailed] = useState<string | null>(null);
+  // An imported book's original file in the account's Book Locker, while someone is signed in.
+  const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
+  const lockerFile = book && book.sourceId === "0" && locker ? bookLockerFile(locker, book.novelUrl) : null;
+  const lockerStatus = locker && lockerFile ? bookFileStatus(locker, lockerFile) : null;
+  const lockerAction = lockerStatus && lockerFile ? bookFileAction(lockerStatus, lockerFile) : null;
+  const bookFileRequest = (method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain") => {
+    if (!book) return;
+    rpc(method, { novelUrl: book.novelUrl }).catch((err) => showToast(String(err), "error"));
+  };
   const listInput = book && {
     sourceId: book.sourceId,
     totalChapters: book.totalChapters,
@@ -296,6 +311,7 @@ export function BookDetailView({
     offline: state.offline,
     listing: book.chapterListing,
     askFailed: listAskFailed === bookIdentity,
+    bookFile: lockerStatus && lockerFile ? { status: lockerStatus, inCloud: lockerFile.inCloud, local: lockerFile.local } : null,
   };
   const listEmpty = listInput ? chapterListEmpty(listInput) : null;
   const askForList = listInput ? shouldListChapters(listInput) : false;
@@ -567,6 +583,19 @@ export function BookDetailView({
                 <Share2 />
                 {t("detail.shareCard")}
               </DropdownMenuItem>
+              {lockerFile?.inCloud && lockerFile.local && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={state.offline || Boolean(lockerFile.transfer)}
+                    onSelect={() => setConfirmCloudDelete(true)}
+                  >
+                    <CloudOff />
+                    {t("bookLocker.delete")}
+                  </DropdownMenuItem>
+                </>
+              )}
               {webPage && (
                 <>
                   <DropdownMenuSeparator />
@@ -648,6 +677,19 @@ export function BookDetailView({
                   </>
                 )}
               </div>
+
+              {lockerStatus && lockerFile && listEmpty?.kind !== "cloudFile" && listEmpty?.kind !== "keptFile" && (
+                <BookFileLine
+                  status={lockerStatus}
+                  action={lockerAction}
+                  offline={state.offline}
+                  onAction={() => {
+                    // Deleting again asks first, as Delete from cloud in the menu does.
+                    if (lockerAction === "delete") setConfirmCloudDelete(true);
+                    else bookFileRequest(lockerAction === "download" ? "bookLockerDownload" : "bookLockerUploadAgain");
+                  }}
+                />
+              )}
 
               {genres.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-1">
@@ -1110,6 +1152,10 @@ export function BookDetailView({
               <ChapterListEmptyState
                 empty={listEmpty}
                 onRetry={() => askForChapters(true)}
+                offline={state.offline}
+                onDownload={lockerAction === "download" ? () => bookFileRequest("bookLockerDownload") : undefined}
+                // A file kept here opens through the same request: the sidecar reads it instead of downloading.
+                onOpenKept={() => bookFileRequest("bookLockerDownload")}
                 onImport={async () => {
                   const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
                   if (typeof path !== "string") return;
@@ -1523,6 +1569,19 @@ export function BookDetailView({
         />
       )}
 
+      {confirmCloudDelete && (
+        <ConfirmDialog
+          title={t("bookLocker.deleteTitle")}
+          message={t("bookLocker.deleteText")}
+          confirmLabel={t("bookLocker.delete")}
+          onCancel={() => setConfirmCloudDelete(false)}
+          onConfirm={() => {
+            setConfirmCloudDelete(false);
+            bookFileRequest("bookLockerDelete");
+          }}
+        />
+      )}
+
       {confirmResetOverrides && (
         <ConfirmDialog
           title={t("detail.resetTitle")}
@@ -1597,10 +1656,18 @@ function ChapterListEmptyState({
   empty,
   onRetry,
   onImport,
+  onDownload,
+  onOpenKept,
+  offline,
 }: {
   empty: ChapterListEmpty;
   onRetry: () => void;
   onImport: () => void;
+  /** Download from cloud, when the empty state is a file in the Book Locker that can be fetched now. */
+  onDownload?: () => void;
+  /** Open book, for a book whose file is on this computer and has no chapters yet. */
+  onOpenKept: () => void;
+  offline: boolean;
 }) {
   const { t } = useI18n();
   let icon = <Loader2 className="h-5 w-5 animate-spin" />;
@@ -1655,6 +1722,29 @@ function ChapterListEmptyState({
       body = t("chapterList.localFileBody");
       action = { label: t("chapterList.importBook"), run: onImport };
       break;
+    case "keptFile":
+      title = t("bookLocker.keptFileTitle");
+      if (empty.status.kind === "downloading") {
+        body = t("common.loading");
+        break;
+      }
+      icon = empty.status.kind === "failed" ? <TriangleAlert className="h-5 w-5" /> : <BookOpen className="h-5 w-5" />;
+      body = empty.status.kind === "failed" ? t(bookFileStatusKey(empty.status)!) : t("bookLocker.keptFile");
+      action = { label: t("bookLocker.openFile"), run: onOpenKept };
+      break;
+    case "cloudFile": {
+      const { status } = empty;
+      title = t("bookLocker.cloudOnlyTitle");
+      if (status.kind === "downloading") {
+        body = t("bookLocker.downloading");
+        break;
+      }
+      icon = status.kind === "failed" ? <TriangleAlert className="h-5 w-5" /> : <CloudDownload className="h-5 w-5" />;
+      body = status.kind === "failed" ? t(bookFileStatusKey(status)!) : t("bookLocker.cloudOnly");
+      if (offline) body += " " + t("chapterList.offlineBody");
+      else if (onDownload) action = { label: status.kind === "failed" ? t("bookLocker.retry") : t("bookLocker.download"), run: onDownload };
+      break;
+    }
   }
   return (
     <div
@@ -1674,6 +1764,58 @@ function ChapterListEmptyState({
           className="mt-4 rounded-full bg-[var(--accent)] px-4 py-2 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 active:scale-[0.98]"
         >
           {action.label}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** One imported book's Book Locker line: where its file is, why a transfer failed, and what helps. */
+function BookFileLine({
+  status,
+  action,
+  offline,
+  onAction,
+}: {
+  status: BookFileStatus;
+  action: "download" | "uploadAgain" | "delete" | null;
+  offline: boolean;
+  onAction: () => void;
+}) {
+  const { t } = useI18n();
+  const key = bookFileStatusKey(status);
+  if (!key) return null;
+  const busy = status.kind === "uploading" || status.kind === "downloading" || status.kind === "deleting";
+  const failed = status.kind === "failed";
+  const icon = busy ? (
+    <Loader2 className="size-3.5 animate-spin" />
+  ) : failed ? (
+    <TriangleAlert className="size-3.5" />
+  ) : status.kind === "saved" || status.kind === "cloudOnly" ? (
+    <Cloud className="size-3.5" />
+  ) : status.kind === "waiting" ? (
+    <CloudUpload className="size-3.5" />
+  ) : (
+    <CloudOff className="size-3.5" />
+  );
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn("mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta", failed ? "text-destructive" : "text-muted-foreground")}
+    >
+      <span className="inline-flex items-center gap-1.5">
+        {icon}
+        <span>{t(key)}</span>
+      </span>
+      {action && (
+        <button
+          type="button"
+          disabled={offline}
+          onClick={onAction}
+          className="rounded-control px-1.5 py-px font-medium text-accent hover:bg-accent-soft disabled:opacity-50"
+        >
+          {action === "download" ? t("bookLocker.download") : failed ? t("bookLocker.retry") : t("bookLocker.upload")}
         </button>
       )}
     </div>

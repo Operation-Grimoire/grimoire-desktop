@@ -280,5 +280,18 @@
   "hidden.pinRemoved": "تمت إزالة رمز PIN. تبقى الرفوف المخفية مخفية.",
   "library.pinDigits": "استخدم من 4 إلى 8 أرقام لرمز PIN الخاص بالرفوف المخفية",
   "library.pinCreateHint": "اختر من 4 إلى 8 أرقام وأكّدها. لا يمكن استعادة رمز PIN إذا نسيته.",
-  "library.pinPlaceholder": "رمز PIN (من 4 إلى 8 أرقام)"
+  "library.pinPlaceholder": "رمز PIN (من 4 إلى 8 أرقام)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "في Book Locker الخاص بك",
+  "bookLocker.download": "تنزيل من السحابة",
+  "bookLocker.deleting": "جارٍ الحذف من السحابة…",
+  "bookLocker.delete": "حذف من السحابة",
+  "bookLocker.deleteTitle": "حذف من السحابة؟",
+  "bookLocker.unreadable": "لا يمكن لهذا الكمبيوتر فتح هذا الملف",
+  "bookLocker.badge": "في السحابة فقط",
+  "bookLocker.usage": "Book Locker: {used} من {limit}",
+  "bookLocker.fullHint": "احذف كتبًا من السحابة لتوفير مساحة، أو أدِر حسابك.",
+  "bookLocker.keptFileTitle": "ملف الكتاب موجود على هذا الكمبيوتر",
+  "bookLocker.keptFile": "افتحه لعرض فصوله هنا.",
+  "bookLocker.openFile": "فتح الكتاب"
 }

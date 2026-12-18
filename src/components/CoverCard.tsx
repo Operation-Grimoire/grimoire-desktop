@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react";
-import { Bookmark, Check, Download, Eye, Lock, Play, Star } from "lucide-react";
+import { Bookmark, Check, Cloud, Download, Eye, Lock, Play, Star } from "lucide-react";
 import { useI18n } from "../i18n";
 import { CoverImage } from "./CoverImage";
 
@@ -19,6 +19,8 @@ interface CoverCardProps {
   inLibrary?: boolean;
   /** Book format badge (EPUB or TXT). */
   format?: "EPUB" | "TXT" | null;
+  /** An imported book whose file is only in the account's Book Locker. */
+  cloudOnly?: boolean;
   selectable?: boolean;
   selected?: boolean;
   onClick: () => void;
@@ -41,6 +43,7 @@ export function CoverCard({
   userRating,
   inLibrary = false,
   format = null,
+  cloudOnly = false,
   selectable = false,
   selected = false,
   onClick,
@@ -130,6 +133,12 @@ export function CoverCard({
               {format && (
                 <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
                   {format}
+                </span>
+              )}
+              {cloudOnly && (
+                <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
+                  <Cloud className="h-2.5 w-2.5 text-white/85" />
+                  {t("bookLocker.badge")}
                 </span>
               )}
             </div>

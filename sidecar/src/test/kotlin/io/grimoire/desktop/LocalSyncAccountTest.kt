@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -130,6 +131,13 @@ class LocalSyncAccountTest {
         assertNull(accounts.current())
         NoSyncAccount.end(LocalSyncAccount.ACCOUNT)
         assertNull(NoSyncAccount.current())
+    }
+
+    @Test fun theWindowShowsTheServiceAsTheAccountUntilItsSessionEnds() = runBlocking {
+        val accounts = LocalSyncAccount.from(env("http://127.0.0.1:8080"))
+        assertEquals(CloudIdentity(email = "http://127.0.0.1:8080", name = "Local sync"), localSyncIdentity(accounts).first())
+        accounts.end(LocalSyncAccount.ACCOUNT)
+        assertEquals(CloudIdentity(), localSyncIdentity(accounts).first())
     }
 
     @Test fun releaseBuildsOfTheShellDoNotPassItOn() {

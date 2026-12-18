@@ -34,6 +34,17 @@ internal object DesktopSyncSchema {
             id TEXT NOT NULL UNIQUE
         )
         """,
+        // Per account, the imported books whose file this computer saw in the Book Locker (`cloud`), and those
+        // whose file left it or was deleted from it (`local`): those stay on this computer until a person
+        // uploads them again. As Android's `book_locker_files`.
+        """
+        CREATE TABLE IF NOT EXISTS book_locker_files (
+            account TEXT NOT NULL,
+            url TEXT NOT NULL,
+            state TEXT NOT NULL,
+            PRIMARY KEY (account, url)
+        )
+        """,
     ).map { it.trimIndent() }
 
     fun create(db: Connection) = statements.forEach { db.execute(it) }

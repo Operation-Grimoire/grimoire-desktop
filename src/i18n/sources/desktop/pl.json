@@ -274,5 +274,18 @@
   "hidden.pinRemoved": "PIN usunięty. Ukryte półki pozostają ukryte.",
   "library.pinDigits": "Użyj od 4 do 8 cyfr dla kodu PIN ukrytych półek",
   "library.pinCreateHint": "Wybierz od 4 do 8 cyfr i potwierdź je. Zapomnianego kodu PIN nie da się odzyskać.",
-  "library.pinPlaceholder": "PIN (4–8 cyfr)"
+  "library.pinPlaceholder": "PIN (4–8 cyfr)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "W Twoim Book Locker",
+  "bookLocker.download": "Pobierz z chmury",
+  "bookLocker.deleting": "Usuwanie z chmury…",
+  "bookLocker.delete": "Usuń z chmury",
+  "bookLocker.deleteTitle": "Usunąć z chmury?",
+  "bookLocker.unreadable": "Ten komputer nie może otworzyć tego pliku",
+  "bookLocker.badge": "Tylko w chmurze",
+  "bookLocker.usage": "Book Locker: {used} z {limit}",
+  "bookLocker.fullHint": "Usuń książki z chmury, aby zwolnić miejsce, lub zarządzaj kontem.",
+  "bookLocker.keptFileTitle": "Plik książki jest na tym komputerze",
+  "bookLocker.keptFile": "Otwórz go, aby wyświetlić tu rozdziały.",
+  "bookLocker.openFile": "Otwórz książkę"
 }

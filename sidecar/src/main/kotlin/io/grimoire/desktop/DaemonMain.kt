@@ -101,6 +101,10 @@ internal fun runDaemon(
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
+    // What an import or a download from the Book Locker left half written.
+    runCatching { library.sweepOriginals() }.onFailure { System.err.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
+    // Before sync starts, so no read state goes out under an old TXT split.
+    runCatching { library.resplitTxtBooks() }.onFailure { System.err.println("Splitting TXT books again failed (${it.javaClass.simpleName})") }
     val verification = ShelfVerification(data.resolve("biometric"), library::hiddenShelfPin)
     val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
@@ -141,7 +145,12 @@ internal fun runDaemon(
     val nudgeConnector = OkHttpNudgeConnector()
     val sync = DesktopSync(auth ?: local, library, model, networkEnabled, options["--app-version"] ?: "dev",
         connector = nudgeConnector)
-    val cloud = auth?.let { CloudAccountRpc(it, sync) }
+    // A local service shows as an account too, so that its sync and Book Locker can be tried in the window.
+    val cloud = when {
+        auth != null -> CloudAccountRpc(auth, sync, library.writes)
+        local is LocalSyncAccount -> CloudAccountRpc(null, sync, library.writes, localSyncIdentity(local))
+        else -> null
+    }
     val commands = CloudCommands()
     val cloudJob = daemonScope.launch {
         auth?.restore()
@@ -286,6 +295,14 @@ internal fun runDaemon(
                         )
                     }
                 }
+            }
+            if (cloud != null && method in CloudAccountRpc.bookMethods) {
+                daemonScope.launch {
+                    val done = runCatching { cloud.book(method, params) }.getOrDefault(false)
+                    // What went wrong is in the state the window shows: the reply only says whether it went through.
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", done))
+                }
+                continue
             }
             if (cloud != null && method in CloudAccountRpc.methods) {
                 fun reply(ok: Boolean, error: String) {

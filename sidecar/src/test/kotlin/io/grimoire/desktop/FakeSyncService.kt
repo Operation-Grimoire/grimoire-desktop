@@ -8,6 +8,7 @@ import io.grimoire.reading.sync.HiddenLock
 import io.grimoire.reading.sync.HiddenLockRecord
 import io.grimoire.reading.sync.HiddenLockResult
 import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.NovelFile
 import io.grimoire.reading.sync.NovelOverrides
 import io.grimoire.reading.sync.NovelSnapshot
 import io.grimoire.reading.sync.PullResponse
@@ -56,6 +57,16 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
     /** Another device set the lock. */
     fun setLock(value: HiddenLock, hlc: Hlc): HiddenLockRecord =
         HiddenLockRecord(value.enabled, value.pin, ++seq, hlc).also { lock = it }
+
+    /** The detail of a refusal of a Book Locker file, such as `file_missing`; null takes the file. As reading-core's. */
+    var refuseFile: (NovelFile) -> String? = { null }
+
+    /** The Book Locker deleted the file of [novelId]: the record keeps everything else, under a new place in the sequence. */
+    fun clearFile(novelId: String) {
+        val ref = RecordRef(io.grimoire.reading.sync.RecordKind.NOVEL, novelId)
+        val novel = records[ref] as? SyncRecord.Novel ?: return
+        records[ref] = novel.copy(file = null, seq = ++seq)
+    }
 
     /** Every edit the service took, in order: what each device sent. */
     val pushed = ArrayList<SyncEdit>()
@@ -191,6 +202,16 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
                 }
                 edit.rating?.let { value ->
                     newest("rating", novel.rating, (value as? Choice.Set)?.value) { novel = novel.copy(rating = it) }
+                }
+                edit.file?.let { file ->
+                    val held = novel.file
+                    val detail = refuseFile(file)
+                        ?: "invalid_file".takeIf { held != null && held.sha256 == file.sha256 && (held.size != file.size || held.format != file.format) }
+                    if (detail != null) {
+                        val reason = if (detail == "book_storage") Rejection.QUOTA_EXCEEDED else Rejection.ID_MISMATCH
+                        return EditResult.Rejected(reason, detail = detail)
+                    }
+                    newest<NovelFile?>("file", novel.file, file) { novel = novel.copy(file = it) }
                 }
                 novel
             }

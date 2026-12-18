@@ -64,7 +64,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(16L, db.scalar("PRAGMA user_version"))
+                assertEquals(17L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -184,7 +184,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(16L, db.scalar("PRAGMA user_version"))
+                assertEquals(17L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 val columns = db.query("PRAGMA table_info(sync_chapter_states)") { it.getString(2) }
                 assertTrue("$columns", columns.containsAll(listOf("chapterTitle", "chapterNumber")))
@@ -199,7 +199,7 @@ class SyncSchemaMigrationTest {
         downgradeToVersionTwelve(fresh)
         LocalLibrary(fresh).use { library ->
             library.extensionRead { db ->
-                assertEquals(16L, db.scalar("PRAGMA user_version"))
+                assertEquals(17L, db.scalar("PRAGMA user_version"))
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_state"))
             }
         }
@@ -221,7 +221,7 @@ class SyncSchemaMigrationTest {
     private fun assertSyncTables(db: Connection) {
         val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
         val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
-            listOf("sync_changes", "sync_category_rows")
+            listOf("sync_changes", "sync_category_rows", "book_locker_files")
         assertTrue("$tables", tables.containsAll(expected))
         val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
         assertFalse(categories, categories.contains("UNIQUE"))
@@ -292,7 +292,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(16L, db.scalar("PRAGMA user_version"))
+                assertEquals(17L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_hidden_lock"))
@@ -300,6 +300,47 @@ class SyncSchemaMigrationTest {
             assertEquals(record, runBlocking { DesktopSyncDatabase(library).transaction { SyncRecords(it).category(record.categoryId) } })
             // The PIN from before still unlocks.
             assertTrue(runBlocking { HiddenShelfLock(library).verify("123456") })
+        }
+    }
+
+    /**
+     * Version 17 adds Book Locker files to the sync store's novels (reading-core 0.6.0) and the table of files
+     * this computer saw in the cloud. Every row stays; a store that synced pulls every record again, so the
+     * files other devices kept come with them. An imported book keyed by its file stays where it was.
+     */
+    @Test
+    fun versionSixteenGainsBookLockerFilesAndPullsEverythingAgain() {
+        val dir = temp.newFolder().toPath()
+        val record = SyncRecord.Novel("nvl_a", 7L, "/n/1", true, 1, seq = 4, hlc = Hlc(1_700_000_000_000L, 0, "dev_a"))
+        val hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        LocalLibrary(dir).use { library ->
+            library.remember(NovelKey(ANDROID_LOCAL_SOURCE_ID, "txt:sha256:$hash"),
+                Novel("txt:sha256:$hash", "Notes", Language.EN), listOf(Chapter("txt:sha256:$hash/1", "Notes")))
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            runBlocking {
+                store.transaction {
+                    saveState(SyncState("owner", "dev_a", cursor = "c1.1.4"))
+                    put(record, 1)
+                }
+            }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE book_locker_files")
+            for (column in listOf("fileSha256", "fileSize", "fileFormat", "fileMediaType", "fileName")) {
+                db.execute("ALTER TABLE sync_novels DROP COLUMN $column")
+            }
+            db.execute("PRAGMA user_version=16")
+        }
+
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(17L, db.scalar("PRAGMA user_version"))
+                assertSyncTables(db)
+                assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
+                assertEquals(0L, db.scalar("SELECT COUNT(*) FROM book_locker_files"))
+            }
+            assertEquals(record, runBlocking { DesktopSyncDatabase(library).transaction { SyncRecords(it).novel(record.novelId) } })
+            assertTrue(library.allBooks().any { it.key.url == "txt:sha256:$hash" && it.chapters.size == 1 })
         }
     }
 

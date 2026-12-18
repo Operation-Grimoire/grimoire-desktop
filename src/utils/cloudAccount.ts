@@ -1,5 +1,6 @@
 import type { MessageKey } from "../i18n/en.ts";
 import type { Translate } from "../i18n/runtime.ts";
+import type { BookLocker } from "./bookLocker.ts";
 
 export interface CloudAccount {
   email?: string;
@@ -12,6 +13,8 @@ export interface CloudAccount {
   rejected?: number;
   syncError?: string;
   accountMismatch?: { id: string; novels: number; importedBooks: number };
+  /** The account's Book Locker and each imported book's file; absent while signed out. */
+  bookLocker?: BookLocker;
 }
 
 export function cloudError(reason: string): MessageKey {

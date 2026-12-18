@@ -1,6 +1,9 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.BookFileTransport
+import io.grimoire.reading.sync.BookLockerRemote
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
+import io.grimoire.reading.sync.HttpBookLocker
 import io.grimoire.reading.sync.HttpSyncRemote
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncClock
@@ -12,6 +15,7 @@ import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.SyncTransport
 import io.grimoire.reading.sync.cursorSeq
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -37,6 +41,10 @@ internal class DesktopSyncClient(
      * last answered. The engine keeps the pair for this run only and the mirror stamps with it.
      */
     clock: SyncClock = SyncClock.SYSTEM,
+    /** Imported books' files in the Book Locker, moved after each sync. Null: only the library syncs. */
+    private val books: DesktopBookLocker? = null,
+    /** Carries Book Locker files to and from their presigned addresses. */
+    files: BookFileTransport = OnlineBookFileTransport(online),
 ) : SyncClient {
     private val accountId = session.accountId
     private val connection = CloudConnection(session, online)
@@ -44,6 +52,7 @@ internal class DesktopSyncClient(
     private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(clock = clock, anchor = { engine.monotonicAnchor })
     private val store = SqlSyncStore(database, mirror)
     private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
+    private val locker = HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
 
@@ -78,7 +87,7 @@ internal class DesktopSyncClient(
                 store.seedInChunks(step = mirror::seed)
             }
         }
-        return engine.sync()
+        return syncWithBookFiles(engine, accountId, books, locker)
     }
 
     override suspend fun deviceId(): String? = database.transaction { LibraryAccount(it).deviceId(accountId) }
@@ -90,6 +99,54 @@ internal class DesktopSyncClient(
     override fun takeLibraryWritten(): Boolean = mirror.takeWritten()
 
     override fun close() = connection.close()
+}
+
+/**
+ * One sync of [engine], then the Book Locker's turn ([DesktopBookLocker.upload]) with [locker]: the files
+ * that wait go up, and when any did, a second sync has the service keep them at once. Nothing a file
+ * does fails the library's sync: what the second sync could not send waits in the queue for the next.
+ */
+private val bookFilesLog: System.Logger = System.getLogger("Sync")
+
+internal suspend fun syncWithBookFiles(engine: SyncEngine, account: String, books: DesktopBookLocker?, locker: BookLockerRemote): SyncReport {
+    val report = engine.sync()
+    books ?: return report
+    books.synced(report)
+    // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
+    try {
+        books.restoreKept()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
+    }
+    val queued = try {
+        books.upload(account, locker) { engine.queue(it) }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        bookFilesLog.log(System.Logger.Level.WARNING, "Book Locker uploads failed (${failure.javaClass.simpleName})")
+        false
+    }
+    if (!queued) return report
+    // The service keeps the uploaded files now, not at the next sync. What fails here waits in the queue for it.
+    val kept = try {
+        engine.sync()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
+        return report
+    }
+    books.synced(kept)
+    return SyncReport(
+        pushed = report.pushed + kept.pushed,
+        pulled = report.pulled + kept.pulled,
+        rejected = report.rejected + kept.rejected,
+        fullResync = report.fullResync || kept.fullResync,
+        hiddenLock = kept.hiddenLock ?: report.hiddenLock,
+        fileRefusals = report.fileRefusals + kept.fileRefusals,
+    )
 }
 
 /** What this computer tells the service about itself. Its name is left out: the user has not been asked. */

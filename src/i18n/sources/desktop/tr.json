@@ -268,5 +268,18 @@
   "hidden.pinRemoved": "PIN kaldırıldı. Gizli raflar gizli kalır.",
   "library.pinDigits": "Gizli raflar PIN'i için 4 ila 8 rakam kullanın",
   "library.pinCreateHint": "4–8 rakam seçin ve onaylayın. Unutulan PIN kurtarılamaz.",
-  "library.pinPlaceholder": "PIN (4–8 rakam)"
+  "library.pinPlaceholder": "PIN (4–8 rakam)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "Book Locker'ınızda",
+  "bookLocker.download": "Buluttan indir",
+  "bookLocker.deleting": "Buluttan siliniyor…",
+  "bookLocker.delete": "Buluttan sil",
+  "bookLocker.deleteTitle": "Buluttan silinsin mi?",
+  "bookLocker.unreadable": "Bu bilgisayar bu dosyayı açamıyor",
+  "bookLocker.badge": "Yalnızca bulutta",
+  "bookLocker.usage": "Book Locker: {used} / {limit}",
+  "bookLocker.fullHint": "Yer açmak için buluttan kitap silin veya hesabınızı yönetin.",
+  "bookLocker.keptFileTitle": "Kitap dosyası bu bilgisayarda",
+  "bookLocker.keptFile": "Bölümlerini burada göstermek için açın.",
+  "bookLocker.openFile": "Kitabı aç"
 }
