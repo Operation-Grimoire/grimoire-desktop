@@ -75,7 +75,7 @@ test("the novel page renders the action beside Try again and asks again when the
   assert.match(view, /"webMenu\.logIn" : "detail\.openInBrowserWindow"/);
   assert.match(view, /onSourceBrowserClosed\(/);
   assert.match(view, /shouldRetryAfterBrowser\(event, pending, latestRetry\.current\.identity\)/);
-  // Option A buttons: the shared 8px primary and secondary controls, side by side.
+  // The shared primary and secondary Button controls, side by side.
   assert.match(view, /<Button variant="primary" onClick=\{action\.run\}>/);
   assert.match(view, /<Button variant="secondary" onClick=\{secondary\.run\}>/);
 });
@@ -86,5 +86,8 @@ test("login and browse visits tell the source browser their purpose, so it saves
   assert.match(api, /sites: sourceSites\(web\)/);
   const rust = read("src-tauri/src/source_browser.rs");
   assert.match(rust, /self\.purpose\.as_deref\(\) == Some\("login"\)/);
-  assert.match(rust, /"accounts\.google\.com"|"google\.com"/);
+  const providers = rust.match(/const IDENTITY_PROVIDERS: &\[&str\] = &\[([^\]]*)\]/)?.[1] ?? "";
+  for (const idp of ["google.com", "apple.com", "microsoftonline.com", "discord.com", "github.com", "facebook.com"]) {
+    assert.match(providers, new RegExp(`"${idp.replace(".", "\\.")}"`), idp);
+  }
 });
