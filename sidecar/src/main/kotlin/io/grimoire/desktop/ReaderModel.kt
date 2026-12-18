@@ -426,6 +426,8 @@ class ReaderModel(
             includeHidden = canSeeHidden,
         )
         val withQueue = snapshot.copy(
+            // A mirrored source may have moved to another mirror since the list was built.
+            sources = liveSources(snapshot.sources),
             downloadQueue = queue,
             downloads = downloads,
             chapterDownload = download,
@@ -569,10 +571,16 @@ class ReaderModel(
         installed.values.firstOrNull { it.sourceId == id } ?: sessionExtension?.takeIf { it.sourceId == id }
     }
 
+    /** [sources] with each website read from the live source: the mirror it is on now, and its other mirrors. */
+    internal fun liveSources(sources: List<BrowseSource> = state.value.sources): List<BrowseSource> =
+        refreshSourceWebs(sources, { extensionFor(it)?.source }, ::redirectedSites)
+
+    private fun redirectedSites(site: String): List<String> = challenges?.redirectedSites(site).orEmpty()
+
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
         .map {
-            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source),
+            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source, ::redirectedSites),
                 it.packageName, it.source is ConfigurableSource, it.source is EpubSource)
         }
         .sortedBy { it.name.lowercase() }

@@ -394,7 +394,7 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
             }
             platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
         }
-        "clearSourceCookies" -> clearSourceCookies(model.state.value.sources, platform.store, params.sourceId())
+        "clearSourceCookies" -> clearSourceCookies(model.liveSources(), platform.store, params.sourceId())
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
         else -> return false
@@ -410,7 +410,8 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
 internal fun clearSourceCookies(sources: List<BrowseSource>, store: DesktopCookieStore, sourceId: Long): Int {
     val source = sources.firstOrNull { it.sourceId == sourceId } ?: error("Source not found")
     val web = source.web ?: error("This source has no website")
-    return store.clearSite(web.site)
+    // Its mirrors' sign-ins too, or the signed-in mark would stay.
+    return store.clearSite(web.site) + web.mirrorSites.sumOf { site -> runCatching { store.clearSite(site) }.getOrDefault(0) }
 }
 
 /**
@@ -421,7 +422,8 @@ internal fun sourcesJson(sources: List<BrowseSource>, hasSessionCookies: (String
     JSONArray(sources.map { s ->
         JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
             .put("web", s.web?.toJson() ?: JSONObject.NULL)
-            .put("hasSessionCookies", s.web?.let { hasSessionCookies(it.site) } ?: false)
+            // Signed in on the mirror the source is on now, or on another of its mirrors.
+            .put("hasSessionCookies", s.web?.sites?.any(hasSessionCookies) ?: false)
             .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
             .put("epub", s.epub)
     })
@@ -437,6 +439,7 @@ private fun SourceWeb.toJson(): JSONObject = JSONObject()
     .put("site", site)
     .put("loginUrl", loginUrl ?: JSONObject.NULL)
     .put("loginSuccessUrl", loginSuccessUrl ?: JSONObject.NULL)
+    .put("mirrorSites", JSONArray(mirrorSites))
 
 private fun dispatchMethod(
     method: String,

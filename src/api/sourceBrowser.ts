@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { clearSourceCookiesRpc } from "./client";
 import type { BrowseSource } from "./types";
 import { t } from "../i18n/runtime.ts";
+import { sourceSites } from "../utils/sourcePage.ts";
 
 /** Sent when the source browser saved its cookies (and closed, unless saved on demand). */
 export interface SourceBrowserClosed {
@@ -71,6 +72,9 @@ export async function openSourceBrowser(options: {
         userAgent: navigator.userAgent,
         successUrl: options.successUrl ?? null,
         followNavigation: options.followNavigation ?? false,
+        // A login or browse visit also saves the page it ends on (the mirror a sign-in redirected to), never a
+        // sign-in provider passed on the way.
+        purpose: options.purpose,
       },
     });
   } catch (err) {
@@ -86,7 +90,7 @@ export function sourceLoginOptions(source: BrowseSource) {
   return {
     url: web.loginUrl ?? web.baseUrl,
     title: login ? t("browse.logInTo", { name: source.name }) : source.name,
-    sites: [web.site],
+    sites: sourceSites(web),
     purpose: (login ? "login" : "browse") as SourceBrowserPurpose,
     label: source.name,
     successUrl: web.loginSuccessUrl,
@@ -103,9 +107,10 @@ export async function finishSourceBrowser(): Promise<void> {
  * goes first: if it kept them, a later browser save would bring them back.
  */
 export async function clearSourceCookies(source: BrowseSource): Promise<void> {
-  const site = source.web?.site;
-  if (!site) return;
-  await invoke<number>("clear_source_browser_site", { site });
+  const web = source.web;
+  if (!web) return;
+  // Its mirrors' too, as the engine clears them (a sign-in may have ended on another mirror).
+  for (const site of sourceSites(web)) await invoke<number>("clear_source_browser_site", { site });
   await clearSourceCookiesRpc(source.sourceId);
 }
 

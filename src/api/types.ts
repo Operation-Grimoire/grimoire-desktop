@@ -133,6 +133,11 @@ export interface SourceWeb {
   loginUrl: string | null;
   /** Reaching a URL containing this ends the login; null means the user closes the window. */
   loginSuccessUrl: string | null;
+  /**
+   * The source's other sites, without `site`: the mirrors a mirrored source declares and one its requests were
+   * recently redirected to. `site` is the mirror the source is on now, read again whenever the state is sent.
+   */
+  mirrorSites?: string[];
 }
 
 /** A Cloudflare check a source request hit, until it is verified in the source browser or dismissed. */

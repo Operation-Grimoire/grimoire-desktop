@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { chapterFailureAction, chapterListEmpty } from "../src/utils/chapterListing.ts";
+import { sourcePage, sourceSites } from "../src/utils/sourcePage.ts";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+const zlib = {
+  name: "Z-Library",
+  web: {
+    baseUrl: "https://z-lib.gd/",
+    site: "z-lib.gd",
+    loginUrl: "https://z-lib.gd/login",
+    loginSuccessUrl: null,
+    mirrorSites: ["z-library.sk", "1lib.sk"],
+  },
+};
+const plain = { name: "Plain", web: { baseUrl: "https://example.com/", site: "example.com", loginUrl: null, loginSuccessUrl: null } };
+const listing = (over) => ({ loading: false, error: null, empty: false, unsupported: false, sourceName: null, ...over });
+const failed = chapterListEmpty({
+  sourceId: "9",
+  totalChapters: 0,
+  installedSource: "Z-Library",
+  offline: false,
+  listing: listing({ error: "Network error: Book redirected away. Open Z-Library in the source browser and sign in." }),
+});
+
+test("a failed list of a source that signs in offers Sign in beside Try again", () => {
+  assert.equal(failed.kind, "failed");
+  assert.deepEqual(chapterFailureAction(failed, zlib, "https://z-lib.gd/book/1"), { kind: "signIn" });
+});
+
+test("a source without a login opens the novel's page, or the site when there is none", () => {
+  assert.deepEqual(chapterFailureAction(failed, plain, "https://example.com/novel/a"), { kind: "openBrowser", url: "https://example.com/novel/a" });
+  assert.deepEqual(chapterFailureAction(failed, plain, null), { kind: "openBrowser", url: "https://example.com/" });
+  assert.deepEqual(chapterFailureAction(failed, plain, "javascript:alert(1)"), { kind: "openBrowser", url: "https://example.com/" });
+});
+
+test("nothing extra for other empty states or a source with no website", () => {
+  assert.equal(chapterFailureAction({ kind: "empty" }, zlib, null), null);
+  assert.equal(chapterFailureAction({ kind: "offline" }, zlib, null), null);
+  assert.equal(chapterFailureAction(null, zlib, null), null);
+  assert.equal(chapterFailureAction(failed, { web: null }, "https://example.com/"), null);
+  assert.equal(chapterFailureAction(failed, undefined, "https://example.com/"), null);
+});
+
+test("a mirrored source's visits cover the mirror it is on now and its other mirrors, capped", () => {
+  assert.deepEqual(sourceSites(zlib.web), ["z-lib.gd", "z-library.sk", "1lib.sk"]);
+  assert.deepEqual(sourceSites(plain.web), ["example.com"]);
+  const many = { site: "a.org", mirrorSites: ["a.org", ...Array.from({ length: 12 }, (_, i) => `m${i}.org`)] };
+  assert.equal(sourceSites(many).length, 8);
+  assert.equal(sourceSites(many)[0], "a.org");
+  assert.deepEqual(sourcePage("https://z-lib.gd/book/1", zlib, "Book")?.browser?.sites, ["z-lib.gd", "z-library.sk", "1lib.sk"]);
+});
+
+test("the novel page renders the action beside Try again and asks again when the window closes", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  assert.match(view, /chapterFailureAction\(listEmpty, sourceInfo, book\.webUrl\)/);
+  assert.match(view, /sourceLoginOptions\(sourceInfo\)/);
+  assert.match(view, /"webMenu\.logIn" : "detail\.openInBrowserWindow"/);
+  assert.match(view, /onSourceBrowserClosed\(/);
+  assert.match(view, /latestRetry\.current\.ask\(true\)/);
+  // Option A buttons: the shared 8px primary and secondary controls, side by side.
+  assert.match(view, /<Button variant="primary" onClick=\{action\.run\}>/);
+  assert.match(view, /<Button variant="secondary" onClick=\{secondary\.run\}>/);
+});
+
+test("login and browse visits tell the source browser their purpose, so it saves the page they end on", () => {
+  const api = read("src/api/sourceBrowser.ts");
+  assert.match(api, /purpose: options\.purpose/);
+  assert.match(api, /sites: sourceSites\(web\)/);
+  const rust = read("src-tauri/src/source_browser.rs");
+  assert.match(rust, /Some\("login" \| "browse"\)/);
+  assert.match(rust, /"accounts\.google\.com"|"google\.com"/);
+});
