@@ -1,4 +1,4 @@
-import type { ChapterListing } from "../api/types";
+import type { BrowseSource, ChapterListing } from "../api/types";
 import type { BookFileStatus } from "./bookLocker";
 
 /** What the Chapters section of a novel with no chapters says, and what it offers. */
@@ -69,4 +69,33 @@ export function shouldListChapters(input: ChapterListInput): boolean {
   const empty = chapterListEmpty(input);
   if (empty == null || empty.kind === "localFile" || empty.kind === "cloudFile" || empty.kind === "keptFile" || empty.kind === "loading" || input.askFailed) return false;
   return input.listing == null || empty.kind === "notFetched";
+}
+
+/**
+ * What a failed chapter list offers beside Try again, for a source with a website: Sign in when the source supports
+ * signing in (Z-Library's "Book redirected away. Open Z-Library in the source browser and sign in."), else the novel's
+ * page in the source browser, where the user can pass a check or see what the site says. Either way the list is asked
+ * again once the browser window saves and closes. Null for any other empty state, or a source with no website.
+ */
+export type ChapterFailureAction = { kind: "signIn" } | { kind: "openBrowser"; url: string };
+
+export function chapterFailureAction(
+  empty: ChapterListEmpty | null,
+  source: Pick<BrowseSource, "web"> | null | undefined,
+  webUrl: string | null | undefined,
+): ChapterFailureAction | null {
+  const web = source?.web;
+  if (empty?.kind !== "failed" || !web) return null;
+  if (web.loginUrl) return { kind: "signIn" };
+  const page = webUrl && /^https?:\/\//i.test(webUrl) ? webUrl : web.baseUrl;
+  return /^https?:\/\//i.test(page) ? { kind: "openBrowser", url: page } : null;
+}
+
+/**
+ * Whether a source browser window that just reported back should ask for the failed list again: only once it closed
+ * (a save on demand keeps it open), only when this page opened it ([pending] is the novel it was opened for), and only
+ * while that novel is still the open one.
+ */
+export function shouldRetryAfterBrowser(event: { closed: boolean }, pending: string | null, current: string): boolean {
+  return event.closed && pending != null && pending === current;
 }

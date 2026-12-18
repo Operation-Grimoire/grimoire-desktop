@@ -3,12 +3,9 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
-import io.grimoire.api.network.SourceHttpPlatform
-import io.grimoire.api.network.SourceNetwork
 import io.grimoire.api.source.SourceInfo
 import io.grimoire.api.source.http.HttpSource
 import io.grimoire.reading.NovelKey
-import okhttp3.CookieJar
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -52,10 +49,7 @@ class SourcePageUrlTest {
     @Test
     fun theBaseUrlTheSourceRunsWithWinsOverTheDeclaredOne() {
         // An HttpSource builds its client from the host's platform. No other test installs one.
-        SourceNetwork.install(object : SourceHttpPlatform {
-            override val cookieJar = CookieJar.NO_COOKIES
-            override val userAgent = "Test"
-        })
+        installTestSourceNetwork()
         assertEquals("https://mirror.example.org/novel/a", sourcePageUrl(7, "/novel/a", sourceWeb(MirrorSource())))
     }
 

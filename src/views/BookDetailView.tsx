@@ -38,6 +38,7 @@ import {
   Square,
   Star,
   Trash2,
+  LogIn,
   TriangleAlert,
   WifiOff,
   X,
@@ -60,10 +61,10 @@ import { NovelUpdatesSection } from "../components/NovelUpdatesSection";
 import { ShareNovelModal } from "../components/ShareNovelModal";
 import { OptionSelect } from "../components/OptionSelect";
 import { useToast } from "../components/Toast";
-import { openSourceBrowser } from "../api/sourceBrowser";
+import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
-import { sourcePage } from "../utils/sourcePage";
-import { chapterListEmpty, shouldListChapters, type ChapterListEmpty } from "../utils/chapterListing";
+import { sourcePage, sourceSites } from "../utils/sourcePage";
+import { chapterFailureAction, chapterListEmpty, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -325,6 +326,21 @@ export function BookDetailView({
     if (askForList) askForChapters(false);
     // The engine ignores a repeated ask; the dependencies only keep from sending one on every state change.
   }, [askForList, bookIdentity]);
+  // A failed list's Sign in or Open in browser window asks for the list again once that window saved and closed,
+  // while the same novel is still open.
+  const retryAfterBrowser = useRef<string | null>(null);
+  const latestRetry = useRef({ identity: bookIdentity, ask: askForChapters });
+  latestRetry.current = { identity: bookIdentity, ask: askForChapters };
+  useEffect(
+    () =>
+      onSourceBrowserClosed((event) => {
+        if (!event.closed) return;
+        const pending = retryAfterBrowser.current;
+        retryAfterBrowser.current = null;
+        if (shouldRetryAfterBrowser(event, pending, latestRetry.current.identity)) latestRetry.current.ask(true);
+      }),
+    [],
+  );
 
   if (!book) return null;
 
@@ -354,6 +370,21 @@ export function BookDetailView({
   const webWindow = webPage?.browser;
   const openWebWindow = () => {
     if (webWindow) openSourceBrowser(webWindow).catch((err) => showToast(String(err), "error"));
+  };
+  const failureAction = chapterFailureAction(listEmpty, sourceInfo, book.webUrl);
+  const failureWeb = sourceInfo?.web;
+  const openFailureBrowser = () => {
+    if (!failureAction || !sourceInfo || !failureWeb) return;
+    const options =
+      failureAction.kind === "signIn"
+        ? sourceLoginOptions(sourceInfo)
+        : { url: failureAction.url, title: book.novel.title, sites: sourceSites(failureWeb), purpose: "browse" as const, label: sourceInfo.name };
+    if (!options) return;
+    retryAfterBrowser.current = bookIdentity;
+    openSourceBrowser(options).catch((err) => {
+      retryAfterBrowser.current = null;
+      showToast(String(err), "error");
+    });
   };
   const canMigrate = !isLocal && state.sources.some((s) => s.sourceId !== book.sourceId);
   const refreshing = state.busy || Boolean(book.chapterListing?.loading);
@@ -1152,6 +1183,15 @@ export function BookDetailView({
               <ChapterListEmptyState
                 empty={listEmpty}
                 onRetry={() => askForChapters(true)}
+                secondary={
+                  failureAction
+                    ? {
+                        label: t(failureAction.kind === "signIn" ? "webMenu.logIn" : "detail.openInBrowserWindow"),
+                        signIn: failureAction.kind === "signIn",
+                        run: openFailureBrowser,
+                      }
+                    : undefined
+                }
                 offline={state.offline}
                 onDownload={lockerAction === "download" ? () => bookFileRequest("bookLockerDownload") : undefined}
                 // A file kept here opens through the same request: the sidecar reads it instead of downloading.
@@ -1659,9 +1699,12 @@ function ChapterListEmptyState({
   onDownload,
   onOpenKept,
   offline,
+  secondary,
 }: {
   empty: ChapterListEmpty;
   onRetry: () => void;
+  /** Beside Try again on a failed list: sign in, or open the novel's page, in the source browser. */
+  secondary?: { label: string; signIn: boolean; run: () => void };
   onImport: () => void;
   /** Download from cloud, when the empty state is a file in the Book Locker that can be fetched now. */
   onDownload?: () => void;
@@ -1757,7 +1800,20 @@ function ChapterListEmptyState({
       </div>
       <h3 className="mt-3.5 text-[14px] font-semibold text-[var(--text-primary)]">{title}</h3>
       <p className="mt-1.5 max-w-[380px] text-[13px] leading-relaxed text-[var(--text-secondary)]">{body}</p>
-      {action && (
+      {action && empty.kind === "failed" ? (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <Button variant="primary" onClick={action.run}>
+            <RefreshCw />
+            {action.label}
+          </Button>
+          {secondary && (
+            <Button variant="secondary" onClick={secondary.run}>
+              {secondary.signIn ? <LogIn /> : <Globe />}
+              {secondary.label}
+            </Button>
+          )}
+        </div>
+      ) : action && (
         <button
           type="button"
           onClick={action.run}

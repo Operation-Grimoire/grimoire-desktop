@@ -1,5 +1,13 @@
-import type { BrowseSource } from "../api/types";
+import type { BrowseSource, SourceWeb } from "../api/types";
 import type { openSourceBrowser } from "../api/sourceBrowser";
+
+/** The source browser's cap on sites per visit (`MAX_SITES` in `source_browser.rs`). */
+const MAX_SITES = 8;
+
+/** Every site whose cookies belong to the source: the mirror it is on now first, then its other mirrors. */
+export function sourceSites(web: Pick<SourceWeb, "site" | "mirrorSites">): string[] {
+  return [...new Set([web.site, ...(web.mirrorSites ?? [])])].slice(0, MAX_SITES);
+}
 
 export interface SourcePage {
   /** Absolute http(s) address, safe to open or copy. */
@@ -21,6 +29,9 @@ export function sourcePage(
   const site = source?.web?.site;
   return {
     url: webUrl,
-    browser: source && site ? { url: webUrl, title, sites: [site], purpose: "browse", label: source.name } : null,
+    browser:
+      source?.web && site
+        ? { url: webUrl, title, sites: sourceSites(source.web), purpose: "browse", label: source.name }
+        : null,
   };
 }

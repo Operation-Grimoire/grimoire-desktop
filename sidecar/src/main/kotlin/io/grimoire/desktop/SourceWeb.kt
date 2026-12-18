@@ -2,11 +2,16 @@ package io.grimoire.desktop
 
 import io.grimoire.api.source.Source
 import io.grimoire.api.source.SourceInfo
+import io.grimoire.api.source.feature.MultiHostSource
 import io.grimoire.api.source.feature.WebViewLoginSource
 import io.grimoire.api.source.http.HttpSource
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** The website behind a source, for the source browser (login, Cloudflare) and Clear cookies. */
+/**
+ * The website behind a source, for the source browser (login, Cloudflare) and Clear cookies. A mirrored source moves to
+ * another mirror while it runs, so this is read from the live source each time the window's state is built (see
+ * [refreshSourceWebs]), never kept from when the source loaded.
+ */
 data class SourceWeb(
     val baseUrl: String,
     /** Registrable domain whose cookies belong to this source, e.g. `example.com`. */
@@ -15,10 +20,39 @@ data class SourceWeb(
     val loginUrl: String? = null,
     /** Reaching a URL containing this ends the login; null means the user closes the browser. */
     val loginSuccessUrl: String? = null,
-)
+    /**
+     * The other mirrors a [MultiHostSource] declares, as registrable domains, most-preferred first and without [site].
+     * A sign-in or browser check on any of them belongs to this source. Only what the source declares counts: where a
+     * request or a browser window was redirected to can be a CDN, a file host or a site the user followed a link to.
+     */
+    val mirrorSites: List<String> = emptyList(),
+) {
+    /** [site] first, then [mirrorSites]: every site whose cookies belong to this source. */
+    val sites: List<String> get() = listOf(site) + mirrorSites
+}
+
+/** At most this many sites per source, the source browser's own cap (`MAX_SITES` in `source_browser.rs`). */
+internal const val MAX_SOURCE_SITES = 8
 
 /** Reads [source]'s website. Extension getters can fail; such a source simply has no website here. */
 fun sourceWeb(source: Source): SourceWeb? {
+    val web = sourceWebOf(source) ?: return null
+    val declared = (source as? MultiHostSource)?.let { multi -> guarded { multi.hosts }.orEmpty().mapNotNull { siteOf(it) } }.orEmpty()
+    val mirrors = declared.filter { it != web.site }.distinct().take(MAX_SOURCE_SITES - 1)
+    return if (mirrors.isEmpty()) web else web.copy(mirrorSites = mirrors)
+}
+
+/**
+ * [sources] with each website read again from the live source ([lookup] finds it), so a mirrored source that rotated
+ * to another mirror opens and signs in on that one. A source that is no longer loaded keeps what it had.
+ */
+internal fun refreshSourceWebs(sources: List<BrowseSource>, lookup: (Long) -> Source?): List<BrowseSource> = sources.map { browse ->
+    val live = lookup(browse.sourceId) ?: return@map browse
+    val web = sourceWeb(live)
+    if (web == browse.web) browse else browse.copy(web = web)
+}
+
+private fun sourceWebOf(source: Source): SourceWeb? {
     val declared = guarded { (source as? HttpSource)?.baseUrl }
         ?: guarded { source.javaClass.getAnnotation(SourceInfo::class.java)?.baseUrl }
     val base = webUrl(declared) ?: return null

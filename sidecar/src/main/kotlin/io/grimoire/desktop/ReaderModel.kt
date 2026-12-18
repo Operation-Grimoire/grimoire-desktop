@@ -426,6 +426,8 @@ class ReaderModel(
             includeHidden = canSeeHidden,
         )
         val withQueue = snapshot.copy(
+            // A mirrored source may have moved to another mirror since the list was built.
+            sources = liveSources(snapshot.sources),
             downloadQueue = queue,
             downloads = downloads,
             chapterDownload = download,
@@ -568,6 +570,10 @@ class ReaderModel(
     private fun extensionFor(sourceId: Long?): LocalExtension? = sourceId?.let { id ->
         installed.values.firstOrNull { it.sourceId == id } ?: sessionExtension?.takeIf { it.sourceId == id }
     }
+
+    /** [sources] with each website read from the live source: the mirror it is on now, and its other mirrors. */
+    internal fun liveSources(sources: List<BrowseSource> = state.value.sources): List<BrowseSource> =
+        refreshSourceWebs(sources) { extensionFor(it)?.source }
 
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
