@@ -317,3 +317,16 @@ test("ElevenLabs guidance names the actual Settings and Read aloud entries in ev
     }
   }
 });
+
+test("every Book Locker string is translated in every language, with its placeholders", () => {
+  const keys = Object.keys(en).filter((k) => k.startsWith("bookLocker."));
+  assert.ok(keys.length >= 20);
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, "locales", `${code}.json`));
+    for (const key of keys) {
+      const text = catalog[key];
+      assert.ok(typeof text === "string" && text.trim(), `${code} ${key}`);
+      assert.deepEqual(placeholdersOf(text).sort(), placeholdersOf(en[key]).sort(), `${code} ${key}`);
+    }
+  }
+});

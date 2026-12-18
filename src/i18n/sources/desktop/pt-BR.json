@@ -268,5 +268,15 @@
   "hidden.pinRemoved": "PIN removido. As estantes ocultas continuam ocultas.",
   "library.pinDigits": "Use de 4 a 8 dígitos para o PIN das estantes ocultas",
   "library.pinCreateHint": "Escolha de 4 a 8 dígitos e confirme. Um PIN esquecido não pode ser recuperado.",
-  "library.pinPlaceholder": "PIN (4–8 dígitos)"
+  "library.pinPlaceholder": "PIN (4–8 dígitos)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "No seu Book Locker",
+  "bookLocker.download": "Baixar da nuvem",
+  "bookLocker.deleting": "Excluindo da nuvem…",
+  "bookLocker.delete": "Excluir da nuvem",
+  "bookLocker.deleteTitle": "Excluir da nuvem?",
+  "bookLocker.unreadable": "Este computador não consegue abrir este arquivo",
+  "bookLocker.badge": "Somente na nuvem",
+  "bookLocker.usage": "Book Locker: {used} de {limit}",
+  "bookLocker.fullHint": "Exclua livros da nuvem para liberar espaço ou gerencie sua conta."
 }

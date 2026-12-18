@@ -265,5 +265,15 @@
   "hidden.pinRemoved": "PIN 碼已移除。隱藏書架仍保持隱藏。",
   "library.pinDigits": "隱藏書架 PIN 碼請使用 4 到 8 位數字",
   "library.pinCreateHint": "請選擇 4–8 位數字並確認。忘記的 PIN 碼無法找回。",
-  "library.pinPlaceholder": "PIN 碼（4–8 位數字）"
+  "library.pinPlaceholder": "PIN 碼（4–8 位數字）",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "在你的 Book Locker 中",
+  "bookLocker.download": "從雲端下載",
+  "bookLocker.deleting": "正在從雲端刪除…",
+  "bookLocker.delete": "從雲端刪除",
+  "bookLocker.deleteTitle": "要從雲端刪除嗎？",
+  "bookLocker.unreadable": "這台電腦無法開啟此檔案",
+  "bookLocker.badge": "僅在雲端",
+  "bookLocker.usage": "Book Locker：已用 {used}，共 {limit}",
+  "bookLocker.fullHint": "從雲端刪除書籍以釋放空間，或管理你的帳戶。"
 }

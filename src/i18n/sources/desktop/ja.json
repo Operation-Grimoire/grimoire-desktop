@@ -265,5 +265,15 @@
   "hidden.pinRemoved": "PIN を削除しました。非表示の棚は非表示のままです。",
   "library.pinDigits": "非表示の棚の PIN には 4〜8 桁の数字を使ってください",
   "library.pinCreateHint": "4〜8 桁の数字を選んで確認してください。忘れた PIN は復元できません。",
-  "library.pinPlaceholder": "PIN（4〜8 桁）"
+  "library.pinPlaceholder": "PIN（4〜8 桁）",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "Book Locker 内",
+  "bookLocker.download": "クラウドからダウンロード",
+  "bookLocker.deleting": "クラウドから削除しています…",
+  "bookLocker.delete": "クラウドから削除",
+  "bookLocker.deleteTitle": "クラウドから削除しますか？",
+  "bookLocker.unreadable": "このコンピューターではこのファイルを開けません",
+  "bookLocker.badge": "クラウドのみ",
+  "bookLocker.usage": "Book Locker: {used} / {limit}",
+  "bookLocker.fullHint": "クラウドから本を削除して空き容量を増やすか、アカウントを管理してください。"
 }

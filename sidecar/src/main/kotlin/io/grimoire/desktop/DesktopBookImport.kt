@@ -6,6 +6,8 @@ import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.LocalBookFormat
+import io.grimoire.reading.sync.LocalBooks
 import io.grimoire.reading.sync.SyncIds
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
@@ -72,8 +74,9 @@ internal class ImportedBook(
  * fragment is. A spine document no table-of-contents entry points to uses its own path. A TXT file
  * has no table of contents, so its chapters stay numbered from 1.
  *
- * Imported books are not synced yet. [syncNovelId] and [syncChapterId] are the ids they will have, so
- * nothing stored has to change when they are.
+ * Imported books keyed this way sync under [SYNC_SOURCE_ID] ([LocalBooks.SOURCE_ID]), as on Android, and
+ * their files go to the Book Locker ([DesktopBookLocker]). [wireSource] and [localSource] map the source
+ * between this library and the service; [syncNovelId] and [syncChapterId] are the ids they sync under.
  */
 internal object ImportedBookIdentity {
     /** The source of an imported book in sync ids, on every platform. In the library here it is [ANDROID_LOCAL_SOURCE_ID]. */
@@ -90,18 +93,51 @@ internal object ImportedBookIdentity {
 
     fun isLegacy(url: String) = legacy.matches(url)
 
-    /** The sync id of an imported EPUB, or null for any other book. */
-    fun syncNovelId(novel: NovelKey): String? = novel.takeIf { it.sourceId == ANDROID_LOCAL_SOURCE_ID && it.url.startsWith("epub:") }
-        ?.let { sha256(it.url) }?.let { SyncIds.epubNovelId(SYNC_SOURCE_ID, it) }
+    /**
+     * The source of a book on the service: [SYNC_SOURCE_ID] for an imported book keyed by its file, the
+     * book's own for any other. Null for an imported book with an older key, which stays on this computer.
+     */
+    fun wireSource(key: NovelKey): Long? = when {
+        key.sourceId != ANDROID_LOCAL_SOURCE_ID -> key.sourceId
+        LocalBooks.parse(key.url) != null -> SYNC_SOURCE_ID
+        else -> null
+    }
 
     /**
-     * The sync id of an imported EPUB's chapter. Null for one that has only a number: its book was
-     * imported before schema 10, and gets its chapters' names when the same file is imported again.
+     * The source here of a novel the service holds under [sourceId]: the local one for an imported book
+     * keyed by its file. Null for one this library cannot hold: another negative source, the local source
+     * itself on the wire, or an imported book under a key this version does not read.
+     */
+    fun localSource(sourceId: Long, novelUrl: String): Long? = when {
+        sourceId == SYNC_SOURCE_ID -> ANDROID_LOCAL_SOURCE_ID.takeIf { LocalBooks.parse(novelUrl) != null }
+        sourceId <= ANDROID_LOCAL_SOURCE_ID -> null
+        else -> sourceId
+    }
+
+    /** The key an imported book keyed by its file has here, or null when [novelUrl] is not one. */
+    fun localKey(novelUrl: String): NovelKey? = LocalBooks.parse(novelUrl)?.let { NovelKey(ANDROID_LOCAL_SOURCE_ID, novelUrl) }
+
+    /** The sync id of an imported book keyed by its file (EPUB or TXT), or null for any other book. */
+    fun syncNovelId(novel: NovelKey): String? =
+        novel.takeIf { it.sourceId == ANDROID_LOCAL_SOURCE_ID }?.let { LocalBooks.parse(it.url) }?.novelId
+
+    /**
+     * The sync id of an imported book's chapter. An EPUB chapter is named by its place in the book; one
+     * that has only a number has none: its book was imported before schema 10, and gets its chapters'
+     * names when the same file is imported again. A TXT chapter is its number from 1.
      */
     fun syncChapterId(chapter: ChapterKey): String? {
-        val id = chapterId(chapter.novel.url, chapter.url)?.takeUnless(NUMBER::matches) ?: return null
-        return syncNovelId(chapter.novel)?.let { SyncIds.epubChapterId(it, chapter.novel.url, "", id) }
+        val book = chapter.novel.takeIf { it.sourceId == ANDROID_LOCAL_SOURCE_ID }?.let { LocalBooks.parse(it.url) } ?: return null
+        val id = chapterId(chapter.novel.url, chapter.url) ?: return null
+        return when (book.format) {
+            LocalBookFormat.EPUB -> id.takeUnless(NUMBER::matches)?.let { SyncIds.epubChapterId(book.novelId, chapter.novel.url, "", it) }
+            LocalBookFormat.TXT -> id.takeIf(NUMBER::matches)?.let { SyncIds.chapterId(book.novelId, chapter.url) }
+        }
     }
+
+    /** Whether the chapter at [chapterUrl] of [novel] syncs: any of a source, and an imported book's that has a sync id. */
+    fun syncsChapter(novel: NovelKey, chapterUrl: String): Boolean =
+        novel.sourceId != ANDROID_LOCAL_SOURCE_ID || syncChapterId(ChapterKey(novel, chapterUrl)) != null
 
     /** The part of a chapter's URL that names it inside the book, or null when the chapter is not [novelUrl]'s. */
     private fun chapterId(novelUrl: String, chapterUrl: String): String? =
@@ -131,19 +167,34 @@ internal object ImportedBookIdentity {
 
 private const val MAX_BOOK_BYTES = 32 * 1024 * 1024
 private const val MAX_COVER_BYTES = 96 * 1024
-private val chapterHeading = Regex(
-    """^(?:Chapter[\t ]+(?:[0-9]+|[IVXLCDM]+)(?:\b.*)?|第[0-9零〇一二三四五六七八九十百千两]+[章节回卷話话].*)$""",
+/**
+ * A line that starts a chapter of a TXT file: Android's `TxtParser` rule, so a file imported on either
+ * platform splits into the same chapters, `<novel URL>/<n>` from 1, and its read state syncs.
+ */
+private val englishHeading = Regex(
+    "^Chapter[\\t ]+(?:[0-9]+|[IVXLCDM]+)(?:[\\t]*[:.\\-–—][\\t ]*.*|[\\t ]+.*)?$",
     RegexOption.IGNORE_CASE,
 )
+private val cjkHeading = Regex("^第[0-9零〇一二三四五六七八九十百千两]+[章节回卷話话].*$")
+private const val MAX_HEADING_LENGTH = 120
 
-internal fun parseLocalBook(path: Path): ImportedBook {
+internal fun isTxtChapterHeading(line: String) =
+    line.length <= MAX_HEADING_LENGTH && (englishHeading.matches(line) || cjkHeading.matches(line))
+
+/**
+ * Reads the EPUB or TXT file at [path]. [originalName] is the name the file was imported under, when
+ * [path] is not it, such as a copy a download from the Book Locker put among the originals: a book with
+ * no title of its own takes its name.
+ */
+internal fun parseLocalBook(path: Path, originalName: String? = null): ImportedBook {
     val fileName = path.fileName.toString()
     val extension = fileName.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
     require(extension == "epub" || extension == "txt") { "Choose an EPUB or TXT file" }
     require(Files.isRegularFile(path) && Files.size(path) in 1L..MAX_BOOK_BYTES.toLong()) {
         "Book files must be between 1 byte and 32 MB"
     }
-    val fallback = fileName.substringBeforeLast('.').ifBlank { "Imported book" }
+    val fallback = (originalName ?: fileName).substringAfterLast('/').substringAfterLast('\\')
+        .substringBeforeLast('.').trim().ifBlank { "Imported book" }
     val bytes = Files.newInputStream(path).use { it.readLimited(MAX_BOOK_BYTES) }
     val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
     val url = ImportedBookIdentity.novelUrl(extension, hash)
@@ -187,13 +238,8 @@ private fun localNovel(url: String, title: String, lang: String = "", author: St
     Novel(url, title, languageOf(lang), author = author, thumbnailUrl = cover, status = NovelStatus.COMPLETED, initialized = true)
 
 private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, List<ImportedChapter>> {
-    val text = when {
-        bytes.size >= 2 && (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ||
-            bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) -> bytes.toString(Charsets.UTF_16)
-        else -> runCatching {
-            Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-        }.getOrElse { bytes.toString(Charsets.ISO_8859_1) }
-    }.removePrefix("\uFEFF")
+    // As Android's TxtParser: the charset from a sample, a byte-order mark taken off the first line only.
+    val text = String(bytes, txtCharset(bytes))
     val chapters = mutableListOf<ImportedChapter>()
     val pages = mutableListOf<PageContent>()
     val paragraph = StringBuilder()
@@ -207,22 +253,73 @@ private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, L
         if (pages.isNotEmpty()) chapters += ImportedChapter(heading, pages.toList(), "${chapters.size + 1}")
         pages.clear()
     }
+    var first = true
     text.lineSequence().forEach { raw ->
-        val line = raw.trim()
+        val content = if (first) raw.removePrefix("\uFEFF") else raw
+        first = false
+        val line = content.trim()
         when {
             line.isEmpty() -> flushParagraph()
-            line.length <= 120 && chapterHeading.matches(line) -> {
+            isTxtChapterHeading(line) -> {
                 finishChapter()
                 heading = line
             }
             else -> {
                 if (paragraph.isNotEmpty()) paragraph.append('\n')
-                paragraph.append(raw)
+                paragraph.append(content)
             }
         }
     }
     finishChapter()
     return localNovel(url, title) to chapters
+}
+
+private const val TXT_SAMPLE_BYTES = 64 * 1024
+
+/**
+ * The charset of a TXT file, as Android's `TxtEncodingDetector` reckons it: a byte-order mark, else
+ * UTF-8 when the sample decodes as such, else Shift_JIS, GB18030 or windows-1252 by what the sample
+ * holds. The sample is up to 64 KiB from the first byte that is not ASCII (from the start, with a mark).
+ */
+internal fun txtCharset(bytes: ByteArray): java.nio.charset.Charset {
+    fun starts(vararg prefix: Int) = bytes.size >= prefix.size && prefix.indices.all { bytes[it] == prefix[it].toByte() }
+    require(!starts(0xFF, 0xFE, 0x00, 0x00) && !starts(0x00, 0x00, 0xFE, 0xFF)) { "UTF-32 TXT files are not supported" }
+    when {
+        starts(0xEF, 0xBB, 0xBF) -> return Charsets.UTF_8
+        starts(0xFF, 0xFE) -> return Charsets.UTF_16LE
+        starts(0xFE, 0xFF) -> return Charsets.UTF_16BE
+    }
+    val from = bytes.indexOfFirst { it.toInt() and 0x80 != 0 }
+    if (from < 0) return Charsets.UTF_8
+    val end = minOf(bytes.size, from + TXT_SAMPLE_BYTES)
+    val sample = bytes.copyOfRange(from, end)
+    val complete = end == bytes.size
+    fun decode(charset: java.nio.charset.Charset): String? {
+        val decoder = charset.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+        val out = java.nio.CharBuffer.allocate(sample.size.coerceAtLeast(1))
+        return try {
+            val result = decoder.decode(java.nio.ByteBuffer.wrap(sample), out, complete)
+            if (result.isError) null else out.flip().toString()
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            null
+        }
+    }
+    if (decode(Charsets.UTF_8) != null) return Charsets.UTF_8
+    fun String.kana() = count { it in '\u3040'..'\u309F' || it in '\u30A0'..'\u30FF' }
+    fun String.strongCjk(): Boolean {
+        val cjk = count { it in '\u4E00'..'\u9FFF' }
+        val latin = count { it in 'A'..'Z' || it in 'a'..'z' || it in '\u00C0'..'\u00FF' }
+        return cjk >= 2 && cjk * 4 >= latin
+    }
+    val shiftJis = java.nio.charset.Charset.forName("Shift_JIS")
+    val gb18030 = java.nio.charset.Charset.forName("GB18030")
+    val asShiftJis = decode(shiftJis)
+    if (asShiftJis != null && asShiftJis.kana() >= 2) return shiftJis
+    if (decode(gb18030)?.strongCjk() == true) return gb18030
+    if (asShiftJis?.strongCjk() == true) return shiftJis
+    return java.nio.charset.Charset.forName("windows-1252")
 }
 
 private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, List<ImportedChapter>, List<String?>> = ZipFile(path.toFile()).use { zip ->

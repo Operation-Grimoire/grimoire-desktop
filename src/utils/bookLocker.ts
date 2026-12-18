@@ -1,0 +1,144 @@
+import type { MessageKey } from "../i18n/en.ts";
+
+/** Why a Book Locker request for one book did not happen, as the sidecar names it. */
+export type BookFileProblem =
+  | "tooLarge"
+  | "storageFull"
+  | "blocked"
+  | "unavailable"
+  | "notFound"
+  | "damaged"
+  | "unreadable"
+  | "failed";
+
+/** One imported book's original file: on this computer, in the account's Book Locker, or both. */
+export interface BookLockerFile {
+  local: boolean;
+  inCloud: boolean;
+  size?: number;
+  /** Deleted from the cloud on purpose: it is not uploaded again by itself. */
+  keptLocal: boolean;
+  transfer?: "uploading" | "downloading" | "deleting";
+  problem?: BookFileProblem;
+  /** The problem came from an upload (true) or a download or delete (false). */
+  upload?: boolean;
+}
+
+/** The signed-in account's Book Locker, as the sidecar projects it. Absent while signed out. */
+export interface BookLocker {
+  /** Unknown until the account was read once. */
+  enabled?: boolean;
+  bookBytes?: number;
+  limitBytes?: number;
+  maxFileBytes: number;
+  /** Every imported book, by novel URL (`epub:sha256:…` or `txt:sha256:…`). */
+  files: Record<string, BookLockerFile>;
+}
+
+/** What the Book Locker line of one imported book says. */
+export type BookFileStatus =
+  | { kind: "uploading" | "downloading" | "deleting" }
+  | { kind: "failed"; problem: BookFileProblem; upload: boolean }
+  /** Only in the cloud: Download from cloud brings it here. */
+  | { kind: "cloudOnly" }
+  /** Here and in the cloud: Delete from cloud is offered. */
+  | { kind: "saved" }
+  /** Here only, after Delete from cloud; Upload to Book Locker sends it again. */
+  | { kind: "keptLocal" }
+  /** Here only, and the next sync uploads it. */
+  | { kind: "waiting" }
+  /** Here only, and the account's Book Locker is off. */
+  | { kind: "notUploaded" }
+  /** Neither here nor in the cloud: only importing the file again brings the chapters back. */
+  | { kind: "missing" };
+
+export function bookFileStatus(locker: BookLocker, file: BookLockerFile): BookFileStatus {
+  if (file.transfer) return { kind: file.transfer };
+  if (file.problem) return { kind: "failed", problem: file.problem, upload: Boolean(file.upload) };
+  if (file.inCloud) return file.local ? { kind: "saved" } : { kind: "cloudOnly" };
+  if (!file.local) return { kind: "missing" };
+  if (file.keptLocal) return { kind: "keptLocal" };
+  if (locker.enabled === false) return { kind: "notUploaded" };
+  if (file.size != null && file.size > locker.maxFileBytes) return { kind: "failed", problem: "tooLarge", upload: true };
+  return { kind: "waiting" };
+}
+
+/** The file of one book, when someone is signed in and the book is an imported one. */
+export function bookLockerFile(locker: BookLocker | undefined | null, novelUrl: string): BookLockerFile | null {
+  return locker?.files?.[novelUrl] ?? null;
+}
+
+export function bookFileProblemKey(problem: BookFileProblem): MessageKey {
+  switch (problem) {
+    case "tooLarge": return "bookLocker.tooLarge";
+    case "storageFull": return "bookLocker.full";
+    case "blocked": return "bookLocker.blocked";
+    case "unavailable": return "bookLocker.unavailable";
+    case "notFound": return "bookLocker.notFound";
+    case "damaged": return "bookLocker.damaged";
+    case "unreadable": return "bookLocker.unreadable";
+    default: return "bookLocker.failed";
+  }
+}
+
+export function bookFileStatusKey(status: BookFileStatus): MessageKey | null {
+  switch (status.kind) {
+    case "uploading": return "bookLocker.uploading";
+    case "downloading": return "bookLocker.downloading";
+    case "deleting": return "bookLocker.deleting";
+    case "failed": return bookFileProblemKey(status.problem);
+    case "cloudOnly": return "bookLocker.cloudOnly";
+    case "saved": return "bookLocker.saved";
+    case "keptLocal": return "bookLocker.keptLocal";
+    case "waiting": return "bookLocker.waiting";
+    case "notUploaded": return "bookLocker.notUploaded";
+    case "missing": return null;
+  }
+}
+
+/**
+ * What a book's Book Locker line offers. A failed download can be tried again while the file is still
+ * in the cloud; a failed upload or a deliberately local book can be sent again, except a file that is
+ * too large or one the Book Locker refuses.
+ */
+export function bookFileAction(status: BookFileStatus, file: BookLockerFile): "download" | "uploadAgain" | null {
+  switch (status.kind) {
+    case "cloudOnly": return "download";
+    case "keptLocal": return "uploadAgain";
+    case "failed":
+      if (status.problem === "tooLarge" || status.problem === "blocked" || status.problem === "unreadable") return null;
+      if (!status.upload && file.inCloud && !file.local) return "download";
+      return file.local ? "uploadAgain" : null;
+    default: return null;
+  }
+}
+
+/** Book Locker: 12.4 MB of 1 GB — the account's usage, when it is on and both numbers are known. */
+export function bookLockerUsage(locker: BookLocker | undefined | null): { used: number; limit: number } | null {
+  if (!locker?.enabled || locker.bookBytes == null || locker.limitBytes == null || locker.limitBytes <= 0) return null;
+  return { used: locker.bookBytes, limit: locker.limitBytes };
+}
+
+/** Whether the Book Locker is full: a refused upload said so, or the next book would not fit. */
+export function bookLockerFull(locker: BookLocker | undefined | null): boolean {
+  if (!locker?.enabled) return false;
+  if (Object.values(locker.files ?? {}).some((f) => f.problem === "storageFull")) return true;
+  return locker.bookBytes != null && locker.limitBytes != null && locker.bookBytes >= locker.limitBytes;
+}
+
+const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
+
+/** Decimal units, as the account page and the 100 MB file limit use them. */
+export function formatBytes(bytes: number, lang: string): string {
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  const digitsOf = (v: number, u: number) => (u === 0 || v >= 100 ? 0 : 1);
+  // Also when rounding reaches the next unit: 999.99 MB is 1 GB, never 1,000 MB.
+  while (unit < UNITS.length - 1 && Number(value.toFixed(digitsOf(value, unit))) >= 1000) {
+    value /= 1000;
+    unit++;
+  }
+  const digits = digitsOf(value, unit);
+  const number = new Intl.NumberFormat(lang, { maximumFractionDigits: digits }).format(value);
+  return `${number} ${UNITS[unit]}`;
+}

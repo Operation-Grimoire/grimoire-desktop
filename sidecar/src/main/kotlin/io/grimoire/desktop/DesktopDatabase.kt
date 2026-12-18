@@ -91,6 +91,13 @@ internal class DesktopDatabase(
                 // SQL16: the account's hidden-shelf lock in the sync store (reading-core 0.5.0). A store that synced
                 // before pulls every record again, and the lock with them. A store upgraded above already has it.
                 if (oldVersion < 16L) SyncSchema.upgrade(JdbcSyncSql(connection))
+                // SQL17: Book Locker files on the sync store's novels (reading-core 0.6.0), and which imported books this
+                // computer saw in the cloud. A store that synced before pulls every record again, with the files.
+                // Imported books keyed by their file start to sync: the mirror notes them once when its triggers change.
+                if (oldVersion < 17L) {
+                    SyncSchema.upgrade(JdbcSyncSql(connection))
+                    DesktopSyncSchema.create(connection)
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -304,7 +311,7 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 16L
+private const val DESKTOP_SCHEMA_VERSION = 17L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

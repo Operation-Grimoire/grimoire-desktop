@@ -268,5 +268,15 @@
   "hidden.pinRemoved": "PIN entfernt. Ausgeblendete Regale bleiben ausgeblendet.",
   "library.pinDigits": "Verwende 4 bis 8 Ziffern für die PIN deiner ausgeblendeten Regale",
   "library.pinCreateHint": "Wähle 4–8 Ziffern und bestätige sie. Eine vergessene PIN lässt sich nicht wiederherstellen.",
-  "library.pinPlaceholder": "PIN (4–8 Ziffern)"
+  "library.pinPlaceholder": "PIN (4–8 Ziffern)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "In deinem Book Locker",
+  "bookLocker.download": "Aus der Cloud herunterladen",
+  "bookLocker.deleting": "Wird aus der Cloud gelöscht…",
+  "bookLocker.delete": "Aus der Cloud löschen",
+  "bookLocker.deleteTitle": "Aus der Cloud löschen?",
+  "bookLocker.unreadable": "Dieser Computer kann diese Datei nicht öffnen",
+  "bookLocker.badge": "Nur in der Cloud",
+  "bookLocker.usage": "Book Locker: {used} von {limit}",
+  "bookLocker.fullHint": "Lösche Bücher aus der Cloud, um Platz zu schaffen, oder verwalte dein Konto."
 }

@@ -1,4 +1,5 @@
 import type { ChapterListing } from "../api/types";
+import type { BookFileStatus } from "./bookLocker";
 
 /** What the Chapters section of a novel with no chapters says, and what it offers. */
 export type ChapterListEmpty =
@@ -6,6 +7,8 @@ export type ChapterListEmpty =
   | { kind: "loading"; source: string | null }
   /** An imported book whose file is not on this computer. */
   | { kind: "localFile" }
+  /** An imported book whose file is in the account's Book Locker and not on this computer. */
+  | { kind: "cloudFile"; status: BookFileStatus }
   /** The novel's source is not installed here; [source] is what the device that added it called it. */
   | { kind: "sourceMissing"; source: string | null }
   | { kind: "offline" }
@@ -28,6 +31,8 @@ export interface ChapterListInput {
   listing: ChapterListing | null | undefined;
   /** The window's last ask failed before the engine answered. */
   askFailed?: boolean;
+  /** An imported book's file in the Book Locker, while someone is signed in; [inCloud] when only the cloud has it. */
+  bookFile?: { status: BookFileStatus; inCloud: boolean; local: boolean } | null;
 }
 
 /** Imported books have source 0: their chapters come from the file, never from a source. */
@@ -37,7 +42,10 @@ export const isImportedBook = (sourceId: string) => sourceId === "0";
 export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | null {
   const { listing } = input;
   if (input.totalChapters > 0) return null;
-  if (isImportedBook(input.sourceId)) return { kind: "localFile" };
+  if (isImportedBook(input.sourceId)) {
+    const file = input.bookFile;
+    return file?.inCloud && !file.local ? { kind: "cloudFile", status: file.status } : { kind: "localFile" };
+  }
   const source = input.installedSource ?? listing?.sourceName ?? null;
   if (listing?.loading) return { kind: "loading", source };
   if (input.installedSource == null) return { kind: "sourceMissing", source };
@@ -56,6 +64,6 @@ export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | nu
  */
 export function shouldListChapters(input: ChapterListInput): boolean {
   const empty = chapterListEmpty(input);
-  if (empty == null || empty.kind === "localFile" || empty.kind === "loading" || input.askFailed) return false;
+  if (empty == null || empty.kind === "localFile" || empty.kind === "cloudFile" || empty.kind === "loading" || input.askFailed) return false;
   return input.listing == null || empty.kind === "notFetched";
 }

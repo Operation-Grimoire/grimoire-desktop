@@ -268,5 +268,15 @@
   "hidden.pinRemoved": "PIN हटा दिया गया। छिपी शेल्फ़ छिपी रहेंगी।",
   "library.pinDigits": "छिपी शेल्फ़ के PIN के लिए 4 से 8 अंक इस्तेमाल करें",
   "library.pinCreateHint": "4–8 अंक चुनें और उनकी पुष्टि करें। भूला हुआ PIN वापस नहीं पाया जा सकता।",
-  "library.pinPlaceholder": "PIN (4–8 अंक)"
+  "library.pinPlaceholder": "PIN (4–8 अंक)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "आपके Book Locker में",
+  "bookLocker.download": "क्लाउड से डाउनलोड करें",
+  "bookLocker.deleting": "क्लाउड से हटाया जा रहा है…",
+  "bookLocker.delete": "क्लाउड से हटाएँ",
+  "bookLocker.deleteTitle": "क्लाउड से हटाएँ?",
+  "bookLocker.unreadable": "यह कंप्यूटर इस फ़ाइल को नहीं खोल सकता",
+  "bookLocker.badge": "सिर्फ़ क्लाउड में",
+  "bookLocker.usage": "Book Locker: {limit} में से {used}",
+  "bookLocker.fullHint": "जगह खाली करने के लिए क्लाउड से किताबें हटाएँ, या अपना खाता प्रबंधित करें।"
 }

@@ -100,6 +100,8 @@ Sync keeps your library, categories and read state up to date across devices. Wi
 
 **Chapter labels and where to resume.** Each chapter's read state goes with its label: the title and number its source gives it, as the service takes them (a title trimmed and cut to 500 characters, a number from 0 to 1,000,000,000; a blank title or a number out of range, such as the -1 of a chapter with none, is left out). The chapter opened last in each novel goes too, as where to resume it. It comes from the reading history, which records nothing in incognito, so what is read then stays on this computer. What other devices send of these is kept in the sync store and not shown yet, as on Android. A label or a resume that only fills a gap in what sync holds, such as after an update from a version that sent none, waits until a full pull has brought what the account already has.
 
+**Imported books and the Book Locker.** An imported EPUB or TXT book syncs as the same novel as on Android: `epub:sha256:<hex>` or `txt:sha256:<hex>` of its original file, with the same chapter ids, so one book imported on both is one novel with one read state. The original file stays in the data folder's `books/` folder. When the account's Book Locker is on, each sync uploads the original of a book in the library that the cloud does not hold yet (up to 100 MB a file), and another device then lists the book with **Download from cloud**. A download is checked against the file's SHA-256 before the book takes its chapters, and the read state and resume point that already synced apply to it. **Delete from cloud** in the book's menu removes only the cloud copy: the book, its file here and what was read stay, and it is not uploaded again until someone asks. A full Book Locker, a file it refuses, or a Book Locker that is down never holds back the rest of sync; the book says why, and Settings → Account & sync shows the usage when it is known. Books imported before this version keep their place and are uploaded like new ones.
+
 How it works is described in Android's [account sync](https://github.com/Operation-Grimoire/grimoire/blob/master/docs/sync.md). The engine, the store and the service's HTTP API come from `reading-core`. These parts in `sidecar/` are the desktop's own:
 
 | Part | Role |
@@ -109,6 +111,7 @@ How it works is described in Android's [account sync](https://github.com/Operati
 | `SyncScheduler` | When to sync, for as long as someone is signed in, and where sync stands. |
 | `DesktopSyncClient` | Sync for one signed-in account. It has an HTTP client of its own, so no source's cookies or headers reach the service. It sends nothing in offline mode. |
 | `DesktopAccountClient` | The account itself, over the same connection: what it holds, its devices, a copy of its data, and its deletion. |
+| `DesktopBookLocker` | Imported books' original files in the Book Locker: uploads after each sync, downloads, deletion from the cloud, and what each book's file is doing. |
 | `DesktopLibraryMirror` | Notes what changed in the library, and writes what came from other devices to it. |
 | `DesktopSyncDatabase` | Makes a sync transaction a transaction of the library. |
 
@@ -144,6 +147,7 @@ npm run tauri dev
 - Such a session asks no `GET /v1/bootstrap`. `GRIMOIRE_DEV_SYNC_WS_ENDPOINT` (`ws://` or `wss://`, also to this computer, no path) names its nudge socket; without it there is none.
 - The token is read from its file before each request: never from the command line or the environment, and it is never logged. A file that is missing or empty turns sync off.
 - Each install with its own `GRIMOIRE_DATA_DIR` is another device of the same account, `local-dev`.
+- Settings → Account & sync shows the service's address as the account, with its Book Locker. Sign out there stops sync until the app starts again.
 - Without these variables, an install with its own `GRIMOIRE_DATA_DIR` keeps its own Grimoire Cloud sign-in. It never uses, replaces or signs out the installed app's sign-in.
 
 ## Releasing

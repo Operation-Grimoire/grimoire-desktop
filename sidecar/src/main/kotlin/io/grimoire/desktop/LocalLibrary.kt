@@ -463,11 +463,34 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     private val importedOriginals: Path = directory.resolve("books")
 
     /** The kept original file of an imported book, if this computer has it. */
-    @Synchronized internal fun importedOriginal(key: NovelKey): Path? {
+    @Synchronized internal fun importedOriginal(key: NovelKey): Path? = originalPlace(key)?.takeIf(Files::isRegularFile)
+
+    /**
+     * Where the original of the imported book [key] is kept, whether it is here or not: a download from the
+     * Book Locker goes there. Null for a book that is not keyed by its file. The name is the file's hash and
+     * a format this version reads, so it never leaves the folder.
+     */
+    internal fun originalPlace(key: NovelKey): Path? {
         if (key.sourceId != ANDROID_LOCAL_SOURCE_ID) return null
-        val hash = ImportedBookIdentity.sha256(key.url) ?: return null
-        val format = key.url.substringBefore(':')
-        return importedOriginals.resolve("$hash.$format").takeIf(Files::isRegularFile)
+        val book = io.grimoire.reading.sync.LocalBooks.parse(key.url) ?: return null
+        return importedOriginals.resolve("${book.sha256}.${book.format.wire}")
+    }
+
+    /**
+     * Deletes what an import or a download from the Book Locker left half written in the originals folder,
+     * such as when the app was closed during one. Only at a start: otherwise one may be running. A whole
+     * original stays, also one no stored book has any more: the file is the user's (see
+     * [LibraryAccount.replaceLibrary]). Returns how many files went.
+     */
+    @Synchronized internal fun sweepOriginals(): Int {
+        if (!Files.isDirectory(importedOriginals)) return 0
+        var removed = 0
+        Files.list(importedOriginals).use { files -> files.filter(Files::isRegularFile).toList() }.forEach { file ->
+            val name = file.fileName.toString()
+            val partial = name.startsWith(".import-") && name.endsWith(".tmp") || name.startsWith(".") && name.endsWith(".part")
+            if (partial && runCatching { Files.deleteIfExists(file) }.getOrDefault(false)) removed++
+        }
+        return removed
     }
 
     /** Content-addressed, so a file already there is the same file. Written whole or not at all. */
@@ -576,6 +599,43 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             chapters.zip(imported.chapters).forEach { (chapter, parsed) -> insertImportedContent(key, chapter, parsed) }
         }
         return checkNotNull(book(key))
+    }
+
+    /**
+     * Makes the imported book [imported] readable from its original, which a download from the Book Locker
+     * has just put in place ([originalPlace]): its chapters are stored as at import. A book that came from
+     * sync keeps its place in the library, its category, rating and overrides, and the title the other
+     * device gave it; its chapters take the read state sync holds for them, and it resumes at the chapter
+     * sync says another device read last, unless this computer has a place of its own. A book that is
+     * gone meanwhile is stored again outside the library. A book that has its chapters already keeps them.
+     */
+    @Synchronized internal fun importDownloadedBook(imported: ImportedBook, now: Long): SavedBook {
+        if (pendingPositions.isNotEmpty()) flush()
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
+        write(invalidatesPositionEligibility = true) {
+            val stored = book(key)
+            if (stored != null && stored.chapters.isNotEmpty()) return@write
+            val chapters = imported.chapterList()
+            val title = stored?.novel?.title?.takeIf { it.isNotBlank() && it != key.url }
+            val novel = imported.novel.copy(title = title ?: imported.novel.title,
+                author = imported.novel.author ?: stored?.novel?.author)
+            storeBook(key, stored, novel, chapters, now)
+            chapters.zip(imported.chapters).forEach { (chapter, parsed) -> putSourceEpubContent(key, chapter, parsed) }
+            val book = checkNotNull(book(key))
+            val resume = book.resumeChapterUrl ?: book.position?.chapterUrl ?: syncedResume(key, chapters)
+            db.putBook(book.copy(resumeChapterUrl = resume, chaptersIncomplete = false))
+        }
+        return checkNotNull(book(key))
+    }
+
+    /** The chapter of [chapters] sync says the book was read at last, on any device. Null without sync or a resume. */
+    private fun syncedResume(key: NovelKey, chapters: List<Chapter>): String? {
+        val novelId = ImportedBookIdentity.syncNovelId(key) ?: return null
+        val held = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='sync_resumes'") { it.getString(1) }
+        if (held.isEmpty()) return null
+        val chapterId = db.query("SELECT chapterId FROM sync_resumes WHERE id=?", novelId) { it.getString(1) }.firstOrNull()
+            ?: return null
+        return chapters.firstOrNull { ImportedBookIdentity.syncChapterId(ChapterKey(key, it.url)) == chapterId }?.url
     }
 
     /**

@@ -7,6 +7,7 @@ import {
   BookCheck,
   BookX,
   Check,
+  Cloud,
   CheckSquare,
   ChevronDown,
   Download,
@@ -450,6 +451,14 @@ export function LibraryView({
     const type = bookType(book, epubSourceIds);
     if (type === "EPUB") return desktopPrefs.showEpubBadge ? "EPUB" : null;
     return type === "TXT" ? "TXT" : null;
+  };
+
+  // Imported books whose file is only in the account's Book Locker.
+  const lockerFiles = state.cloud?.email ? state.cloud.bookLocker?.files : undefined;
+  const cloudOnly = (book: SavedBook) => {
+    if (book.sourceId !== "0" || !lockerFiles) return false;
+    const file = lockerFiles[book.novelUrl];
+    return Boolean(file?.inCloud && !file.local);
   };
 
   const openBook = (book: SavedBook) =>
@@ -991,6 +1000,7 @@ export function LibraryView({
                   readCount={book.readCount}
                   userRating={desktopPrefs.showRatingBadge ? book.userRating : null}
                   format={formatBadge(book)}
+                  cloudOnly={cloudOnly(book)}
                   selectable={selectMode}
                   selected={isSelected}
                   onClick={() => (selectMode ? toggleBookSelected(book) : openBook(book))}
@@ -1067,6 +1077,12 @@ export function LibraryView({
                     {format && (
                       <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
                         {format}
+                      </span>
+                    )}
+                    {cloudOnly(book) && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                        <Cloud className="h-3 w-3" />
+                        {t("bookLocker.badge")}
                       </span>
                     )}
                     {desktopPrefs.showRatingBadge && book.userRating != null && (

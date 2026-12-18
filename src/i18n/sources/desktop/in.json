@@ -265,5 +265,15 @@
   "hidden.pinRemoved": "PIN dihapus. Rak tersembunyi tetap tersembunyi.",
   "library.pinDigits": "Gunakan 4 hingga 8 digit untuk PIN rak tersembunyi",
   "library.pinCreateHint": "Pilih 4–8 digit dan konfirmasikan. PIN yang terlupa tidak dapat dipulihkan.",
-  "library.pinPlaceholder": "PIN (4–8 digit)"
+  "library.pinPlaceholder": "PIN (4–8 digit)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "Di Book Locker Anda",
+  "bookLocker.download": "Unduh dari cloud",
+  "bookLocker.deleting": "Menghapus dari cloud…",
+  "bookLocker.delete": "Hapus dari cloud",
+  "bookLocker.deleteTitle": "Hapus dari cloud?",
+  "bookLocker.unreadable": "Komputer ini tidak dapat membuka file ini",
+  "bookLocker.badge": "Hanya di cloud",
+  "bookLocker.usage": "Book Locker: {used} dari {limit}",
+  "bookLocker.fullHint": "Hapus buku dari cloud untuk mengosongkan ruang, atau kelola akun Anda."
 }

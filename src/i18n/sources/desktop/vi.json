@@ -265,5 +265,15 @@
   "hidden.pinRemoved": "Đã xóa mã PIN. Các kệ ẩn vẫn bị ẩn.",
   "library.pinDigits": "Dùng 4 đến 8 chữ số cho mã PIN của kệ ẩn",
   "library.pinCreateHint": "Chọn 4–8 chữ số và xác nhận. Không thể khôi phục mã PIN nếu bạn quên.",
-  "library.pinPlaceholder": "Mã PIN (4–8 chữ số)"
+  "library.pinPlaceholder": "Mã PIN (4–8 chữ số)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "Trong Book Locker của bạn",
+  "bookLocker.download": "Tải xuống từ đám mây",
+  "bookLocker.deleting": "Đang xóa khỏi đám mây…",
+  "bookLocker.delete": "Xóa khỏi đám mây",
+  "bookLocker.deleteTitle": "Xóa khỏi đám mây?",
+  "bookLocker.unreadable": "Máy tính này không mở được tệp này",
+  "bookLocker.badge": "Chỉ trên đám mây",
+  "bookLocker.usage": "Book Locker: {used} / {limit}",
+  "bookLocker.fullHint": "Xóa sách khỏi đám mây để giải phóng dung lượng hoặc quản lý tài khoản của bạn."
 }

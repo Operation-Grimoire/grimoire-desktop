@@ -274,5 +274,15 @@
   "hidden.pinRemoved": "PIN-код удалён. Скрытые полки остаются скрытыми.",
   "library.pinDigits": "Используйте от 4 до 8 цифр для PIN-кода скрытых полок",
   "library.pinCreateHint": "Выберите от 4 до 8 цифр и подтвердите их. Забытый PIN-код восстановить нельзя.",
-  "library.pinPlaceholder": "PIN-код (4–8 цифр)"
+  "library.pinPlaceholder": "PIN-код (4–8 цифр)",
+  "bookLocker.title": "Book Locker",
+  "bookLocker.cloudOnlyTitle": "В вашем Book Locker",
+  "bookLocker.download": "Скачать из облака",
+  "bookLocker.deleting": "Удаление из облака…",
+  "bookLocker.delete": "Удалить из облака",
+  "bookLocker.deleteTitle": "Удалить из облака?",
+  "bookLocker.unreadable": "Этот компьютер не может открыть этот файл",
+  "bookLocker.badge": "Только в облаке",
+  "bookLocker.usage": "Book Locker: {used} из {limit}",
+  "bookLocker.fullHint": "Удалите книги из облака, чтобы освободить место, или управляйте аккаунтом."
 }
