@@ -63,7 +63,8 @@ class DesktopHttpPlatform(
             // After redirects this is the address that actually answered, often another mirror.
             val answered = response.request.url.toString()
             val asked = request.url.toString()
-            if (answered != asked) challenges.redirected(asked, answered)
+            // Every answer updates the memory, so an address that stopped redirecting is its own again.
+            challenges.answered(asked, answered)
             if (!response.isSourceBrowserChallenge()) return@Interceptor response
             response.close()
             // The browser check belongs to the host that showed it, so the source browser opens that
@@ -107,9 +108,13 @@ class BrowserChallenges {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > MAX_REDIRECTS
     }
 
-    /** Called by the HTTP stack when a request to [from] was answered by [to] after redirects. */
-    fun redirected(from: String, to: String) = synchronized(lock) {
-        if (from.length <= MAX_URL && to.length <= MAX_URL) redirects[from] = to
+    /** Called by the HTTP stack when a request to [from] was answered by [to], after any redirects. */
+    fun answered(from: String, to: String) = synchronized(lock) {
+        when {
+            from == to -> redirects.remove(from)
+            from.length <= MAX_URL && to.length <= MAX_URL -> redirects[from] = to
+            else -> redirects.remove(from)
+        }
     }
 
     /**
@@ -141,7 +146,8 @@ class BrowserChallenges {
     fun failed(failure: Throwable, retry: () -> Boolean): Boolean {
         val check = generateSequence(failure) { it.cause }.take(8).filterIsInstance<CloudflareException>().firstOrNull()
             ?: return false
-        val url = challengedUrl(check.url)
+        // The HTTP stack's own report already names the address that answered.
+        val url = if (check is BrowserCheckRequired) check.url else challengedUrl(check.url)
         val site = siteOf(url) ?: return true
         synchronized(lock) {
             retryAction = retry

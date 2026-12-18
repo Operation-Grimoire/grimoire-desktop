@@ -124,6 +124,20 @@ class MirrorChallengeTest {
     }
 
     @Test
+    fun aMirrorThatStoppedRedirectingKeepsItsOwnChallenge() {
+        val challenges = platform.challenges
+        challenges.answered(url(mirrorA, "/x"), url(mirrorB, "/x"))
+        // Mirror A now answers itself, and its own page carries the check.
+        challenges.answered(url(mirrorA, "/x"), url(mirrorA, "/x"))
+        challenges.failed(CloudflareException(url(mirrorA, "/x"), "check")) { true }
+        assertEquals(mirrorA, challenges.state.value!!.site)
+        // The HTTP stack's own report is never moved, even when the address once redirected.
+        challenges.answered(url(mirrorB, "/y"), url(mirrorA, "/y"))
+        challenges.failed(IOException("wrapped", BrowserCheckRequired(url(mirrorB, "/y")))) { true }
+        assertEquals(mirrorB, challenges.state.value!!.site)
+    }
+
+    @Test
     fun theVerifiedMirrorGetsItsClearanceAndTheBrowserAgentAfterARedirect() {
         verifyInBrowser(mirrorB)
         // The source sets its own user agent. The first hop (mirror A) holds no clearance, so it keeps it;
