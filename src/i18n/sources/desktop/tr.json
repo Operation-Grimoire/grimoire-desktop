@@ -278,5 +278,8 @@
   "bookLocker.unreadable": "Bu bilgisayar bu dosyayı açamıyor",
   "bookLocker.badge": "Yalnızca bulutta",
   "bookLocker.usage": "Book Locker: {used} / {limit}",
-  "bookLocker.fullHint": "Yer açmak için buluttan kitap silin veya hesabınızı yönetin."
+  "bookLocker.fullHint": "Yer açmak için buluttan kitap silin veya hesabınızı yönetin.",
+  "bookLocker.keptFileTitle": "Kitap dosyası bu bilgisayarda",
+  "bookLocker.keptFile": "Bölümlerini burada göstermek için açın.",
+  "bookLocker.openFile": "Kitabı aç"
 }

@@ -9,6 +9,8 @@ export type ChapterListEmpty =
   | { kind: "localFile" }
   /** An imported book whose file is in the account's Book Locker and not on this computer. */
   | { kind: "cloudFile"; status: BookFileStatus }
+  /** An imported book with no chapters whose file is on this computer, such as one kept through an account switch. */
+  | { kind: "keptFile"; status: BookFileStatus }
   /** The novel's source is not installed here; [source] is what the device that added it called it. */
   | { kind: "sourceMissing"; source: string | null }
   | { kind: "offline" }
@@ -44,7 +46,8 @@ export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | nu
   if (input.totalChapters > 0) return null;
   if (isImportedBook(input.sourceId)) {
     const file = input.bookFile;
-    return file?.inCloud && !file.local ? { kind: "cloudFile", status: file.status } : { kind: "localFile" };
+    if (file?.local) return { kind: "keptFile", status: file.status };
+    return file?.inCloud ? { kind: "cloudFile", status: file.status } : { kind: "localFile" };
   }
   const source = input.installedSource ?? listing?.sourceName ?? null;
   if (listing?.loading) return { kind: "loading", source };
@@ -64,6 +67,6 @@ export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | nu
  */
 export function shouldListChapters(input: ChapterListInput): boolean {
   const empty = chapterListEmpty(input);
-  if (empty == null || empty.kind === "localFile" || empty.kind === "cloudFile" || empty.kind === "loading" || input.askFailed) return false;
+  if (empty == null || empty.kind === "localFile" || empty.kind === "cloudFile" || empty.kind === "keptFile" || empty.kind === "loading" || input.askFailed) return false;
   return input.listing == null || empty.kind === "notFetched";
 }

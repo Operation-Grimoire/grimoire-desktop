@@ -897,6 +897,9 @@ export const en = {
   "bookLocker.notFound": "This book is no longer in your Book Locker",
   "bookLocker.damaged": "The file didn't match this book",
   "bookLocker.unreadable": "This computer can't open this file",
+  "bookLocker.keptFileTitle": "The book file is on this computer",
+  "bookLocker.keptFile": "Open it to show its chapters here.",
+  "bookLocker.openFile": "Open book",
   "bookLocker.failed": "Couldn't reach the Book Locker",
 
   "settings.title": "Settings",

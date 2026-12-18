@@ -398,6 +398,24 @@ internal class DesktopBookLocker(
         return outcome == null
     }
 
+    /**
+     * Imported books that came from sync without chapters while their original is on this computer, such as
+     * after an account switch kept the files: they open from it, as a download would leave them.
+     */
+    suspend fun restoreKept() {
+        val urls = database.transaction { sql ->
+            sql.query(
+                "SELECT novel_url FROM books WHERE source_id = ? AND (novel_url GLOB 'epub:sha256:*' OR novel_url GLOB 'txt:sha256:*')",
+                listOf(ANDROID_LOCAL_SOURCE_ID),
+            ) { it.text(0)!! }
+        }
+        for (url in urls) {
+            val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+            val kept = withContext(Dispatchers.IO) { library.importedOriginal(key) != null && library.book(key)?.chapters?.isEmpty() == true }
+            if (kept) download(url)
+        }
+    }
+
     /** Deletes the Book Locker's copy of the book at [novelUrl]. The copy here and the novel stay. */
     suspend fun deleteFromCloud(novelUrl: String): Boolean {
         val key = LocalBooks.parse(novelUrl) ?: return false
@@ -417,6 +435,12 @@ internal class DesktopBookLocker(
                 sql.execute(
                     "INSERT OR REPLACE INTO book_locker_files (account, url, state) VALUES (?, ?, '$KEPT_LOCAL')",
                     listOf(running.accountId, novelUrl),
+                )
+                // What the service's record says now, before a pull brings it: no step reads the deleted file as there.
+                sql.execute(
+                    "UPDATE sync_novels SET fileSha256 = NULL, fileSize = NULL, fileFormat = NULL, fileMediaType = NULL, fileName = NULL " +
+                        "WHERE id = ? AND fileSha256 = ?",
+                    listOf(key.novelId, key.sha256),
                 )
             }
             deletedHere += novelUrl

@@ -103,6 +103,8 @@ internal fun runDaemon(
     val library = LocalLibrary(data)
     // What an import or a download from the Book Locker left half written.
     runCatching { library.sweepOriginals() }
+    // Before sync starts, so no read state goes out under an old TXT split.
+    runCatching { library.resplitTxtBooks() }
     val verification = ShelfVerification(data.resolve("biometric"), library::hiddenShelfPin)
     val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
     val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,

@@ -275,5 +275,8 @@
   "bookLocker.unreadable": "這台電腦無法開啟此檔案",
   "bookLocker.badge": "僅在雲端",
   "bookLocker.usage": "Book Locker：已用 {used}，共 {limit}",
-  "bookLocker.fullHint": "從雲端刪除書籍以釋放空間，或管理你的帳戶。"
+  "bookLocker.fullHint": "從雲端刪除書籍以釋放空間，或管理你的帳戶。",
+  "bookLocker.keptFileTitle": "書籍檔案在這台電腦上",
+  "bookLocker.keptFile": "開啟它即可在此顯示章節。",
+  "bookLocker.openFile": "開啟書籍"
 }

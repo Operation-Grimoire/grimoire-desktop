@@ -88,6 +88,9 @@ class BookLockerTest {
             syncWithBookFiles(engine, ACCOUNT, books, locker)
         }
 
+        /** The mirror's triggers as this version installs them, after an older version's. */
+        fun reinstall() = runBlocking { database.transaction { mirror.install(it) } }
+
         fun import(path: Path): SavedBook = library.importLocalBook(parseLocalBook(path), System.currentTimeMillis())
 
         fun view(url: String): BookFileView? = runBlocking { books.views(ACCOUNT)[url] }
@@ -210,6 +213,24 @@ class BookLockerTest {
         desktop.rows.save(Book(9, sourceId = ANDROID_LOCAL_SOURCE_ID, chapters = listOf(1)))
         desktop.sync()
         assertEquals(emptyMap<RecordRef, SyncRecord>(), service.live())
+    }
+
+    @Test fun booksImportedWhileAnOlderVersionRanEnterSyncWhenThisOneInstalls() {
+        locker.enabled = false
+        val desktop = Desktop()
+        desktop.sync()
+        // An older version noted no imported book: its triggers did not count them.
+        desktop.rows.exec("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}novel_added")
+        desktop.rows.exec("DELETE FROM sync_changes")
+        val tale = desktop.import(epub())
+        desktop.rows.save(Book(9, sourceId = ANDROID_LOCAL_SOURCE_ID, chapters = listOf(1)))
+        desktop.rows.exec("DELETE FROM sync_changes")
+        desktop.reinstall()
+        desktop.sync()
+        val record = service.record(RecordRef(RecordKind.NOVEL, LocalBooks.parse(tale.key.url)!!.novelId)) as SyncRecord.Novel
+        assertTrue(record.inLibrary)
+        // A book keyed before files were: it stays here.
+        assertEquals(1, service.live().values.count { it is SyncRecord.Novel })
     }
 
     // ---- Upload ----
@@ -388,6 +409,64 @@ class BookLockerTest {
         assertTrue(desktop.view(url)!!.cloudOnly)
     }
 
+    /** A record for the book at [path], with its file in the locker, as another device left it. */
+    private fun inCloud(path: Path, format: String = "epub"): String {
+        val url = "$format:sha256:${sha256(path)}"
+        val id = LocalBooks.parse(url)!!.novelId
+        val file = LocalBooks.file(url, Files.size(path), path.fileName.toString())!!
+        service.insert(SyncRecord.Novel(id, LocalBooks.SOURCE_ID, url, true, 1,
+            io.grimoire.reading.sync.NovelSnapshot("From elsewhere", null, null, null), seq = 0,
+            hlc = io.grimoire.reading.sync.Hlc(hourAgo, 0, "dev_android"), file = file))
+        locker.hold(id, file, Files.readAllBytes(path))
+        return url
+    }
+
+    @Test fun aVerifiedFileThatDoesNotOpenIsNotKeptAndTheBookStaysInTheCloud() {
+        locker.enabled = true
+        val path = temp.root.toPath().resolve("Broken.epub").also { Files.writeString(it, "not an epub") }
+        val url = inCloud(path)
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+        val desktop = Desktop()
+        desktop.sync()
+        assertFalse(runBlocking { desktop.books.download(url) })
+        assertEquals(BookTransfer.Failed(BookFileProblem.UNREADABLE, upload = false), desktop.view(url)?.transfer)
+        assertNull(desktop.library.importedOriginal(key))
+        assertTrue(desktop.view(url)!!.cloudOnly)
+        assertTrue(desktop.library.book(key)!!.chapters.isEmpty())
+    }
+
+    @Test fun aBookWhoseFileIsAlreadyHereOpensFromItAtTheNextSync() {
+        locker.enabled = true
+        val path = epub()
+        val url = inCloud(path)
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+        val desktop = Desktop()
+        desktop.sync()
+        assertTrue(desktop.library.book(key)!!.chapters.isEmpty())
+        // The file stayed here, as an account switch leaves it.
+        Files.createDirectories(desktop.library.originalPlace(key)!!.parent)
+        Files.copy(path, desktop.library.originalPlace(key)!!)
+        desktop.sync()
+        assertEquals(androidEpubChapters(url), desktop.library.book(key)!!.chapters.map { it.url })
+        assertEquals("From elsewhere", desktop.library.book(key)!!.novel.title)
+        assertEquals(BookFileView(local = true, inCloud = true, size = Files.size(path)), desktop.view(url))
+    }
+
+    @Test fun importingTheFileOfABookThatCameWithoutItGivesItItsChapters() {
+        locker.enabled = false
+        val path = txt()
+        val url = inCloud(path, "txt")
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+        val desktop = Desktop()
+        desktop.sync()
+        assertTrue(desktop.library.book(key)!!.chapters.isEmpty())
+        desktop.import(path)
+        val book = desktop.library.book(key)!!
+        assertEquals(listOf("$url/1", "$url/2", "$url/3"), book.chapters.map { it.url })
+        assertTrue(book.favorite)
+        assertEquals("From elsewhere", book.novel.title)
+    }
+
     // ---- Delete from cloud ----
 
     @Test fun deletingTheCloudCopyKeepsTheBookHereAndItDoesNotGoUpAgainUntilAsked() {
@@ -435,11 +514,14 @@ class BookLockerTest {
         desktop.sync()
         assertFalse(desktop.view(tale.key.url)!!.inCloud)
         assertTrue(desktop.view(tale.key.url)!!.keptLocal)
-        service.clearFile(LocalBooks.parse(tale.key.url)!!.novelId)
+        // Upload again before the service changed the record: it goes up, and is not undone when the record arrives.
+        runBlocking { desktop.books.uploadAgain(tale.key.url) }
         desktop.sync()
-        assertFalse(desktop.view(tale.key.url)!!.inCloud)
-        assertTrue(desktop.view(tale.key.url)!!.keptLocal)
-        assertEquals(1, locker.uploads)
+        assertEquals(2, locker.uploads)
+        assertTrue(desktop.view(tale.key.url)!!.inCloud)
+        desktop.sync()
+        assertTrue(desktop.view(tale.key.url)!!.inCloud)
+        assertFalse(desktop.view(tale.key.url)!!.keptLocal)
     }
 
     @Test fun anotherDevicesDeletionKeepsTheFileHereToo() {
@@ -581,6 +663,62 @@ class TxtParityTest {
         }
         for (line in listOf("Chapter 1)", "Chapter 1,", "Chapters 1", "Chapter one", "Chapter 1" + "x".repeat(120))) {
             assertFalse(line, isTxtChapterHeading(line))
+        }
+    }
+}
+
+/** Leftovers and originals in the folder that holds imported books' files, and TXT books split by older rules. */
+class ImportedOriginalsTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test fun aStartSweepsOnlyHalfWrittenFiles() {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { library ->
+            val books = Files.createDirectories(dir.resolve("books"))
+            val sha = "a".repeat(64)
+            listOf(".import-1.tmp", ".abc.part", "$sha.epub", "$sha.txt", "notes.part", "import-2.tmp").forEach {
+                Files.writeString(books.resolve(it), it)
+            }
+            assertEquals(2, library.sweepOriginals())
+            assertEquals(setOf("$sha.epub", "$sha.txt", "notes.part", "import-2.tmp"),
+                Files.list(books).use { files -> files.map { it.fileName.toString() }.toList().toSet() })
+        }
+    }
+
+    @Test fun aTxtBookSplitByOlderRulesTakesAndroidsSplitOnceAndKeepsWhatWasRead() {
+        val dir = temp.newFolder().toPath()
+        val path = temp.root.toPath().resolve("Notes.txt").also {
+            Files.writeString(it, "Prologue line.\n\nChapter 1\nOne.\n\nChapter 2: The Second\nTwo.\nChapter 3) not a heading\n")
+        }
+        LocalLibrary(dir).use { library ->
+            val now = System.currentTimeMillis()
+            val stored = library.importLocalBook(parseLocalBook(path), now)
+            val split = stored.chapters
+            assertTrue(split.size >= 3)
+            // As an older parser left it: no prologue, and one chapter too many.
+            val old = (split.drop(1).map { it.name } + "Chapter 3) not a heading").mapIndexed { index, name ->
+                io.grimoire.api.model.novel.Chapter("${stored.key.url}/${index + 1}", name, 0L, (index + 1).toFloat())
+            }
+            library.extensionWrite { db ->
+                db.execute("DELETE FROM contents WHERE source_id=? AND novel_url=?", stored.key.sourceId, stored.key.url)
+                db.putBook(library.book(stored.key)!!.copy(chapters = old))
+            }
+            library.extensionWrite { db ->
+                val record = io.grimoire.reading.storage.ReadingStateRecord(
+                    java.util.UUID.randomUUID().toString(), 0,
+                    io.grimoire.reading.state.ReadingCompletionState(ChapterKey(stored.key, old[0].url), ReadStatus.READ, now),
+                )
+                db.execute("INSERT INTO reading_states VALUES(?,?,?,?)", stored.key.sourceId, stored.key.url, old[0].url,
+                    io.grimoire.reading.storage.encodeReadingStateRecord(record))
+            }
+            assertEquals(1, library.resplitTxtBooks())
+            val book = library.book(stored.key)!!
+            assertEquals(split.map { it.url to it.name }, book.chapters.map { it.url to it.name })
+            // "Chapter 1" was read: it still is, under the number Android gives it.
+            assertEquals(setOf(split[1].url), book.readChapters)
+            assertEquals(split.map { it.url }.toSet(), book.downloaded)
+            // Once.
+            assertEquals(0, library.resplitTxtBooks())
         }
     }
 }

@@ -275,5 +275,8 @@
   "bookLocker.unreadable": "Komputer ini tidak dapat membuka file ini",
   "bookLocker.badge": "Hanya di cloud",
   "bookLocker.usage": "Book Locker: {used} dari {limit}",
-  "bookLocker.fullHint": "Hapus buku dari cloud untuk mengosongkan ruang, atau kelola akun Anda."
+  "bookLocker.fullHint": "Hapus buku dari cloud untuk mengosongkan ruang, atau kelola akun Anda.",
+  "bookLocker.keptFileTitle": "File buku ada di komputer ini",
+  "bookLocker.keptFile": "Buka untuk menampilkan babnya di sini.",
+  "bookLocker.openFile": "Buka buku"
 }

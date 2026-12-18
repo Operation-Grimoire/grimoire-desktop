@@ -275,5 +275,8 @@
   "bookLocker.unreadable": "Máy tính này không mở được tệp này",
   "bookLocker.badge": "Chỉ trên đám mây",
   "bookLocker.usage": "Book Locker: {used} / {limit}",
-  "bookLocker.fullHint": "Xóa sách khỏi đám mây để giải phóng dung lượng hoặc quản lý tài khoản của bạn."
+  "bookLocker.fullHint": "Xóa sách khỏi đám mây để giải phóng dung lượng hoặc quản lý tài khoản của bạn.",
+  "bookLocker.keptFileTitle": "Tệp sách có trên máy tính này",
+  "bookLocker.keptFile": "Mở tệp để hiển thị các chương tại đây.",
+  "bookLocker.openFile": "Mở sách"
 }

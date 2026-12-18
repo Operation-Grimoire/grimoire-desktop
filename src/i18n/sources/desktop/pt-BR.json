@@ -278,5 +278,8 @@
   "bookLocker.unreadable": "Este computador não consegue abrir este arquivo",
   "bookLocker.badge": "Somente na nuvem",
   "bookLocker.usage": "Book Locker: {used} de {limit}",
-  "bookLocker.fullHint": "Exclua livros da nuvem para liberar espaço ou gerencie sua conta."
+  "bookLocker.fullHint": "Exclua livros da nuvem para liberar espaço ou gerencie sua conta.",
+  "bookLocker.keptFileTitle": "O arquivo do livro está neste computador",
+  "bookLocker.keptFile": "Abra-o para mostrar os capítulos aqui.",
+  "bookLocker.openFile": "Abrir livro"
 }

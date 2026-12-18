@@ -98,16 +98,18 @@ export function bookFileStatusKey(status: BookFileStatus): MessageKey | null {
 
 /**
  * What a book's Book Locker line offers. A failed download can be tried again while the file is still
- * in the cloud; a failed upload or a deliberately local book can be sent again, except a file that is
- * too large or one the Book Locker refuses.
+ * in the cloud, and a failed Delete from cloud while the copy is still there; a failed upload or a
+ * deliberately local book can be sent again, except a file that is too large or one the Book Locker refuses.
  */
-export function bookFileAction(status: BookFileStatus, file: BookLockerFile): "download" | "uploadAgain" | null {
+export function bookFileAction(status: BookFileStatus, file: BookLockerFile): "download" | "uploadAgain" | "delete" | null {
   switch (status.kind) {
     case "cloudOnly": return "download";
     case "keptLocal": return "uploadAgain";
     case "failed":
       if (status.problem === "tooLarge" || status.problem === "blocked" || status.problem === "unreadable") return null;
       if (!status.upload && file.inCloud && !file.local) return "download";
+      // A Delete from cloud that failed: the copy is still there.
+      if (!status.upload && file.inCloud) return "delete";
       return file.local ? "uploadAgain" : null;
     default: return null;
   }

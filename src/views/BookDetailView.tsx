@@ -678,12 +678,16 @@ export function BookDetailView({
                 )}
               </div>
 
-              {lockerStatus && lockerFile && !(listEmpty?.kind === "cloudFile") && (
+              {lockerStatus && lockerFile && listEmpty?.kind !== "cloudFile" && listEmpty?.kind !== "keptFile" && (
                 <BookFileLine
                   status={lockerStatus}
                   action={lockerAction}
                   offline={state.offline}
-                  onAction={() => bookFileRequest(lockerAction === "download" ? "bookLockerDownload" : "bookLockerUploadAgain")}
+                  onAction={() =>
+                    bookFileRequest(
+                      lockerAction === "download" ? "bookLockerDownload" : lockerAction === "delete" ? "bookLockerDelete" : "bookLockerUploadAgain",
+                    )
+                  }
                 />
               )}
 
@@ -1150,6 +1154,8 @@ export function BookDetailView({
                 onRetry={() => askForChapters(true)}
                 offline={state.offline}
                 onDownload={lockerAction === "download" ? () => bookFileRequest("bookLockerDownload") : undefined}
+                // A file kept here opens through the same request: the sidecar reads it instead of downloading.
+                onOpenKept={() => bookFileRequest("bookLockerDownload")}
                 onImport={async () => {
                   const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
                   if (typeof path !== "string") return;
@@ -1651,6 +1657,7 @@ function ChapterListEmptyState({
   onRetry,
   onImport,
   onDownload,
+  onOpenKept,
   offline,
 }: {
   empty: ChapterListEmpty;
@@ -1658,6 +1665,8 @@ function ChapterListEmptyState({
   onImport: () => void;
   /** Download from cloud, when the empty state is a file in the Book Locker that can be fetched now. */
   onDownload?: () => void;
+  /** Open book, for a book whose file is on this computer and has no chapters yet. */
+  onOpenKept: () => void;
   offline: boolean;
 }) {
   const { t } = useI18n();
@@ -1713,6 +1722,16 @@ function ChapterListEmptyState({
       body = t("chapterList.localFileBody");
       action = { label: t("chapterList.importBook"), run: onImport };
       break;
+    case "keptFile":
+      title = t("bookLocker.keptFileTitle");
+      if (empty.status.kind === "downloading") {
+        body = t("common.loading");
+        break;
+      }
+      icon = empty.status.kind === "failed" ? <TriangleAlert className="h-5 w-5" /> : <BookOpen className="h-5 w-5" />;
+      body = empty.status.kind === "failed" ? t(bookFileStatusKey(empty.status)!) : t("bookLocker.keptFile");
+      action = { label: t("bookLocker.openFile"), run: onOpenKept };
+      break;
     case "cloudFile": {
       const { status } = empty;
       title = t("bookLocker.cloudOnlyTitle");
@@ -1759,7 +1778,7 @@ function BookFileLine({
   onAction,
 }: {
   status: BookFileStatus;
-  action: "download" | "uploadAgain" | null;
+  action: "download" | "uploadAgain" | "delete" | null;
   offline: boolean;
   onAction: () => void;
 }) {

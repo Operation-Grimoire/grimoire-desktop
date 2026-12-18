@@ -275,5 +275,8 @@
   "bookLocker.unreadable": "このコンピューターではこのファイルを開けません",
   "bookLocker.badge": "クラウドのみ",
   "bookLocker.usage": "Book Locker: {used} / {limit}",
-  "bookLocker.fullHint": "クラウドから本を削除して空き容量を増やすか、アカウントを管理してください。"
+  "bookLocker.fullHint": "クラウドから本を削除して空き容量を増やすか、アカウントを管理してください。",
+  "bookLocker.keptFileTitle": "本のファイルはこのコンピューターにあります",
+  "bookLocker.keptFile": "開くと、ここに章が表示されます。",
+  "bookLocker.openFile": "本を開く"
 }

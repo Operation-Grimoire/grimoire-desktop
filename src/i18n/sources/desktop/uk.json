@@ -284,5 +284,8 @@
   "bookLocker.unreadable": "Цей комп'ютер не може відкрити цей файл",
   "bookLocker.badge": "Лише в хмарі",
   "bookLocker.usage": "Book Locker: {used} з {limit}",
-  "bookLocker.fullHint": "Видаліть книги з хмари, щоб звільнити місце, або керуйте обліковим записом."
+  "bookLocker.fullHint": "Видаліть книги з хмари, щоб звільнити місце, або керуйте обліковим записом.",
+  "bookLocker.keptFileTitle": "Файл книги є на цьому комп'ютері",
+  "bookLocker.keptFile": "Відкрийте його, щоб показати тут розділи.",
+  "bookLocker.openFile": "Відкрити книгу"
 }

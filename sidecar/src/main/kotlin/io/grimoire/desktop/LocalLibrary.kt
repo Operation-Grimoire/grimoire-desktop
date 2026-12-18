@@ -30,6 +30,10 @@ internal const val UPDATE_FEED_LIMIT = 500
 /** The setting that lists the ids of downloads moved to the top, first one first. */
 private const val DOWNLOADS_FIRST = "download_queue_first"
 
+/** The TXT split rules imported books follow; see [LocalLibrary.resplitTxtBooks]. */
+private const val TXT_SPLIT = "txt_split"
+private const val TXT_SPLIT_VERSION = "android-1"
+
 data class DesktopAppearance(val themeMode: ThemeMode = ThemeMode.SYSTEM, val colorTheme: ColorTheme = ColorTheme.DEFAULT)
 
 data class ReadPosition(val chapterUrl: String, val paragraph: Int, val offset: Int, val portableFallback: Boolean = false)
@@ -493,6 +497,49 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return removed
     }
 
+    /**
+     * TXT books imported before Android's split rules (its headings and charsets) may be split differently
+     * from what Android makes of the same file, and their chapters sync by number. Once, before sync starts,
+     * each TXT book whose original is here and whose chapters are not what the parser makes of it now takes
+     * the new split. A chapter keeps its rows (read state, reading checkpoint, the book's place) when a new
+     * chapter has its title, in order; the others lose theirs. The content is the new parse's. Returns how
+     * many books changed.
+     */
+    @Synchronized internal fun resplitTxtBooks(): Int {
+        if (setting(TXT_SPLIT) == TXT_SPLIT_VERSION) return 0
+        if (pendingPositions.isNotEmpty()) flush()
+        val urls = db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'txt:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
+            it.getString(1)
+        }
+        var changed = 0
+        for (url in urls) {
+            val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+            val stored = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: continue
+            val original = importedOriginal(key) ?: continue
+            // The file is stored by its hash; a TXT book's title is its file's name, which names the text before the first heading.
+            val imported = runCatching { parseLocalBook(original, "${stored.novel.title}.txt") }.getOrNull()?.takeIf { it.novel.url == url } ?: continue
+            val chapters = imported.chapterList()
+            if (stored.chapters.map { it.url to it.name } == chapters.map { it.url to it.name }) continue
+            // In order: each old chapter takes the next new chapter with its title.
+            val moved = HashMap<String, String>()
+            var next = 0
+            for (old in stored.chapters) {
+                val match = (next until chapters.size).firstOrNull { chapters[it].name == old.name } ?: continue
+                moved[old.url] = chapters[match].url
+                next = match + 1
+            }
+            write(invalidatesPositionEligibility = true) {
+                db.rekeyBook(key, key) { moved[it] }
+                db.execute("DELETE FROM contents WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
+                chapters.zip(imported.chapters).forEach { (chapter, parsed) -> insertImportedContent(key, chapter, parsed) }
+                book(key)?.let { db.putBook(it.copy(chapters = chapters)) }
+            }
+            changed++
+        }
+        write { setSetting(TXT_SPLIT, TXT_SPLIT_VERSION) }
+        return changed
+    }
+
     /** Content-addressed, so a file already there is the same file. Written whole or not at all. */
     private fun keepOriginal(imported: ImportedBook) {
         val target = importedOriginals.resolve("${imported.sha256}.${imported.format}")
@@ -582,6 +629,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         if (pendingPositions.isNotEmpty()) flush()
         val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
         keepOriginal(imported)
+        // A book that came from sync without its file gets its chapters from this one, as a download would give them.
+        if (book(key)?.chapters?.isEmpty() == true) importDownloadedBook(imported, now)
         write(invalidatesPositionEligibility = true) {
             val stored = book(key)
             if (stored != null) {

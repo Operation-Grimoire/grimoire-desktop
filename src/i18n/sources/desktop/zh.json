@@ -275,5 +275,8 @@
   "bookLocker.unreadable": "这台电脑无法打开此文件",
   "bookLocker.badge": "仅在云端",
   "bookLocker.usage": "Book Locker：已用 {used}，共 {limit}",
-  "bookLocker.fullHint": "从云端删除图书以释放空间，或管理你的账户。"
+  "bookLocker.fullHint": "从云端删除图书以释放空间，或管理你的账户。",
+  "bookLocker.keptFileTitle": "书籍文件在这台电脑上",
+  "bookLocker.keptFile": "打开它即可在此显示章节。",
+  "bookLocker.openFile": "打开图书"
 }

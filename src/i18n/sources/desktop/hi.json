@@ -278,5 +278,8 @@
   "bookLocker.unreadable": "यह कंप्यूटर इस फ़ाइल को नहीं खोल सकता",
   "bookLocker.badge": "सिर्फ़ क्लाउड में",
   "bookLocker.usage": "Book Locker: {limit} में से {used}",
-  "bookLocker.fullHint": "जगह खाली करने के लिए क्लाउड से किताबें हटाएँ, या अपना खाता प्रबंधित करें।"
+  "bookLocker.fullHint": "जगह खाली करने के लिए क्लाउड से किताबें हटाएँ, या अपना खाता प्रबंधित करें।",
+  "bookLocker.keptFileTitle": "किताब की फ़ाइल इस कंप्यूटर पर है",
+  "bookLocker.keptFile": "इसके अध्याय यहाँ दिखाने के लिए इसे खोलें।",
+  "bookLocker.openFile": "किताब खोलें"
 }

@@ -290,5 +290,8 @@
   "bookLocker.unreadable": "لا يمكن لهذا الكمبيوتر فتح هذا الملف",
   "bookLocker.badge": "في السحابة فقط",
   "bookLocker.usage": "Book Locker: {used} من {limit}",
-  "bookLocker.fullHint": "احذف كتبًا من السحابة لتوفير مساحة، أو أدِر حسابك."
+  "bookLocker.fullHint": "احذف كتبًا من السحابة لتوفير مساحة، أو أدِر حسابك.",
+  "bookLocker.keptFileTitle": "ملف الكتاب موجود على هذا الكمبيوتر",
+  "bookLocker.keptFile": "افتحه لعرض فصوله هنا.",
+  "bookLocker.openFile": "فتح الكتاب"
 }

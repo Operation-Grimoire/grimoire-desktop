@@ -284,5 +284,8 @@
   "bookLocker.unreadable": "Ten komputer nie może otworzyć tego pliku",
   "bookLocker.badge": "Tylko w chmurze",
   "bookLocker.usage": "Book Locker: {used} z {limit}",
-  "bookLocker.fullHint": "Usuń książki z chmury, aby zwolnić miejsce, lub zarządzaj kontem."
+  "bookLocker.fullHint": "Usuń książki z chmury, aby zwolnić miejsce, lub zarządzaj kontem.",
+  "bookLocker.keptFileTitle": "Plik książki jest na tym komputerze",
+  "bookLocker.keptFile": "Otwórz go, aby wyświetlić tu rozdziały.",
+  "bookLocker.openFile": "Otwórz książkę"
 }

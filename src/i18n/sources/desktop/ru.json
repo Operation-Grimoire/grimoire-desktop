@@ -284,5 +284,8 @@
   "bookLocker.unreadable": "Этот компьютер не может открыть этот файл",
   "bookLocker.badge": "Только в облаке",
   "bookLocker.usage": "Book Locker: {used} из {limit}",
-  "bookLocker.fullHint": "Удалите книги из облака, чтобы освободить место, или управляйте аккаунтом."
+  "bookLocker.fullHint": "Удалите книги из облака, чтобы освободить место, или управляйте аккаунтом.",
+  "bookLocker.keptFileTitle": "Файл книги есть на этом компьютере",
+  "bookLocker.keptFile": "Откройте его, чтобы показать здесь главы.",
+  "bookLocker.openFile": "Открыть книгу"
 }

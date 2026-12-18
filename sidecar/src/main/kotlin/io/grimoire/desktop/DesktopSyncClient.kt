@@ -106,16 +106,26 @@ internal class DesktopSyncClient(
  * that wait go up, and when any did, a second sync has the service keep them at once. Nothing a file
  * does fails the library's sync: what the second sync could not send waits in the queue for the next.
  */
+private val bookFilesLog: System.Logger = System.getLogger("Sync")
+
 internal suspend fun syncWithBookFiles(engine: SyncEngine, account: String, books: DesktopBookLocker?, locker: BookLockerRemote): SyncReport {
     val report = engine.sync()
     books ?: return report
     books.synced(report)
-    // A file failing never fails the library's sync.
+    // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
+    try {
+        books.restoreKept()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
+    }
     val queued = try {
         books.upload(account, locker) { engine.queue(it) }
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        bookFilesLog.log(System.Logger.Level.WARNING, "Book Locker uploads failed (${failure.javaClass.simpleName})")
         false
     }
     if (!queued) return report
@@ -124,7 +134,8 @@ internal suspend fun syncWithBookFiles(engine: SyncEngine, account: String, book
         engine.sync()
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Exception) {
+    } catch (failure: Exception) {
+        bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
         return report
     }
     books.synced(kept)
