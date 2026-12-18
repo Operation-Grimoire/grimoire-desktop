@@ -109,7 +109,7 @@ export async function finishSourceBrowser(): Promise<void> {
 export async function clearSourceCookies(source: BrowseSource): Promise<void> {
   const web = source.web;
   if (!web) return;
-  // Its mirrors' too, as the engine clears them (a sign-in may have ended on another mirror).
+  // Its declared mirrors' too, as the engine clears them.
   for (const site of sourceSites(web)) await invoke<number>("clear_source_browser_site", { site });
   await clearSourceCookiesRpc(source.sourceId);
 }

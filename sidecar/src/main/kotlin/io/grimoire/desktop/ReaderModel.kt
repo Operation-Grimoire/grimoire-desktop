@@ -573,45 +573,12 @@ class ReaderModel(
 
     /** [sources] with each website read from the live source: the mirror it is on now, and its other mirrors. */
     internal fun liveSources(sources: List<BrowseSource> = state.value.sources): List<BrowseSource> =
-        refreshSourceWebs(sources, { extensionFor(it)?.source }, ::knownSites)
-
-    /** Sites learned from browser visits, by source; read from the library once. */
-    private val mirrorSites = java.util.concurrent.ConcurrentHashMap<Long, List<String>>()
-
-    private fun learnedSites(sourceId: Long): List<String> =
-        mirrorSites.getOrPut(sourceId) { runCatching { library.sourceMirrorSites(sourceId) }.getOrDefault(emptyList()) }
-
-    /**
-     * The source's learned sites. A site the source's own requests were redirected to (another mirror, the account's
-     * mirror after a sign-in) is remembered, so its signed-in mark and Clear cookies cover it after a restart too. Only
-     * the source's own requests teach this: where a browser window ended up never does, as the user may have followed
-     * any link there.
-     */
-    private fun knownSites(sourceId: Long, site: String): List<String> {
-        val learned = learnedSites(sourceId)
-        val redirected = challenges?.redirectedSites(site).orEmpty()
-        if (redirected.all { it in learned }) return learned
-        val next = learnedMirrorSites(learned, redirected, site)
-        if (next != learned) {
-            runCatching { library.setSourceMirrorSites(sourceId, next) }
-            mirrorSites[sourceId] = next
-        }
-        return next
-    }
-
-    /** Forgets the mirrors [sourceId]'s requests were redirected to: Clear cookies signs it out everywhere it was. */
-    fun forgetSourceSites(sourceId: Long) {
-        if (learnedSites(sourceId).isEmpty()) return
-        library.setSourceMirrorSites(sourceId, emptyList())
-        mirrorSites[sourceId] = emptyList()
-        val sources = browseSources()
-        mutable.update { it.copy(sources = sources) }
-    }
+        refreshSourceWebs(sources) { extensionFor(it)?.source }
 
     private fun browseSources(): List<BrowseSource> = (installed.values + listOfNotNull(sessionExtension))
         .distinctBy { it.sourceId }
         .map {
-            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source) { site -> knownSites(it.sourceId, site) },
+            BrowseSource(it.sourceId, it.source.name, it.source.lang.code, it.source.declaresAdultContent(), sourceWeb(it.source),
                 it.packageName, it.source is ConfigurableSource, it.source is EpubSource)
         }
         .sortedBy { it.name.lowercase() }

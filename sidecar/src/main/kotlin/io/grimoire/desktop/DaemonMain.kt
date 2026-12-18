@@ -395,7 +395,6 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
             platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
         }
         "clearSourceCookies" -> clearSourceCookies(model.liveSources(), platform.store, params.sourceId())
-            .also { model.forgetSourceSites(params.sourceId()) }
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
         else -> return false

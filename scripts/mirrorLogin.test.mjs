@@ -61,11 +61,11 @@ test("the list is asked again only when the window closed, was opened here, and 
   assert.equal(shouldRetryAfterBrowser({ closed: true }, "9:/book/1", "9:/book/2"), false, "another novel is open now");
 });
 
-test("only the source's own redirects teach it a mirror, never where a browser window ended up", () => {
-  const api = read("src/api/sourceBrowser.ts");
-  assert.doesNotMatch(api, /rememberSourceSites/);
-  assert.doesNotMatch(read("sidecar/src/main/kotlin/io/grimoire/desktop/DaemonMain.kt"), /"rememberSourceSites"/);
-  assert.match(read("sidecar/src/main/kotlin/io/grimoire/desktop/ReaderModel.kt"), /challenges\?\.redirectedSites\(site\)/);
+test("only the mirrors a source declares are its sites, never where a request or a window was redirected", () => {
+  assert.doesNotMatch(read("src/api/sourceBrowser.ts"), /rememberSourceSites/);
+  const web = read("sidecar/src/main/kotlin/io/grimoire/desktop/SourceWeb.kt");
+  assert.match(web, /as\? MultiHostSource\)\?\.let \{ multi -> guarded \{ multi\.hosts \}/);
+  assert.doesNotMatch(web, /redirectedSites/);
 });
 
 test("the novel page renders the action beside Try again and asks again when the window closes", () => {

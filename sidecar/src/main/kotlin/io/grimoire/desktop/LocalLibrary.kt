@@ -378,17 +378,6 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write { setSetting("library_update_last_scheduled", at.toString()) }
     }
 
-    /**
-     * Sites source [sourceId]'s requests were redirected to (another mirror, the account's own mirror), newest first,
-     * so its session there counts as the source's and Clear cookies reaches it after a restart. Never cookie data.
-     */
-    @Synchronized internal fun sourceMirrorSites(sourceId: Long): List<String> =
-        setting("source_mirror_sites:$sourceId")?.split(',')?.filter { it.isNotBlank() }.orEmpty()
-
-    @Synchronized internal fun setSourceMirrorSites(sourceId: Long, sites: List<String>) {
-        write { setSetting("source_mirror_sites:$sourceId", sites.joinToString(",")) }
-    }
-
     private fun setting(name: String): String? {
         database.verifyMarker()
         return db.query("SELECT value FROM settings WHERE name=?", name) { it.getString(1) }.singleOrNull()

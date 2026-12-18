@@ -128,20 +128,6 @@ class BrowserChallenges {
         return synchronized(lock) { redirects[key] ?: url }
     }
 
-    /**
-     * The sites requests to [site] (or a subdomain) were recently redirected to, newest first: the mirror a source
-     * actually reads from. Never [site] itself, and never a sign-in provider (see [isIdentityProviderSite]), so the
-     * source browser does not take such a site's cookies for the source's own.
-     */
-    fun redirectedSites(site: String): List<String> {
-        val pairs = synchronized(lock) { redirects.entries.map { it.key to it.value } }
-        return pairs.asReversed()
-            .filter { (from, _) -> siteOf(from) == site }
-            .mapNotNull { (_, to) -> siteOf(to) }
-            .filter { it != site && !isIdentityProviderSite(it) }
-            .distinct()
-    }
-
     /** Called by the HTTP stack for every challenged request. */
     fun detected(url: String) = synchronized(lock) {
         val site = siteOf(url) ?: return
@@ -201,27 +187,4 @@ class BrowserChallenges {
         const val MAX_REDIRECTS = 64
         const val MAX_URL = 2048
     }
-}
-
-/**
- * Sites of single sign-on and OAuth providers (Google, Apple, Microsoft, Discord, GitHub, Facebook and the like). A
- * sign-in may pass through them, but their cookies are the user's account with that provider and never a source's, so
- * the source browser never saves them. Kept in step with `IDENTITY_PROVIDERS` in `source_browser.rs`.
- */
-internal val IDENTITY_PROVIDER_SITES = setOf(
-    "google.com", "googleusercontent.com", "gstatic.com", "youtube.com",
-    "apple.com", "icloud.com",
-    "microsoftonline.com", "microsoft.com", "live.com", "windows.net", "office.com",
-    "discord.com", "discordapp.com",
-    "github.com",
-    "facebook.com", "fb.com", "instagram.com",
-    "twitter.com", "x.com",
-    "amazon.com", "yahoo.com", "yandex.ru", "vk.com",
-    "okta.com", "auth0.com", "onelogin.com", "patreon.com",
-)
-
-/** True when [site] (a registrable domain or a host) is, or belongs to, a sign-in provider's site. */
-internal fun isIdentityProviderSite(site: String): Boolean {
-    val host = site.trim().trimStart('.').trimEnd('.').lowercase()
-    return IDENTITY_PROVIDER_SITES.any { host == it || host.endsWith(".$it") }
 }

@@ -55,7 +55,7 @@ class LiveSourceWebTest {
 
         // onMirror moved the source to a working mirror after the list was built.
         source.setActiveHost("https://z-lib.gd")
-        val live = refreshSourceWebs(listed, { id -> source.takeIf { id == 7L } }).single().web!!
+        val live = refreshSourceWebs(listed) { id -> source.takeIf { id == 7L } }.single().web!!
         assertEquals("https://z-lib.gd/", live.baseUrl)
         assertEquals("z-lib.gd", live.site)
         assertEquals("https://z-lib.gd/login", live.loginUrl)
@@ -65,35 +65,25 @@ class LiveSourceWebTest {
     }
 
     @Test
-    fun aSourceNoLongerLoadedKeepsItsWebsiteAndAnUnchangedOneIsTheSameObject() {
-        val source = Mirrored()
-        val listed = listOf(browse(source))
-        assertSame(listed.single(), refreshSourceWebs(listed, { null }).single())
-        assertSame(listed.single(), refreshSourceWebs(listed, { source }).single())
-    }
-
-    @Test
-    fun recentRedirectsAddTheirSiteButNeverASignInProvider() {
-        val challenges = BrowserChallenges()
-        challenges.answered("https://z-library.sk/s/a", "https://personal-mirror.1lib.sk/s/a")
-        challenges.answered("https://z-library.sk/login", "https://accounts.google.com/o/oauth2/auth")
-        challenges.answered("https://other.org/", "https://elsewhere.net/")
-        assertEquals(listOf("1lib.sk"), challenges.redirectedSites("z-library.sk"))
-        assertTrue(isIdentityProviderSite("accounts.google.com"))
-        assertTrue(isIdentityProviderSite("login.microsoftonline.com"))
-        assertTrue(isIdentityProviderSite("appleid.apple.com"))
-        assertFalse(isIdentityProviderSite("z-library.sk"))
-        assertFalse("a name ending the same way is another site", isIdentityProviderSite("notgoogle.com"))
-
-        @SourceInfo(name = "Plain", lang = Language.EN, baseUrl = "https://z-library.sk")
+    fun aSourceWithoutMirrorsHasOnlyItsSite() {
+        @SourceInfo(name = "Plain", lang = Language.EN, baseUrl = "https://example.com")
         class Plain : HttpSource() {
             override val name = "Plain"
             override val lang = Language.EN
-            override val baseUrl = "https://z-library.sk"
+            override val baseUrl = "https://www.example.com"
             override suspend fun getNovelDetails(novel: Novel) = novel
         }
-        val web = sourceWeb(Plain(), challenges::redirectedSites)!!
-        assertEquals(listOf("1lib.sk"), web.mirrorSites)
+        val web = sourceWeb(Plain())!!
+        assertEquals(emptyList<String>(), web.mirrorSites)
+        assertEquals(listOf("example.com"), web.sites)
+    }
+
+    @Test
+    fun aSourceNoLongerLoadedKeepsItsWebsiteAndAnUnchangedOneIsTheSameObject() {
+        val source = Mirrored()
+        val listed = listOf(browse(source))
+        assertSame(listed.single(), refreshSourceWebs(listed) { null }.single())
+        assertSame(listed.single(), refreshSourceWebs(listed) { source }.single())
     }
 
     @Test
@@ -108,51 +98,10 @@ class LiveSourceWebTest {
             override val baseUrl get() = activeHost
             override suspend fun getNovelDetails(novel: Novel) = novel
         }
-        val web = sourceWeb(Many()) { listOf("learned.net", "accounts.google.com") }!!
+        val web = sourceWeb(Many())!!
         assertEquals(MAX_SOURCE_SITES, web.sites.size)
         assertEquals("m3.org", web.sites.first())
-        assertFalse("declared mirrors rank first, so a learned one is cut", "learned.net" in web.sites)
-
-        val few = sourceWeb(Mirrored()) { listOf("learned.net", "accounts.google.com") }!!
-        assertEquals("learned sites follow the declared ones; a sign-in provider never counts",
-            listOf("z-lib.gd", "1lib.sk", "learned.net"), few.mirrorSites)
-    }
-
-    @Test
-    fun aRedirectedMirrorIsRememberedButNeverASignInProvider() {
-        assertEquals(listOf("1lib.sk", "z-lib.gd"),
-            learnedMirrorSites(listOf("z-lib.gd"), listOf("personal-mirror.1lib.sk", "accounts.google.com", "z-library.sk"), "z-library.sk"))
-        assertEquals("already known: nothing changes", listOf("1lib.sk"), learnedMirrorSites(listOf("1lib.sk"), listOf("x.1lib.sk"), null))
-        assertEquals("garbage is ignored", emptyList<String>(), learnedMirrorSites(emptyList(), listOf("", "bad host", "login.live.com"), null))
-        val many = learnedMirrorSites((0 until 10).map { "k$it.org" }, listOf("new.org"), null)
-        assertEquals(MAX_SOURCE_SITES, many.size)
-        assertEquals("new.org", many.first())
-    }
-
-    @Test
-    fun rememberedMirrorSitesOutliveARestart() {
-        val folder = temp.newFolder().toPath()
-        LocalLibrary(folder).use { it.setSourceMirrorSites(7, listOf("1lib.sk", "z-lib.gd")) }
-        LocalLibrary(folder).use { library ->
-            assertEquals(listOf("1lib.sk", "z-lib.gd"), library.sourceMirrorSites(7))
-            assertEquals(emptyList<String>(), library.sourceMirrorSites(8))
-        }
-    }
-
-    @Test
-    fun clearCookiesForgetsTheMirrorsTheSourceWasRedirectedTo() = kotlinx.coroutines.runBlocking {
-        LocalLibrary(temp.newFolder().toPath()).use { library ->
-            library.setSourceMirrorSites(7, listOf("1lib.sk"))
-            val model = desktopReaderModel(library, "1.6.0", java.util.concurrent.atomic.AtomicBoolean(true))
-            try {
-                model.forgetSourceSites(7)
-                assertEquals(emptyList<String>(), library.sourceMirrorSites(7))
-                model.forgetSourceSites(7)
-                assertEquals(emptyList<String>(), library.sourceMirrorSites(7))
-            } finally {
-                model.close()
-            }
-        }
+        assertEquals(listOf("m0.org", "m1.org", "m2.org", "m4.org"), web.mirrorSites.take(4))
     }
 
     @Test

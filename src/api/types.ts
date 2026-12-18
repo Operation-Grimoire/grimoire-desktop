@@ -134,8 +134,8 @@ export interface SourceWeb {
   /** Reaching a URL containing this ends the login; null means the user closes the window. */
   loginSuccessUrl: string | null;
   /**
-   * The source's other sites, without `site`: the mirrors a mirrored source declares and one its requests were
-   * recently redirected to. `site` is the mirror the source is on now, read again whenever the state is sent.
+   * The other mirrors a mirrored source declares, without `site`. `site` is the mirror the source is on now, read
+   * again whenever the state is sent.
    */
   mirrorSites?: string[];
 }
