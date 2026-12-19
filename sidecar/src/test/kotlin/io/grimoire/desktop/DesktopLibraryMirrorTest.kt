@@ -97,7 +97,9 @@ class DesktopLibraryMirrorTest {
                 val labelled = edit.chapterTitle != null || edit.chapterNumber != null
                 SyncRecord.ChapterState(
                     edit.chapterId, edit.novelId, edit.chapterUrl, edit.read?.read ?: old?.read ?: false,
-                    listOfNotNull(old?.firstReadAt, edit.firstReadAt).minOrNull(), seq = ++seq, hlc = hlc,
+                    listOfNotNull(old?.firstReadAt, edit.firstReadAt).minOrNull(),
+                    progress = edit.progress ?: old?.progress,
+                    seq = ++seq, hlc = hlc,
                     chapterTitle = if (labelled) edit.chapterTitle else old?.chapterTitle,
                     chapterNumber = if (labelled) edit.chapterNumber else old?.chapterNumber,
                 )

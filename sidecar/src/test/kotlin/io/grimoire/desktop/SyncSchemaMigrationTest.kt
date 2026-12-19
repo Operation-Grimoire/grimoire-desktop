@@ -64,7 +64,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(17L, db.scalar("PRAGMA user_version"))
+                assertEquals(18L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -184,7 +184,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(17L, db.scalar("PRAGMA user_version"))
+                assertEquals(18L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 val columns = db.query("PRAGMA table_info(sync_chapter_states)") { it.getString(2) }
                 assertTrue("$columns", columns.containsAll(listOf("chapterTitle", "chapterNumber")))
@@ -199,7 +199,7 @@ class SyncSchemaMigrationTest {
         downgradeToVersionTwelve(fresh)
         LocalLibrary(fresh).use { library ->
             library.extensionRead { db ->
-                assertEquals(17L, db.scalar("PRAGMA user_version"))
+                assertEquals(18L, db.scalar("PRAGMA user_version"))
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_state"))
             }
         }
@@ -292,7 +292,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(17L, db.scalar("PRAGMA user_version"))
+                assertEquals(18L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_hidden_lock"))
@@ -334,13 +334,45 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(17L, db.scalar("PRAGMA user_version"))
+                assertEquals(18L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM book_locker_files"))
             }
             assertEquals(record, runBlocking { DesktopSyncDatabase(library).transaction { SyncRecords(it).novel(record.novelId) } })
             assertTrue(library.allBooks().any { it.key.url == "txt:sha256:$hash" && it.chapters.size == 1 })
+        }
+    }
+
+    /**
+     * Version 18 creates `chapter_progress` and backfills non-incognito progress from `portableProgress`
+     * only for chapters recorded in `opened_history`, keeping incognito reading off the sync table.
+     */
+    @Test
+    fun versionSeventeenGainsChapterProgressAndBackfillsOnlyOpenedHistoryChapters() {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+            library.recordOpenedChapter(DesktopOpenedChapter(io.grimoire.reading.ChapterKey(first, "/c/1"), "First", "One"), 1000L)
+            library.updateBookMetadata(first) {
+                it.copy(portableProgress = mapOf(
+                    "/c/1" to PortableChapterProgress(0.45, 3, 0),
+                    "/c/2" to PortableChapterProgress(0.80, 7, 0),
+                ))
+            }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE chapter_progress")
+            db.execute("PRAGMA user_version=17")
+        }
+
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(18L, db.scalar("PRAGMA user_version"))
+            }
+            assertEquals(0.45, library.chapterProgress(io.grimoire.reading.ChapterKey(first, "/c/1"))!!, 1e-6)
+            assertNull(library.chapterProgress(io.grimoire.reading.ChapterKey(first, "/c/2")))
         }
     }
 
