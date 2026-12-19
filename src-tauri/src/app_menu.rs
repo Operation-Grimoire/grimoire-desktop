@@ -96,8 +96,28 @@ struct DynamicMenuItems {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub fn is_main_window_label(label: &str) -> bool {
-    label == "main"
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ZoomTarget {
+    FocusedMain,
+    FocusedAuxiliary(String),
+    ShowMain,
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn resolve_zoom_target<'a, I>(windows: I) -> ZoomTarget
+where
+    I: IntoIterator<Item = (&'a str, bool)>,
+{
+    for (label, focused) in windows {
+        if focused {
+            return if label == "main" {
+                ZoomTarget::FocusedMain
+            } else {
+                ZoomTarget::FocusedAuxiliary(label.to_string())
+            };
+        }
+    }
+    ZoomTarget::ShowMain
 }
 
 #[cfg(target_os = "macos")]
@@ -257,29 +277,40 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         MenuRoute::ToggleMaximize => {
             // Target whichever window currently has focus (e.g. the separate source browser)
             // before falling back to showing the main reader window.
-            let focused = app
-                .webview_windows()
-                .into_values()
-                .find(|w| w.is_focused().unwrap_or(false));
-            let target = match focused {
-                Some(window) => Some(window),
-                None => {
-                    tray::show_main_window(app);
-                    app.get_webview_window("main")
-                }
-            };
-            if let Some(window) = target {
-                let use_main_controller = is_main_window_label(window.label());
-                tauri::async_runtime::spawn(async move {
-                    let result = if use_main_controller {
-                        window_state::toggle_maximize(&window).await
-                    } else {
-                        window_state::toggle_standard_window(&window)
-                    };
-                    if let Err(error) = result {
-                        eprintln!("[menu] could not toggle maximize: {error}");
+            let windows = app.webview_windows();
+            let focus_pairs: Vec<(&str, bool)> = windows
+                .iter()
+                .map(|(label, w)| (label.as_str(), w.is_focused().unwrap_or(false)))
+                .collect();
+            match resolve_zoom_target(focus_pairs) {
+                ZoomTarget::FocusedMain => {
+                    if let Some(window) = windows.get("main").cloned() {
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = window_state::toggle_maximize(&window).await {
+                                eprintln!("[menu] could not toggle maximize: {error}");
+                            }
+                        });
                     }
-                });
+                }
+                ZoomTarget::FocusedAuxiliary(label) => {
+                    if let Some(window) = windows.get(&label).cloned() {
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = window_state::toggle_standard_window(&window) {
+                                eprintln!("[menu] could not toggle maximize: {error}");
+                            }
+                        });
+                    }
+                }
+                ZoomTarget::ShowMain => {
+                    tray::show_main_window(app);
+                    if let Some(window) = app.get_webview_window("main") {
+                        tauri::async_runtime::spawn(async move {
+                            if let Err(error) = window_state::toggle_maximize(&window).await {
+                                eprintln!("[menu] could not toggle maximize: {error}");
+                            }
+                        });
+                    }
+                }
             }
         }
         MenuRoute::Ignored => {}
@@ -363,7 +394,21 @@ mod tests {
         for other in ["open", "update", "quit", "", "help.arbitrary", "javascript:alert(1)"] {
             assert_eq!(route_menu_id(other), MenuRoute::Ignored);
         }
-        assert!(is_main_window_label("main"));
-        assert!(!is_main_window_label("source-browser"));
+    }
+
+    #[test]
+    fn zoom_target_prefers_focused_auxiliary_window_without_raising_main() {
+        assert_eq!(
+            resolve_zoom_target([("main", false), ("source-browser", true)]),
+            ZoomTarget::FocusedAuxiliary("source-browser".to_string())
+        );
+        assert_eq!(
+            resolve_zoom_target([("main", true), ("source-browser", false)]),
+            ZoomTarget::FocusedMain
+        );
+        assert_eq!(
+            resolve_zoom_target([("main", false), ("source-browser", false)]),
+            ZoomTarget::ShowMain
+        );
     }
 }

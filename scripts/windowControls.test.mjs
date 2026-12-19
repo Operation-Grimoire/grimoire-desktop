@@ -417,11 +417,14 @@ test("app menu action allowlist matches Rust menu routing", () => {
   assert.equal(isAppMenuAction("unknown-action"), false);
   assert.equal(isAppMenuAction(42), false);
   assert.equal(navViewForMenuAction("nav-library"), "LIBRARY");
+  assert.equal(navViewForMenuAction("nav-updates"), "UPDATES");
+  assert.equal(navViewForMenuAction("nav-browse"), "BROWSE");
   assert.equal(navViewForMenuAction("nav-downloads"), "DOWNLOADS");
+  assert.equal(navViewForMenuAction("nav-extensions"), "EXTENSIONS");
   assert.equal(navViewForMenuAction("about"), null);
 });
 
-test("dynamic macOS menu item states react to online/offline, sync, busy, and updater availability", () => {
+test("dynamic macOS menu item states react to online/offline, sync, busy, overlay, and updater availability", () => {
   const onlineSignedIn = {
     busy: false,
     offline: false,
@@ -432,6 +435,14 @@ test("dynamic macOS menu item states react to online/offline, sync, busy, and up
     importEnabled: true,
     checkUpdatesEnabled: true,
     navEnabled: true,
+  });
+
+  // Open modal/menu overlay disables Import and View/Settings navigation while preserving Sync & Updates.
+  assert.deepEqual(computeMenuItemStates(onlineSignedIn, true, true), {
+    syncEnabled: true,
+    importEnabled: false,
+    checkUpdatesEnabled: true,
+    navEnabled: false,
   });
 
   // Toggling offline disables Sync Now and Check for Updates even while account & syncStatus stay set.
@@ -468,12 +479,16 @@ test("dynamic macOS menu item states react to online/offline, sync, busy, and up
 });
 
 test("deferred File -> Import EPUB / TXT transitions wait for Library and idle before prepareBookImport", () => {
+  // 0. No pending import or no state yet -> wait.
+  assert.deepEqual(advancePendingBookImport(null, { view: "LIBRARY", busy: false }), { kind: "wait" });
+  assert.deepEqual(advancePendingBookImport({ path: "/books/a.epub", libraryRequested: false }, null), { kind: "wait" });
+
   // 1. Chosen on idle Browse: requests showLibrary first.
   let pending = { path: "/books/novel.epub", libraryRequested: false };
   const step1 = advancePendingBookImport(pending, { view: "BROWSE", busy: false });
   assert.deepEqual(step1, {
     kind: "showLibrary",
-    next: { path: "/books/novel.epub", libraryRequested: true },
+    next: { path: "/books/novel.epub", libraryRequested: true, sawBusyAfterRequest: false },
   });
   pending = step1.next;
 
@@ -494,9 +509,15 @@ test("deferred File -> Import EPUB / TXT transitions wait for Library and idle b
   assert.deepEqual(advancePendingBookImport(busyPicker, { view: "BROWSE", busy: true }), { kind: "wait" });
   const afterIdle = advancePendingBookImport(busyPicker, { view: "BROWSE", busy: false });
   assert.equal(afterIdle.kind, "showLibrary");
+
+  // 6. Sidecar declined showLibrary during a concurrent busy op and settled back in Browse -> clears stale import.
+  const duringDecline = advancePendingBookImport(pending, { view: "BROWSE", busy: true });
+  assert.equal(duringDecline.kind, "wait");
+  assert.equal(duringDecline.next?.sawBusyAfterRequest, true);
+  assert.deepEqual(advancePendingBookImport(duringDecline.next, { view: "BROWSE", busy: false }), { kind: "clear" });
 });
 
-test("concurrent menu navigations await the same in-flight flush, drain newer positions, and clear cache", async () => {
+test("concurrent menu navigations await the same in-flight flush, submit newer positions synchronously, and clear cache", async () => {
   const releases = [];
   let pendingWrites = 1;
   let flushStarts = 0;
@@ -519,19 +540,23 @@ test("concurrent menu navigations await the same in-flight flush, drain newer po
   assert.equal(firstSettled, false);
   assert.equal(secondSettled, false);
 
-  // A newer scroll position is queued while write #1 is still in flight.
+  // A newer scroll position is queued while write #1 is still in flight; calling flush (e.g. Escape)
+  // submits write #2 synchronously without waiting for write #1 to settle first.
   pendingWrites += 1;
-  releases.shift()();
-  await new Promise((r) => setTimeout(r, 0));
-  // Write #2 is drained before either waiting caller navigates.
+  let escapeSettled = false;
+  const pEscape = flushReaderBeforeNavigate().then(() => { escapeSettled = true; });
   assert.equal(flushStarts, 2);
-  assert.equal(firstSettled, false);
-  assert.equal(secondSettled, false);
+  assert.equal(escapeSettled, false);
 
   releases.shift()();
   await Promise.all([p1, p2]);
   assert.equal(firstSettled, true);
   assert.equal(secondSettled, true);
+  assert.equal(escapeSettled, false);
+
+  releases.shift()();
+  await pEscape;
+  assert.equal(escapeSettled, true);
 
   // After settling, the cache is cleared: a later flush starts and awaits a fresh write.
   pendingWrites += 1;

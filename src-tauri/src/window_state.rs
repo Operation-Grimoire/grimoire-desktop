@@ -17,11 +17,94 @@ const SAVE_THROTTLE: Duration = Duration::from_millis(350);
 
 static LAST_SAVE: Mutex<Option<Instant>> = Mutex::new(None);
 static RESTORING: AtomicBool = AtomicBool::new(false);
+static APPLYING_BOUNDS: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "macos")]
 static MAXIMIZE_CONTROLLER: Mutex<MaximizeController> = Mutex::new(MaximizeController::new());
 /// Serializes async toggle_maximize calls off the UI thread without ever blocking the UI thread's
 /// `save()`/`restore()` callbacks (which only briefly lock `MAXIMIZE_CONTROLLER`).
 static TOGGLE_SERIALIZE: AsyncMutex<()> = AsyncMutex::const_new(());
+
+#[cfg(any(target_os = "macos", test))]
+struct ApplyingBoundsGuard;
+
+#[cfg(any(target_os = "macos", test))]
+impl ApplyingBoundsGuard {
+    fn enter() -> Self {
+        APPLYING_BOUNDS.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Drop for ApplyingBoundsGuard {
+    fn drop(&mut self) {
+        APPLYING_BOUNDS.store(false, Ordering::SeqCst);
+    }
+}
+
+fn should_skip_save() -> bool {
+    RESTORING.load(Ordering::SeqCst) || APPLYING_BOUNDS.load(Ordering::SeqCst)
+}
+
+trait ToggleWindowOps {
+    #[cfg(any(target_os = "macos", test))]
+    fn set_physical_size(&self, width: u32, height: u32) -> Result<(), String>;
+    #[cfg(any(target_os = "macos", test))]
+    fn set_physical_position(&self, x: i32, y: i32) -> Result<(), String>;
+    fn maximize_window(&self) -> Result<(), String>;
+    fn unmaximize_window(&self) -> Result<(), String>;
+}
+
+impl ToggleWindowOps for WebviewWindow {
+    #[cfg(any(target_os = "macos", test))]
+    fn set_physical_size(&self, width: u32, height: u32) -> Result<(), String> {
+        self.set_size(PhysicalSize::new(width, height))
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    fn set_physical_position(&self, x: i32, y: i32) -> Result<(), String> {
+        self.set_position(PhysicalPosition::new(x, y))
+            .map_err(|e| e.to_string())
+    }
+
+    fn maximize_window(&self) -> Result<(), String> {
+        self.maximize().map_err(|e| e.to_string())
+    }
+
+    fn unmaximize_window(&self) -> Result<(), String> {
+        self.unmaximize().map_err(|e| e.to_string())
+    }
+}
+
+fn apply_toggle_decision<W: ToggleWindowOps>(
+    window: &W,
+    decision: ToggleDecision,
+) -> Result<bool, String> {
+    match decision {
+        ToggleDecision::Noop => Ok(false),
+        #[cfg(any(target_os = "macos", test))]
+        ToggleDecision::ApplyBounds { bounds, maximized } => {
+            // Suppress resize/move persistence between set_size and set_position so an
+            // intermediate frame (work-area size at old origin) cannot look like a manual move
+            // and clear the captured pre-maximize bounds.
+            let _guard = ApplyingBoundsGuard::enter();
+            // In AppKit, setContentSize preserves bottom-left origin while setFrameTopLeftPoint
+            // places the top-left corner; sizing first then positioning places the exact frame.
+            window.set_physical_size(bounds.width, bounds.height)?;
+            window.set_physical_position(bounds.x, bounds.y)?;
+            Ok(maximized)
+        }
+        ToggleDecision::NativeMaximize => {
+            window.maximize_window()?;
+            Ok(true)
+        }
+        ToggleDecision::NativeUnmaximize => {
+            window.unmaximize_window()?;
+            Ok(false)
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowBounds {
@@ -247,29 +330,7 @@ pub async fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
     #[cfg(not(target_os = "macos"))]
     let decision = MaximizeController::decide_standard_toggle(is_fullscreen, native_maximized);
 
-    match decision {
-        ToggleDecision::Noop => Ok(false),
-        #[cfg(any(target_os = "macos", test))]
-        ToggleDecision::ApplyBounds { bounds, maximized } => {
-            // In AppKit, setContentSize preserves bottom-left origin while setFrameTopLeftPoint
-            // places the top-left corner; sizing first then positioning places the exact frame.
-            window
-                .set_size(PhysicalSize::new(bounds.width, bounds.height))
-                .map_err(|e| e.to_string())?;
-            window
-                .set_position(PhysicalPosition::new(bounds.x, bounds.y))
-                .map_err(|e| e.to_string())?;
-            Ok(maximized)
-        }
-        ToggleDecision::NativeMaximize => {
-            window.maximize().map_err(|e| e.to_string())?;
-            Ok(true)
-        }
-        ToggleDecision::NativeUnmaximize => {
-            window.unmaximize().map_err(|e| e.to_string())?;
-            Ok(false)
-        }
-    }
+    apply_toggle_decision(window, decision)
 }
 
 /// Standard maximize/unmaximize toggle for non-overlay auxiliary windows (e.g. the source browser).
@@ -368,7 +429,7 @@ pub fn restore(app: &AppHandle, window: &WebviewWindow) {
 }
 
 pub fn save_throttled(app: &AppHandle, window: &WebviewWindow) {
-    if RESTORING.load(Ordering::SeqCst) {
+    if should_skip_save() {
         return;
     }
     let now = Instant::now();
@@ -385,7 +446,7 @@ pub fn save_throttled(app: &AppHandle, window: &WebviewWindow) {
 
 pub fn save(app: &AppHandle, window: &WebviewWindow) {
     // Fullscreen bounds belong to the display, not the restored window.
-    if RESTORING.load(Ordering::SeqCst)
+    if should_skip_save()
         || window.is_minimized().unwrap_or(false)
         || window.is_fullscreen().unwrap_or(false)
     {
@@ -770,6 +831,21 @@ mod tests {
         assert_eq!((fresh_saved.width, fresh_saved.height), (1440, 920));
         assert_eq!((fresh_saved.x, fresh_saved.y), (Some(310), Some(220)));
 
+        // When monitor_origin is None, preserve existing maximized_x/y while keeping captured bounds.
+        let with_prev_monitor = SavedWindowState {
+            width: 1000,
+            height: 700,
+            x: Some(10),
+            y: Some(20),
+            maximized: true,
+            maximized_x: Some(120),
+            maximized_y: Some(80),
+        };
+        let preserved = build_maximized_state(Some(with_prev_monitor), Some(captured), (3456, 2158), None);
+        assert_eq!((preserved.width, preserved.height), (1440, 920));
+        assert_eq!((preserved.x, preserved.y), (Some(310), Some(220)));
+        assert_eq!((preserved.maximized_x, preserved.maximized_y), (Some(120), Some(80)));
+
         // Once manual move/resize clears captured bounds, save preserves the disk normal frame.
         let mut controller = MaximizeController::new();
         controller.seed_restore_bounds(captured);
@@ -807,6 +883,96 @@ mod tests {
         assert!(bounds.height >= MIN_HEIGHT * 2);
         assert!(bounds.width <= compact_retina.width);
         assert!(bounds.height <= compact_retina.height);
+    }
+
+    #[test]
+    fn apply_toggle_decision_sizes_before_positioning_propagates_errors_and_suppresses_intermediate_saves() {
+        use std::cell::RefCell;
+
+        struct StubWindow {
+            ops: RefCell<Vec<String>>,
+            fail_position: bool,
+            skip_seen_during_size: RefCell<bool>,
+        }
+
+        impl ToggleWindowOps for StubWindow {
+            fn set_physical_size(&self, width: u32, height: u32) -> Result<(), String> {
+                *self.skip_seen_during_size.borrow_mut() = should_skip_save();
+                self.ops.borrow_mut().push(format!("size:{width}x{height}"));
+                Ok(())
+            }
+
+            fn set_physical_position(&self, x: i32, y: i32) -> Result<(), String> {
+                self.ops.borrow_mut().push(format!("pos:{x},{y}"));
+                if self.fail_position {
+                    return Err("set_position failed".into());
+                }
+                Ok(())
+            }
+
+            fn maximize_window(&self) -> Result<(), String> {
+                self.ops.borrow_mut().push("maximize".into());
+                Ok(())
+            }
+
+            fn unmaximize_window(&self) -> Result<(), String> {
+                self.ops.borrow_mut().push("unmaximize".into());
+                Ok(())
+            }
+        }
+
+        // Simulate a maximize whose intermediate resize fires while ApplyingBoundsGuard is active:
+        // save suppression stays true during set_size, so captured bounds survive until unmaximize.
+        let mut controller = MaximizeController::new();
+        let initial = WindowBounds {
+            x: 200,
+            y: 180,
+            width: 2480,
+            height: 1680,
+        };
+        let decision = controller.decide_mac_toggle(false, false, initial, Some(RETINA_WORK_AREA), 2.0);
+        let ok_stub = StubWindow {
+            ops: RefCell::new(Vec::new()),
+            fail_position: false,
+            skip_seen_during_size: RefCell::new(false),
+        };
+        assert_eq!(apply_toggle_decision(&ok_stub, decision), Ok(true));
+        assert!(*ok_stub.skip_seen_during_size.borrow());
+        assert!(!should_skip_save());
+        assert_eq!(
+            *ok_stub.ops.borrow(),
+            vec![
+                format!("size:{}x{}", RETINA_WORK_AREA.width, RETINA_WORK_AREA.height),
+                format!("pos:{},{}", RETINA_WORK_AREA.x, RETINA_WORK_AREA.y),
+            ]
+        );
+        // Subsequent unmaximize still restores the original frame.
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: initial,
+                maximized: false,
+            }
+        );
+
+        // Failing set_position propagates the error instead of returning Ok(true), and resets guard.
+        let failing_stub = StubWindow {
+            ops: RefCell::new(Vec::new()),
+            fail_position: true,
+            skip_seen_during_size: RefCell::new(false),
+        };
+        assert_eq!(
+            apply_toggle_decision(&failing_stub, decision),
+            Err("set_position failed".to_string())
+        );
+        assert!(!should_skip_save());
+        assert_eq!(
+            *failing_stub.ops.borrow(),
+            vec![
+                format!("size:{}x{}", RETINA_WORK_AREA.width, RETINA_WORK_AREA.height),
+                format!("pos:{},{}", RETINA_WORK_AREA.x, RETINA_WORK_AREA.y),
+            ]
+        );
     }
 
     #[test]

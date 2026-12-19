@@ -72,6 +72,7 @@ function AppShell() {
     sawBusy: boolean;
   } | null>(null);
   const [pendingImport, setPendingImport] = useState<PendingBookImport | null>(null);
+  const [overlayOpen, setOverlayOpen] = useState(false);
   const settingsSectionSeqRef = useRef(0);
   const ready = state !== null;
   useEffect(() => {
@@ -188,7 +189,24 @@ function AppShell() {
     }
   }, [settingsSectionRequest, state]);
 
-  const menuItemStates = computeMenuItemStates(state, appUpdate.canUpdate);
+  // Track open dialogs/menus on macOS so native menu items gray out whenever an overlay owns UI.
+  useEffect(() => {
+    if (platform !== "macos" || typeof MutationObserver === "undefined") return;
+    const syncOverlay = () => {
+      setOverlayOpen(Boolean(document.querySelector(OVERLAY_SELECTOR)));
+    };
+    syncOverlay();
+    const observer = new MutationObserver(syncOverlay);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open", "role"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  const menuItemStates = computeMenuItemStates(state, appUpdate.canUpdate, overlayOpen);
 
   // Keep native macOS menu items enabled only when their actions can actually run.
   useEffect(() => {
@@ -209,7 +227,14 @@ function AppShell() {
   // Complete a File -> Import EPUB / TXT request once Library is open and the engine is idle.
   useEffect(() => {
     const step = advancePendingBookImport(pendingImport, state);
-    if (step.kind === "wait") return;
+    if (step.kind === "wait") {
+      if (step.next) setPendingImport(step.next);
+      return;
+    }
+    if (step.kind === "clear") {
+      setPendingImport(null);
+      return;
+    }
     if (step.kind === "showLibrary") {
       setPendingImport(step.next);
       void rpc("showLibrary").catch(() => setPendingImport(null));

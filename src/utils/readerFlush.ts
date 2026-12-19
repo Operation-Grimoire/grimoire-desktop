@@ -9,21 +9,23 @@ export function registerReaderFlush(fn: ReaderFlush | null) {
 }
 
 /**
- * Resolves once the engine has the latest reader position.
- * Concurrent callers await the same in-flight write, and after it settles any newer position
- * queued during that write is drained before navigation proceeds.
+ * Flushes any pending reader position immediately and resolves once all in-flight position writes
+ * have settled.
+ *
+ * Invoking `activeFlush` synchronously ensures non-awaiting shortcut callers (such as Escape)
+ * still submit a newly queued position before issuing their navigation RPC, while awaiting callers
+ * wait for both earlier and newly started position writes to complete.
  */
-export async function flushReaderBeforeNavigate(): Promise<void> {
-  while (inFlightFlush) {
-    await inFlightFlush;
+export function flushReaderBeforeNavigate(): Promise<void> {
+  const started = activeFlush?.();
+  const previous = inFlightFlush;
+  if (!started) {
+    return previous ?? Promise.resolve();
   }
-  for (;;) {
-    const started = activeFlush?.();
-    if (!started) return;
-    const pending = Promise.resolve(started).finally(() => {
-      if (inFlightFlush === pending) inFlightFlush = null;
-    });
-    inFlightFlush = pending;
-    await pending;
-  }
+  const currentWrite = Promise.resolve(started);
+  const combined = (previous ? previous.catch(() => {}).then(() => currentWrite) : currentWrite).finally(() => {
+    if (inFlightFlush === combined) inFlightFlush = null;
+  });
+  inFlightFlush = combined;
+  return combined;
 }
