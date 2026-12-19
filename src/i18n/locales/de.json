@@ -390,7 +390,7 @@
   "cloud.chooseSync": "Synchronisierung wählen",
   "cloud.signOut": "Abmelden",
   "cloud.mismatch": "Diese Bibliothek wurde mit einem anderen Konto synchronisiert",
-  "cloud.choice": "Auch mit diesem Konto synchronisieren? Ihre Romane, Kategorien und gelesenen Kapitel werden diesem Konto hinzugefügt. Bei Romanen, die schon im Konto sind, können Bewertungen und andere Angaben dieses Geräts die des Kontos ersetzen. Oder melde dich ab, um sie unverändert zu lassen.",
+  "cloud.choice": "Auch mit diesem Konto synchronisieren? Ihre Romane, Kategorien und gelesenen Kapitel werden diesem Konto hinzugefügt. Oder melde dich ab, um sie unverändert zu lassen.",
   "cloud.merge": "Diese Bibliothek synchronisieren",
   "cloud.browser": "Kein Browser zum Anmelden verfügbar.",
   "cloud.failed": "Die Anmeldung wurde nicht abgeschlossen. Versuche es erneut.",

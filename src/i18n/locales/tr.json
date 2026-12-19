@@ -390,7 +390,7 @@
   "cloud.chooseSync": "Eşitleme yöntemini seç",
   "cloud.signOut": "Oturumu kapat",
   "cloud.mismatch": "Bu kitaplık başka bir hesapla eşitlenmişti",
-  "cloud.choice": "Bu hesapla da eşitlensin mi? Romanları, kategorileri ve okunan bölümleri bu hesaba eklenir. Bu hesapta zaten bulunan romanlarda, bu cihazın puanları ve diğer bilgileri hesaptakilerin yerine geçebilir. Ya da olduğu gibi bırakmak için oturumu kapat.",
+  "cloud.choice": "Bu hesapla da eşitlensin mi? Romanları, kategorileri ve okunan bölümleri bu hesaba eklenir. Ya da olduğu gibi bırakmak için oturumu kapat.",
   "cloud.merge": "Bu kitaplığı eşitle",
   "cloud.browser": "Oturum açmak için kullanılabilir bir tarayıcı yok.",
   "cloud.failed": "Oturum açma tamamlanmadı. Tekrar dene.",

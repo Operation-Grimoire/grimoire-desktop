@@ -404,7 +404,7 @@
   "cloud.chooseSync": "Choisir comment synchroniser",
   "cloud.signOut": "Se déconnecter",
   "cloud.mismatch": "Cette bibliothèque a été synchronisée avec un autre compte",
-  "cloud.choice": "La synchroniser aussi avec ce compte ? Ses romans, catégories et chapitres lus seront ajoutés à ce compte. Pour les romans déjà présents dans le compte, les notes et autres détails de cet appareil peuvent remplacer ceux du compte. Ou déconnectez-vous pour la laisser telle quelle.",
+  "cloud.choice": "La synchroniser aussi avec ce compte ? Ses romans, catégories et chapitres lus seront ajoutés à ce compte. Ou déconnectez-vous pour la laisser telle quelle.",
   "cloud.merge": "Synchroniser cette bibliothèque",
   "cloud.browser": "Aucun navigateur n'est disponible pour se connecter.",
   "cloud.failed": "La connexion n'a pas abouti. Réessayez.",

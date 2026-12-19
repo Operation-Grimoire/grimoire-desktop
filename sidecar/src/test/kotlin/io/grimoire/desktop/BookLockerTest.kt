@@ -585,6 +585,52 @@ class BookLockerTest {
         assertEquals(emptyMap<String, BookTransfer>(), desktop.books.transfers.value)
     }
 
+    @Test fun storageFullLatchHoldsOnPushRefusalClearsOnDeleteFromCloudAndResetsOnAccountSwitch() {
+        locker.enabled = true
+        val desktop = Desktop()
+        val firstPath = txt("First.txt").also { Files.writeString(it, "Chapter 1\nFirst.\n") }
+        val secondPath = txt("Second.txt").also { Files.writeString(it, "Chapter 1\nSecond.\n") }
+        val thirdPath = txt("Third.txt").also { Files.writeString(it, "Chapter 1\nThird.\n") }
+        val first = desktop.import(firstPath)
+        desktop.sync()
+        assertEquals(1, locker.uploads)
+
+        // Push file refusal STORAGE_EXCEEDED latches storageFull so a subsequent waiting book is not attempted while full.
+        val second = desktop.import(secondPath)
+        service.refuseFile = { "book_storage" }
+        desktop.sync()
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), desktop.view(second.key.url)?.transfer)
+        service.refuseFile = { null }
+
+        val third = desktop.import(thirdPath)
+        locker.limit = Files.size(firstPath)
+        val uploadsBefore = locker.uploads
+        desktop.sync()
+        assertEquals(uploadsBefore, locker.uploads)
+        assertNull(desktop.view(third.key.url)?.transfer)
+
+        // Deleting a book from the cloud clears the latch and frees room so the waiting third book uploads on the next sync.
+        locker.limit = Files.size(thirdPath) + 100
+        assertTrue(runBlocking { desktop.books.deleteFromCloud(first.key.url) })
+        desktop.sync()
+        assertTrue(desktop.view(third.key.url)!!.inCloud)
+
+        // Switching accounts inside upload() resets prior account's transfers, status, and storage-full latch.
+        val fourthPath = txt("Fourth.txt").also { Files.writeString(it, "Chapter 1\nFourth.\n") }
+        val fourth = desktop.import(fourthPath)
+        locker.limit = 1
+        desktop.sync()
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), desktop.view(fourth.key.url)?.transfer)
+        assertEquals(ACCOUNT, desktop.books.status.value?.account)
+
+        locker.limit = 1_000_000_000L
+        val queued = ArrayList<SyncEdit>()
+        assertTrue(runBlocking { desktop.books.upload("other-account", locker) { queued += it } })
+        assertEquals("other-account", desktop.books.status.value?.account)
+        assertTrue(queued.any { (it as? SyncEdit.PutNovel)?.novelUrl == fourth.key.url })
+        assertNull(desktop.books.transfers.value[second.key.url])
+    }
+
     @Test fun theUploadNameIsTheTitleAndNeverAFolder() {
         assertEquals("Fate-Zero.epub", DesktopBookLocker.uploadName(" Fate/Zero ", "epub:sha256:" + "a".repeat(64)))
         assertEquals("a-b.txt", DesktopBookLocker.uploadName("a\\b", "txt:sha256:" + "a".repeat(64)))

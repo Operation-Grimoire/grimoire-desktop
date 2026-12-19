@@ -404,7 +404,7 @@
   "cloud.chooseSync": "Escolher como sincronizar",
   "cloud.signOut": "Sair",
   "cloud.mismatch": "Esta biblioteca foi sincronizada com outra conta",
-  "cloud.choice": "Sincronizá-la também com esta conta? Seus romances, categorias e capítulos lidos serão adicionados a esta conta. Para romances que já estão na conta, as avaliações e outros detalhes deste dispositivo podem substituir os da conta. Ou saia para deixá-la como está.",
+  "cloud.choice": "Sincronizá-la também com esta conta? Seus romances, categorias e capítulos lidos serão adicionados a esta conta. Ou saia para deixá-la como está.",
   "cloud.merge": "Sincronizar esta biblioteca",
   "cloud.browser": "Nenhum navegador disponível para entrar.",
   "cloud.failed": "O login não foi concluído. Tente novamente.",

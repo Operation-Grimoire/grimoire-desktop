@@ -201,17 +201,23 @@ class BookLockerHttpTest {
     }
 
     @Test fun http402PlanLimitBookStorageHaltsUploadsAndUpdatesUsageWithoutAutoRetry() {
-        var accountBytes = 4_950_000L
-        var accountLimit = 5_000_000L
+        var accountBytes: Long? = 4_950_000L
+        var accountLimit: Long? = 5_000_000L
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 requests += request
                 val path = request.path.orEmpty()
                 return when {
-                    request.method == "GET" && path == "/v1/account" -> MockResponse().setBody(
-                        """{"account":{"status":"active","createdAt":"2026-12-01T00:00:00Z","usage":{"novels":2,"chapterStates":0,""" +
-                            """"categories":0,"sources":0,"devices":1},"bookLockerEnabled":true,"bookBytes":$accountBytes,"bookStorageLimitBytes":$accountLimit}}""",
-                    )
+                    request.method == "GET" && path == "/v1/account" -> {
+                        val account = JSONObject()
+                            .put("status", "active")
+                            .put("createdAt", "2026-12-01T00:00:00Z")
+                            .put("usage", JSONObject().put("novels", 2).put("chapterStates", 0).put("categories", 0).put("sources", 0).put("devices", 1))
+                            .put("bookLockerEnabled", true)
+                        accountBytes?.let { account.put("bookBytes", it) }
+                        accountLimit?.let { account.put("bookStorageLimitBytes", it) }
+                        MockResponse().setBody(JSONObject().put("account", account).toString())
+                    }
                     request.method == "POST" && path == "/v1/books/upload" -> upload ?: run {
                         val body = JSONObject(request.body.clone().readUtf8())
                         val sha = body.getString("sha256")
@@ -255,10 +261,22 @@ class BookLockerHttpTest {
         assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), books.transfers.value[book1.key.url])
         assertNull(books.transfers.value[book2.key.url])
 
-        // Once the user frees space or upgrades and asks to retry, uploads proceed cleanly.
+        // Unknown usage (null bookBytes/bookStorageLimitBytes) also keeps the latch set without hammering /v1/books/upload.
+        accountBytes = null
+        accountLimit = null
+        assertEquals(0, sync().rejected)
+        assertEquals(1, requests.count { it.path == "/v1/books/upload" })
+
+        // When GET /v1/account reports room (e.g. after remote deletion or plan upgrade) WITHOUT uploadAgain(),
+        // the latch clears automatically so waiting book2 uploads on the next sync while failed book1 waits for manual retry.
         accountBytes = 0L
         accountLimit = 10_000_000L
         upload = null
+        assertEquals(0, sync().rejected)
+        assertTrue(runBlocking { books.views("owner") }.getValue(book2.key.url).inCloud)
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), books.transfers.value[book1.key.url])
+
+        // Manual retry uploads book1 cleanly too.
         runBlocking { books.uploadAgain(book1.key.url) }
         assertEquals(0, sync().rejected)
         val views = runBlocking { books.views("owner") }

@@ -376,7 +376,7 @@
   "cloud.chooseSync": "Chọn cách đồng bộ",
   "cloud.signOut": "Đăng xuất",
   "cloud.mismatch": "Thư viện này đã được đồng bộ với một tài khoản khác",
-  "cloud.choice": "Đồng bộ thư viện này với tài khoản này nữa? Truyện, danh mục và các chương đã đọc sẽ được thêm vào tài khoản này. Với những truyện đã có trong tài khoản, điểm đánh giá và các thông tin khác trên thiết bị này có thể thay thế thông tin trong tài khoản. Hoặc đăng xuất để giữ nguyên.",
+  "cloud.choice": "Đồng bộ thư viện này với tài khoản này nữa? Truyện, danh mục và các chương đã đọc sẽ được thêm vào tài khoản này. Hoặc đăng xuất để giữ nguyên.",
   "cloud.merge": "Đồng bộ thư viện này",
   "cloud.browser": "Không có trình duyệt nào để đăng nhập.",
   "cloud.failed": "Đăng nhập chưa hoàn tất. Hãy thử lại.",
