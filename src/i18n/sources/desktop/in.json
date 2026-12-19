@@ -79,6 +79,8 @@
   "settings.sections": "Bagian pengaturan",
   "settings.pureBlack": "Mode gelap hitam pekat",
   "settings.colorPalette": "Palet warna",
+  "settings.showNovelUpdates": "Tampilkan NovelUpdates",
+  "settings.showNovelUpdatesHint": "Tampilkan tab NovelUpdates di bilah samping dan bagian detail novel.",
   "settings.network": "Jaringan",
   "settings.offlineMode": "Mode offline",
   "settings.versionNamed": "Versi {version}",

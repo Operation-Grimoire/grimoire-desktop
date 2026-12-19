@@ -485,6 +485,8 @@
   "settings.colorPalette": "Paleta kolorów",
   "settings.appLanguage": "Język aplikacji",
   "settings.appLanguageHint": "Wybierz język interfejsu aplikacji",
+  "settings.showNovelUpdates": "Pokaż NovelUpdates",
+  "settings.showNovelUpdatesHint": "Pokazuj kartę NovelUpdates na pasku bocznym i sekcję na stronie powieści.",
   "settings.network": "Sieć",
   "settings.offlineMode": "Tryb offline",
   "settings.about": "O aplikacji",

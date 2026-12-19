@@ -13,6 +13,7 @@ import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { createUserActivity, watchUserActivity } from "./utils/userActivity";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
+import { resolveVisibleView } from "./utils/novelUpdates";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
 import { AppUpdateButton } from "./components/AppUpdateButton";
@@ -155,6 +156,14 @@ function AppShell() {
       setRpcError(message);
     });
   }, []);
+
+  const currentView = state?.view ?? null;
+  // Keep readers out of NovelUpdates when it is turned off in Settings.
+  useEffect(() => {
+    if (currentView && resolveVisibleView(currentView, desktopPrefs.showNovelUpdates) !== currentView) {
+      void rpc("showLibrary").catch(() => {});
+    }
+  }, [currentView, desktopPrefs.showNovelUpdates]);
 
   // Connect to the JVM sidecar through Tauri IPC.
   useEffect(() => {
@@ -513,7 +522,7 @@ function AppShell() {
   }
 
   const navigate = (view: ViewName) => {
-    switch (view) {
+    switch (resolveVisibleView(view, desktopPrefs.showNovelUpdates)) {
       case "LIBRARY":
         void rpc("showLibrary").catch(() => {});
         break;
@@ -543,8 +552,11 @@ function AppShell() {
 
   const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
 
-  const activeSection: ViewName =
-    state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view;
+  const visibleView = resolveVisibleView(state.view, desktopPrefs.showNovelUpdates);
+  const activeSection: ViewName = resolveVisibleView(
+    state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view,
+    desktopPrefs.showNovelUpdates,
+  );
 
   // The browser check card already explains the failure it came from.
   const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
@@ -598,6 +610,7 @@ function AppShell() {
               appUpdate={appUpdate}
               activeSection={activeSection}
               compact={desktopPrefs.sidebarCompact}
+              showNovelUpdates={desktopPrefs.showNovelUpdates}
               onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
               onNavigate={navigate}
               onToggleIncognito={() => setIncognito(state.historyRecording)}
@@ -613,27 +626,27 @@ function AppShell() {
                   : undefined
               }
             >
-              {state.view === "LIBRARY" && (
+              {visibleView === "LIBRARY" && (
                 <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "UPDATES" && (
+              {visibleView === "UPDATES" && (
                 <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "DOWNLOADS" && (
+              {visibleView === "DOWNLOADS" && (
                 <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "BROWSE" && (
+              {visibleView === "BROWSE" && (
                 <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "BOOK" && (
+              {visibleView === "BOOK" && (
                 <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "HISTORY" && (
+              {visibleView === "HISTORY" && (
                 <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} repoLink={repoLink} setRepoLink={setRepoLink} />}
-              {state.view === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
-              {state.view === "SETTINGS" && (
+              {visibleView === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} repoLink={repoLink} setRepoLink={setRepoLink} />}
+              {visibleView === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
+              {visibleView === "SETTINGS" && (
                 <SettingsView
                   state={state}
                   appUpdate={appUpdate}
@@ -676,7 +689,7 @@ function AppShell() {
           />
         )}
 
-      <GuidedTourHost view={state.view} onNavigate={navigate} />
+      <GuidedTourHost view={visibleView} onNavigate={navigate} />
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (

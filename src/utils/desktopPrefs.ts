@@ -63,6 +63,8 @@ export interface DesktopPrefs extends EnginePrefs {
   browseView: "GRID" | "LIST";
   /** UI language: "system" follows the OS's preferred languages, as Android's App language. */
   appLocale: AppLocalePref;
+  /** Show NovelUpdates in the sidebar and on novel detail pages. Off by default. */
+  showNovelUpdates: boolean;
   /** Novel page: the NovelUpdates section is expanded. Collapsed by default so the chapter list stays in view. */
   novelUpdatesSectionOpen: boolean;
 }
@@ -103,6 +105,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   closeToTray: false,
   browseView: "GRID",
   appLocale: "system",
+  showNovelUpdates: false,
   novelUpdatesSectionOpen: false,
 };
 
@@ -163,6 +166,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       closeToTray: rec.closeToTray === true,
       browseView: rec.browseView === "LIST" ? "LIST" : "GRID",
       appLocale: normalizeAppLocale(rec.appLocale),
+      showNovelUpdates: rec.showNovelUpdates === true,
       novelUpdatesSectionOpen: rec.novelUpdatesSectionOpen === true,
     };
   } catch {

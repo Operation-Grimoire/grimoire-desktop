@@ -79,6 +79,8 @@
   "settings.sections": "Sezioni delle impostazioni",
   "settings.pureBlack": "Nero puro in modalità scura",
   "settings.colorPalette": "Tavolozza colori",
+  "settings.showNovelUpdates": "Mostra NovelUpdates",
+  "settings.showNovelUpdatesHint": "Mostra la scheda NovelUpdates nella barra laterale e la sezione nei dettagli del romanzo.",
   "settings.network": "Rete",
   "settings.offlineMode": "Modalità offline",
   "settings.versionNamed": "Versione {version}",

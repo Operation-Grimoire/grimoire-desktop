@@ -79,6 +79,8 @@
   "settings.sections": "सेटिंग्स अनुभाग",
   "settings.pureBlack": "डार्क मोड में शुद्ध काला",
   "settings.colorPalette": "रंग पैलेट",
+  "settings.showNovelUpdates": "NovelUpdates दिखाएँ",
+  "settings.showNovelUpdatesHint": "साइडबार में NovelUpdates टैब और उपन्यास विवरण अनुभाग दिखाएँ।",
   "settings.network": "नेटवर्क",
   "settings.offlineMode": "ऑफ़लाइन मोड",
   "settings.versionNamed": "संस्करण {version}",

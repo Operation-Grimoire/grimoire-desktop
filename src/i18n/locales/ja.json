@@ -443,6 +443,8 @@
   "settings.colorPalette": "カラーパレット",
   "settings.appLanguage": "アプリの言語",
   "settings.appLanguageHint": "アプリの表示言語を選択します",
+  "settings.showNovelUpdates": "NovelUpdates を表示",
+  "settings.showNovelUpdatesHint": "サイドバーの NovelUpdates タブと小説詳細ページのセクションを表示します。",
   "settings.network": "ネットワーク",
   "settings.offlineMode": "オフラインモード",
   "settings.about": "このアプリについて",

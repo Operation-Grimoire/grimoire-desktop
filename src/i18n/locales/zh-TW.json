@@ -443,6 +443,8 @@
   "settings.colorPalette": "調色盤",
   "settings.appLanguage": "應用程式語言",
   "settings.appLanguageHint": "選擇應用程式介面的語言",
+  "settings.showNovelUpdates": "顯示 NovelUpdates",
+  "settings.showNovelUpdatesHint": "顯示側邊欄中的 NovelUpdates 分頁與小說詳情頁區塊。",
   "settings.network": "網路",
   "settings.offlineMode": "離線模式",
   "settings.about": "關於",

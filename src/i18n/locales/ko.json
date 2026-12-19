@@ -443,6 +443,8 @@
   "settings.colorPalette": "색상 팔레트",
   "settings.appLanguage": "앱 언어",
   "settings.appLanguageHint": "앱 화면에 사용할 언어를 선택하세요",
+  "settings.showNovelUpdates": "NovelUpdates 표시",
+  "settings.showNovelUpdatesHint": "사이드바의 NovelUpdates 탭과 소설 상세 페이지 섹션을 표시합니다.",
   "settings.network": "네트워크",
   "settings.offlineMode": "오프라인 모드",
   "settings.about": "정보",

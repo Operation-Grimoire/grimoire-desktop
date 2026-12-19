@@ -79,6 +79,8 @@
   "settings.sections": "أقسام الإعدادات",
   "settings.pureBlack": "أسود خالص في الوضع الداكن",
   "settings.colorPalette": "لوحة الألوان",
+  "settings.showNovelUpdates": "إظهار NovelUpdates",
+  "settings.showNovelUpdatesHint": "إظهار تبويب NovelUpdates في الشريط الجانبي وقسم تفاصيل الرواية.",
   "settings.network": "الشبكة",
   "settings.offlineMode": "وضع عدم الاتصال",
   "settings.versionNamed": "الإصدار {version}",

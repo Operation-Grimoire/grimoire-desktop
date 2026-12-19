@@ -471,6 +471,8 @@
   "settings.colorPalette": "Palette de couleurs",
   "settings.appLanguage": "Langue de l’application",
   "settings.appLanguageHint": "Choisissez la langue de l’interface",
+  "settings.showNovelUpdates": "Afficher NovelUpdates",
+  "settings.showNovelUpdatesHint": "Afficher l’onglet NovelUpdates dans la barre latérale et la section sur la page du roman.",
   "settings.network": "Réseau",
   "settings.offlineMode": "Mode hors ligne",
   "settings.about": "À propos",

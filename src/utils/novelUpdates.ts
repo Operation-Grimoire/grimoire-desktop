@@ -1,5 +1,5 @@
 import { currentLang, t } from "../i18n/runtime.ts";
-import type { NovelUpdatesState, NuBookInfo, NuBookmark, NuLink, NuSeries, SavedBook } from "../api/types";
+import type { NovelUpdatesState, NuBookInfo, NuBookmark, NuLink, NuSeries, SavedBook, ViewName } from "../api/types";
 
 /** An empty state, for a daemon that has not sent NovelUpdates yet. */
 export const EMPTY_NOVEL_UPDATES: NovelUpdatesState = {
@@ -22,12 +22,17 @@ export function bookInfoFor(info: NuBookInfo | null, sourceId: string, novelUrl:
   return info && info.sourceId === sourceId && info.novelUrl === novelUrl ? info : null;
 }
 
+/** View to show when NovelUpdates is hidden; keeps readers out of a disabled tab. */
+export function resolveVisibleView(view: ViewName, showNovelUpdates: boolean): ViewName {
+  return view === "NOVEL_UPDATES" && !showNovelUpdates ? "LIBRARY" : view;
+}
+
 /**
  * Whether opening a novel's page should read its linked series right away, as Android restores a stored link
- * without asking. Never offline, never twice, and not for a novel that was not linked.
+ * without asking. Never when hidden, never offline, never twice, and not for a novel that was not linked.
  */
-export function shouldAutoLoad(link: NuLink | null, info: NuBookInfo | null, offline: boolean): boolean {
-  return link !== null && info === null && !offline;
+export function shouldAutoLoad(link: NuLink | null, info: NuBookInfo | null, offline: boolean, enabled = true): boolean {
+  return enabled && link !== null && info === null && !offline;
 }
 
 /** What the collapsed NovelUpdates bar says about a novel, in one line. */

@@ -457,6 +457,8 @@
   "settings.colorPalette": "Farbpalette",
   "settings.appLanguage": "App-Sprache",
   "settings.appLanguageHint": "Wähle die Sprache der App-Oberfläche",
+  "settings.showNovelUpdates": "NovelUpdates anzeigen",
+  "settings.showNovelUpdatesHint": "Den Tab „NovelUpdates“ in der Seitenleiste und den Bereich auf der Romanseite anzeigen.",
   "settings.network": "Netzwerk",
   "settings.offlineMode": "Offline-Modus",
   "settings.about": "Über",
