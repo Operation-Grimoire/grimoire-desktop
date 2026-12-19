@@ -158,12 +158,14 @@ function AppShell() {
   }, []);
 
   const currentView = state?.view ?? null;
+  const engineBusy = state?.busy ?? false;
   // Keep readers out of NovelUpdates when it is turned off in Settings.
+  // Wait for an idle snapshot so the sidecar does not drop showLibrary during a busy transition.
   useEffect(() => {
-    if (currentView && resolveVisibleView(currentView, desktopPrefs.showNovelUpdates) !== currentView) {
+    if (currentView && !engineBusy && resolveVisibleView(currentView, desktopPrefs.showNovelUpdates) !== currentView) {
       void rpc("showLibrary").catch(() => {});
     }
-  }, [currentView, desktopPrefs.showNovelUpdates]);
+  }, [currentView, engineBusy, desktopPrefs.showNovelUpdates]);
 
   // Connect to the JVM sidecar through Tauri IPC.
   useEffect(() => {

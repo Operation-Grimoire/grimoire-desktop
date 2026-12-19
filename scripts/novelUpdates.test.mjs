@@ -127,36 +127,295 @@ test("ratings and series facts follow the active language", async () => {
   }
 });
 
-function installMockStorage() {
+function installMockBrowser() {
   const store = new Map();
+  let throwOnSet = false;
+  const listeners = new Map();
   const prevStorage = globalThis.localStorage;
   const prevWindow = globalThis.window;
-  const dispatched = [];
+  const prevDocument = globalThis.document;
+  const prevCustomEvent = globalThis.CustomEvent;
+
+  const eventBus = {
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener: (type, fn) => {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent: (ev) => {
+      for (const fn of [...(listeners.get(ev.type) ?? [])]) fn(ev);
+      return true;
+    },
+  };
+
+  let nextCbId = 1;
+  const tauriCallbacks = new Map();
+  const eventListeners = new Map();
+  const rpcs = [];
+
+  const tauriInternals = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
+    transformCallback: (cb, once) => {
+      const id = nextCbId++;
+      tauriCallbacks.set(id, { cb, once });
+      return id;
+    },
+    unregisterCallback: (id) => tauriCallbacks.delete(id),
+    convertFileSrc: (p) => p,
+    invoke: async (cmd, args) => {
+      if (cmd === "rpc_call") {
+        rpcs.push({ method: args?.method, params: args?.params ?? {} });
+        return null;
+      }
+      if (cmd === "plugin:event|listen") {
+        const eventName = args?.event;
+        const handlerId = args?.handler;
+        if (!eventListeners.has(eventName)) eventListeners.set(eventName, new Set());
+        eventListeners.get(eventName).add(handlerId);
+        return handlerId;
+      }
+      if (cmd === "plugin:event|unlisten") {
+        eventListeners.get(args?.event)?.delete(args?.eventId);
+        return null;
+      }
+      if (cmd === "get_initial_state") {
+        return { generation: 1, ready: true, coverBaseUrl: null, hostApi: "1.0", state: null, startupError: null };
+      }
+      if (cmd === "get_app_version") return { version: "0.1.0", canUpdate: false };
+      if (cmd === "take_repo_link") return null;
+      return null;
+    },
+  };
+
   globalThis.localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, String(v)); },
+    setItem: (k, v) => {
+      if (throwOnSet) throw new Error("QuotaExceededError");
+      store.set(k, String(v));
+    },
     removeItem: (k) => { store.delete(k); },
     clear: () => { store.clear(); },
   };
-  globalThis.window = {
-    dispatchEvent: (ev) => { dispatched.push(ev); return true; },
+  globalThis.document = {
+    documentElement: { dataset: {} },
+    querySelector: () => null,
     addEventListener: () => {},
     removeEventListener: () => {},
   };
+  globalThis.window = {
+    ...eventBus,
+    matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
+    setTimeout,
+    clearTimeout,
+    __TAURI_INTERNALS__: tauriInternals,
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+  };
+  if (typeof globalThis.CustomEvent === "undefined") {
+    globalThis.CustomEvent = class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    };
+  }
+
   return {
     store,
-    dispatched,
+    rpcs,
+    setThrowOnSet: (v) => { throwOnSet = v; },
+    emitTauriEvent: (eventName, payload) => {
+      for (const id of [...(eventListeners.get(eventName) ?? [])]) {
+        const entry = tauriCallbacks.get(id);
+        if (entry) entry.cb({ event: eventName, id, payload });
+      }
+    },
     restore: () => {
       if (prevStorage === undefined) delete globalThis.localStorage;
       else globalThis.localStorage = prevStorage;
       if (prevWindow === undefined) delete globalThis.window;
       else globalThis.window = prevWindow;
+      if (prevDocument === undefined) delete globalThis.document;
+      else globalThis.document = prevDocument;
+      if (prevCustomEvent === undefined) delete globalThis.CustomEvent;
+      else globalThis.CustomEvent = prevCustomEvent;
     },
   };
 }
 
-test("showNovelUpdates preference defaults to false, ignores invalid values, and persists across reload", async (t) => {
-  const env = installMockStorage();
+/**
+ * Lightweight hook runner so Node tests can mount real function components, flush their
+ * useEffect hooks, re-render on state/event updates, and invoke element callbacks directly.
+ */
+function createHookServerPlugin() {
+  let active = null;
+  globalThis.__TEST_REACT_HOOKS__ = {
+    get active() { return active; },
+  };
+  const virtualName = "virtual:test-react-shim";
+  const virtualId = "\0test-react-shim";
+  const plugin = {
+    name: "test-react-hooks",
+    enforce: "pre",
+    resolveId(source) {
+      if (source === virtualName) return virtualId;
+      return null;
+    },
+    transform(code, id) {
+      if (id.includes("/src/") && !id.includes("node_modules")) {
+        const replaced = code.replace(/from\s+["']react["']/g, `from "${virtualName}"`);
+        if (replaced !== code) return replaced;
+      }
+      return null;
+    },
+    load(id) {
+      if (id !== virtualId) return null;
+      return `
+        import * as RealReact from "react";
+        export * from "react";
+        export default RealReact;
+        const h = () => globalThis.__TEST_REACT_HOOKS__.active;
+        export const useState = (init) => h() ? h().useState(init) : RealReact.useState(init);
+        export const useEffect = (fn, deps) => h() ? h().useEffect(fn, deps) : RealReact.useEffect(fn, deps);
+        export const useLayoutEffect = (fn, deps) => h() ? h().useEffect(fn, deps) : RealReact.useLayoutEffect(fn, deps);
+        export const useRef = (init) => h() ? h().useRef(init) : RealReact.useRef(init);
+        export const useCallback = (fn, deps) => h() ? h().useCallback(fn, deps) : RealReact.useCallback(fn, deps);
+        export const useMemo = (fn, deps) => h() ? h().useMemo(fn, deps) : RealReact.useMemo(fn, deps);
+        export const useContext = (ctx) => h() ? h().useContext(ctx) : RealReact.useContext(ctx);
+      `;
+    },
+  };
+
+  function mount(Component, initialProps) {
+    let props = initialProps;
+    let tree = null;
+    const states = [];
+    const refs = [];
+    const memos = [];
+    const effects = [];
+    let pendingEffects = [];
+    let cleanups = [];
+    let dirty = false;
+    let rendering = false;
+
+    const sameDeps = (a, b) =>
+      a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+
+    function render() {
+      let sIdx = 0;
+      let rIdx = 0;
+      let mIdx = 0;
+      let eIdx = 0;
+      dirty = false;
+      rendering = true;
+      const runner = {
+        useState(init) {
+          const idx = sIdx++;
+          if (!(idx in states)) states[idx] = typeof init === "function" ? init() : init;
+          const set = (next) => {
+            const val = typeof next === "function" ? next(states[idx]) : next;
+            if (!Object.is(val, states[idx])) {
+              states[idx] = val;
+              if (rendering) dirty = true;
+              else renderAndFlush();
+            }
+          };
+          return [states[idx], set];
+        },
+        useRef(init) {
+          const idx = rIdx++;
+          if (!(idx in refs)) refs[idx] = { current: init };
+          return refs[idx];
+        },
+        useMemo(fn, deps) {
+          const idx = mIdx++;
+          if (!(idx in memos) || !sameDeps(memos[idx].deps, deps)) {
+            memos[idx] = { value: fn(), deps };
+          }
+          return memos[idx].value;
+        },
+        useCallback(fn, deps) {
+          return runner.useMemo(() => fn, deps);
+        },
+        useEffect(fn, deps) {
+          const idx = eIdx++;
+          const prev = effects[idx];
+          if (!prev || !sameDeps(prev.deps, deps)) {
+            effects[idx] = { fn, deps, cleanup: prev?.cleanup };
+            pendingEffects.push(idx);
+          }
+        },
+        useContext(ctx) {
+          return ctx._currentValue;
+        },
+      };
+      const prev = active;
+      active = runner;
+      try {
+        tree = Component(props);
+      } finally {
+        active = prev;
+        rendering = false;
+      }
+      return tree;
+    }
+
+    function flushEffects() {
+      const toRun = pendingEffects;
+      pendingEffects = [];
+      for (const idx of toRun) {
+        const entry = effects[idx];
+        if (!entry) continue;
+        if (typeof entry.cleanup === "function") entry.cleanup();
+        entry.cleanup = entry.fn() ?? undefined;
+        cleanups[idx] = entry.cleanup;
+      }
+    }
+
+    function renderAndFlush() {
+      render();
+      flushEffects();
+      let guard = 0;
+      while (dirty && guard++ < 10) {
+        render();
+        flushEffects();
+      }
+      return tree;
+    }
+
+    renderAndFlush();
+    return {
+      get tree() { return tree; },
+      rerender(nextProps) {
+        props = nextProps;
+        return renderAndFlush();
+      },
+      unmount() {
+        for (const fn of cleanups) if (typeof fn === "function") fn();
+        cleanups = [];
+      },
+    };
+  }
+
+  function findElement(node, predicate) {
+    if (!node || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = findElement(child, predicate);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (predicate(node)) return node;
+    return node.props?.children !== undefined ? findElement(node.props.children, predicate) : null;
+  }
+
+  return { plugin, mount, findElement };
+}
+
+test("showNovelUpdates preference defaults to false, handles corrupt JSON and storage failure, and persists across reload", async (t) => {
+  const env = installMockBrowser();
   t.after(env.restore);
   const server = await createServer({
     server: { middlewareMode: true, hmr: false, watch: null },
@@ -167,7 +426,11 @@ test("showNovelUpdates preference defaults to false, ignores invalid values, and
 
   assert.equal(readDesktopPrefs().showNovelUpdates, false);
 
-  // Corrupt or non-boolean stored values stay OFF.
+  // Corrupt JSON hits the DEFAULT_PREFS fallback in readDesktopPrefs.
+  globalThis.localStorage.setItem("grimoire.desktop-prefs", "{");
+  assert.equal(readDesktopPrefs().showNovelUpdates, false);
+
+  // Non-boolean stored values stay OFF.
   globalThis.localStorage.setItem("grimoire.desktop-prefs", JSON.stringify({ showNovelUpdates: "true" }));
   assert.equal(readDesktopPrefs().showNovelUpdates, false);
 
@@ -179,10 +442,18 @@ test("showNovelUpdates preference defaults to false, ignores invalid values, and
   // Turning OFF persists back to false.
   writeDesktopPrefs({ showNovelUpdates: false });
   assert.equal(readDesktopPrefs().showNovelUpdates, false);
+
+  // If localStorage.setItem fails (unavailable/full), newly mounted views still read the live in-memory preference.
+  env.setThrowOnSet(true);
+  writeDesktopPrefs({ showNovelUpdates: true });
+  assert.equal(readDesktopPrefs().showNovelUpdates, true);
+  env.setThrowOnSet(false);
+  writeDesktopPrefs({ showNovelUpdates: false });
+  assert.equal(readDesktopPrefs().showNovelUpdates, false);
 });
 
 test("Sidebar, NovelUpdatesSection, and SettingsView honor showNovelUpdates (default OFF, persists ON)", async (t) => {
-  const env = installMockStorage();
+  const env = installMockBrowser();
   t.after(env.restore);
   const server = await createServer({
     server: { middlewareMode: true, hmr: false, watch: null },
@@ -262,13 +533,141 @@ test("Sidebar, NovelUpdatesSection, and SettingsView honor showNovelUpdates (def
   assert.match(settingsOn, /aria-label="Show NovelUpdates"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="Show NovelUpdates"/);
 });
 
-test("App and BookDetailView guard NovelUpdates views and auto-fetch when disabled", () => {
-  const app = read("src/App.tsx");
-  assert.match(app, /resolveVisibleView\(currentView,\s*desktopPrefs\.showNovelUpdates\)\s*!==\s*currentView/);
-  assert.match(app, /void rpc\("showLibrary"\)/);
-  assert.match(app, /showNovelUpdates=\{desktopPrefs\.showNovelUpdates\}/);
-  assert.match(app, /\{visibleView === "NOVEL_UPDATES" && <NovelUpdatesView/);
+test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigation/redirect effects work end-to-end", async (t) => {
+  const env = installMockBrowser();
+  const hooks = createHookServerPlugin();
+  const server = await createServer({
+    plugins: [hooks.plugin],
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  const mounted = [];
+  t.after(() => {
+    while (mounted.length) mounted.pop().unmount();
+    delete globalThis.__TEST_REACT_HOOKS__;
+  });
+  t.after(env.restore);
+  t.after(() => server.close());
 
+  const { readDesktopPrefs, writeDesktopPrefs } = await server.ssrLoadModule("/src/utils/desktopPrefs.ts");
+  const { SettingsView } = await server.ssrLoadModule("/src/views/SettingsView.tsx");
+  const { ToggleSwitch } = await server.ssrLoadModule("/src/components/ToggleSwitch.tsx");
+  const { NovelUpdatesSection } = await server.ssrLoadModule("/src/components/NovelUpdatesSection.tsx");
+  const { Sidebar } = await server.ssrLoadModule("/src/components/Sidebar.tsx");
+  const AppModule = await server.ssrLoadModule("/src/App.tsx");
+
+  const makeState = (overrides = {}) => ({
+    view: "BOOK",
+    bookOrigin: "LIBRARY",
+    busy: false,
+    offline: false,
+    error: null,
+    historyRecording: true,
+    hasHiddenShelves: false,
+    hiddenShelvesUnlocked: false,
+    updates: [],
+    updateIssues: [],
+    library: [],
+    history: [],
+    extensionRows: [],
+    chapterAlerts: [],
+    appearance: { themeMode: "DARK", colorTheme: "OCEAN" },
+    readerSettings: { colorTheme: null },
+    libraryUpdateSettings: {},
+    novelUpdates: {
+      tab: "SEARCH",
+      search: { query: "", loading: false, searched: false, error: null, results: [] },
+      linkSearch: { query: "", loading: false, searched: false, error: null, results: [] },
+      series: null,
+      bookmarks: [],
+      links: [{ sourceId: "1", novelUrl: "a", slug: "lantern", title: "The Lantern", linkedAt: 1 }],
+      book: null,
+    },
+    ...overrides,
+  });
+  const book = {
+    sourceId: "1",
+    novelUrl: "a",
+    novel: { title: "The Lantern", url: "a", lang: "en", thumbnailUrl: null, author: null, description: null, status: "ONGOING", genres: [] },
+  };
+
+  // 1. SettingsView toggle interaction persists showNovelUpdates false -> true -> false.
+  const settings = hooks.mount(SettingsView, {
+    state: makeState({ view: "SETTINGS" }),
+    appUpdate: {},
+    resolvedDark: true,
+    hostApi: null,
+    onOpenShortcuts: () => {},
+  });
+  mounted.push(settings);
+  const findToggle = () => hooks.findElement(settings.tree, (el) => el.type === ToggleSwitch && el.props?.label === en["settings.showNovelUpdates"]);
+  assert.equal(readDesktopPrefs().showNovelUpdates, false);
+  assert.equal(findToggle()?.props.checked, false);
+  findToggle().props.onChange(true);
+  assert.equal(readDesktopPrefs().showNovelUpdates, true);
+  assert.equal(findToggle()?.props.checked, true);
+  findToggle().props.onChange(false);
+  assert.equal(readDesktopPrefs().showNovelUpdates, false);
+  assert.equal(findToggle()?.props.checked, false);
+
+  // 2. NovelUpdatesSection does NOT call nuLoadBook when mounted with showNovelUpdates=false,
+  //    and DOES call nuLoadBook once showNovelUpdates is enabled.
+  env.rpcs.length = 0;
+  const nuSection = hooks.mount(NovelUpdatesSection, { state: makeState(), book, coverBaseUrl: null });
+  mounted.push(nuSection);
+  assert.equal(nuSection.tree, null);
+  assert.deepEqual(env.rpcs.filter((r) => r.method === "nuLoadBook"), []);
+
+  writeDesktopPrefs({ showNovelUpdates: true });
+  assert.notEqual(nuSection.tree, null);
+  assert.equal(env.rpcs.filter((r) => r.method === "nuLoadBook").length, 1);
+  writeDesktopPrefs({ showNovelUpdates: false });
+  nuSection.unmount();
+
+  // 3. AppShell: navigate("NOVEL_UPDATES") sends showLibrary when OFF and showNovelUpdates when ON,
+  //    and daemon NOVEL_UPDATES snapshots wait for busy=false before redirecting to showLibrary.
+  const appEl = AppModule.default();
+  const appShellEl = hooks.findElement(appEl, (el) => typeof el.type === "function" && el.type.name === "AppShell");
+  assert.ok(appShellEl, "AppShell component not found inside App");
+  const app = hooks.mount(appShellEl.type, {});
+  mounted.push(app);
+
+  // Flush the subscribeDaemon Promise chain so daemon://state is registered.
+  await new Promise((r) => setImmediate(r));
+
+  // Feed LIBRARY state and exercise Sidebar's onNavigate callback directly.
+  env.rpcs.length = 0;
+  env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false }));
+  const sidebarOff = hooks.findElement(app.tree, (el) => el.type === Sidebar);
+  assert.ok(sidebarOff, "Sidebar not rendered");
+  assert.equal(sidebarOff.props.showNovelUpdates, false);
+  sidebarOff.props.onNavigate("NOVEL_UPDATES");
+  assert.deepEqual(env.rpcs.map((r) => r.method), ["showLibrary"]);
+
+  // When enabled, navigate("NOVEL_UPDATES") sends showNovelUpdates.
+  env.rpcs.length = 0;
+  writeDesktopPrefs({ showNovelUpdates: true });
+  const sidebarOn = hooks.findElement(app.tree, (el) => el.type === Sidebar);
+  assert.equal(sidebarOn.props.showNovelUpdates, true);
+  sidebarOn.props.onNavigate("NOVEL_UPDATES");
+  assert.deepEqual(env.rpcs.map((r) => r.method), ["showNovelUpdates"]);
+
+  // Turn OFF again, then simulate sidecar publishing NOVEL_UPDATES with busy=true followed by busy=false.
+  writeDesktopPrefs({ showNovelUpdates: false });
+  env.rpcs.length = 0;
+  env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: true }));
+  assert.deepEqual(env.rpcs.map((r) => r.method), [], "must wait until sidecar is idle before sending showLibrary");
+
+  env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: false }));
+  assert.deepEqual(env.rpcs.map((r) => r.method), ["showLibrary"], "must redirect once sidecar becomes idle");
+
+  // Once daemon transitions to LIBRARY, no further redirect is sent.
+  env.rpcs.length = 0;
+  env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false }));
+  assert.deepEqual(env.rpcs.map((r) => r.method), []);
+});
+
+test("BookDetailView conditionally mounts NovelUpdatesSection only when showNovelUpdates is enabled", () => {
   const detail = read("src/views/BookDetailView.tsx");
   assert.match(detail, /\{desktopPrefs\.showNovelUpdates && \(\s*<NovelUpdatesSection/);
 });

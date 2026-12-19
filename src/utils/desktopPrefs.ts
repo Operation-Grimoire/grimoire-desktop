@@ -71,6 +71,8 @@ export interface DesktopPrefs extends EnginePrefs {
 
 const PREFS_KEY = "grimoire.desktop-prefs";
 export const PREFS_EVENT = "grimoire:desktop-prefs";
+/** Used only when localStorage writes fail, so newly mounted views still match mounted ones. */
+let memoryFallback: DesktopPrefs | null = null;
 
 const DEFAULT_PREFS: DesktopPrefs = {
   amoledBlack: false,
@@ -110,6 +112,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
 };
 
 export function readDesktopPrefs(): DesktopPrefs {
+  if (memoryFallback) return memoryFallback;
   try {
     const raw: unknown = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
     if (!raw || typeof raw !== "object") return DEFAULT_PREFS;
@@ -178,8 +181,10 @@ export function writeDesktopPrefs(patch: Partial<DesktopPrefs>): DesktopPrefs {
   const next = { ...readDesktopPrefs(), ...patch };
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify(next));
+    memoryFallback = null;
   } catch {
-    // Keep working in-memory if localStorage is unavailable.
+    // Keep working in-memory if localStorage is unavailable or full.
+    memoryFallback = next;
   }
   window.dispatchEvent(new CustomEvent<DesktopPrefs>(PREFS_EVENT, { detail: next }));
   return next;
