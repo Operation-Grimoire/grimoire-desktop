@@ -75,10 +75,11 @@ export interface PendingBookImport {
   path: string;
   phase: "prepare" | "openLibrary";
   libraryRequested?: boolean;
+  sawBusy?: boolean;
 }
 
 export type PendingImportStep =
-  | { kind: "wait" }
+  | { kind: "wait"; next?: PendingBookImport }
   | { kind: "prepareImport"; path: string; next: PendingBookImport | null }
   | { kind: "showLibrary"; next: PendingBookImport }
   | { kind: "clear" };
@@ -89,28 +90,42 @@ export type PendingImportStep =
  *
  * `prepareBookImport` runs first as soon as the engine is idle (it does not depend on the active
  * view and `showLibrary` preserves `bookImportPreview`). Once `bookImportPreview` is ready, if the
- * user is outside Library, we open Library so `LibraryView` displays the preview modal.
+ * user is outside Library, we open Library so `LibraryView` displays the preview modal. Only an
+ * error observed after `prepareBookImport` actually ran (after a busy cycle) clears the request,
+ * so a stale pre-existing error from an earlier operation cannot discard a valid new import.
  */
 export function advancePendingBookImport(
   pending: PendingBookImport | null,
   state: Pick<ReaderState, "view" | "busy" | "bookImportPreview" | "error"> | null,
 ): PendingImportStep {
-  if (!pending || !state || state.busy) return { kind: "wait" };
+  if (!pending || !state) return { kind: "wait" };
+
+  if (state.busy) {
+    if (pending.phase === "openLibrary" && !pending.sawBusy) {
+      return { kind: "wait", next: { ...pending, sawBusy: true } };
+    }
+    return { kind: "wait" };
+  }
 
   if (pending.phase === "prepare") {
     const next: PendingBookImport | null =
-      state.view === "LIBRARY" ? null : { path: pending.path, phase: "openLibrary", libraryRequested: false };
+      state.view === "LIBRARY"
+        ? null
+        : { path: pending.path, phase: "openLibrary", libraryRequested: false, sawBusy: false };
     return { kind: "prepareImport", path: pending.path, next };
   }
 
-  if (state.view === "LIBRARY" || state.error) {
+  if (state.view === "LIBRARY") {
     return { kind: "clear" };
   }
-  if (!state.bookImportPreview) {
+  if (state.bookImportPreview) {
+    if (!pending.libraryRequested) {
+      return { kind: "showLibrary", next: { ...pending, libraryRequested: true } };
+    }
     return { kind: "wait" };
   }
-  if (!pending.libraryRequested) {
-    return { kind: "showLibrary", next: { ...pending, libraryRequested: true } };
+  if (pending.sawBusy && state.error) {
+    return { kind: "clear" };
   }
   return { kind: "wait" };
 }

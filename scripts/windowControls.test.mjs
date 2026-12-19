@@ -505,23 +505,40 @@ test("deferred File -> Import EPUB / TXT runs prepareBookImport first once idle,
     view: "BROWSE",
     busy: false,
     bookImportPreview: null,
-    error: null,
+    error: "Stale browse error",
   });
   assert.deepEqual(step1, {
     kind: "prepareImport",
     path: "/books/novel.epub",
-    next: { path: "/books/novel.epub", phase: "openLibrary", libraryRequested: false },
+    next: { path: "/books/novel.epub", phase: "openLibrary", libraryRequested: false, sawBusy: false },
   });
 
-  // 3. Before bookImportPreview arrives, stays waiting on Browse.
+  // 3. Before prepareBookImport runs (sawBusy=false), a stale pre-existing state.error does NOT discard the import.
   assert.deepEqual(
-    advancePendingBookImport(step1.next, { view: "BROWSE", busy: false, bookImportPreview: null, error: null }),
+    advancePendingBookImport(step1.next, {
+      view: "BROWSE",
+      busy: false,
+      bookImportPreview: null,
+      error: "Stale browse error",
+    }),
     { kind: "wait" },
   );
 
-  // 4. Once bookImportPreview is populated on idle Browse, requests showLibrary once.
+  // 4. Observing busy=true marks sawBusy=true so subsequent post-prepare errors can clear the import.
+  const stepBusy = advancePendingBookImport(step1.next, {
+    view: "BROWSE",
+    busy: true,
+    bookImportPreview: null,
+    error: null,
+  });
+  assert.deepEqual(stepBusy, {
+    kind: "wait",
+    next: { path: "/books/novel.epub", phase: "openLibrary", libraryRequested: false, sawBusy: true },
+  });
+
+  // 5. Once bookImportPreview is populated on idle Browse, requests showLibrary once.
   const preview = { title: "Novel", author: null, chapterCount: 10 };
-  const step2 = advancePendingBookImport(step1.next, {
+  const step2 = advancePendingBookImport(stepBusy.next, {
     view: "BROWSE",
     busy: false,
     bookImportPreview: preview,
@@ -529,27 +546,27 @@ test("deferred File -> Import EPUB / TXT runs prepareBookImport first once idle,
   });
   assert.deepEqual(step2, {
     kind: "showLibrary",
-    next: { path: "/books/novel.epub", phase: "openLibrary", libraryRequested: true },
+    next: { path: "/books/novel.epub", phase: "openLibrary", libraryRequested: true, sawBusy: true },
   });
 
-  // 5. While showLibrary is still in transit on Browse, waits without re-sending showLibrary.
+  // 6. While showLibrary is still in transit on Browse, waits without re-sending showLibrary.
   assert.deepEqual(
     advancePendingBookImport(step2.next, { view: "BROWSE", busy: false, bookImportPreview: preview, error: null }),
     { kind: "wait" },
   );
 
-  // 6. Arriving on Library (or hitting an import error) clears the pending import cleanly.
+  // 7. Arriving on Library (or hitting a post-prepare import error) clears the pending import cleanly.
   assert.deepEqual(
     advancePendingBookImport(step2.next, { view: "LIBRARY", busy: false, bookImportPreview: preview, error: null }),
     { kind: "clear" },
   );
   assert.deepEqual(
-    advancePendingBookImport(step1.next, { view: "BROWSE", busy: false, bookImportPreview: null, error: "Invalid EPUB" }),
+    advancePendingBookImport(stepBusy.next, { view: "BROWSE", busy: false, bookImportPreview: null, error: "Invalid EPUB" }),
     { kind: "clear" },
   );
 });
 
-test("flushReaderBeforeNavigate submits newer writes synchronously, waits for earlier writes, drains trailing scrolls, and clears after errors", async () => {
+test("flushReaderBeforeNavigate synchronizes concurrent callers, waits with no new write, drains multiple trailing writes, and clears after errors", async () => {
   const pending = [];
   let queuedWrites = 1;
   let flushStarts = 0;
@@ -565,51 +582,85 @@ test("flushReaderBeforeNavigate submits newer writes synchronously, waits for ea
     });
   });
 
-  // 1. Start write #1 (position A), then scroll to B while #1 is in flight and start write #2.
+  // 1. Caller #1 starts write #1 (position A).
   let p1Settled = false;
   const p1 = flushReaderBeforeNavigate().then(() => { p1Settled = true; });
   assert.equal(flushStarts, 1);
 
-  queuedWrites += 1;
+  // Caller #2 invokes flush with NO new scroll pending: must still wait for write #1.
   let p2Settled = false;
   const p2 = flushReaderBeforeNavigate().then(() => { p2Settled = true; });
-  // Write #2 is submitted synchronously before write #1 completes.
+  assert.equal(flushStarts, 1);
+
+  // Scroll to B while write #1 is in flight; Caller #3 submits write #2 synchronously.
+  queuedWrites += 1;
+  let p3Settled = false;
+  const p3 = flushReaderBeforeNavigate().then(() => { p3Settled = true; });
   assert.equal(flushStarts, 2);
 
-  // Resolve write #2 BEFORE write #1: caller #2 must stay pending until write #1 also completes!
-  pending[1]();
+  // Resolve write #1 BEFORE write #2: Callers #1 and #2 must stay pending until write #2 also completes!
+  pending[0]();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(p1Settled, false);
   assert.equal(p2Settled, false);
+  assert.equal(p3Settled, false);
 
-  // Queue a trailing position C while write #1 resolves: awaiting callers drain C before releasing.
+  // Queue trailing position C while write #2 resolves -> starts write #3.
   queuedWrites += 1;
-  pending[0]();
+  pending[1]();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(flushStarts, 3);
   assert.equal(p1Settled, false);
   assert.equal(p2Settled, false);
+  assert.equal(p3Settled, false);
 
+  // Queue a second trailing position D while write #3 resolves -> drains C then D before releasing.
+  queuedWrites += 1;
   pending[2]();
-  await Promise.all([p1, p2]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(flushStarts, 4);
+  assert.equal(p1Settled, false);
+  assert.equal(p2Settled, false);
+  assert.equal(p3Settled, false);
+
+  pending[3]();
+  await Promise.all([p1, p2, p3]);
   assert.equal(p1Settled, true);
   assert.equal(p2Settled, true);
+  assert.equal(p3Settled, true);
 
-  // 2. A rejected write clears the cache so a subsequent call with nothing pending resolves cleanly.
+  // 2. When a newer write finishes BEFORE an earlier write, the newer caller also waits for the earlier write.
+  queuedWrites += 1;
+  let earlySettled = false;
+  const early = flushReaderBeforeNavigate().then(() => { earlySettled = true; });
+  queuedWrites += 1;
+  let lateSettled = false;
+  const late = flushReaderBeforeNavigate().then(() => { lateSettled = true; });
+  assert.equal(flushStarts, 6);
+  pending[5]();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(earlySettled, false);
+  assert.equal(lateSettled, false);
+  pending[4]();
+  await Promise.all([early, late]);
+  assert.equal(earlySettled, true);
+  assert.equal(lateSettled, true);
+
+  // 3. A rejected write clears active state without unhandled rejections so subsequent calls work cleanly.
   queuedWrites += 1;
   failNext = true;
   const failing = flushReaderBeforeNavigate();
-  pending[3]();
+  pending[6]();
   await assert.rejects(failing, /flush failed/);
   await flushReaderBeforeNavigate();
 
-  // 3. After settlement, a fresh write runs and is awaited.
+  // 4. After settlement, a fresh write runs and is awaited.
   queuedWrites += 1;
   let freshSettled = false;
   const fresh = flushReaderBeforeNavigate().then(() => { freshSettled = true; });
-  assert.equal(flushStarts, 5);
+  assert.equal(flushStarts, 8);
   assert.equal(freshSettled, false);
-  pending[4]();
+  pending[7]();
   await fresh;
   assert.equal(freshSettled, true);
 

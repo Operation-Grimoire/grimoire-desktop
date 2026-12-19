@@ -228,18 +228,35 @@ function AppShell() {
   // Library if needed once the preview is ready (avoiding showLibrary's pre-busy snapshot race).
   useEffect(() => {
     const step = advancePendingBookImport(pendingImport, state);
-    if (step.kind === "wait") return;
+    if (step.kind === "wait") {
+      if (step.next) setPendingImport(step.next);
+      return;
+    }
     if (step.kind === "clear") {
       setPendingImport(null);
       return;
     }
     if (step.kind === "prepareImport") {
       setPendingImport(step.next);
-      void rpc("prepareBookImport", { path: step.path }).catch(() => setPendingImport(null));
+      void rpc("prepareBookImport", { path: step.path })
+        .then(() => {
+          if (!step.next) return;
+          setPendingImport((cur) =>
+            cur && cur.phase === "openLibrary" && cur.path === step.path && !cur.sawBusy
+              ? { ...cur, sawBusy: true }
+              : cur,
+          );
+        })
+        .catch(() => setPendingImport(null));
       return;
     }
     setPendingImport(step.next);
-    void rpc("showLibrary").catch(() => setPendingImport(null));
+    void (async () => {
+      if (stateRef.current?.view === "READER") {
+        await flushReaderBeforeNavigate();
+      }
+      await rpc("showLibrary");
+    })().catch(() => setPendingImport(null));
   }, [pendingImport, state?.view, state?.busy, state?.bookImportPreview, state?.error]);
 
   // Native macOS application menu actions.

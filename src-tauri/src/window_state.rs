@@ -126,6 +126,7 @@ pub enum ToggleDecision {
     NativeUnmaximize,
 }
 
+#[derive(Clone, Copy)]
 pub struct MaximizeController {
     #[cfg(any(target_os = "macos", test))]
     restore_bounds: Option<WindowBounds>,
@@ -158,6 +159,25 @@ impl MaximizeController {
         self.applied_maximized_bounds = None;
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    pub fn matches_maximized(
+        &self,
+        native_maximized: bool,
+        current: WindowBounds,
+        work_area: Option<WindowBounds>,
+        scale_factor: f64,
+    ) -> bool {
+        if native_maximized {
+            return true;
+        }
+        let matches_work_area =
+            work_area.is_some_and(|wa| fills_work_area(current, wa, scale_factor));
+        let matches_applied_maximized = self
+            .applied_maximized_bounds
+            .is_some_and(|applied| fills_work_area(current, applied, scale_factor));
+        matches_work_area || matches_applied_maximized
+    }
+
     /// Computes the next maximize/restore transition on macOS.
     ///
     /// Under `TitleBarStyle::Overlay` (`NSWindowStyleMask::FullSizeContentView`) with custom traffic
@@ -179,13 +199,8 @@ impl MaximizeController {
         if is_fullscreen {
             return ToggleDecision::Noop;
         }
-        let matches_work_area =
-            work_area.is_some_and(|wa| fills_work_area(current, wa, scale_factor));
-        let matches_applied_maximized = self
-            .applied_maximized_bounds
-            .is_some_and(|applied| fills_work_area(current, applied, scale_factor));
         let currently_maximized =
-            native_maximized || matches_work_area || matches_applied_maximized;
+            self.matches_maximized(native_maximized, current, work_area, scale_factor);
 
         if !currently_maximized {
             self.restore_bounds = Some(current);
@@ -297,14 +312,19 @@ fn current_work_area(window: &WebviewWindow) -> Option<WindowBounds> {
 
 #[cfg(target_os = "macos")]
 fn is_effectively_maximized(window: &WebviewWindow) -> bool {
-    if window.is_maximized().unwrap_or(false) {
+    let native_maximized = window.is_maximized().unwrap_or(false);
+    if native_maximized {
         return true;
     }
     let scale = window.scale_factor().unwrap_or(1.0);
-    match (current_window_bounds(window), current_work_area(window)) {
-        (Some(current), Some(work_area)) => fills_work_area(current, work_area, scale),
-        _ => false,
-    }
+    let Some(current) = current_window_bounds(window) else {
+        return false;
+    };
+    let work_area = current_work_area(window);
+    MAXIMIZE_CONTROLLER
+        .lock()
+        .map(|controller| controller.matches_maximized(native_maximized, current, work_area, scale))
+        .unwrap_or_else(|_| work_area.is_some_and(|wa| fills_work_area(current, wa, scale)))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -324,7 +344,7 @@ pub async fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
     let native_maximized = window.is_maximized().unwrap_or(false);
 
     #[cfg(target_os = "macos")]
-    let decision = {
+    {
         let scale = window.scale_factor().unwrap_or(1.0);
         let current = current_window_bounds(window).unwrap_or(WindowBounds {
             x: 0,
@@ -333,16 +353,30 @@ pub async fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
             height: ((DEFAULT_RESTORE_HEIGHT as f64) * scale).round() as u32,
         });
         let work_area = current_work_area(window);
+        // Compute the transition on a copy and commit only after the native frame update succeeds
+        // so a failed setter never discards the user's pre-maximize restore bounds.
+        let (next_controller, decision) = {
+            let controller = MAXIMIZE_CONTROLLER
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut draft = *controller;
+            let decision =
+                draft.decide_mac_toggle(is_fullscreen, native_maximized, current, work_area, scale);
+            (draft, decision)
+        };
+        let result = apply_toggle_decision(window, decision)?;
         let mut controller = MAXIMIZE_CONTROLLER
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        controller.decide_mac_toggle(is_fullscreen, native_maximized, current, work_area, scale)
-    };
+        *controller = next_controller;
+        Ok(result)
+    }
 
     #[cfg(not(target_os = "macos"))]
-    let decision = MaximizeController::decide_standard_toggle(is_fullscreen, native_maximized);
-
-    apply_toggle_decision(window, decision)
+    {
+        let decision = MaximizeController::decide_standard_toggle(is_fullscreen, native_maximized);
+        apply_toggle_decision(window, decision)
+    }
 }
 
 /// Standard maximize/unmaximize toggle for non-overlay auxiliary windows (e.g. the source browser).
@@ -964,20 +998,35 @@ mod tests {
                 format!("pos:{},{}", RETINA_WORK_AREA.x, RETINA_WORK_AREA.y),
             ]
         );
-        // Subsequent unmaximize still restores the original frame even if Dock auto-hide enlarges work_area.
+        // Subsequent unmaximize still restores the original frame even if Dock auto-hide enlarges work_area,
+        // and matches_maximized agrees with the toggle so save() preserves maximized + restore bounds.
         let enlarged_work_area = WindowBounds {
             x: 0,
             y: 76,
             width: 3456,
             height: 2234,
         };
+        assert!(controller.matches_maximized(
+            false,
+            RETINA_WORK_AREA,
+            Some(enlarged_work_area),
+            2.0
+        ));
+        // Draft commit pattern preserves original bounds when a native setter fails.
+        let mut draft = controller;
+        let restore_decision =
+            draft.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(enlarged_work_area), 2.0);
         assert_eq!(
-            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(enlarged_work_area), 2.0),
+            restore_decision,
             ToggleDecision::ApplyBounds {
                 bounds: initial,
                 maximized: false,
             }
         );
+        // Simulate failed restore -> controller is NOT overwritten, so retry still restores `initial`.
+        assert_eq!(controller.restore_bounds(), Some(initial));
+        controller = draft;
+        assert_eq!(controller.restore_bounds(), None);
 
         // Failing set_size aborts before set_position and resets guard.
         let fail_size_stub = StubWindow {

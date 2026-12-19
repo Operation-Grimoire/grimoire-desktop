@@ -483,6 +483,16 @@ mod tests {
             ],
         };
 
+        // First enable navigation items (idle app), then disable them (modal/busy) to verify both directions.
+        items.apply_states(false, true, false, true);
+        assert!(!items.sync_now.enabled.get());
+        assert!(items.import_book.enabled.get());
+        assert!(!items.app_check_updates.enabled.get());
+        assert!(!items.help_check_updates.enabled.get());
+        for item in &items.nav_items {
+            assert!(item.enabled.get(), "expected {} to be enabled", item.id);
+        }
+
         items.apply_states(true, false, true, false);
         assert!(items.sync_now.enabled.get());
         assert!(!items.import_book.enabled.get());
@@ -491,15 +501,6 @@ mod tests {
         assert_eq!(items.nav_items.len(), 8);
         for item in &items.nav_items {
             assert!(!item.enabled.get(), "expected {} to be disabled", item.id);
-        }
-
-        items.apply_states(false, true, false, true);
-        assert!(!items.sync_now.enabled.get());
-        assert!(items.import_book.enabled.get());
-        assert!(!items.app_check_updates.enabled.get());
-        assert!(!items.help_check_updates.enabled.get());
-        for item in &items.nav_items {
-            assert!(item.enabled.get(), "expected {} to be enabled", item.id);
         }
     }
 }
