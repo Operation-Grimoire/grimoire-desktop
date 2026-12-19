@@ -129,6 +129,8 @@ pub enum ToggleDecision {
 pub struct MaximizeController {
     #[cfg(any(target_os = "macos", test))]
     restore_bounds: Option<WindowBounds>,
+    #[cfg(any(target_os = "macos", test))]
+    applied_maximized_bounds: Option<WindowBounds>,
 }
 
 impl MaximizeController {
@@ -136,6 +138,7 @@ impl MaximizeController {
     pub const fn new() -> Self {
         Self {
             restore_bounds: None,
+            applied_maximized_bounds: None,
         }
     }
 
@@ -152,6 +155,7 @@ impl MaximizeController {
     #[cfg(any(target_os = "macos", test))]
     pub fn clear_restore_bounds(&mut self) {
         self.restore_bounds = None;
+        self.applied_maximized_bounds = None;
     }
 
     /// Computes the next maximize/restore transition on macOS.
@@ -160,8 +164,9 @@ impl MaximizeController {
     /// light insets, `tao`'s `is_maximized()` delegates to `NSWindow.isZoomed`, which can report
     /// `false` when the window fills the monitor work area (for example after restoring a maximized
     /// state or tiling), and `tao::Window::set_maximized` dispatches `NSWindow.zoom:` asynchronously
-    /// so back-to-back calls race and double-toggle. Tracking explicit restore bounds and applying
-    /// the target frame directly keeps repeated maximize/restore cycles deterministic.
+    /// so back-to-back calls race and double-toggle. Tracking explicit restore bounds (plus the last
+    /// applied maximized frame in case the Dock/work area changes while maximized) and applying the
+    /// target frame directly keeps repeated maximize/restore cycles deterministic.
     #[cfg(any(target_os = "macos", test))]
     pub fn decide_mac_toggle(
         &mut self,
@@ -174,11 +179,17 @@ impl MaximizeController {
         if is_fullscreen {
             return ToggleDecision::Noop;
         }
-        let currently_maximized = native_maximized
-            || work_area.is_some_and(|wa| fills_work_area(current, wa, scale_factor));
+        let matches_work_area =
+            work_area.is_some_and(|wa| fills_work_area(current, wa, scale_factor));
+        let matches_applied_maximized = self
+            .applied_maximized_bounds
+            .is_some_and(|applied| fills_work_area(current, applied, scale_factor));
+        let currently_maximized =
+            native_maximized || matches_work_area || matches_applied_maximized;
 
         if !currently_maximized {
             self.restore_bounds = Some(current);
+            self.applied_maximized_bounds = work_area;
             match work_area {
                 Some(wa) => ToggleDecision::ApplyBounds {
                     bounds: wa,
@@ -188,6 +199,7 @@ impl MaximizeController {
             }
         } else {
             let saved = self.restore_bounds.take();
+            self.applied_maximized_bounds = None;
             if let Some(bounds) = saved {
                 if !work_area.is_some_and(|wa| fills_work_area(bounds, wa, scale_factor)) {
                     return ToggleDecision::ApplyBounds {
@@ -335,7 +347,8 @@ pub async fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
 
 /// Standard maximize/unmaximize toggle for non-overlay auxiliary windows (e.g. the source browser).
 #[cfg(target_os = "macos")]
-pub fn toggle_standard_window(window: &WebviewWindow) -> Result<bool, String> {
+pub async fn toggle_standard_window(window: &WebviewWindow) -> Result<bool, String> {
+    let _serialize = TOGGLE_SERIALIZE.lock().await;
     if window.is_fullscreen().unwrap_or(false) {
         return Ok(false);
     }
@@ -891,6 +904,7 @@ mod tests {
 
         struct StubWindow {
             ops: RefCell<Vec<String>>,
+            fail_size: bool,
             fail_position: bool,
             skip_seen_during_size: RefCell<bool>,
         }
@@ -899,6 +913,9 @@ mod tests {
             fn set_physical_size(&self, width: u32, height: u32) -> Result<(), String> {
                 *self.skip_seen_during_size.borrow_mut() = should_skip_save();
                 self.ops.borrow_mut().push(format!("size:{width}x{height}"));
+                if self.fail_size {
+                    return Err("set_size failed".into());
+                }
                 Ok(())
             }
 
@@ -933,6 +950,7 @@ mod tests {
         let decision = controller.decide_mac_toggle(false, false, initial, Some(RETINA_WORK_AREA), 2.0);
         let ok_stub = StubWindow {
             ops: RefCell::new(Vec::new()),
+            fail_size: false,
             fail_position: false,
             skip_seen_during_size: RefCell::new(false),
         };
@@ -946,18 +964,42 @@ mod tests {
                 format!("pos:{},{}", RETINA_WORK_AREA.x, RETINA_WORK_AREA.y),
             ]
         );
-        // Subsequent unmaximize still restores the original frame.
+        // Subsequent unmaximize still restores the original frame even if Dock auto-hide enlarges work_area.
+        let enlarged_work_area = WindowBounds {
+            x: 0,
+            y: 76,
+            width: 3456,
+            height: 2234,
+        };
         assert_eq!(
-            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(enlarged_work_area), 2.0),
             ToggleDecision::ApplyBounds {
                 bounds: initial,
                 maximized: false,
             }
         );
 
+        // Failing set_size aborts before set_position and resets guard.
+        let fail_size_stub = StubWindow {
+            ops: RefCell::new(Vec::new()),
+            fail_size: true,
+            fail_position: false,
+            skip_seen_during_size: RefCell::new(false),
+        };
+        assert_eq!(
+            apply_toggle_decision(&fail_size_stub, decision),
+            Err("set_size failed".to_string())
+        );
+        assert!(!should_skip_save());
+        assert_eq!(
+            *fail_size_stub.ops.borrow(),
+            vec![format!("size:{}x{}", RETINA_WORK_AREA.width, RETINA_WORK_AREA.height)]
+        );
+
         // Failing set_position propagates the error instead of returning Ok(true), and resets guard.
         let failing_stub = StubWindow {
             ops: RefCell::new(Vec::new()),
+            fail_size: false,
             fail_position: true,
             skip_seen_during_size: RefCell::new(false),
         };
@@ -973,6 +1015,17 @@ mod tests {
                 format!("pos:{},{}", RETINA_WORK_AREA.x, RETINA_WORK_AREA.y),
             ]
         );
+
+        // NativeMaximize and NativeUnmaximize invoke their single respective native calls.
+        let native_stub = StubWindow {
+            ops: RefCell::new(Vec::new()),
+            fail_size: false,
+            fail_position: false,
+            skip_seen_during_size: RefCell::new(false),
+        };
+        assert_eq!(apply_toggle_decision(&native_stub, ToggleDecision::NativeMaximize), Ok(true));
+        assert_eq!(apply_toggle_decision(&native_stub, ToggleDecision::NativeUnmaximize), Ok(false));
+        assert_eq!(*native_stub.ops.borrow(), vec!["maximize", "unmaximize"]);
     }
 
     #[test]

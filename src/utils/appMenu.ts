@@ -73,48 +73,44 @@ export function computeMenuItemStates(
 
 export interface PendingBookImport {
   path: string;
-  libraryRequested: boolean;
-  sawBusyAfterRequest?: boolean;
+  phase: "prepare" | "openLibrary";
+  libraryRequested?: boolean;
 }
 
 export type PendingImportStep =
-  | { kind: "wait"; next?: PendingBookImport }
+  | { kind: "wait" }
+  | { kind: "prepareImport"; path: string; next: PendingBookImport | null }
   | { kind: "showLibrary"; next: PendingBookImport }
-  | { kind: "prepareImport"; path: string }
   | { kind: "clear" };
 
 /**
- * Advances a deferred `File → Import EPUB / TXT…` request once the engine reaches the right
- * view and idle state.
+ * Advances a deferred `File → Import EPUB / TXT…` request without racing `showLibrary`'s
+ * synchronous pre-busy LIBRARY snapshot.
  *
- * - If the engine became busy while the file picker was open, waits until idle before requesting
- *   `showLibrary`.
- * - Once on Library and idle, runs `prepareBookImport` exactly once.
- * - If a busy cycle completes outside Library after `showLibrary` was already sent (meaning the
- *   sidecar declined navigation), clears the stale request so it cannot ambush a later Library visit.
+ * `prepareBookImport` runs first as soon as the engine is idle (it does not depend on the active
+ * view and `showLibrary` preserves `bookImportPreview`). Once `bookImportPreview` is ready, if the
+ * user is outside Library, we open Library so `LibraryView` displays the preview modal.
  */
 export function advancePendingBookImport(
   pending: PendingBookImport | null,
-  state: Pick<ReaderState, "view" | "busy"> | null,
+  state: Pick<ReaderState, "view" | "busy" | "bookImportPreview" | "error"> | null,
 ): PendingImportStep {
-  if (!pending || !state) return { kind: "wait" };
-  if (state.busy) {
-    if (pending.libraryRequested && state.view !== "LIBRARY" && !pending.sawBusyAfterRequest) {
-      return { kind: "wait", next: { ...pending, sawBusyAfterRequest: true } };
-    }
+  if (!pending || !state || state.busy) return { kind: "wait" };
+
+  if (pending.phase === "prepare") {
+    const next: PendingBookImport | null =
+      state.view === "LIBRARY" ? null : { path: pending.path, phase: "openLibrary", libraryRequested: false };
+    return { kind: "prepareImport", path: pending.path, next };
+  }
+
+  if (state.view === "LIBRARY" || state.error) {
+    return { kind: "clear" };
+  }
+  if (!state.bookImportPreview) {
     return { kind: "wait" };
   }
-  if (state.view === "LIBRARY") {
-    return { kind: "prepareImport", path: pending.path };
-  }
   if (!pending.libraryRequested) {
-    return {
-      kind: "showLibrary",
-      next: { path: pending.path, libraryRequested: true, sawBusyAfterRequest: false },
-    };
-  }
-  if (pending.sawBusyAfterRequest) {
-    return { kind: "clear" };
+    return { kind: "showLibrary", next: { ...pending, libraryRequested: true } };
   }
   return { kind: "wait" };
 }

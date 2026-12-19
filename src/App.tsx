@@ -224,25 +224,23 @@ function AppShell() {
     menuItemStates.navEnabled,
   ]);
 
-  // Complete a File -> Import EPUB / TXT request once Library is open and the engine is idle.
+  // Complete a File -> Import EPUB / TXT request: run prepareBookImport once idle, then open
+  // Library if needed once the preview is ready (avoiding showLibrary's pre-busy snapshot race).
   useEffect(() => {
     const step = advancePendingBookImport(pendingImport, state);
-    if (step.kind === "wait") {
-      if (step.next) setPendingImport(step.next);
-      return;
-    }
+    if (step.kind === "wait") return;
     if (step.kind === "clear") {
       setPendingImport(null);
       return;
     }
-    if (step.kind === "showLibrary") {
+    if (step.kind === "prepareImport") {
       setPendingImport(step.next);
-      void rpc("showLibrary").catch(() => setPendingImport(null));
+      void rpc("prepareBookImport", { path: step.path }).catch(() => setPendingImport(null));
       return;
     }
-    setPendingImport(null);
-    void rpc("prepareBookImport", { path: step.path }).catch(() => {});
-  }, [pendingImport, state?.view, state?.busy]);
+    setPendingImport(step.next);
+    void rpc("showLibrary").catch(() => setPendingImport(null));
+  }, [pendingImport, state?.view, state?.busy, state?.bookImportPreview, state?.error]);
 
   // Native macOS application menu actions.
   useEffect(() => {
@@ -343,7 +341,7 @@ function AppShell() {
               filters: [{ name: tRef.current("library.books"), extensions: ["epub", "txt"] }],
             });
             if (typeof path === "string" && path) {
-              setPendingImport({ path, libraryRequested: false });
+              setPendingImport({ path, phase: "prepare" });
             }
           })().catch(() => {});
           break;

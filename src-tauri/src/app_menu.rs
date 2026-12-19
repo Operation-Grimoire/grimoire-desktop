@@ -86,13 +86,44 @@ pub fn route_menu_id(id: &str) -> MenuRoute {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+trait MenuItemEnabler {
+    fn apply_enabled(&self, enabled: bool);
+}
+
 #[cfg(target_os = "macos")]
-struct DynamicMenuItems {
-    sync_now: MenuItem<tauri::Wry>,
-    import_book: MenuItem<tauri::Wry>,
-    app_check_updates: MenuItem<tauri::Wry>,
-    help_check_updates: MenuItem<tauri::Wry>,
-    nav_items: Vec<MenuItem<tauri::Wry>>,
+impl MenuItemEnabler for MenuItem<tauri::Wry> {
+    fn apply_enabled(&self, enabled: bool) {
+        let _ = self.set_enabled(enabled);
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+struct DynamicMenuItems<T> {
+    sync_now: T,
+    import_book: T,
+    app_check_updates: T,
+    help_check_updates: T,
+    nav_items: Vec<T>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl<T: MenuItemEnabler> DynamicMenuItems<T> {
+    fn apply_states(
+        &self,
+        sync_enabled: bool,
+        import_enabled: bool,
+        check_updates_enabled: bool,
+        nav_enabled: bool,
+    ) {
+        self.sync_now.apply_enabled(sync_enabled);
+        self.import_book.apply_enabled(import_enabled);
+        self.app_check_updates.apply_enabled(check_updates_enabled);
+        self.help_check_updates.apply_enabled(check_updates_enabled);
+        for item in &self.nav_items {
+            item.apply_enabled(nav_enabled);
+        }
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -295,7 +326,7 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
                 ZoomTarget::FocusedAuxiliary(label) => {
                     if let Some(window) = windows.get(&label).cloned() {
                         tauri::async_runtime::spawn(async move {
-                            if let Err(error) = window_state::toggle_standard_window(&window) {
+                            if let Err(error) = window_state::toggle_standard_window(&window).await {
                                 eprintln!("[menu] could not toggle maximize: {error}");
                             }
                         });
@@ -328,14 +359,13 @@ pub fn set_menu_item_states(
 ) {
     #[cfg(target_os = "macos")]
     {
-        if let Some(items) = app.try_state::<DynamicMenuItems>() {
-            let _ = items.sync_now.set_enabled(sync_enabled);
-            let _ = items.import_book.set_enabled(import_enabled);
-            let _ = items.app_check_updates.set_enabled(check_updates_enabled);
-            let _ = items.help_check_updates.set_enabled(check_updates_enabled);
-            for item in &items.nav_items {
-                let _ = item.set_enabled(nav_enabled);
-            }
+        if let Some(items) = app.try_state::<DynamicMenuItems<MenuItem<tauri::Wry>>>() {
+            items.apply_states(
+                sync_enabled,
+                import_enabled,
+                check_updates_enabled,
+                nav_enabled,
+            );
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -410,5 +440,66 @@ mod tests {
             resolve_zoom_target([("main", false), ("source-browser", false)]),
             ZoomTarget::ShowMain
         );
+    }
+
+    #[test]
+    fn dynamic_menu_item_states_update_every_installed_item_group() {
+        use std::cell::Cell;
+
+        struct RecordingItem {
+            id: &'static str,
+            enabled: Cell<bool>,
+        }
+
+        impl RecordingItem {
+            fn new(id: &'static str) -> Self {
+                Self {
+                    id,
+                    enabled: Cell::new(false),
+                }
+            }
+        }
+
+        impl MenuItemEnabler for RecordingItem {
+            fn apply_enabled(&self, enabled: bool) {
+                self.enabled.set(enabled);
+            }
+        }
+
+        let items = DynamicMenuItems {
+            sync_now: RecordingItem::new(ID_SYNC_NOW),
+            import_book: RecordingItem::new(ID_IMPORT_BOOK),
+            app_check_updates: RecordingItem::new(ID_CHECK_UPDATES),
+            help_check_updates: RecordingItem::new(ID_HELP_CHECK_UPDATES),
+            nav_items: vec![
+                RecordingItem::new(ID_ABOUT),
+                RecordingItem::new(ID_SETTINGS),
+                RecordingItem::new(ID_VIEW_LIBRARY),
+                RecordingItem::new(ID_VIEW_UPDATES),
+                RecordingItem::new(ID_VIEW_BROWSE),
+                RecordingItem::new(ID_VIEW_DOWNLOADS),
+                RecordingItem::new(ID_VIEW_EXTENSIONS),
+                RecordingItem::new(ID_HELP_GUIDED_TOUR),
+            ],
+        };
+
+        items.apply_states(true, false, true, false);
+        assert!(items.sync_now.enabled.get());
+        assert!(!items.import_book.enabled.get());
+        assert!(items.app_check_updates.enabled.get());
+        assert!(items.help_check_updates.enabled.get());
+        assert_eq!(items.nav_items.len(), 8);
+        for item in &items.nav_items {
+            assert!(!item.enabled.get(), "expected {} to be disabled", item.id);
+        }
+
+        items.apply_states(false, true, false, true);
+        assert!(!items.sync_now.enabled.get());
+        assert!(items.import_book.enabled.get());
+        assert!(!items.app_check_updates.enabled.get());
+        assert!(!items.help_check_updates.enabled.get());
+        for item in &items.nav_items {
+            assert!(item.enabled.get(), "expected {} to be enabled", item.id);
+        }
     }
 }
