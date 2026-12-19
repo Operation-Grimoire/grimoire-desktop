@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryDraft } from "./utils/repository";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
@@ -8,18 +9,21 @@ import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, setCloseToTray, subscribeDaemon } from "./api/client";
 import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
+import { APP_MENU_ACTION_EVENT, isAppMenuAction, navViewForMenuAction } from "./utils/appMenu";
 import { useBrowsingRecorder } from "./utils/browsingHistory";
 import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { createUserActivity, watchUserActivity } from "./utils/userActivity";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
+import { platform } from "./utils/platform";
+import { windowDragProps } from "./utils/windowDrag";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
-import { MAC_LIGHTS_CLEARANCE, WindowDragBar, WindowFrame, useTrafficLights } from "./components/WindowControls";
+import { MacTitleBar, WindowDragBar, WindowFrame } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
 import { GuidedTourHost } from "./components/GuidedTour";
@@ -33,7 +37,7 @@ import { HistoryView } from "./views/HistoryView";
 import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
 import { ExtensionsView } from "./views/ExtensionsView";
-import { SettingsView } from "./views/SettingsView";
+import { SettingsView, type SettingsSectionId } from "./views/SettingsView";
 import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
 import { UiProviders } from "./components/ui/providers";
@@ -52,10 +56,14 @@ export default function App() {
 }
 
 function AppShell() {
-  const { t, dir } = useI18n();
-  const lights = useTrafficLights() && dir === "ltr";
+  const { t } = useI18n();
   const [state, setState] = useState<ReaderState | null>(null);
   const [repoLink, setRepoLink] = useState<RepositoryDraft | null>(null);
+  const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
+    section: SettingsSectionId;
+    seq: number;
+  } | null>(null);
+  const settingsSectionSeqRef = useRef(0);
   const ready = state !== null;
   useEffect(() => {
     if (!ready) return;
@@ -128,6 +136,109 @@ function AppShell() {
     autoCheck: desktopPrefs.autoCheckAppUpdates && !state?.offline,
     channel: desktopPrefs.updateChannel,
   });
+
+  const stateRef = useRef<ReaderState | null>(null);
+  stateRef.current = state;
+  const desktopPrefsRef = useRef(desktopPrefs);
+  desktopPrefsRef.current = desktopPrefs;
+  const appUpdateRef = useRef(appUpdate);
+  appUpdateRef.current = appUpdate;
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const openSettingsSection = useCallback((section: SettingsSectionId) => {
+    setSettingsSectionRequest({ section, seq: ++settingsSectionSeqRef.current });
+    void rpc("showSettings").catch(() => {});
+  }, []);
+
+  // Native macOS application menu actions.
+  useEffect(() => {
+    let active = true;
+    const subscription = listen<string>(APP_MENU_ACTION_EVENT, (event) => {
+      if (!active || !isAppMenuAction(event.payload)) return;
+      const action = event.payload;
+      const currentState = stateRef.current;
+
+      if (action === "toggle-sidebar") {
+        updateDesktopPrefs({ sidebarCompact: !desktopPrefsRef.current.sidebarCompact });
+        return;
+      }
+
+      if (action === "check-updates") {
+        if (currentState) {
+          if (currentState.view === "READER") void flushReaderBeforeNavigate();
+          openSettingsSection("about");
+        }
+        if (appUpdateRef.current.canUpdate && !currentState?.offline) {
+          void appUpdateRef.current.check();
+        }
+        return;
+      }
+
+      if (!currentState) return;
+
+      const navTarget = navViewForMenuAction(action);
+      if (navTarget) {
+        if (currentState.view === "READER") void flushReaderBeforeNavigate();
+        const methodMap: Partial<Record<ViewName, string>> = {
+          LIBRARY: "showLibrary",
+          UPDATES: "showUpdates",
+          BROWSE: "showBrowse",
+          DOWNLOADS: "showDownloads",
+          EXTENSIONS: "showExtensions",
+        };
+        const method = methodMap[navTarget];
+        if (method) void rpc(method).catch(() => {});
+        return;
+      }
+
+      switch (action) {
+        case "about":
+          if (currentState.view === "READER") void flushReaderBeforeNavigate();
+          openSettingsSection("about");
+          break;
+        case "settings":
+          if (currentState.view === "READER") void flushReaderBeforeNavigate();
+          void rpc("showSettings").catch(() => {});
+          break;
+        case "guided-tour":
+          if (currentState.view === "READER") void flushReaderBeforeNavigate();
+          openSettingsSection("tours");
+          break;
+        case "sync-now": {
+          const cloud = currentState.cloud;
+          if (!cloud) break;
+          if (cloud.email && !currentState.offline && cloud.syncStatus !== "syncing" && cloud.syncStatus !== "off") {
+            void rpc("syncCloudNow").catch(() => {});
+          } else {
+            if (currentState.view === "READER") void flushReaderBeforeNavigate();
+            openSettingsSection("account");
+          }
+          break;
+        }
+        case "import-book": {
+          if (currentState.busy) break;
+          void (async () => {
+            if (currentState.view === "READER") await flushReaderBeforeNavigate();
+            const path = await open({
+              multiple: false,
+              directory: false,
+              filters: [{ name: tRef.current("library.books"), extensions: ["epub", "txt"] }],
+            });
+            if (typeof path === "string" && path) {
+              await rpc("showLibrary");
+              await rpc("prepareBookImport", { path });
+            }
+          })().catch(() => {});
+          break;
+        }
+      }
+    });
+    return () => {
+      active = false;
+      void subscription.then((stop) => stop()).catch(() => {});
+    };
+  }, [openSettingsSection, updateDesktopPrefs]);
 
   // The shell handles the close, so it needs the stored choice at launch. Settings tells it about changes.
   useEffect(() => {
@@ -450,10 +561,12 @@ function AppShell() {
     }
   };
 
+  const windowBorderClass = platform === "macos" ? "" : "border border-[var(--border-hairline)]";
+
   const fatalError = startupError || (!state ? engineExited : null);
   if (fatalError) {
     return (
-      <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+      <div className={`flex h-full flex-col bg-[var(--bg-canvas)] ${windowBorderClass}`}>
         <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
@@ -497,10 +610,10 @@ function AppShell() {
 
   if (!state) {
     return (
-      <div className="flex h-full flex-col border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+      <div className={`flex h-full flex-col bg-[var(--bg-canvas)] ${windowBorderClass}`}>
         <WindowDragBar />
         <div
-          data-tauri-drag-region
+          {...windowDragProps}
           className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]"
         >
           <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
@@ -550,14 +663,30 @@ function AppShell() {
   const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
   const activeError = (challengeError ? null : state.error) || rpcError;
 
+  const inReaderSurface = state.view === "READER" || showChapterSwitchShell;
+  const readerPalette = inReaderSurface
+    ? READER_THEMES[
+        resolveReaderTheme(
+          state.readerSettings.colorTheme,
+          resolvedDark,
+          desktopPrefs.amoledBlack,
+        )
+      ]
+    : null;
+
   return (
-    <div className="relative flex h-full w-full flex-col overflow-hidden border border-[var(--border-hairline)] bg-[var(--bg-canvas)]">
+    <div className={`relative flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] ${windowBorderClass}`}>
       {/* Smooth indeterminate debounced loading hairline */}
       {showBusyBar && (
         <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-[var(--accent-soft)]">
           <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-busy-sweep" />
         </div>
       )}
+
+      <MacTitleBar
+        surface={readerPalette?.bg}
+        borderColor={readerPalette?.border}
+      />
 
       {!state.historyRecording && <IncognitoBanner onTurnOff={() => setIncognito(false)} />}
 
@@ -574,12 +703,7 @@ function AppShell() {
           </main>
         ) : showChapterSwitchShell ? (
           (() => {
-            const readerTheme = resolveReaderTheme(
-              state.readerSettings.colorTheme,
-              resolvedDark,
-              desktopPrefs.amoledBlack,
-            );
-            const palette = READER_THEMES[readerTheme];
+            const palette = readerPalette!;
             return (
               <main
                 className="h-full w-full px-6 pb-12 pt-[88px]"
@@ -603,16 +727,7 @@ function AppShell() {
               onToggleIncognito={() => setIncognito(state.historyRecording)}
               onSetOffline={(offline) => void rpc("offline", { offline }).catch(() => {})}
             />
-            {/* The traffic lights reach past the 60px compact sidebar, so page headers there
-                start MAC_LIGHTS_CLEARANCE - 60 = 24px into the content. */}
-            <main
-              className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]"
-              style={
-                lights && desktopPrefs.sidebarCompact
-                  ? ({ "--header-start": `${MAC_LIGHTS_CLEARANCE - 60}px` } as CSSProperties)
-                  : undefined
-              }
-            >
+            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
               {state.view === "LIBRARY" && (
                 <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
@@ -640,6 +755,7 @@ function AppShell() {
                   resolvedDark={resolvedDark}
                   hostApi={hostApi}
                   onOpenShortcuts={() => setShowShortcuts(true)}
+                  requestedSection={settingsSectionRequest}
                 />
               )}
             </main>

@@ -8,10 +8,259 @@ use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
 const MIN_WIDTH: u32 = 780;
 const MIN_HEIGHT: u32 = 540;
+#[cfg(any(target_os = "macos", test))]
+const DEFAULT_RESTORE_WIDTH: u32 = 1240;
+#[cfg(any(target_os = "macos", test))]
+const DEFAULT_RESTORE_HEIGHT: u32 = 840;
 const SAVE_THROTTLE: Duration = Duration::from_millis(350);
 
 static LAST_SAVE: Mutex<Option<Instant>> = Mutex::new(None);
 static RESTORING: AtomicBool = AtomicBool::new(false);
+static MAXIMIZE_CONTROLLER: Mutex<MaximizeController> = Mutex::new(MaximizeController::new());
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToggleDecision {
+    Noop,
+    #[cfg(any(target_os = "macos", test))]
+    ApplyBounds {
+        bounds: WindowBounds,
+        maximized: bool,
+    },
+    NativeMaximize,
+    NativeUnmaximize,
+}
+
+pub struct MaximizeController {
+    #[cfg(any(target_os = "macos", test))]
+    restore_bounds: Option<WindowBounds>,
+}
+
+impl MaximizeController {
+    pub const fn new() -> Self {
+        Self {
+            #[cfg(any(target_os = "macos", test))]
+            restore_bounds: None,
+        }
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn seed_restore_bounds(&mut self, bounds: WindowBounds) {
+        self.restore_bounds = Some(bounds);
+    }
+
+    /// Computes the next maximize/restore transition on macOS.
+    ///
+    /// Under `TitleBarStyle::Overlay` (`NSWindowStyleMask::FullSizeContentView`) with custom traffic
+    /// light insets, `tao`'s `is_maximized()` delegates to `NSWindow.isZoomed`, which can report
+    /// `false` when the window fills the monitor work area (for example after restoring a maximized
+    /// state or tiling), and `tao::Window::set_maximized` dispatches `NSWindow.zoom:` asynchronously
+    /// so back-to-back calls race and double-toggle. Tracking explicit restore bounds and applying
+    /// the target frame directly keeps repeated maximize/restore cycles deterministic.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn decide_mac_toggle(
+        &mut self,
+        is_fullscreen: bool,
+        native_maximized: bool,
+        current: WindowBounds,
+        work_area: Option<WindowBounds>,
+        scale_factor: f64,
+    ) -> ToggleDecision {
+        if is_fullscreen {
+            return ToggleDecision::Noop;
+        }
+        let currently_maximized = native_maximized
+            || work_area.is_some_and(|wa| fills_work_area(current, wa, scale_factor));
+
+        if !currently_maximized {
+            self.restore_bounds = Some(current);
+            match work_area {
+                Some(wa) => ToggleDecision::ApplyBounds {
+                    bounds: wa,
+                    maximized: true,
+                },
+                None => ToggleDecision::NativeMaximize,
+            }
+        } else {
+            let saved = self.restore_bounds.take();
+            if let Some(bounds) = saved {
+                if !work_area.is_some_and(|wa| fills_work_area(bounds, wa, scale_factor)) {
+                    return ToggleDecision::ApplyBounds {
+                        bounds,
+                        maximized: false,
+                    };
+                }
+            }
+            match work_area {
+                Some(wa) => ToggleDecision::ApplyBounds {
+                    bounds: fallback_restore_bounds(wa, scale_factor),
+                    maximized: false,
+                },
+                None => ToggleDecision::NativeUnmaximize,
+            }
+        }
+    }
+
+    #[cfg(any(not(target_os = "macos"), test))]
+    pub fn decide_standard_toggle(is_fullscreen: bool, native_maximized: bool) -> ToggleDecision {
+        if is_fullscreen {
+            ToggleDecision::Noop
+        } else if native_maximized {
+            ToggleDecision::NativeUnmaximize
+        } else {
+            ToggleDecision::NativeMaximize
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn fills_work_area(window: WindowBounds, work_area: WindowBounds, scale_factor: f64) -> bool {
+    let tol = ((scale_factor.max(1.0).ceil() as u32) * 2).max(4);
+    window.x.abs_diff(work_area.x) <= tol
+        && window.y.abs_diff(work_area.y) <= tol
+        && window.width.abs_diff(work_area.width) <= tol
+        && window.height.abs_diff(work_area.height) <= tol
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn fallback_restore_bounds(work_area: WindowBounds, scale_factor: f64) -> WindowBounds {
+    let scale = scale_factor.max(1.0);
+    let min_w = ((MIN_WIDTH as f64) * scale).round() as u32;
+    let min_h = ((MIN_HEIGHT as f64) * scale).round() as u32;
+    let max_w = ((work_area.width as f64) * 0.85).round().max(min_w as f64) as u32;
+    let max_h = ((work_area.height as f64) * 0.85).round().max(min_h as f64) as u32;
+    let ideal_w = ((DEFAULT_RESTORE_WIDTH as f64) * scale).round() as u32;
+    let ideal_h = ((DEFAULT_RESTORE_HEIGHT as f64) * scale).round() as u32;
+    let margin = ((40.0 * scale).round() as u32).max(40);
+    let width = ideal_w
+        .min(max_w)
+        .min(work_area.width.saturating_sub(margin).max(MIN_WIDTH))
+        .min(work_area.width);
+    let height = ideal_h
+        .min(max_h)
+        .min(work_area.height.saturating_sub(margin).max(MIN_HEIGHT))
+        .min(work_area.height);
+    let x = work_area
+        .x
+        .saturating_add((work_area.width.saturating_sub(width) / 2) as i32);
+    let y = work_area
+        .y
+        .saturating_add((work_area.height.saturating_sub(height) / 2) as i32);
+    WindowBounds {
+        x,
+        y,
+        width,
+        height,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn current_window_bounds(window: &WebviewWindow) -> Option<WindowBounds> {
+    let pos = window.outer_position().ok()?;
+    let size = window.outer_size().ok()?;
+    Some(WindowBounds {
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn current_work_area(window: &WebviewWindow) -> Option<WindowBounds> {
+    let monitor = window.current_monitor().ok().flatten()?;
+    let area = monitor.work_area();
+    Some(WindowBounds {
+        x: area.position.x,
+        y: area.position.y,
+        width: area.size.width,
+        height: area.size.height,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn is_effectively_maximized(window: &WebviewWindow) -> bool {
+    if window.is_maximized().unwrap_or(false) {
+        return true;
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    match (current_window_bounds(window), current_work_area(window)) {
+        (Some(current), Some(work_area)) => fills_work_area(current, work_area, scale),
+        _ => false,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_effectively_maximized(window: &WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+/// Toggles maximized state cleanly across platforms and returns whether the window is now maximized.
+pub fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
+    let is_fullscreen = window.is_fullscreen().unwrap_or(false);
+    let native_maximized = window.is_maximized().unwrap_or(false);
+
+    #[cfg(target_os = "macos")]
+    let decision = {
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let current = current_window_bounds(window).unwrap_or(WindowBounds {
+            x: 0,
+            y: 0,
+            width: ((DEFAULT_RESTORE_WIDTH as f64) * scale).round() as u32,
+            height: ((DEFAULT_RESTORE_HEIGHT as f64) * scale).round() as u32,
+        });
+        let work_area = current_work_area(window);
+        let mut controller = MAXIMIZE_CONTROLLER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        controller.decide_mac_toggle(is_fullscreen, native_maximized, current, work_area, scale)
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let decision = {
+        let _guard = MAXIMIZE_CONTROLLER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        MaximizeController::decide_standard_toggle(is_fullscreen, native_maximized)
+    };
+
+    match decision {
+        ToggleDecision::Noop => Ok(false),
+        #[cfg(any(target_os = "macos", test))]
+        ToggleDecision::ApplyBounds { bounds, maximized } => {
+            // In AppKit, setContentSize preserves bottom-left origin while setFrameTopLeftPoint
+            // places the top-left corner; sizing first then positioning places the exact frame.
+            window
+                .set_size(PhysicalSize::new(bounds.width, bounds.height))
+                .map_err(|e| e.to_string())?;
+            window
+                .set_position(PhysicalPosition::new(bounds.x, bounds.y))
+                .map_err(|e| e.to_string())?;
+            Ok(maximized)
+        }
+        ToggleDecision::NativeMaximize => {
+            window.maximize().map_err(|e| e.to_string())?;
+            Ok(true)
+        }
+        ToggleDecision::NativeUnmaximize => {
+            window.unmaximize().map_err(|e| e.to_string())?;
+            Ok(false)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn toggle_window_maximize(window: WebviewWindow) -> Result<bool, String> {
+    toggle_maximize(&window)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,6 +316,21 @@ pub fn restore(app: &AppHandle, window: &WebviewWindow) {
     }
 
     if saved.maximized {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some((rx, ry)) = saved.x.zip(saved.y) {
+                if position_visible_on_monitors(window, rx, ry, width, height) {
+                    if let Ok(mut controller) = MAXIMIZE_CONTROLLER.lock() {
+                        controller.seed_restore_bounds(WindowBounds {
+                            x: rx,
+                            y: ry,
+                            width,
+                            height,
+                        });
+                    }
+                }
+            }
+        }
         let _ = window.maximize();
     }
 
@@ -100,7 +364,7 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
     let Some(path) = state_path(app) else {
         return;
     };
-    let maximized = window.is_maximized().unwrap_or(false);
+    let maximized = is_effectively_maximized(window);
     let existing = fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str::<SavedWindowState>(&s).ok());
@@ -189,4 +453,188 @@ fn position_visible_on_monitors(
         let bottom = top.saturating_add(size.height as i32);
         title_x >= left && title_x < right && title_y >= top && title_y < bottom
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RETINA_WORK_AREA: WindowBounds = WindowBounds {
+        x: 0,
+        y: 76,
+        width: 3456,
+        height: 2158,
+    };
+
+    #[test]
+    fn mac_toggle_cycles_normal_maximized_restored_maximized_even_when_is_zoomed_lies() {
+        let mut controller = MaximizeController::new();
+        let initial = WindowBounds {
+            x: 200,
+            y: 180,
+            width: 2480,
+            height: 1680,
+        };
+
+        // 1st double-click: normal -> maximized.
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, initial, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: RETINA_WORK_AREA,
+                maximized: true,
+            }
+        );
+
+        // 2nd double-click: window fills work area, but NSWindow.isZoomed reports false.
+        // Must still recognize maximized state and restore the pre-maximize frame.
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: initial,
+                maximized: false,
+            }
+        );
+
+        // 3rd double-click: restored -> maximized again.
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, initial, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: RETINA_WORK_AREA,
+                maximized: true,
+            }
+        );
+
+        // 4th double-click: native_maximized is true -> restored again.
+        assert_eq!(
+            controller.decide_mac_toggle(false, true, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: initial,
+                maximized: false,
+            }
+        );
+    }
+
+    #[test]
+    fn mac_toggle_restores_seeded_bounds_when_app_launched_maximized() {
+        let mut controller = MaximizeController::new();
+        let saved = WindowBounds {
+            x: 240,
+            y: 160,
+            width: 2400,
+            height: 1600,
+        };
+        controller.seed_restore_bounds(saved);
+
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: saved,
+                maximized: false,
+            }
+        );
+    }
+
+    #[test]
+    fn mac_toggle_uses_centered_fallback_when_no_distinct_restore_bounds_exist() {
+        let mut controller = MaximizeController::new();
+        // Window is already at work-area size with no saved restore bounds.
+        let decision = controller.decide_mac_toggle(
+            false,
+            false,
+            RETINA_WORK_AREA,
+            Some(RETINA_WORK_AREA),
+            2.0,
+        );
+        match decision {
+            ToggleDecision::ApplyBounds { bounds, maximized } => {
+                assert!(!maximized);
+                assert!(bounds.width < RETINA_WORK_AREA.width);
+                assert!(bounds.height < RETINA_WORK_AREA.height);
+                assert!(bounds.x > RETINA_WORK_AREA.x);
+                assert!(bounds.y > RETINA_WORK_AREA.y);
+            }
+            other => panic!("expected restored fallback bounds, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn mac_toggle_tolerates_frame_rounding_and_ignores_fullscreen() {
+        let mut controller = MaximizeController::new();
+        let initial = WindowBounds {
+            x: 100,
+            y: 120,
+            width: 2000,
+            height: 1400,
+        };
+        controller.decide_mac_toggle(false, false, initial, Some(RETINA_WORK_AREA), 2.0);
+
+        // Fullscreen never toggles maximize.
+        assert_eq!(
+            controller.decide_mac_toggle(true, false, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::Noop
+        );
+
+        // 2px rounding difference from monitor work area still counts as maximized.
+        let slightly_inset = WindowBounds {
+            x: RETINA_WORK_AREA.x + 2,
+            y: RETINA_WORK_AREA.y + 2,
+            width: RETINA_WORK_AREA.width - 2,
+            height: RETINA_WORK_AREA.height - 2,
+        };
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, slightly_inset, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: initial,
+                maximized: false,
+            }
+        );
+    }
+
+    #[test]
+    fn mac_toggle_refreshes_restore_bounds_after_manual_drag_or_resize() {
+        let mut controller = MaximizeController::new();
+        let first = WindowBounds {
+            x: 100,
+            y: 120,
+            width: 2000,
+            height: 1400,
+        };
+        let moved = WindowBounds {
+            x: 320,
+            y: 260,
+            width: 1900,
+            height: 1300,
+        };
+        controller.decide_mac_toggle(false, false, first, Some(RETINA_WORK_AREA), 2.0);
+        // User manually dragged/resized away from maximized; next toggle maximizes and records `moved`.
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, moved, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: RETINA_WORK_AREA,
+                maximized: true,
+            }
+        );
+        // Next toggle restores to `moved`, not `first`.
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, RETINA_WORK_AREA, Some(RETINA_WORK_AREA), 2.0),
+            ToggleDecision::ApplyBounds {
+                bounds: moved,
+                maximized: false,
+            }
+        );
+    }
+
+    #[test]
+    fn standard_toggle_handles_windows_and_linux_states() {
+        assert_eq!(MaximizeController::decide_standard_toggle(true, false), ToggleDecision::Noop);
+        assert_eq!(MaximizeController::decide_standard_toggle(true, true), ToggleDecision::Noop);
+        assert_eq!(
+            MaximizeController::decide_standard_toggle(false, false),
+            ToggleDecision::NativeMaximize
+        );
+        assert_eq!(
+            MaximizeController::decide_standard_toggle(false, true),
+            ToggleDecision::NativeUnmaximize
+        );
+    }
 }

@@ -78,7 +78,7 @@ const PALETTES: {
   { id: "MIDNIGHT", label: "palette.midnight", darkDots: ["#bbc3ff", "#2333a1", "#ebb8cd"], lightDots: ["#3c4aba", "#5c5d72", "#dee0ff"] },
 ];
 
-type SettingsSectionId =
+export type SettingsSectionId =
   | "account"
   | "appearance"
   | "reader"
@@ -139,19 +139,30 @@ export function SettingsView({
   resolvedDark,
   hostApi,
   onOpenShortcuts,
+  requestedSection,
 }: {
   state: ReaderState;
   appUpdate: AppUpdate;
   resolvedDark: boolean;
   hostApi: string | null;
   onOpenShortcuts: () => void;
+  requestedSection?: { section: SettingsSectionId; seq: number } | null;
 }) {
   const { t } = useI18n();
   const { appearance } = state;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [showStats, setShowStats] = useState(false);
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>(lastSection);
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    () => requestedSection?.section ?? lastSection,
+  );
   const paneRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!requestedSection) return;
+    lastSection = requestedSection.section;
+    setActiveSection(requestedSection.section);
+    paneRef.current?.scrollTo({ top: 0 });
+  }, [requestedSection]);
 
   // An account switch needs an answer; its dialog lives in the Account & sync section, so open it.
   const mismatchId = state.cloud?.accountMismatch?.id;
@@ -167,7 +178,7 @@ export function SettingsView({
     <div className="flex h-full flex-col">
       <HeaderBar
         title={
-          <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+          <h1 className="text-title font-semibold tracking-[-0.015em]">
             {t("settings.title")}
           </h1>
         }

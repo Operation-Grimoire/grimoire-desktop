@@ -1,9 +1,33 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { detectPlatform } from "../src/utils/platform.ts";
+import { APP_MENU_ACTIONS, isAppMenuAction, navViewForMenuAction } from "../src/utils/appMenu.ts";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+
+function makeEvent({ button = 0, detail = 1, clientX = 120, clientY = 16, interactive = false, defaultPrevented = false } = {}) {
+  let prevented = false;
+  return {
+    button,
+    detail,
+    clientX,
+    clientY,
+    defaultPrevented,
+    target: {
+      closest: () => (interactive ? {} : null),
+    },
+    preventDefault() {
+      prevented = true;
+    },
+    get prevented() {
+      return prevented;
+    },
+  };
+}
 
 test("platform hints take priority over UA fallback", () => {
   assert.equal(detectPlatform("MacIntel", "Windows NT"), "macos");
@@ -14,7 +38,7 @@ test("platform hints take priority over UA fallback", () => {
   assert.equal(detectPlatform("", ""), "linux");
 });
 
-test("window captions render the platform shape, state and physical Mac inset", async (t) => {
+test("macOS uses a dedicated 32px top strip and Windows/Linux keep native-style captions", async (t) => {
   const server = await createServer({
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
@@ -26,22 +50,47 @@ test("window captions render the platform shape, state and physical Mac inset", 
     }],
   });
   t.after(() => server.close());
-  const { CaptionButtons, MAC_LIGHTS_CLEARANCE, WindowControls, WindowDragBar } =
+  const { CaptionButtons, MAC_TITLEBAR_HEIGHT, MacTitleBar, WindowControls, WindowDragBar } =
     await server.ssrLoadModule("/src/components/WindowControls.tsx");
-  // lib.rs puts the green button's right edge at 72pt; content keeps 12pt clear of it.
-  assert.equal(MAC_LIGHTS_CLEARANCE, 84);
+
+  assert.equal(MAC_TITLEBAR_HEIGHT, 32);
   assert.equal(renderToStaticMarkup(createElement(WindowControls)), "");
-  const bar = renderToStaticMarkup(createElement(WindowDragBar));
-  assert.match(bar, /padding-left:84px/);
+
+  const strip = renderToStaticMarkup(createElement(MacTitleBar));
+  assert.match(strip, /data-mac-titlebar="true"/);
+  assert.match(strip, /h-\[32px\]/);
+  assert.match(strip, /background-color:var\(--bg-sidebar\)/);
+
+  const readerStrip = renderToStaticMarkup(createElement(MacTitleBar, { surface: "#fbf0d9", borderColor: "rgba(74,55,40,0.13)" }));
+  assert.match(readerStrip, /background-color:#fbf0d9/);
+  assert.match(readerStrip, /border-bottom:1px solid rgba\(74,55,40,0\.13\)/);
+
+  const dragBar = renderToStaticMarkup(createElement(WindowDragBar));
+  assert.match(dragBar, /data-mac-titlebar="true"/);
+  assert.doesNotMatch(dragBar, /<button/);
+
   const { HeaderBar } = await server.ssrLoadModule("/src/components/HeaderBar.tsx");
   const header = renderToStaticMarkup(createElement(HeaderBar, { title: "Library" }));
-  assert.match(header, /padding-inline-start:var\(--header-start, 20px\)/);
-  assert.match(header, /rtl:pe-\[84px\]/);
-  const sidebar = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/components/Sidebar.tsx", import.meta.url), "utf8"));
-  assert.match(sidebar, /lights && !compact && "ps-\[72px\]"/);
-  const app = await import("node:fs").then((fs) => fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8"));
-  assert.match(app, /"--header-start": `\$\{MAC_LIGHTS_CLEARANCE - 60\}px`/);
-  assert.doesNotMatch(bar, /<button/);
+  assert.doesNotMatch(header, /--header-start/);
+  assert.doesNotMatch(header, /rtl:pe-\[84px\]/);
+  assert.doesNotMatch(header, /data-tauri-drag-region/);
+
+  const sidebar = read("src/components/Sidebar.tsx");
+  assert.doesNotMatch(sidebar, /ps-\[72px\]/);
+  assert.doesNotMatch(sidebar, /data-tauri-drag-region/);
+
+  const reader = read("src/views/ReaderView.tsx");
+  assert.doesNotMatch(reader, /MAC_LIGHTS_CLEARANCE/);
+  assert.doesNotMatch(reader, /data-tauri-drag-region/);
+
+  const headerSource = read("src/components/HeaderBar.tsx");
+  assert.doesNotMatch(headerSource, /onDoubleClick/);
+  assert.doesNotMatch(headerSource, /data-tauri-drag-region/);
+
+  const app = read("src/App.tsx");
+  assert.match(app, /<MacTitleBar\b/);
+  assert.doesNotMatch(app, /--header-start/);
+  assert.doesNotMatch(app, /MAC_LIGHTS_CLEARANCE/);
 
   for (const system of ["windows", "linux"]) {
     const render = (maximized) => renderToStaticMarkup(createElement(CaptionButtons, { system, maximized }));
@@ -53,4 +102,131 @@ test("window captions render the platform shape, state and physical Mac inset", 
     const middlePath = (html) => [...html.matchAll(/<path d="([^"]+)"/g)][1][1];
     assert.notEqual(middlePath(normal), middlePath(maximized));
   }
+});
+
+test("MacTitleBar renders nothing on Windows and Linux", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    plugins: [{
+      name: "linux-window-preview",
+      transform(code, id) {
+        if (id.endsWith("/src/utils/platform.ts")) return 'export const platform = "linux";';
+      },
+    }],
+  });
+  t.after(() => server.close());
+  const { MacTitleBar, WindowDragBar } = await server.ssrLoadModule("/src/components/WindowControls.tsx");
+  assert.equal(renderToStaticMarkup(createElement(MacTitleBar)), "");
+  const dragBar = renderToStaticMarkup(createElement(WindowDragBar));
+  assert.match(dragBar, /h-\[52px\]/);
+  assert.match(dragBar, /aria-label="Maximize"/);
+});
+
+test("repeated macOS double-clicks toggle maximize cleanly without double-firing", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { createWindowDragHandlers } = await server.ssrLoadModule("/src/utils/windowDrag.ts");
+
+  let drags = 0;
+  let toggles = 0;
+  let maximized = false;
+  const handlers = createWindowDragHandlers({
+    system: "macos",
+    startDragging: () => { drags += 1; },
+    toggleMaximize: async () => {
+      toggles += 1;
+      maximized = !maximized;
+    },
+  });
+
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  // Cycle 1: normal -> maximized
+  handlers.onMouseDown(makeEvent({ detail: 1 }));
+  handlers.onMouseUp(makeEvent({ detail: 1 }));
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 201, clientY: 17 })); // 1.4px trackpad jitter allowed
+  await flush();
+  assert.equal(drags, 1);
+  assert.equal(toggles, 1);
+  assert.equal(maximized, true);
+
+  // Cycle 2: maximized -> restored
+  handlers.onMouseDown(makeEvent({ detail: 1 }));
+  handlers.onMouseUp(makeEvent({ detail: 1 }));
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  await flush();
+  assert.equal(toggles, 2);
+  assert.equal(maximized, false);
+
+  // Cycle 3: restored -> maximized
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  await flush();
+  assert.equal(toggles, 3);
+  assert.equal(maximized, true);
+
+  // Dragging away during click 2 cancels toggle on macOS
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 240, clientY: 16 }));
+  await flush();
+  assert.equal(toggles, 3);
+  assert.equal(maximized, true);
+});
+
+test("in-flight toggle guards prevent overlapping double-fire races and ignore controls", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { createWindowDragHandlers } = await server.ssrLoadModule("/src/utils/windowDrag.ts");
+
+  let toggles = 0;
+  let release;
+  const handlers = createWindowDragHandlers({
+    system: "linux",
+    startDragging: () => {},
+    toggleMaximize: () => new Promise((resolve) => {
+      toggles += 1;
+      release = resolve;
+    }),
+  });
+
+  handlers.onMouseDown(makeEvent({ detail: 2 }));
+  // Duplicate event while first toggle is still in flight is dropped.
+  handlers.onMouseDown(makeEvent({ detail: 2 }));
+  handlers.onMouseUp(makeEvent({ detail: 2 }));
+  assert.equal(toggles, 1);
+
+  release();
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Subsequent double-click after completion toggles cleanly.
+  handlers.onMouseDown(makeEvent({ detail: 2 }));
+  assert.equal(toggles, 2);
+  release();
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Interactive elements inside the bar never trigger drag or maximize.
+  handlers.onMouseDown(makeEvent({ detail: 2, interactive: true }));
+  assert.equal(toggles, 2);
+});
+
+test("app menu action allowlist matches Rust menu routing", () => {
+  const rustMenu = read("src-tauri/src/app_menu.rs");
+  for (const action of APP_MENU_ACTIONS) {
+    assert.equal(isAppMenuAction(action), true);
+    assert.match(rustMenu, new RegExp(`FrontendAction\\("${action}"\\)`));
+  }
+  assert.equal(isAppMenuAction("unknown-action"), false);
+  assert.equal(isAppMenuAction(42), false);
+  assert.equal(navViewForMenuAction("nav-library"), "LIBRARY");
+  assert.equal(navViewForMenuAction("nav-downloads"), "DOWNLOADS");
+  assert.equal(navViewForMenuAction("about"), null);
 });
