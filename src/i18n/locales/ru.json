@@ -485,6 +485,8 @@
   "settings.colorPalette": "Цветовая палитра",
   "settings.appLanguage": "Язык приложения",
   "settings.appLanguageHint": "Выберите язык интерфейса приложения",
+  "settings.showNovelUpdates": "Показывать NovelUpdates",
+  "settings.showNovelUpdatesHint": "Показывать вкладку NovelUpdates на боковой панели и раздел на странице романа.",
   "settings.network": "Сеть",
   "settings.offlineMode": "Офлайн-режим",
   "settings.about": "О приложении",

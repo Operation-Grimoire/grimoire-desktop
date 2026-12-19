@@ -457,6 +457,8 @@
   "settings.colorPalette": "Renk paleti",
   "settings.appLanguage": "Uygulama dili",
   "settings.appLanguageHint": "Uygulama arayüzünün dilini seçin",
+  "settings.showNovelUpdates": "NovelUpdates’i göster",
+  "settings.showNovelUpdatesHint": "Kenar çubuğundaki NovelUpdates sekmesini ve roman ayrıntıları bölümünü gösterir.",
   "settings.network": "Ağ",
   "settings.offlineMode": "Çevrimdışı mod",
   "settings.about": "Hakkında",

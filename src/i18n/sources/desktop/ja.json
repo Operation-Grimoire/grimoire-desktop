@@ -79,6 +79,8 @@
   "settings.sections": "設定のセクション",
   "settings.pureBlack": "ダークモードで純黒を使用",
   "settings.colorPalette": "カラーパレット",
+  "settings.showNovelUpdates": "NovelUpdates を表示",
+  "settings.showNovelUpdatesHint": "サイドバーの NovelUpdates タブと小説詳細ページのセクションを表示します。",
   "settings.network": "ネットワーク",
   "settings.offlineMode": "オフラインモード",
   "settings.versionNamed": "バージョン {version}",

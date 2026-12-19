@@ -443,6 +443,8 @@
   "settings.colorPalette": "Bảng màu",
   "settings.appLanguage": "Ngôn ngữ ứng dụng",
   "settings.appLanguageHint": "Chọn ngôn ngữ cho giao diện ứng dụng",
+  "settings.showNovelUpdates": "Hiển thị NovelUpdates",
+  "settings.showNovelUpdatesHint": "Hiển thị thẻ NovelUpdates ở thanh bên và mục trên trang chi tiết truyện.",
   "settings.network": "Mạng",
   "settings.offlineMode": "Chế độ ngoại tuyến",
   "settings.about": "Giới thiệu",

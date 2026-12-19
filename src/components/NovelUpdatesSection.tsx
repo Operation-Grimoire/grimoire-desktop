@@ -35,11 +35,13 @@ export function NovelUpdatesSection({
   const title = book.novel.title;
 
   // A linked novel shows its series again without asking, as Android restores a stored link.
-  const autoLoad = shouldAutoLoad(link, info, state.offline);
+  const autoLoad = shouldAutoLoad(link, info, state.offline, prefs.showNovelUpdates);
   useEffect(() => {
     if (autoLoad) void rpc("nuLoadBook", { ...novel, title }).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoLoad, book.sourceId, book.novelUrl]);
+
+  if (!prefs.showNovelUpdates) return null;
 
   const load = () => void rpc("nuLoadBook", { ...novel, title }).catch(() => {});
   const unlink = () => void rpc("nuUnlink", novel).catch(() => {});
