@@ -46,6 +46,7 @@ import {
 import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
+import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { useI18n, type MessageKey } from "../i18n";
 import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
@@ -115,6 +116,7 @@ export function BookDetailView({
   const book = state.book;
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const [desktopPrefs] = useDesktopPrefs();
   const chapterDate = useMemo(
     () => new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }),
     [lang],
@@ -881,7 +883,9 @@ export function BookDetailView({
             </div>
           )}
 
-          <NovelUpdatesSection state={state} book={book} coverBaseUrl={coverBaseUrl} />
+          {desktopPrefs.showNovelUpdates && (
+            <NovelUpdatesSection state={state} book={book} coverBaseUrl={coverBaseUrl} />
+          )}
 
           {/* Chapters: one toolbar row, or the selection bar in its place */}
           <section aria-labelledby="chapters-title" className="mt-6">

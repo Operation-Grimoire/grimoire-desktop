@@ -79,6 +79,8 @@
   "settings.sections": "หมวดการตั้งค่า",
   "settings.pureBlack": "สีดำสนิทในโหมดมืด",
   "settings.colorPalette": "ชุดสี",
+  "settings.showNovelUpdates": "แสดง NovelUpdates",
+  "settings.showNovelUpdatesHint": "แสดงแท็บ NovelUpdates ในแถบด้านข้างและส่วนข้อมูลในหน้ารายละเอียดนิยาย",
   "settings.network": "เครือข่าย",
   "settings.offlineMode": "โหมดออฟไลน์",
   "settings.versionNamed": "เวอร์ชัน {version}",

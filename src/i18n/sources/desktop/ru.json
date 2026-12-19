@@ -79,6 +79,8 @@
   "settings.sections": "Разделы настроек",
   "settings.pureBlack": "Чисто чёрная тёмная тема",
   "settings.colorPalette": "Цветовая палитра",
+  "settings.showNovelUpdates": "Показывать NovelUpdates",
+  "settings.showNovelUpdatesHint": "Показывать вкладку NovelUpdates на боковой панели и раздел на странице романа.",
   "settings.network": "Сеть",
   "settings.offlineMode": "Офлайн-режим",
   "settings.versionNamed": "Версия {version}",

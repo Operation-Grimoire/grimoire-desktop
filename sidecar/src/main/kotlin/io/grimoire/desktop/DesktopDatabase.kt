@@ -98,6 +98,9 @@ internal class DesktopDatabase(
                     SyncSchema.upgrade(JdbcSyncSql(connection))
                     DesktopSyncSchema.create(connection)
                 }
+                // SQL18: per-chapter reading progress fraction for two-way sync. Backfills non-incognito progress
+                // from stored portableProgress entries that have an opened_history row.
+                if (oldVersion < 18L) migrateToChapterProgress(connection)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -178,6 +181,7 @@ internal class DesktopDatabase(
                     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
                 db.execute(CREATE_READING_CHECKPOINTS)
                 createReadingStateTables(db)
+                db.execute(CREATE_CHAPTER_PROGRESS)
                 db.execute(CREATE_OPENED_HISTORY)
                 createExtensionTables(db)
                 db.execute(CREATE_CATEGORIES)
@@ -311,7 +315,38 @@ private fun createReadingStateTables(db: Connection) {
         PRIMARY KEY(source_id,novel_url,chapter_url,command_id), FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 17L
+private const val CREATE_CHAPTER_PROGRESS = """CREATE TABLE IF NOT EXISTS chapter_progress(
+    source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, chapter_url TEXT NOT NULL,
+    fraction REAL NOT NULL CHECK(fraction >= 0.0 AND fraction <= 1.0),
+    PRIMARY KEY(source_id,novel_url,chapter_url),
+    FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
+
+/**
+ * SQL18: creates `chapter_progress` and copies non-incognito fractions already recorded in
+ * `books.metadata` (`portableProgress`) for chapters that appear in `opened_history`.
+ */
+private fun migrateToChapterProgress(db: Connection) {
+    db.execute(CREATE_CHAPTER_PROGRESS)
+    val opened = db.query("SELECT source_id, novel_url, chapter_url FROM opened_history") {
+        ChapterKey(NovelKey(it.getLong(1), it.getString(2)), it.getString(3))
+    }.toHashSet()
+    if (opened.isEmpty()) return
+    db.query("SELECT $BOOK_COLUMNS FROM books") { readBookRow(it, emptyList()) }.forEach { book ->
+        book.portableProgress.forEach { (chapterUrl, progress) ->
+            val key = ChapterKey(book.key, chapterUrl)
+            val fraction = normalizeProgressFraction(progress.fraction)
+            if (key in opened && fraction != null && fraction > 0.0) {
+                db.execute(
+                    """INSERT OR IGNORE INTO chapter_progress(source_id,novel_url,chapter_url,fraction)
+                        VALUES(?,?,?,?)""",
+                    book.key.sourceId, book.key.url, chapterUrl, fraction,
+                )
+            }
+        }
+    }
+}
+
+private const val DESKTOP_SCHEMA_VERSION = 18L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

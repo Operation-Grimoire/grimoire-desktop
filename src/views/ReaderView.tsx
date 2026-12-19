@@ -53,6 +53,7 @@ import { sourcePage } from "../utils/sourcePage";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
+import { progressFractionForScroll, scrollTopForFraction } from "../utils/readerProgress";
 import { READER_WIDTH_PX, useDesktopPrefs, type DesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import {
@@ -512,13 +513,36 @@ export function ReaderView({
       saveTimer.current = null;
       const run = pendingPositionRef.current;
       pendingPositionRef.current = null;
-      return run?.();
+      const result = run?.();
+      if (result) {
+        return Promise.resolve(result).finally(() => idleSync.current?.flush());
+      }
+      idleSync.current?.flush();
+      return;
     }
   };
 
   useEffect(() => {
     registerReaderFlush(flushPendingPosition);
     return () => registerReaderFlush(null);
+  }, []);
+
+  // Flush pending position and nudge sync when the reader window loses focus, hides, or closes.
+  useEffect(() => {
+    const flushAndPause = () => {
+      if (!flushPendingPosition()) idleSync.current?.flush();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) flushAndPause();
+    };
+    window.addEventListener("blur", flushAndPause);
+    window.addEventListener("pagehide", flushAndPause);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("blur", flushAndPause);
+      window.removeEventListener("pagehide", flushAndPause);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, []);
 
   // Restore saved viewport and focus reading container once per chapter load.
@@ -541,14 +565,17 @@ export function ReaderView({
         else container.querySelector(`[data-ordinal="${ordinal}"]`)?.scrollIntoView({ block: "center" });
       } else if (vp?.end) {
         container.scrollTop = container.scrollHeight;
+      } else if (typeof vp?.fraction === "number" && Number.isFinite(vp.fraction)) {
+        container.scrollTop = scrollTopForFraction(vp.fraction, container.scrollHeight, container.clientHeight);
       } else if (vp && (vp.index > 0 || vp.offset > 0)) {
         const el = container.querySelector<HTMLElement>(`[data-ordinal="${vp.index}"]`);
         if (el) container.scrollTop = Math.max(0, el.offsetTop - 88 + vp.offset);
       } else {
         container.scrollTop = 0;
       }
-      const max = Math.max(1, container.scrollHeight - container.clientHeight);
-      setChapterPercent(Math.min(100, Math.round((container.scrollTop / max) * 100)));
+      setChapterPercent(
+        Math.round(progressFractionForScroll(container.scrollTop, container.scrollHeight, container.clientHeight) * 100),
+      );
       container.focus({ preventScroll: true });
       unlockFrame = requestAnimationFrame(() => {
         restoring.current = false;
@@ -565,8 +592,8 @@ export function ReaderView({
   const handleScroll = () => {
     const el = scrollRef.current;
     if (!el || !chapterKey || !book || !chapter || restoring.current) return;
-    const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
-    const pct = Math.min(100, Math.max(0, Math.round((el.scrollTop / maxScroll) * 100)));
+    const fraction = progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight);
+    const pct = Math.round(fraction * 100);
     setChapterPercent(pct);
     idleSync.current?.touch();
 
@@ -610,13 +637,14 @@ export function ReaderView({
           break;
         }
       }
+      const savedFraction = progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight);
       return rpc("position", {
         sourceId: book.sourceId,
         novelUrl: book.novelUrl,
         chapterUrl: chapter.url,
         paragraph: visibleOrdinal,
         offset,
-        progress: pct / 100,
+        progress: savedFraction,
         userInitiated: true,
       })
         .then(() => idleSync.current?.saved(`${chapter.url}#${visibleOrdinal}:${offset}`, recording))

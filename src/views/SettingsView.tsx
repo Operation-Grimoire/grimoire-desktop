@@ -275,7 +275,7 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div className="mt-5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
+                <div className="mt-5 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
                   <SettingRow
                     title={t("settings.pureBlack")}
                     subtitle={t("settings.pureBlackHint")}
@@ -288,6 +288,16 @@ export function SettingsView({
                   </SettingRow>
                   <SettingRow title={t("settings.appLanguage")} subtitle={t("settings.appLanguageHint")}>
                     <AppLanguageSelect />
+                  </SettingRow>
+                  <SettingRow
+                    title={t("settings.showNovelUpdates")}
+                    subtitle={t("settings.showNovelUpdatesHint")}
+                  >
+                    <ToggleSwitch
+                      label={t("settings.showNovelUpdates")}
+                      checked={desktopPrefs.showNovelUpdates}
+                      onChange={(showNovelUpdates) => updateDesktopPrefs({ showNovelUpdates })}
+                    />
                   </SettingRow>
                 </div>
 

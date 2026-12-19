@@ -443,6 +443,8 @@
   "settings.colorPalette": "Palet warna",
   "settings.appLanguage": "Bahasa aplikasi",
   "settings.appLanguageHint": "Pilih bahasa antarmuka aplikasi",
+  "settings.showNovelUpdates": "Tampilkan NovelUpdates",
+  "settings.showNovelUpdatesHint": "Tampilkan tab NovelUpdates di bilah samping dan bagian detail novel.",
   "settings.network": "Jaringan",
   "settings.offlineMode": "Mode offline",
   "settings.about": "Tentang",

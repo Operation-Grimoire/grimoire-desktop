@@ -117,6 +117,11 @@ internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
         val at = { key: NovelKey -> query("SELECT opened_at FROM opened_history $where", key.sourceId, key.url, url) { it.getLong(1) }.single() }
         drop("opened_history", if (at(from) > at(into)) into else from, url)
     }
+    // Chapter progress follows the copy read last, matching `foldedBook`'s `portableProgress`.
+    val takeOldProgress = old.lastReadAt > kept.lastReadAt
+    for (url in urls("chapter_progress", from) intersect urls("chapter_progress", into)) {
+        drop("chapter_progress", if (takeOldProgress) into else from, url)
+    }
     for (table in listOf("library_updates", "download_queue")) {
         for (url in urls(table, from) intersect urls(table, into)) drop(table, from, url)
     }

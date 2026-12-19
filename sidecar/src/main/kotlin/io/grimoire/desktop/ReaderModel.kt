@@ -3075,10 +3075,14 @@ class ReaderModel(
         val legacyBook = library.book(book.key)
         val legacy = legacyBook?.resumeViewport(chapter.url, pages)
         val checkpoint = checkpoints.open(projection, loaded.storageObservation, legacy)
+        val restoredFromSyncedFraction = checkpoint.restore.logical == null &&
+            legacyBook?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback } == null &&
+            legacyBook?.portableProgress?.get(chapter.url)?.let { it.index == null } == true
+        val notice = checkpoint.restore.notice?.takeUnless { restoredFromSyncedFraction && it == CheckpointNotice.LEGACY }?.message
         val stored = library.selectResumeChapter(key)
         publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
             projection = projection, observedAnchor = null, storageObservation = loaded.storageObservation,
-            checkpointLoad = checkpoint, positionNotice = checkpoint.restore.notice?.message) }
+            checkpointLoad = checkpoint, positionNotice = notice) }
     }
 
     fun download() = operate {
@@ -3123,7 +3127,7 @@ class ReaderModel(
             if (!checkpoints.canObserve(checkpoint)) return
             if (userInitiated) checkpoints.userPosition(checkpoint)
             if (!checkpoints.canRecordPosition(checkpoint)) return
-            val portable = progress?.takeIf { it.isFinite() && it in 0.0..1.0 }?.let {
+            val portable = normalizeProgressFraction(progress)?.let {
                 val androidIndex = observed.originalPages.androidItemIndex(paragraph)
                 PortableChapterProgress(it, androidIndex, 0)
             }
