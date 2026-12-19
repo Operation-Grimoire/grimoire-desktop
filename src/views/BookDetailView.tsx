@@ -559,7 +559,7 @@ export function BookDetailView({
             <IconButton label={t("common.back")} onClick={() => rpc("back")} className="rounded-full">
               <ArrowLeft className="size-4 rtl:-scale-x-100" />
             </IconButton>
-            <span data-tauri-drag-region className="truncate text-[14px] font-medium text-foreground">
+            <span className="truncate text-[14px] font-medium text-foreground">
               {book.novel.title}
             </span>
           </>

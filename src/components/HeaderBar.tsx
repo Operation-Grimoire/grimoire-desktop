@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import { platform } from "../utils/platform";
-import { WindowControls, useTrafficLights } from "./WindowControls";
+import { windowDragProps } from "../utils/windowDrag";
+import { WindowControls } from "./WindowControls";
 
 interface HeaderBarProps {
   /** Title slot: the screen name, or back button and title. Alias: `left`. */
@@ -35,22 +35,16 @@ export function HeaderBar({
   tone = "default",
   transparent = false,
 }: HeaderBarProps) {
-  const lights = useTrafficLights();
   const primary = actions ?? right;
-  // App sets --header-start when the compact sidebar leaves the traffic lights over this bar.
   return (
     <header
-      data-tauri-drag-region
-      style={{ paddingInlineStart: "var(--header-start, 20px)", paddingRight: platform === "windows" ? 0 : undefined }}
-      onDoubleClick={(e) => {
-        if ((e.target as HTMLElement).closest("button, input, select, a, [role=combobox]")) return;
-        getCurrentWindow().toggleMaximize().catch(() => {});
-      }}
-      className={`sticky top-0 z-20 flex h-[52px] shrink-0 items-center gap-3 px-5 ${lights ? "rtl:pe-[84px]" : ""} ${
+      {...windowDragProps}
+      style={{ paddingRight: platform === "windows" ? 0 : undefined }}
+      className={`sticky top-0 z-20 flex h-[52px] shrink-0 items-center gap-3 px-5 ${
         transparent ? "bg-transparent" : "border-b border-border bg-[var(--header-glass)] backdrop-blur-xl"
       }`}
     >
-      <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         {title ?? left}
       </div>
       {search && <div className="flex shrink-0 items-center">{search}</div>}

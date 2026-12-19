@@ -1,5 +1,6 @@
 import { VenetianMask } from "lucide-react";
 import { useI18n } from "../i18n";
+import { windowDragProps } from "../utils/windowDrag";
 
 /**
  * Strip across the top of the window while history recording is off, after Android's IncognitoBanner.
@@ -10,7 +11,7 @@ export function IncognitoBanner({ onTurnOff }: { onTurnOff: () => void }) {
   return (
     <div
       role="status"
-      data-tauri-drag-region
+      {...windowDragProps}
       className="relative z-30 flex h-8 shrink-0 items-center justify-center gap-2 border-b border-[var(--accent)]/30 bg-[var(--bg-sidebar)] bg-[linear-gradient(var(--accent-soft),var(--accent-soft))] px-4 text-[12px] text-[var(--text-primary)]"
     >
       <VenetianMask aria-hidden="true" className="pointer-events-none h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />

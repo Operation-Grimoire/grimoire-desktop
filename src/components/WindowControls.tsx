@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "../i18n";
 import { platform, type Platform } from "../utils/platform";
+import { toggleWindowMaximize, windowDragProps } from "../utils/windowDrag";
 
 function useWindowFlag(query: "isFullscreen" | "isMaximized", enabled = true) {
   const [value, setValue] = useState(false);
@@ -27,11 +28,11 @@ function useWindowFlag(query: "isFullscreen" | "isMaximized", enabled = true) {
 }
 
 /**
- * Space that content beside the macOS traffic lights leaves from the window's left edge. With
- * `traffic_light_position.x = 12` in lib.rs, the green button ends at 72pt. That leaves 12pt
- * before the first title, button or label.
+ * Height of the dedicated macOS top titlebar strip (Slack / VS Code style).
+ * Matches `traffic_light_position = (12, 18)` in `src-tauri/src/lib.rs`, which centers the
+ * 14pt native traffic lights at 15.75pt inside this 32px strip.
  */
-export const MAC_LIGHTS_CLEARANCE = 84;
+export const MAC_TITLEBAR_HEIGHT = 32;
 
 const TrafficLights = createContext(platform === "macos");
 
@@ -44,13 +45,43 @@ export function useTrafficLights() {
   return useContext(TrafficLights);
 }
 
-export function WindowDragBar() {
+/**
+ * Slim full-width macOS top bar rendered above both the Sidebar and main content / Reader.
+ * Collapses to 0px automatically in macOS fullscreen and renders nothing on Windows / Linux.
+ */
+export function MacTitleBar({
+  surface,
+  borderColor,
+}: {
+  /** Override surface background (e.g. Reader theme bg); defaults to the shell sidebar surface. */
+  surface?: string;
+  /** Override bottom hairline color; defaults to `--border-hairline`. */
+  borderColor?: string;
+}) {
   const lights = useTrafficLights();
+  if (!lights) return null;
   return (
     <div
-      data-tauri-drag-region
+      data-mac-titlebar="true"
+      {...windowDragProps}
+      className="h-[32px] w-full shrink-0 select-none transition-colors duration-150"
+      style={{
+        backgroundColor: surface ?? "var(--bg-sidebar)",
+        borderBottom: `1px solid ${borderColor ?? "var(--border-hairline)"}`,
+      }}
+    />
+  );
+}
+
+export function WindowDragBar() {
+  if (platform === "macos") {
+    return <MacTitleBar />;
+  }
+  return (
+    <div
+      {...windowDragProps}
       className="flex h-[52px] shrink-0 items-center justify-end rtl:justify-start"
-      style={{ paddingLeft: lights ? MAC_LIGHTS_CLEARANCE : 0, paddingRight: platform === "linux" ? 12 : 0 }}
+      style={{ paddingRight: platform === "linux" ? 12 : 0 }}
     >
       <WindowControls />
     </div>
@@ -84,7 +115,7 @@ export function CaptionButtons({ system, maximized, tone }: {
     [
       maximized ? "restore" : "maximize",
       t(maximized ? "controls.restore" : "controls.maximize"),
-      () => getCurrentWindow().toggleMaximize(),
+      () => void toggleWindowMaximize().catch(() => {}),
     ],
     ["close", t("common.close"), () => getCurrentWindow().close()],
   ] as const;
