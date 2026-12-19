@@ -23,8 +23,8 @@ import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
 import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
-import { useTrafficLights } from "./WindowControls";
 import { platform } from "../utils/platform";
+import { windowDragProps } from "../utils/windowDrag";
 
 const MOD_KEY = platform === "macos" ? "Cmd" : "Ctrl";
 
@@ -51,7 +51,6 @@ export function Sidebar({
   onSetOffline,
 }: SidebarProps) {
   const { t, dir } = useI18n();
-  const lights = useTrafficLights() && dir === "ltr";
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const extensionUpdates = state.extensionRows.filter((r) => r.status === "UPDATE").length;
@@ -75,26 +74,18 @@ export function Sidebar({
     >
       {/* Brand header — native window drag region */}
       <div
-        data-tauri-drag-region
+        {...windowDragProps}
         className={cn(
           "flex h-[52px] shrink-0 items-center",
           compact ? "justify-center" : "gap-2.5 px-1.5",
-          // 12px sidebar padding + 72px = MAC_LIGHTS_CLEARANCE. Compact leaves
-          // this row empty, with the expand toggle below it.
-          lights && !compact && "ps-[72px]",
         )}
       >
-        {!lights && (
-          <div
-            data-tauri-drag-region
-            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"
-          >
-            <BookOpen className="size-4 stroke-[2]" />
-          </div>
-        )}
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+          <BookOpen className="size-4 stroke-[2]" />
+        </div>
         {!compact && (
           <>
-            <span data-tauri-drag-region className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
+            <span className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
               {t("common.appName")}
             </span>
             <SidebarIconButton label={t("nav.collapseSidebar")} side={tipSide} onClick={onToggleCompact}>

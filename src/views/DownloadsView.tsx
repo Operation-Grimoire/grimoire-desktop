@@ -202,7 +202,7 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
       <HeaderBar
         title={
           <>
-            <h1 data-tauri-drag-region className="text-title font-semibold tracking-[-0.015em]">{t("nav.downloads")}</h1>
+            <h1 className="text-title font-semibold tracking-[-0.015em]">{t("nav.downloads")}</h1>
             {queue.paused ? <Badge variant="warn">{t("queue.paused")}</Badge> : state.offline && <Badge>{t("queue.offline")}</Badge>}
           </>
         }

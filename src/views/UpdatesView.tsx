@@ -117,7 +117,7 @@ export function UpdatesView({
     <div className="flex h-full flex-col">
       <HeaderBar
         title={
-          <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+          <h1 className="text-title font-semibold tracking-[-0.015em]">
             {t("updates.title")}
           </h1>
         }

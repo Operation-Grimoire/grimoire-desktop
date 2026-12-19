@@ -78,7 +78,7 @@ const PALETTES: {
   { id: "MIDNIGHT", label: "palette.midnight", darkDots: ["#bbc3ff", "#2333a1", "#ebb8cd"], lightDots: ["#3c4aba", "#5c5d72", "#dee0ff"] },
 ];
 
-type SettingsSectionId =
+export type SettingsSectionId =
   | "account"
   | "appearance"
   | "reader"
@@ -110,6 +110,19 @@ const SETTINGS_SECTIONS: { id: SettingsSectionId; label: MessageKey; icon: typeo
 
 /** The section left open, so coming back to Settings returns to it. */
 let lastSection: SettingsSectionId = "appearance";
+/** Highest one-shot menu section request already consumed, so remounting never replays it. */
+let lastConsumedRequestSeq = 0;
+
+export function resolveRequestedSettingsSection(
+  requested: { section: SettingsSectionId; seq: number } | null | undefined,
+  savedSection: SettingsSectionId,
+  consumedSeq: number,
+): { section: SettingsSectionId; nextConsumedSeq: number; consumed: boolean } {
+  if (requested && requested.seq > consumedSeq) {
+    return { section: requested.section, nextConsumedSeq: requested.seq, consumed: true };
+  }
+  return { section: savedSection, nextConsumedSeq: consumedSeq, consumed: false };
+}
 
 const INTERVAL_HOURS = [1, 3, 6, 12, 24, 48, 168];
 
@@ -139,19 +152,39 @@ export function SettingsView({
   resolvedDark,
   hostApi,
   onOpenShortcuts,
+  requestedSection,
+  onConsumeRequestedSection,
 }: {
   state: ReaderState;
   appUpdate: AppUpdate;
   resolvedDark: boolean;
   hostApi: string | null;
   onOpenShortcuts: () => void;
+  requestedSection?: { section: SettingsSectionId; seq: number } | null;
+  onConsumeRequestedSection?: () => void;
 }) {
   const { t } = useI18n();
   const { appearance } = state;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [showStats, setShowStats] = useState(false);
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>(lastSection);
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    () => resolveRequestedSettingsSection(requestedSection, lastSection, lastConsumedRequestSeq).section,
+  );
   const paneRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const resolved = resolveRequestedSettingsSection(
+      requestedSection,
+      lastSection,
+      lastConsumedRequestSeq,
+    );
+    if (!resolved.consumed) return;
+    lastConsumedRequestSeq = resolved.nextConsumedSeq;
+    lastSection = resolved.section;
+    setActiveSection(resolved.section);
+    paneRef.current?.scrollTo({ top: 0 });
+    onConsumeRequestedSection?.();
+  }, [requestedSection, onConsumeRequestedSection]);
 
   // An account switch needs an answer; its dialog lives in the Account & sync section, so open it.
   const mismatchId = state.cloud?.accountMismatch?.id;
@@ -167,7 +200,7 @@ export function SettingsView({
     <div className="flex h-full flex-col">
       <HeaderBar
         title={
-          <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+          <h1 className="text-title font-semibold tracking-[-0.015em]">
             {t("settings.title")}
           </h1>
         }

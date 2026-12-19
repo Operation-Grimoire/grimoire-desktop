@@ -44,7 +44,8 @@ import type {
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { openSourceBrowser } from "../api/sourceBrowser";
 import { platform } from "../utils/platform";
-import { MAC_LIGHTS_CLEARANCE, WindowControls, useTrafficLights } from "../components/WindowControls";
+import { windowDragProps } from "../utils/windowDrag";
+import { WindowControls } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
@@ -317,7 +318,6 @@ export function ReaderView({
   const speech = useReadAloud();
   const ttsOpen = Boolean(speech?.open);
 
-  const lights = useTrafficLights();
   const [chromeVisible, setChromeVisible] = useState(true);
   const [chapterPercent, setChapterPercent] = useState(0);
   const [revealedImages, setRevealedImages] = useState<Set<number>>(() => new Set());
@@ -732,12 +732,11 @@ export function ReaderView({
 
       {/* Floating reader top bar (overlays smoothly with zero scroll jump) */}
       <header
-        data-tauri-drag-region
+        {...windowDragProps}
         className={`absolute inset-x-0 top-0 z-20 flex h-[52px] items-center gap-3 px-4 backdrop-blur-xl transition-all duration-200 ${
           chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
         }`}
         style={{
-          paddingLeft: lights ? MAC_LIGHTS_CLEARANCE : undefined,
           paddingRight: platform === "windows" ? 0 : undefined,
           backgroundColor: palette.barBg,
           borderBottom: `1px solid ${palette.border}`,
@@ -756,8 +755,8 @@ export function ReaderView({
           <ArrowLeft className="h-4 w-4" />
         </button>
 
-        <div data-tauri-drag-region className="min-w-0 flex-1">
-          <div data-tauri-drag-region className="truncate text-[13.5px] font-medium">
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13.5px] font-medium">
             {chapter.name}
           </div>
           {progressLabel && (

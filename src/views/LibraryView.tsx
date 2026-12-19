@@ -514,7 +514,7 @@ export function LibraryView({
               <IconButton label={t("library.exitSelection")} onClick={finishSelect}>
                 <X />
               </IconButton>
-              <span className="text-body font-semibold text-accent tabular-nums" data-tauri-drag-region>
+              <span className="text-body font-semibold text-accent tabular-nums">
                 {t("common.selectedCount", { count: selectedBooks.length })}
               </span>
               <Button variant="ghost" size="sm" onClick={() => setSelectedBookKeys(new Set(filtered.map(bookKey)))}>
@@ -622,12 +622,12 @@ export function LibraryView({
       ) : (
         <HeaderBar
           title={
-            <div className="flex items-baseline gap-2" data-tauri-drag-region>
-              <h1 className="text-title font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+            <div className="flex items-baseline gap-2">
+              <h1 className="text-title font-semibold tracking-[-0.015em]">
                 {t("library.title")}
               </h1>
               {scopeCount > 0 && (
-                <span className="text-meta text-faint tabular-nums" data-tauri-drag-region>
+                <span className="text-meta text-faint tabular-nums">
                   {filtered.length}
                   {filtered.length !== scopeCount ? ` / ${scopeCount}` : ""}
                 </span>

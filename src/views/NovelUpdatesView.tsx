@@ -68,7 +68,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
               {nu.tab === "BOOKMARKS" ? t("nu.saved") : t("common.search")}
             </button>
           ) : (
-            <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+            <h1 className="text-[15px] font-semibold tracking-[-0.015em]">
               {t("nu.title")}
             </h1>
           )

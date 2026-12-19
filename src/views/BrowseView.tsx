@@ -98,7 +98,7 @@ export function BrowseView({
     <div className="flex h-full flex-col">
       <HeaderBar
         left={
-          <h1 className="text-[15px] font-semibold tracking-[-0.015em]" data-tauri-drag-region>
+          <h1 className="text-[15px] font-semibold tracking-[-0.015em]">
             {state.sourceName ? t("browse.title") : t("browse.titleSources")}
           </h1>
         }
