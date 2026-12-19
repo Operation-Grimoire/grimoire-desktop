@@ -513,6 +513,8 @@
   "settings.colorPalette": "لوحة الألوان",
   "settings.appLanguage": "لغة التطبيق",
   "settings.appLanguageHint": "اختر لغة واجهة التطبيق",
+  "settings.showNovelUpdates": "إظهار NovelUpdates",
+  "settings.showNovelUpdatesHint": "إظهار تبويب NovelUpdates في الشريط الجانبي وقسم تفاصيل الرواية.",
   "settings.network": "الشبكة",
   "settings.offlineMode": "وضع عدم الاتصال",
   "settings.about": "حول",

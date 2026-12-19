@@ -79,6 +79,8 @@
   "settings.sections": "설정 섹션",
   "settings.pureBlack": "다크 모드에서 순수 검정",
   "settings.colorPalette": "색상 팔레트",
+  "settings.showNovelUpdates": "NovelUpdates 표시",
+  "settings.showNovelUpdatesHint": "사이드바의 NovelUpdates 탭과 소설 상세 페이지 섹션을 표시합니다.",
   "settings.network": "네트워크",
   "settings.offlineMode": "오프라인 모드",
   "settings.versionNamed": "버전 {version}",

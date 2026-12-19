@@ -915,6 +915,8 @@ export const en = {
   "settings.colorPaletteHint": "Pick the palette and surface tint used across Grimoire.",
   "settings.appLanguage": "App language",
   "settings.appLanguageHint": "Choose the language of the app interface",
+  "settings.showNovelUpdates": "Show NovelUpdates",
+  "settings.showNovelUpdatesHint": "Show the NovelUpdates sidebar tab and novel details section.",
   "settings.network": "Network",
   "settings.offlineMode": "Offline mode",
   "settings.offlineModeHint": "Disable source requests. Saved chapters and cached covers stay available.",

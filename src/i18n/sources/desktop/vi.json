@@ -79,6 +79,8 @@
   "settings.sections": "Các mục cài đặt",
   "settings.pureBlack": "Đen tuyền ở chế độ tối",
   "settings.colorPalette": "Bảng màu",
+  "settings.showNovelUpdates": "Hiển thị NovelUpdates",
+  "settings.showNovelUpdatesHint": "Hiển thị thẻ NovelUpdates ở thanh bên và mục trên trang chi tiết truyện.",
   "settings.network": "Mạng",
   "settings.offlineMode": "Chế độ ngoại tuyến",
   "settings.versionNamed": "Phiên bản {version}",

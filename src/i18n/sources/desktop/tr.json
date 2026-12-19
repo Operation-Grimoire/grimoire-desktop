@@ -79,6 +79,8 @@
   "settings.sections": "Ayar bölümleri",
   "settings.pureBlack": "Koyu modda saf siyah",
   "settings.colorPalette": "Renk paleti",
+  "settings.showNovelUpdates": "NovelUpdates’i göster",
+  "settings.showNovelUpdatesHint": "Kenar çubuğundaki NovelUpdates sekmesini ve roman ayrıntıları bölümünü gösterir.",
   "settings.network": "Ağ",
   "settings.offlineMode": "Çevrimdışı mod",
   "settings.versionNamed": "Sürüm {version}",

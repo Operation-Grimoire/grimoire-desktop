@@ -471,6 +471,8 @@
   "settings.colorPalette": "Paleta de colores",
   "settings.appLanguage": "Idioma de la app",
   "settings.appLanguageHint": "Elige el idioma de la interfaz de la app",
+  "settings.showNovelUpdates": "Mostrar NovelUpdates",
+  "settings.showNovelUpdatesHint": "Muestra la pestaña de NovelUpdates en la barra lateral y la sección en los detalles de la novela.",
   "settings.network": "Red",
   "settings.offlineMode": "Modo sin conexión",
   "settings.about": "Acerca de",

@@ -79,6 +79,8 @@
   "settings.sections": "Einstellungsbereiche",
   "settings.pureBlack": "Reines Schwarz im Dunkelmodus",
   "settings.colorPalette": "Farbpalette",
+  "settings.showNovelUpdates": "NovelUpdates anzeigen",
+  "settings.showNovelUpdatesHint": "Den Tab „NovelUpdates“ in der Seitenleiste und den Bereich auf der Romanseite anzeigen.",
   "settings.network": "Netzwerk",
   "settings.offlineMode": "Offline-Modus",
   "settings.versionNamed": "Version {version}",

@@ -33,6 +33,7 @@ interface SidebarProps {
   appUpdate: AppUpdate;
   activeSection: ViewName;
   compact: boolean;
+  showNovelUpdates?: boolean;
   onToggleCompact: () => void;
   onNavigate: (view: ViewName) => void;
   onToggleIncognito: () => void;
@@ -45,6 +46,7 @@ export function Sidebar({
   appUpdate,
   activeSection,
   compact,
+  showNovelUpdates = false,
   onToggleCompact,
   onNavigate,
   onToggleIncognito,
@@ -174,15 +176,17 @@ export function Sidebar({
             active={activeSection === "BROWSE"}
             onClick={() => onNavigate("BROWSE")}
           />
-          <SidebarItem
-            icon={Newspaper}
-            label={t("nu.title")}
-            tourId="novelupdates"
-            side={tipSide}
-            compact={compact}
-            active={activeSection === "NOVEL_UPDATES"}
-            onClick={() => onNavigate("NOVEL_UPDATES")}
-          />
+          {showNovelUpdates && (
+            <SidebarItem
+              icon={Newspaper}
+              label={t("nu.title")}
+              tourId="novelupdates"
+              side={tipSide}
+              compact={compact}
+              active={activeSection === "NOVEL_UPDATES"}
+              onClick={() => onNavigate("NOVEL_UPDATES")}
+            />
+          )}
           <SidebarItem
             icon={Puzzle}
             label={t("nav.extensions")}

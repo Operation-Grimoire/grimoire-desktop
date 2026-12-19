@@ -79,6 +79,8 @@
   "settings.sections": "設定分區",
   "settings.pureBlack": "純黑深色模式",
   "settings.colorPalette": "調色盤",
+  "settings.showNovelUpdates": "顯示 NovelUpdates",
+  "settings.showNovelUpdatesHint": "顯示側邊欄中的 NovelUpdates 分頁與小說詳情頁區塊。",
   "settings.network": "網路",
   "settings.offlineMode": "離線模式",
   "settings.versionNamed": "版本 {version}",

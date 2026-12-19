@@ -457,6 +457,8 @@
   "settings.colorPalette": "रंग पैलेट",
   "settings.appLanguage": "ऐप की भाषा",
   "settings.appLanguageHint": "ऐप इंटरफ़ेस की भाषा चुनें",
+  "settings.showNovelUpdates": "NovelUpdates दिखाएँ",
+  "settings.showNovelUpdatesHint": "साइडबार में NovelUpdates टैब और उपन्यास विवरण अनुभाग दिखाएँ।",
   "settings.network": "नेटवर्क",
   "settings.offlineMode": "ऑफ़लाइन मोड",
   "settings.about": "जानकारी",
