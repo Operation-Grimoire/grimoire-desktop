@@ -13,8 +13,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncBootstrap
@@ -421,6 +423,55 @@ class CloudAuthServiceTest {
         } finally {
             job.cancelAndJoin()
             model.close()
+        }
+    }
+
+    @Test fun cloudAccountRpcProjectsPlanLimitQuotaCodeAndRecoversOnSyncNow() = runBlocking {
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        val model = desktopReaderModel(rows.library, "1.6.0", online)
+        var limited = true
+        val syncServer = MockWebServer()
+        syncServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                limited && request.method == "PUT" && request.path.orEmpty().startsWith("/v1/devices/") ->
+                    MockResponse().setResponseCode(402).setBody(
+                        """{"__type":"PlanLimitException","reason":"device_limit","message":"Device limit reached."}""",
+                    )
+                request.method == "PUT" -> MockResponse().setBody("{}")
+                request.method == "GET" && request.path == "/v1/account" -> MockResponse().setBody(
+                    """{"account":{"status":"active","createdAt":"2026-12-01T00:00:00Z","usage":{"novels":0,"chapterStates":0,"categories":0,"sources":0,"devices":1},"bookLockerEnabled":true,"bookBytes":0,"bookStorageLimitBytes":5000000}}""",
+                )
+                request.method == "GET" -> MockResponse().setBody("""{"changes":[],"cursor":"c1","upToDate":true,"serverTime":"2026-12-01T00:00:00Z"}""")
+                else -> MockResponse().setBody("""{"accepted":[],"rejected":[],"serverTime":"2026-12-01T00:00:00Z"}""")
+            }
+        }
+        syncServer.start()
+        val syncEndpoint = "http://localhost:${syncServer.port}"
+        val cell = SyncBootstrap("test-1", syncEndpoint, syncEndpoint.replaceFirst("http", "ws"))
+        located = { cell }
+        seed(lifetime = 3600, cell = cell)
+        val auth = CloudAuthService(
+            this, store, client, online::get, endpoint = syncEndpoint,
+            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) }, bootstrap = bootstrap,
+        )
+        auth.restore()
+        val sync = DesktopSync(auth, rows.library, model, online, "test")
+        val rpc = CloudAccountRpc(auth, sync)
+        val job = launch(Dispatchers.Default) { sync.run() }
+        try {
+            val failed = withTimeout(5000) { rpc.state.first { it.optString("syncStatus") == "failed" } }
+            assertEquals("QUOTA_EXCEEDED", failed.getString("syncError"))
+            assertEquals("device_limit", failed.getString("syncQuotaCode"))
+
+            limited = false
+            rpc.dispatch("syncCloudNow", JSONObject())
+            val synced = withTimeout(5000) { rpc.state.first { it.optString("syncStatus") == "synced" } }
+            assertFalse(synced.has("syncError"))
+            assertFalse(synced.has("syncQuotaCode"))
+        } finally {
+            job.cancelAndJoin()
+            model.close()
+            syncServer.shutdown()
         }
     }
 

@@ -37,6 +37,7 @@ internal class CloudAccountRpc(
                 else -> "waiting"
             })
             .put("syncError", failure?.reason?.name)
+            .put("syncQuotaCode", failure?.quotaCode?.trim()?.ifEmpty { null })
             .put("lastSyncedAt", (status as? SyncStatus.Synced)?.at)
             .put("rejected", (status as? SyncStatus.Synced)?.report?.rejected)
             .put("accountMismatch", choice?.let {

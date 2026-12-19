@@ -208,6 +208,37 @@ class DesktopSyncClientTest {
         assertEquals(listOf("1|1|null|null|null|null"), rows.novels())
     }
 
+    @Test fun http402PlanLimitDeviceLimitSurfacesQuotaCodeOnRegisterAndPush() {
+        val body = """{"__type":"PlanLimitException","reason":"device_limit","message":"Device limit reached."}"""
+        // Registration failure (PUT /v1/devices/{id}).
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse().setResponseCode(402).setBody(body)
+        }
+        val rowsRegister = library()
+        val registerClient = client(rowsRegister)
+        val registerFailure = try {
+            runBlocking { registerClient.sync() }
+            throw AssertionError("Expected PlanLimitException on device registration")
+        } catch (err: SyncRemoteException) {
+            SyncFailure(err)
+        }
+        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit"), registerFailure)
+
+        // Push failure (POST /v1/sync/push).
+        serve { MockResponse().setResponseCode(402).setBody(body) }
+        val rowsPush = library()
+        rowsPush.save(Book(1))
+        val pushClient = client(rowsPush)
+        val pushFailure = try {
+            runBlocking { pushClient.sync() }
+            throw AssertionError("Expected PlanLimitException on push")
+        } catch (err: SyncRemoteException) {
+            SyncFailure(err)
+        }
+        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit"), pushFailure)
+    }
+
     @Test fun whatTheServiceRefusedIsAskedAgainOnceInTheNextRun() {
         val pushed = ArrayList<String>()
         serve { push ->

@@ -169,6 +169,12 @@ internal class DesktopBookLocker(
      */
     private val deletedHere = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** Latched when an upload or push fails with storage full so subsequent syncs don't hammer `/v1/books/upload`. */
+    @Volatile private var storageFull = false
+
+    /** The account this in-memory state belongs to. */
+    @Volatile private var lastAccount: String? = null
+
     private fun touched() = _version.update { it + 1 }
 
     private fun set(novelUrl: String, transfer: BookTransfer?) {
@@ -186,6 +192,8 @@ internal class DesktopBookLocker(
         _transfers.value = emptyMap()
         _status.value = null
         deletedHere.clear()
+        storageFull = false
+        lastAccount = null
         touched()
     }
 
@@ -228,7 +236,10 @@ internal class DesktopBookLocker(
     fun synced(report: SyncReport) {
         for (refusal in report.fileRefusals) {
             val problem = when (refusal.reason) {
-                BookFileRefusal.Reason.STORAGE_EXCEEDED -> BookFileProblem.STORAGE_FULL
+                BookFileRefusal.Reason.STORAGE_EXCEEDED -> {
+                    storageFull = true
+                    BookFileProblem.STORAGE_FULL
+                }
                 BookFileRefusal.Reason.FILE_BLOCKED -> BookFileProblem.BLOCKED
                 BookFileRefusal.Reason.LOCKER_UNAVAILABLE -> BookFileProblem.UNAVAILABLE
                 BookFileRefusal.Reason.INVALID_FILE -> BookFileProblem.DAMAGED
@@ -249,6 +260,8 @@ internal class DesktopBookLocker(
      * through, and a file waits.
      */
     suspend fun upload(account: String, locker: BookLockerRemote, queue: suspend (SyncEdit) -> Unit): Boolean {
+        if (lastAccount != null && lastAccount != account) reset()
+        lastAccount = account
         val waiting = waiting(account).filter { book ->
             // What failed waits for a person, or for the next start of the app, before it is tried again.
             val transfer = _transfers.value[book.novelUrl]
@@ -263,6 +276,15 @@ internal class DesktopBookLocker(
         val status = refreshStatus(account, locker) ?: return false
         // The account's locker is off: nothing goes, and nothing is wrong with the books.
         if (!status.enabled) return false
+        if (storageFull) {
+            val knownUsage = status.bookBytes != null && status.bookStorageLimitBytes != null
+            val hasRoom = knownUsage && waiting.any { book ->
+                val size = original(book.novelUrl)?.let { path -> withContext(Dispatchers.IO) { runCatching { Files.size(path) }.getOrNull() } } ?: 0L
+                size in 1..LocalBooks.MAX_FILE_SIZE && status.fits(size)
+            }
+            if (!hasRoom) return false
+            storageFull = false
+        }
         var queued = false
         for (book in waiting) {
             val file = original(book.novelUrl) ?: continue
@@ -291,6 +313,9 @@ internal class DesktopBookLocker(
                 // Kept once the service answers the push that follows.
                 set(book.novelUrl, null)
             } else {
+                if (outcome.problem == BookFileProblem.STORAGE_FULL) {
+                    storageFull = true
+                }
                 set(book.novelUrl, outcome)
                 // The locker or the network is down: the rest would fail the same way.
                 if (outcome.problem in STOPPING) break
@@ -431,6 +456,7 @@ internal class DesktopBookLocker(
         // Gone already is what was asked for.
         val done = outcome == null || outcome.problem == BookFileProblem.NOT_FOUND
         if (done) {
+            storageFull = false
             // It stays out of the cloud until a person asks again: the next sync would upload it.
             database.transaction { sql ->
                 sql.execute(
@@ -454,6 +480,7 @@ internal class DesktopBookLocker(
     /** Lets the file of the book at [novelUrl] go up in the next sync: after a failure, or after it left the cloud. */
     suspend fun uploadAgain(novelUrl: String) {
         if (LocalBooks.parse(novelUrl) == null) return
+        storageFull = false
         deletedHere -= novelUrl
         session()?.accountId?.let { account ->
             database.transaction { sql ->
@@ -475,11 +502,14 @@ internal class DesktopBookLocker(
             BookFileProblem.TOO_LARGE
         } catch (full: BookStorageExceededException) {
             // What the service said of the locker comes with its refusal.
-            _status.value?.takeIf { it.account == account }?.let { known ->
+            val known = _status.value?.takeIf { it.account == account }
+            if (known != null) {
                 remember(account, known.status.copy(
                     bookBytes = full.bookBytes ?: known.status.bookBytes,
                     bookStorageLimitBytes = full.bookStorageLimitBytes ?: known.status.bookStorageLimitBytes,
                 ))
+            } else if (full.bookBytes != null && full.bookStorageLimitBytes != null) {
+                remember(account, BookLockerStatus(true, full.bookBytes, full.bookStorageLimitBytes))
             }
             BookFileProblem.STORAGE_FULL
         } catch (_: BookFileBlockedException) {

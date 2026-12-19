@@ -104,7 +104,7 @@ internal sealed interface SyncStatus {
 
     /**
      * The last sync failed and lost nothing. The next one is [retryInMillis] after it, or sooner if
-     * something asks for one. Null: none follows until the session changes.
+     * something asks for one. Null: none follows until the user asks for a sync or the session changes.
      *
      * With [RemoteFailure.ACCOUNT_DELETING] the sync state here is gone and the session is over. It is
      * shown until someone signs in again.
@@ -156,8 +156,9 @@ internal class SyncScheduler(
 
     /**
      * The running session once a sync of it went through, and so its device is registered. Null when
-     * nobody is signed in, while a choice is open, and after the account refused a sync (signed out, not
-     * provisioned, being deleted). A failure of the network leaves it as it is.
+     * nobody is signed in, while a choice is open, and after the account or a plan limit refused a sync
+     * (signed out, not provisioned, being deleted, unavailable, quota exceeded). A failure of the network
+     * leaves it as it is.
      */
     val live: StateFlow<LiveSync?> = alive.asStateFlow()
 
@@ -347,7 +348,7 @@ internal class SyncScheduler(
                 val now = clock()
                 val next = minOf(due, changesDue?.takeUnless { failed } ?: Long.MAX_VALUE)
                 val change = when {
-                    !seen.online -> signals.first { it != seen }
+                    !seen.online || next == Long.MAX_VALUE -> signals.first { it != seen }
                     next > now -> withTimeoutOrNull(next - now) { signals.first { it != seen } }
                     else -> null
                 }
@@ -450,7 +451,8 @@ internal class SyncScheduler(
                 return false
             }
             settle(failure)
-            shown.value = if (failure == null) SyncStatus.Synced(report) else SyncStatus.Failed(SyncFailure(failure), due - clock())
+            shown.value = if (failure == null) SyncStatus.Synced(report)
+                else SyncStatus.Failed(SyncFailure(failure), if (due == Long.MAX_VALUE) null else due - clock())
             return true
         }
 
@@ -480,17 +482,22 @@ internal class SyncScheduler(
                 due = now + times.ordinary
                 return
             }
-            due = now + when ((failure as? SyncRemoteException)?.failure) {
+            due = when ((failure as? SyncRemoteException)?.failure) {
                 // Sign-in may yet renew the session, or end it.
-                RemoteFailure.SIGNED_OUT -> times.ordinary
-                RemoteFailure.QUOTA_EXCEEDED, RemoteFailure.INVALID, RemoteFailure.ACCOUNT_UNAVAILABLE, null -> {
+                RemoteFailure.SIGNED_OUT -> now + times.ordinary
+                // Plan and quota limits need the user to free space, remove a device or upgrade, then select Sync now.
+                RemoteFailure.QUOTA_EXCEEDED -> {
+                    refused = true
+                    Long.MAX_VALUE
+                }
+                RemoteFailure.INVALID, RemoteFailure.ACCOUNT_UNAVAILABLE, null -> {
                     // Null is no failure of the network or the service, which all come as a SyncRemoteException: the fault is here.
                     refused = true
-                    times.refused
+                    now + times.refused
                 }
                 // The network or the service, or an account that is not provisioned yet, which takes the
                 // service a moment after the first sign-in.
-                else -> retryAfter.also { retryAfter = minOf(it * 2, times.ordinary) }
+                else -> now + retryAfter.also { retryAfter = minOf(it * 2, times.ordinary) }
             }
             // The service knows better than the doubling when to come back, but not to stay away for good.
             (failure as? SyncRemoteException)?.retryAfterSeconds?.let { seconds ->
@@ -503,12 +510,13 @@ internal class SyncScheduler(
     private fun name(failure: Exception): String = (failure as? SyncRemoteException)?.failure?.name ?: failure.javaClass.simpleName
 
     private companion object {
-        /** Refusals of the account itself: no nudge socket for it until a sync goes through again. */
+        /** Refusals of the account or its plan limits: no nudge socket for it until a sync goes through again. */
         val HALTING = setOf(
             RemoteFailure.SIGNED_OUT,
             RemoteFailure.ACCOUNT_NOT_PROVISIONED,
             RemoteFailure.ACCOUNT_DELETING,
             RemoteFailure.ACCOUNT_UNAVAILABLE,
+            RemoteFailure.QUOTA_EXCEEDED,
         )
     }
 }
