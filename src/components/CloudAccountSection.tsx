@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { openExternalUrl, rpc } from "../api/client";
 import { currentLang, useI18n } from "../i18n";
-import { cloudError, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
+import { cloudError, cloudPlanLimit, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
 import { bookLockerFull, bookLockerUsage, formatBytes } from "../utils/bookLocker";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -17,8 +17,17 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
   const [replacing, setReplacing] = useState<string>();
   const mismatch = account.accountMismatch;
   const lang = currentLang();
+  const planLimit = cloudPlanLimit(account, offline);
   const usage = account.email ? bookLockerUsage(account.bookLocker) : null;
   const lockerFull = Boolean(account.email) && bookLockerFull(account.bookLocker);
+  const managePrimary =
+    planLimit !== null ||
+    lockerFull ||
+    (!offline &&
+      !mismatch &&
+      Boolean(account.email) &&
+      account.syncStatus === "failed" &&
+      account.syncError === "QUOTA_EXCEEDED");
 
   async function act(method: string, params?: Record<string, unknown>) {
     if (busy) return;
@@ -42,9 +51,23 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           {account.name && <bdi>{account.name} · </bdi>}<bdi>{account.email}</bdi>
         </div>
       )}
-      <p role="status" className="mt-1 text-[var(--text-secondary)]">
-        {cloudStatus(account, offline, lang, t)}
-      </p>
+      {!planLimit && (
+        <p role="status" className="mt-1 text-[var(--text-secondary)]">
+          {cloudStatus(account, offline, lang, t)}
+        </p>
+      )}
+      {planLimit === "device_limit" && (
+        <div role="alert" className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2">
+          <p className="font-medium text-[var(--danger)]">{t("cloud.deviceLimit")}</p>
+          <p className="mt-0.5 text-[var(--text-secondary)]">{t("cloud.deviceLimitBody")}</p>
+        </div>
+      )}
+      {planLimit === "book_storage" && !lockerFull && (
+        <div role="alert" className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2">
+          <p className="font-medium text-[var(--danger)]">{t("cloud.bookStorageLimit")}</p>
+          <p className="mt-0.5 text-[var(--text-secondary)]">{t("cloud.bookStorageLimitBody")}</p>
+        </div>
+      )}
       {usage && (
         <p className="mt-1 tabular-nums text-[var(--text-secondary)]">
           {t("bookLocker.usage", { used: formatBytes(usage.used, lang), limit: formatBytes(usage.limit, lang) })}
@@ -60,7 +83,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
       <div className="mt-3 flex flex-wrap gap-2">
         {account.email ? (
           <>
-            <button className={primary} disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
+            <button className={managePrimary ? secondary : primary} disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
               onClick={() => {
                 // With a choice open, the sidecar asks it again with the counts of now, under a new id.
                 setDismissed(undefined);
@@ -68,7 +91,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               }}>
               {t(cloudSyncLabel(account))}
             </button>
-            <button className={secondary} onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}>
+            <button className={managePrimary ? primary : secondary} onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}>
               {t("cloud.manage")}
             </button>
             <button className={secondary} disabled={busy} onClick={() => void act("signOutCloud")}>

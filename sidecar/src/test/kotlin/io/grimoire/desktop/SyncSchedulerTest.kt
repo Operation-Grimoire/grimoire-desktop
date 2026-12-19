@@ -196,7 +196,7 @@ class SyncSchedulerTest {
         run.sync = { SyncReport() }
         run.until(70)
         assertEquals(listOf(0L, 10L, 70L), run.syncs)
-        run.fail(RemoteFailure.QUOTA_EXCEEDED)
+        run.fail(RemoteFailure.INVALID)
         run.nudge()
         assertEquals(listOf(0L, 10L, 70L, 70L), run.syncs)
         run.sync = { SyncReport() }
@@ -252,7 +252,7 @@ class SyncSchedulerTest {
             run.fail(failure)
             run.nudge()
             val halts = failure in setOf(RemoteFailure.SIGNED_OUT, RemoteFailure.ACCOUNT_NOT_PROVISIONED,
-                RemoteFailure.ACCOUNT_DELETING, RemoteFailure.ACCOUNT_UNAVAILABLE)
+                RemoteFailure.ACCOUNT_DELETING, RemoteFailure.ACCOUNT_UNAVAILABLE, RemoteFailure.QUOTA_EXCEEDED)
             assertEquals(failure.name, halts, run.scheduler.live.value == null)
             run.job.cancel()
         }
@@ -654,7 +654,7 @@ class SyncSchedulerTest {
     }
 
     @Test fun aRefusalWaitsHalfAnHourWhateverHappens() = runTest {
-        val failures = listOf(RemoteFailure.QUOTA_EXCEEDED, RemoteFailure.INVALID, RemoteFailure.ACCOUNT_UNAVAILABLE)
+        val failures = listOf(RemoteFailure.INVALID, RemoteFailure.ACCOUNT_UNAVAILABLE)
             .map { SyncRemoteException(it) } + IllegalStateException("private words")
         for (failure in failures) {
             val start = currentTime / 1000
@@ -673,6 +673,61 @@ class SyncSchedulerTest {
             assertEquals(listOf(0L, 1800L), run.syncs.map { it - start })
             run.job.cancelAndJoin()
         }
+    }
+
+    @Test fun quotaExceededHaltsSyncAndNudgesUntilManualSyncNow() = runTest {
+        val run = Run(this)
+        assertNotNull(run.scheduler.live.value)
+
+        run.sync = { throw SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "Device limit reached", quotaCode = "device_limit") }
+        run.until(10)
+        run.scheduler.syncNow()
+        runCurrent()
+
+        assertEquals(
+            SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit"), retryInMillis = null),
+            run.scheduler.status.value,
+        )
+        assertNull(run.scheduler.live.value)
+        assertEquals(listOf(0L, 10L), run.syncs)
+
+        // Focus, novel open, nudges, local edits, reading pauses, reconnects, and hours passing do not retry.
+        run.until(100)
+        run.focus()
+        run.open()
+        run.nudge()
+        run.write(LocalChange.EDIT)
+        run.write(LocalChange.CHAPTERS)
+        run.pause()
+        run.online.value = false
+        runCurrent()
+        run.online.value = true
+        runCurrent()
+        run.until(14_400)
+        assertEquals(listOf(0L, 10L), run.syncs)
+        assertNull(run.scheduler.live.value)
+
+        // Manual syncNow() retries cleanly once the limit is resolved and restores the nudge socket.
+        run.sync = { SyncReport() }
+        run.scheduler.syncNow()
+        runCurrent()
+        assertEquals(listOf(0L, 10L, 14_400L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertNotNull(run.scheduler.live.value)
+
+        // requestSync() also resumes after another quota halt.
+        run.sync = { throw SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "Device limit reached", quotaCode = "device_limit") }
+        run.until(14_410)
+        run.scheduler.requestSync()
+        runCurrent()
+        assertNull(run.scheduler.live.value)
+        run.sync = { SyncReport() }
+        run.until(14_420)
+        run.scheduler.requestSync()
+        runCurrent()
+        assertEquals(listOf(0L, 10L, 14_400L, 14_410L, 14_420L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertNotNull(run.scheduler.live.value)
     }
 
     @Test fun anotherAccountsLibraryStopsItUntilTheSessionChanges() = runTest {
@@ -933,7 +988,8 @@ class SyncSchedulerTest {
         run.sync = { throw SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "private words", quotaCode = "novels") }
         run.session.value = Session("a")
         runCurrent()
-        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "novels"), 1_800_000), run.scheduler.status.value)
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "novels"), null), run.scheduler.status.value)
+        assertNull(run.scheduler.live.value)
     }
 
     @Test fun anotherAccountsLibraryIsAQuestionForTheUser() = runTest {

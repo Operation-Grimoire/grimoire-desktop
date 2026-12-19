@@ -200,6 +200,91 @@ class BookLockerHttpTest {
         assertTrue(requests.none { it.method == "PUT" })
     }
 
+    @Test fun http402PlanLimitBookStorageHaltsUploadsAndUpdatesUsageWithoutAutoRetry() {
+        var accountBytes: Long? = 4_950_000L
+        var accountLimit: Long? = 5_000_000L
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                val path = request.path.orEmpty()
+                return when {
+                    request.method == "GET" && path == "/v1/account" -> {
+                        val account = JSONObject()
+                            .put("status", "active")
+                            .put("createdAt", "2026-12-01T00:00:00Z")
+                            .put("usage", JSONObject().put("novels", 2).put("chapterStates", 0).put("categories", 0).put("sources", 0).put("devices", 1))
+                            .put("bookLockerEnabled", true)
+                        accountBytes?.let { account.put("bookBytes", it) }
+                        accountLimit?.let { account.put("bookStorageLimitBytes", it) }
+                        MockResponse().setBody(JSONObject().put("account", account).toString())
+                    }
+                    request.method == "POST" && path == "/v1/books/upload" -> upload ?: run {
+                        val body = JSONObject(request.body.clone().readUtf8())
+                        val sha = body.getString("sha256")
+                        MockResponse().setBody(JSONObject()
+                            .put("exists", false)
+                            .put("uploadUrl", "$url/store/up?X-Amz-Signature=1")
+                            .put("expiresAt", "2026-12-01T00:15:00Z")
+                            .put("requiredHeaders", JSONObject()
+                                .put("Content-Length", body.getLong("size").toString())
+                                .put("Content-Type", body.getString("mediaType"))
+                                .put("x-amz-checksum-sha256", LocalBooks.checksumHeader(sha))
+                                .put("x-amz-meta-novel", body.getString("novelId")))
+                            .toString())
+                    }
+                    request.method == "PUT" && path.startsWith("/store/up") -> MockResponse()
+                    else -> MockResponse().setResponseCode(500)
+                }
+            }
+        }
+        val path1 = temp.root.toPath().resolve("First.txt").also { Files.writeString(it, "Chapter 1\nFirst book.\n") }
+        val path2 = temp.root.toPath().resolve("Second.txt").also { Files.writeString(it, "Chapter 1\nSecond book.\n") }
+        val book1 = library.importLocalBook(parseLocalBook(path1), 1L)
+        val book2 = library.importLocalBook(parseLocalBook(path2), 2L)
+
+        // First sync: PlanLimitException(reason = "book_storage") maps to STORAGE_FULL (never FAILED),
+        // updates bookBytes/limitBytes, and halts remaining uploads in the pass.
+        upload = MockResponse().setResponseCode(402).setBody(
+            """{"__type":"PlanLimitException","reason":"book_storage","message":"Book storage limit reached.","bookBytes":4999990,"bookStorageLimitBytes":5000000}""",
+        )
+        assertEquals(0, sync().rejected)
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), books.transfers.value[book1.key.url])
+        assertNull(books.transfers.value[book2.key.url])
+        assertEquals(4_999_990L, books.status.value?.status?.bookBytes)
+        assertEquals(5_000_000L, books.status.value?.status?.bookStorageLimitBytes)
+        assertEquals(1, requests.count { it.path == "/v1/books/upload" })
+
+        // Subsequent background sync while still full does NOT auto-retry book1 or hammer /v1/books/upload with book2.
+        accountBytes = 5_000_000L
+        assertEquals(0, sync().rejected)
+        assertEquals(1, requests.count { it.path == "/v1/books/upload" })
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), books.transfers.value[book1.key.url])
+        assertNull(books.transfers.value[book2.key.url])
+
+        // Unknown usage (null bookBytes/bookStorageLimitBytes) also keeps the latch set without hammering /v1/books/upload.
+        accountBytes = null
+        accountLimit = null
+        assertEquals(0, sync().rejected)
+        assertEquals(1, requests.count { it.path == "/v1/books/upload" })
+
+        // When GET /v1/account reports room (e.g. after remote deletion or plan upgrade) WITHOUT uploadAgain(),
+        // the latch clears automatically so waiting book2 uploads on the next sync while failed book1 waits for manual retry.
+        accountBytes = 0L
+        accountLimit = 10_000_000L
+        upload = null
+        assertEquals(0, sync().rejected)
+        assertTrue(runBlocking { books.views("owner") }.getValue(book2.key.url).inCloud)
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), books.transfers.value[book1.key.url])
+
+        // Manual retry uploads book1 cleanly too.
+        runBlocking { books.uploadAgain(book1.key.url) }
+        assertEquals(0, sync().rejected)
+        val views = runBlocking { books.views("owner") }
+        assertTrue(views.getValue(book1.key.url).inCloud)
+        assertTrue(views.getValue(book2.key.url).inCloud)
+        assertTrue(books.transfers.value.isEmpty())
+    }
+
     @Test fun aDownloadIsKeptOnlyWhenItsBytesAreTheFileAndThenTheBookIsReadable() {
         serve()
         val path = txt()

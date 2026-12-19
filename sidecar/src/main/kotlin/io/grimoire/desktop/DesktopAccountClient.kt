@@ -119,7 +119,7 @@ internal class DesktopAccountClient(
 internal data class SyncFailure(
     /** Null when the fault is on this computer. */
     val reason: RemoteFailure?,
-    /** With [RemoteFailure.QUOTA_EXCEEDED]: `novels`, `chapter_states`, `categories`, `sources` or `devices`. */
+    /** With [RemoteFailure.QUOTA_EXCEEDED]: `novels`, `chapter_states`, `categories`, `sources`, `devices`, `device_limit` or `book_storage`. */
     val quotaCode: String? = null,
     /** How long the service asked to be left alone. */
     val retryAfterSeconds: Long? = null,

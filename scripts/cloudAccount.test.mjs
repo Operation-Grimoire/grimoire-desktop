@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
 import { en } from "../src/i18n/en.ts";
 import { tEnglish } from "../src/i18n/runtime.ts";
-import { cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
+import { cloudPlanLimit, cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
 
 test("account status distinguishes browser, offline, blocked, failed and successful sync", () => {
   const status = (fields, offline = false) => cloudStatus(fields, offline, "en-US", tEnglish);
@@ -14,12 +17,106 @@ test("account status distinguishes browser, offline, blocked, failed and success
   assert.equal(status(active, true), en["nav.offline"]);
   assert.equal(status({ ...active, accountMismatch: {} }), en["cloud.mismatch"]);
   assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" }), en["cloud.quota"]);
+  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "novels" }), en["cloud.quota"]);
+  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "device_limit" }), en["cloud.deviceLimit"]);
+  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "devices" }), en["cloud.deviceLimit"]);
+  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "book_storage" }), en["cloud.bookStorageLimit"]);
   assert.match(status({ ...active, syncStatus: "synced", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
   assert.match(status({ ...active, rejected: 4 }), /4/);
   assert.equal(status({ ...active, syncStatus: "off", error: "clear" }), en["cloud.notSyncing"]);
   // The session ends when the account is being deleted, and the status still says why.
   assert.equal(status({ syncStatus: "off", syncError: "ACCOUNT_DELETING" }), en["cloud.deleting"]);
   assert.equal(status({ ...active, syncStatus: "waiting" }), en["cloud.waitingSync"]);
+});
+
+test("cloudPlanLimit recognizes device_limit and book_storage only when online and failed with QUOTA_EXCEEDED", () => {
+  const base = { email: "reader@example.org", loading: false, signingIn: false, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" };
+  assert.equal(cloudPlanLimit({ ...base, syncQuotaCode: "device_limit" }, false), "device_limit");
+  assert.equal(cloudPlanLimit({ ...base, syncQuotaCode: "devices" }, false), "device_limit");
+  assert.equal(cloudPlanLimit({ ...base, syncQuotaCode: "book_storage" }, false), "book_storage");
+  assert.equal(cloudPlanLimit({ ...base, syncQuotaCode: "novels" }, false), null);
+  assert.equal(cloudPlanLimit(base, false), null);
+  assert.equal(cloudPlanLimit({ ...base, syncQuotaCode: "device_limit" }, true), null);
+  assert.equal(cloudPlanLimit({ ...base, syncQuotaCode: "device_limit", accountMismatch: { id: "a", novels: 1, importedBooks: 0 } }, false), null);
+  assert.equal(cloudPlanLimit({ ...base, syncStatus: "synced", syncQuotaCode: "device_limit" }, false), null);
+});
+
+test("CloudAccountSection renders dedicated alerts and Manage account CTA for device_limit, generic quota, and book_storage", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { CloudAccountSection } = await server.ssrLoadModule("/src/components/CloudAccountSection.tsx");
+  const { I18nProvider } = await server.ssrLoadModule("/src/i18n/index.tsx");
+  const render = (account, offline = false) =>
+    renderToStaticMarkup(createElement(I18nProvider, null, createElement(CloudAccountSection, { account, offline })));
+
+  const deviceLimitHtml = render({
+    email: "reader@example.org",
+    name: "Reader",
+    loading: false,
+    signingIn: false,
+    syncStatus: "failed",
+    syncError: "QUOTA_EXCEEDED",
+    syncQuotaCode: "device_limit",
+  });
+  assert.match(deviceLimitHtml, /role="alert"/);
+  assert.ok(deviceLimitHtml.includes(en["cloud.deviceLimit"]));
+  assert.ok(deviceLimitHtml.includes(en["cloud.deviceLimitBody"].replace(/'/g, "&#x27;")));
+  assert.ok(deviceLimitHtml.includes(en["cloud.manage"]));
+  assert.doesNotMatch(deviceLimitHtml, /role="status"/);
+
+  const genericQuotaHtml = render({
+    email: "reader@example.org",
+    loading: false,
+    signingIn: false,
+    syncStatus: "failed",
+    syncError: "QUOTA_EXCEEDED",
+  });
+  assert.match(genericQuotaHtml, /role="status"/);
+  assert.ok(genericQuotaHtml.includes(en["cloud.quota"]));
+  assert.ok(genericQuotaHtml.includes(en["cloud.manage"]));
+
+  const bookStorageFullHtml = render({
+    email: "reader@example.org",
+    loading: false,
+    signingIn: false,
+    syncStatus: "synced",
+    lastSyncedAt: Date.UTC(2026, 5, 10),
+    bookLocker: {
+      enabled: true,
+      bookBytes: 98_500_000,
+      limitBytes: 100_000_000,
+      maxFileBytes: 104_857_600,
+      files: {
+        "epub:sha256:aaa": { local: true, inCloud: false, keptLocal: false, problem: "storageFull", upload: true },
+      },
+    },
+  });
+  assert.match(bookStorageFullHtml, /role="alert"/);
+  assert.ok(bookStorageFullHtml.includes(en["bookLocker.full"]));
+  assert.ok(bookStorageFullHtml.includes(en["bookLocker.fullHint"]));
+  assert.ok(bookStorageFullHtml.includes(en["cloud.manage"]));
+
+  // When both syncQuotaCode=book_storage and lockerFull are true, render a single storage-full alert.
+  const combinedBookStorageHtml = render({
+    email: "reader@example.org",
+    loading: false,
+    signingIn: false,
+    syncStatus: "failed",
+    syncError: "QUOTA_EXCEEDED",
+    syncQuotaCode: "book_storage",
+    bookLocker: {
+      enabled: true,
+      bookBytes: 100_000_000,
+      limitBytes: 100_000_000,
+      maxFileBytes: 104_857_600,
+      files: {},
+    },
+  });
+  assert.equal([...combinedBookStorageHtml.matchAll(/role="alert"/g)].length, 1);
+  assert.ok(combinedBookStorageHtml.includes(en["bookLocker.full"]));
 });
 
 test("the sync button names the choice while one is open", () => {
