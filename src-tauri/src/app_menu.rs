@@ -87,6 +87,9 @@ pub fn route_menu_id(id: &str) -> MenuRoute {
 }
 
 #[cfg(target_os = "macos")]
+struct SyncMenuItem(MenuItem<tauri::Wry>);
+
+#[cfg(target_os = "macos")]
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
     let app_submenu = Submenu::with_items(
         app,
@@ -108,13 +111,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
+    let sync_now_item = MenuItem::with_id(app, ID_SYNC_NOW, "Sync Now", false, None::<&str>)?;
     let file_submenu = Submenu::with_items(
         app,
         "File",
         true,
         &[
             &MenuItem::with_id(app, ID_IMPORT_BOOK, "Import EPUB / TXT…", true, Some("CmdOrCtrl+O"))?,
-            &MenuItem::with_id(app, ID_SYNC_NOW, "Sync Now", true, None::<&str>)?,
+            &sync_now_item,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, None)?,
         ],
@@ -172,7 +176,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         true,
         &[
             &MenuItem::with_id(app, ID_HELP_CHECK_UPDATES, "Check for Updates…", true, None::<&str>)?,
-            &MenuItem::with_id(app, ID_HELP_GUIDED_TOUR, "Guided Tour", true, None::<&str>)?,
+            &MenuItem::with_id(app, ID_HELP_GUIDED_TOUR, "Guided Tours", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, ID_HELP_WEBSITE, "Grimoire Website", true, None::<&str>)?,
             &MenuItem::with_id(app, ID_HELP_RELEASE_NOTES, "Release Notes", true, None::<&str>)?,
@@ -193,6 +197,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     app.set_menu(menu)?;
+    app.manage(SyncMenuItem(sync_now_item));
     Ok(())
 }
 
@@ -221,6 +226,21 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             }
         }
         MenuRoute::Ignored => {}
+    }
+}
+
+/// Keeps `File → Sync Now` enabled only while a signed-in, online cloud sync can actually start.
+#[tauri::command]
+pub fn set_menu_sync_enabled(app: tauri::AppHandle, enabled: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(item) = app.try_state::<SyncMenuItem>() {
+            let _ = item.0.set_enabled(enabled);
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&app, enabled);
     }
 }
 

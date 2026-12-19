@@ -343,6 +343,7 @@ pub fn run() {
             get_storage_info,
             open_data_folder,
             tray::set_close_to_tray,
+            app_menu::set_menu_sync_enabled,
             window_state::toggle_window_maximize,
             save_png::save_png,
             save_report,

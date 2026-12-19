@@ -63,6 +63,7 @@ function AppShell() {
     section: SettingsSectionId;
     seq: number;
   } | null>(null);
+  const [pendingImportPath, setPendingImportPath] = useState<string | null>(null);
   const settingsSectionSeqRef = useRef(0);
   const ready = state !== null;
   useEffect(() => {
@@ -151,9 +152,36 @@ function AppShell() {
     void rpc("showSettings").catch(() => {});
   }, []);
 
+  const canSyncNow = Boolean(
+    state?.cloud?.email &&
+      !state.offline &&
+      state.cloud.syncStatus !== "syncing" &&
+      state.cloud.syncStatus !== "off",
+  );
+
+  // Keep native macOS File -> Sync Now enabled only when a sync can actually start.
+  useEffect(() => {
+    if (platform !== "macos") return;
+    void invoke("set_menu_sync_enabled", { enabled: canSyncNow }).catch(() => {});
+  }, [canSyncNow]);
+
+  // Complete a File -> Import EPUB / TXT request once Library is open and the engine is idle.
+  useEffect(() => {
+    if (!pendingImportPath || state?.view !== "LIBRARY" || state.busy) return;
+    const path = pendingImportPath;
+    setPendingImportPath(null);
+    void rpc("prepareBookImport", { path }).catch(() => {});
+  }, [pendingImportPath, state?.view, state?.busy]);
+
   // Native macOS application menu actions.
   useEffect(() => {
     let active = true;
+    const flushIfReading = async () => {
+      if (stateRef.current?.view === "READER") {
+        await flushReaderBeforeNavigate();
+      }
+    };
+
     const subscription = listen<string>(APP_MENU_ACTION_EVENT, (event) => {
       if (!active || !isAppMenuAction(event.payload)) return;
       const action = event.payload;
@@ -165,13 +193,15 @@ function AppShell() {
       }
 
       if (action === "check-updates") {
-        if (currentState) {
-          if (currentState.view === "READER") void flushReaderBeforeNavigate();
-          openSettingsSection("about");
-        }
-        if (appUpdateRef.current.canUpdate && !currentState?.offline) {
-          void appUpdateRef.current.check();
-        }
+        void (async () => {
+          if (currentState) {
+            await flushIfReading();
+            openSettingsSection("about");
+          }
+          if (appUpdateRef.current.canUpdate && !stateRef.current?.offline) {
+            await appUpdateRef.current.check();
+          }
+        })().catch(() => {});
         return;
       }
 
@@ -179,7 +209,6 @@ function AppShell() {
 
       const navTarget = navViewForMenuAction(action);
       if (navTarget) {
-        if (currentState.view === "READER") void flushReaderBeforeNavigate();
         const methodMap: Partial<Record<ViewName, string>> = {
           LIBRARY: "showLibrary",
           UPDATES: "showUpdates",
@@ -188,46 +217,62 @@ function AppShell() {
           EXTENSIONS: "showExtensions",
         };
         const method = methodMap[navTarget];
-        if (method) void rpc(method).catch(() => {});
+        if (method) {
+          void (async () => {
+            await flushIfReading();
+            await rpc(method);
+          })().catch(() => {});
+        }
         return;
       }
 
       switch (action) {
         case "about":
-          if (currentState.view === "READER") void flushReaderBeforeNavigate();
-          openSettingsSection("about");
+          void (async () => {
+            await flushIfReading();
+            openSettingsSection("about");
+          })().catch(() => {});
           break;
         case "settings":
-          if (currentState.view === "READER") void flushReaderBeforeNavigate();
-          void rpc("showSettings").catch(() => {});
+          void (async () => {
+            await flushIfReading();
+            await rpc("showSettings");
+          })().catch(() => {});
           break;
         case "guided-tour":
-          if (currentState.view === "READER") void flushReaderBeforeNavigate();
-          openSettingsSection("tours");
+          void (async () => {
+            await flushIfReading();
+            openSettingsSection("tours");
+          })().catch(() => {});
           break;
         case "sync-now": {
           const cloud = currentState.cloud;
-          if (!cloud) break;
-          if (cloud.email && !currentState.offline && cloud.syncStatus !== "syncing" && cloud.syncStatus !== "off") {
+          if (
+            cloud?.email &&
+            !currentState.offline &&
+            cloud.syncStatus !== "syncing" &&
+            cloud.syncStatus !== "off"
+          ) {
             void rpc("syncCloudNow").catch(() => {});
-          } else {
-            if (currentState.view === "READER") void flushReaderBeforeNavigate();
-            openSettingsSection("account");
           }
           break;
         }
         case "import-book": {
           if (currentState.busy) break;
           void (async () => {
-            if (currentState.view === "READER") await flushReaderBeforeNavigate();
+            await flushIfReading();
             const path = await open({
               multiple: false,
               directory: false,
               filters: [{ name: tRef.current("library.books"), extensions: ["epub", "txt"] }],
             });
             if (typeof path === "string" && path) {
-              await rpc("showLibrary");
-              await rpc("prepareBookImport", { path });
+              if (stateRef.current?.view === "LIBRARY" && !stateRef.current.busy) {
+                await rpc("prepareBookImport", { path });
+              } else {
+                setPendingImportPath(path);
+                await rpc("showLibrary");
+              }
             }
           })().catch(() => {});
           break;
@@ -756,6 +801,7 @@ function AppShell() {
                   hostApi={hostApi}
                   onOpenShortcuts={() => setShowShortcuts(true)}
                   requestedSection={settingsSectionRequest}
+                  onConsumeRequestedSection={() => setSettingsSectionRequest(null)}
                 />
               )}
             </main>

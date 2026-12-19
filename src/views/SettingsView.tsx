@@ -110,6 +110,19 @@ const SETTINGS_SECTIONS: { id: SettingsSectionId; label: MessageKey; icon: typeo
 
 /** The section left open, so coming back to Settings returns to it. */
 let lastSection: SettingsSectionId = "appearance";
+/** Highest one-shot menu section request already consumed, so remounting never replays it. */
+let lastConsumedRequestSeq = 0;
+
+export function resolveRequestedSettingsSection(
+  requested: { section: SettingsSectionId; seq: number } | null | undefined,
+  savedSection: SettingsSectionId,
+  consumedSeq: number,
+): { section: SettingsSectionId; nextConsumedSeq: number; consumed: boolean } {
+  if (requested && requested.seq > consumedSeq) {
+    return { section: requested.section, nextConsumedSeq: requested.seq, consumed: true };
+  }
+  return { section: savedSection, nextConsumedSeq: consumedSeq, consumed: false };
+}
 
 const INTERVAL_HOURS = [1, 3, 6, 12, 24, 48, 168];
 
@@ -140,6 +153,7 @@ export function SettingsView({
   hostApi,
   onOpenShortcuts,
   requestedSection,
+  onConsumeRequestedSection,
 }: {
   state: ReaderState;
   appUpdate: AppUpdate;
@@ -147,22 +161,30 @@ export function SettingsView({
   hostApi: string | null;
   onOpenShortcuts: () => void;
   requestedSection?: { section: SettingsSectionId; seq: number } | null;
+  onConsumeRequestedSection?: () => void;
 }) {
   const { t } = useI18n();
   const { appearance } = state;
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const [showStats, setShowStats] = useState(false);
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(
-    () => requestedSection?.section ?? lastSection,
+    () => resolveRequestedSettingsSection(requestedSection, lastSection, lastConsumedRequestSeq).section,
   );
   const paneRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!requestedSection) return;
-    lastSection = requestedSection.section;
-    setActiveSection(requestedSection.section);
+    const resolved = resolveRequestedSettingsSection(
+      requestedSection,
+      lastSection,
+      lastConsumedRequestSeq,
+    );
+    if (!resolved.consumed) return;
+    lastConsumedRequestSeq = resolved.nextConsumedSeq;
+    lastSection = resolved.section;
+    setActiveSection(resolved.section);
     paneRef.current?.scrollTo({ top: 0 });
-  }, [requestedSection]);
+    onConsumeRequestedSection?.();
+  }, [requestedSection, onConsumeRequestedSection]);
 
   // An account switch needs an answer; its dialog lives in the Account & sync section, so open it.
   const mismatchId = state.cloud?.accountMismatch?.id;

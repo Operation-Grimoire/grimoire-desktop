@@ -14,6 +14,11 @@ export const INTERACTIVE_DRAG_SELECTOR = [
   '[role="button"]',
   '[role="link"]',
   '[role="menuitem"]',
+  '[role="menuitemradio"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menu"]',
+  '[role="listbox"]',
+  '[role="option"]',
   '[role="tab"]',
   '[role="combobox"]',
   '[role="switch"]',
@@ -32,12 +37,23 @@ export interface DragMouseEventLike {
   clientY: number;
   defaultPrevented: boolean;
   target: EventTarget | null;
+  currentTarget?: EventTarget | null;
   preventDefault: () => void;
 }
 
 export interface WindowDragController {
   onMouseDown: (e: DragMouseEventLike) => void;
   onMouseUp: (e: DragMouseEventLike) => void;
+}
+
+function isTargetOutsideSurface(
+  currentTarget: EventTarget | null | undefined,
+  target: EventTarget | null,
+): boolean {
+  if (!currentTarget || !target) return false;
+  const container = currentTarget as unknown as { contains?: (node: unknown) => boolean };
+  if (typeof container.contains !== "function") return false;
+  return !container.contains(target);
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
@@ -87,7 +103,14 @@ export function createWindowDragHandlers({
 
   return {
     onMouseDown(e) {
-      if (e.defaultPrevented || e.button !== 0 || isInteractiveTarget(e.target)) {
+      // React bubbles portal events (e.g. Radix menus) through component ancestors even when the
+      // DOM target lives outside the drag surface. Ignore any event outside this DOM subtree.
+      if (
+        e.defaultPrevented ||
+        e.button !== 0 ||
+        isTargetOutsideSurface(e.currentTarget, e.target) ||
+        isInteractiveTarget(e.target)
+      ) {
         pendingMacDoubleClick = null;
         return;
       }
@@ -123,7 +146,13 @@ export function createWindowDragHandlers({
       if (typeof window !== "undefined") {
         window.removeEventListener("mouseup", clearPendingOnWindowMouseUp);
       }
-      if (e.button !== 0 || isInteractiveTarget(e.target)) return;
+      if (
+        e.button !== 0 ||
+        isTargetOutsideSurface(e.currentTarget, e.target) ||
+        isInteractiveTarget(e.target)
+      ) {
+        return;
+      }
       const moved = Math.hypot(e.clientX - origin.x, e.clientY - origin.y);
       if (moved <= MAC_DOUBLE_CLICK_MOVE_TOLERANCE_PX) {
         runToggle();

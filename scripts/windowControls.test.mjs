@@ -9,16 +9,28 @@ import { APP_MENU_ACTIONS, isAppMenuAction, navViewForMenuAction } from "../src/
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-function makeEvent({ button = 0, detail = 1, clientX = 120, clientY = 16, interactive = false, defaultPrevented = false } = {}) {
+function makeEvent({
+  button = 0,
+  detail = 1,
+  clientX = 120,
+  clientY = 16,
+  interactive = false,
+  outsideSurface = false,
+  defaultPrevented = false,
+} = {}) {
   let prevented = false;
+  const target = {
+    closest: (selector) => (interactive ? { selector } : null),
+  };
   return {
     button,
     detail,
     clientX,
     clientY,
     defaultPrevented,
-    target: {
-      closest: () => (interactive ? {} : null),
+    target,
+    currentTarget: {
+      contains: (node) => !outsideSurface && node === target,
     },
     preventDefault() {
       prevented = true;
@@ -171,12 +183,163 @@ test("repeated macOS double-clicks toggle maximize cleanly without double-firing
   assert.equal(toggles, 3);
   assert.equal(maximized, true);
 
+  // Inclusive 4px movement limit on macOS: exactly 4px toggles, 4.5px cancels.
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 204, clientY: 16 }));
+  await flush();
+  assert.equal(toggles, 4);
+  assert.equal(maximized, false);
+
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 204.5, clientY: 16 }));
+  await flush();
+  assert.equal(toggles, 4);
+  assert.equal(maximized, false);
+
   // Dragging away during click 2 cancels toggle on macOS
   handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
   handlers.onMouseUp(makeEvent({ detail: 2, clientX: 240, clientY: 16 }));
   await flush();
-  assert.equal(toggles, 3);
-  assert.equal(maximized, true);
+  assert.equal(toggles, 4);
+  assert.equal(maximized, false);
+});
+
+test("macOS window-level mouseup outside drag surfaces clears stale pending double-clicks", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { createWindowDragHandlers } = await server.ssrLoadModule("/src/utils/windowDrag.ts");
+
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+  };
+  t.after(() => {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  });
+
+  let toggles = 0;
+  const handlers = createWindowDragHandlers({
+    system: "macos",
+    startDragging: () => {},
+    toggleMaximize: () => { toggles += 1; },
+  });
+
+  // Second click mousedown inside title bar arms pending double-click.
+  handlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  // Releasing outside all drag surfaces fires window's mouseup listener and clears it.
+  for (const fn of [...(listeners.get("mouseup") ?? [])]) {
+    listeners.get("mouseup")?.delete(fn);
+    fn();
+  }
+  // A later mouseup at the original coordinates without a fresh mousedown must not toggle.
+  handlers.onMouseUp(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  assert.equal(toggles, 0);
+});
+
+test("portal events and Radix menuitemradio controls never trigger window drag or maximize", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { INTERACTIVE_DRAG_SELECTOR, createWindowDragHandlers } =
+    await server.ssrLoadModule("/src/utils/windowDrag.ts");
+
+  assert.match(INTERACTIVE_DRAG_SELECTOR, /\[role="menuitemradio"\]/);
+  assert.match(INTERACTIVE_DRAG_SELECTOR, /\[role="menu"\]/);
+
+  let drags = 0;
+  let toggles = 0;
+  const handlers = createWindowDragHandlers({
+    system: "linux",
+    startDragging: () => { drags += 1; },
+    toggleMaximize: () => { toggles += 1; },
+  });
+
+  // React portals bubble mouse events into HeaderBar even though target is outside the header DOM.
+  const portalClick = makeEvent({ detail: 1, outsideSurface: true });
+  handlers.onMouseDown(portalClick);
+  assert.equal(drags, 0);
+  assert.equal(portalClick.prevented, false);
+
+  const portalDoubleClick = makeEvent({ detail: 2, outsideSurface: true });
+  handlers.onMouseDown(portalDoubleClick);
+  assert.equal(toggles, 0);
+  assert.equal(portalDoubleClick.prevented, false);
+});
+
+test("toggleWindowMaximize deduplicates overlapping IPC calls with its shared single-flight guard", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { toggleWindowMaximize } = await server.ssrLoadModule("/src/utils/windowDrag.ts");
+
+  let ipcCalls = 0;
+  let release;
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    __TAURI_INTERNALS__: {
+      invoke(cmd) {
+        assert.equal(cmd, "toggle_window_maximize");
+        ipcCalls += 1;
+        return new Promise((resolve) => {
+          release = () => resolve(true);
+        });
+      },
+    },
+  };
+  t.after(() => {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  });
+
+  const first = toggleWindowMaximize();
+  const second = toggleWindowMaximize();
+  assert.equal(ipcCalls, 1);
+  assert.strictEqual(first, second);
+
+  release();
+  assert.equal(await first, true);
+
+  // Once settled, a subsequent call sends a fresh IPC request.
+  const third = toggleWindowMaximize();
+  assert.equal(ipcCalls, 2);
+  release();
+  assert.equal(await third, true);
+});
+
+test("SettingsView menu section requests are one-shot and do not override lastSection on remount", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { resolveRequestedSettingsSection } = await server.ssrLoadModule("/src/views/SettingsView.tsx");
+
+  // Menu opens Settings -> About (seq 1).
+  const first = resolveRequestedSettingsSection({ section: "about", seq: 1 }, "appearance", 0);
+  assert.deepEqual(first, { section: "about", nextConsumedSeq: 1, consumed: true });
+
+  // User switches to Appearance, leaves Settings, and reopens ordinary Settings even if seq 1 is still passed.
+  const remount = resolveRequestedSettingsSection({ section: "about", seq: 1 }, "appearance", first.nextConsumedSeq);
+  assert.deepEqual(remount, { section: "appearance", nextConsumedSeq: 1, consumed: false });
+
+  // A new menu click (seq 2) for Guided tours is honored once.
+  const second = resolveRequestedSettingsSection({ section: "tours", seq: 2 }, "appearance", remount.nextConsumedSeq);
+  assert.deepEqual(second, { section: "tours", nextConsumedSeq: 2, consumed: true });
 });
 
 test("in-flight toggle guards prevent overlapping double-fire races and ignore controls", async (t) => {

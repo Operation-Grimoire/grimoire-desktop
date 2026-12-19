@@ -18,7 +18,6 @@ static LAST_SAVE: Mutex<Option<Instant>> = Mutex::new(None);
 static RESTORING: AtomicBool = AtomicBool::new(false);
 static MAXIMIZE_CONTROLLER: Mutex<MaximizeController> = Mutex::new(MaximizeController::new());
 
-#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowBounds {
     pub x: i32,
@@ -55,6 +54,11 @@ impl MaximizeController {
     #[cfg(any(target_os = "macos", test))]
     pub fn seed_restore_bounds(&mut self, bounds: WindowBounds) {
         self.restore_bounds = Some(bounds);
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn restore_bounds(&self) -> Option<WindowBounds> {
+        self.restore_bounds
     }
 
     /// Computes the next maximize/restore transition on macOS.
@@ -205,6 +209,18 @@ fn is_effectively_maximized(window: &WebviewWindow) -> bool {
 
 /// Toggles maximized state cleanly across platforms and returns whether the window is now maximized.
 pub fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
+    // Serialize the entire read -> decide -> apply sequence so concurrent toggles (e.g. rapid
+    // Window -> Zoom activations or a menu Zoom racing a title-bar double-click) cannot observe
+    // stale frames or consume saved restore bounds twice.
+    #[cfg(target_os = "macos")]
+    let mut controller = MAXIMIZE_CONTROLLER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    #[cfg(not(target_os = "macos"))]
+    let _guard = MAXIMIZE_CONTROLLER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
     let is_fullscreen = window.is_fullscreen().unwrap_or(false);
     let native_maximized = window.is_maximized().unwrap_or(false);
 
@@ -218,19 +234,11 @@ pub fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
             height: ((DEFAULT_RESTORE_HEIGHT as f64) * scale).round() as u32,
         });
         let work_area = current_work_area(window);
-        let mut controller = MAXIMIZE_CONTROLLER
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
         controller.decide_mac_toggle(is_fullscreen, native_maximized, current, work_area, scale)
     };
 
     #[cfg(not(target_os = "macos"))]
-    let decision = {
-        let _guard = MAXIMIZE_CONTROLLER
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        MaximizeController::decide_standard_toggle(is_fullscreen, native_maximized)
-    };
+    let decision = MaximizeController::decide_standard_toggle(is_fullscreen, native_maximized);
 
     match decision {
         ToggleDecision::Noop => Ok(false),
@@ -380,26 +388,20 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
                 (p.x.saturating_add(40), p.y.saturating_add(40))
             })
             .or_else(|| window.outer_position().ok().map(|p| (p.x, p.y)));
-        match existing {
-            Some(prev) => SavedWindowState {
-                maximized: true,
-                maximized_x: monitor_origin.map(|(x, _)| x).or(prev.maximized_x),
-                maximized_y: monitor_origin.map(|(_, y)| y).or(prev.maximized_y),
-                ..prev
-            },
-            None => {
-                let size = window.inner_size().unwrap_or(PhysicalSize::new(1240, 840));
-                SavedWindowState {
-                    width: size.width.max(MIN_WIDTH),
-                    height: size.height.max(MIN_HEIGHT),
-                    x: None,
-                    y: None,
-                    maximized: true,
-                    maximized_x: monitor_origin.map(|(x, _)| x),
-                    maximized_y: monitor_origin.map(|(_, y)| y),
-                }
-            }
-        }
+        let fallback_size = window.inner_size().unwrap_or(PhysicalSize::new(1240, 840));
+        #[cfg(target_os = "macos")]
+        let captured = MAXIMIZE_CONTROLLER
+            .lock()
+            .ok()
+            .and_then(|controller| controller.restore_bounds());
+        #[cfg(not(target_os = "macos"))]
+        let captured = None;
+        build_maximized_state(
+            existing,
+            captured,
+            (fallback_size.width, fallback_size.height),
+            monitor_origin,
+        )
     } else {
         let Ok(size) = window.inner_size() else {
             return;
@@ -429,6 +431,46 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
                 let _ = fs::remove_file(&tmp);
             }
         }
+    }
+}
+
+fn build_maximized_state(
+    existing: Option<SavedWindowState>,
+    captured_restore: Option<WindowBounds>,
+    fallback_size: (u32, u32),
+    monitor_origin: Option<(i32, i32)>,
+) -> SavedWindowState {
+    if let Some(bounds) = captured_restore {
+        return SavedWindowState {
+            width: bounds.width.max(MIN_WIDTH),
+            height: bounds.height.max(MIN_HEIGHT),
+            x: Some(bounds.x),
+            y: Some(bounds.y),
+            maximized: true,
+            maximized_x: monitor_origin
+                .map(|(x, _)| x)
+                .or_else(|| existing.as_ref().and_then(|prev| prev.maximized_x)),
+            maximized_y: monitor_origin
+                .map(|(_, y)| y)
+                .or_else(|| existing.as_ref().and_then(|prev| prev.maximized_y)),
+        };
+    }
+    match existing {
+        Some(prev) => SavedWindowState {
+            maximized: true,
+            maximized_x: monitor_origin.map(|(x, _)| x).or(prev.maximized_x),
+            maximized_y: monitor_origin.map(|(_, y)| y).or(prev.maximized_y),
+            ..prev
+        },
+        None => SavedWindowState {
+            width: fallback_size.0.max(MIN_WIDTH),
+            height: fallback_size.1.max(MIN_HEIGHT),
+            x: None,
+            y: None,
+            maximized: true,
+            maximized_x: monitor_origin.map(|(x, _)| x),
+            maximized_y: monitor_origin.map(|(_, y)| y),
+        },
     }
 }
 
@@ -622,6 +664,66 @@ mod tests {
                 maximized: false,
             }
         );
+    }
+
+    #[test]
+    fn mac_toggle_falls_back_to_native_actions_when_work_area_is_unavailable() {
+        let mut controller = MaximizeController::new();
+        let initial = WindowBounds {
+            x: 120,
+            y: 140,
+            width: 2480,
+            height: 1680,
+        };
+        assert_eq!(
+            controller.decide_mac_toggle(false, false, initial, None, 2.0),
+            ToggleDecision::NativeMaximize
+        );
+        assert_eq!(controller.restore_bounds(), Some(initial));
+
+        // When work_area is unavailable and no restore bounds are held, fall back to native unmaximize.
+        let mut fresh = MaximizeController::new();
+        assert_eq!(
+            fresh.decide_mac_toggle(false, true, initial, None, 2.0),
+            ToggleDecision::NativeUnmaximize
+        );
+    }
+
+    #[test]
+    fn save_maximized_state_prefers_captured_pre_maximize_bounds_over_stale_or_missing_disk_state() {
+        let captured = WindowBounds {
+            x: 310,
+            y: 220,
+            width: 1440,
+            height: 920,
+        };
+        let stale_disk = SavedWindowState {
+            width: 1000,
+            height: 700,
+            x: Some(10),
+            y: Some(20),
+            maximized: false,
+            maximized_x: None,
+            maximized_y: None,
+        };
+        let saved = build_maximized_state(
+            Some(stale_disk),
+            Some(captured),
+            (3456, 2158),
+            Some((40, 40)),
+        );
+        assert_eq!(saved.width, 1440);
+        assert_eq!(saved.height, 920);
+        assert_eq!(saved.x, Some(310));
+        assert_eq!(saved.y, Some(220));
+        assert!(saved.maximized);
+        assert_eq!(saved.maximized_x, Some(40));
+        assert_eq!(saved.maximized_y, Some(40));
+
+        // Even with no prior disk state, captured bounds persist the real pre-maximize frame.
+        let fresh_saved = build_maximized_state(None, Some(captured), (3456, 2158), Some((40, 40)));
+        assert_eq!((fresh_saved.width, fresh_saved.height), (1440, 920));
+        assert_eq!((fresh_saved.x, fresh_saved.y), (Some(310), Some(220)));
     }
 
     #[test]
