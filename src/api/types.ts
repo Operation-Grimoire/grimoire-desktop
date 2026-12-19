@@ -252,6 +252,8 @@ export interface RestoreViewport {
   index: number;
   offset: number;
   end: boolean;
+  /** Synced cross-device reading fraction in [0, 1] when no local paragraph anchor exists. */
+  fraction?: number | null;
 }
 
 export interface HistoryEntry {

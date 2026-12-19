@@ -925,7 +925,16 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             restore.logical is io.grimoire.reading.anchor.AnchorResolution.Exact &&
                 !vp.end && it.chapterUrl == chapter?.url && it.paragraph == vp.index
         }?.offset
+        val fraction = if (restore.logical == null && !vp.end && chapter != null) {
+            val legacy = book?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback }
+            if (legacy == null) {
+                book?.portableProgress?.get(chapter.url)?.takeIf { it.index == null }?.let {
+                    normalizeProgressFraction(it.anchorFraction ?: it.fraction)
+                }
+            } else null
+        } else null
         JSONObject().put("index", vp.index).put("offset", exactOffset ?: vp.offset).put("end", vp.end)
+            .apply { if (fraction != null) put("fraction", fraction) }
     } ?: JSONObject.NULL)
     .put("history", JSONArray(history.map { h ->
         JSONObject()
