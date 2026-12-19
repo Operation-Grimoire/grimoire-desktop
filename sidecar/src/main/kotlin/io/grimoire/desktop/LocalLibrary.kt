@@ -34,6 +34,34 @@ private const val DOWNLOADS_FIRST = "download_queue_first"
 private const val TXT_SPLIT = "txt_split"
 private const val TXT_SPLIT_VERSION = "android-1"
 
+/**
+ * Coarse reading-progress threshold for syncing in-chapter scroll fraction: avoids per-pixel
+ * sync churn while always capturing top (0.0) and bottom (1.0) boundaries.
+ */
+internal const val PROGRESS_SYNC_DELTA = 0.05
+
+/**
+ * Normalizes a chapter reading fraction into `0.0..1.0` matching Android's `Float` wire
+ * representation, returning null for missing or non-finite values (`NaN`, `±Infinity`).
+ */
+internal fun normalizeProgressFraction(value: Double?): Double? {
+    if (value == null || !value.isFinite()) return null
+    val clamped = value.coerceIn(0.0, 1.0)
+    if (clamped == 0.0) return 0.0
+    return clamped.toFloat().toString().toDouble().coerceIn(0.0, 1.0)
+}
+
+/**
+ * Whether moving from [previous] to [current] (both normalized `0.0..1.0`) warrants syncing.
+ * Tiny micro-scrolls below [PROGRESS_SYNC_DELTA] are suppressed unless hitting exact top/bottom.
+ */
+internal fun isMeaningfulProgressChange(current: Double, previous: Double?): Boolean {
+    if (previous == null) return current >= PROGRESS_SYNC_DELTA - 1e-9 || current == 1.0
+    if (current == previous) return false
+    if (current == 0.0 || current == 1.0) return true
+    return kotlin.math.abs(current - previous) >= PROGRESS_SYNC_DELTA - 1e-9
+}
+
 data class DesktopAppearance(val themeMode: ThemeMode = ThemeMode.SYSTEM, val colorTheme: ColorTheme = ColorTheme.DEFAULT)
 
 data class ReadPosition(val chapterUrl: String, val paragraph: Int, val offset: Int, val portableFallback: Boolean = false)
@@ -206,6 +234,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             .filter { it !in urls }.forEach { url ->
                 db.execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", key.sourceId, key.url, url)
                 db.execute("DELETE FROM reading_states WHERE source_id=? AND novel_url=? AND chapter_url=?", key.sourceId, key.url, url)
+            }
+        db.query("SELECT chapter_url FROM chapter_progress WHERE source_id=? AND novel_url=?", key.sourceId, key.url) { it.getString(1) }
+            .filter { it !in urls }.forEach { url ->
+                db.execute("DELETE FROM chapter_progress WHERE source_id=? AND novel_url=? AND chapter_url=?", key.sourceId, key.url, url)
             }
         // Removal/relock revokes both live attempts and replay receipts, without discarding old content.
         val readable = chapters.filterNot { it.locked }.mapTo(HashSet()) { it.url }
@@ -942,6 +974,13 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             portableProgress = progress,
         )
         db.putBook(merged)
+        progress.forEach { (url, entryProgress) ->
+            if (url !in entry.readChapters) {
+                normalizeProgressFraction(entryProgress.fraction)?.takeIf { it > 0.0 }?.let { fraction ->
+                    writeSyncedChapterProgress(ChapterKey(key, url), fraction)
+                }
+            }
+        }
         return merged
     }
 
@@ -1732,16 +1771,42 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         }
     }
 
+    @Synchronized internal fun chapterProgress(key: ChapterKey): Double? {
+        database.verifyMarker()
+        return db.query(
+            "SELECT fraction FROM chapter_progress WHERE source_id=? AND novel_url=? AND chapter_url=?",
+            key.novel.sourceId, key.novel.url, key.url,
+        ) { it.getDouble(1) }.singleOrNull()
+    }
+
+    private fun writeSyncedChapterProgress(key: ChapterKey, rawFraction: Double) {
+        val fraction = normalizeProgressFraction(rawFraction) ?: return
+        val existing = db.query(
+            "SELECT fraction FROM chapter_progress WHERE source_id=? AND novel_url=? AND chapter_url=?",
+            key.novel.sourceId, key.novel.url, key.url,
+        ) { it.getDouble(1) }.singleOrNull()
+        if (!isMeaningfulProgressChange(fraction, existing)) return
+        db.execute(
+            """INSERT INTO chapter_progress(source_id,novel_url,chapter_url,fraction) VALUES(?,?,?,?)
+                ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET fraction=excluded.fraction""",
+            key.novel.sourceId, key.novel.url, key.url, fraction,
+        )
+    }
+
     @Synchronized fun flush() {
         if (pendingPositions.isEmpty()) return
         val pending = pendingPositions.entries.toList()
         write {
+            val recording = historyRecording()
             pending.forEach { (key, position) ->
                 val book = book(key) ?: return@forEach
                 val progress = pendingPortableProgress[key]
                 val updated = if (progress == null) book else book.copy(
                     portableProgress = book.portableProgress + (position.chapterUrl to progress))
                 db.putBook(updated)
+                if (recording && progress != null) {
+                    writeSyncedChapterProgress(ChapterKey(key, position.chapterUrl), progress.fraction)
+                }
                 positionBooks = positionBooks + (key to updated)
             }
         }
