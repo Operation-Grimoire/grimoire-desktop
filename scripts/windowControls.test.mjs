@@ -5,7 +5,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { detectPlatform } from "../src/utils/platform.ts";
-import { APP_MENU_ACTIONS, isAppMenuAction, navViewForMenuAction } from "../src/utils/appMenu.ts";
+import {
+  APP_MENU_ACTIONS,
+  advancePendingBookImport,
+  computeMenuItemStates,
+  isAppMenuAction,
+  navViewForMenuAction,
+} from "../src/utils/appMenu.ts";
+import { flushReaderBeforeNavigate, registerReaderFlush } from "../src/utils/readerFlush.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -277,6 +284,17 @@ test("portal events and Radix menuitemradio controls never trigger window drag o
   handlers.onMouseDown(portalDoubleClick);
   assert.equal(toggles, 0);
   assert.equal(portalDoubleClick.prevented, false);
+
+  // macOS: a mouseup on a portaled control outside the drag surface must not trigger toggle.
+  let macToggles = 0;
+  const macHandlers = createWindowDragHandlers({
+    system: "macos",
+    startDragging: () => {},
+    toggleMaximize: () => { macToggles += 1; },
+  });
+  macHandlers.onMouseDown(makeEvent({ detail: 2, clientX: 200, clientY: 16 }));
+  macHandlers.onMouseUp(makeEvent({ detail: 2, clientX: 200, clientY: 16, outsideSurface: true }));
+  assert.equal(macToggles, 0);
 });
 
 test("toggleWindowMaximize deduplicates overlapping IPC calls with its shared single-flight guard", async (t) => {
@@ -392,4 +410,87 @@ test("app menu action allowlist matches Rust menu routing", () => {
   assert.equal(navViewForMenuAction("nav-library"), "LIBRARY");
   assert.equal(navViewForMenuAction("nav-downloads"), "DOWNLOADS");
   assert.equal(navViewForMenuAction("about"), null);
+});
+
+test("dynamic macOS menu item states react to online/offline, sync, busy, and updater availability", () => {
+  const onlineSignedIn = {
+    busy: false,
+    offline: false,
+    cloud: { email: "reader@example.org", syncStatus: "synced" },
+  };
+  assert.deepEqual(computeMenuItemStates(onlineSignedIn, true), {
+    syncEnabled: true,
+    importEnabled: true,
+    checkUpdatesEnabled: true,
+  });
+
+  // Toggling offline disables Sync Now and Check for Updates even while account & syncStatus stay set.
+  assert.deepEqual(computeMenuItemStates({ ...onlineSignedIn, offline: true }, true), {
+    syncEnabled: false,
+    importEnabled: true,
+    checkUpdatesEnabled: false,
+  });
+
+  // Busy disables Import; syncing / off / signed out disable Sync Now; dev builds disable Check for Updates.
+  assert.deepEqual(
+    computeMenuItemStates({ ...onlineSignedIn, busy: true, cloud: { email: "reader@example.org", syncStatus: "syncing" } }, false),
+    { syncEnabled: false, importEnabled: false, checkUpdatesEnabled: false },
+  );
+  assert.equal(computeMenuItemStates({ busy: false, offline: false, cloud: undefined }, true).syncEnabled, false);
+});
+
+test("deferred File -> Import EPUB / TXT transitions wait for Library and idle before prepareBookImport", () => {
+  // 1. Chosen on idle Browse: requests showLibrary first.
+  let pending = { path: "/books/novel.epub", libraryRequested: false };
+  const step1 = advancePendingBookImport(pending, { view: "BROWSE", busy: false });
+  assert.deepEqual(step1, {
+    kind: "showLibrary",
+    next: { path: "/books/novel.epub", libraryRequested: true },
+  });
+  pending = step1.next;
+
+  // 2. Library arrives still busy: must wait and never dispatch prepareBookImport yet.
+  assert.deepEqual(advancePendingBookImport(pending, { view: "LIBRARY", busy: true }), { kind: "wait" });
+
+  // 3. Library settles idle: dispatches prepareBookImport once.
+  assert.deepEqual(advancePendingBookImport(pending, { view: "LIBRARY", busy: false }), {
+    kind: "prepareImport",
+    path: "/books/novel.epub",
+  });
+
+  // 4. Engine became busy while file picker was open on Browse: waits until idle, then requests showLibrary.
+  const busyPicker = { path: "/books/late.epub", libraryRequested: false };
+  assert.deepEqual(advancePendingBookImport(busyPicker, { view: "BROWSE", busy: true }), { kind: "wait" });
+  const afterIdle = advancePendingBookImport(busyPicker, { view: "BROWSE", busy: false });
+  assert.equal(afterIdle.kind, "showLibrary");
+});
+
+test("concurrent menu navigations await the same in-flight reader position flush", async () => {
+  let flushStarts = 0;
+  let releaseFlush;
+  let timerPending = true;
+  registerReaderFlush(() => {
+    if (!timerPending) return undefined;
+    timerPending = false;
+    flushStarts += 1;
+    return new Promise((resolve) => {
+      releaseFlush = resolve;
+    });
+  });
+
+  let firstSettled = false;
+  let secondSettled = false;
+  const p1 = flushReaderBeforeNavigate().then(() => { firstSettled = true; });
+  const p2 = flushReaderBeforeNavigate().then(() => { secondSettled = true; });
+
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(flushStarts, 1);
+  assert.equal(firstSettled, false);
+  assert.equal(secondSettled, false);
+
+  releaseFlush();
+  await Promise.all([p1, p2]);
+  assert.equal(firstSettled, true);
+  assert.equal(secondSettled, true);
+  registerReaderFlush(null);
 });

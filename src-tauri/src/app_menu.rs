@@ -87,17 +87,23 @@ pub fn route_menu_id(id: &str) -> MenuRoute {
 }
 
 #[cfg(target_os = "macos")]
-struct SyncMenuItem(MenuItem<tauri::Wry>);
+struct DynamicMenuItems {
+    sync_now: MenuItem<tauri::Wry>,
+    import_book: MenuItem<tauri::Wry>,
+    app_check_updates: MenuItem<tauri::Wry>,
+    help_check_updates: MenuItem<tauri::Wry>,
+}
 
 #[cfg(target_os = "macos")]
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    let app_check_updates = MenuItem::with_id(app, ID_CHECK_UPDATES, "Check for Updates…", false, None::<&str>)?;
     let app_submenu = Submenu::with_items(
         app,
         "Grimoire",
         true,
         &[
             &MenuItem::with_id(app, ID_ABOUT, "About Grimoire", true, None::<&str>)?,
-            &MenuItem::with_id(app, ID_CHECK_UPDATES, "Check for Updates…", true, None::<&str>)?,
+            &app_check_updates,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, ID_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
@@ -111,14 +117,15 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
-    let sync_now_item = MenuItem::with_id(app, ID_SYNC_NOW, "Sync Now", false, None::<&str>)?;
+    let import_book = MenuItem::with_id(app, ID_IMPORT_BOOK, "Import EPUB / TXT…", false, Some("CmdOrCtrl+O"))?;
+    let sync_now = MenuItem::with_id(app, ID_SYNC_NOW, "Sync Now", false, None::<&str>)?;
     let file_submenu = Submenu::with_items(
         app,
         "File",
         true,
         &[
-            &MenuItem::with_id(app, ID_IMPORT_BOOK, "Import EPUB / TXT…", true, Some("CmdOrCtrl+O"))?,
-            &sync_now_item,
+            &import_book,
+            &sync_now,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, None)?,
         ],
@@ -169,13 +176,15 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
+    let help_check_updates =
+        MenuItem::with_id(app, ID_HELP_CHECK_UPDATES, "Check for Updates…", false, None::<&str>)?;
     let help_submenu = Submenu::with_id_and_items(
         app,
         HELP_SUBMENU_ID,
         "Help",
         true,
         &[
-            &MenuItem::with_id(app, ID_HELP_CHECK_UPDATES, "Check for Updates…", true, None::<&str>)?,
+            &help_check_updates,
             &MenuItem::with_id(app, ID_HELP_GUIDED_TOUR, "Guided Tours", true, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, ID_HELP_WEBSITE, "Grimoire Website", true, None::<&str>)?,
@@ -197,7 +206,12 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     app.set_menu(menu)?;
-    app.manage(SyncMenuItem(sync_now_item));
+    app.manage(DynamicMenuItems {
+        sync_now,
+        import_book,
+        app_check_updates,
+        help_check_updates,
+    });
     Ok(())
 }
 
@@ -219,7 +233,7 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             tray::show_main_window(app);
             if let Some(window) = app.get_webview_window("main") {
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = window_state::toggle_maximize(&window) {
+                    if let Err(error) = window_state::toggle_maximize(&window).await {
                         eprintln!("[menu] could not toggle maximize: {error}");
                     }
                 });
@@ -229,18 +243,26 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
     }
 }
 
-/// Keeps `File → Sync Now` enabled only while a signed-in, online cloud sync can actually start.
+/// Synchronizes dynamic macOS menu item enabled states with live app state.
 #[tauri::command]
-pub fn set_menu_sync_enabled(app: tauri::AppHandle, enabled: bool) {
+pub fn set_menu_item_states(
+    app: tauri::AppHandle,
+    sync_enabled: bool,
+    import_enabled: bool,
+    check_updates_enabled: bool,
+) {
     #[cfg(target_os = "macos")]
     {
-        if let Some(item) = app.try_state::<SyncMenuItem>() {
-            let _ = item.0.set_enabled(enabled);
+        if let Some(items) = app.try_state::<DynamicMenuItems>() {
+            let _ = items.sync_now.set_enabled(sync_enabled);
+            let _ = items.import_book.set_enabled(import_enabled);
+            let _ = items.app_check_updates.set_enabled(check_updates_enabled);
+            let _ = items.help_check_updates.set_enabled(check_updates_enabled);
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (&app, enabled);
+        let _ = (&app, sync_enabled, import_enabled, check_updates_enabled);
     }
 }
 

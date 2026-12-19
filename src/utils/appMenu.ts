@@ -1,4 +1,4 @@
-import type { ViewName } from "../api/types";
+import type { ReaderState, ViewName } from "../api/types";
 
 export const APP_MENU_ACTION_EVENT = "app-menu-action";
 
@@ -40,4 +40,58 @@ export function navViewForMenuAction(action: AppMenuAction): ViewName | null {
     default:
       return null;
   }
+}
+
+export interface DynamicMenuItemStates {
+  syncEnabled: boolean;
+  importEnabled: boolean;
+  checkUpdatesEnabled: boolean;
+}
+
+/** Computes which native macOS menu items can legitimately run in the current app state. */
+export function computeMenuItemStates(
+  state: Pick<ReaderState, "busy" | "offline" | "cloud"> | null,
+  canUpdate: boolean,
+): DynamicMenuItemStates {
+  const cloud = state?.cloud;
+  const syncEnabled = Boolean(
+    cloud?.email &&
+      !state?.offline &&
+      cloud.syncStatus !== "syncing" &&
+      cloud.syncStatus !== "off",
+  );
+  const importEnabled = Boolean(state && !state.busy);
+  const checkUpdatesEnabled = Boolean(canUpdate && !state?.offline);
+  return { syncEnabled, importEnabled, checkUpdatesEnabled };
+}
+
+export interface PendingBookImport {
+  path: string;
+  libraryRequested: boolean;
+}
+
+export type PendingImportStep =
+  | { kind: "wait" }
+  | { kind: "showLibrary"; next: PendingBookImport }
+  | { kind: "prepareImport"; path: string };
+
+/**
+ * Advances a deferred `File → Import EPUB / TXT…` request once the engine reaches the right
+ * view and idle state.
+ *
+ * If the engine became busy while the file picker was open, waits until idle before requesting
+ * `showLibrary`; once on Library and idle, runs `prepareBookImport` exactly once.
+ */
+export function advancePendingBookImport(
+  pending: PendingBookImport | null,
+  state: Pick<ReaderState, "view" | "busy"> | null,
+): PendingImportStep {
+  if (!pending || !state || state.busy) return { kind: "wait" };
+  if (state.view === "LIBRARY") {
+    return { kind: "prepareImport", path: pending.path };
+  }
+  if (!pending.libraryRequested) {
+    return { kind: "showLibrary", next: { path: pending.path, libraryRequested: true } };
+  }
+  return { kind: "wait" };
 }

@@ -9,7 +9,14 @@ import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, setCloseToTray, subscribeDaemon } from "./api/client";
 import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
-import { APP_MENU_ACTION_EVENT, isAppMenuAction, navViewForMenuAction } from "./utils/appMenu";
+import {
+  APP_MENU_ACTION_EVENT,
+  advancePendingBookImport,
+  computeMenuItemStates,
+  isAppMenuAction,
+  navViewForMenuAction,
+  type PendingBookImport,
+} from "./utils/appMenu";
 import { useBrowsingRecorder } from "./utils/browsingHistory";
 import { useTaskLogRecorder } from "./utils/taskLog";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
@@ -62,8 +69,9 @@ function AppShell() {
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
     section: SettingsSectionId;
     seq: number;
+    originState: ReaderState | null;
   } | null>(null);
-  const [pendingImportPath, setPendingImportPath] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<PendingBookImport | null>(null);
   const settingsSectionSeqRef = useRef(0);
   const ready = state !== null;
   useEffect(() => {
@@ -147,31 +155,61 @@ function AppShell() {
   const tRef = useRef(t);
   tRef.current = t;
 
-  const openSettingsSection = useCallback((section: SettingsSectionId) => {
-    setSettingsSectionRequest({ section, seq: ++settingsSectionSeqRef.current });
-    void rpc("showSettings").catch(() => {});
+  const openSettingsSection = useCallback(async (section: SettingsSectionId) => {
+    const current = stateRef.current;
+    if (!current) return;
+    if (current.view === "SETTINGS") {
+      setSettingsSectionRequest({
+        section,
+        seq: ++settingsSectionSeqRef.current,
+        originState: current,
+      });
+      return;
+    }
+    if (current.busy) return;
+    const seq = ++settingsSectionSeqRef.current;
+    setSettingsSectionRequest({ section, seq, originState: current });
+    try {
+      await rpc("showSettings");
+    } catch {
+      setSettingsSectionRequest((prev) => (prev?.seq === seq ? null : prev));
+    }
   }, []);
 
-  const canSyncNow = Boolean(
-    state?.cloud?.email &&
-      !state.offline &&
-      state.cloud.syncStatus !== "syncing" &&
-      state.cloud.syncStatus !== "off",
-  );
+  // If the sidecar declined `showSettings` (e.g. became busy concurrently) and settled on another
+  // view, drop the unconsumed section request so it cannot hijack a later ordinary Cmd+,.
+  useEffect(() => {
+    if (!settingsSectionRequest || !state) return;
+    if (state === settingsSectionRequest.originState) return;
+    if (state.view !== "SETTINGS" && !state.busy) {
+      setSettingsSectionRequest(null);
+    }
+  }, [settingsSectionRequest, state]);
 
-  // Keep native macOS File -> Sync Now enabled only when a sync can actually start.
+  const menuItemStates = computeMenuItemStates(state, appUpdate.canUpdate);
+
+  // Keep native macOS menu items enabled only when their actions can actually run.
   useEffect(() => {
     if (platform !== "macos") return;
-    void invoke("set_menu_sync_enabled", { enabled: canSyncNow }).catch(() => {});
-  }, [canSyncNow]);
+    void invoke("set_menu_item_states", {
+      syncEnabled: menuItemStates.syncEnabled,
+      importEnabled: menuItemStates.importEnabled,
+      checkUpdatesEnabled: menuItemStates.checkUpdatesEnabled,
+    }).catch(() => {});
+  }, [menuItemStates.syncEnabled, menuItemStates.importEnabled, menuItemStates.checkUpdatesEnabled]);
 
   // Complete a File -> Import EPUB / TXT request once Library is open and the engine is idle.
   useEffect(() => {
-    if (!pendingImportPath || state?.view !== "LIBRARY" || state.busy) return;
-    const path = pendingImportPath;
-    setPendingImportPath(null);
-    void rpc("prepareBookImport", { path }).catch(() => {});
-  }, [pendingImportPath, state?.view, state?.busy]);
+    const step = advancePendingBookImport(pendingImport, state);
+    if (step.kind === "wait") return;
+    if (step.kind === "showLibrary") {
+      setPendingImport(step.next);
+      void rpc("showLibrary").catch(() => setPendingImport(null));
+      return;
+    }
+    setPendingImport(null);
+    void rpc("prepareBookImport", { path: step.path }).catch(() => {});
+  }, [pendingImport, state?.view, state?.busy]);
 
   // Native macOS application menu actions.
   useEffect(() => {
@@ -193,10 +231,12 @@ function AppShell() {
       }
 
       if (action === "check-updates") {
+        const states = computeMenuItemStates(currentState, appUpdateRef.current.canUpdate);
+        if (!states.checkUpdatesEnabled) return;
         void (async () => {
           if (currentState) {
             await flushIfReading();
-            openSettingsSection("about");
+            await openSettingsSection("about");
           }
           if (appUpdateRef.current.canUpdate && !stateRef.current?.offline) {
             await appUpdateRef.current.check();
@@ -230,7 +270,7 @@ function AppShell() {
         case "about":
           void (async () => {
             await flushIfReading();
-            openSettingsSection("about");
+            await openSettingsSection("about");
           })().catch(() => {});
           break;
         case "settings":
@@ -242,17 +282,11 @@ function AppShell() {
         case "guided-tour":
           void (async () => {
             await flushIfReading();
-            openSettingsSection("tours");
+            await openSettingsSection("tours");
           })().catch(() => {});
           break;
         case "sync-now": {
-          const cloud = currentState.cloud;
-          if (
-            cloud?.email &&
-            !currentState.offline &&
-            cloud.syncStatus !== "syncing" &&
-            cloud.syncStatus !== "off"
-          ) {
+          if (computeMenuItemStates(currentState, appUpdateRef.current.canUpdate).syncEnabled) {
             void rpc("syncCloudNow").catch(() => {});
           }
           break;
@@ -267,12 +301,7 @@ function AppShell() {
               filters: [{ name: tRef.current("library.books"), extensions: ["epub", "txt"] }],
             });
             if (typeof path === "string" && path) {
-              if (stateRef.current?.view === "LIBRARY" && !stateRef.current.busy) {
-                await rpc("prepareBookImport", { path });
-              } else {
-                setPendingImportPath(path);
-                await rpc("showLibrary");
-              }
+              setPendingImport({ path, libraryRequested: false });
             }
           })().catch(() => {});
           break;

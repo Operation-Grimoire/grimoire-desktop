@@ -161,16 +161,14 @@ export function createWindowDragHandlers({
   };
 }
 
-let sharedToggleInFlight: Promise<boolean | undefined> | null = null;
+let sharedToggleInFlight: Promise<boolean> | null = null;
 
 /** Invokes the Rust toggle command with a single-flight guard so rapid duplicates cannot cancel out. */
-export function toggleWindowMaximize(): Promise<boolean | undefined> {
+export function toggleWindowMaximize(): Promise<boolean> {
   if (sharedToggleInFlight) return sharedToggleInFlight;
-  sharedToggleInFlight = invoke<boolean>("toggle_window_maximize")
-    .catch(() => undefined)
-    .finally(() => {
-      sharedToggleInFlight = null;
-    });
+  sharedToggleInFlight = invoke<boolean>("toggle_window_maximize").finally(() => {
+    sharedToggleInFlight = null;
+  });
   return sharedToggleInFlight;
 }
 

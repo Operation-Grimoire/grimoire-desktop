@@ -115,7 +115,7 @@ export function CaptionButtons({ system, maximized, tone }: {
     [
       maximized ? "restore" : "maximize",
       t(maximized ? "controls.restore" : "controls.maximize"),
-      () => void toggleWindowMaximize(),
+      () => void toggleWindowMaximize().catch(() => {}),
     ],
     ["close", t("common.close"), () => getCurrentWindow().close()],
   ] as const;

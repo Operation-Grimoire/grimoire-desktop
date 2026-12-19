@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tokio::sync::Mutex as AsyncMutex;
 
 const MIN_WIDTH: u32 = 780;
 const MIN_HEIGHT: u32 = 540;
@@ -16,7 +17,11 @@ const SAVE_THROTTLE: Duration = Duration::from_millis(350);
 
 static LAST_SAVE: Mutex<Option<Instant>> = Mutex::new(None);
 static RESTORING: AtomicBool = AtomicBool::new(false);
+#[cfg(target_os = "macos")]
 static MAXIMIZE_CONTROLLER: Mutex<MaximizeController> = Mutex::new(MaximizeController::new());
+/// Serializes async toggle_maximize calls off the UI thread without ever blocking the UI thread's
+/// `save()`/`restore()` callbacks (which only briefly lock `MAXIMIZE_CONTROLLER`).
+static TOGGLE_SERIALIZE: AsyncMutex<()> = AsyncMutex::const_new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowBounds {
@@ -44,9 +49,9 @@ pub struct MaximizeController {
 }
 
 impl MaximizeController {
+    #[cfg(any(target_os = "macos", test))]
     pub const fn new() -> Self {
         Self {
-            #[cfg(any(target_os = "macos", test))]
             restore_bounds: None,
         }
     }
@@ -59,6 +64,11 @@ impl MaximizeController {
     #[cfg(any(target_os = "macos", test))]
     pub fn restore_bounds(&self) -> Option<WindowBounds> {
         self.restore_bounds
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub fn clear_restore_bounds(&mut self) {
+        self.restore_bounds = None;
     }
 
     /// Computes the next maximize/restore transition on macOS.
@@ -146,11 +156,11 @@ fn fallback_restore_bounds(work_area: WindowBounds, scale_factor: f64) -> Window
     let margin = ((40.0 * scale).round() as u32).max(40);
     let width = ideal_w
         .min(max_w)
-        .min(work_area.width.saturating_sub(margin).max(MIN_WIDTH))
+        .min(work_area.width.saturating_sub(margin).max(min_w))
         .min(work_area.width);
     let height = ideal_h
         .min(max_h)
-        .min(work_area.height.saturating_sub(margin).max(MIN_HEIGHT))
+        .min(work_area.height.saturating_sub(margin).max(min_h))
         .min(work_area.height);
     let x = work_area
         .x
@@ -208,18 +218,12 @@ fn is_effectively_maximized(window: &WebviewWindow) -> bool {
 }
 
 /// Toggles maximized state cleanly across platforms and returns whether the window is now maximized.
-pub fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
-    // Serialize the entire read -> decide -> apply sequence so concurrent toggles (e.g. rapid
-    // Window -> Zoom activations or a menu Zoom racing a title-bar double-click) cannot observe
-    // stale frames or consume saved restore bounds twice.
-    #[cfg(target_os = "macos")]
-    let mut controller = MAXIMIZE_CONTROLLER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    #[cfg(not(target_os = "macos"))]
-    let _guard = MAXIMIZE_CONTROLLER
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+///
+/// Concurrent calls serialize on `TOGGLE_SERIALIZE` (never touched by the UI thread), while
+/// `MAXIMIZE_CONTROLLER` is held only for pure in-memory reads/writes so `save()`/`restore()` on
+/// the UI thread can never deadlock against a worker waiting on a Tauri window getter.
+pub async fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
+    let _serialize = TOGGLE_SERIALIZE.lock().await;
 
     let is_fullscreen = window.is_fullscreen().unwrap_or(false);
     let native_maximized = window.is_maximized().unwrap_or(false);
@@ -234,6 +238,9 @@ pub fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
             height: ((DEFAULT_RESTORE_HEIGHT as f64) * scale).round() as u32,
         });
         let work_area = current_work_area(window);
+        let mut controller = MAXIMIZE_CONTROLLER
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         controller.decide_mac_toggle(is_fullscreen, native_maximized, current, work_area, scale)
     };
 
@@ -267,7 +274,7 @@ pub fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn toggle_window_maximize(window: WebviewWindow) -> Result<bool, String> {
-    toggle_maximize(&window)
+    toggle_maximize(&window).await
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -403,6 +410,12 @@ pub fn save(app: &AppHandle, window: &WebviewWindow) {
             monitor_origin,
         )
     } else {
+        // Leaving a maximized frame via manual move/resize invalidates any earlier captured bounds
+        // so a later native Zoom or close cannot overwrite the newer normal frame.
+        #[cfg(target_os = "macos")]
+        if let Ok(mut controller) = MAXIMIZE_CONTROLLER.lock() {
+            controller.clear_restore_bounds();
+        }
         let Ok(size) = window.inner_size() else {
             return;
         };
@@ -724,6 +737,44 @@ mod tests {
         let fresh_saved = build_maximized_state(None, Some(captured), (3456, 2158), Some((40, 40)));
         assert_eq!((fresh_saved.width, fresh_saved.height), (1440, 920));
         assert_eq!((fresh_saved.x, fresh_saved.y), (Some(310), Some(220)));
+
+        // Once manual move/resize clears captured bounds, save preserves the disk normal frame.
+        let mut controller = MaximizeController::new();
+        controller.seed_restore_bounds(captured);
+        controller.clear_restore_bounds();
+        assert_eq!(controller.restore_bounds(), None);
+        let after_clear = build_maximized_state(
+            Some(SavedWindowState {
+                width: 1180,
+                height: 760,
+                x: Some(90),
+                y: Some(80),
+                maximized: false,
+                maximized_x: None,
+                maximized_y: None,
+            }),
+            controller.restore_bounds(),
+            (3456, 2158),
+            Some((40, 40)),
+        );
+        assert_eq!((after_clear.width, after_clear.height), (1180, 760));
+        assert_eq!((after_clear.x, after_clear.y), (Some(90), Some(80)));
+    }
+
+    #[test]
+    fn fallback_restore_bounds_respects_scaled_minimums_on_compact_retina_work_areas() {
+        let compact_retina = WindowBounds {
+            x: 0,
+            y: 50,
+            width: 1600,
+            height: 1120,
+        };
+        let bounds = fallback_restore_bounds(compact_retina, 2.0);
+        // At 2x, physical MIN_WIDTH = 1560 and MIN_HEIGHT = 1080; fallback stays >= physical min.
+        assert!(bounds.width >= MIN_WIDTH * 2);
+        assert!(bounds.height >= MIN_HEIGHT * 2);
+        assert!(bounds.width <= compact_retina.width);
+        assert!(bounds.height <= compact_retina.height);
     }
 
     #[test]
