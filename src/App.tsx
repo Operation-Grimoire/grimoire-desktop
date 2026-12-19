@@ -628,27 +628,29 @@ function AppShell() {
                   : undefined
               }
             >
-              {visibleView === "LIBRARY" && (
+              {state.view === "LIBRARY" && (
                 <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {visibleView === "UPDATES" && (
+              {state.view === "UPDATES" && (
                 <UpdatesView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {visibleView === "DOWNLOADS" && (
+              {state.view === "DOWNLOADS" && (
                 <DownloadsView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {visibleView === "BROWSE" && (
+              {state.view === "BROWSE" && (
                 <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {visibleView === "BOOK" && (
+              {state.view === "BOOK" && (
                 <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {visibleView === "HISTORY" && (
+              {state.view === "HISTORY" && (
                 <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {visibleView === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} repoLink={repoLink} setRepoLink={setRepoLink} />}
-              {visibleView === "NOVEL_UPDATES" && <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />}
-              {visibleView === "SETTINGS" && (
+              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} repoLink={repoLink} setRepoLink={setRepoLink} />}
+              {state.view === "NOVEL_UPDATES" && desktopPrefs.showNovelUpdates && (
+                <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />
+              )}
+              {state.view === "SETTINGS" && (
                 <SettingsView
                   state={state}
                   appUpdate={appUpdate}

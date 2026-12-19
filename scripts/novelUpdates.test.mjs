@@ -287,6 +287,28 @@ function createHookServerPlugin() {
     },
   };
 
+  const mountedSet = new Set();
+  let batchDepth = 0;
+
+  function act(fn) {
+    batchDepth++;
+    try {
+      fn();
+    } finally {
+      batchDepth--;
+      if (batchDepth === 0) {
+        let guard = 0;
+        let flushed = true;
+        while (flushed && guard++ < 10) {
+          flushed = false;
+          for (const inst of [...mountedSet]) {
+            if (inst.flushIfDirty()) flushed = true;
+          }
+        }
+      }
+    }
+  }
+
   function mount(Component, initialProps) {
     let props = initialProps;
     let tree = null;
@@ -297,7 +319,6 @@ function createHookServerPlugin() {
     let pendingEffects = [];
     let cleanups = [];
     let dirty = false;
-    let rendering = false;
 
     const sameDeps = (a, b) =>
       a !== undefined && b !== undefined && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
@@ -308,7 +329,6 @@ function createHookServerPlugin() {
       let mIdx = 0;
       let eIdx = 0;
       dirty = false;
-      rendering = true;
       const runner = {
         useState(init) {
           const idx = sIdx++;
@@ -317,8 +337,10 @@ function createHookServerPlugin() {
             const val = typeof next === "function" ? next(states[idx]) : next;
             if (!Object.is(val, states[idx])) {
               states[idx] = val;
-              if (rendering) dirty = true;
-              else renderAndFlush();
+              dirty = true;
+              if (batchDepth === 0) {
+                act(() => {});
+              }
             }
           };
           return [states[idx], set];
@@ -356,7 +378,6 @@ function createHookServerPlugin() {
         tree = Component(props);
       } finally {
         active = prev;
-        rendering = false;
       }
       return tree;
     }
@@ -373,29 +394,31 @@ function createHookServerPlugin() {
       }
     }
 
-    function renderAndFlush() {
-      render();
-      flushEffects();
-      let guard = 0;
-      while (dirty && guard++ < 10) {
-        render();
-        flushEffects();
-      }
-      return tree;
-    }
-
-    renderAndFlush();
-    return {
+    const instance = {
       get tree() { return tree; },
+      flushIfDirty() {
+        if (!dirty && pendingEffects.length === 0) return false;
+        if (dirty) render();
+        if (pendingEffects.length > 0) flushEffects();
+        return true;
+      },
       rerender(nextProps) {
         props = nextProps;
-        return renderAndFlush();
+        dirty = true;
+        act(() => {});
+        return tree;
       },
       unmount() {
+        mountedSet.delete(instance);
         for (const fn of cleanups) if (typeof fn === "function") fn();
         cleanups = [];
       },
     };
+
+    mountedSet.add(instance);
+    dirty = true;
+    act(() => {});
+    return instance;
   }
 
   function findElement(node, predicate) {
@@ -411,7 +434,7 @@ function createHookServerPlugin() {
     return node.props?.children !== undefined ? findElement(node.props.children, predicate) : null;
   }
 
-  return { plugin, mount, findElement };
+  return { plugin, mount, act, findElement };
 }
 
 test("showNovelUpdates preference defaults to false, handles corrupt JSON and storage failure, and persists across reload", async (t) => {
@@ -554,6 +577,8 @@ test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigati
   const { ToggleSwitch } = await server.ssrLoadModule("/src/components/ToggleSwitch.tsx");
   const { NovelUpdatesSection } = await server.ssrLoadModule("/src/components/NovelUpdatesSection.tsx");
   const { Sidebar } = await server.ssrLoadModule("/src/components/Sidebar.tsx");
+  const { LibraryView } = await server.ssrLoadModule("/src/views/LibraryView.tsx");
+  const { NovelUpdatesView } = await server.ssrLoadModule("/src/views/NovelUpdatesView.tsx");
   const AppModule = await server.ssrLoadModule("/src/App.tsx");
 
   const makeState = (overrides = {}) => ({
@@ -603,10 +628,10 @@ test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigati
   const findToggle = () => hooks.findElement(settings.tree, (el) => el.type === ToggleSwitch && el.props?.label === en["settings.showNovelUpdates"]);
   assert.equal(readDesktopPrefs().showNovelUpdates, false);
   assert.equal(findToggle()?.props.checked, false);
-  findToggle().props.onChange(true);
+  hooks.act(() => findToggle().props.onChange(true));
   assert.equal(readDesktopPrefs().showNovelUpdates, true);
   assert.equal(findToggle()?.props.checked, true);
-  findToggle().props.onChange(false);
+  hooks.act(() => findToggle().props.onChange(false));
   assert.equal(readDesktopPrefs().showNovelUpdates, false);
   assert.equal(findToggle()?.props.checked, false);
 
@@ -618,14 +643,15 @@ test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigati
   assert.equal(nuSection.tree, null);
   assert.deepEqual(env.rpcs.filter((r) => r.method === "nuLoadBook"), []);
 
-  writeDesktopPrefs({ showNovelUpdates: true });
+  hooks.act(() => writeDesktopPrefs({ showNovelUpdates: true }));
   assert.notEqual(nuSection.tree, null);
   assert.equal(env.rpcs.filter((r) => r.method === "nuLoadBook").length, 1);
-  writeDesktopPrefs({ showNovelUpdates: false });
+  hooks.act(() => writeDesktopPrefs({ showNovelUpdates: false }));
   nuSection.unmount();
 
   // 3. AppShell: navigate("NOVEL_UPDATES") sends showLibrary when OFF and showNovelUpdates when ON,
-  //    and daemon NOVEL_UPDATES snapshots wait for busy=false before redirecting to showLibrary.
+  //    renders neither NovelUpdatesView nor an interactive LibraryView during redirect, and waits
+  //    for busy=false before sending showLibrary.
   const appEl = AppModule.default();
   const appShellEl = hooks.findElement(appEl, (el) => typeof el.type === "function" && el.type.name === "AppShell");
   assert.ok(appShellEl, "AppShell component not found inside App");
@@ -637,34 +663,53 @@ test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigati
 
   // Feed LIBRARY state and exercise Sidebar's onNavigate callback directly.
   env.rpcs.length = 0;
-  env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false }));
+  hooks.act(() => env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false })));
   const sidebarOff = hooks.findElement(app.tree, (el) => el.type === Sidebar);
   assert.ok(sidebarOff, "Sidebar not rendered");
   assert.equal(sidebarOff.props.showNovelUpdates, false);
-  sidebarOff.props.onNavigate("NOVEL_UPDATES");
+  assert.ok(hooks.findElement(app.tree, (el) => el.type === LibraryView));
+  assert.equal(hooks.findElement(app.tree, (el) => el.type === NovelUpdatesView), null);
+  hooks.act(() => sidebarOff.props.onNavigate("NOVEL_UPDATES"));
   assert.deepEqual(env.rpcs.map((r) => r.method), ["showLibrary"]);
 
-  // When enabled, navigate("NOVEL_UPDATES") sends showNovelUpdates.
+  // When enabled, navigate("NOVEL_UPDATES") sends showNovelUpdates and NOVEL_UPDATES renders NovelUpdatesView.
   env.rpcs.length = 0;
-  writeDesktopPrefs({ showNovelUpdates: true });
+  hooks.act(() => {
+    writeDesktopPrefs({ showNovelUpdates: true });
+    env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: false }));
+  });
   const sidebarOn = hooks.findElement(app.tree, (el) => el.type === Sidebar);
   assert.equal(sidebarOn.props.showNovelUpdates, true);
-  sidebarOn.props.onNavigate("NOVEL_UPDATES");
+  assert.ok(hooks.findElement(app.tree, (el) => el.type === NovelUpdatesView));
+  assert.equal(hooks.findElement(app.tree, (el) => el.type === LibraryView), null);
+  hooks.act(() => sidebarOn.props.onNavigate("NOVEL_UPDATES"));
   assert.deepEqual(env.rpcs.map((r) => r.method), ["showNovelUpdates"]);
 
   // Turn OFF again, then simulate sidecar publishing NOVEL_UPDATES with busy=true followed by busy=false.
-  writeDesktopPrefs({ showNovelUpdates: false });
+  hooks.act(() => env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false })));
+  hooks.act(() => writeDesktopPrefs({ showNovelUpdates: false }));
   env.rpcs.length = 0;
-  env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: true }));
+  hooks.act(() => env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: true })));
   assert.deepEqual(env.rpcs.map((r) => r.method), [], "must wait until sidecar is idle before sending showLibrary");
+  assert.equal(hooks.findElement(app.tree, (el) => el.type === NovelUpdatesView), null, "never render NovelUpdatesView while off");
+  assert.equal(hooks.findElement(app.tree, (el) => el.type === LibraryView), null, "keep redirect surface noninteractive until daemon reaches LIBRARY");
 
-  env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: false }));
+  hooks.act(() => env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: false })));
   assert.deepEqual(env.rpcs.map((r) => r.method), ["showLibrary"], "must redirect once sidecar becomes idle");
 
-  // Once daemon transitions to LIBRARY, no further redirect is sent.
+  // Once daemon transitions to LIBRARY, LibraryView renders and no further redirect is sent.
   env.rpcs.length = 0;
-  env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false }));
+  hooks.act(() => env.emitTauriEvent("daemon://state", makeState({ view: "LIBRARY", busy: false })));
+  assert.ok(hooks.findElement(app.tree, (el) => el.type === LibraryView));
   assert.deepEqual(env.rpcs.map((r) => r.method), []);
+
+  // Batched intermediate busy -> idle NOVEL_UPDATES snapshots still redirect cleanly once committed.
+  env.rpcs.length = 0;
+  hooks.act(() => {
+    env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: true }));
+    env.emitTauriEvent("daemon://state", makeState({ view: "NOVEL_UPDATES", busy: false }));
+  });
+  assert.deepEqual(env.rpcs.map((r) => r.method), ["showLibrary"]);
 });
 
 test("BookDetailView conditionally mounts NovelUpdatesSection only when showNovelUpdates is enabled", () => {
