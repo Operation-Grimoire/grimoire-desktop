@@ -92,20 +92,28 @@ struct DynamicMenuItems {
     import_book: MenuItem<tauri::Wry>,
     app_check_updates: MenuItem<tauri::Wry>,
     help_check_updates: MenuItem<tauri::Wry>,
+    nav_items: Vec<MenuItem<tauri::Wry>>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub fn is_main_window_label(label: &str) -> bool {
+    label == "main"
 }
 
 #[cfg(target_os = "macos")]
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    let about_item = MenuItem::with_id(app, ID_ABOUT, "About Grimoire", false, None::<&str>)?;
     let app_check_updates = MenuItem::with_id(app, ID_CHECK_UPDATES, "Check for Updates…", false, None::<&str>)?;
+    let settings_item = MenuItem::with_id(app, ID_SETTINGS, "Settings…", false, Some("CmdOrCtrl+,"))?;
     let app_submenu = Submenu::with_items(
         app,
         "Grimoire",
         true,
         &[
-            &MenuItem::with_id(app, ID_ABOUT, "About Grimoire", true, None::<&str>)?,
+            &about_item,
             &app_check_updates,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, ID_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?,
+            &settings_item,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -146,6 +154,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
+    let view_library = MenuItem::with_id(app, ID_VIEW_LIBRARY, "Library", false, None::<&str>)?;
+    let view_updates = MenuItem::with_id(app, ID_VIEW_UPDATES, "Updates", false, None::<&str>)?;
+    let view_browse = MenuItem::with_id(app, ID_VIEW_BROWSE, "Browse", false, None::<&str>)?;
+    let view_downloads = MenuItem::with_id(app, ID_VIEW_DOWNLOADS, "Downloads", false, None::<&str>)?;
+    let view_extensions = MenuItem::with_id(app, ID_VIEW_EXTENSIONS, "Extensions", false, None::<&str>)?;
     let view_submenu = Submenu::with_items(
         app,
         "View",
@@ -153,11 +166,11 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         &[
             &MenuItem::with_id(app, ID_TOGGLE_SIDEBAR, "Toggle Sidebar", true, Some("CmdOrCtrl+\\"))?,
             &PredefinedMenuItem::separator(app)?,
-            &MenuItem::with_id(app, ID_VIEW_LIBRARY, "Library", true, None::<&str>)?,
-            &MenuItem::with_id(app, ID_VIEW_UPDATES, "Updates", true, None::<&str>)?,
-            &MenuItem::with_id(app, ID_VIEW_BROWSE, "Browse", true, None::<&str>)?,
-            &MenuItem::with_id(app, ID_VIEW_DOWNLOADS, "Downloads", true, None::<&str>)?,
-            &MenuItem::with_id(app, ID_VIEW_EXTENSIONS, "Extensions", true, None::<&str>)?,
+            &view_library,
+            &view_updates,
+            &view_browse,
+            &view_downloads,
+            &view_extensions,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
@@ -178,6 +191,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 
     let help_check_updates =
         MenuItem::with_id(app, ID_HELP_CHECK_UPDATES, "Check for Updates…", false, None::<&str>)?;
+    let help_guided_tours =
+        MenuItem::with_id(app, ID_HELP_GUIDED_TOUR, "Guided Tours", false, None::<&str>)?;
     let help_submenu = Submenu::with_id_and_items(
         app,
         HELP_SUBMENU_ID,
@@ -185,7 +200,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         true,
         &[
             &help_check_updates,
-            &MenuItem::with_id(app, ID_HELP_GUIDED_TOUR, "Guided Tours", true, None::<&str>)?,
+            &help_guided_tours,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, ID_HELP_WEBSITE, "Grimoire Website", true, None::<&str>)?,
             &MenuItem::with_id(app, ID_HELP_RELEASE_NOTES, "Release Notes", true, None::<&str>)?,
@@ -211,6 +226,16 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         import_book,
         app_check_updates,
         help_check_updates,
+        nav_items: vec![
+            about_item,
+            settings_item,
+            view_library,
+            view_updates,
+            view_browse,
+            view_downloads,
+            view_extensions,
+            help_guided_tours,
+        ],
     });
     Ok(())
 }
@@ -230,10 +255,28 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
             }
         }
         MenuRoute::ToggleMaximize => {
-            tray::show_main_window(app);
-            if let Some(window) = app.get_webview_window("main") {
+            // Target whichever window currently has focus (e.g. the separate source browser)
+            // before falling back to showing the main reader window.
+            let focused = app
+                .webview_windows()
+                .into_values()
+                .find(|w| w.is_focused().unwrap_or(false));
+            let target = match focused {
+                Some(window) => Some(window),
+                None => {
+                    tray::show_main_window(app);
+                    app.get_webview_window("main")
+                }
+            };
+            if let Some(window) = target {
+                let use_main_controller = is_main_window_label(window.label());
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = window_state::toggle_maximize(&window).await {
+                    let result = if use_main_controller {
+                        window_state::toggle_maximize(&window).await
+                    } else {
+                        window_state::toggle_standard_window(&window)
+                    };
+                    if let Err(error) = result {
                         eprintln!("[menu] could not toggle maximize: {error}");
                     }
                 });
@@ -250,6 +293,7 @@ pub fn set_menu_item_states(
     sync_enabled: bool,
     import_enabled: bool,
     check_updates_enabled: bool,
+    nav_enabled: bool,
 ) {
     #[cfg(target_os = "macos")]
     {
@@ -258,11 +302,20 @@ pub fn set_menu_item_states(
             let _ = items.import_book.set_enabled(import_enabled);
             let _ = items.app_check_updates.set_enabled(check_updates_enabled);
             let _ = items.help_check_updates.set_enabled(check_updates_enabled);
+            for item in &items.nav_items {
+                let _ = item.set_enabled(nav_enabled);
+            }
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (&app, sync_enabled, import_enabled, check_updates_enabled);
+        let _ = (
+            &app,
+            sync_enabled,
+            import_enabled,
+            check_updates_enabled,
+            nav_enabled,
+        );
     }
 }
 
@@ -310,5 +363,7 @@ mod tests {
         for other in ["open", "update", "quit", "", "help.arbitrary", "javascript:alert(1)"] {
             assert_eq!(route_menu_id(other), MenuRoute::Ignored);
         }
+        assert!(is_main_window_label("main"));
+        assert!(!is_main_window_label("source-browser"));
     }
 }

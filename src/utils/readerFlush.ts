@@ -10,16 +10,20 @@ export function registerReaderFlush(fn: ReaderFlush | null) {
 
 /**
  * Resolves once the engine has the latest reader position.
- * Concurrent callers await the same in-flight position write so a second navigation action cannot
- * race ahead of an already-started flush.
+ * Concurrent callers await the same in-flight write, and after it settles any newer position
+ * queued during that write is drained before navigation proceeds.
  */
-export function flushReaderBeforeNavigate(): Promise<void> {
-  if (inFlightFlush) return inFlightFlush;
-  const started = activeFlush?.();
-  if (!started) return Promise.resolve();
-  const pending = Promise.resolve(started).finally(() => {
-    if (inFlightFlush === pending) inFlightFlush = null;
-  });
-  inFlightFlush = pending;
-  return pending;
+export async function flushReaderBeforeNavigate(): Promise<void> {
+  while (inFlightFlush) {
+    await inFlightFlush;
+  }
+  for (;;) {
+    const started = activeFlush?.();
+    if (!started) return;
+    const pending = Promise.resolve(started).finally(() => {
+      if (inFlightFlush === pending) inFlightFlush = null;
+    });
+    inFlightFlush = pending;
+    await pending;
+  }
 }

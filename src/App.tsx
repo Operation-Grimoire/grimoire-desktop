@@ -69,7 +69,7 @@ function AppShell() {
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
     section: SettingsSectionId;
     seq: number;
-    originState: ReaderState | null;
+    sawBusy: boolean;
   } | null>(null);
   const [pendingImport, setPendingImport] = useState<PendingBookImport | null>(null);
   const settingsSectionSeqRef = useRef(0);
@@ -162,13 +162,13 @@ function AppShell() {
       setSettingsSectionRequest({
         section,
         seq: ++settingsSectionSeqRef.current,
-        originState: current,
+        sawBusy: false,
       });
       return;
     }
     if (current.busy) return;
     const seq = ++settingsSectionSeqRef.current;
-    setSettingsSectionRequest({ section, seq, originState: current });
+    setSettingsSectionRequest({ section, seq, sawBusy: false });
     try {
       await rpc("showSettings");
     } catch {
@@ -176,12 +176,14 @@ function AppShell() {
     }
   }, []);
 
-  // If the sidecar declined `showSettings` (e.g. became busy concurrently) and settled on another
-  // view, drop the unconsumed section request so it cannot hijack a later ordinary Cmd+,.
+  // Only discard an unconsumed Settings section request if an engine busy cycle completed without
+  // reaching Settings (meaning `showSettings` was declined). Unrelated idle snapshots in the old
+  // view while `showSettings` is still in transit leave the pending request intact.
   useEffect(() => {
-    if (!settingsSectionRequest || !state) return;
-    if (state === settingsSectionRequest.originState) return;
-    if (state.view !== "SETTINGS" && !state.busy) {
+    if (!settingsSectionRequest || !state || state.view === "SETTINGS") return;
+    if (state.busy && !settingsSectionRequest.sawBusy) {
+      setSettingsSectionRequest((prev) => (prev ? { ...prev, sawBusy: true } : null));
+    } else if (!state.busy && settingsSectionRequest.sawBusy) {
       setSettingsSectionRequest(null);
     }
   }, [settingsSectionRequest, state]);
@@ -195,8 +197,14 @@ function AppShell() {
       syncEnabled: menuItemStates.syncEnabled,
       importEnabled: menuItemStates.importEnabled,
       checkUpdatesEnabled: menuItemStates.checkUpdatesEnabled,
+      navEnabled: menuItemStates.navEnabled,
     }).catch(() => {});
-  }, [menuItemStates.syncEnabled, menuItemStates.importEnabled, menuItemStates.checkUpdatesEnabled]);
+  }, [
+    menuItemStates.syncEnabled,
+    menuItemStates.importEnabled,
+    menuItemStates.checkUpdatesEnabled,
+    menuItemStates.navEnabled,
+  ]);
 
   // Complete a File -> Import EPUB / TXT request once Library is open and the engine is idle.
   useEffect(() => {
@@ -230,11 +238,13 @@ function AppShell() {
         return;
       }
 
+      const hasOpenOverlay = Boolean(document.querySelector(OVERLAY_SELECTOR));
+
       if (action === "check-updates") {
         const states = computeMenuItemStates(currentState, appUpdateRef.current.canUpdate);
         if (!states.checkUpdatesEnabled) return;
         void (async () => {
-          if (currentState) {
+          if (currentState && !hasOpenOverlay && !currentState.busy) {
             await flushIfReading();
             await openSettingsSection("about");
           }
@@ -247,8 +257,20 @@ function AppShell() {
 
       if (!currentState) return;
 
+      if (action === "sync-now") {
+        if (computeMenuItemStates(currentState, appUpdateRef.current.canUpdate).syncEnabled) {
+          void rpc("syncCloudNow").catch(() => {});
+        }
+        return;
+      }
+
+      // Decline view-changing native menu actions while a webview modal/menu owns the UI
+      // (matching Cmd+1..7) so unsaved modal drafts are never silently discarded.
+      if (hasOpenOverlay) return;
+
       const navTarget = navViewForMenuAction(action);
       if (navTarget) {
+        if (currentState.busy) return;
         const methodMap: Partial<Record<ViewName, string>> = {
           LIBRARY: "showLibrary",
           UPDATES: "showUpdates",
@@ -274,6 +296,7 @@ function AppShell() {
           })().catch(() => {});
           break;
         case "settings":
+          if (currentState.busy && currentState.view !== "SETTINGS") break;
           void (async () => {
             await flushIfReading();
             await rpc("showSettings");
@@ -285,12 +308,6 @@ function AppShell() {
             await openSettingsSection("tours");
           })().catch(() => {});
           break;
-        case "sync-now": {
-          if (computeMenuItemStates(currentState, appUpdateRef.current.canUpdate).syncEnabled) {
-            void rpc("syncCloudNow").catch(() => {});
-          }
-          break;
-        }
         case "import-book": {
           if (currentState.busy) break;
           void (async () => {

@@ -307,14 +307,15 @@ test("toggleWindowMaximize deduplicates overlapping IPC calls with its shared si
 
   let ipcCalls = 0;
   let release;
+  let rejectNext = false;
   const prevWindow = globalThis.window;
   globalThis.window = {
     __TAURI_INTERNALS__: {
       invoke(cmd) {
         assert.equal(cmd, "toggle_window_maximize");
         ipcCalls += 1;
-        return new Promise((resolve) => {
-          release = () => resolve(true);
+        return new Promise((resolve, reject) => {
+          release = () => (rejectNext ? reject(new Error("native error")) : resolve(true));
         });
       },
     },
@@ -324,17 +325,25 @@ test("toggleWindowMaximize deduplicates overlapping IPC calls with its shared si
     else globalThis.window = prevWindow;
   });
 
-  const first = toggleWindowMaximize();
-  const second = toggleWindowMaximize();
+  // First call rejects: both overlapping callers observe rejection and the guard resets.
+  rejectNext = true;
+  const failingFirst = toggleWindowMaximize();
+  const failingSecond = toggleWindowMaximize();
   assert.equal(ipcCalls, 1);
-  assert.strictEqual(first, second);
-
+  assert.strictEqual(failingFirst, failingSecond);
   release();
-  assert.equal(await first, true);
+  await assert.rejects(failingFirst, /native error/);
 
-  // Once settled, a subsequent call sends a fresh IPC request.
-  const third = toggleWindowMaximize();
+  // After a rejected IPC call, a subsequent call sends a fresh IPC request and succeeds.
+  rejectNext = false;
+  const recovered = toggleWindowMaximize();
   assert.equal(ipcCalls, 2);
+  release();
+  assert.equal(await recovered, true);
+
+  // Once settled, another call sends a fresh IPC request.
+  const third = toggleWindowMaximize();
+  assert.equal(ipcCalls, 3);
   release();
   assert.equal(await third, true);
 });
@@ -422,6 +431,7 @@ test("dynamic macOS menu item states react to online/offline, sync, busy, and up
     syncEnabled: true,
     importEnabled: true,
     checkUpdatesEnabled: true,
+    navEnabled: true,
   });
 
   // Toggling offline disables Sync Now and Check for Updates even while account & syncStatus stay set.
@@ -429,12 +439,30 @@ test("dynamic macOS menu item states react to online/offline, sync, busy, and up
     syncEnabled: false,
     importEnabled: true,
     checkUpdatesEnabled: false,
+    navEnabled: true,
   });
 
-  // Busy disables Import; syncing / off / signed out disable Sync Now; dev builds disable Check for Updates.
+  // Paused (account-switch choice pending) and off states must also disable Sync Now.
+  assert.equal(
+    computeMenuItemStates({ ...onlineSignedIn, cloud: { email: "reader@example.org", syncStatus: "paused" } }, true).syncEnabled,
+    false,
+  );
+  assert.equal(
+    computeMenuItemStates({ ...onlineSignedIn, cloud: { email: "reader@example.org", syncStatus: "off" } }, true).syncEnabled,
+    false,
+  );
+  assert.equal(
+    computeMenuItemStates(
+      { ...onlineSignedIn, cloud: { email: "reader@example.org", syncStatus: "synced", accountMismatch: { id: "m1" } } },
+      true,
+    ).syncEnabled,
+    false,
+  );
+
+  // Busy disables Import and View navigation; syncing disables Sync Now; dev builds disable Check for Updates.
   assert.deepEqual(
     computeMenuItemStates({ ...onlineSignedIn, busy: true, cloud: { email: "reader@example.org", syncStatus: "syncing" } }, false),
-    { syncEnabled: false, importEnabled: false, checkUpdatesEnabled: false },
+    { syncEnabled: false, importEnabled: false, checkUpdatesEnabled: false, navEnabled: false },
   );
   assert.equal(computeMenuItemStates({ busy: false, offline: false, cloud: undefined }, true).syncEnabled, false);
 });
@@ -449,32 +477,35 @@ test("deferred File -> Import EPUB / TXT transitions wait for Library and idle b
   });
   pending = step1.next;
 
-  // 2. Library arrives still busy: must wait and never dispatch prepareBookImport yet.
+  // 2. Still idle in Browse before Library transition arrives: must wait, never re-send showLibrary.
+  assert.deepEqual(advancePendingBookImport(pending, { view: "BROWSE", busy: false }), { kind: "wait" });
+
+  // 3. Library arrives still busy: must wait and never dispatch prepareBookImport yet.
   assert.deepEqual(advancePendingBookImport(pending, { view: "LIBRARY", busy: true }), { kind: "wait" });
 
-  // 3. Library settles idle: dispatches prepareBookImport once.
+  // 4. Library settles idle: dispatches prepareBookImport once.
   assert.deepEqual(advancePendingBookImport(pending, { view: "LIBRARY", busy: false }), {
     kind: "prepareImport",
     path: "/books/novel.epub",
   });
 
-  // 4. Engine became busy while file picker was open on Browse: waits until idle, then requests showLibrary.
+  // 5. Engine became busy while file picker was open on Browse: waits until idle, then requests showLibrary.
   const busyPicker = { path: "/books/late.epub", libraryRequested: false };
   assert.deepEqual(advancePendingBookImport(busyPicker, { view: "BROWSE", busy: true }), { kind: "wait" });
   const afterIdle = advancePendingBookImport(busyPicker, { view: "BROWSE", busy: false });
   assert.equal(afterIdle.kind, "showLibrary");
 });
 
-test("concurrent menu navigations await the same in-flight reader position flush", async () => {
+test("concurrent menu navigations await the same in-flight flush, drain newer positions, and clear cache", async () => {
+  const releases = [];
+  let pendingWrites = 1;
   let flushStarts = 0;
-  let releaseFlush;
-  let timerPending = true;
   registerReaderFlush(() => {
-    if (!timerPending) return undefined;
-    timerPending = false;
+    if (pendingWrites <= 0) return undefined;
+    pendingWrites -= 1;
     flushStarts += 1;
     return new Promise((resolve) => {
-      releaseFlush = resolve;
+      releases.push(resolve);
     });
   });
 
@@ -488,9 +519,30 @@ test("concurrent menu navigations await the same in-flight reader position flush
   assert.equal(firstSettled, false);
   assert.equal(secondSettled, false);
 
-  releaseFlush();
+  // A newer scroll position is queued while write #1 is still in flight.
+  pendingWrites += 1;
+  releases.shift()();
+  await new Promise((r) => setTimeout(r, 0));
+  // Write #2 is drained before either waiting caller navigates.
+  assert.equal(flushStarts, 2);
+  assert.equal(firstSettled, false);
+  assert.equal(secondSettled, false);
+
+  releases.shift()();
   await Promise.all([p1, p2]);
   assert.equal(firstSettled, true);
   assert.equal(secondSettled, true);
+
+  // After settling, the cache is cleared: a later flush starts and awaits a fresh write.
+  pendingWrites += 1;
+  let thirdSettled = false;
+  const p3 = flushReaderBeforeNavigate().then(() => { thirdSettled = true; });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(flushStarts, 3);
+  assert.equal(thirdSettled, false);
+  releases.shift()();
+  await p3;
+  assert.equal(thirdSettled, true);
+
   registerReaderFlush(null);
 });

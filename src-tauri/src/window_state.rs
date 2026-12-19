@@ -272,6 +272,21 @@ pub async fn toggle_maximize(window: &WebviewWindow) -> Result<bool, String> {
     }
 }
 
+/// Standard maximize/unmaximize toggle for non-overlay auxiliary windows (e.g. the source browser).
+#[cfg(target_os = "macos")]
+pub fn toggle_standard_window(window: &WebviewWindow) -> Result<bool, String> {
+    if window.is_fullscreen().unwrap_or(false) {
+        return Ok(false);
+    }
+    if window.is_maximized().unwrap_or(false) {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
 #[tauri::command]
 pub async fn toggle_window_maximize(window: WebviewWindow) -> Result<bool, String> {
     toggle_maximize(&window).await
@@ -609,6 +624,23 @@ mod tests {
                 assert!(bounds.y > RETINA_WORK_AREA.y);
             }
             other => panic!("expected restored fallback bounds, got {other:?}"),
+        }
+        // Saved bounds indistinguishable from the work area are also rejected in favor of fallback.
+        let mut same_as_work_area = MaximizeController::new();
+        same_as_work_area.seed_restore_bounds(RETINA_WORK_AREA);
+        match same_as_work_area.decide_mac_toggle(
+            false,
+            true,
+            RETINA_WORK_AREA,
+            Some(RETINA_WORK_AREA),
+            2.0,
+        ) {
+            ToggleDecision::ApplyBounds { bounds, maximized } => {
+                assert!(!maximized);
+                assert!(bounds.width < RETINA_WORK_AREA.width);
+                assert!(bounds.height < RETINA_WORK_AREA.height);
+            }
+            other => panic!("expected fallback bounds when saved bounds fill work area, got {other:?}"),
         }
     }
 

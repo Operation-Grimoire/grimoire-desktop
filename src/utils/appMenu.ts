@@ -46,6 +46,7 @@ export interface DynamicMenuItemStates {
   syncEnabled: boolean;
   importEnabled: boolean;
   checkUpdatesEnabled: boolean;
+  navEnabled: boolean;
 }
 
 /** Computes which native macOS menu items can legitimately run in the current app state. */
@@ -57,12 +58,16 @@ export function computeMenuItemStates(
   const syncEnabled = Boolean(
     cloud?.email &&
       !state?.offline &&
+      !cloud.accountMismatch &&
       cloud.syncStatus !== "syncing" &&
-      cloud.syncStatus !== "off",
+      cloud.syncStatus !== "off" &&
+      cloud.syncStatus !== "paused",
   );
-  const importEnabled = Boolean(state && !state.busy);
+  const idle = Boolean(state && !state.busy);
+  const importEnabled = idle;
+  const navEnabled = idle;
   const checkUpdatesEnabled = Boolean(canUpdate && !state?.offline);
-  return { syncEnabled, importEnabled, checkUpdatesEnabled };
+  return { syncEnabled, importEnabled, checkUpdatesEnabled, navEnabled };
 }
 
 export interface PendingBookImport {
