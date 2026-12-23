@@ -552,6 +552,10 @@ test("Sidebar, NovelUpdatesSection, and SettingsView honor showNovelUpdates (def
   const settingsOn = wrap(
     h(SettingsView, { state: baseState, appUpdate: {}, resolvedDark: true, onOpenShortcuts: () => {} }),
   );
+  // The row's label names the switch by id, not the info button that comes before it.
+  const rowId = settingsOn.match(/<label for="([^"]+)"[^>]*>(?:(?!<\/label>).)*Show NovelUpdates/s)?.[1];
+  assert.ok(rowId);
+  assert.ok(settingsOn.match(/<button[^>]*role="switch"[^>]*>/g).some((b) => b.includes(`id="${rowId}"`) && b.includes('aria-label="Show NovelUpdates"')));
   assert.match(settingsOn, /aria-label="Show NovelUpdates"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="Show NovelUpdates"/);
 });
 

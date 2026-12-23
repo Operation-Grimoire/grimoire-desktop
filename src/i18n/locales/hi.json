@@ -164,7 +164,7 @@
   "hidden.unlockAction": "अनलॉक करें",
   "hidden.pinTitle": "छिपी शेल्फ़ का PIN",
   "hidden.pinSyncedHint": "इस डिवाइस पर जाँचा जाता है, ऑफ़लाइन भी। अगर आप सिंक करते हैं, तो वही PIN आपके दूसरे डिवाइस भी अनलॉक करता है।",
-  "hidden.pinLockedHint": "PIN बदलने या हटाने के लिए छिपी शेल्फ़ अनलॉक करें।",
+  "hidden.biometricLockedHint": "यह सेटिंग बदलने के लिए छिपी शेल्फ़ अनलॉक करें।",
   "hidden.noPinHint": "अभी कोई PIN नहीं है। PIN सेट करने तक छिपी शेल्फ़ छिपी रहेंगी।",
   "hidden.changePin": "PIN बदलें",
   "hidden.savePin": "PIN सहेजें",

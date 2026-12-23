@@ -252,7 +252,7 @@
   "reader.tabBehavior": "Hành vi",
   "hidden.pinTitle": "Mã PIN của kệ ẩn",
   "hidden.pinSyncedHint": "Được kiểm tra trên thiết bị này, kể cả khi ngoại tuyến. Nếu bạn đồng bộ, cùng mã PIN sẽ mở khóa các thiết bị khác của bạn.",
-  "hidden.pinLockedHint": "Mở khóa các kệ ẩn để đổi hoặc xóa mã PIN.",
+  "hidden.biometricLockedHint": "Mở khóa các kệ ẩn để thay đổi cài đặt này.",
   "hidden.noPinHint": "Chưa có mã PIN. Các kệ ẩn vẫn bị ẩn cho đến khi bạn đặt mã.",
   "hidden.savePin": "Lưu mã PIN",
   "hidden.removePinMessage": "Các kệ ẩn vẫn bị ẩn cho đến khi bạn đặt mã PIN mới. Nếu bạn đồng bộ, mã PIN cũng sẽ bị xóa khỏi các thiết bị khác của bạn.",

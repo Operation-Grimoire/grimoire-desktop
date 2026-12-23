@@ -176,7 +176,7 @@
   "hidden.unlockAction": "Sblocca",
   "hidden.pinTitle": "PIN degli scaffali nascosti",
   "hidden.pinSyncedHint": "Verificato su questo dispositivo, anche offline. Se sincronizzi, lo stesso PIN sblocca gli altri tuoi dispositivi.",
-  "hidden.pinLockedHint": "Sblocca gli scaffali nascosti per cambiare o rimuovere il PIN.",
+  "hidden.biometricLockedHint": "Sblocca gli scaffali nascosti per modificare questa impostazione.",
   "hidden.noPinHint": "Nessun PIN ancora. Gli scaffali nascosti restano nascosti finché non ne imposti uno.",
   "hidden.changePin": "Cambia PIN",
   "hidden.savePin": "Salva PIN",

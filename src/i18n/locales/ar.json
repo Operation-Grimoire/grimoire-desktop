@@ -212,7 +212,7 @@
   "hidden.unlockAction": "فتح القفل",
   "hidden.pinTitle": "رمز PIN للرفوف المخفية",
   "hidden.pinSyncedHint": "يُتحقَّق منه على هذا الجهاز، حتى دون اتصال. إذا كنت تستخدم المزامنة، فإن رمز PIN نفسه يفتح أجهزتك الأخرى.",
-  "hidden.pinLockedHint": "افتح الرفوف المخفية لتغيير رمز PIN أو إزالته.",
+  "hidden.biometricLockedHint": "افتح الرفوف المخفية لتغيير هذا الإعداد.",
   "hidden.noPinHint": "لا يوجد رمز PIN بعد. ستبقى الرفوف المخفية مخفية حتى تعيّن رمزًا.",
   "hidden.changePin": "تغيير رمز PIN",
   "hidden.savePin": "حفظ رمز PIN",

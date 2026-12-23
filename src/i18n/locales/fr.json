@@ -176,7 +176,7 @@
   "hidden.unlockAction": "Déverrouiller",
   "hidden.pinTitle": "Code PIN des étagères masquées",
   "hidden.pinSyncedHint": "Vérifié sur cet appareil, même hors ligne. Si vous synchronisez, le même code PIN déverrouille vos autres appareils.",
-  "hidden.pinLockedHint": "Déverrouillez les étagères masquées pour modifier ou supprimer le code PIN.",
+  "hidden.biometricLockedHint": "Déverrouillez les étagères masquées pour modifier ce réglage.",
   "hidden.noPinHint": "Pas encore de code PIN. Les étagères masquées restent masquées jusqu’à ce que vous en définissiez un.",
   "hidden.changePin": "Modifier le code PIN",
   "hidden.savePin": "Enregistrer le code PIN",

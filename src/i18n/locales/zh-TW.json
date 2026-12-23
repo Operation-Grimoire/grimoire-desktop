@@ -152,7 +152,7 @@
   "hidden.unlockAction": "解鎖",
   "hidden.pinTitle": "隱藏書架 PIN 碼",
   "hidden.pinSyncedHint": "在這部裝置上驗證，離線也能使用。如果你有同步，同一組 PIN 碼也能解鎖你的其他裝置。",
-  "hidden.pinLockedHint": "解鎖隱藏書架後才能變更或移除 PIN 碼。",
+  "hidden.biometricLockedHint": "解鎖隱藏書架後才能變更此設定。",
   "hidden.noPinHint": "尚未設定 PIN 碼。在你設定之前，隱藏書架會保持隱藏。",
   "hidden.changePin": "變更 PIN 碼",
   "hidden.savePin": "儲存 PIN 碼",

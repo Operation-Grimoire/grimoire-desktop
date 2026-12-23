@@ -10,7 +10,7 @@ const TRI_STATE_TEXT: Record<TriState, MessageKey> = {
 
 /**
  * A filter value to turn on or off. With a tri-state [state], a click cycles include, exclude and
- * any; an excluded value is struck through. The size never changes with the state.
+ * any; an included value is outlined and an excluded one struck through. The size never changes with the state.
  */
 export function FilterChip({
   label,
@@ -33,7 +33,7 @@ export function FilterChip({
       className={cn(
         "inline-flex h-7 cursor-default items-center rounded-control px-2.5 text-meta font-medium transition-colors",
         included
-          ? "bg-accent-soft text-accent"
+          ? "bg-accent-soft text-accent ring-1 ring-current ring-inset"
           : state === "EXCLUDE"
             ? "bg-destructive-soft text-destructive line-through"
             : "bg-highlight text-muted-foreground hover:text-foreground",

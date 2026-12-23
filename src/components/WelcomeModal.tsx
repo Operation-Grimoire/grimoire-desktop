@@ -288,7 +288,7 @@ function AppearanceStep({ state, resolvedDark }: { state: ReaderState; resolvedD
             type="button"
             aria-pressed={appearance.colorTheme === p.id}
             onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
-            className="flex cursor-default items-center gap-2 rounded-control px-2 py-2 text-meta font-medium text-foreground transition-colors hover:bg-highlight aria-pressed:bg-accent-soft"
+            className="flex cursor-default items-center gap-2 rounded-control px-2 py-2 text-meta font-medium text-foreground transition-colors hover:bg-highlight aria-pressed:bg-accent-soft aria-pressed:ring-1 aria-pressed:ring-accent aria-pressed:ring-inset"
           >
             <span className="size-4 shrink-0 rounded-full" style={{ backgroundColor: resolvedDark ? p.darkDot : p.lightDot }} />
             {t(p.label)}

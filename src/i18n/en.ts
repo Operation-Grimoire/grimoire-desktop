@@ -259,7 +259,7 @@ export const en = {
   "hidden.unlockAction": "Unlock",
   "hidden.pinTitle": "Hidden shelves PIN",
   "hidden.pinSyncedHint": "Checked on this device, even offline. When you sync, the same PIN unlocks your other devices.",
-  "hidden.pinLockedHint": "Unlock hidden shelves to change or remove the PIN.",
+  "hidden.biometricLockedHint": "Unlock hidden shelves to change this setting.",
   "hidden.noPinHint": "No PIN yet. Hidden shelves stay hidden until you set one.",
   "hidden.changePin": "Change PIN",
   "hidden.savePin": "Save PIN",

@@ -261,7 +261,7 @@
   "reader.tabBehavior": "Zachowanie",
   "hidden.pinTitle": "PIN ukrytych półek",
   "hidden.pinSyncedHint": "Sprawdzany na tym urządzeniu, także offline. Jeśli synchronizujesz, ten sam PIN odblokowuje Twoje inne urządzenia.",
-  "hidden.pinLockedHint": "Odblokuj ukryte półki, aby zmienić lub usunąć PIN.",
+  "hidden.biometricLockedHint": "Odblokuj ukryte półki, aby zmienić to ustawienie.",
   "hidden.noPinHint": "Nie ustawiono jeszcze kodu PIN. Ukryte półki pozostaną ukryte, dopóki go nie ustawisz.",
   "hidden.savePin": "Zapisz PIN",
   "hidden.removePinMessage": "Ukryte półki pozostaną ukryte, dopóki nie ustawisz nowego kodu PIN. Jeśli synchronizujesz, PIN zostanie usunięty także z innych Twoich urządzeń.",

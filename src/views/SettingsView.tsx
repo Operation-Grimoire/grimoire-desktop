@@ -271,7 +271,7 @@ export function SettingsView({
                         type="button"
                         aria-pressed={appearance.colorTheme === p.id}
                         onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
-                        className="flex cursor-default flex-col items-center gap-2 rounded-surface px-2 py-3 transition-colors hover:bg-highlight aria-pressed:bg-accent-soft"
+                        className="flex cursor-default flex-col items-center gap-2 rounded-surface px-2 py-3 transition-colors hover:bg-highlight aria-pressed:bg-accent-soft aria-pressed:ring-1 aria-pressed:ring-accent aria-pressed:ring-inset"
                       >
                         <span className="flex items-center -space-x-1.5">
                           {(resolvedDark ? p.darkDots : p.lightDots).map((hex) => (

@@ -152,7 +152,7 @@
   "hidden.unlockAction": "ロック解除",
   "hidden.pinTitle": "非表示の棚の PIN",
   "hidden.pinSyncedHint": "このデバイスで確認され、オフラインでも使えます。同期している場合は、同じ PIN でほかのデバイスもロック解除できます。",
-  "hidden.pinLockedHint": "PIN を変更または削除するには、非表示の棚のロックを解除してください。",
+  "hidden.biometricLockedHint": "この設定を変更するには、非表示の棚のロックを解除してください。",
   "hidden.noPinHint": "PIN はまだ設定されていません。設定するまで、非表示の棚は非表示のままです。",
   "hidden.changePin": "PIN を変更",
   "hidden.savePin": "PIN を保存",

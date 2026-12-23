@@ -164,7 +164,7 @@
   "hidden.unlockAction": "Entsperren",
   "hidden.pinTitle": "PIN für ausgeblendete Regale",
   "hidden.pinSyncedHint": "Wird auf diesem Gerät geprüft, auch offline. Wenn du synchronisierst, entsperrt dieselbe PIN deine anderen Geräte.",
-  "hidden.pinLockedHint": "Entsperre ausgeblendete Regale, um die PIN zu ändern oder zu entfernen.",
+  "hidden.biometricLockedHint": "Entsperre ausgeblendete Regale, um dies zu ändern.",
   "hidden.noPinHint": "Noch keine PIN. Ausgeblendete Regale bleiben ausgeblendet, bis du eine festlegst.",
   "hidden.changePin": "PIN ändern",
   "hidden.savePin": "PIN speichern",

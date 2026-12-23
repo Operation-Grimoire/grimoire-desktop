@@ -255,7 +255,7 @@
   "reader.tabBehavior": "Comportamento",
   "hidden.pinTitle": "PIN das estantes ocultas",
   "hidden.pinSyncedHint": "Verificado neste dispositivo, mesmo offline. Se você sincroniza, o mesmo PIN desbloqueia seus outros dispositivos.",
-  "hidden.pinLockedHint": "Desbloqueie as estantes ocultas para alterar ou remover o PIN.",
+  "hidden.biometricLockedHint": "Desbloqueie as estantes ocultas para alterar esta configuração.",
   "hidden.noPinHint": "Ainda não há PIN. As estantes ocultas continuam ocultas até você definir um.",
   "hidden.savePin": "Salvar PIN",
   "hidden.removePinMessage": "As estantes ocultas continuam ocultas até você definir um novo PIN. Se você sincroniza, o PIN também é removido dos seus outros dispositivos.",

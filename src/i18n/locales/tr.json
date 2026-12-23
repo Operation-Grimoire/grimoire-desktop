@@ -164,7 +164,7 @@
   "hidden.unlockAction": "Kilidi aç",
   "hidden.pinTitle": "Gizli raflar PIN'i",
   "hidden.pinSyncedHint": "Bu cihazda, çevrimdışıyken bile denetlenir. Eşitleme kullanıyorsanız aynı PIN diğer cihazlarınızın da kilidini açar.",
-  "hidden.pinLockedHint": "PIN'i değiştirmek veya kaldırmak için gizli rafların kilidini açın.",
+  "hidden.biometricLockedHint": "Bu ayarı değiştirmek için gizli rafların kilidini açın.",
   "hidden.noPinHint": "Henüz PIN yok. Gizli raflar, bir PIN belirleyene kadar gizli kalır.",
   "hidden.changePin": "PIN’i değiştir",
   "hidden.savePin": "PIN'i kaydet",

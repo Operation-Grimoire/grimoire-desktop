@@ -22,7 +22,7 @@ test("removing the PIN says hidden shelves stay hidden, in every language", () =
   assert.match(en["hidden.removePinMessage"], /stay hidden/);
   assert.match(en["hidden.pinRemoved"], /stay hidden/);
   assert.doesNotMatch(en["hidden.removePin"], /unhide/i);
-  const keys = ["hidden.pinRange", "hidden.pinTitle", "hidden.pinSyncedHint", "hidden.pinLockedHint", "hidden.noPinHint",
+  const keys = ["hidden.pinRange", "hidden.pinTitle", "hidden.pinSyncedHint", "hidden.biometricLockedHint", "hidden.noPinHint",
     "hidden.changePin", "hidden.savePin", "hidden.removePin", "hidden.removePinTitle", "hidden.removePinMessage",
     "hidden.pinChanged", "hidden.pinRemoved", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"];
   for (const { code } of LOCALES.filter((l) => l.code !== "en")) {

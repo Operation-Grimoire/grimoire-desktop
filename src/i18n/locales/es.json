@@ -176,7 +176,7 @@
   "hidden.unlockAction": "Desbloquear",
   "hidden.pinTitle": "PIN de los estantes ocultos",
   "hidden.pinSyncedHint": "Se comprueba en este dispositivo, incluso sin conexión. Si sincronizas, el mismo PIN desbloquea tus otros dispositivos.",
-  "hidden.pinLockedHint": "Desbloquea los estantes ocultos para cambiar o quitar el PIN.",
+  "hidden.biometricLockedHint": "Desbloquea los estantes ocultos para cambiar este ajuste.",
   "hidden.noPinHint": "Aún no hay PIN. Los estantes ocultos seguirán ocultos hasta que establezcas uno.",
   "hidden.changePin": "Cambiar PIN",
   "hidden.savePin": "Guardar PIN",

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { InfoTip } from "./InfoTip";
 import { ToggleSwitch } from "./ToggleSwitch";
@@ -92,10 +92,12 @@ export function SwitchRow({
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
+  const id = useId();
   return (
-    <label className={cn(row, "transition-colors", !disabled && "hover:bg-highlight")}>
+    // Named by id: the first control inside the label is the info button when there is a hint.
+    <label htmlFor={id} className={cn(row, "transition-colors", !disabled && "hover:bg-highlight")}>
       <RowText title={title} subtitle={subtitle} hint={hint} />
-      <ToggleSwitch label={title} checked={checked} onChange={onChange} disabled={disabled} />
+      <ToggleSwitch id={id} label={title} checked={checked} onChange={onChange} disabled={disabled} />
     </label>
   );
 }

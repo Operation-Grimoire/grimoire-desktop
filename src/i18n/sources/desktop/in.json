@@ -252,7 +252,7 @@
   "reader.tabBehavior": "Perilaku",
   "hidden.pinTitle": "PIN rak tersembunyi",
   "hidden.pinSyncedHint": "Diperiksa di perangkat ini, bahkan saat offline. Jika Anda menyinkronkan, PIN yang sama membuka perangkat Anda yang lain.",
-  "hidden.pinLockedHint": "Buka kunci rak tersembunyi untuk mengubah atau menghapus PIN.",
+  "hidden.biometricLockedHint": "Buka kunci rak tersembunyi untuk mengubah setelan ini.",
   "hidden.noPinHint": "Belum ada PIN. Rak tersembunyi tetap tersembunyi sampai Anda menetapkannya.",
   "hidden.savePin": "Simpan PIN",
   "hidden.removePinMessage": "Rak tersembunyi tetap tersembunyi sampai Anda menetapkan PIN baru. Jika Anda menyinkronkan, PIN juga dihapus dari perangkat Anda yang lain.",

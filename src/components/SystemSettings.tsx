@@ -52,7 +52,7 @@ export function PrivacySection({ state }: { state: ReaderState }) {
         {available && state.hiddenShelfPinConfigured && (
           <SwitchRow
             title={biometricName() || t("hidden.biometric")}
-            subtitle={!enabled && !state.hiddenShelvesUnlocked && t("hidden.pinLockedHint")}
+            subtitle={!enabled && !state.hiddenShelvesUnlocked && t("hidden.biometricLockedHint")}
             checked={enabled}
             disabled={saving || (!enabled && !state.hiddenShelvesUnlocked)}
             onChange={(enabled) => {
