@@ -30,9 +30,9 @@ export function CoverGridSkeleton({ count = 12 }: { count?: number }) {
     >
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="flex flex-col">
-          <div className="aspect-[2/3] w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] animate-shimmer" />
-          <div className="mt-2 h-3.5 w-4/5 rounded bg-[var(--bg-surface)] animate-shimmer" />
-          <div className="mt-1.5 h-3 w-1/2 rounded bg-[var(--bg-surface)] animate-shimmer" />
+          <div className="aspect-[2/3] w-full rounded-surface bg-surface animate-shimmer" />
+          <div className="mt-2 h-3.5 w-4/5 rounded bg-surface animate-shimmer" />
+          <div className="mt-1.5 h-3 w-1/2 rounded bg-surface animate-shimmer" />
         </div>
       ))}
     </div>

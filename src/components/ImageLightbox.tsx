@@ -78,15 +78,15 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/82 p-6 backdrop-blur-md outline-none animate-modal-enter"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6 outline-none animate-modal-enter"
     >
-      <div className="fixed right-5 top-5 z-10 flex items-center gap-2">
+      <div className="fixed end-5 top-5 z-10 flex items-center gap-2">
         <button
           type="button"
           aria-label={zoomed ? t("lightbox.zoomOut") : t("lightbox.zoomIn")}
           title={zoomed ? t("lightbox.zoomOutKey") : t("lightbox.zoomInKey")}
           onClick={() => setZoomed((z) => !z)}
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85"
+          className="flex h-9 w-9 items-center justify-center rounded-control bg-black/75 text-white transition-colors hover:bg-black/85"
         >
           {zoomed ? <ZoomOut className="h-4 w-4" /> : <ZoomIn className="h-4 w-4" />}
         </button>
@@ -97,7 +97,7 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
             title={t("lightbox.save")}
             aria-disabled={saving}
             onClick={() => void save()}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85 aria-disabled:opacity-50"
+            className="flex h-9 w-9 items-center justify-center rounded-control bg-black/75 text-white transition-colors hover:bg-black/85 aria-disabled:opacity-50"
           >
             <Download className="h-4 w-4" />
           </button>
@@ -108,7 +108,7 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
           title={t("lightbox.closeKey")}
 
           onClick={onClose}
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white/90 transition-colors hover:bg-black/85"
+          className="flex h-9 w-9 items-center justify-center rounded-control bg-black/75 text-white transition-colors hover:bg-black/85"
         >
           <X className="h-4 w-4" />
         </button>
@@ -122,7 +122,7 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
             e.stopPropagation();
             setZoomed((z) => !z);
           }}
-          className={`rounded-xl shadow-2xl transition-transform duration-200 ${
+          className={`rounded-surface transition-transform duration-200 ${
             zoomed
               ? "max-h-none max-w-none cursor-zoom-out scale-125"
               : "max-h-[86vh] max-w-[88vw] cursor-zoom-in object-contain"
@@ -131,7 +131,7 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
       </div>
 
       {alt && (
-        <div className="mt-3 max-w-[70vw] truncate rounded-full bg-black/55 px-3.5 py-1 text-[12px] text-white/80">
+        <div className="mt-3 max-w-[70vw] truncate text-meta text-white/80">
           {alt}
         </div>
       )}

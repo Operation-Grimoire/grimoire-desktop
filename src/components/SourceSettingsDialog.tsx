@@ -1,17 +1,16 @@
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
-import { AlertTriangle, CheckCircle2, Eye, EyeOff, Loader2, RotateCcw, XCircle } from "lucide-react";
+import { Eye, EyeOff, Loader2 } from "lucide-react";
 import type { SourceSettingField, SourceSettingsPanel } from "../api/types";
 import { rpc } from "../api/client";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ToggleSwitch } from "./ToggleSwitch";
+import { textAction, textField } from "./page";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
 import { defaultNote, hasStoredValues, isDirty, pruneDrafts, shownValue } from "../utils/sourceSettings";
-
-const INPUT =
-  "h-8 min-w-0 flex-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent)] focus:outline-none disabled:opacity-50";
-const SMALL_BUTTON =
-  "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] px-3 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40";
 
 /**
  * A source's own settings (its ConfigurableSource preferences), as Android's source settings screen:
@@ -69,47 +68,48 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
 
   const footer = (
     <>
-      <button
-        type="button"
+      <Button
         disabled={pending != null || !hasStoredValues(panel.fields)}
         onClick={() => setConfirmReset(true)}
-        className={SMALL_BUTTON}
       >
-        <RotateCcw className="h-3.5 w-3.5" />
         {t("sourceSettings.resetDefaults")}
-      </button>
+      </Button>
       {panel.canValidate && (
-        <button
-          type="button"
-          disabled={offline || testing || dirty || pending != null}
-          title={offline ? t("sourceSettings.goOnlineToTest") : dirty ? t("sourceSettings.saveToTest") : undefined}
-          onClick={() => void rpc("validateSourceSettings", { sourceId }).catch(() => {})}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
-          {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {testing ? t("sourceSettings.checking") : t("sourceSettings.test")}
-        </button>
+        <span className="flex items-center gap-3">
+          {(offline || dirty) && (
+            <span className="text-meta text-muted-foreground">
+              {offline ? t("sourceSettings.goOnlineToTest") : t("sourceSettings.saveToTest")}
+            </span>
+          )}
+          <Button
+            variant="primary"
+            disabled={offline || testing || dirty || pending != null}
+            onClick={() => void rpc("validateSourceSettings", { sourceId }).catch(() => {})}
+          >
+            {testing && <Loader2 className="animate-spin" />}
+            {testing ? t("sourceSettings.checking") : t("sourceSettings.test")}
+          </Button>
+        </span>
       )}
     </>
   );
 
   return (
     <>
-      <ModalDialog title={t("sourceSettings.title", { source: panel.name })} onClose={close} footer={footer} widthClass="w-[520px] max-w-[calc(100vw-32px)]"
+      {!confirmReset && <ModalDialog title={t("sourceSettings.title", { source: panel.name })} onClose={close} footer={footer} widthClass="w-[520px] max-w-[calc(100vw-32px)]"
         dataAttributes={{ "data-source-settings": sourceId }}
       >
         <div className="flex flex-col gap-4">
           {panel.problem && (
-            <div role="alert" className="flex items-start gap-2 rounded-xl border border-[var(--warn)]/40 bg-[var(--bg-surface)] px-3.5 py-2.5 text-[12.5px] text-[var(--warn)]">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <span>{panel.problem}</span>
+            <div role="alert" className="rounded-control bg-warn-soft px-3 py-2 text-meta text-warn">
+              {panel.problem}
             </div>
           )}
 
           {panel.fields.length === 0 ? (
-            <p className="py-6 text-center text-[13px] text-[var(--text-secondary)]">{t("sourceSettings.empty")}</p>
+            <p className="py-6 text-center text-body text-muted-foreground">{t("sourceSettings.empty")}</p>
           ) : (
-            <div className="flex flex-col divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+            <div className="flex flex-col gap-4">
               {panel.fields.map((field) => (
                 <SettingRow
                   key={field.key}
@@ -128,20 +128,12 @@ export function SourceSettingsDialog({ panel, offline }: { panel: SourceSettings
           )}
 
           {validation && !validation.running && validation.message && (
-            <div
-              role="status"
-              className={`flex items-start gap-2 text-[12.5px] ${validation.success ? "text-[var(--accent)]" : "text-[var(--danger)]"}`}
-            >
-              {validation.success ? (
-                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              )}
-              <span>{validation.message}</span>
-            </div>
+            <p role="status" className={cn("text-meta", validation.success ? "text-foreground" : "text-destructive")}>
+              {validation.message}
+            </p>
           )}
         </div>
-      </ModalDialog>
+      </ModalDialog>}
       {confirmReset && (
         <ConfirmDialog
           title={t("sourceSettings.resetTitle", { source: panel.name })}
@@ -190,35 +182,32 @@ function SettingRow({
   const canReset = !field.isDefault;
 
   const resetButton = canReset && (
-    <button
-      type="button"
-      disabled={disabled || busy}
-      onClick={onReset}
-      className="text-[11.5px] font-medium text-[var(--text-muted)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline disabled:opacity-40"
-    >
+    <button type="button" disabled={disabled || busy} onClick={onReset} className={textAction}>
       {field.type === "PASSWORD" ? t("sourceSettings.clear") : t("sourceSettings.reset")}
     </button>
   );
 
   const meta = (
-    <div id={noteId} className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+    <div id={noteId} className="text-meta text-muted-foreground">
       {field.summary && <p>{field.summary}</p>}
-      <div className="flex flex-wrap items-center gap-x-2 text-[11.5px] text-[var(--text-muted)]">
-        {note && <span>{note}</span>}
-        {resetButton}
-      </div>
+      {(note || resetButton) && (
+        <div className="flex flex-wrap items-center gap-x-4">
+          {note && <span>{note}</span>}
+          {resetButton}
+        </div>
+      )}
     </div>
   );
 
   if (field.type === "SWITCH") {
     const checked = field.value === "true";
     return (
-      <div className="flex items-center gap-4 px-4 py-3">
+      <div className="flex items-center gap-4">
         <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-medium text-[var(--text-primary)]">{field.title}</div>
+          <div className="text-body font-medium text-foreground">{field.title}</div>
           {meta}
         </div>
-        {busy && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--text-muted)]" />}
+        {busy && <Loader2 className="size-3.5 animate-spin text-faint" />}
         <div className={disabled || busy ? "pointer-events-none opacity-50" : undefined}>
           <ToggleSwitch label={field.title} checked={checked} onChange={onToggle} />
         </div>
@@ -240,12 +229,12 @@ function SettingRow({
   };
 
   return (
-    <div className="px-4 py-3">
-      <label htmlFor={inputId} className="text-[13.5px] font-medium text-[var(--text-primary)]">
+    <div>
+      <label htmlFor={inputId} className="text-body font-medium text-foreground">
         {field.title}
       </label>
       {meta}
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-1.5 flex items-center gap-2">
         <input
           id={inputId}
           type={password && !reveal ? "password" : "text"}
@@ -257,30 +246,22 @@ function SettingRow({
           disabled={disabled || busy}
           onChange={(e) => onDraft(e.target.value)}
           onKeyDown={onKeyDown}
-          className={INPUT}
+          className={cn(textField, "min-w-0 flex-1 disabled:opacity-50")}
         />
         {password && (
-          <button
-            type="button"
-            aria-label={reveal ? t("sourceSettings.hideNamed", { name: field.title }) : t("sourceSettings.showNamed", { name: field.title })}
-            title={reveal ? t("sourceSettings.hide") : t("sourceSettings.show")}
+          <IconButton
+            label={t(reveal ? "sourceSettings.hideNamed" : "sourceSettings.showNamed", { name: field.title })}
+            tooltip={t(reveal ? "sourceSettings.hide" : "sourceSettings.show")}
             onClick={() => setReveal((v) => !v)}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
-            {reveal ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-          </button>
+            {reveal ? <EyeOff /> : <Eye />}
+          </IconButton>
         )}
         {dirty && (
-          <button
-            type="button"
-            disabled={disabled || busy}
-            onClick={onSave}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-          >
-            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+          <Button disabled={disabled || busy} onClick={onSave}>
+            {busy && <Loader2 className="animate-spin" />}
             {t("common.save")}
-
-          </button>
+          </Button>
         )}
       </div>
     </div>

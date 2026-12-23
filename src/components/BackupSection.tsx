@@ -1,12 +1,11 @@
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { ArchiveRestore, CircleAlert, DatabaseBackup, FolderOpen, Loader2, ShieldCheck } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { AutoBackupSettings, ReaderState } from "../api/types";
 import { rpc } from "../api/client";
 import { currentLang, t as translate, useI18n, type MessageKey } from "../i18n";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { OptionSelect } from "./OptionSelect";
-import { SettingRow } from "./SettingRow";
-import { ToggleSwitch } from "./ToggleSwitch";
+import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "./SettingRow";
 
 const AUTO_INTERVALS: { hours: number; label?: MessageKey }[] = [
   { hours: 6 },
@@ -43,40 +42,18 @@ export function BackupSection({ state }: { state: ReaderState }) {
   };
 
   return (
-    <section className="border-t border-[var(--border-hairline)] pt-6">
-      <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-        {t("backup.title")}
-      </h2>
-      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-        {t("backup.description")}
-      </p>
-
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          type="button"
-          disabled={state.busy}
-          onClick={createBackup}
-          className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-        >
-          <DatabaseBackup className="h-4 w-4" />
+    <SettingsPage title={t("backup.title")} hint={t("backup.description")}>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="primary" disabled={state.busy} onClick={createBackup}>
           {t("backup.create")}
-        </button>
-        <button
-          type="button"
-          disabled={state.busy}
-          onClick={chooseRestore}
-          className="inline-flex h-9 items-center gap-2 rounded-full border border-[var(--border-strong)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--row-hover)] disabled:opacity-50"
-        >
-          <ArchiveRestore className="h-4 w-4" />
+        </Button>
+        <Button disabled={state.busy} onClick={chooseRestore}>
           {t("backup.restore")}
-        </button>
+        </Button>
       </div>
 
       {state.backupNotice && (
-        <div
-          role="status"
-          className="mt-3 whitespace-pre-line rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60 px-4 py-3 text-[12.5px] leading-relaxed text-[var(--text-secondary)]"
-        >
+        <div role="status" className="mt-3 text-body whitespace-pre-line text-muted-foreground">
           {state.backupNotice}
         </div>
       )}
@@ -98,7 +75,7 @@ export function BackupSection({ state }: { state: ReaderState }) {
           onConfirm={() => void rpc("confirmRestore")}
         />
       )}
-    </section>
+    </SettingsPage>
   );
 }
 
@@ -128,78 +105,59 @@ function AutomaticBackups({ state }: { state: ReaderState }) {
     save({ enabled });
   };
 
+  const time = (at: number) => new Date(at).toLocaleString(currentLang());
   return (
-    <div className="mt-5">
-      <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">{t("backup.automaticTitle")}</h3>
-      <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
-        {t("backup.automaticDescription")}
-      </p>
-      <div className="mt-3 divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/60">
-        <SettingRow title={t("backup.automatic")} subtitle={t("backup.automaticSubtitle")}>
-          <ToggleSwitch label={t("backup.automatic")} checked={settings.enabled} onChange={toggle} />
+    <SettingGroup title={t("backup.automaticTitle")}>
+      <SwitchRow
+        title={t("backup.automatic")}
+        hint={t("backup.automaticDescription")}
+        subtitle={
+          settings.enabled &&
+          settings.nextAt != null &&
+          settings.nextAt > Date.now() &&
+          t("backup.next", { time: time(settings.nextAt) })
+        }
+        checked={settings.enabled}
+        onChange={toggle}
+      />
+      {settings.enabled && (
+        <SettingRow title={t("backup.frequency")}>
+          <OptionSelect
+            label={t("backup.frequencyAria")}
+            value={String(settings.intervalHours)}
+            onChange={(value) => save({ intervalHours: Number(value) })}
+            options={intervals.map((i) => ({ value: String(i.hours), label: i.label }))}
+          />
         </SettingRow>
-        <SettingRow
-          title={t("backup.folder")}
-          subtitle={
-            settings.folder ? (
-              <span className="block truncate" title={settings.folder}>
-                {settings.folder}
-              </span>
-            ) : (
-              t("backup.noFolder")
-            )
-          }
-        >
-          <button
-            type="button"
-            onClick={async () => {
-              const folder = await chooseFolder();
-              if (folder) save({ folder });
-            }}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] px-3 text-[12.5px] text-[var(--text-primary)] transition-colors hover:bg-[var(--row-hover)]"
+      )}
+      {settings.folder && (
+        <>
+          <SettingRow
+            title={t("backup.folder")}
+            subtitle={<span className="block font-mono break-all select-text">{settings.folder}</span>}
           >
-            <FolderOpen className="h-3.5 w-3.5" />
-            {settings.folder ? t("backup.change") : t("backup.choose")}
-          </button>
-        </SettingRow>
-        {settings.enabled && (
-          <SettingRow title={t("backup.frequency")} subtitle={t("backup.frequencySubtitle")}>
-            <OptionSelect
-              label={t("backup.frequencyAria")}
-              value={String(settings.intervalHours)}
-              onChange={(value) => save({ intervalHours: Number(value) })}
-              options={intervals.map((i) => ({ value: String(i.hours), label: i.label }))}
-            />
+            <Button
+              onClick={async () => {
+                const folder = await chooseFolder();
+                if (folder) save({ folder });
+              }}
+            >
+              {t("backup.change")}
+            </Button>
           </SettingRow>
-        )}
-      </div>
-
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[12px] text-[var(--text-muted)]">
-        <button
-          type="button"
-          disabled={!settings.folder || state.autoBackupRunning}
-          onClick={() => rpc("backUpNow")}
-          className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--row-hover)] disabled:opacity-50"
-        >
-          {state.autoBackupRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <DatabaseBackup className="h-3.5 w-3.5" />}
-          {state.autoBackupRunning ? t("backup.backingUp") : t("backup.backUpNow")}
-        </button>
-        {last && (
-          <span
-            role="status"
-            className={`inline-flex min-w-0 items-center gap-1.5 ${last.success ? "" : "text-[var(--danger)]"}`}
-          >
-            {last.success ? <ShieldCheck className="h-3.5 w-3.5 shrink-0" /> : <CircleAlert className="h-3.5 w-3.5 shrink-0" />}
-            <span className="truncate" title={last.fileName ?? undefined}>
-              {new Date(last.at).toLocaleString(currentLang())} · {last.message}
-            </span>
-          </span>
-        )}
-        {settings.enabled && settings.nextAt != null && settings.nextAt > Date.now() && (
-          <span>{t("backup.next", { time: new Date(settings.nextAt).toLocaleString(currentLang()) })}</span>
-
-        )}
-      </div>
-    </div>
+          <div className="mt-3 flex items-center gap-4">
+            <Button disabled={state.autoBackupRunning} onClick={() => rpc("backUpNow")}>
+              {state.autoBackupRunning ? t("backup.backingUp") : t("backup.backUpNow")}
+            </Button>
+            {last && (
+              <div role="status" className="min-w-0 text-meta text-muted-foreground">
+                <div className={last.success ? undefined : "text-destructive"}>{last.message}</div>
+                <div className="tabular-nums">{time(last.at)}</div>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </SettingGroup>
   );
 }

@@ -6,7 +6,7 @@ export type TaskKind = "LIBRARY_UPDATE" | "DOWNLOAD" | "BACKUP";
 
 /**
  * One finished background run, as in Android's task log. Only aggregate results are kept
- * ("Checked 12 novels · 5 new chapters"), never a title, so hidden shelves have nothing to redact.
+ * ("Checked 12 novels, 5 new chapters"), never a title, so hidden shelves have nothing to redact.
  */
 export interface TaskLogEntry {
   id: string;
@@ -33,12 +33,11 @@ export function updateScopeSuffix(run: Pick<LibraryUpdateSummary, "targeted" | "
 export function libraryUpdateSummary(run: LibraryUpdateSummary): { success: boolean; summary: string } {
   if (run.failed) return { success: false, summary: t("tasks.updateFailed") };
   const parts = [t("tasks.checkedNovels", { count: run.checked })];
-  const details = [t("tasks.newChapters", { count: run.newChapters })];
-  if (run.warnings > 0) details.push(t("tasks.warnings", { count: run.warnings }));
-  if (run.errors > 0) details.push(t("tasks.errors", { count: run.errors }));
-  parts.push(details.join(", "));
+  parts.push(t("tasks.newChapters", { count: run.newChapters }));
+  if (run.warnings > 0) parts.push(t("tasks.warnings", { count: run.warnings }));
+  if (run.errors > 0) parts.push(t("tasks.errors", { count: run.errors }));
   if (run.cancelled) parts.push(t("tasks.cancelled"));
-  return { success: true, summary: parts.join(" · ") };
+  return { success: true, summary: parts.join(", ") };
 }
 
 /** "Backed up 12 novels"; a failure keeps no message, which could name a folder or a novel. */
@@ -52,7 +51,7 @@ export function downloadSummary(saved: number, failed: number): { success: boole
   const parts = [t("tasks.chaptersDownloaded", { count: saved })];
   if (failed > 0) parts.push(t("tasks.failedCount", { count: failed }));
 
-  return { success: failed === 0, summary: parts.join(" · ") };
+  return { success: failed === 0, summary: parts.join(", ") };
 }
 
 export function addTaskLogEntry(list: readonly TaskLogEntry[], entry: TaskLogEntry, limit = TASK_LOG_LIMIT) {

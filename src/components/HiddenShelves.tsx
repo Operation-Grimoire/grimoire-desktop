@@ -2,17 +2,17 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { biometricName, query } from "../api/system";
 import { ANY_PIN, NEW_PIN, offerBiometric } from "../utils/system";
-import { KeyRound, Lock, Unlock } from "lucide-react";
+import { Lock, Unlock } from "lucide-react";
 import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { useI18n } from "../i18n";
 import { Button } from "@/components/ui/button";
 import { ModalDialog } from "./ModalDialog";
 import { SettingRow } from "./SettingRow";
+import { textField } from "./page";
 import { useToast } from "./Toast";
 
-const inputClass =
-  "my-1 block h-9 w-full rounded-control border border-border-strong bg-surface px-3 text-body text-foreground";
+const inputClass = `my-1 block w-full ${textField}`;
 
 /**
  * Hidden shelves lock / unlock as a menu action: [toggle] locks them, or opens the PIN dialog
@@ -137,7 +137,7 @@ export function useHiddenShelves(state: ReaderState) {
  * The PIN row of Settings: change it or remove it while hidden shelves are unlocked. Removing it keeps
  * hidden shelves hidden; a new PIN shows them again. Both go to the account's other devices when syncing.
  */
-export function HiddenPinSettings({ state }: { state: ReaderState }) {
+export function HiddenPinSettings({ state, onUnlock }: { state: ReaderState; onUnlock: () => void }) {
   const { t } = useI18n();
   const { showToast } = useToast();
   const [dialog, setDialog] = useState<"change" | "remove" | null>(null);
@@ -174,17 +174,19 @@ export function HiddenPinSettings({ state }: { state: ReaderState }) {
     }).catch((failure) => setError(String(failure)));
   }
 
-  const subtitle = !state.hiddenShelfPinConfigured
-    ? t("hidden.noPinHint")
-    : unlocked ? t("hidden.pinSyncedHint") : t("hidden.pinLockedHint");
-
   return (
     <>
-      <SettingRow title={<span className="flex items-center gap-2"><KeyRound size={16} />{t("hidden.pinTitle")}</span>} subtitle={subtitle}>
-        <div className="flex items-center gap-2">
-          <Button size="sm" disabled={!unlocked || state.busy} onClick={() => setDialog("change")}>{t("hidden.changePin")}</Button>
-          <Button size="sm" variant="ghost" disabled={!unlocked || state.busy} onClick={() => setDialog("remove")}>{t("hidden.removePin")}</Button>
-        </div>
+      <SettingRow title={t("hidden.pinTitle")} hint={t(state.hiddenShelfPinConfigured ? "hidden.pinSyncedHint" : "hidden.noPinHint")}>
+        {unlocked ? (
+          <div className="flex items-center gap-2">
+            <Button disabled={state.busy} onClick={() => setDialog("change")}>{t("hidden.changePin")}</Button>
+            <Button disabled={state.busy} onClick={() => setDialog("remove")}>{t("hidden.removePin")}</Button>
+          </div>
+        ) : (
+          <Button disabled={state.busy} onClick={onUnlock}>
+            {t(state.hiddenShelfPinConfigured ? "hidden.unlockAction" : "hidden.setPinAndUnlock")}
+          </Button>
+        )}
       </SettingRow>
       {dialog === "change" && (
         <ModalDialog title={t("hidden.changePin")} onClose={close} widthClass="w-[360px] max-w-[calc(100vw-32px)]">

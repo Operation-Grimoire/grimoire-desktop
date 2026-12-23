@@ -72,7 +72,7 @@ export function SheetHeader({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-header"
-      className={cn("flex flex-col gap-1 border-b border-border p-4 pe-12 text-start", className)}
+      className={cn("flex flex-col gap-1 p-4 pb-0 pe-12 text-start", className)}
       {...props}
     />
   );
@@ -82,7 +82,7 @@ export function SheetFooter({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-footer"
-      className={cn("mt-auto flex justify-end gap-2 border-t border-border p-4", className)}
+      className={cn("mt-auto flex justify-end gap-2 p-4 pt-0", className)}
       {...props}
     />
   );

@@ -70,7 +70,7 @@ test("an ellipsis never splits an emoji", () => {
 });
 
 test("genres fill one line with whole names", () => {
-  assert.equal(fitGenres(["Action", "Drama", "Fantasy"], 18, chars), "Action · Drama");
+  assert.equal(fitGenres(["Action", "Drama", "Fantasy"], 18, chars), "Action, Drama");
   assert.equal(fitGenres(["Slice of Life"], 6, chars), "Slice…");
   assert.equal(fitGenres([], 6, chars), "");
 });

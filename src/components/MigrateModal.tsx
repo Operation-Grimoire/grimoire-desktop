@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Check, Loader2, RefreshCw, Search } from "lucide-react";
+import { ArrowRight, ChevronRight, Loader2 } from "lucide-react";
 import type { MigrationState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { ModalDialog } from "./ModalDialog";
-import { CoverImage } from "./CoverImage";
+import { CoverThumb } from "./CoverThumb";
+import { SearchPill } from "./SearchPill";
 import { useToast } from "./Toast";
 import { useI18n } from "../i18n";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 
 export function MigrateModal({
@@ -93,16 +95,14 @@ export function MigrateModal({
       footer={
         preview ? (
           <>
-            <button
-              type="button"
+            <Button
               disabled={confirming}
               onClick={() => void rpc("clearMigrationPreview").catch(() => {})}
-              className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-40"
             >
               {t("migrate.backToResults")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
               disabled={confirming}
               onClick={() => {
                 sawBusyRef.current = false;
@@ -121,14 +121,13 @@ export function MigrateModal({
                   setPendingConfirm(null);
                 });
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
             >
-              {confirming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              {confirming && <Loader2 className="animate-spin" />}
               {t("migrate.action")}
-            </button>
+            </Button>
           </>
         ) : (
-          <div className="flex w-full items-center justify-between text-[12px] text-[var(--text-muted)]">
+          <div className="flex w-full items-center justify-between text-meta text-muted-foreground">
             <span>
               {migration
                 ? migration.pending > 0
@@ -136,62 +135,43 @@ export function MigrateModal({
                   : t("migrate.searched", { count: migration.results.length })
                 : t("migrate.searchingAll")}
             </span>
-            <button
-              type="button"
-              onClick={handleClose}
-              className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-            >
-              {t("common.cancel")}
-            </button>
+            <Button onClick={handleClose}>{t("common.cancel")}</Button>
           </div>
         )
       }
     >
       {preview ? (
         <div className="flex flex-col gap-4">
-          {/* Side-by-side comparison card */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/55 p-3.5">
+          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4">
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                <CoverImage src={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
-              </div>
+              <CoverThumb src={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)} />
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                <div className="truncate text-body font-semibold text-foreground">
                   {book.novel.title}
                 </div>
-                <div className="text-[11.5px] text-[var(--text-secondary)]">
-                  {t("migrate.current", { count: book.totalChapters, read: preview.sourceReadCount })}
+                <div className="text-meta text-muted-foreground">
+                  {t("detail.readOf", { read: preview.sourceReadCount, total: book.totalChapters })}
                 </div>
               </div>
             </div>
 
-            <ArrowRight className="h-4 w-4 shrink-0 text-[var(--accent)] rtl:-scale-x-100" />
+            <ArrowRight className="h-4 w-4 shrink-0 text-faint rtl:-scale-x-100" />
 
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                <CoverImage
-                  src={coverUrl(coverBaseUrl, preview.targetNovel.thumbnailUrl)}
-                  alt=""
-                  iconClassName="h-4 w-4 opacity-40"
-                />
-              </div>
+              <CoverThumb src={coverUrl(coverBaseUrl, preview.targetNovel.thumbnailUrl)} />
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-semibold text-[var(--text-primary)]">
+                <div className="truncate text-body font-semibold text-foreground">
                   {preview.targetNovel.title}
                 </div>
-                <div className="text-[11.5px] text-[var(--accent)]">
-                  {t("migrate.targetChapters", { source: preview.targetSourceName, count: preview.targetChapterCount })}
+                <div className="flex flex-wrap gap-x-4 text-meta text-muted-foreground">
+                  <span>{preview.targetSourceName}</span>
+                  <span>{t("common.chapterCount", { count: preview.targetChapterCount })}</span>
                 </div>
               </div>
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-3.5 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
-            {t("migrate.matched", { matched: preview.matchedReadCount, read: preview.sourceReadCount })}
-          </div>
-
-          {/* Transfer options */}
-          <div className="flex flex-col gap-2.5 text-[13px]">
+          <div className="flex flex-col gap-2.5 text-body">
             <label className="flex cursor-default items-center gap-2.5">
               <Checkbox checked={migrateChapters} onCheckedChange={(v) => setMigrateChapters(v === true)} />
               <span>{t("migrate.transferProgress", { count: preview.matchedReadCount })}</span>
@@ -219,58 +199,41 @@ export function MigrateModal({
             }}
             className="flex items-center gap-2"
           >
-            <div className="flex h-9 flex-1 items-center gap-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 focus-within:border-[var(--accent)]">
-              <Search className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-              <input
-                type="text"
-                aria-label={t("migrate.searchAria")}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={t("migrate.searchPlaceholder")}
-                className="w-full bg-transparent text-[13px] text-[var(--text-primary)] focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={!query.trim() || offline || migration?.previewLoading}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-[12.5px] font-medium text-[var(--accent-fg)] disabled:opacity-40"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${migration && migration.pending > 0 ? "animate-spin" : ""}`} />
+            <SearchPill
+              value={query}
+              onChange={setQuery}
+              placeholder={t("migrate.searchPlaceholder")}
+              ariaLabel={t("migrate.searchAria")}
+              className="flex-1"
+            />
+            <Button type="submit" variant="primary" disabled={!query.trim() || offline || migration?.previewLoading}>
               {t("common.search")}
-            </button>
+            </Button>
           </form>
 
           {migration?.error && (
-            <div role="alert" className="rounded-xl border border-[var(--danger)]/35 bg-[var(--danger-soft)] px-3.5 py-2.5 text-[12.5px] text-[var(--danger)]">
+            <div role="alert" className="rounded-control bg-destructive-soft px-3 py-2 text-meta text-destructive">
               {migration.error}
             </div>
           )}
 
           {migration?.previewLoading ? (
-            <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-[13px] text-[var(--text-secondary)]">
-              <Loader2 className="h-5 w-5 animate-spin text-[var(--accent)]" />
+            <div className="flex flex-col items-center justify-center gap-2.5 py-10 text-body text-muted-foreground">
+              <Loader2 className="size-5 animate-spin" />
               <span>{t("migrate.loadingPreview")}</span>
             </div>
           ) : migration && migration.results.length === 0 && migration.pending === 0 ? (
-            <p className="py-8 text-center text-[13px] text-[var(--text-secondary)]">
+            <p className="py-8 text-center text-body text-muted-foreground">
               {t("migrate.noSources")}
             </p>
           ) : (
             <div className="flex flex-col gap-4">
               {(migration?.results ?? []).map((group) => (
                 <section key={group.sourceId}>
-                  <div className="mb-1.5 flex items-center justify-between text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                    <span>{group.name}</span>
-                    {group.error ? (
-                      <span className="font-normal normal-case text-[var(--danger)]">{group.error}</span>
-                    ) : (
-                      <span className="tabular-nums">
-                        {group.novels.length > 6 ? t("migrate.sixOf", { count: group.novels.length }) : group.novels.length}
-                      </span>
-                    )}
-                  </div>
+                  <h3 className="mb-1 text-body font-semibold text-foreground">{group.name}</h3>
+                  {group.error && <p className="text-meta text-destructive">{group.error}</p>}
                   {group.novels.length > 0 && (
-                    <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+                    <div className="-mx-3">
                       {group.novels.slice(0, 6).map((novel) => (
                         <button
                           key={novel.url}
@@ -282,29 +245,20 @@ export function MigrateModal({
                               novelUrl: novel.url,
                             }).catch(() => {})
                           }
-                          className="flex w-full items-center gap-3 px-3 py-2 text-start transition-colors hover:bg-[var(--row-hover)] disabled:opacity-45"
+                          className="flex w-full cursor-default items-center gap-3 rounded-control px-3 py-1.5 text-start transition-colors hover:bg-highlight disabled:opacity-50"
                         >
-                          <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                            <CoverImage
-                              src={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
-                              alt=""
-                              iconClassName="h-3.5 w-3.5 opacity-40"
-                            />
-                          </div>
+                          <CoverThumb src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} />
                           <div className="min-w-0 flex-1">
-                            <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                            <div className="truncate text-body font-medium text-foreground">
                               {novel.title}
                             </div>
                             {novel.author && (
-                              <div className="truncate text-[11.5px] text-[var(--text-secondary)]">
+                              <div className="truncate text-meta text-muted-foreground">
                                 {novel.author}
                               </div>
                             )}
                           </div>
-                          <span className="shrink-0 text-[11.5px] font-medium text-[var(--accent)]">
-                            {t("migrate.preview")}
-
-                          </span>
+                          <ChevronRight className="size-4 shrink-0 text-faint rtl:-scale-x-100" />
                         </button>
                       ))}
                     </div>

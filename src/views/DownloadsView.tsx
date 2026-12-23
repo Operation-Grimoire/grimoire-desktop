@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   BookOpen,
@@ -13,8 +13,6 @@ import {
   Loader2,
   Minus,
   MoreHorizontal,
-  Pause,
-  Play,
   Plus,
   RotateCcw,
   Trash2,
@@ -23,9 +21,11 @@ import {
 import { coverUrl, rpc } from "../api/client";
 import type { DownloadChapterState, ReaderState } from "../api/types";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { CoverImage } from "../components/CoverImage";
+import { CoverThumb } from "../components/CoverThumb";
 import { EmptyState } from "../components/EmptyState";
 import { HeaderBar } from "../components/HeaderBar";
+import { PageToolbar } from "../components/PageToolbar";
+import { pageScroll } from "../components/page";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
 import {
@@ -67,7 +67,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 
@@ -210,7 +209,6 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
           <>
             {(queue.queued > 0 || queue.paused) && (
               <Button onClick={() => send("pauseDownloads", { paused: !queue.paused })}>
-                {queue.paused ? <Play /> : <Pause />}
                 {queue.paused ? t("downloads.resume") : t("downloads.pause")}
               </Button>
             )}
@@ -240,16 +238,13 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[200px]">
                 <DropdownMenuItem disabled={queue.failed === 0 || state.offline} onSelect={() => send("retryAllFailedDownloads")}>
-                  <RotateCcw />
                   {t("queue.retryAllFailed")}
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={queue.failed === 0} onSelect={() => send("clearFailedDownloads")}>
-                  <X />
                   {t("queue.clearFailed")}
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem variant="destructive" onSelect={() => setConfirmCancelAll(true)}>
-                  <Trash2 />
                   {t("queue.cancelAll")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -259,8 +254,7 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
       />
 
       {novels.length > 0 && (
-        <div className="shrink-0 border-b border-border px-6 py-2">
-          <div className="mx-auto max-w-[820px]">
+        <PageToolbar>
             <ToggleGroup
               type="multiple"
               aria-label={t("downloads.filterAria")}
@@ -273,27 +267,18 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
               }}
               className="max-w-full"
             >
-              <ToggleGroupItem value="ALL">
-                {t("common.all")}
-                <Count value={DOWNLOAD_STATES.reduce((sum, s) => sum + counts[s], 0)} />
-              </ToggleGroupItem>
-              {DOWNLOAD_STATES.map((s) => {
-                const Icon = STATE_ICONS[s];
-                return (
-                  <ToggleGroupItem key={s} value={s} disabled={counts[s] === 0 && !filter.has(s)}>
-                    <Icon className={cn("max-[900px]:hidden", s === "FAILED" && counts[s] > 0 && "text-destructive")} />
-                    {t(STATE_LABELS[s])}
-                    <Count value={counts[s]} />
-                  </ToggleGroupItem>
-                );
-              })}
+              <ToggleGroupItem value="ALL">{t("common.all")}</ToggleGroupItem>
+              {DOWNLOAD_STATES.map((s) => (
+                <ToggleGroupItem key={s} value={s} disabled={counts[s] === 0 && !filter.has(s)}>
+                  {t(STATE_LABELS[s])}
+                </ToggleGroupItem>
+              ))}
             </ToggleGroup>
-          </div>
-        </div>
+        </PageToolbar>
       )}
 
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto animate-view-enter">
-        <div className="mx-auto h-full max-w-[868px] px-6">
+      <div ref={scrollRef} className={pageScroll}>
+        <div className="mx-auto h-full max-w-[960px] px-6">
           {novels.length === 0 ? (
             <EmptyState icon={Download} title={t("downloads.empty")} subtitle={t("queue.emptySubtitle")} />
           ) : shown.length === 0 ? (
@@ -314,16 +299,13 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
                     {row.type === "novel" ? (
                       <NovelRow
                         row={row}
-                        first={item.index === 0}
                         coverBaseUrl={coverBaseUrl}
                         selected={selecting ? novelSelection(selection, row.novel) : null}
                         onToggleSelected={() => setSelection((prev) => toggleNovel(prev, row.novel))}
                         onToggleExpanded={() => toggleExpanded(row.novel.key)}
                       />
                     ) : row.type === "loading" ? (
-                      <ChildRail>
-                        <p className="py-2.5 text-meta text-muted-foreground">{t("common.loading")}</p>
-                      </ChildRail>
+                      <p className="py-2.5 ps-12 text-meta text-muted-foreground">{t("common.loading")}</p>
                     ) : (
                       <ChapterRow
                         row={row}
@@ -343,39 +325,34 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
       </div>
 
       {selecting && (
-        <div role="region" aria-label={t("detail.selectionRegion")} className="shrink-0 border-t border-border-strong bg-popover px-6 py-2">
-          <div className="mx-auto flex max-w-[820px] flex-wrap items-center gap-1">
+        <div role="region" aria-label={t("detail.selectionRegion")} className="shrink-0 border-t border-border bg-popover px-6 py-2">
+          <div className="mx-auto flex max-w-[912px] flex-wrap items-center gap-1">
             <IconButton side="top" label={t("detail.exitSelection")} onClick={finishSelection}>
               <X />
             </IconButton>
-            <span className="px-1 text-meta font-semibold tabular-nums text-accent" aria-live="polite">
+            <span className="px-1 text-meta font-semibold tabular-nums text-foreground" aria-live="polite">
               {t("common.selectedCount", { count: summary.total })}
             </span>
-            <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-4" />
             <Button variant="ghost" onClick={() => setSelection((prev) => toggleAll(prev, shown))}>
               {t("common.selectAll")}
             </Button>
             <div className="ms-auto flex flex-wrap items-center gap-1">
               {queued > 0 && (
                 <Button variant="ghost" onClick={() => act("moveDownloadsToTop", ["QUEUED"])}>
-                  <ChevronsUp className="text-accent" />
                   {t("queue.moveToTop")}
                 </Button>
               )}
               {queued + downloading > 0 && (
                 <Button variant="ghost" onClick={() => act("cancelDownloads", ["DOWNLOADING", "QUEUED"])}>
-                  <X />
                   {t("downloads.cancelSelected")}
                 </Button>
               )}
               {failed > 0 && (
                 <>
                   <Button variant="ghost" disabled={state.offline} onClick={() => act("retryDownloads", ["FAILED"])}>
-                    <RotateCcw className="text-accent" />
                     {t("common.retry")}
                   </Button>
                   <Button variant="ghost" onClick={() => act("cancelDownloads", ["FAILED"])}>
-                    <X />
                     {t("queue.clearFailed")}
                   </Button>
                 </>
@@ -388,7 +365,6 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
                     setConfirmDelete({ count: summary.deletable, targets: selectionTargets(selection, shown, ["DOWNLOADED"]) })
                   }
                 >
-                  <Trash2 />
                   {t("common.delete")}
                 </Button>
               )}
@@ -426,20 +402,14 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
   );
 }
 
-function Count({ value }: { value: number }) {
-  return <span className="text-caption tabular-nums">{value}</span>;
-}
-
 function NovelRow({
   row,
-  first,
   coverBaseUrl,
   selected,
   onToggleSelected,
   onToggleExpanded,
 }: {
   row: Extract<DownloadRow, { type: "novel" }>;
-  first: boolean;
   coverBaseUrl: string | null;
   /** Null outside selection. */
   selected: boolean | "indeterminate" | null;
@@ -451,11 +421,11 @@ function NovelRow({
   const ref = { sourceId: novel.sourceId, novelUrl: novel.novelUrl };
   const selecting = selected !== null;
   return (
-    <div className={cn("py-1", !first && "border-t border-border")}>
+    <div className="py-0.5">
       <div
         className={cn(
-          "group flex items-center gap-3 rounded-lg px-2 py-1.5 transition-colors",
-          selected === true ? "bg-accent-soft/70" : "hover:bg-highlight focus-within:bg-highlight",
+          "-mx-3 flex items-center gap-3 rounded-control px-3 py-1.5 transition-colors",
+          selected === true ? "bg-accent-soft" : "hover:bg-highlight",
         )}
       >
         {selecting && (
@@ -471,19 +441,14 @@ function NovelRow({
           onClick={selecting ? onToggleSelected : onToggleExpanded}
           className="flex min-w-0 flex-1 cursor-default items-center gap-3 rounded-control text-start"
         >
-          <span className="h-12 w-9 shrink-0 overflow-hidden rounded-md border border-border bg-surface">
-            <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="size-3.5 opacity-45" />
-          </span>
+          <CoverThumb src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-body font-semibold text-foreground">{novel.title}</span>
             {/* The whole novel's tallies, whatever the filter shows. */}
-            <span className="block truncate text-meta tabular-nums text-muted-foreground">
-              {TALLIES.filter(([s]) => novel.counts[s] > 0).map(([s, label], i) => (
-                <span key={s}>
-                  {i > 0 && " · "}
-                  <span className={s === "FAILED" ? "text-destructive" : s === "DOWNLOADING" ? "text-accent" : undefined}>
-                    {t(label, { count: novel.counts[s] })}
-                  </span>
+            <span className="flex flex-wrap gap-x-4 text-meta tabular-nums text-muted-foreground">
+              {TALLIES.filter(([s]) => novel.counts[s] > 0).map(([s, label]) => (
+                <span key={s} className={s === "FAILED" ? "text-destructive" : undefined}>
+                  {t(label, { count: novel.counts[s] })}
                 </span>
               ))}
             </span>
@@ -515,16 +480,6 @@ function NovelRow({
           </IconButton>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Android's rail: a line under the novel's cover that ties its chapters to it. */
-function ChildRail({ children }: { children: ReactNode }) {
-  return (
-    <div className="relative ps-[53px]">
-      <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 start-[25px] w-px bg-border-strong" />
-      {children}
     </div>
   );
 }
@@ -563,16 +518,15 @@ function ChapterRow({
     <>
       <span className="block truncate text-body text-foreground">{title}</span>
       {detail && (
-        <span className={cn("block truncate text-caption", chapter.state === "FAILED" ? "text-destructive" : "text-muted-foreground")}>{detail}</span>
+        <span className={cn("block truncate text-meta", chapter.state === "FAILED" ? "text-destructive" : "text-muted-foreground")}>{detail}</span>
       )}
     </>
   );
   return (
-    <ChildRail>
       <div
         className={cn(
-          "group flex min-h-10 items-center gap-2.5 rounded-control px-2 py-1 transition-colors",
-          selected ? "bg-accent-soft/70" : "hover:bg-highlight focus-within:bg-highlight",
+          "ms-9 -me-3 flex min-h-9 items-center gap-2.5 rounded-control px-3 py-1 transition-colors",
+          selected ? "bg-accent-soft" : "hover:bg-highlight",
           row.last && "mb-2",
         )}
       >
@@ -617,23 +571,14 @@ function ChapterRow({
                 <X />
               </IconButton>
             )}
-            {chapter.state === "DOWNLOADED" && (
-              <>
-                <IconButton size="sm" label={t("downloads.readNamed", { title })} tooltip={t("downloads.read")} onClick={read}>
-                  <Play />
-                </IconButton>
-                {!isImported(novel) && (
-                  <IconButton size="sm" label={t("downloads.deleteNamed", { title })} tooltip={t("detail.deleteDownload")}
-                    className="hover:bg-destructive-soft hover:text-destructive" onClick={() => onDelete(target)}>
-                    <Trash2 />
-                  </IconButton>
-                )}
-              </>
+            {chapter.state === "DOWNLOADED" && !isImported(novel) && (
+              <IconButton size="sm" label={t("downloads.deleteNamed", { title })} tooltip={t("detail.deleteDownload")} onClick={() => onDelete(target)}>
+                <Trash2 />
+              </IconButton>
             )}
           </div>
         )}
       </div>
-    </ChildRail>
   );
 }
 
@@ -648,7 +593,7 @@ function StateIcon({ state }: { state: DownloadChapterState }) {
         "size-4 shrink-0",
         state === "DOWNLOADING" && "animate-spin text-accent motion-reduce:animate-none",
         state === "QUEUED" && "text-muted-foreground",
-        state === "DOWNLOADED" && "text-accent",
+        state === "DOWNLOADED" && "text-muted-foreground",
         state === "FAILED" && "text-destructive",
       )}
     />
@@ -677,10 +622,7 @@ function ParallelDownloads({ value, onChange }: { value: number; onChange: (coun
         }}
       >
         <div role="group" aria-label={t("queue.parallel")} className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <p className="text-body font-medium">{t("queue.parallel")}</p>
-            <p className="mt-0.5 text-meta text-muted-foreground">{t("queue.parallelHint")}</p>
-          </div>
+          <p className="min-w-0 flex-1 text-body">{t("queue.parallel")}</p>
           <div className="flex shrink-0 items-center gap-1">
             <IconButton size="sm" variant="secondary" label={t("queue.fewerParallel")} disabled={value <= MIN_CONCURRENCY} onClick={() => onChange(value - 1)}>
               <Minus />

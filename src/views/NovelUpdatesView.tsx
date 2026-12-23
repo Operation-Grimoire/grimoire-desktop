@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, Bookmark, BookmarkCheck, ExternalLink, Link2, Link2Off, Loader2, Newspaper, RefreshCw, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, Bookmark, Loader2, Search, Trash2 } from "lucide-react";
 import type { NuSeries, NuTab, ReaderState, SavedBook } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
@@ -8,7 +8,9 @@ import { SortTrigger } from "../components/SortTrigger";
 import { EmptyState } from "../components/EmptyState";
 import { CoverImage } from "../components/CoverImage";
 import { ModalDialog } from "../components/ModalDialog";
-import { Chips, NuResultList, NuSearchStatus, NuSeriesDetails, RatingBadge, Slotted, openOnNovelUpdates } from "../components/NovelUpdatesParts";
+import { PageToolbar } from "../components/PageToolbar";
+import { pageColumn, pageScroll, textField } from "../components/page";
+import { NuResultList, NuSearchStatus, NuSeriesDetails, Rating, Slotted, openOnNovelUpdates } from "../components/NovelUpdatesParts";
 import { useI18n, type MessageKey } from "../i18n";
 import {
   DropdownMenu,
@@ -18,7 +20,10 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import {
   EMPTY_NOVEL_UPDATES,
   filterBookmarks,
@@ -34,14 +39,11 @@ const SORT_LABEL: Record<BookmarkSort, MessageKey> = {
   TITLE: "library.sortTitle",
 };
 
-const pillClass =
-  "inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-40";
-
 const openSeries = (slug: string) => void rpc("nuOpenSeries", { slug }).catch(() => {});
 
 /** NovelUpdates search, series pages and saved series, as Android's NovelUpdates screens. */
 export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl: string | null }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const nu = state.novelUpdates ?? EMPTY_NOVEL_UPDATES;
   const [query, setQuery] = useState(nu.search.query);
   const [bookmarkQuery, setBookmarkQuery] = useState("");
@@ -57,38 +59,31 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
   return (
     <div className="flex h-full flex-col">
       <HeaderBar
-        left={
+        title={
           page ? (
-            <button
-              type="button"
-              onClick={() => void rpc("nuCloseSeries").catch(() => {})}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full px-2 text-[13px] text-[var(--text-secondary)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-            >
-              <ArrowLeft className="h-4 w-4" />
-              {nu.tab === "BOOKMARKS" ? t("nu.saved") : t("common.search")}
-            </button>
+            <IconButton label={t("common.back")} onClick={() => void rpc("nuCloseSeries").catch(() => {})}>
+              <ArrowLeft className="size-4 rtl:-scale-x-100" />
+            </IconButton>
           ) : (
-            <h1 className="text-[15px] font-semibold tracking-[-0.015em]">
-              {t("nu.title")}
-            </h1>
+            <h1 className="text-title font-semibold tracking-[-0.015em]">{t("nu.title")}</h1>
           )
         }
       />
 
       {!page && (
-        <div className="flex items-center gap-3 border-b border-border px-6">
+        <PageToolbar>
           <Tabs value={nu.tab} onValueChange={(tab) => showTab(tab as NuTab)} className="gap-0">
-            <TabsList variant="line" aria-label={t("nu.title")} className="h-11 border-b-0">
-              <TabsTrigger variant="line" value="SEARCH">
+            <TabsList aria-label={t("nu.title")}>
+              <TabsTrigger value="SEARCH">
                 {t("common.search")}
               </TabsTrigger>
-              <TabsTrigger variant="line" value="BOOKMARKS">
+              <TabsTrigger value="BOOKMARKS">
                 {t("nu.saved")}
-                <span className="text-caption tabular-nums text-faint">{nu.bookmarks.length}</span>
+                <span className="tabular-nums text-faint">{nu.bookmarks.length}</span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          <div className="ms-auto flex items-center gap-2 py-2">
+          <div className="ms-auto flex items-center gap-2">
             {nu.tab === "SEARCH" ? (
               <SearchPill
                 value={query}
@@ -96,7 +91,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                 onSubmit={submit}
                 placeholder={state.offline ? t("nu.goOnlineToSearch") : t("nu.searchPlaceholder")}
                 ariaLabel={t("nu.searchLabel")}
-                className="w-[300px]"
+                className="w-[300px] max-w-full"
               />
             ) : nu.bookmarks.length > 0 ? (
               <>
@@ -129,11 +124,11 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
               </>
             ) : null}
           </div>
-        </div>
+        </PageToolbar>
       )}
 
-      <div className="flex-1 overflow-y-auto animate-view-enter">
-        <div className="mx-auto max-w-[860px] px-6 py-5">
+      <div className={pageScroll}>
+        <div className={pageColumn}>
           {page ? (
             <SeriesPage state={state} coverBaseUrl={coverBaseUrl} />
           ) : nu.tab === "SEARCH" ? (
@@ -147,7 +142,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                   <EmptyState
                     icon={Search}
                     title={t("nu.searchLabel")}
-                    subtitle={state.offline ? t("nu.searchOfflineHint") : t("nu.searchHint")}
+                    subtitle={state.offline ? t("nu.searchOfflineHint") : undefined}
                   />
                 )
               )}
@@ -155,7 +150,7 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
           ) : nu.bookmarks.length === 0 ? (
             <EmptyState icon={Bookmark} title={t("nu.nothingSaved")} subtitle={t("nu.nothingSavedHint")} />
           ) : bookmarks.length === 0 ? (
-            <p className="py-3 text-[13px] text-[var(--text-secondary)]">{t("nu.noSavedMatch", { query: bookmarkQuery })}</p>
+            <p className="py-3 text-body text-muted-foreground">{t("nu.noSavedMatch", { query: bookmarkQuery })}</p>
           ) : (
             <ul className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-4">
               {bookmarks.map((b) => (
@@ -167,18 +162,17 @@ export function NovelUpdatesView({ state, coverBaseUrl }: { state: ReaderState; 
                     title={state.offline ? t("nu.goOnlineToOpen") : b.title}
                     className="block w-full text-start disabled:cursor-default"
                   >
-                    <div className="aspect-[2/3] overflow-hidden rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                    <div className="aspect-[2/3] overflow-hidden rounded-surface bg-surface">
                       <CoverImage src={coverUrl(coverBaseUrl, b.coverUrl)} alt={b.title} />
                     </div>
-                    <div className="mt-1.5 line-clamp-2 text-[12.5px] font-medium text-[var(--text-primary)]">{b.title}</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">{t("nu.savedOn", { date: new Date(b.addedAt).toLocaleDateString(lang) })}</div>
+                    <div className="mt-2 line-clamp-2 text-meta font-medium text-foreground">{b.title}</div>
                   </button>
                   <button
                     type="button"
                     title={t("nu.removeFromSaved")}
                     aria-label={t("nu.removeNamedFromSaved", { title: b.title })}
                     onClick={() => void rpc("nuRemoveBookmark", { slug: b.slug }).catch(() => {})}
-                    className="absolute end-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 text-white opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
+                    className="absolute end-1.5 top-1.5 flex size-7 items-center justify-center rounded-full bg-black/75 text-white opacity-0 transition-opacity focus:opacity-100 group-hover:opacity-100"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -199,7 +193,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
   const [linking, setLinking] = useState(false);
   if (page.loading) {
     return (
-      <p role="status" className="flex items-center gap-2 py-6 text-[13px] text-[var(--text-secondary)]">
+      <p role="status" className="flex items-center gap-2 py-6 text-body text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" />
         {t("nu.loadingSeries")}
       </p>
@@ -207,12 +201,11 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
   }
   if (!page.series) {
     return (
-      <div className="flex flex-wrap items-center gap-2 py-6 text-[13px]">
-        <span role="alert" className="me-auto text-[var(--danger)]">{page.error}</span>
-        <button type="button" className={pillClass} disabled={state.offline} onClick={() => openSeries(page.slug)}>
-          <RefreshCw className="h-3.5 w-3.5" />
+      <div className="flex flex-wrap items-center gap-2 py-6 text-body">
+        <span role="alert" className="me-auto text-destructive">{page.error}</span>
+        <Button disabled={state.offline} onClick={() => openSeries(page.slug)}>
           {t("common.retry")}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -222,37 +215,28 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
   return (
     <div>
       <div className="flex flex-col gap-6 sm:flex-row">
-        <div className="h-[228px] w-[152px] shrink-0 overflow-hidden rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-md">
+        <div className="h-[228px] w-[152px] shrink-0 overflow-hidden rounded-surface bg-surface">
           <CoverImage src={coverUrl(coverBaseUrl, series.coverUrl)} alt={series.title} iconClassName="h-8 w-8 opacity-40" loading="eager" />
         </div>
         <div className="min-w-0 flex-1">
-          <h1 className="select-text text-[22px] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">{series.title}</h1>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
-            <RatingBadge rating={series.rating} votes={series.ratingVotes} />
-            {series.authors.length > 0 && <span>{series.authors.join(" · ")}</span>}
-            {series.type && <span>{series.type}</span>}
+          <h1 className="select-text text-display font-semibold tracking-[-0.015em]">{series.title}</h1>
+          <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-body text-muted-foreground">
+            <Rating rating={series.rating} votes={series.ratingVotes} />
+            {series.authors.length > 0 && <span>{series.authors.join(", ")}</span>}
           </div>
-          {series.genres.length > 0 && (
-            <div className="mt-3">
-              <Chips items={series.genres} tone="accent" />
-            </div>
-          )}
           <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" className={pillClass} onClick={() => toggleBookmark(series, saved)}>
-              {saved ? <BookmarkCheck className="h-3.5 w-3.5 text-[var(--accent)]" /> : <Bookmark className="h-3.5 w-3.5" />}
-              {saved ? t("nu.savedState") : t("nu.save")}
-            </button>
-            <button type="button" className={pillClass} onClick={() => setLinking(true)}>
-              <Link2 className="h-3.5 w-3.5" />
+            <Button onClick={() => toggleBookmark(series, saved)}>
+              {saved ? t("nu.removeFromSaved") : t("nu.save")}
+            </Button>
+            <Button onClick={() => setLinking(true)}>
               {t("nu.linkToLibrary")}
-            </button>
-            <button type="button" className={pillClass} onClick={() => openOnNovelUpdates(series.url)}>
-              <ExternalLink className="h-3.5 w-3.5" />
+            </Button>
+            <Button onClick={() => openOnNovelUpdates(series.url)}>
               {t("common.openInBrowser")}
-            </button>
+            </Button>
           </div>
           {linked.length > 0 && (
-            <div className="mt-3 text-[12px] text-[var(--text-secondary)]">
+            <div className="mt-3 text-body text-muted-foreground">
               <Slotted
                 render={(marker) => t("nu.linkedTo", { title: marker })}
                 slot={linked.map((b, i) => (
@@ -260,7 +244,7 @@ function SeriesPage({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl:
                     {i > 0 && ", "}
                     <button
                       type="button"
-                      className="font-medium text-[var(--accent)] hover:underline"
+                      className="text-accent hover:underline"
                       onClick={() => void rpc("openSaved", { sourceId: b.sourceId, novelUrl: b.novelUrl, origin: "NOVEL_UPDATES" }).catch(() => {})}
                     >
                       {b.novel.title}
@@ -326,10 +310,10 @@ function LibraryPicker({
         onChange={(e) => setQuery(e.target.value)}
         placeholder={t("nu.filterLibrary")}
         aria-label={t("nu.filterLibrary")}
-        className="h-9 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[13px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
+        className={cn(textField, "w-full")}
       />
-      <ul className="mt-3 flex max-h-[400px] flex-col gap-1 overflow-y-auto">
-        {novels.length === 0 && <li className="py-3 text-[13px] text-[var(--text-secondary)]">{t("nu.noLibraryMatch")}</li>}
+      <ul className="-mx-3 mt-3 flex max-h-[400px] flex-col overflow-y-auto">
+        {novels.length === 0 && <li className="px-3 py-3 text-body text-muted-foreground">{t("nu.noLibraryMatch")}</li>}
         {novels.map((b) => {
           const current = linkFor(nu.links, b.sourceId, b.novelUrl);
           const here = current?.slug === series.slug;
@@ -342,28 +326,18 @@ function LibraryPicker({
                     ? void rpc("nuUnlink", { sourceId: b.sourceId, novelUrl: b.novelUrl }).catch(() => {})
                     : link(b)
                 }
-                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-[var(--row-hover)]"
+                className="flex w-full cursor-default items-center gap-3 rounded-control px-3 py-1.5 text-start transition-colors hover:bg-highlight"
               >
-                <div className="h-[54px] w-[38px] shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+                <div className="h-[54px] w-[38px] shrink-0 overflow-hidden rounded-control bg-surface">
                   <CoverImage src={coverUrl(coverBaseUrl, b.novel.thumbnailUrl)} alt={b.novel.title} iconClassName="h-4 w-4 opacity-40" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">{b.novel.title}</div>
+                  <div className="truncate text-body font-medium text-foreground">{b.novel.title}</div>
                   {current && !here && (
-                    <div className="truncate text-[11.5px] text-[var(--text-muted)]">{t("nu.linkedTo", { title: current.title ?? current.slug })}</div>
+                    <div className="truncate text-meta text-muted-foreground">{t("nu.linkedTo", { title: current.title ?? current.slug })}</div>
                   )}
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-1 text-[12px] font-medium text-[var(--accent)]">
-                  {here ? (
-                    <>
-                      <Link2Off className="h-3.5 w-3.5" /> {t("nu.unlink")}
-                    </>
-                  ) : (
-                    <>
-                      <Newspaper className="h-3.5 w-3.5" /> {t("nu.link")}
-                    </>
-                  )}
-                </span>
+                <span className="shrink-0 text-meta font-medium text-accent">{here ? t("nu.unlink") : t("nu.link")}</span>
               </button>
             </li>
           );

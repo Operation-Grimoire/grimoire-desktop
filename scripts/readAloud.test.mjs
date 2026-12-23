@@ -720,7 +720,7 @@ test("empty accounts need a new voice, while nonempty accounts can select a non-
     await settle();
   }
   assert.match(messages[0], /Add a voice to your ElevenLabs account/);
-  assert.match(messages[1], /pick one in/);
+  assert.match(messages[1], /Pick one in/);
 });
 
 function mockCloudAudio(ctx) {

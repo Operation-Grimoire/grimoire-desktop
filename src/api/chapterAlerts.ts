@@ -10,7 +10,7 @@ function countText(a: ChapterAlert): string {
   const parts: string[] = [];
   if (a.readable > 0) parts.push(`${a.readable} new chapter${a.readable === 1 ? "" : "s"}`);
   if (a.locked > 0) parts.push(`${a.locked} locked`);
-  return parts.join(" · ");
+  return parts.join(", ");
 }
 
 let permission: Promise<boolean> | null = null;

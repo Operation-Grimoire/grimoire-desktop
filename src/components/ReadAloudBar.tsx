@@ -1,13 +1,14 @@
 import { speechError } from "../utils/cloudSpeech";
 import { SpeechSelect } from "./SpeechControls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Headphones, Minus, Pause, Play, Plus, Settings2, SkipBack, SkipForward, Square, Volume2, X } from "lucide-react";
+import { Minus, Pause, Play, Plus, Settings2, SkipBack, SkipForward, Square, Volume2, X } from "lucide-react";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { readAloud, toggleVoicePreview, useReadAloud, useSpeechVoices } from "../utils/readAloudRuntime";
 import { clampPitch, TTS_PITCH, CLOUD_RATES, TTS_RATES, voicePatch } from "../utils/readAloudVoices";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { useToast } from "./Toast";
 import { VoiceSelect } from "./VoiceSelect";
+import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Slider } from "@/components/ui/slider";
@@ -59,9 +60,8 @@ export function ReadAloudBar({ lang }: { lang: string }) {
     <div
       role="region"
       aria-label={t("readAloud.controls")}
-      className="fixed bottom-5 start-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-dialog border border-border-strong bg-popover py-1.5 ps-3.5 pe-2 text-meta text-popover-foreground shadow-popover animate-pop-in rtl:translate-x-1/2"
+      className="fixed bottom-5 start-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-dialog border border-border-strong bg-popover px-2 py-1.5 text-meta text-popover-foreground shadow-popover animate-pop-in rtl:translate-x-1/2"
     >
-      <Headphones className="size-4 shrink-0 text-accent" />
       <div className="flex items-center gap-0.5">
         <IconButton
           size="sm"
@@ -154,11 +154,10 @@ export function ReadAloudBar({ lang }: { lang: string }) {
           aria-label={t("readAloud.options")}
           className="flex max-h-[var(--radix-popover-content-available-height)] w-[300px] flex-col gap-4 overflow-y-auto p-4"
         >
-          <div className="-mx-4 -my-2">
-            <SpeechSelect />
-            {cloud && <SpeechSelect model />}
+          <div>
+            <SpeechSelect className="w-[150px]" />
+            {cloud && <SpeechSelect model className="w-[150px]" />}
           </div>
-          {cloud && <p className="text-caption text-muted-foreground">{t("readAloud.cloudSummary")}</p>}
           {voiceError && <p className="text-meta text-muted-foreground">{speechError(voiceError)}</p>}
           <SliderRow
             label={t("readAloud.speed")}
@@ -224,61 +223,49 @@ function SliderRow({ label, value, slider }: { label: string; value: string; sli
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between text-meta">
         <span className="text-muted-foreground">{label}</span>
-        <span className="font-medium tabular-nums text-foreground">{value}</span>
+        <span className="tabular-nums text-foreground">{value}</span>
       </div>
       {slider}
     </div>
   );
 }
 
-export function PitchControls({
-  value,
-  onChange,
-  buttonClass,
-}: {
-  value: number;
-  onChange: (pitch: number) => void;
-  buttonClass: string;
-}) {
+export function PitchControls({ value, onChange }: { value: number; onChange: (pitch: number) => void }) {
   const { t } = useI18n();
   return (
-    <div className="flex items-center gap-1.5">
-      <button
-        type="button"
-        aria-label={t("readAloud.decreasePitch")}
+    <div className="flex items-center gap-0.5">
+      <IconButton
+        label={t("readAloud.decreasePitch")}
         disabled={value <= TTS_PITCH.min}
         onClick={() => onChange(clampPitch(value - TTS_PITCH.step))}
-        className={buttonClass}
       >
-        <Minus className="h-3 w-3" />
-      </button>
-      <span className="w-12 text-center text-[12.5px] font-medium tabular-nums">{value.toFixed(2)}×</span>
-      <button
-        type="button"
-        aria-label={t("readAloud.increasePitch")}
+        <Minus />
+      </IconButton>
+      <span className="w-12 text-center text-body tabular-nums">{value.toFixed(2)}×</span>
+      <IconButton
+        label={t("readAloud.increasePitch")}
         disabled={value >= TTS_PITCH.max}
         onClick={() => onChange(clampPitch(value + TTS_PITCH.step))}
-        className={buttonClass}
       >
-        <Plus className="h-3 w-3" />
-      </button>
+        <Plus />
+      </IconButton>
     </div>
   );
 }
 
+/** Plays a sample of the voice. With [name] it is an icon beside that voice's picker. */
 export function PreviewButton({ active, onClick, name }: { active: boolean; onClick: () => void; name?: string }) {
   const { t } = useI18n();
   const text = active ? t("readAloud.stopPreview") : t("readAloud.previewVoice");
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={name ? t("readAloud.namedAction", { action: text, name }) : undefined}
-
-      className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-    >
-      {active ? <Square className="h-3 w-3 fill-current" /> : <Volume2 className="h-3.5 w-3.5" />}
+  const icon = active ? <Square className="size-3 fill-current" /> : <Volume2 />;
+  return name ? (
+    <IconButton label={t("readAloud.namedAction", { action: text, name })} tooltip={text} onClick={onClick}>
+      {icon}
+    </IconButton>
+  ) : (
+    <Button onClick={onClick}>
+      {icon}
       {text}
-    </button>
+    </Button>
   );
 }

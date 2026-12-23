@@ -96,11 +96,11 @@ export function filterBookmarks(bookmarks: NuBookmark[], query: string, sort: Bo
   }
 }
 
-/** "4.1 / 5 · 2,345 votes", or null without a rating. */
+/** "4.1 / 5 (2,345 votes)", or null without a rating. */
 export function formatRating(rating: number | null, votes?: number | null): string | null {
   if (rating == null || !Number.isFinite(rating)) return null;
   const base = `${rating.toLocaleString(currentLang(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} / 5`;
-  return votes != null && votes > 0 ? `${base} · ${t("nu.votes", { count: votes })}` : base;
+  return votes != null && votes > 0 ? `${base} (${t("nu.votes", { count: votes })})` : base;
 }
 
 /** The label/value rows of a series' details, as Android's series screen lists them; empty values are left out. */
@@ -109,15 +109,14 @@ export function seriesFacts(series: NuSeries): [string, string][] {
   const rows: [string, string | null][] = [
     [t("nu.factType"), series.type],
     [t("nu.factLanguage"), series.language],
-    [t("detail.fieldAuthor"), series.authors.join(" · ") || null],
-    [t("nu.factArtist"), series.artists.join(" · ") || null],
+    [t("nu.factArtist"), series.artists.join(", ") || null],
     [t("nu.factYear"), series.year],
     [t("nu.factStatusInOrigin"), series.status],
     [t("nu.factReleaseFrequency"), series.releaseFrequency],
     [t("nu.factLicensed"), yesNo(series.licensed)],
     [t("nu.factCompletelyTranslated"), yesNo(series.completelyTranslated)],
-    [t("nu.factOriginalPublisher"), series.originalPublishers.join(" · ") || null],
-    [t("nu.factEnglishPublisher"), series.englishPublishers.join(" · ") || null],
+    [t("nu.factOriginalPublisher"), series.originalPublishers.join(", ") || null],
+    [t("nu.factEnglishPublisher"), series.englishPublishers.join(", ") || null],
     [t("nu.factReadingLists"), series.readingListCount == null ? null : series.readingListCount.toLocaleString(currentLang())],
   ];
   return rows.filter((r): r is [string, string] => r[1] != null && r[1].trim() !== "");

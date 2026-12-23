@@ -21,7 +21,7 @@ export function SortTrigger({
   return (
     <Button variant="control" {...props}>
       <Direction className="text-muted-foreground" />
-      <span className="max-w-[140px] truncate">{label}</span>
+      <span className="max-w-[140px] truncate max-[1000px]:hidden">{label}</span>
       <ChevronDown className={controlIndicator} />
     </Button>
   );

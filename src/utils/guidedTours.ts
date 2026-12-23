@@ -17,7 +17,6 @@ export interface TourStep {
 export interface GuidedTour {
   id: string;
   title: MessageKey;
-  description: MessageKey;
   /** Bump to offer an updated tour again to people who finished an older one. */
   version: number;
   /** The screen the tour runs on, or null for anywhere with the sidebar. */
@@ -31,7 +30,6 @@ export const GUIDED_TOURS: GuidedTour[] = [
   {
     id: "welcome",
     title: "tours.welcome.title",
-    description: "tours.welcome.description",
     version: 1,
     view: null,
     steps: [
@@ -47,7 +45,6 @@ export const GUIDED_TOURS: GuidedTour[] = [
   {
     id: "library",
     title: "tours.library.title",
-    description: "tours.library.description",
     version: 1,
     view: "LIBRARY",
     steps: [
@@ -62,7 +59,6 @@ export const GUIDED_TOURS: GuidedTour[] = [
   {
     id: "browse",
     title: "tours.browse.title",
-    description: "tours.browse.description",
     version: 1,
     view: "BROWSE",
     steps: [
@@ -75,7 +71,6 @@ export const GUIDED_TOURS: GuidedTour[] = [
   {
     id: "reader",
     title: "tours.reader.title",
-    description: "tours.reader.description",
     version: 1,
     view: "READER",
     hint: "tours.reader.hint",

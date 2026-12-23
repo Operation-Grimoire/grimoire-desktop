@@ -138,7 +138,7 @@ export function SourcePicker({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[300px] flex-col p-0" onOpenAutoFocus={(e) => e.preventDefault()}>
-        <div className="flex items-center gap-2 border-b border-border px-3 transition-colors focus-within:border-ring focus-within:bg-highlight/40">
+        <div className="m-1 mb-0 flex items-center gap-2 rounded-control bg-highlight px-2.5">
           <Search className="size-3.5 shrink-0 text-faint" />
           <input
             autoFocus
@@ -154,14 +154,14 @@ export function SourcePicker({
             }}
             onKeyDown={onKeyDown}
             placeholder={t("browse.searchSources")}
-            className="h-10 min-w-0 flex-1 bg-transparent text-body text-foreground outline-none placeholder:text-faint"
+            className="h-8 min-w-0 flex-1 bg-transparent text-body text-foreground outline-none placeholder:text-faint"
           />
         </div>
         <div ref={listRef} id={listId} role="listbox" aria-label={t("browse.selectSource")} className="max-h-[360px] overflow-y-auto p-1">
           {showAll && option(ALL_SOURCES, t("browse.allSources"), <AllIcon />)}
           {sections.map((group) => (
             <div key={group.key} role="group" aria-label={group.label} className="mt-1">
-              <div className="px-2 pb-1 pt-1.5 text-caption font-semibold uppercase tracking-wider text-faint">{group.label}</div>
+              <div className="px-2 pb-1 pt-2 text-meta font-semibold text-muted-foreground">{group.label}</div>
               {group.sources.map((s) =>
                 option(
                   s.sourceId,
@@ -177,7 +177,7 @@ export function SourcePicker({
           )}
         </div>
         {hiddenCount > 0 && (
-          <p className="border-t border-border px-3 py-2 text-caption text-faint">
+          <p className="px-3 pt-1 pb-2.5 text-meta text-muted-foreground">
             {t("browse.hiddenByLanguage", { count: hiddenCount })}
           </p>
         )}
@@ -201,8 +201,8 @@ function SourceIcon({ source, src }: { source: BrowseSource; src: string | null 
     return <img src={src} alt="" onError={() => setFailed(true)} className="size-5 shrink-0 rounded-[5px] object-cover" />;
   }
   return (
-    <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-highlight text-[9px] font-semibold uppercase text-muted-foreground">
-      {source.lang.slice(0, 2)}
+    <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-highlight text-[9px] font-semibold text-muted-foreground">
+      {source.lang.slice(0, 2).toUpperCase()}
     </span>
   );
 }

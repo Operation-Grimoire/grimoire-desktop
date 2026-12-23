@@ -60,7 +60,7 @@ export function ModalDialog({
             widthClass,
           )}
         >
-          <div className="flex items-center justify-between gap-3 border-b border-border px-5 py-3.5">
+          <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
             <DialogPrimitive.Title className="text-title font-semibold text-foreground">{title}</DialogPrimitive.Title>
             <DialogPrimitive.Close
               aria-label={t("common.closeNamed", { name: title })}
@@ -70,10 +70,10 @@ export function ModalDialog({
             </DialogPrimitive.Close>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5">{children}</div>
+          <div className="flex-1 overflow-y-auto px-5 pb-5">{children}</div>
 
           {footer && (
-            <div className="flex items-center justify-between border-t border-border px-5 py-3.5">{footer}</div>
+            <div className="flex items-center justify-between px-5 pb-4">{footer}</div>
           )}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>

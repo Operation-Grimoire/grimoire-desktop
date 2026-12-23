@@ -45,7 +45,7 @@ export function VoiceSelect({
           { value: "", label: t("readAloud.defaultVoice") },
           ...voices.map(v => ({
             value: v.voiceURI,
-            label: v.community ? `${v.name} · ${t("readAloud.community")}` : v.name,
+            label: v.community ? `${v.name} (${t("readAloud.community")})` : v.name,
           })),
         ]}
       />

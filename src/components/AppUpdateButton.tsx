@@ -4,6 +4,7 @@ import type { AppUpdate } from "../api/appUpdate";
 import { shouldOfferUpdate } from "../utils/appUpdateChannel";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { t as translate, useI18n, type Translate } from "../i18n";
+import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "./ConfirmDialog";
 
 export function updateProgressLabel(update: AppUpdate, t: Translate = translate): string {
@@ -37,15 +38,15 @@ export function AppUpdateButton({
       : t("appUpdate.updateGrimoire");
   const Icon = working ? Loader2 : CircleArrowUp;
   const layout = {
-    sidebar: "mb-2.5 w-full gap-2 rounded-lg px-2.5 py-2 text-left text-[12px]",
-    "sidebar-compact": "mb-2.5 h-9 w-full justify-center rounded-lg",
-    pill: "h-8 justify-center gap-1.5 rounded-full px-3.5 text-[12px]",
+    sidebar: "mb-2 w-full justify-start gap-2.5 px-2.5",
+    "sidebar-compact": "mb-2 w-full px-0",
+    pill: "",
   }[variant];
 
   return (
     <>
-      <button
-        type="button"
+      <Button
+        variant="primary"
         // Not `disabled`: the dialog returns keyboard focus here as the download starts.
         aria-disabled={working}
         title={working ? label : t("appUpdate.updateTo", { version: update.availableVersion })}
@@ -53,11 +54,11 @@ export function AppUpdateButton({
         onClick={() => {
           if (!working) setConfirming(true);
         }}
-        className={`flex shrink-0 items-center bg-[var(--accent)] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 aria-disabled:cursor-default aria-disabled:opacity-70 ${layout}`}
+        className={`aria-disabled:opacity-70 ${layout}`}
       >
-        <Icon className={`h-3.5 w-3.5 shrink-0 ${working ? "animate-spin" : ""}`} />
+        <Icon className={working ? "animate-spin" : undefined} />
         {variant !== "sidebar-compact" && <span className="truncate tabular-nums">{label}</span>}
-      </button>
+      </Button>
       {confirming && (
         <ConfirmDialog
           title={t("appUpdate.confirmTitle", { version: update.availableVersion })}
@@ -69,7 +70,6 @@ export function AppUpdateButton({
             skippable
               ? {
                   label: t("appUpdate.skipVersion"),
-
                   onClick: () => {
                     setConfirming(false);
                     updatePrefs({ skippedUpdateVersion: update.availableVersion ?? "" });

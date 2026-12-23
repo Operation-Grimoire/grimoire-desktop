@@ -5,18 +5,22 @@ import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { readAloud, refreshVoices, speechRpc } from "../utils/readAloudRuntime";
 import { CLOUD_MODELS, type EnginePrefs } from "../utils/readAloudVoices";
 import { OptionSelect } from "./OptionSelect";
+import { SettingRow } from "./SettingRow";
 import { Button } from "./ui/button";
+import { textField } from "./page";
 
-export function SpeechSelect({ model = false }: { model?: boolean }) {
+export function SpeechSelect({ model = false, className = "w-[220px]" }: { model?: boolean; className?: string }) {
   const { t } = useI18n();
   const [prefs, update] = useDesktopPrefs();
   const label = model ? t("readAloud.model") : t("readAloud.engine");
   return (
-    <div className="flex items-center justify-between gap-2 px-4 py-3 text-body font-medium">
-      <span>{label}</span>
+    <SettingRow
+      title={label}
+      hint={model ? undefined : prefs.ttsEngine === "elevenLabs" ? t("readAloud.cloudSummary") : t("readAloud.sectionDescription")}
+    >
       <OptionSelect
         label={label}
-        className="w-[150px]"
+        className={className}
         value={model ? prefs.cloudModel : prefs.ttsEngine}
         options={model ? Object.entries(CLOUD_MODELS).map(([value, label]) => ({ value, label })) : [
           { value: "system", label: t("theme.system") },
@@ -26,7 +30,7 @@ export function SpeechSelect({ model = false }: { model?: boolean }) {
           ? { cloudModel: value as EnginePrefs["cloudModel"] }
           : { ttsEngine: value as EnginePrefs["ttsEngine"] })}
       />
-    </div>
+    </SettingRow>
   );
 }
 
@@ -69,7 +73,7 @@ export function SpeechKey() {
   }
 
   return (
-    <div className="space-y-2 px-4 py-3">
+    <div className="space-y-1.5 py-1.5">
       <div className="flex items-center justify-between gap-2 text-body font-medium">
         <label htmlFor="speech-key">{t("readAloud.apiKey")}</label>
         <span role="status" className="text-meta text-muted-foreground">
@@ -79,10 +83,10 @@ export function SpeechKey() {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input id="speech-key" ref={input} type="password" autoComplete="off" spellCheck={false}
-          className="h-8 min-w-24 flex-1 rounded-control border border-border bg-background px-3 text-body"
+          className={`min-w-24 flex-1 ${textField}`}
           maxLength={512} disabled={busy} placeholder={saved ? "••••••••" : ""}
           onChange={e => setEdited(!!e.target.value.trim())} />
-        <Button variant="primary" disabled={busy || !edited} onClick={() => run("elevenLabsSet")}>{t("common.save")}</Button>
+        <Button disabled={busy || !edited} onClick={() => run("elevenLabsSet")}>{t("common.save")}</Button>
         <Button disabled={busy || !saved || edited} onClick={() => run("elevenLabsTest")}>{t("readAloud.test")}</Button>
         <Button variant="ghost" disabled={busy || !saved} onClick={() => run("elevenLabsClear")}>{t("common.remove")}</Button>
       </div>

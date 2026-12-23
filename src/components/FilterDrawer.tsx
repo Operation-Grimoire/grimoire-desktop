@@ -1,18 +1,12 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import {
-  ArrowDown,
-  ArrowUp,
-  Check,
-  ChevronRight,
-  Loader2,
-  Minus,
-  RotateCcw,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronRight, Loader2, Minus } from "lucide-react";
 import type { BrowseFilters, FilterEntry, FilterState, SortValue } from "../api/types";
 import { rpc } from "../api/client";
 import { useI18n, type MessageKey } from "../i18n";
 import { OptionSelect } from "./OptionSelect";
+import { textField } from "./page";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -95,25 +89,21 @@ export function FilterDrawer({
     <Sheet open onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="end" aria-describedby={undefined} className="gap-0">
         <SheetHeader>
-          <SheetTitle className="flex items-center gap-2">
-            <SlidersHorizontal className="size-4 text-accent" />
-            {t("filters.title")}
-          </SheetTitle>
+          <SheetTitle>{t("filters.title")}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 overflow-y-auto px-5 py-4">
+        <div className="flex-1 overflow-y-auto p-4">
           {filters.status !== "READY" && filters.status !== "LOADED" && (
-            <div className="mb-4 rounded-surface border border-border bg-surface/60 px-4 py-3 text-meta text-muted-foreground">
+            <div className="mb-6 text-body text-muted-foreground">
               {filters.status === "ERROR" ? (
                 <p className="text-destructive">{t("filters.loadError", { error: filters.error ?? "" })}</p>
               ) : (
                 <p>{t("filters.needLoad")}</p>
               )}
               <Button
-                variant="primary"
                 disabled={filters.status === "LOADING" || busy}
                 onClick={() => void rpc("loadFilterOptions").catch(() => {})}
-                className="mt-2.5 rounded-full"
+                className="mt-2"
               >
                 {filters.status === "LOADING" && <Loader2 className="animate-spin" />}
                 {filters.status === "LOADING" ? t("filters.loadingOptions") : filters.status === "ERROR" ? t("common.tryAgain") : t("filters.loadOptions")}
@@ -128,7 +118,6 @@ export function FilterDrawer({
                 type="text"
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder={t("filters.optional")}
                 className={INPUT}
               />
             </label>
@@ -144,18 +133,15 @@ export function FilterDrawer({
         <SheetFooter className="justify-between">
           <Button
             variant="ghost"
-            size="lg"
             disabled={!canApply || (changed === 0 && (!filters.searchWithFilters || text.trim().length === 0))}
             onClick={() => {
               setDrafts(toDraft(filters.entries, "default"));
               if (filters.searchWithFilters) setText("");
             }}
-            className="rounded-full"
           >
-            <RotateCcw />
             {t("filters.reset")}
           </Button>
-          <Button variant="primary" size="lg" disabled={!canApply || busy} onClick={apply} className="rounded-full px-5">
+          <Button variant="primary" disabled={!canApply || busy} onClick={apply}>
             {changed > 0 ? t("filters.applyCount", { count: changed }) : t("common.apply")}
           </Button>
         </SheetFooter>
@@ -164,8 +150,7 @@ export function FilterDrawer({
   );
 }
 
-const INPUT =
-  "mt-1 h-9 w-full rounded-control border border-input bg-surface px-3 text-body text-foreground outline-none focus:border-ring";
+const INPUT = cn(textField, "mt-1 w-full");
 
 function FilterControl({
   entry,
@@ -182,10 +167,10 @@ function FilterControl({
   switch (entry.kind) {
     case "HEADER":
       return (
-        <h3 className="pt-1 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">{entry.name}</h3>
+        <h3 className="pt-3 text-body font-semibold text-foreground">{entry.name}</h3>
       );
     case "SEPARATOR":
-      return <hr className="border-[var(--border-hairline)]" />;
+      return <div className="h-2" />;
     case "TEXT":
       return (
         <label className="block">
@@ -250,21 +235,21 @@ function TriStateRow({ label, value, onChange }: { label: string; value: number;
       type="button"
       aria-label={`${label}: ${t(TRISTATE_LABEL[value] ?? "filters.any")}`}
       onClick={() => onChange((value + 1) % 3)}
-      className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-start text-[13px] transition-colors hover:bg-[var(--row-hover)]"
+      className="flex w-full items-center gap-2.5 cursor-default rounded-control px-1.5 py-1 text-start text-body transition-colors hover:bg-highlight"
     >
       <span
         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
           value === 1
-            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+            ? "border-accent bg-accent text-accent-foreground"
             : value === 2
-              ? "border-[var(--danger)] bg-[var(--danger)] text-[var(--danger-fg)]"
-              : "border-[var(--border-strong)]"
+              ? "border-destructive bg-destructive text-[var(--danger-fg)]"
+              : "border-border-strong"
         }`}
       >
         {value === 1 && <Check className="h-3 w-3" strokeWidth={3} />}
         {value === 2 && <Minus className="h-3 w-3" strokeWidth={3} />}
       </span>
-      <span className={value === 2 ? "text-[var(--text-secondary)] line-through" : "text-[var(--text-primary)]"}>
+      <span className={value === 2 ? "text-muted-foreground line-through" : "text-foreground"}>
         {label}
       </span>
     </button>
@@ -284,7 +269,7 @@ function SortControl({
   const { t } = useI18n();
   return (
     <div>
-      <div className="mb-1 text-[12px] font-medium text-[var(--text-secondary)]">{entry.name}</div>
+      <div className="mb-1 text-meta font-medium text-muted-foreground">{entry.name}</div>
       <div className="space-y-0.5">
         {entry.values.map((label, i) => {
           const selected = value?.index === i;
@@ -296,8 +281,8 @@ function SortControl({
               aria-pressed={selected}
               aria-label={selected ? `${label}, ${value?.ascending ? t("filters.ascending") : t("filters.descending")}` : label}
               onClick={() => onChange(selected ? { index: i, ascending: !value!.ascending } : { index: i, ascending: false })}
-              className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-start text-[13px] transition-colors hover:bg-[var(--row-hover)] ${
-                selected ? "font-medium text-[var(--accent)]" : "text-[var(--text-primary)]"
+              className={`flex w-full items-center justify-between cursor-default rounded-control px-1.5 py-1 text-start text-body transition-colors hover:bg-highlight ${
+                selected ? "text-accent" : "text-foreground"
               }`}
             >
               {label}
@@ -328,25 +313,23 @@ function GroupControl({
   const term = needle.trim().toLowerCase();
 
   return (
-    <div className="rounded-xl border border-[var(--border-hairline)]">
+    <div>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-start text-[13px] font-medium text-[var(--text-primary)]"
+        className="flex w-full items-center justify-between gap-2 cursor-default rounded-control px-1.5 py-1.5 text-start text-body font-semibold text-foreground hover:bg-highlight"
       >
         <span className="flex items-center gap-1.5">
-          <ChevronRight className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform rtl:-scale-x-100 ${open ? "rotate-90" : ""}`} />
+          <ChevronRight className={`h-3.5 w-3.5 text-faint transition-transform ${open ? "rotate-90" : "rtl:-scale-x-100"}`} />
           {entry.name}
         </span>
         {active > 0 && (
-          <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent)]">
-            {active}
-          </span>
+          <Badge variant="accent">{active}</Badge>
         )}
       </button>
       {open && (
-        <div className="border-t border-[var(--border-hairline)] px-2 py-2">
+        <div className="ps-5 pt-1">
           {entry.children.length > SEARCHABLE_GROUP && (
             <input
               type="search"
@@ -355,7 +338,7 @@ function GroupControl({
               onChange={(e) => setNeedle(e.target.value)}
               placeholder={t("filters.findInPlaceholder", { name: entry.name.toLowerCase() })}
 
-              className="mb-1.5 h-8 w-full rounded-control border border-input bg-surface px-2.5 text-meta text-foreground outline-none focus:border-ring"
+              className={cn(textField, "mb-1.5 w-full")}
             />
           )}
           <div className="space-y-0.5">

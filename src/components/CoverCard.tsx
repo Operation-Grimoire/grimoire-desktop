@@ -1,7 +1,11 @@
 import type { MouseEvent } from "react";
-import { Bookmark, Check, Cloud, Download, Eye, Lock, Play, Star } from "lucide-react";
+import { Check, Download, Eye, Lock, Play, Star } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
 import { CoverImage } from "./CoverImage";
+
+/** Every fact over a cover: readable on any artwork, in one shape. */
+const overlay = "flex h-5 items-center gap-0.5 rounded-control bg-black/75 px-1.5 text-caption font-medium text-white tabular-nums";
 
 interface CoverCardProps {
   title: string;
@@ -75,138 +79,107 @@ export function CoverCard({
               onQuickView();
             }))
         }
-        className="flex flex-col rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+        className="flex cursor-default flex-col rounded-surface text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
       >
         <div
-          className={`relative aspect-[2/3] w-full overflow-hidden rounded-xl border bg-[var(--bg-surface)] shadow-sm transition-transform duration-150 ease-out group-hover:-translate-y-0.5 group-active:scale-[0.985] ${
-            selected
-              ? "border-[var(--accent)] ring-2 ring-[var(--accent)]"
-              : "border-[var(--border-hairline)] group-hover:border-[var(--border-strong)]"
-          }`}
+          className={cn(
+            "relative aspect-[2/3] w-full overflow-hidden rounded-surface bg-surface",
+            selected && "ring-2 ring-accent",
+          )}
         >
           <CoverImage
             src={imageUrl}
             alt={title}
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
+            className="h-full w-full object-cover transition-[filter] duration-150 group-hover:brightness-110"
             iconClassName="h-8 w-8 stroke-[1.35] opacity-40"
           />
 
-          {/* Selection checkbox overlay */}
-          {selectable && (
+          {selectable ? (
             <span
               aria-hidden="true"
-              className={`absolute start-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-md border shadow-sm transition-colors ${
-                selected
-                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
-                  : "border-white/50 bg-black/55 text-transparent backdrop-blur-sm"
-              }`}
+              className={cn(
+                "absolute start-2 top-2 z-10 flex size-5 items-center justify-center rounded-control",
+                selected ? "bg-accent text-accent-foreground" : "bg-black/55 text-transparent ring-1 ring-white/60",
+              )}
             >
-              <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+              <Check className="size-3.5 stroke-[2.5]" />
             </span>
-          )}
-
-          {/* Top-left badges matching Android NovelCoverCard (unread + downloaded + inLibrary) */}
-          {!selectable && (
+          ) : (
             // Wraps rather than run under the rating or locked badge at the other end.
             <div
-              className={`absolute start-2 top-2 flex flex-wrap items-center gap-1 ${
-                typeof userRating === "number" || (showLockedBadge && lockedCount > 0) ? "end-12" : "end-2"
-              }`}
-            >
-              {inLibrary && (
-                <span className="flex items-center gap-0.5 rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs">
-                  <Bookmark className="h-2.5 w-2.5 fill-current" />
-                  {t("cover.inLibrary")}
-                </span>
+              className={cn(
+                "absolute start-2 top-2 flex flex-wrap items-center gap-1",
+                typeof userRating === "number" || (showLockedBadge && lockedCount > 0) ? "end-12" : "end-2",
               )}
+            >
+              {inLibrary && <span className={overlay}>{t("cover.inLibrary")}</span>}
               {typeof unreadCount === "number" && unreadCount > 0 && (
-                <span className="rounded-md bg-[var(--accent)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-fg)] shadow-xs tabular-nums">
-                  {unreadCount}
-                </span>
+                <span className={cn(overlay, "bg-accent text-accent-foreground")}>{unreadCount}</span>
               )}
               {downloadedCount > 0 && (
-                <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md tabular-nums">
-                  <Download className="h-2.5 w-2.5 text-[var(--accent)]" />
+                <span className={overlay}>
+                  <Download className="size-2.5" />
                   {downloadedCount}
                 </span>
               )}
-              {format && (
-                <span className="rounded-md bg-black/72 px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-md">
-                  {format}
-                </span>
-              )}
-              {cloudOnly && (
-                <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-md">
-                  <Cloud className="h-2.5 w-2.5 text-white/85" />
-                  {t("bookLocker.badge")}
-                </span>
-              )}
+              {format && <span className={overlay}>{format}</span>}
+              {cloudOnly && <span className={overlay}>{t("bookLocker.badge")}</span>}
             </div>
           )}
 
-          {/* Top-right stacked badges: rating, locked count (premium gold), or total chapters */}
           <div className="absolute end-2 top-2 flex flex-col items-end gap-1">
-            {typeof userRating === "number" ? (
-              <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-semibold text-[#f1c75b] backdrop-blur-md tabular-nums">
-                <Star className="h-2.5 w-2.5 fill-[#f1c75b]" />
+            {typeof userRating === "number" && (
+              <span className={overlay}>
+                <Star className="size-2.5 fill-[#f1c75b] text-[#f1c75b]" />
                 {userRating}
               </span>
-            ) : readableTotal > 0 &&
-              downloadedCount === 0 &&
-              !unreadCount ? (
-              <span className="rounded-md bg-black/65 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-md tabular-nums">
-                {t("cover.chapterShort", { count: readableTotal })}
-              </span>
-            ) : null}
+            )}
             {showLockedBadge && lockedCount > 0 && (
-              <span className="flex items-center gap-0.5 rounded-md bg-black/72 px-1.5 py-0.5 text-[10px] font-medium text-[#f1c75b] backdrop-blur-md tabular-nums">
-                <Lock className="h-2.5 w-2.5" />
+              <span className={overlay}>
+                <Lock className="size-2.5 text-[#f1c75b]" />
                 {lockedCount}
               </span>
             )}
           </div>
 
-          {/* Subtle bottom reading progress hairline when started */}
           {readPct > 0 && (
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[3px] bg-black/45">
-              <div
-                className="h-full bg-[var(--accent)] transition-[width] duration-200"
-                style={{ width: `${readPct}%` }}
-              />
+              <div className="h-full bg-accent transition-[width] duration-200" style={{ width: `${readPct}%` }} />
             </div>
           )}
         </div>
 
-        <span className="mt-2 line-clamp-2 text-[12.5px] font-medium leading-[1.35] text-[var(--text-primary)]/90 transition-colors group-hover:text-[var(--text-primary)]">
-          {title}
-        </span>
+        <span className="mt-2 line-clamp-2 text-meta font-medium text-foreground">{title}</span>
       </button>
 
-      {onQuickView && (
-        <button
-          type="button"
-          title={t("cover.quickView")}
-          aria-label={t("cover.quickViewOf", { title })}
-          onClick={onQuickView}
-          className="absolute end-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-black/72 text-white opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-150 hover:bg-black/88 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
-        >
-          <Eye className="h-4 w-4" />
-        </button>
-      )}
-
-      {/* Hover quick-resume Play button (sibling button so HTML stays valid) */}
-      {onQuickPlay && !selectable && (
-        <button
-          type="button"
-          title={t("cover.resume", { title })}
-          aria-label={t("cover.resume", { title })}
-
-          onClick={onQuickPlay}
-          className="absolute right-2.5 bottom-[46px] flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)] opacity-0 shadow-lg transition-all duration-150 hover:scale-105 focus-visible:opacity-100 group-hover:opacity-100"
-        >
-          <Play className="h-3.5 w-3.5 fill-current pl-0.5" />
-        </button>
-      )}
+      {/* Siblings of the card button, laid over its cover, so buttons never nest. */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 aspect-[2/3]">
+        {onQuickView && (
+          <button
+            type="button"
+            title={t("cover.quickView")}
+            aria-label={t("cover.quickViewOf", { title })}
+            onClick={onQuickView}
+            className={cn(hoverAction, "end-2 top-2 bg-black/75 text-white hover:bg-black/90")}
+          >
+            <Eye className="size-4" />
+          </button>
+        )}
+        {onQuickPlay && !selectable && (
+          <button
+            type="button"
+            title={t("cover.resume", { title })}
+            aria-label={t("cover.resume", { title })}
+            onClick={onQuickPlay}
+            className={cn(hoverAction, "end-2 bottom-2.5 bg-accent text-accent-foreground hover:bg-accent-strong")}
+          >
+            <Play className="size-3.5 fill-current ps-0.5" />
+          </button>
+        )}
+      </div>
     </div>
   );
 }
+
+const hoverAction =
+  "pointer-events-auto absolute flex size-8 cursor-default items-center justify-center rounded-full opacity-0 transition-opacity duration-150 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100";

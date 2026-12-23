@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pause, Play, RotateCcw, X } from "lucide-react";
+import { RotateCcw, X } from "lucide-react";
 import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
 import { useI18n } from "../i18n";
@@ -23,7 +23,6 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
   const counts = [
     queue.queued ? t("queue.queuedCount", { count: queue.queued }) : "",
     queue.failed ? t("queue.failedCount", { count: queue.failed }) : "",
-    queue.saved ? t("queue.savedCount", { count: queue.saved }) : "",
   ].filter(Boolean);
   const activeIds = queue.paused || state.offline ? [] : queue.activeIds ?? [queue.activeId];
   const items = queue.items.slice(0, 3);
@@ -31,12 +30,13 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-meta text-muted-foreground" aria-live="polite">
-          {[queue.paused ? t("queue.paused") : state.offline ? t("queue.offline") : "", ...counts].filter(Boolean).join(" · ") || t("queue.noneQueued")}
+        <p className="flex flex-wrap gap-x-3 text-meta text-muted-foreground" aria-live="polite">
+          {[queue.paused ? t("queue.paused") : state.offline ? t("queue.offline") : "", ...counts]
+            .filter(Boolean)
+            .map((part) => <span key={part}>{part}</span>)}
         </p>
         {(queue.queued > 0 || queue.paused) && (
           <Button size="sm" onClick={() => send("pauseDownloads", { paused: !queue.paused })}>
-            {queue.paused ? <Play /> : <Pause />}
             {queue.paused ? t("downloads.resume") : t("downloads.pause")}
           </Button>
         )}
@@ -44,12 +44,12 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
 
       {error && <p role="alert" className="text-meta text-destructive">{t("queue.updateError")}</p>}
       {items.length > 0 && (
-        <ul aria-label={t("queue.listAria")} className="divide-y divide-border rounded-surface border border-border bg-surface/55">
+        <ul aria-label={t("queue.listAria")} className="flex flex-col gap-2">
           {items.map((item) => {
             const failed = item.status === "FAILED";
             const active = activeIds.includes(item.id);
             return (
-              <li key={item.id} className="flex items-center gap-2 px-3 py-2">
+              <li key={item.id} className="flex items-center gap-1">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-meta font-medium">{item.chapterTitle}</div>
                   <div className="truncate text-caption text-muted-foreground">{item.bookTitle}</div>

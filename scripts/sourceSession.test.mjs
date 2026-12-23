@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { hasSourceSession, sessionSitesLabel, sitesToClear, sourceOptionLabel, sourcesOfPackage } from "../src/utils/sourceSession.ts";
+import { hasSourceSession, sessionSitesLabel, sitesToClear, sourcesOfPackage } from "../src/utils/sourceSession.ts";
 import { t } from "../src/i18n/runtime.ts";
 
 const web = (site) => ({ baseUrl: `https://${site}`, site, loginUrl: null, loginSuccessUrl: null });
@@ -23,11 +23,6 @@ test("a source is signed in only when the sidecar says its website holds cookies
   assert.equal(hasSourceSession(source("1", null, true)), false, "no website, nothing to sign in to");
   assert.equal(hasSourceSession(null), false);
   assert.equal(hasSourceSession(undefined), false);
-});
-
-test("the source picker marks sources with a live session and leaves the rest alone", () => {
-  assert.equal(sourceOptionLabel(source("1", "example.com", true), "Example (EN)"), "Example (EN) · session active");
-  assert.equal(sourceOptionLabel(source("1", "example.com", false), "Example"), "Example");
 });
 
 test("an extension's sources are found by package", () => {
@@ -67,5 +62,5 @@ test("Browse's header shows a session as a dot and a name, with the details in t
   for (const key of ["sourceSession.active", "sourceSession.signedInHint", "webMenu.logIn", "webMenu.openWindow", "webMenu.clearCookies"]) {
     assert.ok(menu.includes(`t("${key}"`), `the menu lost ${key}`);
   }
-  assert.equal(t("sourceSession.optionLabel", { source: t("webMenu.title") }), "Website and sign-in · session active");
+  assert.equal(t("sourceSession.optionLabel", { source: t("webMenu.title") }), "Website and sign-in, session active");
 });
