@@ -26,7 +26,7 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
           className,
         )}
       >
-        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+        <Search className="h-3.5 w-3.5 shrink-0 text-faint" />
         <input
           ref={ref}
           data-search-input="true"
@@ -49,15 +49,14 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
             }
           }}
           placeholder={placeholder}
-          className="w-full bg-transparent text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+          className="w-full min-w-0 bg-transparent text-body text-foreground placeholder:text-faint focus:outline-none"
         />
         {value && (
           <button
             type="button"
             aria-label={t("common.clearSearch")}
-
             onClick={() => onChange("")}
-            className="flex h-5 w-5 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
+            className="flex h-5 w-5 items-center justify-center rounded-full text-faint hover:bg-highlight hover:text-foreground"
           >
             <X className="h-3 w-3" />
           </button>

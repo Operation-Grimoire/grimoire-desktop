@@ -44,5 +44,5 @@ test("the PIN forms take 4 to 8 digits for a new PIN and offer change and remova
   assert.doesNotMatch(shelves + library, /\{6,12\}|length < 6/);
   assert.match(shelves, /"changeHiddenShelfPin"/);
   assert.match(shelves, /"removeHiddenShelfPin"/);
-  assert.match(source("components/SystemSettings.tsx"), /<HiddenPinSettings state=\{state\} \/>/);
+  assert.match(source("components/SystemSettings.tsx"), /<HiddenPinSettings state=\{state\} onUnlock=\{shelves\.toggle\} \/>/);
 });

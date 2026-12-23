@@ -13,6 +13,8 @@ import {
   type Rect,
   type TourRun,
 } from "../utils/guidedTours";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 
 const START_EVENT = "grimoire:guided-tour";
 const POPOVER_WIDTH = 320;
@@ -213,7 +215,7 @@ function TourPopover({
       {rect ? (
         <div
           aria-hidden="true"
-          className="absolute rounded-xl ring-2 ring-[var(--accent)] transition-all duration-200"
+          className="absolute rounded-surface ring-2 ring-accent transition-all duration-200"
           style={{
             top: rect.top - pad,
             left: rect.left - pad,
@@ -231,58 +233,29 @@ function TourPopover({
         aria-modal="false"
         aria-labelledby={titleId}
         aria-describedby={bodyId}
-        className="pointer-events-auto absolute rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] p-4 shadow-2xl animate-modal-enter"
+        className="pointer-events-auto absolute rounded-dialog border border-border-strong bg-popover p-4 shadow-popover animate-modal-enter"
         style={{ top: place.top, left: place.left, width }}
       >
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-              {t(tour.title)} · {t("tours.progress", { current: index + 1, total: tour.steps.length })}
-            </div>
-            <h3 id={titleId} className="mt-1 text-[14px] font-semibold text-[var(--text-primary)]">
-              {t(step.title)}
-            </h3>
-          </div>
-          <button
-            type="button"
-            aria-label={t("tours.end")}
-            title={t("tours.endEsc")}
-            onClick={onDismiss}
-            className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
+          <h3 id={titleId} className="min-w-0 text-title font-semibold text-foreground">
+            {t(step.title)}
+          </h3>
+          <IconButton size="sm" label={t("tours.end")} tooltip={t("tours.endEsc")} onClick={onDismiss} className="-me-1 -mt-1">
+            <X />
+          </IconButton>
         </div>
-        <p id={bodyId} className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+        <p id={bodyId} className="mt-1 text-body text-muted-foreground">
           {t(step.body)}
         </p>
-        <div className="mt-3.5 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onDismiss}
-            className="h-8 rounded-full px-2.5 text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          >
-            {last ? t("common.close") : t("tours.skip")}
-          </button>
-          <div className="flex items-center gap-1.5">
-            {index > 0 && (
-              <button
-                type="button"
-                onClick={() => onMove(-1)}
-                className="h-8 rounded-full border border-[var(--border-strong)] px-3.5 text-[12px] font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
-              >
-                {t("common.back")}
-              </button>
-            )}
-            <button
-              ref={nextRef}
-              type="button"
-              onClick={() => onMove(1)}
-              className="h-8 rounded-full bg-[var(--accent)] px-4 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-            >
+        <div className="mt-4 flex items-center justify-between gap-2">
+          <span className="text-meta tabular-nums text-muted-foreground">
+            {t("tours.progress", { current: index + 1, total: tour.steps.length })}
+          </span>
+          <div className="flex items-center gap-2">
+            {index > 0 && <Button onClick={() => onMove(-1)}>{t("common.back")}</Button>}
+            <Button ref={nextRef} variant="primary" onClick={() => onMove(1)}>
               {last ? t("common.done") : t("common.next")}
-
-            </button>
+            </Button>
           </div>
         </div>
       </div>

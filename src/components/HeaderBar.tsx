@@ -4,16 +4,12 @@ import { windowDragProps } from "../utils/windowDrag";
 import { WindowControls } from "./WindowControls";
 
 interface HeaderBarProps {
-  /** Title slot: the screen name, or back button and title. Alias: `left`. */
+  /** Title slot: the screen name, or back button and title. */
   title?: ReactNode;
-  /** @deprecated Use `title`. */
-  left?: ReactNode;
   /** Search field, placed before the actions. */
   search?: ReactNode;
-  /** Primary actions: the few controls that stay visible. Alias: `right`. */
+  /** Primary actions: the few controls that stay visible. */
   actions?: ReactNode;
-  /** @deprecated Use `actions`. */
-  right?: ReactNode;
   /** The `⋯` menu holding rare actions; always last before the window controls. */
   overflow?: ReactNode;
   tone?: "default" | "light" | "dark";
@@ -27,15 +23,12 @@ interface HeaderBarProps {
  */
 export function HeaderBar({
   title,
-  left,
   search,
   actions,
-  right,
   overflow,
   tone = "default",
   transparent = false,
 }: HeaderBarProps) {
-  const primary = actions ?? right;
   return (
     <header
       {...windowDragProps}
@@ -44,13 +37,14 @@ export function HeaderBar({
         transparent ? "bg-transparent" : "border-b border-border bg-[var(--header-glass)] backdrop-blur-xl"
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        {title ?? left}
+      {/* Beside a search field the title keeps its full width and the field gives way. */}
+      <div className={`flex min-w-0 grow items-center gap-2.5 ${search ? "shrink-0" : ""}`}>
+        {title}
       </div>
-      {search && <div className="flex shrink-0 items-center">{search}</div>}
-      {(primary || overflow) && (
+      {search && <div className="flex w-[220px] min-w-[96px] items-center">{search}</div>}
+      {(actions || overflow) && (
         <div className="flex shrink-0 items-center gap-1.5">
-          {primary}
+          {actions}
           {overflow}
         </div>
       )}

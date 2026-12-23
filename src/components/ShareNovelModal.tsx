@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Download, Link, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { SavedBook } from "../api/types";
 import { coverUrl, savePng } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
@@ -14,11 +14,9 @@ import {
 import { canvasPng, drawShareCard, loadCover } from "../utils/shareCardCanvas";
 import { ModalDialog } from "./ModalDialog";
 import { useToast } from "./Toast";
-import { ToggleSwitch } from "./ToggleSwitch";
+import { SwitchRow } from "./SettingRow";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "../i18n";
-
-const SECONDARY =
-  "inline-flex h-9 items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-4 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-40";
 
 /** Android's share dialog: a card image of the novel, to copy or save. */
 export function ShareNovelModal({
@@ -137,9 +135,7 @@ export function ShareNovelModal({
       footer={
         <>
           {/^https?:\/\//i.test(book.novelUrl) ? (
-            <button
-              type="button"
-              className={SECONDARY}
+            <Button
               onClick={() => {
                 navigator.clipboard
                   .writeText(book.novelUrl)
@@ -147,33 +143,30 @@ export function ShareNovelModal({
                   .catch(() => showToast(t("share.copyUrlFailed"), "error"));
               }}
             >
-              <Link className="h-3.5 w-3.5" />
               {t("share.copyLink")}
-            </button>
+            </Button>
           ) : (
             <span />
           )}
           <div className="flex gap-2">
-            <button type="button" className={SECONDARY} disabled={!png} onClick={copyImage}>
-              <Copy className="h-3.5 w-3.5" />
+            <Button disabled={!png} onClick={copyImage}>
               {t("share.copyImage")}
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              variant="primary"
               disabled={!png}
               aria-disabled={saving}
               onClick={() => void saveImage()}
-              className="inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-5 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40 aria-disabled:opacity-40"
+              className="aria-disabled:opacity-50"
             >
-              <Download className="h-3.5 w-3.5" />
               {t("share.savePng")}
-            </button>
+            </Button>
           </div>
         </>
       }
     >
       <div className="flex flex-col items-center gap-5 sm:flex-row sm:items-start">
-        <div className="relative aspect-[2/3] h-[min(54vh,465px)] shrink-0 overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
+        <div className="relative aspect-[2/3] h-[min(54vh,465px)] shrink-0 overflow-hidden rounded-surface bg-surface">
           <canvas
             ref={canvasRef}
             role="img"
@@ -184,7 +177,7 @@ export function ShareNovelModal({
           {!png && (
             <div
               role="status"
-              className="absolute inset-0 flex items-center justify-center p-4 text-center text-[13px] text-[var(--text-secondary)]"
+              className="absolute inset-0 flex items-center justify-center p-4 text-center text-body text-muted-foreground"
             >
               {failed ? (
                 t("share.drawFailed")
@@ -196,20 +189,15 @@ export function ShareNovelModal({
         </div>
         {shown.length > 0 && (
           <div className="w-full min-w-0 flex-1">
-            <h4 className="text-[12px] font-medium text-[var(--text-secondary)]">{t("share.showOnCard")}</h4>
-            <div className="mt-1 divide-y divide-[var(--border-hairline)]">
-              {shown.map(({ id, label }) => (
-                <div key={id} className="flex items-center justify-between gap-3 py-3 text-[13.5px]">
-                  <span>{label}</span>
-                  <ToggleSwitch
-                    label={t("share.showNamed", { name: label })}
-
-                    checked={options[id]}
-                    onChange={(checked) => setOptions((current) => ({ ...current, [id]: checked }))}
-                  />
-                </div>
-              ))}
-            </div>
+            <h3 className="mb-1 text-body font-semibold text-foreground">{t("share.showOnCard")}</h3>
+            {shown.map(({ id, label }) => (
+              <SwitchRow
+                key={id}
+                title={label}
+                checked={options[id]}
+                onChange={(checked) => setOptions((current) => ({ ...current, [id]: checked }))}
+              />
+            ))}
           </div>
         )}
       </div>

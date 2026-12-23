@@ -1,22 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import {
-  Cookie,
-  Database,
-  Download,
-  FolderOpen,
-  Info,
-  MoreHorizontal,
-  Puzzle,
-  RefreshCw,
-  SearchX,
-  Settings2,
-  ShieldCheck,
-  TriangleAlert,
-  SlidersHorizontal,
-  Trash2,
-  WifiOff,
-} from "lucide-react";
+import { MoreHorizontal, Puzzle, SearchX, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { BrowseSource, ExtensionInstallProgress, ExtensionRow, ReaderState } from "../api/types";
 import { repositoryReview, type RepositoryDraft } from "../utils/repository";
 import { coverUrl, rpc } from "../api/client";
@@ -25,8 +9,14 @@ import { SearchPill } from "../components/SearchPill";
 import { ModalDialog } from "../components/ModalDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
+import { FilterChip } from "../components/FilterChip";
+import { InfoTip } from "../components/InfoTip";
 import { ToggleSwitch } from "../components/ToggleSwitch";
+import { PageToolbar } from "../components/PageToolbar";
+import { pageColumn, pageScroll, textAction, textField } from "../components/page";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -39,8 +29,8 @@ import { cn } from "@/lib/utils";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { configurableSourceFor } from "../utils/sourceSettings";
 import { hasSourceSession, sourcesOfPackage } from "../utils/sourceSession";
-import { ClearSourceCookiesDialog, SourceSessionBadge } from "../components/SourceSession";
-import { t as translate, useI18n, type MessageKey } from "../i18n";
+import { ClearSourceCookiesDialog } from "../components/SourceSession";
+import { useI18n, type MessageKey } from "../i18n";
 import {
   groupExtensions,
   isInstalled,
@@ -65,11 +55,11 @@ const ADULT_FILTERS: readonly [AdultFilter, MessageKey][] = [
   ["ONLY", "extensions.onlyAdult"],
 ];
 
-const EMPTY_SECTION: Record<ExtensionSection, { title: MessageKey; subtitle: MessageKey }> = {
+const EMPTY_SECTION: Record<ExtensionSection, { title: MessageKey; subtitle?: MessageKey }> = {
   ALL: { title: "extensions.emptyAll", subtitle: "extensions.emptyAllHint" },
   INSTALLED: { title: "extensions.emptyInstalled", subtitle: "extensions.emptyInstalledHint" },
   AVAILABLE: { title: "extensions.emptyAvailable", subtitle: "extensions.emptyAvailableHint" },
-  UPDATES: { title: "extensions.emptyUpdates", subtitle: "extensions.emptyUpdatesHint" },
+  UPDATES: { title: "extensions.emptyUpdates" },
 };
 
 export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
@@ -84,6 +74,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
   const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
   const [prefs, updatePrefs] = useDesktopPrefs();
   const [showRepos, setShowRepos] = useState(false);
+  const [addingRepo, setAddingRepo] = useState(false);
   const [repoName, setRepoName] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
   const [repoKey, setRepoKey] = useState("");
@@ -94,9 +85,15 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
     setRepoName(repoLink.name);
     setRepoUrl(repoLink.indexUrl);
     setRepoKey(repoLink.publicKey);
+    setAddingRepo(true);
     setShowRepos(true);
     setRepoLink(null);
   }, [repoLink, setRepoLink]);
+
+  const closeRepos = () => {
+    setShowRepos(false);
+    setAddingRepo(false);
+  };
 
   const [confirmRemoveExt, setConfirmRemoveExt] = useState<ExtensionRow | null>(null);
   const [confirmRemoveRepo, setConfirmRemoveRepo] = useState<ReaderState["repositories"][number] | null>(null);
@@ -148,11 +145,9 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
     rows.length === 0 ? null : (
       <section key={title ?? "list"}>
         {title && (
-          <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            {t("extensions.groupCount", { title, count: rows.length })}
-          </h2>
+          <h2 className="mb-1 text-title font-semibold text-foreground">{title}</h2>
         )}
-        <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+        <div className="flex flex-col">
           {rows.map((row) => (
             <ExtensionRowCard
               key={`${row.repository}:${row.pkg}`}
@@ -174,8 +169,8 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
   return (
     <div className="relative flex h-full flex-col">
       <HeaderBar
-        left={
-          <h1 className="text-[15px] font-semibold tracking-[-0.015em]">
+        title={
+          <h1 className="text-title font-semibold tracking-[-0.015em]">
             {t("extensions.title")}
           </h1>
         }
@@ -184,7 +179,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
             value={query}
             onChange={setQuery}
             placeholder={t("extensions.searchPlaceholder")}
-            className="w-[220px]"
+            className="w-full"
           />
         }
         actions={
@@ -193,46 +188,35 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
               <PopoverTrigger asChild>
                 <Button variant="control" className={cn(activeFilterCount > 0 && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft")}>
                   <SlidersHorizontal />
-                  {t("extensions.filters")}
-                  {activeFilterCount > 0 && (
-                    <span className="rounded-full bg-accent px-1.5 text-caption font-semibold text-accent-foreground">
-                      {activeFilterCount}
-                    </span>
-                  )}
+                  {t("browse.filters")}
+                  {activeFilterCount > 0 && <span className="tabular-nums">{activeFilterCount}</span>}
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="end" aria-label={t("extensions.filters")} className="w-[328px] p-4">
-                <div className="text-caption font-semibold uppercase tracking-wider text-faint">
-                  {t("extensions.adultContent")}
-                </div>
+                <h2 className="text-body font-semibold">{t("extensions.adultContent")}</h2>
                 <div className="mt-2 flex flex-wrap gap-1.5">
                   {ADULT_FILTERS.map(([key, label]) => (
-                    <FilterChip key={key} label={t(label)} active={adultFilter === key} onClick={() => setAdultFilter(key)} />
+                    <FilterChip key={key} label={t(label)} state={adultFilter === key} onClick={() => setAdultFilter(key)} />
                   ))}
                 </div>
 
                 {languages.length > 1 && (
                   <>
-                    <div className="mt-4 flex items-center justify-between">
-                      <span className="text-caption font-semibold uppercase tracking-wider text-faint">
-                        {t("extensions.contentLanguages")}
-                      </span>
-                      <span className="text-caption text-faint">
-                        {contentLanguages.length === 0 ? t("common.all") : t("common.selectedCount", { count: contentLanguages.length })}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-caption leading-snug text-muted-foreground">{t("extensions.savedNote")}</p>
+                    <h2 className="mt-4 flex items-center gap-1 text-body font-semibold">
+                      {t("extensions.contentLanguages")}
+                      <InfoTip text={t("extensions.savedNote")} />
+                    </h2>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       <FilterChip
                         label={t("extensions.allLanguages")}
-                        active={contentLanguages.length === 0}
+                        state={contentLanguages.length === 0}
                         onClick={() => updatePrefs({ contentLanguages: [] })}
                       />
                       {languages.map((code) => (
                         <FilterChip
                           key={code}
                           label={languageLabel(code)}
-                          active={contentLanguages.length === 0 || contentLanguages.includes(code)}
+                          state={contentLanguages.length === 0 || contentLanguages.includes(code)}
                           onClick={() =>
                             updatePrefs({ contentLanguages: toggleContentLanguage(code, contentLanguages, languages) })
                           }
@@ -246,7 +230,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="mt-3 text-meta font-medium text-accent hover:underline"
+                    className={cn(textAction, "mt-3")}
                   >
                     {t("extensions.resetFilters")}
                   </button>
@@ -259,8 +243,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
                 disabled={state.offline || state.busy}
                 onClick={() => void rpc("updateAllExtensions").catch(() => {})}
               >
-                <Download />
-                {t("extensions.updateAllCount", { count: updateCount })}
+                {t("extensions.updateAll")}
               </Button>
             )}
           </>
@@ -274,55 +257,43 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[220px]">
               <DropdownMenuItem disabled={state.offline || state.busy} onSelect={() => void rpc("refreshRepositories").catch(() => {})}>
-                <RefreshCw className={state.busy ? "animate-spin" : undefined} />
                 {t("extensions.refreshRepos")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => setShowRepos(true)}>
-                <Database />
                 {t("extensions.repositories")}
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void pickLocalExtension()}>{t("extensions.openManifestTitle")}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         }
       />
 
       {/* Section tabs */}
-      <div className="flex items-center gap-3 border-b border-border px-6">
-        <Tabs value={section} onValueChange={(v) => setSection(v as ExtensionSection)} className="gap-0">
-          <TabsList variant="line" aria-label={t("extensions.show")} className="h-11 border-b-0">
+      <PageToolbar>
+        <Tabs value={section} onValueChange={(v) => setSection(v as ExtensionSection)}>
+          <TabsList aria-label={t("extensions.show")}>
             {SECTIONS.map(([key, label]) => (
-              <TabsTrigger key={key} variant="line" value={key}>
+              <TabsTrigger key={key} value={key}>
                 {t(label)}
-                <span className="text-caption tabular-nums text-faint">{sectionCount[key]}</span>
               </TabsTrigger>
             ))}
           </TabsList>
         </Tabs>
         {activeFilterCount > 0 && (
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="ms-auto shrink-0 text-caption font-medium text-accent hover:underline"
-          >
+          <button type="button" onClick={resetFilters} className={cn(textAction, "ms-auto shrink-0")}>
             {t("extensions.clearFilters")}
           </button>
         )}
-      </div>
+      </PageToolbar>
 
-      <div className="flex-1 overflow-y-auto animate-view-enter">
-        <div className="mx-auto max-w-[820px] px-6 py-5 flex flex-col gap-6">
+      <div className={pageScroll}>
+        <div className={cn(pageColumn, "flex flex-col gap-6")}>
           {state.extensionNotice && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-[var(--accent)]/25 bg-[var(--accent-soft)] px-4 py-2.5 text-[13px] text-[var(--text-primary)]">
-              <Info className="h-4 w-4 shrink-0 text-[var(--accent)]" />
-              <span className="whitespace-pre-line">{state.extensionNotice}</span>
-            </div>
+            <p className="whitespace-pre-line rounded-surface bg-accent-soft px-4 py-2.5 text-body text-foreground">{state.extensionNotice}</p>
           )}
 
           {state.offline && (
-            <div className="flex items-center gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-4 py-2.5 text-[12.5px] text-[var(--text-secondary)]">
-              <WifiOff className="h-4 w-4 shrink-0" />
-              {t("extensions.offlineNote")}
-            </div>
+            <p className="text-body text-muted-foreground">{t("extensions.offlineNote")}</p>
           )}
 
           {visibleCount === 0 ? (
@@ -330,16 +301,11 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
               <EmptyState
                 icon={SearchX}
                 title={t("extensions.noMatch")}
-                subtitle={
-                  query.trim()
-                    ? t("extensions.noMatchQuery", { query: query.trim() })
-                    : t("extensions.noMatchFilters")
-                }
                 actionLabel={t("extensions.clearSearchAndFilters")}
                 onAction={resetFilters}
               />
             ) : (
-              <EmptyState icon={Puzzle} title={t(EMPTY_SECTION[section].title)} subtitle={t(EMPTY_SECTION[section].subtitle)} />
+              <EmptyState icon={Puzzle} title={t(EMPTY_SECTION[section].title)} subtitle={EMPTY_SECTION[section].subtitle && t(EMPTY_SECTION[section].subtitle)} />
             )
           ) : section === "ALL" ? (
             <>
@@ -351,37 +317,13 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
             renderGroup(null, section === "INSTALLED" ? installed : section === "AVAILABLE" ? available : updates)
           )}
 
-          {/* Local developer extension */}
-          {(section === "ALL" || section === "INSTALLED") && (
+          {state.localExtension && (section === "ALL" || section === "INSTALLED") && (
             <section>
-              <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                {t("extensions.localExtension")}
-              </h2>
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45 px-4 py-3.5">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
-                    <Puzzle className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
-                      {state.localExtension ?? t("extensions.noLocal")}
-                    </div>
-                    <div className="text-[12px] text-[var(--text-secondary)]">
-                      {t("extensions.localHint")}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
+              <h2 className="mb-1 text-title font-semibold text-foreground">{t("extensions.localExtension")}</h2>
+              <div className="flex min-h-12 items-center gap-3">
+                <ExtensionIcon src={null} lang="" />
+                <span className="min-w-0 flex-1 truncate text-body font-medium text-foreground">{state.localExtension}</span>
                 {localSettings && <SettingsButton name={localSettings.name} sourceId={localSettings.sourceId} />}
-                <button
-                  type="button"
-                  onClick={pickLocalExtension}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)]"
-                >
-                  <FolderOpen className="h-3.5 w-3.5" />
-                  {t("extensions.openManifest")}
-                </button>
-                </div>
               </div>
             </section>
           )}
@@ -389,47 +331,50 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
       </div>
 
       {/* Repositories modal */}
-      {showRepos && (
+      {showRepos && !confirmRemoveRepo && (
         <ModalDialog
           title={t("extensions.reposTitle")}
-          onClose={() => setShowRepos(false)}
+          onClose={closeRepos}
           widthClass="w-[560px] max-w-[calc(100vw-32px)]"
         >
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-5">
             {pending && review ? (
               <div className="flex flex-col gap-3">
                 <div>
                   <h3 className="text-body font-semibold">{t("extensions.confirmTrust")}</h3>
                   <p className="mt-2 break-all text-body font-medium"><bdi>{review.name}</bdi></p>
                   <p className="text-meta break-all text-muted-foreground">
-                    {t("extensions.repoSummary", { id: pending.id, count: pending.extensionCount })}
+                    {t("extensions.repoSummary", { count: pending.extensionCount })}
                   </p>
                   <p dir="ltr" className="mt-1 select-text break-all text-meta">{pending.indexUrl}</p>
                 </div>
                 {review.verified ? (
-                  <RepositoryStatus repo={pending} />
+                  <p className="text-meta text-muted-foreground">
+                    {t("extensions.verified")} <code dir="ltr" className="select-text break-all">{pending.fingerprint}</code>
+                  </p>
                 ) : (
-                  <div role="alert" className="rounded-lg border border-warn/50 bg-warn-soft p-3">
+                  <div role="alert" className="rounded-surface bg-warn-soft p-3">
                     <div className="flex items-center gap-2 text-body font-semibold text-warn">
-                      <TriangleAlert className="size-4" />{t("extensions.unverified")}
+                      {t("extensions.unverified")}
                     </div>
-                    <p className="mt-1 text-body leading-5">{t("extensions.unsignedWarning")}</p>
+                    <p className="mt-1 text-body ">{t("extensions.unsignedWarning")}</p>
                     {review.plaintext && (
-                      <p className="mt-2 text-body font-semibold leading-5">{t("extensions.httpWarning")}</p>
+                      <p className="mt-2 text-body font-semibold ">{t("extensions.httpWarning")}</p>
                     )}
                   </div>
                 )}
                 {pending.warning && <p className="text-meta text-warn">{pending.warning}</p>}
                 <div className="flex flex-wrap justify-end gap-2">
-                  <Button className="rounded-lg" onClick={() => void rpc("cancelRepository").catch(() => {})}>
+                  <Button onClick={() => void rpc("cancelRepository").catch(() => {})}>
                     {t("common.cancel")}
                   </Button>
-                  <Button variant="primary" className="rounded-lg" disabled={state.busy}
+                  <Button variant="primary" disabled={state.busy}
                     onClick={() => {
                       void rpc("confirmRepository", { acceptUnsigned: !review.verified }).then(() => {
                         setRepoName("");
                         setRepoUrl("");
                         setRepoKey("");
+                        setAddingRepo(false);
                       }).catch(() => {});
                     }}>
                     {t("extensions.trustAndAdd")}
@@ -438,76 +383,72 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
               </div>
             ) : (
               <>
-                <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/50">
-                  {state.repositories.map((repo) => (
-                    <div key={repo.id} className="flex items-center gap-3 px-4 py-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                            <bdi>{repositoryReview(repo).name}</bdi>
-                          </span>
-                          {repo.builtin && (
-                            <span className="rounded bg-[var(--row-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                              {t("extensions.official")}
+                <div className="flex flex-col gap-3">
+                  {state.repositories.map((repo) => {
+                    const { name, verified } = repositoryReview(repo);
+                    return (
+                      <div key={repo.id} className="flex items-center gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-body font-medium text-foreground">
+                              <bdi>{name}</bdi>
                             </span>
-                          )}
+                            {!verified && <Badge variant="warn">{t("extensions.unverified")}</Badge>}
+                          </div>
+                          <div dir="ltr" className="select-text break-all text-meta text-muted-foreground rtl:text-right">
+                            {repo.indexUrl}
+                          </div>
+                          {repo.problem && <div className="text-meta text-destructive">{repo.problem}</div>}
                         </div>
-                        <div dir="ltr" className="my-1 select-text break-all text-meta text-muted-foreground">
-                          {repo.indexUrl}
-                        </div>
-                        <RepositoryStatus repo={repo} />
-                        {repo.problem && (
-                          <div className="mt-1 text-[11.5px] text-[var(--danger)]">{repo.problem}</div>
+                        {!repo.builtin && (
+                          <IconButton size="sm" label={t("extensions.removeRepo", { id: name })} tooltip={t("common.remove")} onClick={() => setConfirmRemoveRepo(repo)}>
+                            <Trash2 />
+                          </IconButton>
                         )}
+                        <ToggleSwitch
+                          label={t("extensions.enableRepo", { id: name })}
+                          checked={repo.enabled}
+                          onChange={(enabled) =>
+                            void rpc("setRepositoryEnabled", { repository: repo.id, enabled }).catch(() => {})
+                          }
+                        />
                       </div>
-                      <ToggleSwitch
-                        label={t("extensions.enableRepo", { id: repositoryReview(repo).name })}
-                        checked={repo.enabled}
-                        onChange={(enabled) =>
-                          void rpc("setRepositoryEnabled", { repository: repo.id, enabled }).catch(() => {})
-                        }
-                      />
-                      {!repo.builtin && (
-                        <button
-                          type="button"
-                          aria-label={t("extensions.removeRepo", { id: repositoryReview(repo).name })}
-                          onClick={() => setConfirmRemoveRepo(repo)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
-                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/40 p-3.5">
-                  <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                    {t("extensions.addCustomRepo")}
-                  </div>
-                  <div className="mt-3 flex flex-col gap-3 text-meta">
+                {addingRepo ? (
+                  <form
+                    className="flex flex-col gap-3 text-meta text-muted-foreground"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void rpc("checkRepository", {
+                        name: repoName.trim(), indexUrl: repoUrl.trim(), publicKey: repoKey.trim(),
+                      }).catch(() => {});
+                    }}
+                  >
+                    <h3 className="text-body font-semibold text-foreground">{t("extensions.addCustomRepo")}</h3>
+                    <label>
+                      {t("extensions.indexUrl")}
+                      <input dir="ltr" autoFocus className={repoInput} type="url" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)} />
+                    </label>
                     <label>
                       {t("extensions.repoName")}
                       <input dir="auto" className={repoInput} value={repoName} onChange={(e) => setRepoName(e.target.value)} />
                     </label>
                     <label>
-                      {t("extensions.indexUrl")}
-                      <input dir="ltr" className={repoInput} type="url" value={repoUrl} onChange={(e) => setRepoUrl(e.target.value)}
-                        placeholder="https://…/index.json" />
-                    </label>
-                    <label>
                       {t("extensions.publicKey")}
-                      <input dir="ltr" className={repoInput} value={repoKey} onChange={(e) => setRepoKey(e.target.value)}
-                        placeholder={t("extensions.publicKeyPlaceholder")} />
+                      <input dir="ltr" className={repoInput} value={repoKey} onChange={(e) => setRepoKey(e.target.value)} />
                     </label>
-                    <Button variant="primary" className="self-end rounded-lg" disabled={state.offline || !repoUrl.trim() || state.busy}
-                      onClick={() => void rpc("checkRepository", {
-                        name: repoName.trim(), indexUrl: repoUrl.trim(), publicKey: repoKey.trim(),
-                      }).catch(() => {})}>
+                    <Button type="submit" variant="primary" className="self-end" disabled={state.offline || !repoUrl.trim() || state.busy}>
                       {t("extensions.reviewRepo")}
                     </Button>
-                  </div>
-                </div>
+                  </form>
+                ) : (
+                  <Button className="self-start" onClick={() => setAddingRepo(true)}>
+                    {t("extensions.addCustomRepo")}
+                  </Button>
+                )}
               </>
             )}
           </div>
@@ -589,103 +530,70 @@ function ExtensionRowCard({
   const startInstall = () => void rpc("installExtension", { repository: row.repository, pkg: row.pkg }).catch(() => {});
 
   return (
-    <div className="flex items-center gap-3.5 px-4 py-3">
+    <div className="flex min-h-14 items-center gap-3 py-2">
       <ExtensionIcon src={iconSrc} lang={row.lang} />
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{row.name}</span>
-          {row.adult && (
-            <span
-              title={t("extensions.adultContent")}
-              className="shrink-0 rounded bg-[var(--danger-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--danger)]"
-            >
-              18+
-            </span>
-          )}
-          <SourceSessionBadge sources={sources} />
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="truncate text-body font-medium text-foreground">{row.name}</span>
+          {row.adult && <Badge variant="destructive">18+</Badge>}
         </div>
-        <div className="truncate text-[12px] text-[var(--text-secondary)]">
-          {languageLabel(row.lang)}
-          {version ? ` · ${version}` : ""}
-          <span className="text-[var(--text-muted)]"> · {row.pkg}</span>
+        <div className="flex gap-x-4 text-meta text-muted-foreground">
+          <span>{languageLabel(row.lang)}</span>
+          {version && <span className="truncate tabular-nums">{version}</span>}
         </div>
-        {row.reason && (
-          <div className="mt-0.5 text-[11.5px] text-[var(--warn)]">{row.reason}</div>
+        {row.reason && <div className="text-meta text-warn">{row.reason}</div>}
+        {failed && (
+          <div role="alert" className="text-meta text-destructive">
+            {install.error}
+          </div>
         )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
         {downloading && (
-          <div className="mt-1.5 max-w-[360px]">
+          <>
             <div
               role="progressbar"
               aria-label={t("extensions.downloadingNamed", { name: row.name })}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={install.totalBytes > 0 ? percent : undefined}
-              className="h-1 overflow-hidden rounded-full bg-[var(--border-hairline)]"
+              className="me-2 h-1 w-28 overflow-hidden rounded-full bg-highlight"
             >
-              <div
-                className={`h-full rounded-full bg-[var(--accent)] transition-[width] duration-200 ${install.totalBytes > 0 ? "" : "w-1/3 animate-pulse"}`}
-                style={install.totalBytes > 0 ? { width: `${percent}%` } : undefined}
-              />
+              <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${percent}%` }} />
             </div>
-            <div className="mt-0.5 text-[11px] text-[var(--text-muted)] tabular-nums">{installLabel(install)}</div>
-          </div>
+            <span className="min-w-8 text-end text-meta text-muted-foreground tabular-nums">
+              {install.totalBytes > 0 ? `${percent}%` : t("extensions.starting")}
+            </span>
+          </>
         )}
         {failed && (
-          <div role="alert" className="mt-0.5 text-[11.5px] text-[var(--danger)]">
-            {install.error}
-          </div>
-        )}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-2">
-        {downloading && (
-          <span className="text-[12px] font-medium text-[var(--text-secondary)] tabular-nums">
-            {install.totalBytes > 0 ? `${percent}%` : t("extensions.starting")}
-          </span>
-        )}
-        {failed && (
-          <button
-            type="button"
-            disabled={offline || busy}
-            onClick={startInstall}
-            className="h-8 rounded-full border border-[var(--accent)]/60 px-3.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
-          >
+          <Button disabled={offline || busy} onClick={startInstall}>
             {t("common.retry")}
-          </button>
+          </Button>
         )}
         {!downloading && !failed && (row.status === "AVAILABLE" || row.status === "UPDATE") && (
-          <button
-            type="button"
-            disabled={offline || busy}
-            onClick={startInstall}
-            className="h-8 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-40"
-          >
+          <Button disabled={offline || busy} onClick={startInstall}>
             {row.status === "UPDATE" ? t("extensions.update") : t("extensions.install")}
-          </button>
+          </Button>
         )}
-        {settingsSourceId && !downloading && (
-          <SettingsButton name={row.name} sourceId={settingsSourceId} />
-        )}
-        {hasSession && !downloading && (
-          <button
-            type="button"
-            title={t("webMenu.clearCookies")}
-            aria-label={t("sourceSession.clearNamed", { source: row.name })}
-            onClick={() => onRequestClearCookies(sources)}
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-          >
-            <Cookie className="h-3.5 w-3.5" />
-          </button>
-        )}
+        {settingsSourceId && !downloading && <SettingsButton name={row.name} sourceId={settingsSourceId} />}
         {isInstalled(row) && !downloading && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onRequestRemove(row)}
-            className="h-8 rounded-full border border-[var(--border-hairline)] px-3.5 text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--danger)]/40 hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-          >
-            {t("common.remove")}
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" aria-label={t("common.actionsFor", { name: row.name })}>
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {hasSession && (
+                <DropdownMenuItem onSelect={() => onRequestClearCookies(sources)}>{t("webMenu.clearCookies")}</DropdownMenuItem>
+              )}
+              <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => onRequestRemove(row)}>
+                {t("common.remove")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
     </div>
@@ -695,29 +603,18 @@ function ExtensionRowCard({
 function SettingsButton({ name, sourceId }: { name: string; sourceId: string }) {
   const { t } = useI18n();
   return (
-    <button
-      type="button"
-      title={t("extensions.sourceSettings")}
-      aria-label={t("extensions.settingsNamed", { name })}
+    <IconButton
+      label={t("extensions.settingsNamed", { name })}
+      tooltip={t("extensions.sourceSettings")}
       onClick={() => void rpc("openSourceSettings", { sourceId }).catch(() => {})}
-      className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
     >
-      <Settings2 className="h-3.5 w-3.5" />
-    </button>
+      <Settings2 />
+    </IconButton>
   );
 }
 
 function installPercent(install: ExtensionInstallProgress): number {
   return install.totalBytes > 0 ? Math.min(100, Math.floor((install.bytesRead * 100) / install.totalBytes)) : 0;
-}
-
-/** "1.2 / 3.4 MB · 35%", as Android's install row. */
-function installLabel(install: ExtensionInstallProgress): string {
-  const mb = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
-  return install.totalBytes > 0
-    ? translate("extensions.downloadProgress", { read: mb(install.bytesRead), total: mb(install.totalBytes), percent: installPercent(install) })
-    : translate("extensions.startingDownload");
-
 }
 
 /** The repository's icon, or a language badge when there is none or it fails to load, as on Android. */
@@ -731,48 +628,15 @@ function ExtensionIcon({ src, lang }: { src: string | null; lang: string }) {
         alt=""
         loading="lazy"
         onError={() => setFailed(true)}
-        className="h-9 w-9 shrink-0 rounded-lg bg-[var(--bg-elevated)] object-cover"
+        className="size-9 shrink-0 rounded-control bg-surface object-cover"
       />
     );
   }
   return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--bg-elevated)] text-[11px] font-semibold uppercase text-[var(--text-secondary)]">
-      {lang.slice(0, 2) || "?"}
+    <div className="flex size-9 shrink-0 items-center justify-center rounded-control bg-surface text-meta font-semibold text-muted-foreground">
+      {lang.slice(0, 2).toUpperCase() || <Puzzle className="size-4" />}
     </div>
   );
 }
 
-function FilterChip({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={`h-7 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors ${
-        active
-          ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]"
-          : "border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-      }`}
-    >
-      {label}
-    </button>
-  );
-}
-
-const repoInput = "mt-1.5 block h-8 w-full rounded-lg border border-border-strong bg-[var(--bg-canvas)] px-3 text-foreground placeholder:text-muted-foreground focus:border-primary focus:outline-none";
-
-function RepositoryStatus({ repo }: { repo: ReaderState["repositories"][number] | NonNullable<ReaderState["pendingRepository"]> }) {
-  const { t } = useI18n();
-  return repositoryReview(repo).verified ? (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta">
-      <span className="inline-flex items-center gap-1 rounded bg-highlight px-1.5 py-0.5 font-medium">
-        <ShieldCheck className="size-3.5" />{t("extensions.verified")}
-      </span>
-      <code dir="ltr" className="select-text text-[11px] text-muted-foreground">{repo.fingerprint}</code>
-    </div>
-  ) : (
-    <span className="inline-flex items-center gap-1 rounded bg-warn-soft px-1.5 py-0.5 text-meta font-medium text-warn">
-      <TriangleAlert className="size-3.5" />{t("extensions.unverified")}
-    </span>
-  );
-}
+const repoInput = cn(textField, "mt-1 block w-full");

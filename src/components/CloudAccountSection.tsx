@@ -1,14 +1,21 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Button } from "@/components/ui/button";
 import { openExternalUrl, rpc } from "../api/client";
 import { currentLang, useI18n } from "../i18n";
 import { cloudError, cloudPlanLimit, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
 import { bookLockerFull, bookLockerUsage, formatBytes } from "../utils/bookLocker";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { SettingsPage } from "./SettingRow";
 
-const button = "min-h-9 rounded-full px-4 py-1 text-[13px] font-medium disabled:opacity-50";
-const primary = button + " bg-[var(--accent)] text-[var(--accent-fg)] hover:opacity-90";
-const secondary = button + " border border-[var(--border-strong)] hover:bg-[var(--row-hover)]";
+function Alert({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div role="alert" className="rounded-control bg-destructive-soft px-3 py-2">
+      <p className="font-medium text-destructive">{title}</p>
+      <p className="text-muted-foreground">{children}</p>
+    </div>
+  );
+}
 
 export function CloudAccountSection({ account, offline }: { account: CloudAccount; offline: boolean }) {
   const { t } = useI18n();
@@ -42,71 +49,70 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
   }
 
   return (
-    <section className="text-[13px] text-[var(--text-primary)]">
-      <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--accent)]">
-        {t("cloud.title")}
-      </h2>
-      {account.email && (
-        <div className="mt-3 break-words font-medium">
-          {account.name && <bdi>{account.name} · </bdi>}<bdi>{account.email}</bdi>
-        </div>
-      )}
-      {!planLimit && (
-        <p role="status" className="mt-1 text-[var(--text-secondary)]">
-          {cloudStatus(account, offline, lang, t)}
-        </p>
-      )}
-      {planLimit === "device_limit" && (
-        <div role="alert" className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2">
-          <p className="font-medium text-[var(--danger)]">{t("cloud.deviceLimit")}</p>
-          <p className="mt-0.5 text-[var(--text-secondary)]">{t("cloud.deviceLimitBody")}</p>
-        </div>
-      )}
-      {planLimit === "book_storage" && !lockerFull && (
-        <div role="alert" className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2">
-          <p className="font-medium text-[var(--danger)]">{t("cloud.bookStorageLimit")}</p>
-          <p className="mt-0.5 text-[var(--text-secondary)]">{t("cloud.bookStorageLimitBody")}</p>
-        </div>
-      )}
-      {usage && (
-        <p className="mt-1 tabular-nums text-[var(--text-secondary)]">
-          {t("bookLocker.usage", { used: formatBytes(usage.used, lang), limit: formatBytes(usage.limit, lang) })}
-        </p>
-      )}
-      {lockerFull && (
-        <div role="alert" className="mt-2 rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-3 py-2">
-          <p className="font-medium text-[var(--danger)]">{t("bookLocker.full")}</p>
-          <p className="mt-0.5 text-[var(--text-secondary)]">{t("bookLocker.fullHint")}</p>
-        </div>
-      )}
-      {account.error && <p role="alert" className="mt-1 text-[var(--danger)]">{t(cloudError(account.error))}</p>}
-      <div className="mt-3 flex flex-wrap gap-2">
-        {account.email ? (
-          <>
-            <button className={managePrimary ? secondary : primary} disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
-              onClick={() => {
-                // With a choice open, the sidecar asks it again with the counts of now, under a new id.
-                setDismissed(undefined);
-                void act("syncCloudNow");
-              }}>
-              {t(cloudSyncLabel(account))}
-            </button>
-            <button className={managePrimary ? primary : secondary} onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}>
-              {t("cloud.manage")}
-            </button>
-            <button className={secondary} disabled={busy} onClick={() => void act("signOutCloud")}>
-              {t("cloud.signOut")}
-            </button>
-          </>
-        ) : account.signingIn ? (
-          <button className={secondary} disabled={busy} onClick={() => void act("cancelCloudSignIn")}>
-            {t("common.cancel")}
-          </button>
-        ) : (
-          <button className={primary} disabled={busy || offline || account.loading} onClick={() => void act("startCloudSignIn")}>
-            {t("cloud.signIn")}
-          </button>
+    <SettingsPage title={t("cloud.title")}>
+      <div className="mt-4 flex flex-col gap-4 text-body">
+        {account.email && (
+          <div className="break-words">
+            {account.name && <bdi className="block font-medium">{account.name}</bdi>}
+            <bdi className={account.name ? "block text-muted-foreground" : "block font-medium"}>{account.email}</bdi>
+          </div>
         )}
+        {(!planLimit || usage) && (
+          <div className="text-muted-foreground tabular-nums">
+            {!planLimit && <p role="status">{cloudStatus(account, offline, lang, t)}</p>}
+            {usage && (
+              <p>{t("bookLocker.usage", { used: formatBytes(usage.used, lang), limit: formatBytes(usage.limit, lang) })}</p>
+            )}
+          </div>
+        )}
+        {planLimit === "device_limit" && <Alert title={t("cloud.deviceLimit")}>{t("cloud.deviceLimitBody")}</Alert>}
+        {planLimit === "book_storage" && !lockerFull && (
+          <Alert title={t("cloud.bookStorageLimit")}>{t("cloud.bookStorageLimitBody")}</Alert>
+        )}
+        {lockerFull && <Alert title={t("bookLocker.full")}>{t("bookLocker.fullHint")}</Alert>}
+        {account.error && (
+          <p role="alert" className="text-destructive">
+            {t(cloudError(account.error))}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {account.email ? (
+            <>
+              <Button
+                variant={managePrimary ? "secondary" : "primary"}
+                disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
+                onClick={() => {
+                  // With a choice open, the sidecar asks it again with the counts of now, under a new id.
+                  setDismissed(undefined);
+                  void act("syncCloudNow");
+                }}
+              >
+                {t(cloudSyncLabel(account))}
+              </Button>
+              <Button
+                variant={managePrimary ? "primary" : "secondary"}
+                onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}
+              >
+                {t("cloud.manage")}
+              </Button>
+              <Button disabled={busy} onClick={() => void act("signOutCloud")}>
+                {t("cloud.signOut")}
+              </Button>
+            </>
+          ) : account.signingIn ? (
+            <Button disabled={busy} onClick={() => void act("cancelCloudSignIn")}>
+              {t("common.cancel")}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              disabled={busy || offline || account.loading}
+              onClick={() => void act("startCloudSignIn")}
+            >
+              {t("cloud.signIn")}
+            </Button>
+          )}
+        </div>
       </div>
       {mismatch && dismissed !== mismatch.id && (replacing === mismatch.id ? (
         <ConfirmDialog title={t("cloud.replace")} message={t("cloud.warning", { novels: mismatch.novels, imported: mismatch.importedBooks })}
@@ -117,17 +123,24 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           }} />
       ) : (
         <ModalDialog title={t("cloud.mismatch")} onClose={() => setDismissed(mismatch.id)}>
-          <p className="mb-4 text-[13px] leading-relaxed">{t("cloud.choice")}</p>
-          <div className="flex flex-wrap gap-2">
-            <button className={secondary} disabled={busy} onClick={() => void act("signOutCloud")}>{t("cloud.signOut")}</button>
-            <button className={secondary} disabled={busy} onClick={() => setReplacing(mismatch.id)}>{t("cloud.replace")}</button>
-            <button className={primary} disabled={busy}
-              onClick={() => void act("resolveCloudAccountSwitch", { id: mismatch.id, choice: "MERGE_INTO_NEW_ACCOUNT" })}>
+          <p className="mb-4 text-body">{t("cloud.choice")}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={busy} onClick={() => void act("signOutCloud")}>
+              {t("cloud.signOut")}
+            </Button>
+            <Button disabled={busy} onClick={() => setReplacing(mismatch.id)}>
+              {t("cloud.replace")}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => void act("resolveCloudAccountSwitch", { id: mismatch.id, choice: "MERGE_INTO_NEW_ACCOUNT" })}
+            >
               {t("cloud.merge")}
-            </button>
+            </Button>
           </div>
         </ModalDialog>
       ))}
-    </section>
+    </SettingsPage>
   );
 }

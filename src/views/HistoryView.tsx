@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
-import { BookOpen, ChevronDown, ChevronRight, Compass, EyeOff, History, MoreHorizontal, Play, SearchX, Trash2 } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ChevronDown, Compass, History, MoreHorizontal, SearchX } from "lucide-react";
 import type { HistoryEntry, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { EmptyState } from "../components/EmptyState";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { CoverImage } from "../components/CoverImage";
+import { CoverThumb } from "../components/CoverThumb";
+import { PageToolbar } from "../components/PageToolbar";
+import { pageColumn, pageScroll } from "../components/page";
 import { ToggleSwitch } from "../components/ToggleSwitch";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { t as translate, useI18n } from "../i18n";
@@ -17,6 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { browsingKey, removeBrowsingEntries, useBrowsingHistory, visibleBrowsingEntries, type BrowsingEntry } from "../utils/browsingHistory";
 
@@ -53,8 +56,6 @@ function groupByDay<T>(items: readonly T[], at: (item: T) => number, lang: strin
   }
   return Array.from(byLabel.entries());
 }
-
-export { ToggleSwitch };
 
 export function HistoryView({
   state,
@@ -145,7 +146,7 @@ export function HistoryView({
               onChange={setQuery}
               placeholder={t("history.searchPlaceholder")}
               ariaLabel={tab === "READING" ? t("history.searchReading") : t("history.searchBrowsing")}
-              className="w-[220px]"
+              className="w-full"
             />
           ) : undefined
         }
@@ -169,7 +170,6 @@ export function HistoryView({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-[180px]">
                 <DropdownMenuItem variant="destructive" onSelect={() => setConfirmClear(true)}>
-                  <Trash2 />
                   {t("history.clearAll")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -179,46 +179,24 @@ export function HistoryView({
       />
 
       <Tabs value={tab} onValueChange={(v) => selectTab(v as HistoryTab)} className="min-h-0 flex-1 gap-0">
-        <div className="border-b border-border px-6">
-          <TabsList variant="line" aria-label={t("history.tabs")} className="h-11 border-b-0">
-            {([
-              ["READING", t("history.reading"), state.history.length],
-              ["BROWSING", t("history.browsing"), visibleBrowsing.length],
-            ] as const).map(([key, label, count]) => (
-              <TabsTrigger key={key} variant="line" value={key}>
-                {label}
-                <span className="text-caption tabular-nums text-faint">{count}</span>
-              </TabsTrigger>
-            ))}
+        <PageToolbar>
+          <TabsList aria-label={t("history.tabs")}>
+            <TabsTrigger value="READING">{t("history.reading")}</TabsTrigger>
+            <TabsTrigger value="BROWSING">{t("history.browsing")}</TabsTrigger>
           </TabsList>
-        </div>
+        </PageToolbar>
 
         <TabsContent
           value={tab}
           forceMount
           ref={scrollRef}
-          className="flex-1 overflow-y-auto animate-view-enter"
+          className={pageScroll}
         >
-          <div className="mx-auto max-w-[780px] px-6 py-5">
-            {/* Paused recording: say so where the missing entries would be. */}
-            {!state.historyRecording && (
-              <div className="flex items-center gap-3 rounded-surface border border-warn/35 bg-warn-soft/50 px-4 py-3">
-                <div className="flex size-8 shrink-0 items-center justify-center rounded-control bg-warn-soft text-warn">
-                  <EyeOff className="size-4" />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-body font-medium text-foreground">{t("history.incognitoActive")}</div>
-                  <div className="text-meta text-muted-foreground">{t("history.pausedHint")}</div>
-                </div>
-              </div>
-            )}
-
+          <div className={pageColumn}>
             {tab === "BROWSING" ? (
               <BrowsingHistoryList
                 entries={visibleBrowsing}
                 groups={browsingGroups}
-                query={query}
-                recording={state.historyRecording}
                 coverBaseUrl={coverBaseUrl}
                 sourceNames={sourceNames}
                 collapsedDays={collapsedDays}
@@ -230,107 +208,35 @@ export function HistoryView({
               <EmptyState
                 icon={History}
                 title={t("history.readingEmpty")}
-                subtitle={
-                  state.historyRecording
-                    ? t("history.readingEmptyHint")
-                    : t("history.readingEmptyPaused")
-                }
+                subtitle={state.historyRecording ? t("history.readingEmptyHint") : undefined}
               />
             ) : groups.length === 0 ? (
               <EmptyState
                 icon={SearchX}
                 title={t("history.noMatches")}
-                subtitle={t("history.noReadingMatches", { query: query.trim() })}
                 actionLabel={t("common.clearSearch")}
                 onAction={() => setQuery("")}
               />
             ) : (
-              <div className="mt-6 flex flex-col gap-5">
-                {groups.map(([day, entries]) => {
-                  const collapsed = collapsedDays.has(day);
-                  return (
-                    <section key={day}>
-                      <h2 className="mb-2">
-                        <button
-                          type="button"
-                          aria-expanded={!collapsed}
-                          onClick={() => toggleDay(day)}
-                          className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                        >
-                          {collapsed ? (
-                            <ChevronRight className="h-3.5 w-3.5" />
-                          ) : (
-                            <ChevronDown className="h-3.5 w-3.5" />
-                          )}
-                          <span>{day}</span>
-                          <span className="tabular-nums opacity-80">({entries.length})</span>
-                        </button>
-                      </h2>
-                      {!collapsed && (
-                        <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
-                          {entries.map((entry) => {
-                            const rawCover = coverByNovel.get(`${entry.sourceId}:${entry.novelUrl}`) ?? null;
-                            const img = coverUrl(coverBaseUrl, rawCover);
-                            const time = new Date(entry.openedAtMillis).toLocaleTimeString(lang, {
-                              hour: "numeric",
-                              minute: "2-digit",
-                            });
-                            return (
-                              <div
-                                key={entry.id}
-                                className="group flex items-center gap-3.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--row-hover)]"
-                              >
-                                <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                                  <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => rpc("readHistory", { id: entry.id })}
-                                  className="min-w-0 flex-1 text-start"
-                                >
-                                  <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
-                                    {entry.novelTitle}
-                                  </div>
-                                  <div className="truncate text-[12px] text-[var(--text-secondary)]">
-                                    {entry.chapterTitle} · {time}
-                                  </div>
-                                </button>
-                                <button
-                                  type="button"
-                                  title={t("history.openDetails")}
-                                  aria-label={t("history.openDetailsNamed", { title: entry.novelTitle })}
-                                  onClick={() => rpc("openHistoryBook", { id: entry.id })}
-                                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
-                                >
-                                  <BookOpen className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  title={t("history.resumeChapter")}
-                                  aria-label={t("history.resumeChapter")}
-                                  onClick={() => rpc("readHistory", { id: entry.id })}
-                                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-                                >
-                                  <Play className="h-3.5 w-3.5 fill-current" />
-                                </button>
-                                <button
-                                  type="button"
-                                  title={t("history.removeEntry")}
-                                  aria-label={t("history.removeEntry")}
-                                  onClick={() => rpc("removeHistory", { id: entry.id })}
-                                  className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </section>
-                  );
-                })}
-              </div>
+              <DayGroups groups={groups} collapsedDays={collapsedDays} onToggleDay={toggleDay}>
+                {(entry) => (
+                  <HistoryRow
+                    key={entry.id}
+                    cover={coverUrl(coverBaseUrl, coverByNovel.get(`${entry.sourceId}:${entry.novelUrl}`) ?? null)}
+                    title={entry.novelTitle}
+                    detail={entry.chapterTitle}
+                    at={entry.openedAtMillis}
+                    onOpen={() => void rpc("readHistory", { id: entry.id })}
+                  >
+                    <DropdownMenuItem onSelect={() => void rpc("openHistoryBook", { id: entry.id })}>
+                      {t("history.openDetails")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => void rpc("removeHistory", { id: entry.id })}>
+                      {t("history.removeEntry")}
+                    </DropdownMenuItem>
+                  </HistoryRow>
+                )}
+              </DayGroups>
             )}
           </div>
         </TabsContent>
@@ -368,8 +274,6 @@ export function HistoryView({
 function BrowsingHistoryList({
   entries,
   groups,
-  query,
-  recording,
   coverBaseUrl,
   sourceNames,
   collapsedDays,
@@ -379,8 +283,6 @@ function BrowsingHistoryList({
 }: {
   entries: BrowsingEntry[];
   groups: [string, BrowsingEntry[]][];
-  query: string;
-  recording: boolean;
   coverBaseUrl: string | null;
   sourceNames: Map<string, string>;
   collapsedDays: Set<string>;
@@ -388,17 +290,12 @@ function BrowsingHistoryList({
   onClearQuery: () => void;
   onRemove: (entry: BrowsingEntry) => void;
 }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   if (entries.length === 0) {
     return (
       <EmptyState
         icon={Compass}
         title={t("history.browsingEmpty")}
-        subtitle={
-          recording
-            ? t("history.browsingEmptyHint")
-            : t("history.browsingEmptyPaused")
-        }
       />
     );
   }
@@ -407,79 +304,108 @@ function BrowsingHistoryList({
       <EmptyState
         icon={SearchX}
         title={t("history.noMatches")}
-        subtitle={t("history.noBrowsingMatches", { query: query.trim() })}
         actionLabel={t("common.clearSearch")}
         onAction={onClearQuery}
       />
     );
   }
   return (
-    <div className="mt-6 flex flex-col gap-5">
-      {groups.map(([day, list]) => {
+    <DayGroups groups={groups} collapsedDays={collapsedDays} onToggleDay={onToggleDay}>
+      {(entry) => (
+        <HistoryRow
+          key={browsingKey(entry)}
+          cover={coverUrl(coverBaseUrl, entry.thumbnailUrl)}
+          title={entry.title}
+          detail={sourceNames.get(entry.sourceId) ?? t("history.sourceNotInstalled")}
+          at={entry.openedAt}
+          onOpen={() =>
+            void rpc("openBrowsedNovel", {
+              sourceId: entry.sourceId,
+              novelUrl: entry.novelUrl,
+              title: entry.title,
+            }).catch(() => {})
+          }
+        >
+          <DropdownMenuItem onSelect={() => onRemove(entry)}>{t("history.removeEntry")}</DropdownMenuItem>
+        </HistoryRow>
+      )}
+    </DayGroups>
+  );
+}
+
+function DayGroups<T>({
+  groups,
+  collapsedDays,
+  onToggleDay,
+  children,
+}: {
+  groups: [string, T[]][];
+  collapsedDays: Set<string>;
+  onToggleDay: (day: string) => void;
+  children: (entry: T) => ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-6">
+      {groups.map(([day, entries]) => {
         const collapsed = collapsedDays.has(day);
         return (
           <section key={day}>
-            <h2 className="mb-2">
+            <h2 className="mb-1">
               <button
                 type="button"
                 aria-expanded={!collapsed}
                 onClick={() => onToggleDay(day)}
-                className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="flex cursor-default items-center gap-1.5 text-title font-semibold text-foreground"
               >
-                {collapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                <span>{day}</span>
-                <span className="tabular-nums opacity-80">({list.length})</span>
+                {day}
+                <ChevronDown className={cn("size-4 text-faint", collapsed && "-rotate-90 rtl:rotate-90")} />
               </button>
             </h2>
-            {!collapsed && (
-              <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
-                {list.map((entry) => {
-                  const time = new Date(entry.openedAt).toLocaleTimeString(lang, {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  });
-                  return (
-                    <div
-                      key={browsingKey(entry)}
-                      className="group flex items-center gap-3.5 px-3.5 py-2.5 transition-colors hover:bg-[var(--row-hover)]"
-                    >
-                      <div className="h-11 w-8 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                        <CoverImage src={coverUrl(coverBaseUrl, entry.thumbnailUrl)} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void rpc("openBrowsedNovel", {
-                            sourceId: entry.sourceId,
-                            novelUrl: entry.novelUrl,
-                            title: entry.title,
-                          }).catch(() => {})
-                        }
-                        className="min-w-0 flex-1 text-start"
-                      >
-                        <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{entry.title}</div>
-                        <div className="truncate text-[12px] text-[var(--text-secondary)]">
-                          {sourceNames.get(entry.sourceId) ?? t("history.sourceNotInstalled")} · {time}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        title={t("history.removeBrowsing")}
-                        aria-label={t("history.removeBrowsingNamed", { title: entry.title })}
-
-                        onClick={() => onRemove(entry)}
-                        className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {!collapsed && entries.map(children)}
           </section>
         );
       })}
+    </div>
+  );
+}
+
+/** One opened chapter or viewed novel; [children] are the items of its menu. */
+function HistoryRow({
+  cover,
+  title,
+  detail,
+  at,
+  onOpen,
+  children,
+}: {
+  cover: string | null;
+  title: string;
+  detail: string;
+  at: number;
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  const { t, lang } = useI18n();
+  return (
+    <div className="-mx-3 flex items-center gap-2 rounded-control px-3 transition-colors hover:bg-highlight">
+      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 cursor-default items-center gap-3 py-1.5 text-start">
+        <CoverThumb src={cover} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body font-medium text-foreground">{title}</span>
+          <span className="block truncate text-meta text-muted-foreground">{detail}</span>
+        </span>
+        <span className="shrink-0 text-meta tabular-nums text-muted-foreground">
+          {new Date(at).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })}
+        </span>
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label={t("common.actionsFor", { name: title })}>
+            <MoreHorizontal />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }

@@ -1,22 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import {
-  AlertTriangle,
-  BellDot,
-  Check,
-  CheckCheck,
-  ChevronDown,
-  ChevronUp,
-  CircleAlert,
-  Download,
-  Eye,
-  EyeOff,
-  Lock,
-  LockOpen,
-  MoreHorizontal,
-  RefreshCw,
-  Trash2,
-  X,
-} from "lucide-react";
+import { AlertTriangle, BellDot, Check, CircleAlert, Download, MoreHorizontal, X } from "lucide-react";
 import type { ReaderState, UpdateEntry, UpdateIssue } from "../api/types";
 import { updateScopeSuffix } from "../utils/taskLog";
 import { coverUrl, rpc } from "../api/client";
@@ -24,10 +7,14 @@ import { HeaderBar } from "../components/HeaderBar";
 import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { CoverImage } from "../components/CoverImage";
+import { CoverThumb } from "../components/CoverThumb";
+import { FilterChip } from "../components/FilterChip";
+import { PageToolbar } from "../components/PageToolbar";
+import { pageColumn, pageScroll, textAction } from "../components/page";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { dayLabel, relativeTime } from "../utils/timeLabels";
 import { useI18n } from "../i18n";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -110,7 +97,6 @@ export function UpdatesView({
     () => state.updates.filter((u) => !u.read && !u.locked).map((u) => u.id),
     [state.updates],
   );
-  const errorCount = state.updateIssues.filter((i) => i.severity === "ERROR").length;
   const last = state.lastLibraryUpdate;
 
   return (
@@ -124,31 +110,18 @@ export function UpdatesView({
         actions={
           <>
             {tab === "UPDATES" && state.updates.length > 0 && (
-              <>
-                <IconButton
-                  variant="secondary"
-                  label={unreadOnly ? t("updates.showAll") : t("updates.showUnread")}
-                  aria-pressed={unreadOnly}
-                  onClick={() => setUnreadOnly((v) => !v)}
-                  className={cn(unreadOnly && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft hover:text-accent")}
-                >
-                  {unreadOnly ? <EyeOff /> : <Eye />}
-                </IconButton>
-                <Button
-                  disabled={unreadIds.length === 0}
-                  onClick={() => void rpc("markUpdatesRead", { ids: unreadIds, read: true }).catch(() => {})}
-                >
-                  <CheckCheck />
-                  {t("updates.markAllRead")}
-                </Button>
-              </>
+              <Button
+                disabled={unreadIds.length === 0}
+                onClick={() => void rpc("markUpdatesRead", { ids: unreadIds, read: true }).catch(() => {})}
+              >
+                {t("updates.markAllRead")}
+              </Button>
             )}
             {tab === "ISSUES" && (
               <Button
                 disabled={state.offline || state.updateIssues.every((i) => i.retrying)}
                 onClick={() => void rpc("retryAllUpdateIssues").catch(() => {})}
               >
-                <RefreshCw />
                 {t("updates.retryAll")}
               </Button>
             )}
@@ -166,12 +139,10 @@ export function UpdatesView({
               <DropdownMenuContent align="end" className="min-w-[200px]">
                 {tab === "UPDATES" ? (
                   <DropdownMenuItem variant="destructive" onSelect={() => setConfirmClear(true)}>
-                    <Trash2 />
                     {t("updates.clear")}
                   </DropdownMenuItem>
                 ) : (
                   <DropdownMenuItem variant="destructive" onSelect={() => setConfirmClearIssues(true)}>
-                    <Trash2 />
                     {t("updates.dismissAllIssues")}
                   </DropdownMenuItem>
                 )}
@@ -181,32 +152,33 @@ export function UpdatesView({
         }
       />
 
-      {state.updateIssues.length > 0 && (
-        <div className="border-b border-border px-6">
-          <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="gap-0">
-            <TabsList variant="line" aria-label={t("updates.title")} className="h-11 border-b-0">
-              <TabsTrigger variant="line" value="UPDATES">
-                {t("updates.title")}
-                {unreadIds.length > 0 && <Count>{unreadIds.length}</Count>}
-              </TabsTrigger>
-              <TabsTrigger variant="line" value="ISSUES">
-                {t("updates.issues")}
-                <Count tone={errorCount > 0 ? "danger" : "warn"}>{state.updateIssues.length}</Count>
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
+      {(state.updateIssues.length > 0 || state.updates.length > 0 || last) && (
+        <PageToolbar>
+          {state.updateIssues.length > 0 && (
+            <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)}>
+              <TabsList aria-label={t("updates.title")}>
+                <TabsTrigger value="UPDATES">{t("updates.title")}</TabsTrigger>
+                <TabsTrigger value="ISSUES">
+                  {t("updates.issues")}
+                  <span className="tabular-nums text-faint">{state.updateIssues.length}</span>
+                </TabsTrigger>
+              </TabsList>
+            </Tabs>
+          )}
+          {tab === "UPDATES" && state.updates.length > 0 && (
+            <FilterChip label={t("library.filterUnread")} state={unreadOnly} onClick={() => setUnreadOnly((v) => !v)} />
+          )}
+          {last && !state.libraryUpdate && (
+            <span className={cn("ms-auto text-meta", last.failed ? "text-destructive" : "text-muted-foreground")}>
+              {last.failed ? t("updates.failed") : last.cancelled ? t("updates.cancelled") : t("updates.lastUpdated")}
+              {updateScopeSuffix(last)} {relativeTime(last.finishedAt)}
+            </span>
+          )}
+        </PageToolbar>
       )}
 
-      <div key={tab} ref={scrollRef} className="flex-1 overflow-y-auto animate-view-enter">
-        <div className="mx-auto max-w-[820px] px-6 py-5">
-          {last && !state.libraryUpdate && (
-            <LastRunLine
-              summary={last}
-              onShowIssues={state.updateIssues.length > 0 ? () => setTab("ISSUES") : undefined}
-            />
-          )}
-
+      <div key={tab} ref={scrollRef} className={pageScroll}>
+        <div className={pageColumn}>
           {tab === "UPDATES" ? (
             days.length === 0 ? (
               <EmptyState
@@ -215,7 +187,7 @@ export function UpdatesView({
                 subtitle={
                   state.library.length === 0
                     ? t("updates.emptyNoLibrary")
-                    : t("updates.emptyHint")
+                    : undefined
                 }
                 actionLabel={
                   state.library.length > 0 && !state.libraryUpdate && !state.offline ? t("updates.updateLibrary") : undefined
@@ -226,10 +198,8 @@ export function UpdatesView({
               <div className="flex flex-col gap-6">
                 {days.map((day) => (
                   <section key={day.label}>
-                    <h2 className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                      {day.label}
-                    </h2>
-                    <div className="flex flex-col gap-2.5">
+                    <h2 className="mb-2 text-title font-semibold text-foreground">{day.label}</h2>
+                    <div className="flex flex-col gap-4">
                       {day.groups.map((group) => (
                         <NovelBlock
                           key={group.key}
@@ -298,66 +268,49 @@ function NovelBlock({
   const shownEntries = collapsible && !expanded ? group.entries.slice(0, 3) : group.entries;
   const hiddenCount = group.entries.length - shownEntries.length;
 
+  const open = () => void rpc("openSaved", { sourceId: group.sourceId, novelUrl: group.novelUrl, origin: "UPDATES" });
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
-      <div className="group/header flex items-center gap-3 px-3.5 pb-1.5 pt-3">
-        <button
-          type="button"
-          onClick={() => rpc("openSaved", { sourceId: group.sourceId, novelUrl: group.novelUrl, origin: "UPDATES" })}
-          className="flex min-w-0 flex-1 items-center gap-3 text-start"
-        >
-          <div className="h-12 w-9 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-            <CoverImage src={img} alt="" iconClassName="h-3.5 w-3.5 opacity-45" />
+    <div className="flex items-start gap-3">
+      <button type="button" tabIndex={-1} aria-hidden onClick={open} className="mt-1 cursor-default">
+        <CoverThumb src={img} />
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center">
+          <button
+            type="button"
+            onClick={open}
+            className="flex h-8 min-w-0 flex-1 cursor-default items-center text-start text-body font-semibold text-foreground hover:underline"
+          >
+            <span className="truncate">{group.novelTitle}</span>
+          </button>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {downloadable.length > 1 && (
+              <IconButton
+                size="sm"
+                label={t("updates.downloadAll")}
+                disabled={busy || offline}
+                onClick={() => rpc("downloadUpdates", { ids: downloadable })}
+              >
+                <Download />
+              </IconButton>
+            )}
+            {unread.length > 1 ? (
+              <RowMenu name={group.novelTitle}>
+                <DropdownMenuItem onSelect={() => void rpc("markUpdatesRead", { ids: unread, read: true })}>
+                  {t("updates.markAllReadShort")}
+                </DropdownMenuItem>
+              </RowMenu>
+            ) : (
+              <span className="size-7" />
+            )}
           </div>
-          <div className="min-w-0">
-            <div className="truncate text-[13.5px] font-semibold text-[var(--text-primary)] hover:underline">
-              {group.novelTitle}
-            </div>
-            <div className="text-[12px] text-[var(--text-secondary)]">
-              {t("updates.newChapters", { count: group.entries.length })}
-            </div>
-          </div>
-        </button>
-        <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/header:opacity-100 group-focus-within/header:opacity-100">
-          {downloadable.length > 1 && (
-            <RowAction title={t("updates.downloadAll")} disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: downloadable })}>
-              <Download className="h-3.5 w-3.5" />
-            </RowAction>
-          )}
-          {unread.length > 1 && (
-            <RowAction title={t("updates.markAllReadShort")} onClick={() => rpc("markUpdatesRead", { ids: unread, read: true })}>
-              <CheckCheck className="h-3.5 w-3.5" />
-            </RowAction>
-          )}
         </div>
-      </div>
-      <div className="relative pb-1.5">
-        {/* Android-style ChildRail vertical connector beneath novel cover */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-3 start-[31px] top-0 w-[1.5px] rounded-full bg-[var(--border-strong)]"
-        />
         {shownEntries.map((entry) => (
           <ChapterRow key={entry.id} entry={entry} busy={busy} offline={offline} />
         ))}
         {collapsible && (
-          <button
-            type="button"
-            aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-            className="mt-0.5 flex w-full items-center gap-1.5 py-1.5 ps-[60px] pe-3.5 text-start text-[12px] font-medium text-[var(--accent)] hover:bg-[var(--row-hover)]"
-          >
-            {expanded ? (
-              <>
-                <ChevronUp className="h-3.5 w-3.5" />
-                {t("updates.showFewer")}
-              </>
-            ) : (
-              <>
-                <ChevronDown className="h-3.5 w-3.5" />
-                {t("updates.showMore", { count: hiddenCount })}
-              </>
-            )}
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} className={cn(textAction, "py-1.5")}>
+            {expanded ? t("updates.showFewer") : t("updates.showMore", { count: hiddenCount })}
           </button>
         )}
       </div>
@@ -365,204 +318,97 @@ function NovelBlock({
   );
 }
 
+function RowMenu({ name, children }: { name: string; children: ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="icon-sm" aria-label={t("common.actionsFor", { name })}>
+          <MoreHorizontal />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">{children}</DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolean; offline: boolean }) {
-  const { t, lang } = useI18n();
+  const { t } = useI18n();
   const canOpen = !entry.locked && (!offline || entry.downloaded);
   return (
-    <div className="group flex items-center gap-2 px-3.5 py-1 ps-[60px] transition-colors hover:bg-[var(--row-hover)]">
+    <div className="-mx-3 flex min-h-8 items-center gap-0.5 rounded-control px-3 transition-colors hover:bg-highlight">
       <button
         type="button"
         disabled={!canOpen}
         onClick={() => rpc("readUpdate", { id: entry.id })}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-start disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex min-w-0 flex-1 cursor-default items-center gap-2 py-1.5 text-start disabled:cursor-not-allowed"
       >
-        {!entry.read && !entry.locked && (
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" aria-label={t("library.filterUnread")} />
-        )}
-        <span
-          className={`truncate text-[13px] ${
-            entry.read || entry.locked ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]"
-          }`}
-        >
+        <span className={cn("truncate text-body", entry.read || !canOpen ? "text-faint" : "text-foreground")}>
           {entry.chapterName}
+          {!entry.read && !entry.locked && <span className="sr-only">, {t("library.filterUnread")}</span>}
         </span>
-        {entry.locked && <Badge icon={Lock} tone="gold">{t("updates.locked")}</Badge>}
-        {entry.unlocked && !entry.locked && <Badge icon={LockOpen} tone="gold">{t("updates.unlocked")}</Badge>}
-        {entry.downloaded && <Badge icon={Download} tone="accent">{t("updates.saved")}</Badge>}
+        {entry.locked && <Badge variant="gold">{t("updates.locked")}</Badge>}
+        {entry.unlocked && !entry.locked && <Badge variant="gold">{t("updates.unlocked")}</Badge>}
       </button>
-      <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--text-muted)]">
-        {new Date(entry.foundAt).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })}
-      </span>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-        {!entry.locked && !entry.downloaded && (
-          <RowAction title={t("updates.download")} disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: [entry.id] })}>
-            <Download className="h-3.5 w-3.5" />
-          </RowAction>
-        )}
+      {entry.downloaded ? (
+        <span role="img" aria-label={t("updates.saved")} className="flex size-7 items-center justify-center text-muted-foreground">
+          <Check className="size-3.5" />
+        </span>
+      ) : (
+        !entry.locked && (
+          <IconButton size="sm" label={t("updates.download")} disabled={busy || offline} onClick={() => rpc("downloadUpdates", { ids: [entry.id] })}>
+            <Download />
+          </IconButton>
+        )
+      )}
+      <RowMenu name={entry.chapterName}>
         {!entry.locked && (
-          <RowAction
-            title={entry.read ? t("updates.markUnread") : t("updates.markRead")}
-            onClick={() => rpc("markUpdatesRead", { ids: [entry.id], read: !entry.read })}
-          >
-            {entry.read ? <EyeOff className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
-          </RowAction>
+          <DropdownMenuItem onSelect={() => void rpc("markUpdatesRead", { ids: [entry.id], read: !entry.read })}>
+            {entry.read ? t("updates.markUnread") : t("updates.markRead")}
+          </DropdownMenuItem>
         )}
-        <RowAction title={t("updates.removeFromList")} danger onClick={() => rpc("removeUpdates", { ids: [entry.id] })}>
-          <X className="h-3.5 w-3.5" />
-        </RowAction>
-      </div>
+        <DropdownMenuItem onSelect={() => void rpc("removeUpdates", { ids: [entry.id] })}>{t("updates.removeFromList")}</DropdownMenuItem>
+      </RowMenu>
     </div>
   );
 }
 
 function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boolean }) {
   const { t } = useI18n();
-  if (issues.length === 0) {
-    return (
-      <EmptyState icon={CheckCheck} title={t("updates.noIssues")} subtitle={t("updates.noIssuesHint")} />
-    );
-  }
   return (
-    <div className="divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+    <div className="flex flex-col">
       {issues.map((issue) => {
         const isError = issue.severity === "ERROR";
         const Icon = isError ? CircleAlert : AlertTriangle;
         return (
-          <div key={`${issue.sourceId}:${issue.novelUrl}`} className="flex items-start gap-3 px-3.5 py-3">
-            <Icon
-              className={`mt-0.5 h-4 w-4 shrink-0 ${isError ? "text-[var(--danger)]" : "text-[var(--warn)]"}`}
-            />
+          <div
+            key={`${issue.sourceId}:${issue.novelUrl}`}
+            className="-mx-3 flex items-center gap-3 rounded-control px-3 py-2 transition-colors hover:bg-highlight"
+          >
+            <Icon className={cn("size-4 shrink-0", isError ? "text-destructive" : "text-warn")} />
             <button
               type="button"
               onClick={() => rpc("openSaved", { sourceId: issue.sourceId, novelUrl: issue.novelUrl, origin: "UPDATES" })}
-              className="min-w-0 flex-1 text-start"
+              className="min-w-0 flex-1 cursor-default text-start"
             >
-              <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)] hover:underline">
-                {issue.novelTitle}
-              </div>
-              <div className="mt-0.5 break-words text-[12px] leading-relaxed text-[var(--text-secondary)]">
-                {issue.message}
-              </div>
-              <div className="mt-1 text-[11px] text-[var(--text-muted)]">{relativeTime(issue.occurredAt)}</div>
+              <span className="block truncate text-body font-medium text-foreground">{issue.novelTitle}</span>
+              <span className="block break-words text-meta text-muted-foreground">{issue.message}</span>
             </button>
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                disabled={issue.retrying || offline}
-                onClick={() => rpc("retryUpdateIssue", { sourceId: issue.sourceId, novelUrl: issue.novelUrl })}
-                className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] px-2.5 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-50"
-              >
-                <RefreshCw className={`h-3 w-3 ${issue.retrying ? "animate-spin" : ""}`} />
-                {issue.retrying ? t("updates.retrying") : t("updates.retry")}
-              </button>
-              <RowAction
-                title={t("updates.dismiss")}
-                onClick={() => rpc("dismissUpdateIssue", { sourceId: issue.sourceId, novelUrl: issue.novelUrl })}
-              >
-                <X className="h-3.5 w-3.5" />
-              </RowAction>
-            </div>
+            <Button
+              disabled={issue.retrying || offline}
+              onClick={() => rpc("retryUpdateIssue", { sourceId: issue.sourceId, novelUrl: issue.novelUrl })}
+            >
+              {issue.retrying ? t("updates.retrying") : t("updates.retry")}
+            </Button>
+            <IconButton
+              label={t("updates.dismiss")}
+              onClick={() => rpc("dismissUpdateIssue", { sourceId: issue.sourceId, novelUrl: issue.novelUrl })}
+            >
+              <X />
+            </IconButton>
           </div>
         );
       })}
     </div>
-  );
-}
-
-function LastRunLine({
-  summary,
-  onShowIssues,
-}: {
-  summary: NonNullable<ReaderState["lastLibraryUpdate"]>;
-  onShowIssues?: () => void;
-}) {
-  const { t } = useI18n();
-  const problems = summary.warnings + summary.errors;
-  return (
-    <div className="mb-5 flex items-center gap-2 text-[12px] text-[var(--text-muted)]">
-      <span>
-        {summary.failed ? t("updates.failed") : summary.cancelled ? t("updates.cancelled") : t("updates.lastUpdated")}
-        {updateScopeSuffix(summary)}{" "}
-        {relativeTime(summary.finishedAt)} ·{" "}
-        {t("updates.checked", { count: summary.checked })} ·{" "}
-        {t("updates.newChapters", { count: summary.newChapters })}
-      </span>
-      {problems > 0 && onShowIssues && (
-        <button
-          type="button"
-          onClick={onShowIssues}
-          className={`underline-offset-2 hover:underline ${
-            summary.errors > 0 ? "text-[var(--danger)]" : "text-[var(--warn)]"
-          }`}
-        >
-          · {t("updates.issueCount", { count: problems })}
-
-        </button>
-      )}
-    </div>
-  );
-}
-
-function Count({ children, tone = "accent" }: { children: ReactNode; tone?: "accent" | "warn" | "danger" }) {
-  const color =
-    tone === "danger"
-      ? "bg-[var(--danger-soft)] text-[var(--danger)]"
-      : tone === "warn"
-        ? "bg-[var(--warn-soft)] text-[var(--warn)]"
-        : "bg-[var(--accent-soft)] text-[var(--accent)]";
-  return <span className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${color}`}>{children}</span>;
-}
-
-function Badge({
-  icon: Icon,
-  children,
-  tone = "neutral",
-}: {
-  icon: typeof Lock;
-  children: ReactNode;
-  tone?: "neutral" | "gold" | "accent";
-}) {
-  const toneClass =
-    tone === "gold"
-      ? "bg-[var(--premium-gold-soft)] text-[var(--premium-gold)]"
-      : tone === "accent"
-        ? "bg-[var(--accent-soft)] text-[var(--accent)]"
-        : "bg-[var(--bg-surface)] text-[var(--text-secondary)]";
-  return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10.5px] font-medium ${toneClass}`}>
-      <Icon className="h-2.5 w-2.5" />
-      {children}
-    </span>
-  );
-}
-
-function RowAction({
-  title,
-  onClick,
-  children,
-  danger = false,
-  disabled = false,
-}: {
-  title: string;
-  onClick: () => void;
-  children: ReactNode;
-  danger?: boolean;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      disabled={disabled}
-      onClick={onClick}
-      className={`flex h-7 w-7 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors disabled:opacity-40 ${
-        danger
-          ? "hover:bg-[var(--danger-soft)] hover:text-[var(--danger)]"
-          : "hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-      }`}
-    >
-      {children}
-    </button>
   );
 }

@@ -1,16 +1,10 @@
 import type { BrowseSource } from "../api/types";
-import { t } from "../i18n/runtime.ts";
 
 type SessionSource = Pick<BrowseSource, "sourceId" | "name" | "web" | "hasSessionCookies">;
 
 /** The source's website holds live cookies (a sign-in or a passed browser check). */
 export function hasSourceSession(source: Pick<BrowseSource, "web" | "hasSessionCookies"> | null | undefined): boolean {
   return Boolean(source?.web && source.hasSessionCookies === true);
-}
-
-/** A source picker entry's text, marked when the source is signed in; a `<select>` option holds only text. */
-export function sourceOptionLabel(source: Pick<BrowseSource, "web" | "hasSessionCookies">, label: string): string {
-  return hasSourceSession(source) ? t("sourceSession.optionLabel", { source: label }) : label;
 }
 
 /** The loaded sources of one extension package. */

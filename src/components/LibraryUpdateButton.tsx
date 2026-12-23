@@ -1,6 +1,9 @@
-import { Download, RefreshCw, X } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import type { ReaderState } from "../api/types";
 import { rpc } from "../api/client";
+import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "../i18n";
 
 /** Starts a library refresh, or shows its progress with a cancel control while it runs. */
@@ -17,55 +20,49 @@ export function LibraryUpdateButton({
   const progress = state.libraryUpdate;
 
   if (progress) {
-    const pct = progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0;
+    const detail = progress.downloading
+      ? progress.current
+        ? t("libraryUpdate.downloadingNewNamed", { title: progress.current })
+        : t("libraryUpdate.downloadingNew")
+      : progress.current
+        ? t("libraryUpdate.checking", { title: progress.current })
+        : t("libraryUpdate.updating");
     return (
-      <div
-        title={
-          progress.downloading
-            ? progress.current
-              ? t("libraryUpdate.downloadingNewNamed", { title: progress.current })
-              : t("libraryUpdate.downloadingNew")
-            : progress.current
-              ? t("libraryUpdate.checking", { title: progress.current })
-              : t("libraryUpdate.updating")
-        }
-        className="relative inline-flex h-8 items-center gap-2 overflow-hidden rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] pl-3 pr-1 text-[12px] font-medium text-[var(--accent)]"
-      >
-        <span
-          className="absolute inset-y-0 left-0 bg-[var(--accent)]/15 transition-[width] duration-300"
-          style={{ width: `${pct}%` }}
-        />
-        {progress.downloading ? (
-          <Download className="relative h-3.5 w-3.5 animate-pulse" />
-        ) : (
-          <RefreshCw className="relative h-3.5 w-3.5 animate-spin" />
-        )}
-        <span className="relative tabular-nums">
-          {progress.total > 0 ? `${progress.done}/${progress.total}` : t("libraryUpdate.starting")}
-        </span>
-        <button
-          type="button"
-          aria-label={t("libraryUpdate.cancel")}
-          onClick={() => rpc("cancelLibraryUpdate")}
-          className="relative flex h-6 w-6 items-center justify-center rounded-full text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+      <div className="flex h-8 min-w-[88px] items-center justify-end gap-0.5 text-meta max-[1000px]:min-w-0 text-muted-foreground">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span role="status" className="flex items-center gap-1.5 tabular-nums">
+              <RefreshCw className="size-3.5 animate-spin" />
+              {progress.total > 0 ? `${progress.done}/${progress.total}` : t("libraryUpdate.starting")}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{detail}</TooltipContent>
+        </Tooltip>
+        <IconButton label={t("libraryUpdate.cancel")} onClick={() => rpc("cancelLibraryUpdate")}>
+          <X />
+        </IconButton>
       </div>
     );
   }
 
   return (
-    <button
-      type="button"
-      disabled={state.offline}
-      title={state.offline ? t("libraryUpdate.goOnline") : t("libraryUpdate.checkSources")}
-      onClick={() => rpc("updateLibrary", { categoryId })}
-      className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-    >
-      <RefreshCw className="h-3.5 w-3.5" />
-      {label ?? t("libraryUpdate.update")}
-
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          aria-label={label ?? t("libraryUpdate.update")}
+          aria-disabled={state.offline}
+          onClick={() => {
+            if (!state.offline) void rpc("updateLibrary", { categoryId });
+          }}
+          className="aria-disabled:opacity-50"
+        >
+          <RefreshCw />
+          <span className="max-[1000px]:hidden">{label ?? t("libraryUpdate.update")}</span>
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">
+        {state.offline ? t("libraryUpdate.goOnline") : t("libraryUpdate.checkSources")}
+      </TooltipContent>
+    </Tooltip>
   );
 }

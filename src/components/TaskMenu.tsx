@@ -1,17 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Archive, Download, ListChecks, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
 import type { ReaderState } from "../api/types";
-import { currentLang, useI18n, type MessageKey, type Translate } from "../i18n";
-import { clearTaskLog, useTaskLog, type TaskKind, type TaskLogEntry } from "../utils/taskLog";
+import { currentLang, useI18n, type Translate } from "../i18n";
+import { clearTaskLog, useTaskLog, type TaskLogEntry } from "../utils/taskLog";
 import { DownloadQueuePanel } from "./DownloadQueuePanel";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-
-const TASK_LOG_ICONS: Record<TaskKind, LucideIcon> = { LIBRARY_UPDATE: RefreshCw, DOWNLOAD: Download, BACKUP: Archive };
-const TASK_LOG_TITLES: Record<TaskKind, MessageKey> = {
-  LIBRARY_UPDATE: "tasks.kindLibraryUpdate",
-  DOWNLOAD: "tasks.kindDownloads",
-  BACKUP: "tasks.kindBackup",
-};
 
 function finishedAgo(at: number, now: number, t: Translate): string {
   const minutes = Math.round((now - at) / 60_000);
@@ -31,7 +25,8 @@ interface RunningTask {
   id: string;
   label: string;
   icon: LucideIcon;
-  detail?: string | null;
+  /** What is being worked on now, one line each. */
+  detail?: string[];
   progress?: Progress;
 }
 
@@ -43,7 +38,7 @@ function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
       id: "download",
       label: t("tasks.downloadingChapters"),
       icon: Download,
-      detail: `${download.bookTitle} · ${download.chapterTitle}`,
+      detail: [download.bookTitle, download.chapterTitle],
       progress: download,
     });
   }
@@ -53,7 +48,7 @@ function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
       id: "library-update",
       label: update.downloading ? t("tasks.downloadingNew") : t("tasks.updatingLibrary"),
       icon: update.downloading ? Download : RefreshCw,
-      detail: update.current,
+      detail: update.current ? [update.current] : undefined,
       progress: update.total > 0 ? update : undefined,
     });
   }
@@ -125,7 +120,7 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
   }, [fallbackFocus]);
 
   return (
-    <div ref={root} className="relative mb-2.5">
+    <div ref={root} className="relative mb-1">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
@@ -141,31 +136,31 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
             }
             className={
               compact
-                ? `relative flex h-9 w-full items-center justify-center rounded-lg transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
-                    open ? "bg-[var(--row-active)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+                ? `relative flex h-9 w-full items-center justify-center rounded-control transition-colors hover:bg-highlight hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent ${
+                    open ? "bg-selected text-foreground" : "text-muted-foreground"
                   }`
-                : `flex w-full flex-col gap-2 rounded-lg px-2.5 py-2 text-[12px] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${
-                    open ? "bg-[var(--row-active)] text-[var(--text-primary)]" : "text-[var(--text-secondary)]"
+                : `flex w-full flex-col gap-2 rounded-control px-2.5 py-2 text-body transition-colors hover:bg-highlight hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent ${
+                    open ? "bg-selected text-foreground" : "text-muted-foreground"
                   }`
             }
           >
             {compact ? (
               <>
-                <Icon aria-hidden="true" className={`h-[17px] w-[17px] shrink-0 ${idle ? "" : "text-[var(--accent)]"}`} />
+                <Icon aria-hidden="true" className={`h-[17px] w-[17px] shrink-0 ${idle ? "" : "text-accent"}`} />
                 {!idle && (
                   <span
                     aria-hidden="true"
-                    className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-pulse motion-reduce:animate-none"
+                    className="absolute end-2 top-2 h-1.5 w-1.5 rounded-full bg-accent"
                   />
                 )}
               </>
             ) : (
               <>
-                <span className="flex w-full items-center gap-1.5">
-                  <Icon aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${idle ? "" : "text-[var(--accent)]"}`} />
-                  <span className={`min-w-0 flex-1 truncate text-left ${idle ? "" : "font-medium"}`}>{label}</span>
+                <span className="flex w-full items-center gap-2.5">
+                  <Icon aria-hidden="true" className={`size-[17px] shrink-0 stroke-[1.75] ${idle ? "" : "text-accent"}`} />
+                  <span className="min-w-0 flex-1 truncate text-start">{label}</span>
                   {progress && (
-                    <span className="shrink-0 text-[11px] tabular-nums">{progress.done} / {progress.total}</span>
+                    <span className="shrink-0 text-caption tabular-nums">{progress.done}/{progress.total}</span>
                   )}
                 </span>
                 {!idle && <ProgressBar progress={progress} />}
@@ -189,8 +184,8 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
           }}
           tabIndex={-1}
         >
-          <div className="flex items-center justify-between border-b border-border px-3 py-2">
-            <h2 id={`${panelId}-heading`} className="text-[13px] font-semibold text-foreground">{t("tasks.title")}</h2>
+          <div className="flex items-center justify-between px-3 pt-2 pb-1">
+            <h2 id={`${panelId}-heading`} className="text-body font-semibold text-foreground">{t("tasks.title")}</h2>
             <PopoverClose
               aria-label={t("tasks.close")}
               className="flex size-6 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-highlight hover:text-foreground"
@@ -198,21 +193,18 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
               <X className="size-3.5" />
             </PopoverClose>
           </div>
-          <div className="max-h-[calc(100vh-13rem)] overflow-y-auto">
-            {idle ? (
-              <p className="px-3 py-2.5 text-[12px] text-muted-foreground">{t("tasks.noneRunning")}</p>
-            ) : (
-              <ul className="divide-y divide-border">
+          <div className="flex max-h-[calc(100vh-13rem)] flex-col gap-4 overflow-y-auto px-3 pb-3">
+            {!idle && (
+              <ul className="flex flex-col gap-3">
                 {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
               </ul>
             )}
             {state.downloadQueue && (state.downloadQueue.queued > 0 || state.downloadQueue.failed > 0) && (
-              <div className="space-y-2 border-t border-border px-3 py-2.5">
+              <div className="flex flex-col items-start gap-2 *:first:w-full">
                 <DownloadQueuePanel state={state} />
-                <button type="button" className="text-[12px] text-accent hover:underline"
-                  onClick={() => { setOpen(false); onOpenDownloads(); }}>
+                <Button size="sm" onClick={() => { setOpen(false); onOpenDownloads(); }}>
                   {t("tasks.openDownloads")}
-                </button>
+                </Button>
               </div>
             )}
             {log.length > 0 && <TaskLogList log={log} />}
@@ -223,39 +215,36 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
   );
 }
 
+/** Finished runs shown before "Show all". */
+const LOG_PREVIEW = 5;
+
 function TaskLogList({ log }: { log: TaskLogEntry[] }) {
   const { t } = useI18n();
+  const [all, setAll] = useState(false);
   const now = Date.now();
   return (
-    <div className="border-t border-border">
-      <div className="flex items-center justify-between px-3 pt-2.5">
-        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{t("tasks.recentHeading")}</h3>
-        <button type="button" onClick={clearTaskLog} className="text-[11.5px] font-medium text-accent hover:underline">
+    <div>
+      <div className="flex items-center justify-between">
+        <h3 className="text-meta font-semibold text-foreground">{t("tasks.recentHeading")}</h3>
+        <Button variant="ghost" size="sm" className="-me-2.5" onClick={clearTaskLog}>
           {t("tasks.clearLog")}
-        </button>
+        </Button>
       </div>
-      <ul className="pb-1.5">
-        {log.map((entry) => {
-          const Icon = TASK_LOG_ICONS[entry.kind];
-          return (
-            <li key={entry.id} className="flex items-start gap-2 px-3 py-1.5">
-              <Icon
-                aria-hidden="true"
-                className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${entry.success ? "text-muted-foreground" : "text-destructive"}`}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[12px] font-medium text-[var(--text-primary)]">{t(TASK_LOG_TITLES[entry.kind])}</span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{finishedAgo(entry.completedAt, now, t)}</span>
-                </div>
-                <p className={`text-[11.5px] ${entry.success ? "text-muted-foreground" : "text-destructive"}`}>
-                  {entry.summary}
-                </p>
-              </div>
-            </li>
-          );
-        })}
+      <ul className="flex flex-col gap-1.5">
+        {(all ? log : log.slice(0, LOG_PREVIEW)).map((entry) => (
+          <li key={entry.id} className="flex items-baseline justify-between gap-3 text-meta">
+            <span className={entry.success ? "text-muted-foreground" : "text-destructive"}>{entry.summary}</span>
+            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
+              {finishedAgo(entry.completedAt, now, t)}
+            </span>
+          </li>
+        ))}
       </ul>
+      {!all && log.length > LOG_PREVIEW && (
+        <Button variant="ghost" size="sm" className="-ms-2.5 mt-1" onClick={() => setAll(true)}>
+          {t("nu.showAll", { count: log.length })}
+        </Button>
+      )}
     </div>
   );
 }
@@ -263,18 +252,20 @@ function TaskLogList({ log }: { log: TaskLogEntry[] }) {
 function TaskProgress({ task }: { task: RunningTask }) {
   const progress = task.progress;
   return (
-    <li className="space-y-1.5 px-3 py-2.5">
+    <li className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[12px] font-medium text-[var(--text-primary)]">{task.label}</span>
+        <span className="text-meta font-medium text-foreground">{task.label}</span>
         {progress && (
-          <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-secondary)]">
-            {progress.done} / {progress.total}
+          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
+            {progress.done}/{progress.total}
           </span>
         )}
       </div>
-      {task.detail && (
-        <p title={task.detail} className="truncate text-[11px] text-[var(--text-secondary)]">{task.detail}</p>
-      )}
+      {task.detail?.map((line) => (
+        <p key={line} title={line} className="truncate text-caption text-muted-foreground">
+          {line}
+        </p>
+      ))}
       <ProgressBar label={task.label} progress={progress} />
     </li>
   );
@@ -289,11 +280,11 @@ function ProgressBar({ label, progress }: { label?: string; progress?: Progress 
       aria-label={label}
       aria-valuenow={label ? progress?.done : undefined}
       aria-valuemax={label ? progress?.total : undefined}
-      className="block h-1 w-full overflow-hidden rounded-full bg-[var(--border-strong)]"
+      className="block h-1 w-full overflow-hidden rounded-full bg-border-strong"
     >
       <span
-        className={`block h-full rounded-full bg-[var(--accent)] ${
-          percent === undefined ? "w-1/3 animate-pulse motion-reduce:animate-none" : "transition-[width] duration-200"
+        className={`block h-full rounded-full bg-accent ${
+          percent === undefined ? "w-1/3 animate-busy-sweep" : "transition-[width] duration-200"
         }`}
         style={percent === undefined ? undefined : { width: `${percent}%` }}
       />

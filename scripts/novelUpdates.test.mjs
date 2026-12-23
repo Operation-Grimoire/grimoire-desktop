@@ -75,8 +75,8 @@ test("bookmarks filter by title or slug and sort", () => {
 });
 
 test("ratings read like NovelUpdates shows them", () => {
-  assert.equal(formatRating(4.1, 2345), "4.1 / 5 · 2,345 votes");
-  assert.equal(formatRating(4, 1), "4.0 / 5 · 1 vote");
+  assert.equal(formatRating(4.1, 2345), "4.1 / 5 (2,345 votes)");
+  assert.equal(formatRating(4, 1), "4.0 / 5 (1 vote)");
   assert.equal(formatRating(3.86, null), "3.9 / 5");
   assert.equal(formatRating(null, 10), null);
 });
@@ -89,11 +89,10 @@ test("series facts leave out what the page did not give", () => {
   });
   assert.deepEqual(facts, [
     ["Type", "Web Novel (JP)"],
-    ["Author", "Densuke"],
     ["Year", "2015"],
     ["Status in origin", "412 WN Chapters"],
     ["Licensed", "No"],
-    ["Original publisher", "Syosetu · Hifumi"],
+    ["Original publisher", "Syosetu, Hifumi"],
     ["Reading lists", "30,657"],
   ]);
 });
@@ -115,8 +114,8 @@ test("ratings and series facts follow the active language", async () => {
       locale: "de",
       catalog: { "nu.votes": { one: "{count} Stimme", other: "{count} Stimmen" }, "nu.factYear": "Jahr", "nu.no": "Nein", "nu.factLicensed": "Lizenziert" },
     });
-    assert.equal(formatRating(4.1, 2345), "4,1 / 5 · 2.345 Stimmen");
-    assert.equal(formatRating(4, 1), "4,0 / 5 · 1 Stimme");
+    assert.equal(formatRating(4.1, 2345), "4,1 / 5 (2.345 Stimmen)");
+    assert.equal(formatRating(4, 1), "4,0 / 5 (1 Stimme)");
     const facts = seriesFacts({
       type: null, language: null, authors: [], artists: [], year: "2015", status: null, releaseFrequency: null,
       licensed: false, completelyTranslated: null, originalPublishers: [], englishPublishers: [], readingListCount: 30657,
@@ -542,7 +541,7 @@ test("Sidebar, NovelUpdatesSection, and SettingsView honor showNovelUpdates (def
 
   // SettingsView renders the Show NovelUpdates switch OFF by default.
   const settingsOff = wrap(
-    h(SettingsView, { state: baseState, appUpdate: {}, resolvedDark: true, hostApi: null, onOpenShortcuts: () => {} }),
+    h(SettingsView, { state: baseState, appUpdate: {}, resolvedDark: true, onOpenShortcuts: () => {} }),
   );
   assert.match(settingsOff, /aria-label="Show NovelUpdates"[^>]*aria-checked="false"|aria-checked="false"[^>]*aria-label="Show NovelUpdates"/);
 
@@ -551,7 +550,7 @@ test("Sidebar, NovelUpdatesSection, and SettingsView honor showNovelUpdates (def
   const sectionOn = wrap(h(NovelUpdatesSection, { state: baseState, book, coverBaseUrl: null }));
   assert.match(sectionOn, /id="nu-section-title"/);
   const settingsOn = wrap(
-    h(SettingsView, { state: baseState, appUpdate: {}, resolvedDark: true, hostApi: null, onOpenShortcuts: () => {} }),
+    h(SettingsView, { state: baseState, appUpdate: {}, resolvedDark: true, onOpenShortcuts: () => {} }),
   );
   assert.match(settingsOn, /aria-label="Show NovelUpdates"[^>]*aria-checked="true"|aria-checked="true"[^>]*aria-label="Show NovelUpdates"/);
 });
@@ -574,7 +573,7 @@ test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigati
 
   const { readDesktopPrefs, writeDesktopPrefs } = await server.ssrLoadModule("/src/utils/desktopPrefs.ts");
   const { SettingsView } = await server.ssrLoadModule("/src/views/SettingsView.tsx");
-  const { ToggleSwitch } = await server.ssrLoadModule("/src/components/ToggleSwitch.tsx");
+  const { SwitchRow } = await server.ssrLoadModule("/src/components/SettingRow.tsx");
   const { NovelUpdatesSection } = await server.ssrLoadModule("/src/components/NovelUpdatesSection.tsx");
   const { Sidebar } = await server.ssrLoadModule("/src/components/Sidebar.tsx");
   const { LibraryView } = await server.ssrLoadModule("/src/views/LibraryView.tsx");
@@ -621,11 +620,10 @@ test("SettingsView switch, NovelUpdatesSection autoload effect, and App navigati
     state: makeState({ view: "SETTINGS" }),
     appUpdate: {},
     resolvedDark: true,
-    hostApi: null,
     onOpenShortcuts: () => {},
   });
   mounted.push(settings);
-  const findToggle = () => hooks.findElement(settings.tree, (el) => el.type === ToggleSwitch && el.props?.label === en["settings.showNovelUpdates"]);
+  const findToggle = () => hooks.findElement(settings.tree, (el) => el.type === SwitchRow && el.props?.title === en["settings.showNovelUpdates"]);
   assert.equal(readDesktopPrefs().showNovelUpdates, false);
   assert.equal(findToggle()?.props.checked, false);
   hooks.act(() => findToggle().props.onChange(true));

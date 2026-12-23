@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryDraft } from "./utils/repository";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { AlertCircle, BookOpen, RotateCw, X } from "lucide-react";
+import { AlertCircle, X } from "lucide-react";
 import type { ReaderState, ViewName } from "./api/types";
 import { getInitialState, onRpcError, restartSidecar, rpc, setCloseToTray, subscribeDaemon } from "./api/client";
 import { useAppUpdate } from "./api/appUpdate";
@@ -48,6 +48,7 @@ import { ExtensionsView } from "./views/ExtensionsView";
 import { SettingsView, type SettingsSectionId } from "./views/SettingsView";
 import { NovelUpdatesView } from "./views/NovelUpdatesView";
 import { SourceBrowserPanel } from "./components/SourceBrowserPanel";
+import { Button } from "./components/ui/button";
 import { UiProviders } from "./components/ui/providers";
 
 /** Open layers that own Escape and the keyboard: dialogs, menus and select popups. */
@@ -98,7 +99,6 @@ function AppShell() {
     };
   }, [ready]);
   const [coverBaseUrl, setCoverBaseUrl] = useState<string | null>(null);
-  const [hostApi, setHostApi] = useState<string | null>(null);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [engineExited, setEngineExited] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
@@ -419,7 +419,6 @@ function AppShell() {
         if (gen > 0 && gen < generationRef.current) return;
         if (gen > generationRef.current) generationRef.current = gen;
         setCoverBaseUrl(info.coverBaseUrl);
-        setHostApi(info.hostApi ?? null);
         setStartupError(null);
         setEngineExited(null);
         setErrorDetails(null);
@@ -450,7 +449,6 @@ function AppShell() {
         if (snapGen > 0 && snapGen < generationRef.current) return;
         if (snapGen > generationRef.current) generationRef.current = snapGen;
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
-        setHostApi(snap.hostApi ?? null);
         if (snap.state) setState(snap.state);
         if (snap.startupError) setStartupError(snap.startupError);
         if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
@@ -703,43 +701,25 @@ function AppShell() {
     }
   };
 
-  const windowBorderClass = platform === "macos" ? "" : "border border-[var(--border-hairline)]";
+  const windowBorderClass = platform === "macos" ? "" : "border border-border";
 
   const fatalError = startupError || (!state ? engineExited : null);
   if (fatalError) {
     return (
-      <div className={`flex h-full flex-col bg-[var(--bg-canvas)] ${windowBorderClass}`}>
+      <div className={`flex h-full flex-col bg-background ${windowBorderClass}`}>
         <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
-          <h1 className="mt-3 text-[16px] font-semibold">{t("engine.couldNotStart")}</h1>
-          <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
-            {fatalError}
-          </p>
-          {errorDetails && (
-            <details className="mt-3 w-full max-w-[520px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-start text-[12px] text-[var(--text-secondary)]">
-              <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                {t("engine.technicalDetails")}
-              </summary>
-              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[11px] text-[var(--text-muted)]">
-                {errorDetails}
-              </pre>
-            </details>
-          )}
-          <button
-            type="button"
-            disabled={restarting}
-            onClick={handleRestartEngine}
-            className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-          >
-            <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-            {restarting ? t("engine.restarting") : t("engine.retryStartup")}
-          </button>
+          <h1 className="text-title font-semibold text-foreground">{t("engine.couldNotStart")}</h1>
+          <p className="mt-1 max-w-[480px] text-body text-muted-foreground select-text">{fatalError}</p>
+          {errorDetails && <TechnicalDetails text={errorDetails} />}
+          <Button variant="primary" className="mt-4" disabled={restarting} onClick={handleRestartEngine}>
+            {restarting ? t("engine.restarting") : t("common.tryAgain")}
+          </Button>
           {appUpdate.availableVersion && (
             <div className="mt-3 flex flex-col items-center gap-2">
               <AppUpdateButton update={appUpdate} variant="pill" />
               {appUpdate.error && (
-                <p role="alert" className="text-[12px] text-[var(--danger)]">
+                <p role="alert" className="text-meta text-destructive">
                   {appUpdate.error}
                 </p>
               )}
@@ -752,16 +732,13 @@ function AppShell() {
 
   if (!state) {
     return (
-      <div className={`flex h-full flex-col bg-[var(--bg-canvas)] ${windowBorderClass}`}>
+      <div className={`flex h-full flex-col bg-background ${windowBorderClass}`}>
         <WindowDragBar />
         <div
           {...windowDragProps}
-          className="flex flex-1 flex-col items-center justify-center text-[var(--text-secondary)]"
+          className="flex flex-1 flex-col items-center justify-center text-muted-foreground"
         >
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
-            <BookOpen className="h-5 w-5" />
-          </div>
-          <div className="mt-3 text-[13px] font-medium">{t("engine.starting")}</div>
+          <div className="text-body">{t("engine.starting")}</div>
         </div>
       </div>
     );
@@ -820,11 +797,11 @@ function AppShell() {
     : null;
 
   return (
-    <div className={`relative flex h-full w-full flex-col overflow-hidden bg-[var(--bg-canvas)] ${windowBorderClass}`}>
+    <div className={`relative flex h-full w-full flex-col overflow-hidden bg-background ${windowBorderClass}`}>
       {/* Smooth indeterminate debounced loading hairline */}
       {showBusyBar && (
-        <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-[var(--accent-soft)]">
-          <div className="h-full w-1/3 rounded-full bg-[var(--accent)] animate-busy-sweep" />
+        <div className="pointer-events-none fixed left-0 right-0 top-0 z-50 h-[2px] overflow-hidden bg-accent-soft">
+          <div className="h-full w-1/3 rounded-full bg-accent animate-busy-sweep" />
         </div>
       )}
 
@@ -873,7 +850,7 @@ function AppShell() {
               onToggleIncognito={() => setIncognito(state.historyRecording)}
               onSetOffline={(offline) => void rpc("offline", { offline }).catch(() => {})}
             />
-            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg-canvas)]">
+            <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
               {state.view === "LIBRARY" && (
                 <LibraryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
@@ -901,7 +878,6 @@ function AppShell() {
                   state={state}
                   appUpdate={appUpdate}
                   resolvedDark={resolvedDark}
-                  hostApi={hostApi}
                   onOpenShortcuts={() => setShowShortcuts(true)}
                   requestedSection={settingsSectionRequest}
                   onConsumeRequestedSection={() => setSettingsSectionRequest(null)}
@@ -947,40 +923,20 @@ function AppShell() {
       {(engineExited || restarting) && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-xl border border-[var(--danger)]/45 bg-[var(--bg-elevated)] px-4 py-3 text-[13px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+          className="fixed bottom-4 left-1/2 z-50 flex w-max max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-surface border border-border-strong bg-popover px-4 py-3 text-body text-foreground shadow-popover animate-modal-enter"
         >
-          <div className="flex items-center gap-3">
-            <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
+          <div className="flex items-center gap-4">
             <div className="min-w-0 flex-1">
-              <div className="font-medium">
-                {restarting ? t("engine.restartingEngine") : t("engine.stopped")}
+              <div className="font-medium text-destructive">
+                {restarting ? t("engine.restarting") : t("engine.stopped")}
               </div>
-              {engineExited && (
-                <div className="select-text truncate text-[12px] text-[var(--text-secondary)]">
-                  {engineExited}
-                </div>
-              )}
+              {engineExited && <div className="truncate text-meta text-muted-foreground select-text">{engineExited}</div>}
             </div>
-            <button
-              type="button"
-              disabled={restarting}
-              onClick={handleRestartEngine}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <RotateCw className={`h-3.5 w-3.5 ${restarting ? "animate-spin" : ""}`} />
-              {restarting ? t("engine.restarting") : t("engine.restart")}
-            </button>
+            <Button variant="primary" disabled={restarting} onClick={handleRestartEngine}>
+              {t("engine.restart")}
+            </Button>
           </div>
-          {errorDetails && !restarting && (
-            <details className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-[11.5px] text-[var(--text-secondary)]">
-              <summary className="cursor-pointer font-medium text-[var(--text-primary)]">
-                {t("engine.technicalDetails")}
-              </summary>
-              <pre className="mt-1.5 max-h-32 overflow-auto whitespace-pre-wrap break-all select-text font-mono text-[10.5px] text-[var(--text-muted)]">
-                {errorDetails}
-              </pre>
-            </details>
-          )}
+          {errorDetails && !restarting && <TechnicalDetails text={errorDetails} />}
         </div>
       )}
 
@@ -990,24 +946,35 @@ function AppShell() {
       {!engineExited && !restarting && activeError && (
         <div
           role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex max-w-[520px] -translate-x-1/2 items-center gap-3 rounded-xl border border-[var(--danger)]/35 bg-[var(--bg-elevated)] px-4 py-2.5 text-[13px] text-[var(--text-primary)] shadow-2xl animate-modal-enter"
+          className="fixed bottom-4 left-1/2 z-50 flex w-max max-w-[520px] -translate-x-1/2 items-center gap-2.5 rounded-surface border border-border-strong bg-popover py-2 ps-3 pe-1.5 text-body text-foreground shadow-popover animate-modal-enter"
         >
-          <AlertCircle className="h-4 w-4 shrink-0 text-[var(--danger)]" />
-          <span className="flex-1 select-text">{activeError}</span>
-          <button
-            type="button"
+          <AlertCircle className="size-4 shrink-0 text-destructive" />
+          <span className="min-w-0 flex-1 select-text">{activeError}</span>
+          <Button
+            variant="ghost"
+            size="icon-sm"
             aria-label={t("engine.dismissError")}
-
             onClick={() => {
               setRpcError(null);
               if (state.error) void rpc("clearError").catch(() => {});
             }}
-            className="flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
           >
-            <X className="h-3.5 w-3.5" />
-          </button>
+            <X />
+          </Button>
         </div>
       )}
     </div>
+  );
+}
+
+function TechnicalDetails({ text }: { text: string }) {
+  const { t } = useI18n();
+  return (
+    <details className="mt-3 w-full max-w-[520px] text-start text-meta text-muted-foreground">
+      <summary className="font-medium">{t("engine.technicalDetails")}</summary>
+      <pre className="mt-2 max-h-40 overflow-auto rounded-control bg-surface p-3 font-mono text-caption break-all whitespace-pre-wrap select-text">
+        {text}
+      </pre>
+    </details>
   );
 }

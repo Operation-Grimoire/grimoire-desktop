@@ -1,6 +1,6 @@
 import { reportCrash } from "../api/system";
 import { Component, type ReactNode } from "react";
-import { AlertCircle, RotateCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 import { WindowDragBar } from "./WindowControls";
 
@@ -22,23 +22,16 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, State> {
   render() {
     if (!this.state.error) return this.props.children;
     return (
-      <div className="flex h-full flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <div className="flex h-full flex-col bg-background text-foreground">
         <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <AlertCircle className="h-8 w-8 text-[var(--danger)]" />
-          <h1 className="mt-3 text-[16px] font-semibold">{t("error.title")}</h1>
-          <p className="mt-1.5 max-w-[480px] select-text text-[13px] text-[var(--text-secondary)]">
+          <h1 className="text-title font-semibold">{t("error.title")}</h1>
+          <p className="mt-1 max-w-[480px] text-body text-muted-foreground select-text">
             {this.state.error.message || t("error.unexpected")}
           </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-[var(--accent)] px-4 text-[13px] font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
+          <Button variant="primary" className="mt-4" onClick={() => window.location.reload()}>
             {t("error.reload")}
-
-          </button>
+          </Button>
         </div>
       </div>
     );

@@ -127,7 +127,7 @@ export function wrapText(text: string, maxWidth: number, maxLines: number, measu
 export function fitGenres(genres: readonly string[], maxWidth: number, measure: Measure): string {
   let line = "";
   for (const genre of genres) {
-    const next = line ? `${line} · ${genre}` : genre;
+    const next = line ? `${line}, ${genre}` : genre;
     if (measure(next) > maxWidth) break;
     line = next;
   }
@@ -207,7 +207,7 @@ export function layoutShareCard(
   const measured = (role: TextRole) => (text: string) => measure(text, STYLES[role]);
   add("title", 0, wrapText(data.title || t("share.untitled"), TEXT_WIDTH, 2, measured("title")));
   if (data.author?.trim()) add("author", 10, wrapText(`by ${data.author}`, TEXT_WIDTH, 1, measured("author")));
-  const meta = [data.source, data.status].filter((part) => part?.trim()).join(" · ");
+  const meta = [data.source, data.status].filter((part) => part?.trim()).join(", ");
   if (meta) add("meta", 12, wrapText(meta, TEXT_WIDTH, 1, measured("meta")));
   const genres = fitGenres(data.genres, TEXT_WIDTH, measured("genres"));
   if (genres) add("genres", 4, [genres]);

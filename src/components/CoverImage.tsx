@@ -25,7 +25,7 @@ export function CoverImage({
 
   if (!src || failed) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[var(--bg-surface)] to-[var(--bg-elevated)] text-[var(--text-muted)]">
+      <div className="flex h-full w-full items-center justify-center bg-surface text-faint">
         <BookOpen className={iconClassName} />
       </div>
     );

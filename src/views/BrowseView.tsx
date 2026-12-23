@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, Flame, Clock, Search, Puzzle, WifiOff, Eye, Pin, SlidersHorizontal, X, LayoutGrid, List, Bookmark, Settings2 } from "lucide-react";
+import { Compass, Search, Puzzle, WifiOff, Eye, Pin, SlidersHorizontal, X, LayoutGrid, List, Settings2 } from "lucide-react";
 import type { BrowseMode, BrowseSource, ReaderState } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { CoverCard } from "../components/CoverCard";
-import { CoverImage } from "../components/CoverImage";
+import { CoverThumb } from "../components/CoverThumb";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
 import { NovelQuickViewSheet } from "../components/NovelQuickViewSheet";
@@ -24,10 +24,10 @@ import { useI18n, type MessageKey } from "../i18n";
 const openQuickView = (sourceId: string, novelUrl: string) =>
   void rpc("openQuickView", { sourceId, novelUrl }).catch(() => {});
 
-const MODE_META: Record<BrowseMode, { label: MessageKey; icon: typeof Flame }> = {
-  POPULAR: { label: "browse.popular", icon: Flame },
-  LATEST: { label: "browse.latest", icon: Clock },
-  SEARCH: { label: "browse.search", icon: Search },
+const MODE_LABEL: Record<BrowseMode, MessageKey> = {
+  POPULAR: "browse.popular",
+  LATEST: "browse.latest",
+  SEARCH: "browse.search",
 };
 
 export function BrowseView({
@@ -97,14 +97,14 @@ export function BrowseView({
   return (
     <div className="flex h-full flex-col">
       <HeaderBar
-        left={
-          <h1 className="text-[15px] font-semibold tracking-[-0.015em]">
+        title={
+          <h1 className="text-title font-semibold tracking-[-0.015em]">
             {state.sourceName ? t("browse.title") : t("browse.titleSources")}
           </h1>
         }
-        right={
+        actions={
           state.sources.length > 0 ? (
-            <div className="flex items-center gap-1.5">
+            <>
               {currentSource && <SourceWebMenu source={currentSource} offline={state.offline} />}
               {currentSource?.configurable && (
                 <IconButton
@@ -137,7 +137,7 @@ export function BrowseView({
                   }
                 />
               </span>
-            </div>
+            </>
           ) : null
         }
       />
@@ -193,47 +193,37 @@ export function BrowseView({
       ) : (
         <div className="flex flex-1 flex-col overflow-hidden animate-view-enter">
           {/* Controls strip */}
-          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-hairline)] px-6 py-3">
+          <div className="flex shrink-0 flex-wrap items-center gap-2 ps-6 pe-[31px] pt-3">
             <ToggleGroup
               type="single"
               aria-label={t("browse.listing")}
               value={state.browseMode ?? ""}
               onValueChange={(mode) => mode && void rpc("setBrowseMode", { mode }).catch(() => {})}
             >
-              {state.browseModes.map((mode) => {
-                const { label, icon: Icon } = MODE_META[mode];
-                return (
-                  <ToggleGroupItem key={mode} value={mode} className="group">
-                    <Icon className="group-data-[state=on]:text-accent" />
-                    {t(label)}
-                  </ToggleGroupItem>
-                );
-              })}
+              {state.browseModes.map((mode) => (
+                <ToggleGroupItem key={mode} value={mode}>
+                  {t(MODE_LABEL[mode])}
+                </ToggleGroupItem>
+              ))}
             </ToggleGroup>
 
             {filters && (
-              <div className="inline-flex items-center">
+              <div className="flex items-center">
                 <Button
                   variant="control"
                   onClick={() => setFiltersOpen(true)}
                   aria-pressed={filtered}
-                  className={cn(filtered && "rounded-e-none border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft")}
+                  className={cn(filtered && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft")}
                 >
                   <SlidersHorizontal />
                   {t("browse.filters")}
-                  {filtered && filters.activeCount > 0 && (
-                    <span className="rounded-full bg-accent px-1.5 text-caption font-semibold text-accent-foreground">
-                      {filters.activeCount}
-                    </span>
-                  )}
+                  {filtered && filters.activeCount > 0 && <span className="tabular-nums">{filters.activeCount}</span>}
                 </Button>
                 {filtered && (
                   <IconButton
                     label={t("browse.clearFilters")}
                     disabled={state.busy}
                     onClick={() => void rpc("clearFilters").catch(() => {})}
-                    variant="secondary"
-                    className="rounded-lg rounded-s-none border-s-0 border-accent bg-accent-soft text-accent hover:border-accent hover:bg-accent-soft hover:text-accent"
                   >
                     <X />
                   </IconButton>
@@ -250,7 +240,7 @@ export function BrowseView({
                   placeholder={t("browse.searchPlaceholder", { source: state.sourceName ?? "" })}
                   className="flex-1"
                 />
-                <Button variant="primary" onClick={submitSearch} disabled={!queryInput.trim() || state.busy} className="rounded-lg">
+                <Button variant="primary" onClick={submitSearch} disabled={!queryInput.trim() || state.busy}>
                   {t("common.search")}
                 </Button>
               </div>
@@ -273,7 +263,7 @@ export function BrowseView({
           </div>
 
           {/* Results */}
-          <div ref={gridScrollRef} className="flex-1 overflow-y-auto px-6 py-5">
+          <div ref={gridScrollRef} className="min-h-0 flex-1 overflow-y-scroll px-6 pt-4 pb-10">
             {showSkeleton ? (
               <CoverGridSkeleton />
             ) : state.novels.length === 0 && !state.busy ? (
@@ -299,9 +289,9 @@ export function BrowseView({
             ) : (
               <>
                 {desktopPrefs.browseView === "LIST" ? (
-                  <div className="mx-auto max-w-[900px] divide-y divide-[var(--border-hairline)] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]/45">
+                  <div className="-mx-3 flex flex-col">
                     {state.novels.map((novel) => (
-                      <div key={novel.url} className="flex items-center transition-colors hover:bg-[var(--row-hover)]">
+                      <div key={novel.url} className="flex items-center gap-2 rounded-control px-3 transition-colors hover:bg-highlight">
                         <button
                           type="button"
                           onClick={() => rpc("details", { novelUrl: novel.url })}
@@ -309,33 +299,27 @@ export function BrowseView({
                             e.preventDefault();
                             if (state.browseSource) openQuickView(state.browseSource, novel.url);
                           }}
-                          className="flex min-w-0 flex-1 items-center gap-3.5 px-3.5 py-2.5 text-start"
+                          className="flex min-w-0 flex-1 cursor-default items-center gap-3 py-1.5 text-start"
                         >
-                          <div className="h-14 w-10 shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface)]">
-                            <CoverImage src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">{novel.title}</div>
+                          <CoverThumb src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} />
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-body font-medium text-foreground">{novel.title}</span>
                             {novel.author && (
-                              <div className="mt-0.5 truncate text-[12px] text-[var(--text-secondary)]">{novel.author}</div>
+                              <span className="block truncate text-meta text-muted-foreground">{novel.author}</span>
                             )}
-                          </div>
+                          </span>
                           {state.browseSource && libraryKeys.has(`${state.browseSource}:${novel.url}`) && (
-                            <span className="flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-                              <Bookmark className="h-3 w-3 fill-current" />
-                              {t("browse.inLibrary")}
-                            </span>
+                            <span className="shrink-0 text-meta text-muted-foreground">{t("browse.inLibrary")}</span>
                           )}
                         </button>
-                        <button
-                          type="button"
-                          title={t("cover.quickView")}
-                          aria-label={t("cover.quickViewOf", { title: novel.title })}
+                        <IconButton
+                          size="sm"
+                          label={t("cover.quickViewOf", { title: novel.title })}
+                          tooltip={t("cover.quickView")}
                           onClick={() => state.browseSource && openQuickView(state.browseSource, novel.url)}
-                          className="me-2.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition-colors hover:bg-[var(--row-active)] hover:text-[var(--text-primary)]"
                         >
-                          <Eye className="h-4 w-4" />
-                        </button>
+                          <Eye />
+                        </IconButton>
                       </div>
                     ))}
                   </div>
@@ -357,15 +341,13 @@ export function BrowseView({
                 )}
 
                 {state.browseHasMore && (
-                  <div className="mt-8 flex justify-center pb-4">
-                    <button
-                      type="button"
+                  <div className="mt-8 flex justify-center">
+                    <Button
                       disabled={state.busy}
                       onClick={() => rpc("loadMore")}
-                      className="rounded-full border border-[var(--border-strong)] bg-[var(--bg-surface)] px-5 py-2 text-[13px] font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface-hover)] disabled:opacity-45"
                     >
                       {state.busy ? t("common.loading") : t("browse.loadMore")}
-                    </button>
+                    </Button>
                   </div>
                 )}
               </>
@@ -432,22 +414,22 @@ function GlobalSearchPanel({
   const results = search.results.filter((result) => result.novels.length > 0 || result.error);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <form className="flex gap-2 border-b border-[var(--border-hairline)] px-6 py-3" data-tour="browse-search"
+      <form className="flex shrink-0 gap-2 px-6 pt-3" data-tour="browse-search"
         onSubmit={(event) => {
           event.preventDefault();
           if (query.trim()) void rpc("searchAllSources", { query: query.trim(), languages: contentLanguages });
         }}>
         <SearchPill value={query} onChange={setQuery} placeholder={t("browse.searchInstalled")} className="w-full max-w-lg" />
-        <Button type="submit" variant="primary" disabled={!query.trim() || busy} className="rounded-lg">
+        <Button type="submit" variant="primary" disabled={!query.trim() || busy}>
           {t("common.search")}
         </Button>
       </form>
-      <div className="flex-1 overflow-y-auto px-6 py-4">
-        {search.pending > 0 && <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">
+      <div className="min-h-0 flex-1 overflow-y-scroll px-6 pt-4 pb-10">
+        {search.pending > 0 && <p role="status" className="mb-3 text-body text-muted-foreground">
           {t("browse.searching", { count: search.pending })}
         </p>}
         {search.query && search.skipped > 0 && (
-          <p className="mb-3 text-[12px] text-[var(--text-muted)]">
+          <p className="mb-3 text-meta text-muted-foreground">
             {t("browse.skipped", { count: search.skipped })}
           </p>
         )}
@@ -466,10 +448,10 @@ function GlobalSearchPanel({
           />
         )}
         {results.map((result) => (
-          <section key={result.sourceId} className="mb-5">
-            <h2 className="mb-2 text-sm font-semibold">{result.name}</h2>
-            {result.error && <p className="mb-2 text-sm text-[var(--text-secondary)]">{result.error}</p>}
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-x-4 gap-y-5">
+          <section key={result.sourceId} className="mb-8">
+            <h2 className="mb-2 text-title font-semibold">{result.name}</h2>
+            {result.error && <p className="mb-2 text-body text-muted-foreground">{result.error}</p>}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6">
               {result.novels.map((novel) => (
                 <CoverCard
                   key={novel.url}

@@ -172,7 +172,7 @@ function convertNode(node: ChildNode, key: string): React.ReactNode {
       );
     case "li":
       return (
-        <span key={key} className="mb-1 block pl-4 before:mr-2 before:inline-block before:-ml-3 before:opacity-60 before:content-['•'] last:mb-0">
+        <span key={key} className="mb-1 block ps-4 before:me-2 before:inline-block before:-ms-3 before:opacity-60 before:content-['•'] last:mb-0">
           {children}
         </span>
       );
@@ -196,14 +196,14 @@ function convertNode(node: ChildNode, key: string): React.ReactNode {
       );
     case "span":
       return <React.Fragment key={key}>{children}</React.Fragment>;
-    // Cells keep their row on one line, separated like "Author · Tianyun".
+    // Cells keep their row on one line, spaced apart like "Author  Tianyun".
     case "td":
     case "th": {
       const next = el.nextElementSibling?.tagName.toLowerCase();
       return (
         <React.Fragment key={key}>
           {children}
-          {next === "td" || next === "th" ? " · " : null}
+          {next === "td" || next === "th" ? "\u2003" : null}
         </React.Fragment>
       );
     }
@@ -213,7 +213,7 @@ function convertNode(node: ChildNode, key: string): React.ReactNode {
       return (
         <blockquote
           key={key}
-          className="my-2 border-l-2 border-[var(--accent)]/60 pl-3.5 italic opacity-90"
+          className="my-2 ps-3.5 italic opacity-90"
         >
           {children}
         </blockquote>

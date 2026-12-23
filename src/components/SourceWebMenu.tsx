@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Cookie, Globe, LogIn } from "lucide-react";
+import { Globe } from "lucide-react";
 import type { BrowseSource } from "../api/types";
 import { openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { ClearSourceCookiesDialog } from "./SourceSession";
@@ -69,16 +69,13 @@ export function SourceWebMenu({ source, offline }: { source: BrowseSource; offli
           )}
           {web.loginUrl && (
             <DropdownMenuItem disabled={offline} onSelect={() => launch(true)}>
-              <LogIn />
               {t("webMenu.logIn")}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem disabled={offline} onSelect={() => launch(false)}>
-            <Globe />
             {t("webMenu.openWindow")}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setConfirmClear(true)}>
-            <Cookie />
             {t("webMenu.clearCookies")}
           </DropdownMenuItem>
         </DropdownMenuContent>

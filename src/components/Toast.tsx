@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
 
 export type ToastTone = "success" | "info" | "error";
@@ -68,7 +69,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed bottom-4 right-5 z-50 flex flex-col items-end gap-2"
+        className="pointer-events-none fixed end-5 bottom-4 z-50 flex flex-col items-end gap-2"
       >
         {toasts.map((toast) => {
           const Icon =
@@ -77,32 +78,26 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               : toast.tone === "error"
                 ? AlertCircle
                 : Info;
-          const toneClass =
-            toast.tone === "success"
-              ? "text-[var(--accent)]"
-              : toast.tone === "error"
-                ? "text-[var(--danger)]"
-                : "text-[var(--text-secondary)]";
-          const borderClass =
-            toast.tone === "error"
-              ? "border-[var(--danger)]/40"
-              : "border-[var(--border-strong)]";
           return (
             <div
               key={toast.id}
               role={toast.tone === "error" ? "alert" : "status"}
-              className={`pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-xl border ${borderClass} bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[12.5px] text-[var(--text-primary)] shadow-2xl animate-modal-enter`}
+              className="pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-surface border border-border-strong bg-popover py-2 ps-3 pe-1.5 text-body text-foreground shadow-popover animate-modal-enter"
             >
-              <Icon className={`h-4 w-4 shrink-0 ${toneClass}`} />
-              <span className="min-w-0 flex-1 select-text break-words leading-snug">{toast.message}</span>
-              <button
-                type="button"
+              <Icon
+                className={`size-4 shrink-0 ${
+                  toast.tone === "success" ? "text-accent" : toast.tone === "error" ? "text-destructive" : "text-muted-foreground"
+                }`}
+              />
+              <span className="min-w-0 flex-1 break-words select-text">{toast.message}</span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
                 aria-label={t("controls.dismissNotification")}
                 onClick={() => dismiss(toast.id)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--row-hover)] hover:text-[var(--text-primary)]"
               >
-                <X className="h-3 w-3" />
-              </button>
+                <X />
+              </Button>
             </div>
           );
         })}

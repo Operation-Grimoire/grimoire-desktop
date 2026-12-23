@@ -87,7 +87,7 @@ export function Sidebar({
         </div>
         {!compact && (
           <>
-            <span className="flex-1 text-[14px] font-semibold tracking-[-0.015em] text-foreground">
+            <span className="flex-1 text-title font-semibold tracking-[-0.015em] text-foreground">
               {t("common.appName")}
             </span>
             <SidebarIconButton label={t("nav.collapseSidebar")} side={tipSide} onClick={onToggleCompact}>
@@ -104,7 +104,7 @@ export function Sidebar({
       )}
 
       <nav aria-label={t("nav.primary")} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <NavGroup label={t("nav.groupRead")} compact={compact} first>
+        <NavGroup label={t("nav.groupRead")}>
           <SidebarItem
             icon={Library}
             label={t("nav.library")}
@@ -112,7 +112,6 @@ export function Sidebar({
             shortcut={shortcutFor("LIBRARY")}
             side={tipSide}
             compact={compact}
-            count={state.library.length}
             active={activeSection === "LIBRARY"}
             onClick={() => onNavigate("LIBRARY")}
           />
@@ -136,7 +135,6 @@ export function Sidebar({
             shortcut={shortcutFor("HISTORY")}
             side={tipSide}
             compact={compact}
-            count={state.history.length}
             active={activeSection === "HISTORY"}
             onClick={() => onNavigate("HISTORY")}
           />
@@ -156,7 +154,7 @@ export function Sidebar({
           )}
         </NavGroup>
 
-        <NavGroup label={t("nav.groupDiscover")} compact={compact}>
+        <NavGroup label={t("nav.groupDiscover")}>
           <SidebarItem
             icon={Compass}
             label={t("nav.browse")}
@@ -204,7 +202,7 @@ export function Sidebar({
       />
 
       {/* Pinned footer: Settings plus the session switches */}
-      <div className={cn("flex border-t border-border pt-2.5", compact ? "flex-col items-stretch gap-0.5" : "items-center gap-1")}>
+      <div className={cn("flex pt-3", compact ? "flex-col items-stretch gap-0.5" : "items-center gap-1")}>
         <div className={compact ? undefined : "min-w-0 flex-1"}>
           <SidebarItem
             icon={Settings}
@@ -241,25 +239,10 @@ export function Sidebar({
   );
 }
 
-/** A titled run of sidebar items; compact mode shows a divider instead of the title. */
-function NavGroup({
-  label,
-  compact,
-  first = false,
-  children,
-}: {
-  label: string;
-  compact: boolean;
-  first?: boolean;
-  children: ReactNode;
-}) {
+/** A run of related sidebar items, set apart by space; [label] names it for screen readers. */
+function NavGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div role="group" aria-label={label} className={cn("flex flex-col gap-0.5", !first && "mt-3")}>
-      {compact ? (
-        !first && <div aria-hidden className="mx-2 mb-1.5 h-px bg-border" />
-      ) : (
-        <div className="px-2.5 pb-1 text-caption font-semibold tracking-wide text-faint uppercase">{label}</div>
-      )}
+    <div role="group" aria-label={label} className="flex flex-col gap-0.5 not-first:mt-4">
       {children}
     </div>
   );
@@ -401,13 +384,10 @@ function SidebarItem({
             "group relative flex h-8 w-full items-center rounded-lg text-body transition-colors duration-75",
             compact ? "justify-center px-0" : "gap-2.5 px-2.5",
             active
-              ? "bg-selected font-medium text-foreground"
+              ? "bg-selected text-foreground"
               : "text-muted-foreground hover:bg-highlight hover:text-foreground",
           )}
         >
-          {active && (
-            <span aria-hidden="true" className="absolute start-0 top-2 bottom-2 w-[3px] rounded-e-full bg-accent" />
-          )}
           <Icon
             className={cn(
               "size-[17px] shrink-0 stroke-[1.75] transition-colors",
