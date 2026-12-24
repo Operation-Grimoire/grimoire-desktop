@@ -359,6 +359,49 @@ class ChapterUrlChangeTest {
         }
     }
 
+    /** What opening the novel from its source's listing shows. The source lists four chapters. */
+    private fun opened(stored: List<Chapter>, favorite: Boolean, noted: Boolean = false, check: (ReaderState) -> Unit) = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.remember(key, novel, stored)
+            if (favorite) library.favorite(key, true)
+            if (noted) library.setUpdateIssue(key, "Shadow Slave", UpdateIssueSeverity.WARNING, ISSUE_CHAPTER_LIST_CHANGED)
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
+            suspend fun await(condition: (ReaderState) -> Boolean) = withTimeout(10_000) { model.state.first(condition) }
+            try {
+                model.load(fixture(temp.newFolder().toPath()))
+                await { !it.busy && it.sources.isNotEmpty() }
+                assertEquals(if (noted) 1 else 0, model.state.value.updateIssues.size)
+                model.selectSource(key.sourceId)
+                val listed = await { !it.busy && it.novels.isNotEmpty() }
+                model.details(listed.novels.single())
+                check(await { !it.busy && it.view == View.BOOK })
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun openingALibraryNovelWhoseListIsRefusedShowsTheIssue() = opened(before(30), favorite = true) {
+        assertEquals(before(30), it.book!!.chapters)
+        assertEquals(listOf(key to ISSUE_CHAPTER_LIST_CHANGED), it.updateIssues.map { issue -> issue.key to issue.message })
+        assertNull(it.error)
+    }
+
+    @Test
+    fun openingAnotherNovelWhoseListIsRefusedSaysWhy() = opened(before(30), favorite = false) {
+        assertEquals(before(30), it.book!!.chapters)
+        assertEquals(ISSUE_CHAPTER_LIST_CHANGED, it.error)
+        assertTrue(it.updateIssues.isEmpty())
+    }
+
+    @Test
+    fun openingALibraryNovelWhoseListIsTakenAgainClearsTheIssue() = opened(before(3), favorite = true, noted = true) {
+        assertEquals(after(4), it.book!!.chapters)
+        assertTrue(it.updateIssues.isEmpty())
+        assertNull(it.error)
+    }
+
     // ---- Helpers ----
 
     private fun library(test: (LocalLibrary) -> Unit) = LocalLibrary(temp.newFolder().toPath()).use(test)
@@ -436,13 +479,17 @@ private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PK
     import io.grimoire.api.model.lang.Language;
     import io.grimoire.api.model.novel.*;
     import io.grimoire.api.source.SourceInfo;
+    import io.grimoire.api.source.feature.PopularSource;
     import io.grimoire.api.source.web.*;
     import kotlin.coroutines.Continuation;
 
     @SourceInfo(name = "Url Change Fixture", lang = Language.EN, baseUrl = "https://example.test")
-    public final class UrlChangeSource implements PageListSource, ChapterListSource {
+    public final class UrlChangeSource implements PopularSource, PageListSource, ChapterListSource {
         public String getName() { return "Url Change Fixture"; }
         public Language getLang() { return Language.EN; }
+        public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) {
+            return page == 1 ? List.of(new Novel("/novel/shadow-slave", "Shadow Slave", Language.EN)) : List.of();
+        }
         public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
         public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
             List<Chapter> chapters = new ArrayList<>();

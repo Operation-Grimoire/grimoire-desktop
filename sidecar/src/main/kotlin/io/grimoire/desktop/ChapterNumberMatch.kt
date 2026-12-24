@@ -169,6 +169,8 @@ internal fun alike(a: String, b: String): Boolean {
     if (DIGITS.findAll(a).map { it.value }.toList() != DIGITS.findAll(b).map { it.value }.toList()) return false
     val left = a.zipWithNext().groupingBy { it }.eachCount()
     val right = b.zipWithNext().groupingBy { it }.eachCount()
+    // Two titles of one letter have no pairs to compare, and are not equal.
+    if (left.isEmpty() && right.isEmpty()) return false
     val shared = left.entries.sumOf { (pair, count) -> minOf(count, right[pair] ?: 0) }
     return shared * 10 >= (a.length + b.length - 2) * 3
 }

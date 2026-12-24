@@ -607,6 +607,23 @@ class MigrationTest {
     }
 
     @Test
+    fun theCopyAlreadyInTheLibraryKeepsItsStateWhenItsUrlsChanged() = LocalLibrary(temp.newFolder().toPath()).use { library ->
+        library.addOld()
+        library.remember(target, novel(target), newChapters.map { it.copy(url = "/before" + it.url) })
+        library.favorite(target, true)
+        library.markChapters(listOf(ChapterKey(target, "/before/n/4")), read = true, now = 5L)
+        library.save(target, "/before/n/3")
+        library.markChapters(listOf(ChapterKey(old, "/o/1")), read = true, now = 6L)
+
+        val moved = library.migrateBook(move(), 9L)
+        assertEquals(newChapters, moved.chapters)
+        assertEquals(setOf("/n/1", "/n/4"), moved.readChapters)
+        assertEquals(setOf("/n/3"), moved.downloaded)
+        assertEquals(5L, library.readReadingState(ChapterKey(target, "/n/4"))?.firstReadAt)
+        assertNull(library.downloaded(ChapterKey(target, "/before/n/3")))
+    }
+
+    @Test
     fun aNovelNeverOpenedIsNotStartedByMovingIt() = LocalLibrary(temp.newFolder().toPath()).use { library ->
         library.addOld()
         assertFalse(library.migrateBook(move(), 1L).isStarted())

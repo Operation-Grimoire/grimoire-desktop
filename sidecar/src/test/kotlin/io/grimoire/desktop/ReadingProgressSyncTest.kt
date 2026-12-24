@@ -13,15 +13,21 @@ import io.grimoire.reading.storage.downloadDigest
 import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.NovelSnapshot
+import io.grimoire.reading.sync.PushResponse
 import io.grimoire.reading.sync.ReadCause
 import io.grimoire.reading.sync.RecordKind
 import io.grimoire.reading.sync.RecordRef
+import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.StampedEdit
+import io.grimoire.reading.sync.StampedHiddenLock
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncRecords
+import io.grimoire.reading.sync.SyncRemote
+import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -679,5 +685,35 @@ class ReadingProgressSyncTest {
         assertEquals(listOf(chapterId(key, "/new/3")), service.pushed.filterIsInstance<SyncEdit.PutResume>().map { it.chapterId })
         val sent = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().single()
         assertEquals("/new/3" to ChapterProgress(0.7), sent.chapterUrl to sent.progress)
+    }
+
+    @Test fun aResumeWhosePushFailedFollowsItsChapterAndNotTheOneTheServiceHas() {
+        val service = FakeSyncService()
+        val a = DesktopPeer(service)
+        val key = novelKey(1)
+        a.library.setHistoryRecording(true)
+        a.saveChapters(key, 1..5)
+        a.open(key, "/c/2", hourAgo)
+        a.sync()
+        a.sync()
+        a.open(key, "/c/3", hourAgo + 1_000)
+        val unreachable = object : SyncRemote by service.remote {
+            override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse =
+                throw SyncRemoteException(RemoteFailure.UNAVAILABLE)
+            override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>, hiddenLock: StampedHiddenLock?): PushResponse =
+                throw SyncRemoteException(RemoteFailure.UNAVAILABLE)
+        }
+        runCatching { runBlocking { SyncEngine("owner", syncDevice("1.0"), a.store, unreachable, random = Random(++seed)).sync() } }
+        fun count(from: String) = a.library.extensionRead { db -> db.query("SELECT COUNT(*) FROM $from") { it.getInt(1) }.single() }
+        // It waits in the queue, no longer in the notes.
+        assertEquals(1, count("sync_outbox WHERE kind = 'RESUME'"))
+        assertEquals(0, count("sync_changes WHERE kind = 'resume'"))
+        service.pushed.clear()
+
+        refresh(a, key, "/new/", 5)
+        a.sync()
+        assertEquals(chapterId(key, "/new/3"), service.pushed.filterIsInstance<SyncEdit.PutResume>().last().chapterId)
+        assertEquals(chapterId(key, "/new/3"), (service.record(RecordRef(RecordKind.RESUME, novelId(key))) as SyncRecord.Resume).chapterId)
+        assertEquals("/new/3", a.library.book(key)!!.resumeChapterUrl)
     }
 }

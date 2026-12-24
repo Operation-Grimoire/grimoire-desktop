@@ -164,6 +164,10 @@ class ChapterMatchTest {
         assertTrue(alike("return of the king", "the return of the king"))
         assertFalse(alike("the trial 1", "the trial 2"))
         assertFalse(alike("broken lighthouse", "silent harbor"))
+        // One letter each: no pairs to compare.
+        assertFalse(alike("剑", "梦"))
+        assertTrue(alike("剑", "剑"))
+        assertNull(follow(listOf(5f to "第5章 剑"), listOf(5f to "第5章: 梦"))["第5章 剑"])
     }
 
     @Test
