@@ -574,6 +574,8 @@
 
 .reader-prose {
   user-select: text;
+  /* Long URLs and "=====" dividers wrap inside the column instead of scrolling the page sideways. */
+  overflow-wrap: anywhere;
 }
 [data-reader-theme="LIGHT"] .reader-prose ::selection,
 [data-reader-theme="LIGHT"] .reader-prose::selection {
