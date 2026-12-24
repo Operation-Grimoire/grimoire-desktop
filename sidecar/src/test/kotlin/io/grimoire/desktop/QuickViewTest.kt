@@ -31,7 +31,7 @@ class QuickViewTest {
             try {
                 model.load(quickViewFixture(temp.newFolder().toPath()))
                 model.await { !it.busy && it.sources.isNotEmpty() }
-                model.showBrowse()
+                model.selectSource(sourceId)
                 model.await { !it.busy && it.novels.isNotEmpty() }
                 test(model, library)
             } finally {
@@ -107,11 +107,11 @@ class QuickViewTest {
     @Test
     fun globalSearchResultsArePreviewedFromTheirOwnSource() = browsing { model, _ ->
         model.showGlobalSearch()
-        model.await { !it.busy && it.globalSearch != null }
+        model.await { !it.busy && it.browseSource == null }
         // Only the search results are on screen, so the catalog behind them is not offered.
         assertThrows(IllegalStateException::class.java) { model.openQuickView(sourceId, "/story") }
         model.searchAllSources("found")
-        model.await { it.globalSearch?.pending == 0 && it.globalSearch?.results?.isNotEmpty() == true }
+        model.await { it.globalSearch.pending == 0 && it.globalSearch.results.isNotEmpty() }
         model.openQuickView(sourceId, "/found")
         val preview = checkNotNull(model.await { it.quickView?.loading == false }.quickView)
         assertEquals(NovelKey(sourceId, "/found"), preview.key)
@@ -302,7 +302,7 @@ class QuickViewTest {
     @Test
     fun aSheetKeepsLoadingWhileBrowseRepublishes() = browsing { model, _ ->
         answerLate(model, "/slow") {
-            model.showBrowse()
+            model.browse()
             model.await { !it.busy }
             // The fixture answers even when cancelled; most sources would not.
             assertEquals(true, model.quickViewJob?.isActive)

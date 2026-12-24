@@ -99,7 +99,7 @@ test("saved content languages are trimmed, lowercased and deduplicated", () => {
   assert.deepEqual(normalizeContentLanguages(undefined), []);
 });
 
-test("the Browse source picker pins, filters by language and groups the rest", () => {
+test("Browse's source list pins, filters by language and groups the rest", () => {
   const source = (sourceId, name, lang) => ({ sourceId, name, lang });
   const sources = [
     source("1", "Zeta", "en"),
@@ -111,18 +111,17 @@ test("the Browse source picker pins, filters by language and groups the rest", (
     source("7", "Unknown", ""),
     source("8", "TuNovela", "es"),
   ];
-  const picker = groupSourcesByLanguage(sources, ["en"], ["4", "1"], "8");
+  const directory = groupSourcesByLanguage(sources, ["en"], ["4", "1"]);
   // A pinned source in a filtered-out language stays hidden; pinned order follows the source list.
-  assert.deepEqual(picker.pinned.map((s) => s.sourceId), ["1"]);
-  // The open source stays even though Spanish is filtered out, and every multi-language code shares a group.
+  assert.deepEqual(directory.pinned.map((s) => s.sourceId), ["1"]);
+  // Every multi-language code shares a group.
   assert.deepEqual(
-    picker.groups.map((g) => [g.lang, g.sources.map((s) => s.name)]),
-    // Groups sort by label: "English", "Multiple languages", "Spanish (español)".
+    directory.groups.map((g) => [g.lang, g.sources.map((s) => s.name)]),
+    // Groups sort by label: "English", "Multiple languages".
     [
       ["en", ["alpha"]],
       ["multi", ["Multi A", "Multi B", "Unknown"]],
-      ["es", ["TuNovela"]],
     ],
   );
-  assert.equal(picker.hiddenCount, 2);
+  assert.equal(directory.hiddenCount, 3);
 });

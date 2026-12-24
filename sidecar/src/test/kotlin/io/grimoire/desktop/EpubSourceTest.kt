@@ -192,7 +192,7 @@ class EpubSourceTest {
     @Test
     fun browsingPreviewsAndOpensWithoutDownloadingAndKeepsWhatTheBookGave() = opened { model, library ->
         val key = NovelKey(sourceId, "/book")
-        model.showBrowse()
+        model.selectSource(sourceId)
         model.await { !it.busy && it.novels.isNotEmpty() }
         // Quick View shows the details and no chapters: the book is not downloaded to preview it.
         model.openQuickView(sourceId, "/book")

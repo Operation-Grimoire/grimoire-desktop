@@ -130,7 +130,7 @@ export function normalizeContentLanguages(value: unknown): string[] {
   );
 }
 
-export interface SourcePicker<S> {
+export interface SourceDirectory<S> {
   /** Pinned sources that pass the language filter, in source order. */
   pinned: S[];
   /** Unpinned sources by language: groups sorted by label, sources by name. All multi-language codes share one group. */
@@ -140,16 +140,15 @@ export interface SourcePicker<S> {
 }
 
 /**
- * Browse's source picker, like Android's Browse home: the saved content languages narrow the list, the open
- * source always stays, pinned sources come first and the rest are grouped by language.
+ * The sources on Browse's start page, like Android's Browse home: the saved content languages narrow the list,
+ * pinned sources come first and the rest are grouped by language.
  */
 export function groupSourcesByLanguage<S extends Pick<BrowseSource, "sourceId" | "name" | "lang">>(
   sources: readonly S[],
   contentLanguages: readonly string[],
   pinnedIds: readonly string[],
-  openSourceId: string | null,
-): SourcePicker<S> {
-  const shown = sources.filter((s) => s.sourceId === openSourceId || matchesContentLanguage(s.lang, contentLanguages));
+): SourceDirectory<S> {
+  const shown = sources.filter((s) => matchesContentLanguage(s.lang, contentLanguages));
   const pinnedSet = new Set(pinnedIds);
   const pinned = shown.filter((s) => pinnedSet.has(s.sourceId));
   const groups = new Map<string, S[]>();

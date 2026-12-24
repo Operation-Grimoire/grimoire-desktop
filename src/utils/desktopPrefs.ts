@@ -4,6 +4,7 @@ import type { MessageKey } from "../i18n/en.ts";
 import { normalizeAppLocale, type AppLocalePref } from "../i18n/locales.ts";
 import { normalizeContentLanguages } from "./extensionFilters";
 import { normalizeCompletedTours } from "./guidedTours";
+import { normalizeRecentSearches } from "./recentSearches";
 import { type EnginePrefs, CLOUD_MODELS, CLOUD_RATES, clampPitch, normalizeVoiceMap, TTS_PITCH, TTS_RATE } from "./readAloudVoices";
 
 export type ReaderWidthPreset = "NARROW" | "STANDARD" | "WIDE" | "FULL";
@@ -39,6 +40,8 @@ export interface DesktopPrefs extends EnginePrefs {
   /** Library: count locked chapters in unread counts, totals and their sorts. */
   includeLockedInTotals: boolean;
   pinnedSources: string[];
+  /** Browse's last searches across every source, newest first. Nothing is added while history is not recorded. */
+  recentSearches: string[];
   /** Content languages (lowercase codes) that filter Extensions and Browse; empty means every language. */
   contentLanguages: string[];
   ttsRate: number;
@@ -88,6 +91,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   includeHiddenInAll: false,
   includeLockedInTotals: false,
   pinnedSources: [],
+  recentSearches: [],
   contentLanguages: [],
   ttsEngine: "system",
   cloudModel: "eleven_multilingual_v2",
@@ -149,6 +153,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       includeHiddenInAll: rec.includeHiddenInAll === true,
       includeLockedInTotals: rec.includeLockedInTotals === true,
       pinnedSources,
+      recentSearches: normalizeRecentSearches(rec.recentSearches),
       contentLanguages,
       ttsEngine: rec.ttsEngine === "elevenLabs" ? "elevenLabs" : "system",
       cloudModel: typeof rec.cloudModel === "string" && Object.hasOwn(CLOUD_MODELS, rec.cloudModel)

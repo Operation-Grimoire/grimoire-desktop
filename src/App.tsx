@@ -881,7 +881,11 @@ function AppShell() {
           />
         )}
 
-      <GuidedTourHost view={visibleView} onNavigate={navigate} />
+      <GuidedTourHost
+        view={visibleView}
+        // The Browse tour points at its start page, not at a source left open there.
+        onNavigate={(view) => (view === "BROWSE" ? void rpc("showBrowse", { home: true }).catch(() => {}) : navigate(view))}
+      />
 
       {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
       {(engineExited || restarting) && (

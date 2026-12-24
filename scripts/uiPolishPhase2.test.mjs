@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { en } from "../src/i18n/en.ts";
 import { GUIDED_TOURS } from "../src/utils/guidedTours.ts";
 import { NAV_VIEWS } from "../src/utils/navOrder.ts";
-import { ALL_SOURCES, initialPickerIndex, sourcePickerList } from "../src/utils/sourcePicker.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -13,8 +12,6 @@ const NEW_KEYS = [
   "reader.tabText",
   "reader.tabLayout",
   "reader.tabBehavior",
-  "browse.searchSources",
-  "browse.noSourceMatch",
   "browse.listing",
   "extensions.moreActions",
   "updates.moreActions",
@@ -30,7 +27,6 @@ test("the reader, browse and list-view strings exist and are translated everywhe
     const catalog = JSON.parse(read(`src/i18n/locales/${file}`));
     const missing = NEW_KEYS.filter((k) => !catalog[k]?.trim());
     assert.deepEqual(missing, [], `${file} is missing strings`);
-    assert.match(catalog["browse.noSourceMatch"], /\{query\}/, `${file} drops {query}`);
   }
 });
 
@@ -106,52 +102,4 @@ test("destructive list actions live in the overflow menu", () => {
     assert.ok(updates.some((item) => item.includes(`t("${key}")`)), key);
   }
   assert.ok(destructiveItems(read("src/views/HistoryView.tsx")).some((item) => item.includes('t("history.clearAll")')));
-});
-
-test("the source picker searches, groups and marks signed-in sources", () => {
-  const picker = read("src/components/SourcePicker.tsx");
-  assert.match(picker, /role="searchbox"/);
-  assert.match(picker, /role="listbox"/);
-  assert.match(picker, /t\("browse\.pinned"\)/);
-  assert.match(picker, /hasSourceSession\(s\) \? <Badge/);
-  const browse = read("src/views/BrowseView.tsx");
-  assert.match(browse, /<span className="flex" data-tour="browse-sources">\s*<SourcePicker/);
-});
-
-const src = (sourceId, name, lang) => ({ sourceId, name, lang });
-const PINNED = [src("p1", "Royal Scroll", "en")];
-const GROUPS = [
-  { key: "en", label: "English", sources: [src("e1", "Inkstone Library", "en"), src("e2", "Novel Harbor", "en")] },
-  { key: "fr", label: "French", sources: [src("f1", "Lecture Libre", "fr")] },
-];
-const LABELS = { all: "All sources", pinned: "Pinned" };
-
-test("the source picker lists All sources, then pinned, then each language", () => {
-  const list = sourcePickerList(PINNED, GROUPS, "", LABELS);
-  assert.equal(list.showAll, true);
-  assert.deepEqual(list.sections.map((g) => g.key), ["pinned", "en", "fr"]);
-  assert.deepEqual(list.order, [ALL_SOURCES, "p1", "e1", "e2", "f1"]);
-});
-
-test("the source picker search matches names, exact language codes and the All sources label", () => {
-  const byName = sourcePickerList(PINNED, GROUPS, "  HARBOR ", LABELS);
-  assert.equal(byName.showAll, false);
-  assert.deepEqual(byName.sections.map((g) => g.key), ["en"]);
-  assert.deepEqual(byName.order, ["e2"]);
-  // A language code matches its sources exactly, not every name that contains the letters.
-  assert.deepEqual(sourcePickerList(PINNED, GROUPS, "fr", LABELS).order, ["f1"]);
-  assert.deepEqual(sourcePickerList(PINNED, GROUPS, "en", LABELS).order, ["p1", "e1", "e2"]);
-  assert.deepEqual(sourcePickerList(PINNED, GROUPS, "all", LABELS).order, [ALL_SOURCES]);
-  const none = sourcePickerList(PINNED, GROUPS, "zzz", LABELS);
-  assert.deepEqual(none, { showAll: false, sections: [], order: [] });
-});
-
-test("the source picker opens on the open source in the full list, whatever the last search was", () => {
-  // After a search for "harbor" picked e2 at filtered index 0, the next opening must not land on All sources.
-  const full = sourcePickerList(PINNED, GROUPS, "", LABELS).order;
-  assert.equal(initialPickerIndex(full, "e2"), 3);
-  assert.equal(initialPickerIndex(full, ALL_SOURCES), 0);
-  assert.equal(initialPickerIndex(full, "missing"), 0);
-  const picker = read("src/components/SourcePicker.tsx");
-  assert.match(picker, /initialPickerIndex\(sourcePickerList\(pinned, groups, "", labels\)\.order, value\)/);
 });
