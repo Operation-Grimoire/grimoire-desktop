@@ -24,6 +24,7 @@ import { createUserActivity, watchUserActivity } from "./utils/userActivity";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
 import { platform } from "./utils/platform";
 import { windowDragProps } from "./utils/windowDrag";
+import { NAV_VIEWS, navViewForDigit } from "./utils/navOrder";
 import { resolveVisibleView } from "./utils/novelUpdates";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
@@ -114,8 +115,12 @@ function AppShell() {
 
   const viewRef = useRef<ViewName | null>(null);
   viewRef.current = state?.view ?? null;
-  const hasDownloadsRef = useRef<boolean>(false);
-  hasDownloadsRef.current = Boolean(state?.downloadQueue);
+  const navOptions = {
+    hasDownloads: Boolean(state?.downloadQueue),
+    showNovelUpdates: desktopPrefs.showNovelUpdates,
+  };
+  const navOptionsRef = useRef(navOptions);
+  navOptionsRef.current = navOptions;
   const showShortcutsRef = useRef<boolean>(false);
   showShortcutsRef.current = showShortcuts;
   const sawChapterSwitchBusyRef = useRef<boolean>(false);
@@ -306,7 +311,7 @@ function AppShell() {
       }
 
       // Decline view-changing native menu actions while a webview modal/menu owns the UI
-      // (matching Cmd+1..7) so unsaved modal drafts are never silently discarded.
+      // (matching Cmd+1..9) so unsaved modal drafts are never silently discarded.
       if (hasOpenOverlay) return;
 
       const navTarget = navViewForMenuAction(action);
@@ -528,26 +533,6 @@ function AppShell() {
 
   // Desktop keyboard & mouse-back shortcuts.
   useEffect(() => {
-    const navigateByIndex = (digit: number) => {
-      const order: ViewName[] = hasDownloadsRef.current
-        ? ["LIBRARY", "UPDATES", "DOWNLOADS", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"]
-        : ["LIBRARY", "UPDATES", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"];
-      const target = order[digit - 1];
-      if (!target) return;
-      if (viewRef.current === "READER") flushReaderBeforeNavigate();
-      const methodMap: Record<string, string> = {
-        LIBRARY: "showLibrary",
-        UPDATES: "showUpdates",
-        DOWNLOADS: "showDownloads",
-        BROWSE: "showBrowse",
-        HISTORY: "showHistory",
-        EXTENSIONS: "showExtensions",
-        SETTINGS: "showSettings",
-      };
-      const method = methodMap[target];
-      if (method) void rpc(method).catch(() => {});
-    };
-
     const toggleFullscreen = async () => {
       try {
         const win = getCurrentWindow();
@@ -592,10 +577,12 @@ function AppShell() {
 
       if (typing || !view) return;
 
-      // Ctrl/Cmd+1..7 jumps between primary sidebar sections.
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay && /^[1-7]$/.test(e.key)) {
+      // Ctrl/Cmd+1..9 opens the sidebar entry in that position.
+      const numbered = navViewForDigit(e.key, navOptionsRef.current);
+      if (numbered && (e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay) {
         e.preventDefault();
-        navigateByIndex(Number(e.key));
+        if (view === "READER") flushReaderBeforeNavigate();
+        void rpc(NAV_VIEWS[numbered].method).catch(() => {});
         return;
       }
 
@@ -745,32 +732,9 @@ function AppShell() {
   }
 
   const navigate = (view: ViewName) => {
-    switch (resolveVisibleView(view, desktopPrefs.showNovelUpdates)) {
-      case "LIBRARY":
-        void rpc("showLibrary").catch(() => {});
-        break;
-      case "UPDATES":
-        void rpc("showUpdates").catch(() => {});
-        break;
-      case "DOWNLOADS":
-        void rpc("showDownloads").catch(() => {});
-        break;
-      case "BROWSE":
-        void rpc("showBrowse").catch(() => {});
-        break;
-      case "HISTORY":
-        void rpc("showHistory").catch(() => {});
-        break;
-      case "EXTENSIONS":
-        void rpc("showExtensions").catch(() => {});
-        break;
-      case "SETTINGS":
-        void rpc("showSettings").catch(() => {});
-        break;
-      case "NOVEL_UPDATES":
-        void rpc("showNovelUpdates").catch(() => {});
-        break;
-    }
+    const target = resolveVisibleView(view, desktopPrefs.showNovelUpdates);
+    if (target === "BOOK" || target === "READER") return;
+    void rpc(NAV_VIEWS[target].method).catch(() => {});
   };
 
   const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
@@ -896,7 +860,7 @@ function AppShell() {
 
       {showShortcuts && (
         <ShortcutsModal
-          hasDownloads={Boolean(state.downloadQueue)}
+          nav={navOptions}
           onClose={() => setShowShortcuts(false)}
         />
       )}

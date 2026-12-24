@@ -5,6 +5,10 @@ import { ToggleSwitch } from "./ToggleSwitch";
 
 const row = "-mx-3 flex min-h-11 items-center justify-between gap-6 rounded-control px-3 py-1.5";
 
+/** Lets a segmented control wider than the whole pane, as in longer languages, wrap its options. */
+const wrapSegments =
+  "[&_[data-slot=toggle-group]]:h-auto [&_[data-slot=toggle-group]]:flex-wrap [&_[data-slot=toggle-group-item]]:h-7";
+
 /** One Settings page: its title, then its rows or groups. */
 export function SettingsPage({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -42,9 +46,19 @@ export function SettingGroup({
   );
 }
 
-function RowText({ title, subtitle, hint }: { title: ReactNode; subtitle?: ReactNode; hint?: string }) {
+function RowText({
+  title,
+  subtitle,
+  hint,
+  className,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  hint?: string;
+  className?: string;
+}) {
   return (
-    <div className="min-w-0">
+    <div className={cn("min-w-0", className)}>
       <div className="flex items-center gap-1 text-body font-medium text-foreground">
         {title}
         {hint && <InfoTip text={hint} />}
@@ -54,7 +68,10 @@ function RowText({ title, subtitle, hint }: { title: ReactNode; subtitle?: React
   );
 }
 
-/** A settings row: title on the start side, its control on the end side. */
+/**
+ * A settings row: title on the start side, its control on the end side. In a pane too narrow to keep
+ * 128px for the title, the control moves to its own line rather than cover it.
+ */
 export function SettingRow({
   title,
   subtitle,
@@ -69,9 +86,9 @@ export function SettingRow({
   children: ReactNode;
 }) {
   return (
-    <div className={row}>
-      <RowText title={title} subtitle={subtitle} hint={hint} />
-      <div className="flex shrink-0 items-center justify-end">{children}</div>
+    <div className={cn(row, "flex-wrap gap-y-1.5")}>
+      <RowText title={title} subtitle={subtitle} hint={hint} className="grow basis-32" />
+      <div className={cn("flex max-w-full min-w-0 items-center", wrapSegments)}>{children}</div>
     </div>
   );
 }

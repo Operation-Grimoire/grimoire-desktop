@@ -2,15 +2,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   GUIDED_TOURS,
+  beginTour,
   findTour,
   isTourCompleted,
   moveTour,
   normalizeCompletedTours,
   placePopover,
+  shownSteps,
   tourFitsView,
   withTourCompleted,
   withTourReset,
 } from "../src/utils/guidedTours.ts";
+
+const everything = () => true;
 
 test("tours have unique ids and at least one step each", () => {
   const ids = GUIDED_TOURS.map((t) => t.id);
@@ -27,15 +31,39 @@ test("tours have unique ids and at least one step each", () => {
 test("Next walks to the end and finishes; Back stays on the first step", () => {
   const tour = findTour("browse");
   let run = { tourId: tour.id, index: 0 };
-  assert.deepEqual(moveTour(run, tour, -1), { kind: "step", run });
+  assert.deepEqual(moveTour(run, tour, -1, everything), { kind: "step", run });
   for (let i = 1; i < tour.steps.length; i++) {
-    const move = moveTour(run, tour, 1);
+    const move = moveTour(run, tour, 1, everything);
     assert.equal(move.kind, "step");
     run = move.run;
     assert.equal(run.index, i);
   }
-  assert.deepEqual(moveTour(run, tour, 1), { kind: "finish" });
-  assert.deepEqual(moveTour(run, tour, -1), { kind: "step", run: { tourId: tour.id, index: run.index - 1 } });
+  assert.deepEqual(moveTour(run, tour, 1, everything), { kind: "finish" });
+  assert.deepEqual(moveTour(run, tour, -1, everything), { kind: "step", run: { tourId: tour.id, index: run.index - 1 } });
+});
+
+test("a tour skips steps whose control is not on the page", () => {
+  const tour = findTour("library");
+  // An empty library has no search, filters, update button, categories or Select item: only Import.
+  const onEmpty = (target) => target === "library-import";
+  assert.deepEqual(shownSteps(tour, onEmpty).map((i) => tour.steps[i].target), ["library-import"]);
+  const only = beginTour(tour, onEmpty);
+  assert.equal(tour.steps[only.index].target, "library-import");
+  assert.deepEqual(moveTour(only, tour, 1, onEmpty), { kind: "finish" });
+  assert.deepEqual(moveTour(only, tour, -1, onEmpty), { kind: "step", run: only });
+
+  // A gap in the middle is stepped over in both directions.
+  const noCategories = (target) => target !== "library-categories";
+  const update = tour.steps.findIndex((s) => s.target === "library-update");
+  const select = tour.steps.findIndex((s) => s.target === "library-select");
+  const at = (index) => ({ tourId: "library", index });
+  assert.deepEqual(moveTour(at(update), tour, 1, noCategories), { kind: "step", run: at(select) });
+  assert.deepEqual(moveTour(at(select), tour, -1, noCategories), { kind: "step", run: at(update) });
+
+  assert.equal(beginTour(tour, () => false), null, "nothing to point at, nothing floats");
+  // Steps meant to be centered always show.
+  const welcome = findTour("welcome");
+  assert.deepEqual(shownSteps(welcome, () => false), [0, welcome.steps.length - 1]);
 });
 
 test("completion is stored per tour and version, and can be reset", () => {

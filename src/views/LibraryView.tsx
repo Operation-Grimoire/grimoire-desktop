@@ -162,6 +162,14 @@ function readLibraryView() {
   }
 }
 
+interface SelectionAction {
+  label: string;
+  description?: string;
+  disabled: boolean;
+  destructive?: boolean;
+  run: () => void;
+}
+
 export function LibraryView({
   state,
   coverBaseUrl,
@@ -482,6 +490,55 @@ export function LibraryView({
     setSelectMode(false);
     setSelectedBookKeys(new Set());
   };
+  const noneSelected = selectedBooks.length === 0 || state.busy;
+  /** Runs one engine call over the selection, reports it and leaves selection mode. */
+  const runOnSelection = (method: string, params: Record<string, unknown>, books: SavedBook[], done: string) => {
+    void rpc(method, { books: bookRefs(books), ...params })
+      .then(() => showToast(done, "success"))
+      .catch(() => {});
+    finishSelect();
+  };
+  const moveSelection = (categoryId: number | null, done: string) =>
+    runOnSelection("bulkSetBookCategory", { categoryId }, selectedBooks, done);
+  const selectionCategoryItems = selectMode && (
+    <>
+      <DropdownMenuItem onSelect={() => moveSelection(null, t("library.movedUncategorized", { count: selectedBooks.length }))}>
+        {t("library.noneUncategorized")}
+      </DropdownMenuItem>
+      {state.categories.map((cat) => (
+        <DropdownMenuItem
+          key={cat.id}
+          onSelect={() => moveSelection(cat.id, t("library.movedTo", { count: selectedBooks.length, name: cat.name }))}
+        >
+          <span className="truncate">{cat.name}</span>
+        </DropdownMenuItem>
+      ))}
+    </>
+  );
+  const webSelection = selectedBooks.filter((b) => b.sourceId !== "0");
+  const selectionActions: SelectionAction[] = [
+    {
+      label: t("library.markRead"),
+      disabled: noneSelected,
+      run: () => runOnSelection("bulkMarkBooksRead", { read: true }, selectedBooks, t("library.markedRead", { count: selectedBooks.length })),
+    },
+    {
+      label: t("library.markUnread"),
+      disabled: noneSelected,
+      run: () => runOnSelection("bulkMarkBooksRead", { read: false }, selectedBooks, t("library.markedUnread", { count: selectedBooks.length })),
+    },
+    ...(webSelection.length > 0
+      ? [
+          {
+            label: t("common.download"),
+            description: state.offline ? t("library.goOnlineToDownload") : t("library.queueAllChapters"),
+            disabled: state.busy || state.offline,
+            run: () => runOnSelection("bulkDownloadBooks", {}, webSelection, t("library.queuedDownloads", { count: webSelection.length })),
+          },
+        ]
+      : []),
+    { label: t("common.remove"), destructive: true, disabled: noneSelected, run: () => setConfirmBulkRemove(selectedBooks) },
+  ];
   const sortLabel = LIBRARY_SORTS.find(([key]) => key === sortBy)?.[1] ?? LIBRARY_SORTS[0][1];
   const hiddenShelves = useHiddenShelves(state);
 
@@ -494,103 +551,81 @@ export function LibraryView({
               <IconButton label={t("library.exitSelection")} onClick={finishSelect}>
                 <X />
               </IconButton>
-              <span className="text-body font-semibold tabular-nums">
+              <span className="shrink-0 text-body font-semibold tabular-nums">
                 {t("common.selectedCount", { count: selectedBooks.length })}
               </span>
-              <Button variant="ghost" size="sm" onClick={() => setSelectedBookKeys(new Set(filtered.map(bookKey)))}>
-                {t("library.selectVisible", { count: filtered.length })}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="min-w-0 shrink"
+                onClick={() => setSelectedBookKeys(new Set(filtered.map(bookKey)))}
+              >
+                <span className="truncate">{t("library.selectVisible", { count: filtered.length })}</span>
               </Button>
             </div>
           }
           actions={
             <>
-              {state.categories.length > 0 && (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button variant="ghost" disabled={selectedBooks.length === 0 || state.busy}>
-                      {t("library.category")}
-                      <ChevronDown className="text-muted-foreground" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-52">
+              {/* Every action has its own button where they all fit, else they share one menu. */}
+              <div className="flex items-center gap-1.5 @max-[800px]/header:hidden">
+                {state.categories.length > 0 && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" disabled={noneSelected}>
+                        {t("library.category")}
+                        <ChevronDown className="text-muted-foreground" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      {selectionCategoryItems}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
+                {selectionActions.map(({ label, description, disabled, destructive, run }) => (
+                  <Button
+                    key={label}
+                    variant="ghost"
+                    className={destructive ? "text-destructive hover:bg-destructive-soft hover:text-destructive" : undefined}
+                    disabled={disabled}
+                    aria-description={description}
+                    onClick={run}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("library.moreActions")}
+                    disabled={noneSelected}
+                    className="@min-[800px]/header:hidden"
+                  >
+                    <MoreHorizontal className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-52">
+                  {state.categories.length > 0 && (
+                    <DropdownMenuSub>
+                      <DropdownMenuSubTrigger>{t("library.category")}</DropdownMenuSubTrigger>
+                      <DropdownMenuSubContent className="w-52">{selectionCategoryItems}</DropdownMenuSubContent>
+                    </DropdownMenuSub>
+                  )}
+                  {selectionActions.map(({ label, description, disabled, destructive, run }) => (
                     <DropdownMenuItem
-                      onSelect={() => {
-                        const books = selectedBooks;
-                        void rpc("bulkSetBookCategory", { books: bookRefs(books), categoryId: null })
-                          .then(() => showToast(t("library.movedUncategorized", { count: books.length }), "success"))
-                          .catch(() => {});
-                        finishSelect();
-                      }}
+                      key={label}
+                      variant={destructive ? "destructive" : undefined}
+                      disabled={disabled}
+                      aria-description={description}
+                      onSelect={run}
                     >
-                      {t("library.noneUncategorized")}
+                      {label}
                     </DropdownMenuItem>
-                    {state.categories.map((cat) => (
-                      <DropdownMenuItem
-                        key={cat.id}
-                        onSelect={() => {
-                          const books = selectedBooks;
-                          void rpc("bulkSetBookCategory", { books: bookRefs(books), categoryId: cat.id })
-                            .then(() => showToast(t("library.movedTo", { count: books.length, name: cat.name }), "success"))
-                            .catch(() => {});
-                          finishSelect();
-                        }}
-                      >
-                        <span className="truncate">{cat.name}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              )}
-              <Button
-                variant="ghost"
-                disabled={selectedBooks.length === 0 || state.busy}
-                onClick={() => {
-                  const books = selectedBooks;
-                  void rpc("bulkMarkBooksRead", { books: bookRefs(books), read: true })
-                    .then(() => showToast(t("library.markedRead", { count: books.length }), "success"))
-                    .catch(() => {});
-                  finishSelect();
-                }}
-              >
-                {t("library.markRead")}
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={selectedBooks.length === 0 || state.busy}
-                onClick={() => {
-                  const books = selectedBooks;
-                  void rpc("bulkMarkBooksRead", { books: bookRefs(books), read: false })
-                    .then(() => showToast(t("library.markedUnread", { count: books.length }), "success"))
-                    .catch(() => {});
-                  finishSelect();
-                }}
-              >
-                {t("library.markUnread")}
-              </Button>
-              {selectedBooks.some((b) => b.sourceId !== "0") && (
-                <Button
-                  variant="ghost"
-                  disabled={state.busy || state.offline}
-                  aria-description={state.offline ? t("library.goOnlineToDownload") : t("library.queueAllChapters")}
-                  onClick={() => {
-                    const web = selectedBooks.filter((b) => b.sourceId !== "0");
-                    void rpc("bulkDownloadBooks", { books: bookRefs(web) })
-                      .then(() => showToast(t("library.queuedDownloads", { count: web.length }), "success"))
-                      .catch(() => {});
-                    finishSelect();
-                  }}
-                >
-                  {t("common.download")}
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                className="text-destructive hover:bg-destructive-soft hover:text-destructive"
-                disabled={selectedBooks.length === 0 || state.busy}
-                onClick={() => setConfirmBulkRemove(selectedBooks)}
-              >
-                {t("common.remove")}
-              </Button>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
             </>
           }
         />
@@ -648,7 +683,7 @@ export function LibraryView({
                       className={activeFilterCount > 0 ? "text-accent hover:text-accent" : undefined}
                     >
                       <SlidersHorizontal />
-                      <span className="max-[1000px]:hidden">{t("library.filters")}</span>
+                      <span className="max-[1120px]:hidden">{t("library.filters")}</span>
                       {activeFilterCount > 0 && <Badge variant="accent">{activeFilterCount}</Badge>}
                     </Button>
                   </PopoverTrigger>
@@ -753,6 +788,7 @@ export function LibraryView({
                   value={viewMode}
                   onValueChange={(v) => v && setViewMode(v as "GRID" | "LIST")}
                   aria-label={t("library.viewMode")}
+                  className="max-[900px]:hidden"
                 >
                   <ToggleGroupItem value="GRID" aria-label={t("library.switchToGrid")} className="px-2">
                     <LayoutGrid />
@@ -780,8 +816,8 @@ export function LibraryView({
           }
           overflow={
             <DropdownMenu>
-              {/* The library tour points its Select and Import steps at this menu. */}
-              <span data-tour="library-select" className="inline-flex">
+              {/* The library tour points its Select and Import steps at this menu; with no books there is nothing to select. */}
+              <span data-tour={state.library.length > 0 ? "library-select" : undefined} className="inline-flex">
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label={t("library.moreActions")} data-tour="library-import">
                     <MoreHorizontal className="size-4" />
@@ -796,6 +832,13 @@ export function LibraryView({
                   <>
                     <DropdownMenuItem onSelect={() => setSelectMode(true)}>
                       {t("library.selectMultiple")}
+                    </DropdownMenuItem>
+                    {/* Stands in for the header's grid/list switch, which a narrow window has no room for. */}
+                    <DropdownMenuItem
+                      className="min-[900px]:hidden"
+                      onSelect={() => setViewMode(viewMode === "GRID" ? "LIST" : "GRID")}
+                    >
+                      {t(viewMode === "GRID" ? "library.switchToList" : "library.switchToGrid")}
                     </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => setShowStatsModal(true)}>
                       {t("library.statistics")}

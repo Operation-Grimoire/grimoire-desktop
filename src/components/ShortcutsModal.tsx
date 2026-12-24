@@ -1,23 +1,36 @@
 import { useI18n } from "../i18n";
+import { NAV_VIEWS, navOrder, type NavOptions } from "../utils/navOrder";
 import { ModalDialog } from "./ModalDialog";
 
 const IS_MAC =
   typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
 const MOD_KEY = IS_MAC ? "Cmd" : "Ctrl";
 
-export function ShortcutsModal({
-  hasDownloads,
-  onClose,
-}: {
-  hasDownloads: boolean;
-  onClose: () => void;
-}) {
+interface ShortcutGroup {
+  title: string;
+  items: { keys: string[]; label: string }[];
+}
+
+export function ShortcutsModal({ nav, onClose }: { nav: NavOptions; onClose: () => void }) {
   const { t } = useI18n();
-  const groups: { title: string; items: { keys: string[]; label: string }[] }[] = [
+  return (
+    <ModalDialog title={t("shortcuts.title")} onClose={onClose} widthClass="w-[760px] max-w-[calc(100vw-32px)]">
+      <ShortcutList nav={nav} />
+    </ModalDialog>
+  );
+}
+
+/** Every shortcut. [nav] is what the sidebar shows, so the section numbers match it. */
+export function ShortcutList({ nav }: { nav: NavOptions }) {
+  const { t } = useI18n();
+  const [sections, navigation, reader]: ShortcutGroup[] = [
+    {
+      title: t("shortcuts.switchSections"),
+      items: navOrder(nav).map((view, i) => ({ keys: [MOD_KEY, String(i + 1)], label: t(NAV_VIEWS[view].label) })),
+    },
     {
       title: t("shortcuts.navigation"),
       items: [
-        { keys: [MOD_KEY, hasDownloads ? "1–7" : "1–6"], label: t("shortcuts.switchSections") },
         { keys: ["Esc"], label: t("shortcuts.closeOrBack") },
         {
           keys: IS_MAC ? ["Cmd", "["] : ["Alt", "←"],
@@ -44,34 +57,32 @@ export function ShortcutsModal({
     },
   ];
 
-  return (
-    <ModalDialog
-      title={t("shortcuts.title")}
-      onClose={onClose}
-      widthClass="w-[460px] max-w-[calc(100vw-32px)]"
-    >
-      <div className="flex flex-col gap-5">
-        {groups.map((group) => (
-          <section key={group.title}>
-            <h3 className="mb-1 text-body font-semibold">{group.title}</h3>
-            {group.items.map((item) => (
-              <div key={item.label} className="flex items-center justify-between gap-4 py-1 text-body">
-                <span className="text-muted-foreground">{item.label}</span>
-                <span className="flex shrink-0 items-center gap-1">
-                  {item.keys.map((k) => (
-                    <kbd
-                      key={k}
-                      className="flex h-6 min-w-6 items-center justify-center rounded-control bg-highlight px-1.5 font-mono text-meta text-foreground"
-                    >
-                      {k}
-                    </kbd>
-                  ))}
-                </span>
-              </div>
+  const group = ({ title, items }: ShortcutGroup) => (
+    <section key={title}>
+      <h3 className="mb-1 text-body font-semibold">{title}</h3>
+      {items.map((item) => (
+        <div key={item.label} className="flex items-center justify-between gap-4 py-0.5 text-body">
+          <span className="text-muted-foreground">{item.label}</span>
+          <span className="flex shrink-0 items-center gap-1">
+            {item.keys.map((k) => (
+              <kbd
+                key={k}
+                className="flex h-6 min-w-6 items-center justify-center rounded-control bg-highlight px-1.5 font-mono text-meta text-foreground"
+              >
+                {k}
+              </kbd>
             ))}
-          </section>
-        ))}
-      </div>
-    </ModalDialog>
+          </span>
+        </div>
+      ))}
+    </section>
+  );
+
+  return (
+    // Two columns, so every shortcut shows at once instead of the last few sitting below the fold.
+    <div className="grid gap-x-10 gap-y-5 sm:grid-cols-2">
+      <div className="flex flex-col gap-5">{[sections, navigation].map(group)}</div>
+      {group(reader)}
+    </div>
   );
 }

@@ -49,7 +49,7 @@ export const SearchPill = forwardRef<HTMLInputElement, SearchPillProps>(
             }
           }}
           placeholder={placeholder}
-          className="w-full min-w-0 bg-transparent text-body text-foreground placeholder:text-faint focus:outline-none"
+          className="w-full min-w-0 bg-transparent text-body text-ellipsis text-foreground placeholder:text-faint focus:outline-none"
         />
         {value && (
           <button
