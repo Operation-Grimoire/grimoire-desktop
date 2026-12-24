@@ -53,8 +53,6 @@
   "nav.incognitoOffTooltip": "Призупинити історію читання й перегляду",
   "nav.incognitoOnTooltip": "Історія цього сеансу не записується",
   "nav.offline": "Офлайн",
-  "nav.groupRead": "Читання",
-  "nav.groupDiscover": "Огляд",
   "nav.onlineTitle": "У мережі — натисніть, щоб працювати офлайн",
   "appUpdate.downloading": "Завантаження…",
   "appUpdate.skipVersion": "Пропустити цю версію",
@@ -64,6 +62,9 @@
   "tasks.downloadingChapters": "Завантаження розділів",
   "tasks.downloadingNew": "Завантаження нових розділів",
   "tasks.updatingLibrary": "Оновлення бібліотеки",
+  "tasks.empty": "Немає завдань",
+  "tasks.libraryUpdate": "Оновлення бібліотеки",
+  "tasks.backup": "Резервне копіювання",
   "tasks.checkedNovels": {
     "one": "Перевірено {count} новелу",
     "few": "Перевірено {count} новели",
@@ -76,6 +77,7 @@
     "many": "{count} нових розділів",
     "other": "{count} нового розділу"
   },
+  "tasks.noNewChapters": "Немає нових розділів",
   "tasks.warnings": {
     "one": "{count} попередження",
     "few": "{count} попередження",
@@ -88,7 +90,14 @@
     "many": "{count} помилок",
     "other": "{count} помилки"
   },
-  "tasks.backupFailed": "Не вдалося створити резервну копію",
+  "tasks.cancelled": "Скасовано",
+  "tasks.failed": "Не вдалося",
+  "tasks.novels": {
+    "one": "{count} новела",
+    "few": "{count} новели",
+    "many": "{count} новел",
+    "other": "{count} новели"
+  },
   "tasks.chaptersDownloaded": {
     "one": "Завантажено {count} розділ",
     "few": "Завантажено {count} розділи",

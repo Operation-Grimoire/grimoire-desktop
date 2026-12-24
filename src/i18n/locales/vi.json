@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "Tạm dừng lịch sử đọc & duyệt",
   "nav.incognitoOnTooltip": "Không ghi lịch sử trong phiên này",
   "nav.offline": "Ngoại tuyến",
-  "nav.groupRead": "Đọc",
-  "nav.groupDiscover": "Khám phá",
   "nav.onlineTitle": "Trực tuyến — nhấp để làm việc ngoại tuyến",
   "appUpdate.downloading": "Đang tải xuống…",
   "appUpdate.skipVersion": "Bỏ qua phiên bản này",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "Đang tải chương",
   "tasks.downloadingNew": "Đang tải chương mới",
   "tasks.updatingLibrary": "Đang cập nhật thư viện",
+  "tasks.empty": "Không có tác vụ nào",
+  "tasks.libraryUpdate": "Cập nhật thư viện",
+  "tasks.backup": "Sao lưu",
   "tasks.checkedNovels": {
     "other": "Đã kiểm tra {count} truyện"
   },
   "tasks.newChapters": {
     "other": "{count} chương mới"
   },
+  "tasks.noNewChapters": "Không có chương mới",
   "tasks.warnings": {
     "other": "{count} cảnh báo"
   },
   "tasks.errors": {
     "other": "{count} lỗi"
   },
-  "tasks.backupFailed": "Sao lưu thất bại",
+  "tasks.cancelled": "Đã hủy",
+  "tasks.failed": "Thất bại",
+  "tasks.novels": {
+    "other": "{count} truyện"
+  },
   "tasks.chaptersDownloaded": {
     "other": "Đã tải {count} chương"
   },

@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "読書と閲覧の履歴を一時停止",
   "nav.incognitoOnTooltip": "このセッションでは履歴を記録しません",
   "nav.offline": "オフライン",
-  "nav.groupRead": "読む",
-  "nav.groupDiscover": "見つける",
   "nav.onlineTitle": "オンライン — クリックしてオフラインで作業",
   "appUpdate.downloading": "ダウンロード中…",
   "appUpdate.skipVersion": "このバージョンをスキップ",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "章をダウンロード中",
   "tasks.downloadingNew": "新しい章をダウンロード中",
   "tasks.updatingLibrary": "ライブラリを更新中",
+  "tasks.empty": "タスクはありません",
+  "tasks.libraryUpdate": "ライブラリの更新",
+  "tasks.backup": "バックアップ",
   "tasks.checkedNovels": {
     "other": "{count}作品を確認しました"
   },
   "tasks.newChapters": {
     "other": "新しい章 {count}件"
   },
+  "tasks.noNewChapters": "新しい章はありません",
   "tasks.warnings": {
     "other": "警告 {count}件"
   },
   "tasks.errors": {
     "other": "エラー {count}件"
   },
-  "tasks.backupFailed": "バックアップに失敗しました",
+  "tasks.cancelled": "キャンセルしました",
+  "tasks.failed": "失敗しました",
+  "tasks.novels": {
+    "other": "{count}作品"
+  },
   "tasks.chaptersDownloaded": {
     "other": "{count}章をダウンロードしました"
   },

@@ -6,8 +6,6 @@ import { en } from "../src/i18n/en.ts";
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
 const NEW_KEYS = [
-  "nav.groupRead",
-  "nav.groupDiscover",
   "nav.onlineTitle",
   "library.viewMode",
   "library.moreActions",
@@ -56,13 +54,8 @@ test("switches and dialogs run on the Radix primitives with their caller props u
   }
 });
 
-test("the sidebar groups navigation and pins Settings with the session switches", () => {
+test("the sidebar pins Settings with the session switches", () => {
   const sidebar = read("src/components/Sidebar.tsx");
-  // Two groups, both named: an unnamed one left a stray gap (or divider, when compact) at the end.
-  assert.equal([...sidebar.matchAll(/<NavGroup label=/g)].length, 2);
-  assert.equal([...sidebar.matchAll(/<NavGroup\b/g)].length, 2);
-  // Which entries, and in what order, is covered by shellNav.test.mjs.
-  assert.match(sidebar, /groups\.read\.map\(item\)[\s\S]+groups\.discover\.map\(item\)[\s\S]+groups\.footer\.map\(item\)/);
   assert.match(sidebar, /tourId="incognito"/);
   assert.match(sidebar, /tourId="offline"/);
   assert.doesNotMatch(sidebar, /\stitle=\{/, "sidebar still uses native title tooltips");

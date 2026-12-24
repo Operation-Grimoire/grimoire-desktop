@@ -59,6 +59,14 @@ test("the sidebar and the shortcuts list show that same order", async (t) => {
     const sidebar = render(h(Sidebar, { state, compact: false, appUpdate: {}, activeSection: "LIBRARY", showNovelUpdates }));
     const hooks = [...sidebar.matchAll(/data-tour="nav-(\w+)"/g)].map((m) => m[1]).filter((id) => id !== "incognito" && id !== "offline");
     assert.deepEqual(hooks, views.map((v) => NAV_VIEWS[v].tourId));
+    // One evenly spaced run: a box around some of the entries would bring back a gap between groups.
+    for (const compact of [false, true]) {
+      const nav = render(h(Sidebar, { state, compact, appUpdate: {}, activeSection: "LIBRARY", showNovelUpdates })).match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
+      assert.doesNotMatch(nav, /<div/);
+      const boxes = [...nav.matchAll(/<button[^>]*data-tour="nav-[^>]*class="([^"]*)"/g)].map((m) => m[1]);
+      assert.equal(boxes.length, views.length - 1);
+      for (const box of boxes) assert.doesNotMatch(box, /(?:^|\s)(?:m[ty]|p[ty])-/);
+    }
 
     const list = render(h(ShortcutList, { nav: { hasDownloads: true, showNovelUpdates } }));
     const rows = [...list.matchAll(/<span[^>]*>([^<]+)<\/span><span[^>]*><kbd[^>]*>(?:Ctrl|Cmd)<\/kbd><kbd[^>]*>(\d)<\/kbd>/g)];

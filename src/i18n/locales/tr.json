@@ -49,8 +49,6 @@
   "nav.incognitoOffTooltip": "Okuma ve göz atma geçmişini duraklat",
   "nav.incognitoOnTooltip": "Bu oturumda geçmiş kaydedilmiyor",
   "nav.offline": "Çevrimdışı",
-  "nav.groupRead": "Oku",
-  "nav.groupDiscover": "Keşfet",
   "nav.onlineTitle": "Çevrimiçi — çevrimdışı çalışmak için tıklayın",
   "appUpdate.downloading": "İndiriliyor…",
   "appUpdate.skipVersion": "Bu sürümü atla",
@@ -60,6 +58,9 @@
   "tasks.downloadingChapters": "Bölümler indiriliyor",
   "tasks.downloadingNew": "Yeni bölümler indiriliyor",
   "tasks.updatingLibrary": "Kitaplık güncelleniyor",
+  "tasks.empty": "Görev yok",
+  "tasks.libraryUpdate": "Kitaplık güncellemesi",
+  "tasks.backup": "Yedekleme",
   "tasks.checkedNovels": {
     "one": "{count} roman denetlendi",
     "other": "{count} roman denetlendi"
@@ -68,6 +69,7 @@
     "one": "{count} yeni bölüm",
     "other": "{count} yeni bölüm"
   },
+  "tasks.noNewChapters": "Yeni bölüm yok",
   "tasks.warnings": {
     "one": "{count} uyarı",
     "other": "{count} uyarı"
@@ -76,7 +78,12 @@
     "one": "{count} hata",
     "other": "{count} hata"
   },
-  "tasks.backupFailed": "Yedekleme başarısız",
+  "tasks.cancelled": "İptal edildi",
+  "tasks.failed": "Başarısız",
+  "tasks.novels": {
+    "one": "{count} roman",
+    "other": "{count} roman"
+  },
   "tasks.chaptersDownloaded": {
     "one": "{count} bölüm indirildi",
     "other": "{count} bölüm indirildi"

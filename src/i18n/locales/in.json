@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "Jeda riwayat baca & jelajah",
   "nav.incognitoOnTooltip": "Riwayat tidak dicatat di sesi ini",
   "nav.offline": "Offline",
-  "nav.groupRead": "Baca",
-  "nav.groupDiscover": "Jelajahi",
   "nav.onlineTitle": "Online — klik untuk bekerja offline",
   "appUpdate.downloading": "Mengunduh…",
   "appUpdate.skipVersion": "Lewati versi ini",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "Mengunduh bab",
   "tasks.downloadingNew": "Mengunduh bab baru",
   "tasks.updatingLibrary": "Memperbarui pustaka",
+  "tasks.empty": "Tidak ada tugas",
+  "tasks.libraryUpdate": "Pembaruan pustaka",
+  "tasks.backup": "Pencadangan",
   "tasks.checkedNovels": {
     "other": "{count} novel diperiksa"
   },
   "tasks.newChapters": {
     "other": "{count} bab baru"
   },
+  "tasks.noNewChapters": "Tidak ada bab baru",
   "tasks.warnings": {
     "other": "{count} peringatan"
   },
   "tasks.errors": {
     "other": "{count} error"
   },
-  "tasks.backupFailed": "Pencadangan gagal",
+  "tasks.cancelled": "Dibatalkan",
+  "tasks.failed": "Gagal",
+  "tasks.novels": {
+    "other": "{count} novel"
+  },
   "tasks.chaptersDownloaded": {
     "other": "{count} bab diunduh"
   },

@@ -429,7 +429,7 @@
   "status.completed": "library_status_completed",
   "status.ongoing": "library_status_ongoing",
   "status.unknown": "library_status_unknown",
-  "tasks.backupFailed": "backup_failed",
+  "tasks.cancelled": "github_error_cancelled",
   "tasks.chaptersDownloaded": [
     "tasks_downloaded_summary",
     "count"
@@ -451,6 +451,11 @@
   ],
   "tasks.newChapters": [
     "tasks_new_chapters",
+    "count"
+  ],
+  "tasks.noNewChapters": "updates_empty",
+  "tasks.novels": [
+    "novel_count",
     "count"
   ],
   "tasks.title": "tasks_title",

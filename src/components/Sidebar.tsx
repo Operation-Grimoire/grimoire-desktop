@@ -23,7 +23,7 @@ import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
 import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
-import { NAV_VIEWS, navGroups, navOrder, type NavView } from "../utils/navOrder";
+import { NAV_VIEWS, navOrder, type NavView } from "../utils/navOrder";
 import { platform } from "../utils/platform";
 import { windowDragProps } from "../utils/windowDrag";
 
@@ -68,9 +68,7 @@ export function Sidebar({
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const extensionUpdates = state.extensionRows.filter((r) => r.status === "UPDATE").length;
-  const navOptions = { hasDownloads: Boolean(state.downloadQueue), showNovelUpdates };
-  const groups = navGroups(navOptions);
-  const order = navOrder(navOptions);
+  const order = navOrder({ hasDownloads: Boolean(state.downloadQueue), showNovelUpdates });
   // The sidebar sits on the start edge, so tooltips open toward the content.
   const tipSide = dir === "rtl" ? "left" : "right";
 
@@ -135,9 +133,8 @@ export function Sidebar({
         </SidebarIconButton>
       )}
 
-      <nav aria-label={t("nav.primary")} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <NavGroup label={t("nav.groupRead")}>{groups.read.map(item)}</NavGroup>
-        <NavGroup label={t("nav.groupDiscover")}>{groups.discover.map(item)}</NavGroup>
+      <nav aria-label={t("nav.primary")} className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+        {order.filter((view) => view !== "SETTINGS").map(item)}
       </nav>
 
       <AppUpdateButton update={appUpdate} variant={compact ? "sidebar-compact" : "sidebar"} />
@@ -151,7 +148,7 @@ export function Sidebar({
 
       {/* Pinned footer: Settings plus the session switches */}
       <div className={cn("flex pt-3", compact ? "flex-col items-stretch gap-0.5" : "items-center gap-1")}>
-        <div className={compact ? undefined : "min-w-0 flex-1"}>{groups.footer.map(item)}</div>
+        <div className={compact ? undefined : "min-w-0 flex-1"}>{item("SETTINGS")}</div>
         <StatusToggle
           icon={VenetianMask}
           tourId="incognito"
@@ -173,15 +170,6 @@ export function Sidebar({
         />
       </div>
     </aside>
-  );
-}
-
-/** A run of related sidebar items, set apart by space; [label] names it for screen readers. */
-function NavGroup({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={label} className="flex flex-col gap-0.5 not-first:mt-4">
-      {children}
-    </div>
   );
 }
 
@@ -320,7 +308,7 @@ function SidebarItem({
           aria-current={active ? "page" : undefined}
           onClick={onClick}
           className={cn(
-            "group relative flex h-8 w-full items-center rounded-lg text-body transition-colors duration-75",
+            "group relative flex h-8 w-full shrink-0 items-center rounded-lg text-body transition-colors duration-75",
             compact ? "justify-center px-0" : "gap-2.5 px-2.5",
             active
               ? "bg-selected text-foreground"

@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "暂停记录阅读与浏览历史",
   "nav.incognitoOnTooltip": "本次使用期间不会记录历史",
   "nav.offline": "离线",
-  "nav.groupRead": "阅读",
-  "nav.groupDiscover": "发现",
   "nav.onlineTitle": "在线 — 点击切换为离线工作",
   "appUpdate.downloading": "正在下载…",
   "appUpdate.skipVersion": "跳过此版本",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "正在下载章节",
   "tasks.downloadingNew": "正在下载新章节",
   "tasks.updatingLibrary": "正在更新书库",
+  "tasks.empty": "没有任务",
+  "tasks.libraryUpdate": "书库更新",
+  "tasks.backup": "备份",
   "tasks.checkedNovels": {
     "other": "已检查 {count} 本小说"
   },
   "tasks.newChapters": {
     "other": "{count} 个新章节"
   },
+  "tasks.noNewChapters": "没有新章节",
   "tasks.warnings": {
     "other": "{count} 个警告"
   },
   "tasks.errors": {
     "other": "{count} 个错误"
   },
-  "tasks.backupFailed": "备份失败",
+  "tasks.cancelled": "已取消",
+  "tasks.failed": "失败",
+  "tasks.novels": {
+    "other": "{count} 本小说"
+  },
   "tasks.chaptersDownloaded": {
     "other": "已下载 {count} 个章节"
   },

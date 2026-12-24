@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "읽기 및 탐색 기록 일시정지",
   "nav.incognitoOnTooltip": "이번 세션에서는 기록이 남지 않아요",
   "nav.offline": "오프라인",
-  "nav.groupRead": "읽기",
-  "nav.groupDiscover": "탐색",
   "nav.onlineTitle": "온라인 — 클릭하면 오프라인으로 작업",
   "appUpdate.downloading": "다운로드 중…",
   "appUpdate.skipVersion": "이 버전 건너뛰기",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "챕터 다운로드 중",
   "tasks.downloadingNew": "새 챕터 다운로드 중",
   "tasks.updatingLibrary": "서재 업데이트 중",
+  "tasks.empty": "작업 없음",
+  "tasks.libraryUpdate": "서재 업데이트",
+  "tasks.backup": "백업",
   "tasks.checkedNovels": {
     "other": "소설 {count}편 확인함"
   },
   "tasks.newChapters": {
     "other": "새 챕터 {count}개"
   },
+  "tasks.noNewChapters": "새 챕터 없음",
   "tasks.warnings": {
     "other": "경고 {count}개"
   },
   "tasks.errors": {
     "other": "오류 {count}개"
   },
-  "tasks.backupFailed": "백업 실패",
+  "tasks.cancelled": "취소됨",
+  "tasks.failed": "실패",
+  "tasks.novels": {
+    "other": "소설 {count}편"
+  },
   "tasks.chaptersDownloaded": {
     "other": "챕터 {count}개 다운로드됨"
   },
