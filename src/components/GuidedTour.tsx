@@ -4,9 +4,11 @@ import type { ViewName } from "../api/types";
 import { useI18n } from "../i18n";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import {
+  beginTour,
   findTour,
   moveTour,
   placePopover,
+  shownSteps,
   tourFitsView,
   withTourCompleted,
   type GuidedTour,
@@ -24,9 +26,14 @@ export function startGuidedTour(id: string): void {
   window.dispatchEvent(new CustomEvent<string>(START_EVENT, { detail: id }));
 }
 
+function findTarget(target: string): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`[data-tour="${CSS.escape(target)}"]`);
+}
+
+const hasTarget = (target: string) => findTarget(target) !== null;
+
 function measure(target: string | null): Rect | null {
-  if (!target) return null;
-  const el = document.querySelector<HTMLElement>(`[data-tour="${CSS.escape(target)}"]`);
+  const el = target ? findTarget(target) : null;
   if (!el) return null;
   const r = el.getBoundingClientRect();
   const visible =
@@ -80,7 +87,7 @@ export function GuidedTourHost({ view, onNavigate }: { view: ViewName; onNavigat
         navigateRef.current(tour.view ?? "LIBRARY");
         return;
       }
-      setRun({ tourId: tour.id, index: 0 });
+      setRun(beginTour(tour, hasTarget));
     };
     window.addEventListener(START_EVENT, onStart);
     return () => window.removeEventListener(START_EVENT, onStart);
@@ -92,7 +99,7 @@ export function GuidedTourHost({ view, onNavigate }: { view: ViewName; onNavigat
       const tour = findTour(pending);
       if (tour && tourFitsView(tour, view)) {
         setPending(null);
-        setRun({ tourId: tour.id, index: 0 });
+        setRun(beginTour(tour, hasTarget));
       }
       return;
     }
@@ -120,7 +127,7 @@ export function GuidedTourHost({ view, onNavigate }: { view: ViewName; onNavigat
       tour={tour}
       index={run.index}
       onMove={(delta) => {
-        const move = moveTour(run, tour, delta);
+        const move = moveTour(run, tour, delta, hasTarget);
         if (move.kind === "finish") finish(tour);
         else setRun(move.run);
       }}
@@ -148,17 +155,25 @@ function TourPopover({
   const nextRef = useRef<HTMLButtonElement>(null);
   const [rect, setRect] = useState<Rect | null>(() => measure(step.target));
   const [height, setHeight] = useState(160);
-  const last = index === tour.steps.length - 1;
+  // The update below draws the popover again when a control appears or goes while the tour is open.
+  const shown = shownSteps(tour, hasTarget);
+  const [, setShownKey] = useState(() => shown.join());
+  const before = shown.filter((i) => i < index).length;
+  const after = shown.filter((i) => i > index).length;
+  const total = before + 1 + after;
 
   // Follow the target as the window resizes, the page scrolls or the element appears late.
   useEffect(() => {
     let frame = 0;
     const update = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setRect((prev) => {
-        const next = measure(step.target);
-        return sameRect(prev, next) ? prev : next;
-      }));
+      frame = requestAnimationFrame(() => {
+        setRect((prev) => {
+          const next = measure(step.target);
+          return sameRect(prev, next) ? prev : next;
+        });
+        setShownKey(shownSteps(tour, hasTarget).join());
+      });
     };
     update();
     const poll = window.setInterval(update, 400);
@@ -170,7 +185,7 @@ function TourPopover({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [step.target]);
+  }, [step.target, tour]);
 
   useLayoutEffect(() => {
     const h = popoverRef.current?.offsetHeight;
@@ -196,7 +211,7 @@ function TourPopover({
         e.preventDefault();
         e.stopImmediatePropagation();
         onMove(1);
-      } else if (e.key === "ArrowLeft" && index > 0) {
+      } else if (e.key === "ArrowLeft" && before > 0) {
         e.preventDefault();
         e.stopImmediatePropagation();
         onMove(-1);
@@ -204,7 +219,7 @@ function TourPopover({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onDismiss, onMove, index]);
+  }, [onDismiss, onMove, before]);
 
   const width = Math.min(POPOVER_WIDTH, window.innerWidth - 24);
   const place = placePopover(rect, { width, height }, { width: window.innerWidth, height: window.innerHeight });
@@ -249,12 +264,12 @@ function TourPopover({
         </p>
         <div className="mt-4 flex items-center justify-between gap-2">
           <span className="text-meta tabular-nums text-muted-foreground">
-            {t("tours.progress", { current: index + 1, total: tour.steps.length })}
+            {total > 1 && t("tours.progress", { current: before + 1, total })}
           </span>
           <div className="flex items-center gap-2">
-            {index > 0 && <Button onClick={() => onMove(-1)}>{t("common.back")}</Button>}
+            {before > 0 && <Button onClick={() => onMove(-1)}>{t("common.back")}</Button>}
             <Button ref={nextRef} variant="primary" onClick={() => onMove(1)}>
-              {last ? t("common.done") : t("common.next")}
+              {after === 0 ? t("common.done") : t("common.next")}
             </Button>
           </div>
         </div>

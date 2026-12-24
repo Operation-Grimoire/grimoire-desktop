@@ -1,6 +1,7 @@
 /**
  * Guided tours, after Android's ui/tour: plain data the overlay walks through. A step points at an
- * element tagged `data-tour="<target>"`; when that element is not on screen the popover is centered.
+ * element tagged `data-tour="<target>"`; a step whose element is not on the page is left out, such as
+ * the search and filter steps of an empty library.
  * Text is held as catalog keys and translated when shown.
  */
 import type { MessageKey } from "../i18n/en.ts";
@@ -123,13 +124,28 @@ export interface TourRun {
   index: number;
 }
 
+/** Whether an element tagged `data-tour="<target>"` is on the page. */
+export type HasTarget = (target: string) => boolean;
+
+/** Indexes of the steps to show now: those without a target, and those whose element is on the page. */
+export function shownSteps(tour: GuidedTour, hasTarget: HasTarget): number[] {
+  return tour.steps.flatMap(({ target }, i) => (target === null || hasTarget(target) ? [i] : []));
+}
+
+/** Starts a tour on its first shown step, or returns null when there is nothing to show. */
+export function beginTour(tour: GuidedTour, hasTarget: HasTarget): TourRun | null {
+  const [index] = shownSteps(tour, hasTarget);
+  return index === undefined ? null : { tourId: tour.id, index };
+}
+
 export type TourMove = { kind: "step"; run: TourRun } | { kind: "finish" };
 
-/** Next on the last step finishes the tour; Back on the first stays put. */
-export function moveTour(run: TourRun, tour: GuidedTour, delta: 1 | -1): TourMove {
-  const index = run.index + delta;
-  if (index >= tour.steps.length) return { kind: "finish" };
-  return { kind: "step", run: { tourId: run.tourId, index: Math.max(0, index) } };
+/** Moves to the next or previous shown step. Next on the last one finishes the tour; Back on the first stays put. */
+export function moveTour(run: TourRun, tour: GuidedTour, delta: 1 | -1, hasTarget: HasTarget): TourMove {
+  const shown = shownSteps(tour, hasTarget);
+  const index = delta > 0 ? shown.find((i) => i > run.index) : shown.filter((i) => i < run.index).pop();
+  if (index === undefined) return delta > 0 ? { kind: "finish" } : { kind: "step", run };
+  return { kind: "step", run: { tourId: run.tourId, index } };
 }
 
 /** Whether a running tour still belongs on `view`; a tour without a screen needs the sidebar. */

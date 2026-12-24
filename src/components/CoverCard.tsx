@@ -89,7 +89,8 @@ export function CoverCard({
         >
           <CoverImage
             src={imageUrl}
-            alt={title}
+            // The title below names the button; repeating it here would have it read out twice.
+            alt=""
             className="h-full w-full object-cover transition-[filter] duration-150 group-hover:brightness-110"
             iconClassName="h-8 w-8 stroke-[1.35] opacity-40"
           />

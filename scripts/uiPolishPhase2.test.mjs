@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { en } from "../src/i18n/en.ts";
 import { GUIDED_TOURS } from "../src/utils/guidedTours.ts";
+import { NAV_VIEWS } from "../src/utils/navOrder.ts";
 import { ALL_SOURCES, initialPickerIndex, sourcePickerList } from "../src/utils/sourcePicker.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -60,15 +61,15 @@ test("every guided tour step still has a target on screen", () => {
       if (!step.target) continue;
       const nav = step.target.startsWith("nav-") ? step.target.slice(4) : null;
       const found =
-        sources.includes(`data-tour="${step.target}"`) ||
+        new RegExp(`data-tour=[^\\n]*"${step.target}"`).test(sources) ||
         sources.includes(`tourTarget="${step.target}"`) ||
-        (nav !== null && sources.includes(`tourId="${nav}"`));
+        (nav !== null && Object.values(NAV_VIEWS).some((view) => view.tourId === nav));
       assert.ok(found, `${tour.id} step ${step.target} has no element`);
     }
   }
 });
 
-test("the reader's typography panel is a popover with Text, Layout and Behaviour tabs", () => {
+test("the reader's typography panel is a popover with Text, Layout and Behavior tabs", () => {
   const reader = read("src/views/ReaderView.tsx");
   assert.match(reader, /<Popover open=\{showSettings\} onOpenChange=\{setShowSettings\}>/);
   for (const tab of ["text", "layout", "behavior"]) assert.match(reader, new RegExp(`<TabsContent value="${tab}"`));

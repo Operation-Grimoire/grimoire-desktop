@@ -264,27 +264,29 @@ export function SettingsView({
                 </SettingGroup>
 
                 <SettingGroup title={t("settings.colorPalette")}>
-                  <div className="-mx-3 grid grid-cols-4 gap-1 sm:grid-cols-7">
-                    {PALETTES.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        aria-pressed={appearance.colorTheme === p.id}
-                        onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
-                        className="flex cursor-default flex-col items-center gap-2 rounded-surface px-2 py-3 transition-colors hover:bg-highlight aria-pressed:bg-accent-soft aria-pressed:ring-1 aria-pressed:ring-accent aria-pressed:ring-inset"
-                      >
-                        <span className="flex items-center -space-x-1.5">
-                          {(resolvedDark ? p.darkDots : p.lightDots).map((hex) => (
-                            <span
-                              key={hex}
-                              className="size-5 rounded-full ring-1 ring-black/25"
-                              style={{ backgroundColor: hex }}
-                            />
-                          ))}
-                        </span>
-                        <span className="text-meta font-medium text-foreground">{t(p.label)}</span>
-                      </button>
-                    ))}
+                  <div className="@container -mx-3">
+                    <div className="grid grid-cols-3 gap-1 @min-[360px]:grid-cols-4 @min-[540px]:grid-cols-7">
+                      {PALETTES.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          aria-pressed={appearance.colorTheme === p.id}
+                          onClick={() => void rpc("setColorTheme", { colorTheme: p.id }).catch(() => {})}
+                          className="flex cursor-default flex-col items-center gap-2 rounded-surface px-2 py-3 transition-colors hover:bg-highlight aria-pressed:bg-accent-soft aria-pressed:ring-1 aria-pressed:ring-accent aria-pressed:ring-inset"
+                        >
+                          <span className="flex items-center -space-x-1.5">
+                            {(resolvedDark ? p.darkDots : p.lightDots).map((hex) => (
+                              <span
+                                key={hex}
+                                className="size-5 rounded-full ring-1 ring-black/25"
+                                style={{ backgroundColor: hex }}
+                              />
+                            ))}
+                          </span>
+                          <span className="text-meta font-medium text-foreground">{t(p.label)}</span>
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </SettingGroup>
               </SettingsPage>
@@ -400,7 +402,7 @@ function AppUpdateRows({
           </span>
         }
       >
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {next && (
             <Button variant="ghost" onClick={() => void openExternalUrl(releaseNotesUrl(next)).catch(() => {})}>
               {t("settings.whatsNew")}
@@ -586,7 +588,7 @@ function ReaderDefaultsSection({ state }: { state: ReaderState }) {
     <SettingsPage title={t("settings.readerDefaults")}>
       <SettingGroup>
         <SettingRow title={t("settings.readerTheme")} hint={t("settings.readerThemeHint")}>
-          <div role="group" aria-label={t("settings.readerTheme")} className="flex items-center gap-1.5">
+          <div role="group" aria-label={t("settings.readerTheme")} className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               aria-pressed={settings.colorTheme === null}

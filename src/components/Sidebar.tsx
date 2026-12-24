@@ -23,10 +23,22 @@ import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
 import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
+import { NAV_VIEWS, navGroups, navOrder, type NavView } from "../utils/navOrder";
 import { platform } from "../utils/platform";
 import { windowDragProps } from "../utils/windowDrag";
 
 const MOD_KEY = platform === "macos" ? "Cmd" : "Ctrl";
+
+const NAV_ICONS: Record<NavView, typeof Library> = {
+  LIBRARY: Library,
+  UPDATES: BellDot,
+  HISTORY: History,
+  DOWNLOADS: Download,
+  BROWSE: Compass,
+  NOVEL_UPDATES: Newspaper,
+  EXTENSIONS: Puzzle,
+  SETTINGS: Settings,
+};
 
 interface SidebarProps {
   state: ReaderState;
@@ -56,16 +68,36 @@ export function Sidebar({
   const extensionsButton = useRef<HTMLButtonElement>(null);
   const unreadUpdates = state.updates.filter((u) => !u.read && !u.locked).length;
   const extensionUpdates = state.extensionRows.filter((r) => r.status === "UPDATE").length;
-  // Shortcut numbers keep their long-standing order (see App.tsx), independent of the grouping.
-  const shortcutFor = (view: ViewName): string | undefined => {
-    const order: ViewName[] = state.downloadQueue
-      ? ["LIBRARY", "UPDATES", "DOWNLOADS", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"]
-      : ["LIBRARY", "UPDATES", "BROWSE", "HISTORY", "EXTENSIONS", "SETTINGS"];
-    const i = order.indexOf(view);
-    return i < 0 ? undefined : `${MOD_KEY}+${i + 1}`;
-  };
+  const navOptions = { hasDownloads: Boolean(state.downloadQueue), showNovelUpdates };
+  const groups = navGroups(navOptions);
+  const order = navOrder(navOptions);
   // The sidebar sits on the start edge, so tooltips open toward the content.
   const tipSide = dir === "rtl" ? "left" : "right";
+
+  /** What an entry shows beyond its icon and label. */
+  const status: Partial<Record<NavView, Partial<SidebarItemProps>>> = {
+    UPDATES: {
+      count: unreadUpdates,
+      spinning: state.libraryUpdate != null,
+      alert: state.updateIssues.some((i) => i.severity === "ERROR"),
+    },
+    DOWNLOADS: { count: state.downloadQueue?.queued, alert: Boolean(state.downloadQueue?.failed) },
+    EXTENSIONS: { buttonRef: extensionsButton, count: extensionUpdates, highlightCount: extensionUpdates > 0 },
+  };
+  const item = (view: NavView) => (
+    <SidebarItem
+      key={view}
+      icon={NAV_ICONS[view]}
+      label={t(NAV_VIEWS[view].label)}
+      tourId={NAV_VIEWS[view].tourId}
+      shortcut={`${MOD_KEY}+${order.indexOf(view) + 1}`}
+      side={tipSide}
+      compact={compact}
+      active={activeSection === view}
+      onClick={() => onNavigate(view)}
+      {...status[view]}
+    />
+  );
 
   return (
     <aside
@@ -104,92 +136,8 @@ export function Sidebar({
       )}
 
       <nav aria-label={t("nav.primary")} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <NavGroup label={t("nav.groupRead")}>
-          <SidebarItem
-            icon={Library}
-            label={t("nav.library")}
-            tourId="library"
-            shortcut={shortcutFor("LIBRARY")}
-            side={tipSide}
-            compact={compact}
-            active={activeSection === "LIBRARY"}
-            onClick={() => onNavigate("LIBRARY")}
-          />
-          <SidebarItem
-            icon={BellDot}
-            label={t("nav.updates")}
-            tourId="updates"
-            shortcut={shortcutFor("UPDATES")}
-            side={tipSide}
-            compact={compact}
-            count={unreadUpdates}
-            spinning={state.libraryUpdate != null}
-            alert={state.updateIssues.some((i) => i.severity === "ERROR")}
-            active={activeSection === "UPDATES"}
-            onClick={() => onNavigate("UPDATES")}
-          />
-          <SidebarItem
-            icon={History}
-            label={t("nav.history")}
-            tourId="history"
-            shortcut={shortcutFor("HISTORY")}
-            side={tipSide}
-            compact={compact}
-            active={activeSection === "HISTORY"}
-            onClick={() => onNavigate("HISTORY")}
-          />
-          {state.downloadQueue && (
-            <SidebarItem
-              icon={Download}
-              label={t("nav.downloads")}
-              tourId="downloads"
-              shortcut={shortcutFor("DOWNLOADS")}
-              side={tipSide}
-              compact={compact}
-              count={state.downloadQueue.queued}
-              alert={Boolean(state.downloadQueue.failed)}
-              active={activeSection === "DOWNLOADS"}
-              onClick={() => onNavigate("DOWNLOADS")}
-            />
-          )}
-        </NavGroup>
-
-        <NavGroup label={t("nav.groupDiscover")}>
-          <SidebarItem
-            icon={Compass}
-            label={t("nav.browse")}
-            tourId="browse"
-            shortcut={shortcutFor("BROWSE")}
-            side={tipSide}
-            compact={compact}
-            active={activeSection === "BROWSE"}
-            onClick={() => onNavigate("BROWSE")}
-          />
-          {showNovelUpdates && (
-            <SidebarItem
-              icon={Newspaper}
-              label={t("nu.title")}
-              tourId="novelupdates"
-              side={tipSide}
-              compact={compact}
-              active={activeSection === "NOVEL_UPDATES"}
-              onClick={() => onNavigate("NOVEL_UPDATES")}
-            />
-          )}
-          <SidebarItem
-            icon={Puzzle}
-            label={t("nav.extensions")}
-            tourId="extensions"
-            shortcut={shortcutFor("EXTENSIONS")}
-            side={tipSide}
-            compact={compact}
-            buttonRef={extensionsButton}
-            count={extensionUpdates}
-            highlightCount={extensionUpdates > 0}
-            active={activeSection === "EXTENSIONS"}
-            onClick={() => onNavigate("EXTENSIONS")}
-          />
-        </NavGroup>
+        <NavGroup label={t("nav.groupRead")}>{groups.read.map(item)}</NavGroup>
+        <NavGroup label={t("nav.groupDiscover")}>{groups.discover.map(item)}</NavGroup>
       </nav>
 
       <AppUpdateButton update={appUpdate} variant={compact ? "sidebar-compact" : "sidebar"} />
@@ -203,18 +151,7 @@ export function Sidebar({
 
       {/* Pinned footer: Settings plus the session switches */}
       <div className={cn("flex pt-3", compact ? "flex-col items-stretch gap-0.5" : "items-center gap-1")}>
-        <div className={compact ? undefined : "min-w-0 flex-1"}>
-          <SidebarItem
-            icon={Settings}
-            label={t("nav.settings")}
-            tourId="settings"
-            shortcut={shortcutFor("SETTINGS")}
-            side={tipSide}
-            compact={compact}
-            active={activeSection === "SETTINGS"}
-            onClick={() => onNavigate("SETTINGS")}
-          />
-        </div>
+        <div className={compact ? undefined : "min-w-0 flex-1"}>{groups.footer.map(item)}</div>
         <StatusToggle
           icon={VenetianMask}
           tourId="incognito"
@@ -331,21 +268,7 @@ function StatusToggle({
   );
 }
 
-function SidebarItem({
-  icon: Icon,
-  label,
-  tourId,
-  shortcut,
-  side,
-  compact,
-  count,
-  highlightCount = false,
-  active,
-  onClick,
-  spinning = false,
-  alert = false,
-  buttonRef,
-}: {
+interface SidebarItemProps {
   icon: typeof Library;
   label: string;
   /** Stable hook for guided tours, independent of the translated label. */
@@ -360,7 +283,23 @@ function SidebarItem({
   alert?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
   onClick: () => void;
-}) {
+}
+
+function SidebarItem({
+  icon: Icon,
+  label,
+  tourId,
+  shortcut,
+  side,
+  compact,
+  count,
+  highlightCount = false,
+  active,
+  onClick,
+  spinning = false,
+  alert = false,
+  buttonRef,
+}: SidebarItemProps) {
   const { t } = useI18n();
   const compactAriaLabel = [
     label,

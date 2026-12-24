@@ -78,6 +78,7 @@ const STATUS_OPTIONS: { value: string; label: MessageKey }[] = [
 
 /** Genres shown before "+N more". */
 const GENRE_LIMIT = 8;
+const heroCover = "h-[201px] w-[134px] shrink-0 overflow-hidden rounded-surface bg-surface";
 
 /** Open overlays (menus, popovers, dialogs) handle Escape themselves. */
 const OVERLAY_SELECTOR = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
@@ -629,15 +630,20 @@ export function BookDetailView({
           {state.exportNotice && <p role="status" className="mb-4 text-body text-muted-foreground">{state.exportNotice}</p>}
           {/* Hero: cover, title, metadata, actions */}
           <div className="flex flex-col gap-6 sm:flex-row">
-            <button
-              type="button"
-              disabled={!cover}
-              onClick={() => cover && setShowCoverLightbox(true)}
-              aria-label={cover ? t("detail.viewFullCover") : undefined}
-              className="group relative h-[201px] w-[134px] shrink-0 overflow-hidden rounded-surface bg-surface enabled:cursor-zoom-in disabled:cursor-default"
-            >
-              <CoverImage src={cover} alt={book.novel.title} iconClassName="h-8 w-8 opacity-40" loading="eager" />
-            </button>
+            {cover ? (
+              <button
+                type="button"
+                onClick={() => setShowCoverLightbox(true)}
+                aria-label={t("detail.viewFullCover")}
+                className={cn(heroCover, "cursor-zoom-in")}
+              >
+                <CoverImage src={cover} alt="" iconClassName="h-8 w-8 opacity-40" loading="eager" />
+              </button>
+            ) : (
+              <div aria-hidden className={heroCover}>
+                <CoverImage src={null} alt="" iconClassName="h-8 w-8 opacity-40" />
+              </div>
+            )}
 
             <div className="flex min-w-0 flex-1 flex-col">
               <h1 className="select-text text-display font-semibold tracking-[-0.015em] text-foreground">
