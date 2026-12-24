@@ -1290,6 +1290,7 @@ private fun SavedBook.toJson(
                 .put("downloaded", ch.url in downloaded)
                 .put("read", ch.url in readChapters)
                 .put("queueStatus", queueStatus ?: JSONObject.NULL)
+                .put("progress", normalizeProgressFraction(portableProgress[ch.url]?.fraction) ?: JSONObject.NULL)
         }))
     }
     return obj
