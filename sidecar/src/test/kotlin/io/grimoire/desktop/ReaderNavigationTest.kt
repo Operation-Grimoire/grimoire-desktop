@@ -86,6 +86,24 @@ class ReaderNavigationTest {
     }
 
     @Test
+    fun aPageThatIsLoadedAgainOpensTheChapterWhereTheReaderWas() = reading(1, 1, 2) { model, _ ->
+        fun shown() = model.state.value.toJson { false }.getJSONObject("restoreViewport").let { it.getInt("index") to it.getInt("offset") }
+        // Nothing was read yet.
+        model.pageLost()
+        assertEquals(0 to 0, shown())
+        model.position(ChapterKey(key, "/c/1"), paragraph = 2, offset = 30, observed = model.state.value.projection!!, progress = 0.5)
+        // The page keeps to where it opened the chapter while it lives.
+        assertEquals(0 to 0, shown())
+        model.pageLost()
+        assertEquals(2 to 30, shown())
+        // The place belongs to this chapter only.
+        model.settle { readNext() }
+        assertEquals(0 to 0, shown())
+        model.pageLost()
+        assertEquals(0 to 0, shown())
+    }
+
+    @Test
     fun nextOntoAChapterThatIsNotDownloadedStaysOnTheUnreadChapterOffline() = reading(1, 1) { model, library ->
         model.offline(true)
         val before = model.state.value

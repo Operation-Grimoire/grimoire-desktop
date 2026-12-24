@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Outbound: `{"type":"response","id":<id>,"ok":true|false,"error":"..."}`
  * - Inbound:  `{"id":<id>,"method":"<name>","params":{...}}`
  * - Inbound:  `{"method":"windowFocused"}` from the shell, with no id and no response
+ * - Inbound:  `{"method":"pageLost"}` from the shell, the same way, before it loads the page again
  * - Inbound:  `{"id":<id>,"method":"readingPaused"}` from the reader once it has stood still a while
  */
 fun main(args: Array<String>) {
@@ -269,6 +270,11 @@ internal fun runDaemon(
             }
             if (method == "windowFocused") {
                 sync.focused()
+                continue
+            }
+
+            if (method == "pageLost") {
+                model.pageLost()
                 continue
             }
 
@@ -844,7 +850,7 @@ private fun dispatchMethod(
             val userInitiated = params.optBoolean("userInitiated", true)
             if (!params.matchesCurrentChapter(current)) return
             model.position(ChapterKey(book.key, chapter.url), paragraph, offset, projection, userInitiated,
-                params.optDouble("progress").takeIf(Double::isFinite))
+                params.optDouble("progress").takeIf(Double::isFinite), params.optBoolean("recording", true))
             positionFlushes.trySend(Unit)
         }
 
@@ -1009,7 +1015,9 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             is PageContent.Separator -> obj.put("kind", "separator")
         }
     }))
-    .put("restoreViewport", checkpointLoad?.restore?.let { restore ->
+    .put("restoreViewport", reopenedAt?.takeIf { it.opening === checkpointLoad }?.let {
+        JSONObject().put("index", it.paragraph).put("offset", it.offset).put("end", false)
+    } ?: checkpointLoad?.restore?.let { restore ->
         val vp = restore.viewport
         val exactOffset = book?.position?.takeIf {
             restore.logical is io.grimoire.reading.anchor.AnchorResolution.Exact &&
@@ -1390,6 +1398,7 @@ private fun SavedBook.toJson(
             ch.toJson()
                 .put("downloaded", ch.url in downloaded)
                 .put("read", ch.url in readChapters)
+                .apply { if (ch.url in incognitoRead) put("incognitoRead", true) }
                 .put("queueStatus", queueStatus ?: JSONObject.NULL)
                 .put("progress", normalizeProgressFraction(portableProgress[ch.url]?.fraction) ?: JSONObject.NULL)
         }))

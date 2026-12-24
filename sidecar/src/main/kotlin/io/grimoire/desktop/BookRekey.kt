@@ -55,6 +55,13 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
         execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", from.sourceId, from.url, url)
     }
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
+    // What was read in incognito keeps its mark at every URL its read state passes, or the move would be noted for sync.
+    val marks = incognitoReadMarks(from).mapNotNull { (url, mark) -> chapter(url)?.let { it to mark } }
+    execute("DELETE FROM incognito_read_marks WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
+    for ((target, mark) in marks) {
+        putIncognitoReadMark(ChapterKey(to, target), mark)
+        putIncognitoReadMark(ChapterKey(to, MOVING + target), mark)
+    }
     for (table in CHAPTER_TABLES) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
         val targets = urls.associateWith(chapter)
@@ -87,6 +94,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
             }
         }
     }
+    for ((target, _) in marks) dropIncognitoReadMark(ChapterKey(to, MOVING + target))
 }
 
 /**

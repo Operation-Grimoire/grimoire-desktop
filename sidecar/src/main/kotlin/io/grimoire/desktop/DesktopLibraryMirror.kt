@@ -191,7 +191,7 @@ class DesktopLibraryMirror(
         sql.execute(
             "$NOTE SELECT '$CHAPTER', '$BACKFILL', $NOW, r.source_id, r.novel_url, r.chapter_url, NULL FROM reading_states r " +
                 "JOIN books b ON b.source_id = r.source_id AND b.novel_url = r.novel_url WHERE b.favorite = 1 AND ${synced("b.")} " +
-                "AND (${read("r")} OR ${firstRead("r")} IS NOT NULL) ORDER BY r.rowid",
+                "AND (${read("r")} OR ${firstRead("r")} IS NOT NULL) AND NOT ${unknownRead("r")} ORDER BY r.rowid",
         )
         sql.execute(
             "$NOTE SELECT '$CHAPTER', '$BACKFILL', $NOW, p.source_id, p.novel_url, p.chapter_url, NULL FROM chapter_progress p " +
@@ -552,7 +552,7 @@ class DesktopLibraryMirror(
         private fun chapterRow(key: ChapterKey): ChapterRow {
             val progress = chapterProgress(key)
             return sql.query(
-                "SELECT state FROM reading_states WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+                "SELECT r.state, ${markOf("r")} WHERE r.source_id = ? AND r.novel_url = ? AND r.chapter_url = ?",
                 listOf(key.novel.sourceId, key.novel.url, key.url),
             ) { readState(key, it, progress) }.firstOrNull() ?: unread(key, progress)
         }
@@ -562,8 +562,9 @@ class DesktopLibraryMirror(
 
         private fun labelOf(key: ChapterKey): Label = chapterList(key.novel)[key.url] ?: Label.NONE
 
+        /** A chapter read in incognito only is, to sync, as it was before that ([CREATE_INCOGNITO_READ_MARKS]). */
         private fun readState(key: ChapterKey, row: SyncSqlRow, progress: Double?): ChapterRow =
-            runCatching { decodeReadingStateRecord(row.text(0)!!).value }.getOrNull()
+            if (row.long(1) != null) ChapterRow(key, false, row.long(2), labelOf(key), progress) else runCatching { decodeReadingStateRecord(row.text(0)!!).value }.getOrNull()
                 ?.let { ChapterRow(key, it.status == ReadStatus.READ, it.firstReadAt, labelOf(key), progress) }
                 ?: unread(key, progress)
 
@@ -571,8 +572,8 @@ class DesktopLibraryMirror(
         private fun chapterRows(key: NovelKey): Map<String, ChapterRow> {
             val progressByUrl = chapterProgressRows(key)
             val rows = sql.query(
-                "SELECT state, chapter_url FROM reading_states WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
-            ) { row -> row.text(1)!!.let { url -> url to readState(ChapterKey(key, url), row, progressByUrl[url]) } }.toMap(LinkedHashMap())
+                "SELECT r.state, ${markOf("r")} WHERE r.source_id = ? AND r.novel_url = ?", listOf(key.sourceId, key.url),
+            ) { row -> row.text(3)!!.let { url -> url to readState(ChapterKey(key, url), row, progressByUrl[url]) } }.toMap(LinkedHashMap())
             progressByUrl.forEach { (url, fraction) ->
                 if (url !in rows) rows[url] = unread(ChapterKey(key, url), fraction)
             }
@@ -1229,6 +1230,17 @@ class DesktopLibraryMirror(
             if (row == "NULL") "$NOTE SELECT '$kind', '$field', $NOW, NULL, NULL, $chapter, $category$where;"
             else "$NOTE SELECT '$kind', '$field', $NOW, $row.source_id, $row.novel_url, $chapter, $category$where;"
 
+        /** The columns 1 to 3 of a read state [row]: whether it has a mark of incognito, the first read before that, and its URL. */
+        private fun markOf(row: String) = "m.source_id, m.first_read_at, $row.chapter_url FROM reading_states $row " +
+            "LEFT JOIN incognito_read_marks m ON m.source_id = $row.source_id AND m.novel_url = $row.novel_url AND m.chapter_url = $row.chapter_url"
+
+        /** The chapter of [row] was finished in incognito, and that is why it is read here. */
+        private fun incognitoRead(row: String, more: String = "") = "EXISTS (SELECT 1 FROM incognito_read_marks m " +
+            "WHERE m.source_id = $row.source_id AND m.novel_url = $row.novel_url AND m.chapter_url = $row.chapter_url$more)"
+
+        /** The same of one never read before that either: there is nothing to say of it. */
+        private fun unknownRead(row: String) = incognitoRead(row, " AND m.first_read_at IS NULL")
+
         private fun read(row: String) = "(json_extract($row.state, '$.value.status') = 'READ')"
         private fun firstRead(row: String) = "json_extract($row.state, '$.value.firstReadAt')"
 
@@ -1274,15 +1286,16 @@ class DesktopLibraryMirror(
             "category_removed" to "AFTER DELETE ON categories BEGIN ${note(CATEGORY, CHANGED, "NULL", category = "OLD.id")} END",
             // A row made with read state already in it: a restore, or a reader's first command.
             "chapter_added" to "AFTER INSERT ON reading_states WHEN $OF_LIBRARY_BOOK " +
-                "AND (${read("NEW")} OR ${firstRead("NEW")} IS NOT NULL) " +
+                "AND (${read("NEW")} OR ${firstRead("NEW")} IS NOT NULL) AND NOT ${unknownRead("NEW")} " +
                 "BEGIN ${note(CHAPTER, NEW, "NEW", chapter = "NEW.chapter_url")} END",
             "chapter_read" to "AFTER UPDATE OF state ON reading_states " +
                 "WHEN (${read("OLD")} != ${read("NEW")} OR ${firstRead("OLD")} IS NOT ${firstRead("NEW")}) AND $OF_LIBRARY_BOOK " +
+                "AND NOT ${incognitoRead("NEW")} " +
                 "BEGIN ${note(CHAPTER, READ, "NEW", chapter = "NEW.chapter_url")} END",
             // Under another URL or novel it is another chapter to sync.
             "chapter_moved" to "AFTER UPDATE OF source_id, novel_url, chapter_url ON reading_states " +
                 "WHEN (OLD.source_id != NEW.source_id OR OLD.novel_url != NEW.novel_url OR OLD.chapter_url != NEW.chapter_url) " +
-                "AND $OF_LIBRARY_BOOK BEGIN ${note(CHAPTER, NEW, "NEW", chapter = "NEW.chapter_url")} END",
+                "AND $OF_LIBRARY_BOOK AND NOT ${unknownRead("NEW")} BEGIN ${note(CHAPTER, NEW, "NEW", chapter = "NEW.chapter_url")} END",
             // In-chapter reading progress (non-incognito only): coalesced to one pending note per chapter.
             "chapter_progress_added" to "AFTER INSERT ON chapter_progress WHEN $OF_LIBRARY_BOOK " +
                 "BEGIN DELETE FROM sync_changes WHERE kind = '$CHAPTER' AND field = '$PROGRESS' " +
@@ -1308,10 +1321,20 @@ class DesktopLibraryMirror(
         /**
          * Writes a chapter's read state as the app's reading-state protocol stores it, under a new
          * intent revision: a command or reader bound to the old one is stale and prepares again.
+         *
+         * A chapter read in incognito only stays read here when sync says it is not: that is no answer to a mark
+         * sync never heard of. When sync says that it is read, it is read as any other.
          */
         private fun writeReadState(sql: SyncSql, key: ChapterKey, read: Boolean, firstReadAt: Long?) {
             val where = "WHERE source_id = ? AND novel_url = ? AND chapter_url = ?"
             val args = listOf(key.novel.sourceId, key.novel.url, key.url)
+            if (sql.query("SELECT 1 FROM incognito_read_marks $where", args) { true }.isNotEmpty()) {
+                if (!read) {
+                    sql.execute("UPDATE incognito_read_marks SET first_read_at = ? $where", listOf(firstReadAt) + args)
+                    return
+                }
+                sql.execute("DELETE FROM incognito_read_marks $where", args)
+            }
             val old = sql.query("SELECT state FROM reading_states $where", args) {
                 runCatching { decodeReadingStateRecord(it.text(0)!!) }.getOrNull()
             }.firstOrNull()
@@ -1473,7 +1496,8 @@ class DesktopLibraryMirror(
             val listed = urls.toHashSet()
             // A row that is unread and was never read says no more than no row.
             val here = sql.query(
-                "SELECT chapter_url, state FROM reading_states WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
+                "SELECT r.chapter_url, r.state FROM reading_states r WHERE r.source_id = ? AND r.novel_url = ? AND NOT ${unknownRead("r")}",
+                listOf(key.sourceId, key.url),
             ) { row ->
                 row.text(0)!!.takeIf {
                     runCatching { decodeReadingStateRecord(row.text(1)!!).value }.getOrNull()

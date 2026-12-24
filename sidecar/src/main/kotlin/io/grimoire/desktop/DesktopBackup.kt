@@ -34,6 +34,8 @@ internal data class BackupNovel(
     /** Only chapters with reading state; the source supplies the rest on the next refresh. */
     val chapters: List<Chapter>,
     val readChapters: Set<String>,
+    /** Read in incognito only. Android skips the field, and here such a chapter stays out of sync after a restore too. */
+    val incognitoRead: Set<String> = emptySet(),
     val favorite: Boolean,
     val categoryName: String?,
     val lastReadAt: Long,
@@ -184,6 +186,7 @@ private fun decodeBackupNovel(original: JSONObject): BackupNovel {
         novel = novel,
         chapters = chapters,
         readChapters = read,
+        incognitoRead = n.objects("chapters").filter { it.optBoolean("incognitoRead") }.mapTo(LinkedHashSet()) { it.getString("url") } - read,
         progress = n.objects("chapters").mapNotNull { c ->
             val fraction = c.optDouble("readProgress", 0.0).takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: 0.0
             val index = c.optInt("readAnchorItemIndex", -1).takeIf { it >= 0 }
@@ -233,7 +236,7 @@ private fun canonicalImportedNovel(n: JSONObject): JSONObject {
     return copy
 }
 
-private fun BackupNovel.namedChapters() = chapters.map { it.url } + readChapters + progress.keys + listOfNotNull(resumeChapterUrl)
+private fun BackupNovel.namedChapters() = chapters.map { it.url } + readChapters + incognitoRead + progress.keys + listOfNotNull(resumeChapterUrl)
 
 private fun BackupNovel.numberedChapter(url: String): Int? =
     url.takeIf { it.startsWith("${key.url}/") }?.substring(key.url.length + 1)?.takeIf { Regex("[1-9][0-9]{0,8}").matches(it) }?.toInt()
@@ -267,6 +270,7 @@ internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?
     return copy(
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
         readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),
+        incognitoRead = incognitoRead.mapNotNullTo(LinkedHashSet(), ::chapter),
         progress = progress.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         resumeChapterUrl = resumeChapterUrl?.let(::chapter),
     )
@@ -363,7 +367,9 @@ private fun encodeBackupNovel(
         .put("overrideStatus", o.status?.ordinal ?: JSONObject.NULL)
         .put("overrideGenres", o.genres?.joinToString(",") ?: JSONObject.NULL)
         .put("chapters", JSONArray(kept.map { c ->
-            val read = c.url in book.readChapters
+            // Unread to whatever restores this and does not know what incognito was: it would send the mark to other devices.
+            val incognito = c.url in book.incognitoRead
+            val read = c.url in book.readChapters && !incognito
             var progress = book.portableProgress[c.url]
             if (progress?.index == null) {
                 val legacy = book.position?.takeIf { it.chapterUrl == c.url && !it.portableFallback }
@@ -382,6 +388,7 @@ private fun encodeBackupNovel(
                 .put("uploadDate", c.uploadDate)
                 .put("chapterNumber", c.chapterNumber.toDouble())
                 .put("read", read)
+                .apply { if (incognito) put("incognitoRead", true) }
                 .put("readProgress", if (read) 1.0 else progress?.fraction ?: 0.0)
                 .put("readAnchorItemIndex", progress?.index)
                 .put("readAnchorItemOffset", progress?.offset)

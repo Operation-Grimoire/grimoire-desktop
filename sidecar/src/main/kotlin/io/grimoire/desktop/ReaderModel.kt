@@ -43,6 +43,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
+/** A place in the chapter opened as [opening], and in no other. */
+data class SeenPlace(val opening: ReaderCheckpointLoad, val paragraph: Int, val offset: Int)
+
 enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS, NOVEL_UPDATES }
 data class ReaderState(
     val view: View = View.LIBRARY,
@@ -55,6 +58,10 @@ data class ReaderState(
     val observedAnchor: ReadingAnchor? = null,
     val storageObservation: ChapterStorageObservation? = null,
     val checkpointLoad: ReaderCheckpointLoad? = null,
+    /** Where the reader is in the open chapter, for [reopenedAt]. */
+    val seenAt: SeenPlace? = null,
+    /** Where the page opens the chapter that was open when it was lost, instead of where it opened it before. */
+    val reopenedAt: SeenPlace? = null,
     val positionNotice: String? = null,
     val sourceName: String? = null,
     val busy: Boolean = false,
@@ -256,6 +263,13 @@ class ReaderModel(
     private val scope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val checkpoints = ReaderCheckpoints(checkpointDao)
     private val readingStates = ReadingStateFacade(DesktopReadingStateDao(library), backfill = null)
+    private val incognitoReadingStates = ReadingStateFacade(DesktopReadingStateDao(library, incognito = true), backfill = null)
+
+    /**
+     * The open chapter was finished in incognito. It stays so until a chapter is opened again: turning incognito
+     * off at its end, and going on to the next one, does not make it known.
+     */
+    @Volatile private var finishedInIncognito = false
     private val closing = AtomicBoolean(false)
     private val storageClosed = AtomicBoolean(false)
     private val closeWrites = Mutex()
@@ -1820,7 +1834,13 @@ class ReaderModel(
 
     fun readNext() = readAdjacent(1)
 
-    private fun readAdjacent(step: Int) = navigate {
+    private fun readAdjacent(step: Int) {
+        // As it is when the command comes: the next chapter can take a while to load.
+        val incognito = !state.value.historyRecording || finishedInIncognito
+        navigate { readAdjacent(step, incognito) }
+    }
+
+    private suspend fun readAdjacent(step: Int, incognito: Boolean) {
         val current = state.value
         check(current.view == View.READER) { "Open a chapter first" }
         val book = current.book ?: error("Open a novel first")
@@ -1828,22 +1848,30 @@ class ReaderModel(
         val target = adjacentChapter(book.chapters, chapter, step) ?: error(if (step < 0) "This is the first chapter" else "This is the last chapter")
         val refreshedBook = library.book(book.key) ?: book
         readChapter(refreshedBook, target, current.bookOrigin,
-            finished = ChapterKey(book.key, chapter.url).takeIf { step > 0 })
+            finished = FinishedChapter(ChapterKey(book.key, chapter.url), incognito).takeIf { step > 0 })
     }
+
+    /** A chapter the reader went on from, and whether that was in incognito. */
+    private class FinishedChapter(val key: ChapterKey, val incognito: Boolean)
 
     /** Marks the active chapter in Reader read (e.g. after scrolling past threshold) without interrupting reading. */
     fun markCurrentChapterRead() {
         val current = state.value
         val book = current.book ?: return
         val chapter = current.chapter ?: return
-        if (current.view != View.READER || chapter.url in book.readChapters) return
+        if (current.view != View.READER) return
+        val incognito = !current.historyRecording || finishedInIncognito
+        if (incognito) finishedInIncognito = true
+        // Finished again outside incognito, a chapter that was read in incognito only is an ordinary one.
+        if (chapter.url in book.readChapters && (incognito || chapter.url !in book.incognitoRead)) return
+        val states = if (incognito) incognitoReadingStates else readingStates
         val key = ChapterKey(book.key, chapter.url)
         synchronized(operationLock) {
             if (closing.get()) return
             settingsScope.launch {
                 runCatching {
                     val input = ReadingCompletionInput.MarkRead(key, System.currentTimeMillis())
-                    readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+                    states.prepareExplicit(input)?.let { states.submit(it) }
                     val updated = library.book(book.key)
                     mutable.update { st ->
                         st.copy(
@@ -3168,7 +3196,7 @@ class ReaderModel(
     }
 
     /** Opens [chapter]. [finished] is the chapter that going on to this one completes, once this one has loaded. */
-    private suspend fun readChapter(book: SavedBook, chapter: Chapter, origin: View, finished: ChapterKey? = null) {
+    private suspend fun readChapter(book: SavedBook, chapter: Chapter, origin: View, finished: FinishedChapter? = null) {
         requireVisible(book.key)
         val key = ChapterKey(book.key, chapter.url)
         // The open chapter stays open when it is already known that this one cannot load.
@@ -3181,6 +3209,7 @@ class ReaderModel(
         }?.let { lastHistoryOpen = it }
         // Retire the old view before storage/source suspension can admit stale callbacks.
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
+        finishedInIncognito = false
         val loadedChapter = try {
             chapterLoader.load(key) { pageAccess(book, chapter) }
         } catch (failure: ChapterLoadException) {
@@ -3213,7 +3242,7 @@ class ReaderModel(
     }
 
     private suspend fun publishChapter(book: SavedBook, chapter: Chapter, loaded: io.grimoire.reading.LoadedChapter,
-        finished: ChapterKey? = null) {
+        finished: FinishedChapter? = null) {
         val key = ChapterKey(book.key, chapter.url)
         val pages = loaded.pages
         check(pages.any {
@@ -3233,12 +3262,13 @@ class ReaderModel(
         val notice = checkpoint.restore.notice?.takeUnless { restoredFromSyncedFraction && it == CheckpointNotice.LEGACY }?.message
         if (finished != null) {
             val input = ReadingCompletionInput.Next(
-                key = finished,
-                loadedChapter = finished,
+                key = finished.key,
+                loadedChapter = finished.key,
                 hasSuccessor = true,
                 atMillis = System.currentTimeMillis(),
             )
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+            val states = if (finished.incognito) incognitoReadingStates else readingStates
+            states.prepareExplicit(input)?.let { states.submit(it) }
         }
         val stored = library.selectResumeChapter(key)
         publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
@@ -3276,7 +3306,7 @@ class ReaderModel(
     }
 
     fun position(key: ChapterKey, paragraph: Int, offset: Int, observed: ReadingProjection, userInitiated: Boolean = true,
-        progress: Double? = null) {
+        progress: Double? = null, recording: Boolean = true) {
         synchronized(operationLock) {
             if (closing.get() || offset < 0) return
             val current = state.value
@@ -3292,11 +3322,15 @@ class ReaderModel(
                 val androidIndex = observed.originalPages.androidItemIndex(paragraph)
                 PortableChapterProgress(it, androidIndex, 0)
             }
-            library.position(key, paragraph, offset, checkpoint, portable)
+            library.position(key, paragraph, offset, checkpoint, portable, recording && current.historyRecording)
             val captured = checkpoints.capture(checkpoint, paragraph)
-            mutable.update { it.copy(observedAnchor = observed.capture(paragraph), positionNotice = if (captured != null) null else it.positionNotice) }
+            mutable.update { it.copy(observedAnchor = observed.capture(paragraph), seenAt = SeenPlace(checkpoint, paragraph, offset),
+                positionNotice = if (captured != null) null else it.positionNotice) }
         }
     }
+
+    /** The page is about to load again, after its process ended: it opens the chapter where the reader was. */
+    fun pageLost() = synchronized(operationLock) { mutable.update { it.copy(reopenedAt = it.seenAt) } }
 
     suspend fun flushPosition() {
         val prefix = "Could not save reading position:"

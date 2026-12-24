@@ -31,6 +31,8 @@ dunce = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The version GTK 3 uses, to ask the desktop whether it shows tray icons.
 gio = "0.18"
+# The version Tauri uses, to hear when the process that shows the page ends.
+webkit2gtk = { version = "2.0", features = ["v2_20"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Security_Credentials_UI", "Win32_System_WinRT"] }
