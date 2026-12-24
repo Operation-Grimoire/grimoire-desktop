@@ -1,12 +1,14 @@
-// Regenerates the desktop icons in src-tauri/icons from icon.svg: `npm run icons`.
+// Regenerates the desktop icons in src-tauri/icons, and the in-app logo in src/assets, from icon.svg: `npm run icons`.
 // The art is drawn in a 1024 space, centered, 772 tall, on a navy plate that fills the space.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { appLogos } from "./logo.mjs";
 
 const icons = fileURLToPath(new URL("../src-tauri/icons/", import.meta.url));
+const assets = fileURLToPath(new URL("../src/assets/", import.meta.url));
 const tauri = fileURLToPath(new URL("../node_modules/@tauri-apps/cli/tauri.js", import.meta.url));
 
 /** Windows and Linux icons are the plate, edge to edge. The file's own viewBox is this one. */
@@ -23,6 +25,8 @@ const svg = readFileSync(join(icons, "icon.svg"), "utf8");
 for (const part of [VIEW_BOX, PLATE]) {
   if (!svg.includes(part)) throw new Error(`icon.svg must have ${part}`);
 }
+
+const logos = appLogos(svg);
 
 const work = mkdtempSync(join(tmpdir(), "grimoire-icons-"));
 try {
@@ -44,6 +48,7 @@ try {
     if (/\.(png|ico)$/.test(file)) copyFileSync(join(desktop, file), join(icons, file));
   }
   copyFileSync(join(mac, "icon.icns"), join(icons, "icon.icns"));
+  for (const [file, source] of Object.entries(logos)) writeFileSync(join(assets, file), source);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

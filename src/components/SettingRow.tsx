@@ -50,20 +50,25 @@ function RowText({
   title,
   subtitle,
   hint,
+  leading,
   className,
 }: {
   title: ReactNode;
   subtitle?: ReactNode;
   hint?: string;
+  leading?: ReactNode;
   className?: string;
 }) {
   return (
-    <div className={cn("min-w-0", className)}>
-      <div className="flex items-center gap-1 text-body font-medium text-foreground">
-        {title}
-        {hint && <InfoTip text={hint} />}
+    <div className={cn("min-w-0", className, "flex items-center gap-3")}>
+      {leading}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1 text-body font-medium text-foreground">
+          {title}
+          {hint && <InfoTip text={hint} />}
+        </div>
+        {subtitle && <div className="text-meta text-muted-foreground">{subtitle}</div>}
       </div>
-      {subtitle && <div className="text-meta text-muted-foreground">{subtitle}</div>}
     </div>
   );
 }
@@ -76,6 +81,7 @@ export function SettingRow({
   title,
   subtitle,
   hint,
+  leading,
   children,
 }: {
   title: ReactNode;
@@ -83,11 +89,13 @@ export function SettingRow({
   subtitle?: ReactNode;
   /** A longer explanation, shown in a tooltip beside the title. */
   hint?: string;
+  /** Shown before the title. */
+  leading?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <div className={cn(row, "@max-[400px]/settings:flex-col @max-[400px]/settings:items-start @max-[400px]/settings:gap-1.5")}>
-      <RowText title={title} subtitle={subtitle} hint={hint} className="min-w-32 grow basis-32 @max-[400px]/settings:basis-auto" />
+      <RowText title={title} subtitle={subtitle} hint={hint} leading={leading} className="min-w-32 grow basis-32 @max-[400px]/settings:basis-auto" />
       <div className={cn("flex max-w-full min-w-0 items-center", wrapSegments)}>{children}</div>
     </div>
   );

@@ -1,7 +1,6 @@
 import {
   BellDot,
   Wifi,
-  BookOpen,
   Compass,
   Download,
   History,
@@ -21,6 +20,7 @@ import { cn } from "@/lib/utils";
 import type { AppUpdate } from "../api/appUpdate";
 import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
+import { AppLogo } from "./AppLogo";
 import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
 import { formatCount } from "../utils/format";
@@ -113,9 +113,7 @@ export function Sidebar({
           compact ? "justify-center" : "gap-2.5 px-1.5",
         )}
       >
-        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
-          <BookOpen className="size-4 stroke-[2]" />
-        </div>
+        <AppLogo size="sm" />
         {!compact && (
           <>
             <span className="flex-1 text-title font-semibold tracking-[-0.015em] text-foreground">

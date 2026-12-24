@@ -14,6 +14,7 @@ import {
   previousOnboardingIndex,
 } from "../utils/onboarding";
 import { startGuidedTour } from "./GuidedTour";
+import { AppLogo } from "./AppLogo";
 import { ModalDialog } from "./ModalDialog";
 import { FilterChip } from "./FilterChip";
 import { InfoTip } from "./InfoTip";
@@ -92,6 +93,7 @@ export function WelcomeModal({
   return (
     <ModalDialog
       title={t(ONBOARDING_STEP_TITLES[step])}
+      leading={step === "welcome" && <AppLogo size="md" />}
       onClose={onDismiss}
       widthClass="w-[560px] max-w-[calc(100vw-32px)]"
       dataAttributes={{ "data-onboarding": step }}

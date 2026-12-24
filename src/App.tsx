@@ -29,6 +29,7 @@ import { applyTheme, isDark, readStartupTheme, saveStartupTheme } from "./utils/
 import { resolveVisibleView } from "./utils/novelUpdates";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
+import { AppLogo } from "./components/AppLogo";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
@@ -695,6 +696,7 @@ function AppShell() {
       <div className={`flex h-full flex-col bg-background ${windowBorderClass}`}>
         <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+          <AppLogo size="lg" className="mb-4" />
           <h1 className="text-title font-semibold text-foreground">{t("engine.couldNotStart")}</h1>
           <p className="mt-1 max-w-[480px] text-body text-muted-foreground select-text">{fatalError}</p>
           {errorDetails && <TechnicalDetails text={errorDetails} />}
@@ -724,6 +726,7 @@ function AppShell() {
           {...windowDragProps}
           className="flex flex-1 flex-col items-center justify-center text-muted-foreground"
         >
+          <AppLogo size="lg" className="mb-4" />
           <div className="text-body">{t("engine.starting")}</div>
         </div>
       </div>
