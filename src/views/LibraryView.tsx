@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CheckSquare,
   ChevronDown,
+  ChevronRight,
   Download,
   LayoutGrid,
   Library,
@@ -68,10 +69,10 @@ import {
   filterLibrary,
   inLibraryTab,
   nextTriState,
+  progressOf,
   ratingRangeActive,
   savedTriState,
   statusState,
-  totalOf,
   unreadOf,
   type LibrarySort,
   type LibraryStatus,
@@ -177,7 +178,12 @@ export function LibraryView({
   state: ReaderState;
   coverBaseUrl: string | null;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  // Built once per language, not once per list row.
+  const formats = useMemo(
+    () => ({ number: new Intl.NumberFormat(lang).format, percent: new Intl.NumberFormat(lang, { style: "percent" }).format }),
+    [lang],
+  );
   const { showToast } = useToast();
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const scrollRef = useScrollMemory("library");
@@ -1015,65 +1021,26 @@ export function LibraryView({
             })}
           </div>
         ) : (
-          <div className="-mx-3 flex flex-col">
+          <div className="@container/list -mx-3 flex flex-col divide-y divide-border/60">
             {filtered.map((book) => {
               const key = bookKey(book);
-              const isSelected = selectMode && selectedBookKeys.has(key);
-              const total = totalOf(book, includeLocked);
-              const unread = unreadOf(book, includeLocked);
-              const format = formatBadge(book);
-              const pct = total > 0 ? Math.min(100, Math.round((book.readCount / total) * 100)) : 0;
               return (
-                <button
+                <LibraryListRow
                   key={key}
-                  type="button"
-                  aria-pressed={selectMode ? isSelected : undefined}
+                  book={book}
+                  prefs={desktopPrefs}
+                  formats={formats}
+                  imageUrl={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)}
+                  format={formatBadge(book)}
+                  cloudOnly={cloudOnly(book)}
+                  selectable={selectMode}
+                  selected={selectMode && selectedBookKeys.has(key)}
                   onClick={() => (selectMode ? toggleBookSelected(book) : openBook(book))}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setContextMenu({ x: e.clientX, y: e.clientY, book });
                   }}
-                  className={`flex cursor-default items-center gap-3 rounded-control px-3 py-1.5 text-start transition-colors ${
-                    isSelected ? "bg-accent-soft" : "hover:bg-highlight"
-                  }`}
-                >
-                  {selectMode &&
-                    (isSelected ? (
-                      <CheckSquare className="size-4 shrink-0 text-accent" />
-                    ) : (
-                      <Square className="size-4 shrink-0 text-faint" />
-                    ))}
-                  <span className="h-14 w-10 shrink-0 overflow-hidden rounded-control bg-surface">
-                    <CoverImage src={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)} alt="" iconClassName="h-4 w-4 opacity-40" />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2">
-                      <span className="truncate text-body font-medium text-foreground">{book.novel.title}</span>
-                      {cloudOnly(book) && <Badge>{t("bookLocker.badge")}</Badge>}
-                    </span>
-                    <span className="block truncate text-meta text-muted-foreground">{book.novel.author}</span>
-                  </span>
-
-                  {/* Fixed columns, so the same fact lines up in every row. */}
-                  <span className="flex shrink-0 items-center text-end text-meta text-muted-foreground tabular-nums">
-                    {format && <span className="w-14">{format}</span>}
-                    {desktopPrefs.showRatingBadge && (
-                      <ListFact icon={Star} label={t("library.yourRating")} value={book.userRating} className="text-gold" />
-                    )}
-                    {desktopPrefs.showLockedBadge && (
-                      <ListFact icon={Lock} label={t("detail.filterLocked")} value={book.lockedCount} className="text-gold" />
-                    )}
-                    {desktopPrefs.showDownloadedBadge && (
-                      <ListFact icon={Download} label={t("library.filterDownloaded")} value={book.downloadedCount} />
-                    )}
-                    <span className="w-36">{t("library.readProgress", { read: book.readCount, total, percent: pct })}</span>
-                    {desktopPrefs.showUnreadBadge && (
-                      <span className="flex w-14 justify-end">
-                        {unread > 0 && <Badge variant="accent">{unread}</Badge>}
-                      </span>
-                    )}
-                  </span>
-                </button>
+                />
               );
             })}
           </div>
@@ -1439,26 +1406,132 @@ export function LibraryView({
   );
 }
 
-/** One fact of a list row in a fixed-width column; empty when there is nothing to say. */
-function ListFact({
-  icon: Icon,
-  label,
-  value,
-  className,
+/**
+ * One book as a list row. Every stat has a fixed-width column that stays in place when it is empty, so the same
+ * fact lines up in every row. A narrow list drops whole columns, to leave the title room.
+ */
+function LibraryListRow({
+  book,
+  prefs,
+  formats: { number, percent },
+  imageUrl,
+  format,
+  cloudOnly,
+  selectable,
+  selected,
+  onClick,
+  onContextMenu,
 }: {
-  icon: typeof Star;
-  label: string;
-  value: number | null | undefined;
-  className?: string;
+  book: SavedBook;
+  prefs: DesktopPrefs;
+  formats: Record<"number" | "percent", (value: number) => string>;
+  imageUrl: string | null;
+  format: "EPUB" | "TXT" | null;
+  cloudOnly: boolean;
+  selectable: boolean;
+  selected: boolean;
+  onClick: () => void;
+  onContextMenu: (e: MouseEvent) => void;
 }) {
+  const { t } = useI18n();
+  const progress = progressOf(book, prefs.includeLockedInTotals);
+  const unread = unreadOf(book, prefs.includeLockedInTotals);
   return (
-    <span className="flex w-14 items-center justify-end gap-1">
-      {value ? (
-        <>
-          <Icon role="img" aria-label={label} className={`size-3 shrink-0 ${className ?? ""}`} />
-          {value}
-        </>
-      ) : null}
+    <button
+      type="button"
+      aria-pressed={selectable ? selected : undefined}
+      onClick={onClick}
+      onContextMenu={onContextMenu}
+      className={cn(
+        "group/row relative flex cursor-default items-center gap-x-3 px-3 py-2 text-start transition-colors focus-visible:-outline-offset-2",
+        selected ? "bg-accent-soft" : "hover:bg-highlight",
+      )}
+    >
+      {selectable &&
+        (selected ? (
+          <CheckSquare className="size-4 shrink-0 text-accent" />
+        ) : (
+          <Square className="size-4 shrink-0 text-faint" />
+        ))}
+      <span className="h-14 w-10 shrink-0 overflow-hidden rounded-control bg-surface">
+        <CoverImage src={imageUrl} alt="" iconClassName="h-4 w-4 opacity-40" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-body font-medium text-foreground" title={book.novel.title}>
+          {book.novel.title}
+        </span>
+        <span className="flex items-center gap-3 text-meta text-muted-foreground tabular-nums">
+          {book.novel.author && <span className="truncate">{book.novel.author}</span>}
+          {format && <span className="shrink-0 text-faint">{format}</span>}
+          {cloudOnly && <Badge>{t("bookLocker.badge")}</Badge>}
+          {prefs.showLockedBadge && book.lockedCount > 0 && (
+            <ListFact icon={Lock} label={t("detail.filterLocked")} value={number(book.lockedCount)} className="text-gold" />
+          )}
+        </span>
+      </span>
+
+      <span className="flex shrink-0 items-center gap-x-6 text-meta text-muted-foreground tabular-nums @max-[720px]/list:gap-x-4">
+        {prefs.showRatingBadge && (
+          <span className="flex w-10 justify-end @max-[560px]/list:hidden">
+            {book.userRating ? (
+              <ListFact icon={Star} label={t("library.yourRating")} value={number(book.userRating)} className="text-gold" />
+            ) : null}
+          </span>
+        )}
+        {prefs.showDownloadedBadge && (
+          <span className="flex w-16 justify-end @max-[720px]/list:hidden">
+            {book.downloadedCount > 0 && (
+              <ListFact icon={Download} label={t("library.filterDownloaded")} value={number(book.downloadedCount)} />
+            )}
+          </span>
+        )}
+        <span className="flex gap-x-2 text-end">
+          {progress && (
+            <span className="sr-only">
+              {t("library.readProgress", {
+                read: number(progress.read),
+                total: number(progress.total),
+                percent: progress.percent,
+              })}
+            </span>
+          )}
+          <span aria-hidden className="w-26">
+            {/* Read comes before total in RTL languages too. */}
+            {progress && <bdi dir="ltr">{`${number(progress.read)} / ${number(progress.total)}`}</bdi>}
+          </span>
+          <span aria-hidden className="w-10 @max-[560px]/list:hidden">
+            {progress && percent(progress.percent / 100)}
+          </span>
+        </span>
+        {prefs.showUnreadBadge && (
+          <span className="w-12 text-end font-medium text-accent">
+            {unread > 0 && (
+              <>
+                <span className="sr-only">{t("library.filterUnread")} </span>
+                {number(unread)}
+              </>
+            )}
+          </span>
+        )}
+        {/* A click selects instead of opening while selecting; the space stays, so nothing moves. */}
+        <ChevronRight
+          aria-hidden
+          className={cn(
+            "size-4 text-faint opacity-60 transition group-hover/row:text-foreground group-hover/row:opacity-100 rtl:-scale-x-100",
+            selectable && "invisible",
+          )}
+        />
+      </span>
+    </button>
+  );
+}
+
+/** A count with the icon that says what it counts. */
+function ListFact({ icon: Icon, label, value, className }: { icon: typeof Star; label: string; value: string; className?: string }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      <Icon role="img" aria-label={label} className={cn("size-3 shrink-0", className)} />
+      {value}
     </span>
   );
 }
