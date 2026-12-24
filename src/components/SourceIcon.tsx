@@ -16,6 +16,7 @@ export function useSourceIcons(rows: ReaderState["extensionRows"], coverBaseUrl:
 }
 
 const SHAPES = {
+  xs: "size-4 rounded-[4px] text-caption leading-none",
   sm: "size-5 rounded-[5px] text-caption",
   md: "size-8 rounded-control text-body",
   lg: "size-9 rounded-control text-body",

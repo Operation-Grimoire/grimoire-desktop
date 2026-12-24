@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useI18n } from "../i18n";
 import { readDesktopPrefs, useDesktopPrefs } from "../utils/desktopPrefs";
 import { addRecentSearch, removeRecentSearch } from "../utils/recentSearches";
 import { SearchPill } from "./SearchPill";
+import { SuggestionField } from "./SuggestionField";
 import { textAction } from "./page";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -29,7 +30,6 @@ export function BrowseSearchBox({
   const [prefs, updatePrefs] = useDesktopPrefs();
   const [draft, setDraft] = useState(query);
   const [active, setActive] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recent = recording ? prefs.recentSearches : [];
   const showRecent = active && !draft && recent.length > 0;
@@ -58,30 +58,24 @@ export function BrowseSearchBox({
     inputRef.current?.focus();
   };
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (!showRecent) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      inputRef.current?.focus();
-      setActive(false);
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      const rows = Array.from(boxRef.current?.querySelectorAll<HTMLElement>("[data-recent-search]") ?? []);
-      const at = rows.findIndex((row) => row.parentElement?.contains(document.activeElement));
-      const next = e.key === "ArrowDown" ? Math.min(at + 1, rows.length - 1) : at - 1;
-      (rows[next] ?? inputRef.current)?.focus();
-    }
-  };
-
   return (
-    <div
-      ref={boxRef}
-      className="relative w-full"
-      onKeyDownCapture={onKeyDown}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) setActive(false);
-      }}
+    <SuggestionField
+      title={t("browse.recentSearches")}
+      items={recent}
+      open={showRecent}
+      onClose={() => setActive(false)}
+      onPick={search}
+      inputRef={inputRef}
+      titleAction={
+        <button type="button" className={textAction} onClick={() => forget([])}>
+          {t("common.clear")}
+        </button>
+      }
+      itemAction={(q) => (
+        <IconButton size="sm" label={t("browse.removeSearch", { query: q })} onClick={() => forget(removeRecentSearch(recent, q))}>
+          <X />
+        </IconButton>
+      )}
     >
       <SearchPill
         ref={inputRef}
@@ -100,38 +94,6 @@ export function BrowseSearchBox({
           ) : null
         }
       />
-      {showRecent && (
-        <section
-          aria-label={t("browse.recentSearches")}
-          // Keeps the focus in the box, so a click on a row lands before the list closes.
-          onMouseDown={(e) => e.preventDefault()}
-          className="absolute inset-x-0 top-full z-30 mt-1.5 rounded-surface border border-border bg-popover p-1 shadow-popover"
-        >
-          <div className="flex h-8 items-center justify-between px-2.5">
-            <h2 className="text-meta font-semibold text-muted-foreground">{t("browse.recentSearches")}</h2>
-            <button type="button" className={textAction} onClick={() => forget([])}>
-              {t("common.clear")}
-            </button>
-          </div>
-          <ul>
-            {recent.map((q) => (
-              <li key={q} className="group flex items-center rounded-control pe-0.5 hover:bg-highlight focus-within:bg-highlight">
-                <button
-                  type="button"
-                  data-recent-search
-                  onClick={() => search(q)}
-                  className="h-8 min-w-0 flex-1 cursor-default truncate px-2.5 text-start text-body text-foreground"
-                >
-                  {q}
-                </button>
-                <IconButton size="sm" label={t("browse.removeSearch", { query: q })} onClick={() => forget(removeRecentSearch(recent, q))}>
-                  <X />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-    </div>
+    </SuggestionField>
   );
 }

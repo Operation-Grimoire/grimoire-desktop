@@ -10,6 +10,9 @@ export const scrollY = "overflow-y-auto rtl:[direction:ltr] rtl:*:[direction:rtl
 /** [scrollY] that always keeps room for the scrollbar, so nothing shifts when the list grows. */
 export const scrollYAlways = "overflow-y-scroll rtl:[direction:ltr] rtl:*:[direction:rtl]";
 
+/** The scrolling body of a dialog. The 7px scrollbar, always on the right, is part of its 20px side space. */
+export const dialogScroll = `min-h-0 flex-1 pr-[13px] pb-5 pl-5 ${scrollYAlways}`;
+
 /**
  * The scrolling area below a screen's header. Below a `PageToolbar`, which has its own space at the bottom,
  * the content starts closer.

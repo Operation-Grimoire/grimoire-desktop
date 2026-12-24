@@ -484,39 +484,6 @@ class FoundationHardeningTest {
     }
 
     @Test
-    fun matchMigratedReadChaptersPrefersChapterNumberThenTitleThenCountFallback() {
-        val sourceBook = SavedBook(
-            key = NovelKey(1L, "/src/novel"),
-            novel = sampleNovel("/src/novel"),
-            chapters = listOf(
-                Chapter("/s/1", "Prologue", chapterNumber = 0f),
-                Chapter("/s/2", "Chapter 1: Awakening", chapterNumber = 1f),
-                Chapter("/s/3", "Chapter 2: Trial", chapterNumber = 2f),
-                Chapter("/s/4", "Chapter 3: Locked", chapterNumber = 3f, locked = true),
-            ),
-            readChapters = setOf("/s/1", "/s/2", "/s/4"),
-        )
-        val targetChapters = listOf(
-            Chapter("/t/p", "Prologue", chapterNumber = 0f),
-            Chapter("/t/1", "Ch. 1 — Awakening", chapterNumber = 1f),
-            Chapter("/t/2", "Ch. 2 — Trial", chapterNumber = 2f),
-            Chapter("/t/3", "Ch. 3", chapterNumber = 3f),
-        )
-        // Prologue matched by title, Chapter 1 matched by number, locked /s/4 skipped.
-        val matched = matchMigratedReadChapters(sourceBook, targetChapters)
-        assertEquals(listOf("/t/p", "/t/1"), matched)
-
-        // Fallback when neither numbers nor titles match across sources: marks first N readable chapters.
-        val unnumberedTarget = listOf(
-            Chapter("/u/a", "Episode Alpha", chapterNumber = 0f),
-            Chapter("/u/b", "Episode Beta", chapterNumber = 0f),
-            Chapter("/u/c", "Episode Gamma", chapterNumber = 0f),
-        )
-        val fallback = matchMigratedReadChapters(sourceBook, unnumberedTarget)
-        assertEquals(listOf("/u/a", "/u/b"), fallback)
-    }
-
-    @Test
     fun confirmMigrationRespectsFlagsAndRejectsHiddenTargetWhenLocked() = runBlocking {
         val dir = temp.newFolder().toPath()
         val srcKey = NovelKey(10L, "/src/book")
@@ -539,6 +506,7 @@ class FoundationHardeningTest {
 
             lib.remember(srcKey, sampleNovel("/src/book"), srcChapters)
             lib.favorite(srcKey, true)
+            lib.markChapters(listOf(ChapterKey(srcKey, "/s/1")), read = true, now = 1L)
             lib.updateBookMetadata(srcKey) {
                 it.copy(
                     categoryId = shelfId,
@@ -564,8 +532,9 @@ class FoundationHardeningTest {
                         targetSourceName = "Hidden Source",
                         targetNovel = sampleNovel("/dst/hidden"),
                         targetChapters = dstChapters,
+                        chapterMatches = mapOf("/s/1" to "/d/1", "/s/2" to "/d/2"),
                         sourceReadCount = 1,
-                        matchedReadUrls = listOf("/d/1"),
+                        matchedReadCount = 1,
                     ),
                 )
                 model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = false)
@@ -581,8 +550,9 @@ class FoundationHardeningTest {
                         targetSourceName = "Target Source",
                         targetNovel = sampleNovel("/dst/book"),
                         targetChapters = dstChapters,
+                        chapterMatches = mapOf("/s/1" to "/d/1", "/s/2" to "/d/2"),
                         sourceReadCount = 1,
-                        matchedReadUrls = listOf("/d/1"),
+                        matchedReadCount = 1,
                     ),
                 )
                 model.confirmMigration(migrateChapters = true, migrateCategory = false, migrateRating = true, deleteOld = true)
@@ -607,8 +577,9 @@ class FoundationHardeningTest {
                         targetSourceName = "Third Source",
                         targetNovel = sampleNovel("/dst/third"),
                         targetChapters = dstChapters,
+                        chapterMatches = mapOf("/d/1" to "/d/1", "/d/2" to "/d/2"),
                         sourceReadCount = 1,
-                        matchedReadUrls = listOf("/d/1"),
+                        matchedReadCount = 1,
                     ),
                 )
                 model.confirmMigration(migrateChapters = false, migrateCategory = false, migrateRating = false, deleteOld = false)

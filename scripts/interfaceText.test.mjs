@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { findOpener, liveOpener } from "../src/components/ui/return-focus.ts";
+import { findOpener, liveOpener, movedOn } from "../src/components/ui/return-focus.ts";
 import { formatChapterNumber, formatCount, formatPercent, formatProgress, percentRead } from "../src/utils/format.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -78,6 +78,15 @@ test("a dialog gives the focus back to the button that opened it, or to that of 
   assert.equal(liveOpener(opener), trigger);
   trigger.isConnected = false;
   assert.equal(liveOpener(opener), null);
+});
+
+test("a dialog that another one replaced leaves the focus in the new one", () => {
+  const button = element();
+  const replacement = { contains: () => false };
+  assert.equal(movedOn(element({ closest: () => replacement }), button), true);
+  // Around the button, it is the window the closed one was opened from.
+  assert.equal(movedOn(element({ closest: () => ({ contains: (x) => x === button }) }), button), false);
+  assert.equal(movedOn(element(), button), false);
 });
 
 test("every dialog gives the focus back, and messages show above all of them", () => {

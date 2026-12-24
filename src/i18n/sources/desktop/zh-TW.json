@@ -39,6 +39,49 @@
   "hidden.pinChanged": "PIN 碼已變更。",
   "hidden.pinRemoved": "PIN 碼已移除。隱藏書架仍保持隱藏。",
   "lightbox.save": "儲存圖片",
+  "migrate.toast": "已遷移至 {source}",
+  "migrate.to": "遷移至 {source}",
+  "migrate.action": "遷移",
+  "migrate.searchPlaceholder": "要搜尋的書名",
+  "migrate.otherTitles": "這本小說的其他書名",
+  "migrate.sourceCount": {
+    "other": "{count} 個來源"
+  },
+  "migrate.readCount": "已讀 {count} 章",
+  "migrate.searching": {
+    "other": "還在搜尋 {count} 個來源…"
+  },
+  "migrate.noSources": "沒有其他來源可以搜尋這本小說。請安裝其他擴充功能，或在「擴充功能」中變更內容語言。",
+  "migrate.noMatchesHint": "試試這本小說的其他書名。",
+  "migrate.searchFor": "搜尋「{title}」",
+  "migrate.failedSources": {
+    "other": "{count} 個來源無法搜尋"
+  },
+  "migrate.emptySources": {
+    "other": "{count} 個來源沒有結果"
+  },
+  "migrate.noMatchesIn": "在 {sources} 中沒有結果。",
+  "migrate.waiting": "正在等待瀏覽器",
+  "migrate.failure.BROWSER_CHECK": "需要瀏覽器驗證",
+  "migrate.failure.TIMEOUT": "回應逾時",
+  "migrate.failure.UNREACHABLE": "無法連線",
+  "migrate.failure.NO_CHAPTERS": "沒有這本小說的章節",
+  "migrate.failure.FAILED": "傳回了錯誤",
+  "migrate.loadFailed": "無法載入這本小說",
+  "migrate.current": "目前",
+  "migrate.new": "新來源",
+  "migrate.nextToRead": "接下來閱讀",
+  "migrate.more": "多 {count} 章",
+  "migrate.fewer": "少 {count} 章",
+  "migrate.lost": "{count} 章無法保留",
+  "migrate.namesDiffer": "章節名稱不一致，這可能是另一本小說。",
+  "migrate.carryOver": "保留內容",
+  "migrate.carryRead": "已讀章節",
+  "migrate.carryDetails": "評分、編輯內容和閱讀設定",
+  "migrate.oldCopy": "{source} 上的副本",
+  "migrate.deleteDownloads": {
+    "other": "刪除其 {count} 個下載"
+  },
   "readAloud.plan": "ElevenLabs：你的方案不允許此操作，請查看「設定 → 朗讀」",
   "readAloud.missing": "請在「設定 → 朗讀」中新增 ElevenLabs API 金鑰，才能選擇雲端語音。",
   "readAloud.noVoice": "沒有可用的 ElevenLabs 預設語音，請在「設定 → 朗讀」中選擇一個",
@@ -49,6 +92,10 @@
   "readAloud.verified": "金鑰已驗證",
   "readAloud.storage": "無法使用安全儲存空間",
   "readAloud.addLanguage": "新增語言…",
+  "sourceBrowser.noNewCookies": "沒有從 {source} 取得新的 Cookie，因此仍需要瀏覽器驗證。",
+  "sourceBrowser.verifyRetry": "請在瀏覽器視窗中完成驗證。關閉視窗後，Grimoire 會重試。",
+  "sourceBrowser.verifyTitle": "驗證 {source}",
+  "sourceBrowser.verifyInBrowser": "在瀏覽器中驗證",
   "webMenu.title": "網站與登入",
   "webMenu.website": "{source} 網站",
   "webMenu.openWindow": "在瀏覽器視窗中開啟",
@@ -264,6 +311,7 @@
   "detail.category": "分類",
   "detail.uncategorized": "未分類",
   "detail.rate": "評分",
+  "detail.migrateToAnother": "遷移至其他來源",
   "detail.readMore": "閱讀更多",
   "detail.chapterFilter": "顯示章節",
   "detail.moreActions": "更多小說操作",

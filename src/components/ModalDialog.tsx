@@ -1,9 +1,10 @@
-import { useRef, type ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { DialogPanel, overlayClass } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
+import { dialogScroll } from "./page";
 
 interface ModalDialogProps {
   title: string;
@@ -13,6 +14,10 @@ interface ModalDialogProps {
   widthClass?: string;
   /** Shown before the title. */
   leading?: ReactNode;
+  footerClass?: string;
+  /** Stays above [children] while they scroll. */
+  header?: ReactNode;
+  scrollRef?: Ref<HTMLDivElement>;
   /** Extra attributes for the dialog element, e.g. a data hook to find it. */
   dataAttributes?: Record<`data-${string}`, string>;
 }
@@ -26,12 +31,14 @@ export function ModalDialog({
   onClose,
   children,
   footer,
+  footerClass,
+  header,
+  scrollRef,
   widthClass = "w-[460px] max-w-[calc(100vw-32px)]",
   leading,
   dataAttributes,
 }: ModalDialogProps) {
   const { t } = useI18n();
-  const panelRef = useRef<HTMLDivElement>(null);
 
   return (
     <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
@@ -43,8 +50,7 @@ export function ModalDialog({
           // Start on the panel, not its first button, so nothing is triggered by a stray Enter.
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            panelRef.current = e.currentTarget as HTMLDivElement;
-            panelRef.current.focus();
+            (e.currentTarget as HTMLElement).focus();
           }}
           // Radix would close on Escape before any field inside sees the key. Leave Escape to the
           // panel's own handler below, so a field can claim the first press (e.g. to drop an edit).
@@ -52,7 +58,7 @@ export function ModalDialog({
           onKeyDown={(e) => {
             if (e.key !== "Escape" || e.isPropagationStopped()) return;
             // Keys from a select or menu portalled out of this panel belong to that layer.
-            if (!(e.target instanceof Node) || !panelRef.current?.contains(e.target)) return;
+            if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
             e.preventDefault();
             // Escape closes this dialog only, never the screen behind it.
             e.stopPropagation();
@@ -74,10 +80,11 @@ export function ModalDialog({
             </DialogPrimitive.Close>
           </div>
 
-          <div className="flex-1 overflow-y-auto px-5 pb-5">{children}</div>
+          {header && <div className="px-5 pb-3">{header}</div>}
+          <div ref={scrollRef} className={dialogScroll}>{children}</div>
 
           {footer && (
-            <div className="flex items-center justify-between px-5 pb-4">{footer}</div>
+            <div className={cn("flex items-center justify-between px-5 pb-4", footerClass)}>{footer}</div>
           )}
         </DialogPanel>
       </DialogPrimitive.Portal>

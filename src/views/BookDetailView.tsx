@@ -1416,18 +1416,10 @@ export function BookDetailView({
 
       {showMigrateModal && (
         <MigrateModal
+          state={state}
           book={book}
-          migration={
-            state.migration &&
-            state.migration.sourceId === book.sourceId &&
-            state.migration.novelUrl === book.novelUrl
-              ? state.migration
-              : null
-          }
+          sourceName={sourceName}
           coverBaseUrl={coverBaseUrl}
-          offline={state.offline}
-          busy={state.busy}
-          error={state.error}
           onClose={() => setShowMigrateModal(false)}
         />
       )}

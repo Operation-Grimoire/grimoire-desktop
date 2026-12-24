@@ -96,6 +96,10 @@ data class BrowserChallenge(
     val error: String? = null,
 )
 
+/** The browser check behind [failure], or null when it failed for another reason. */
+internal fun browserCheckOf(failure: Throwable): CloudflareException? =
+    generateSequence(failure) { it.cause }.take(8).filterIsInstance<CloudflareException>().firstOrNull()
+
 class BrowserChallenges {
     private val lock = Any()
     private val mutable = MutableStateFlow<BrowserChallenge?>(null)
@@ -144,16 +148,28 @@ class BrowserChallenges {
      * once the user verified in the source browser. Returns whether it was a browser check.
      */
     fun failed(failure: Throwable, retry: () -> Boolean): Boolean {
-        val check = generateSequence(failure) { it.cause }.take(8).filterIsInstance<CloudflareException>().firstOrNull()
-            ?: return false
-        // The HTTP stack's own report already names the address that answered.
-        val url = if (check is BrowserCheckRequired) check.url else challengedUrl(check.url)
+        val check = browserCheckOf(failure) ?: return false
+        val url = checkedUrl(check)
         val site = siteOf(url) ?: return true
         synchronized(lock) {
             retryAction = retry
             mutable.value = BrowserChallenge(url, site, retryable = true, error = failure.message ?: failure.javaClass.simpleName)
         }
         return true
+    }
+
+    /** The HTTP stack's own report already names the address that answered. */
+    private fun checkedUrl(check: CloudflareException): String =
+        if (check is BrowserCheckRequired) check.url else challengedUrl(check.url)
+
+    /** The page to verify for [check], when its caller shows it itself: the notice [detected] made for it goes. */
+    internal fun takeOver(check: CloudflareException): String {
+        val url = checkedUrl(check)
+        synchronized(lock) {
+            val current = mutable.value
+            if (current != null && !current.retryable && current.site == siteOf(url)) mutable.value = null
+        }
+        return url
     }
 
     /**

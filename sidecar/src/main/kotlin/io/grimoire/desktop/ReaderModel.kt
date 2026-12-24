@@ -173,53 +173,6 @@ data class QuickView(
     val error: String? = null,
 )
 
-data class MigrationPreview(
-    val sourceKey: NovelKey,
-    val targetSourceId: Long,
-    val targetSourceName: String,
-    val targetNovel: Novel,
-    val targetChapters: List<Chapter>,
-    val sourceReadCount: Int,
-    val matchedReadUrls: List<String>,
-)
-
-data class MigrationState(
-    val sourceKey: NovelKey,
-    val query: String,
-    val pending: Int = 0,
-    val results: List<SourceSearchResult> = emptyList(),
-    val previewLoading: Boolean = false,
-    val preview: MigrationPreview? = null,
-    val error: String? = null,
-)
-
-/** Matches read chapters from [source] onto [targetChapters] by chapter number, normalized title, or read count fallback. */
-internal fun matchMigratedReadChapters(source: SavedBook, targetChapters: List<Chapter>): List<String> {
-    val targetReadable = readingOrder(targetChapters).filterNot { it.locked }
-    if (targetReadable.isEmpty()) return emptyList()
-    val sourceRead = readingOrder(source.chapters).filter { !it.locked && it.url in source.readChapters }
-    if (sourceRead.isEmpty()) return emptyList()
-
-    val matched = LinkedHashSet<String>()
-    val byTitle = targetReadable.groupBy { it.name.trim().lowercase(java.util.Locale.ROOT) }
-    for (ch in sourceRead) {
-        val byNumber = if (ch.chapterNumber > 0f) {
-            targetReadable.firstOrNull { kotlin.math.abs(it.chapterNumber - ch.chapterNumber) < 1e-4f }
-        } else null
-        if (byNumber != null) {
-            matched += byNumber.url
-            continue
-        }
-        val titleKey = ch.name.trim().lowercase(java.util.Locale.ROOT)
-        byTitle[titleKey]?.firstOrNull { it.url !in matched }?.let { matched += it.url }
-    }
-    if (matched.isEmpty()) {
-        // Fallback when numbering/titles differ completely across sources: preserve count from the start.
-        targetReadable.take(sourceRead.size).forEach { matched += it.url }
-    }
-    return matched.toList()
-}
-
 /** One extension download: bytes so far of the index's total, or the error that stopped it. */
 data class ExtensionInstallProgress(
     val repository: String,
@@ -314,8 +267,7 @@ class ReaderModel(
     /** What Browse does once the load in [catalogJob] has stopped; the last request wins. Guarded by [operationLock]. */
     private var afterCatalogJob: (suspend () -> Unit)? = null
     private var migrationJob: Job? = null
-    private val migrationGeneration = AtomicLong(0)
-    private val migrationPreviewGeneration = AtomicLong(0)
+    private var migrationPreviewJob: Job? = null
     internal var quickViewJob: Job? = null
         private set
     private val quickViewIds = AtomicLong(0)
@@ -1101,21 +1053,7 @@ class ReaderModel(
             coroutineScope {
                 targets.forEach { (source, extension) ->
                     launch {
-                        val result = requests.withPermit {
-                            try {
-                                val novels = withTimeoutOrNull(15_000) { extension.searchNovels(search.query, 1, emptyList()) }
-                                if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out")
-                                else SourceSearchResult(source, novels.distinctBy { it.url })
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (fatal: VirtualMachineError) {
-                                throw fatal
-                            } catch (failure: Throwable) {
-                                System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
-                                    "Source ${source.sourceId} search failed", failure)
-                                SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.")
-                            }
-                        }
+                        val result = requests.withPermit { searchSource(source, extension, search.query) }
                         ensureActive()
                         synchronized(operationLock) publishResults@{
                             if (!isActive) return@publishResults
@@ -1131,6 +1069,28 @@ class ReaderModel(
                 }
             }
         }
+    }
+
+    /**
+     * The first page of [query] on one source; a source that fails or takes too long says so in the result. Only a caller
+     * that offers a browser check itself passes [takeOver], as that drops the app-wide notice.
+     */
+    private suspend fun searchSource(
+        source: BrowseSource,
+        extension: SearchSource,
+        query: String,
+        takeOver: BrowserChallenges? = null,
+    ): SourceSearchResult = try {
+        val novels = withTimeoutOrNull(15_000) { extension.searchNovels(query, 1, emptyList()) }
+        if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out", SourceFailure(SourceFailureKind.TIMEOUT))
+        else SourceSearchResult(source, novels.distinctBy { it.url })
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (fatal: VirtualMachineError) {
+        throw fatal
+    } catch (failure: Throwable) {
+        System.getLogger("SourceSearch").log(System.Logger.Level.WARNING, "Source ${source.sourceId} search failed", failure)
+        SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.", sourceFailure(failure, takeOver))
     }
 
     fun openSearchResult(sourceId: Long, url: String) = navigate {
@@ -1501,10 +1461,7 @@ class ReaderModel(
     }
 
     private fun ReaderState.leaveBook(view: View): ReaderState {
-        migrationGeneration.incrementAndGet()
-        migrationPreviewGeneration.incrementAndGet()
-        migrationJob?.cancel()
-        migrationJob = null
+        stopMigration()
         // Another page of the same listing may land while the sheet is open over it.
         if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
@@ -1515,7 +1472,11 @@ class ReaderModel(
         )
     }
 
-    fun startMigration(query: String) {
+    /**
+     * Searches the sources [query] could move the open novel to: those that list chapters and are in [languages], as
+     * Browse searches them, or only [sourceIds] of those.
+     */
+    fun startMigration(query: String, languages: List<String> = emptyList(), sourceIds: Set<Long>? = null) {
         val term = query.trim()
         require(term.isNotEmpty()) { "Enter a title to search for" }
         synchronized(operationLock) {
@@ -1527,204 +1488,166 @@ class ReaderModel(
             check(book.key.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Local books cannot be migrated" }
             if (closing.get()) return
             migrationJob?.cancel()
-            val gen = migrationGeneration.incrementAndGet()
-            migrationPreviewGeneration.incrementAndGet()
-            val targets = browseSources()
-                .filter { it.sourceId != book.key.sourceId }
-                .mapNotNull { source ->
-                    val ext = extensionFor(source.sourceId)?.source as? SearchSource ?: return@mapNotNull null
-                    source to ext
-                }
-            val initial = MigrationState(sourceKey = book.key, query = term, pending = targets.size)
-            mutable.update { it.copy(migration = initial, error = null) }
-            if (targets.isEmpty()) return
-            migrationJob = updaterScope.launch {
-                val requests = Semaphore(4)
-                coroutineScope {
-                    targets.forEach { (source, extension) ->
-                        launch {
-                            val result = requests.withPermit {
-                                try {
-                                    val novels = withTimeoutOrNull(15_000) { extension.searchNovels(term, 1, emptyList()) }
-                                    if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out")
-                                    else SourceSearchResult(source, novels.distinctBy { it.url })
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (fatal: VirtualMachineError) {
-                                    throw fatal
-                                } catch (failure: Throwable) {
-                                    System.getLogger("SourceSearch").log(
-                                        System.Logger.Level.WARNING,
-                                        "Source ${source.sourceId} migration search failed",
-                                        failure,
-                                    )
-                                    SourceSearchResult(source, emptyList(), failure.message ?: "Search failed")
-                                }
-                            }
-                            ensureActive()
-                            mutable.update { st ->
-                                if (migrationGeneration.get() != gen) return@update st
-                                val m = st.migration?.takeIf { it.sourceKey == book.key && it.query == term } ?: return@update st
-                                st.copy(migration = m.copy(
-                                    pending = (m.pending - 1).coerceAtLeast(0),
-                                    results = (m.results + result).sortedBy { it.source.name.lowercase() },
-                                ))
-                            }
-                        }
+            migrationPreviewJob?.cancel()
+            val candidates = browseSources().filter {
+                it.sourceId != book.key.sourceId && canMigrateTo(extensionFor(it.sourceId)?.source) &&
+                    matchesContentLanguage(it.lang, languages)
+            }
+            val asked = candidates.map { it.sourceId }.filter { sourceIds == null || it in sourceIds }
+            mutable.update { it.copy(migration = MigrationState(book.key, term, candidates), error = null) }
+            migrationJob = SupervisorJob(updaterScope.coroutineContext.job)
+            searchMigration(asked)
+        }
+    }
+
+    /** Asks [sourceIds] again, or for the first time when they were not selected, for the current search's title. */
+    fun searchMigrationSources(sourceIds: List<Long>) {
+        synchronized(operationLock) {
+            check(!state.value.offline) { "Go online to migrate novels" }
+            if (closing.get()) return
+            searchMigration(sourceIds)
+        }
+    }
+
+    /** Adds each answer of [sourceIds] to the results. Callers hold [operationLock]. */
+    private fun searchMigration(sourceIds: Collection<Long>) {
+        val parent = migrationJob ?: return
+        val migration = state.value.migration ?: return
+        val targets = migration.candidates.filter { it.sourceId in sourceIds && it.sourceId !in migration.searching }.mapNotNull { source ->
+            (extensionFor(source.sourceId)?.source as? SearchSource)?.let { source to it }
+        }
+        if (targets.isEmpty()) return
+        mutable.update { st ->
+            st.copy(migration = st.migration?.copy(searching = st.migration.searching + targets.map { it.first.sourceId }))
+        }
+        val requests = Semaphore(4)
+        targets.forEach { (source, extension) ->
+            updaterScope.launch(parent) {
+                val result = requests.withPermit { searchSource(source, extension, migration.query, takeOver = challenges) }
+                synchronized(operationLock) {
+                    if (migrationJob === parent && parent.isActive) {
+                        mutable.update { it.copy(migration = it.migration?.answered(result)) }
                     }
                 }
             }
         }
     }
 
-    fun previewMigration(targetSourceId: Long, targetNovelUrl: String) = operate {
-        val current = state.value
-        val sourceBook = current.book ?: error("Open a novel first")
-        val m = current.migration?.takeIf { it.sourceKey == sourceBook.key }
-            ?: error("Start a migration search first")
-        val gen = migrationGeneration.get()
-        val previewGen = migrationPreviewGeneration.incrementAndGet()
-        requireVisible(sourceBook.key)
-        requireVisible(NovelKey(targetSourceId, targetNovelUrl))
-        check(!current.offline) { "Go online to preview migration" }
-        val result = m.results.firstOrNull { it.source.sourceId == targetSourceId }
-            ?: error("Target source is no longer available")
-        val candidate = result.novels.firstOrNull { it.url == targetNovelUrl }
-            ?: error("Target novel is no longer in search results")
-        val loaded = extensionFor(targetSourceId) ?: error("Target extension is not installed")
-        val source = loaded.source
-        check(hasChapterList(source)) {
-            "This source does not support chapter lists"
-        }
-        mutable.update { st ->
-            if (migrationGeneration.get() != gen || migrationPreviewGeneration.get() != previewGen) return@update st
-            st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
-                st.copy(migration = it.copy(previewLoading = true, preview = null, error = null))
-            } ?: st
-        }
-        try {
-            val details = source.getNovelDetails(candidate)
-            // The target is keyed by the search result, as Android keys it.
-            val merged = mergeNovelMetadata(candidate, details)
-            val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
-            check(chapters.isNotEmpty()) { "The source returned no chapters" }
-            val matched = matchMigratedReadChapters(sourceBook, chapters)
-            val preview = MigrationPreview(
-                sourceKey = sourceBook.key,
-                targetSourceId = targetSourceId,
-                targetSourceName = result.source.name,
-                targetNovel = merged,
-                targetChapters = chapters,
-                sourceReadCount = sourceBook.readChapters.count { url ->
-                    sourceBook.chapters.any { it.url == url && !it.locked }
-                },
-                matchedReadUrls = matched,
-            )
-            mutable.update { st ->
-                if (migrationGeneration.get() != gen || migrationPreviewGeneration.get() != previewGen) return@update st
-                st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
-                    st.copy(migration = it.copy(previewLoading = false, preview = preview, error = null))
-                } ?: st
+    /** Loads a search result's details and chapters to compare with the open novel. Another call replaces it. */
+    fun previewMigration(targetSourceId: Long, targetNovelUrl: String) {
+        synchronized(operationLock) {
+            val current = state.value
+            val sourceBook = current.book ?: error("Open a novel first")
+            val migration = current.migration?.takeIf { it.sourceKey == sourceBook.key } ?: error("Start a migration search first")
+            requireVisible(sourceBook.key)
+            requireVisible(NovelKey(targetSourceId, targetNovelUrl))
+            check(!current.offline) { "Go online to preview migration" }
+            val result = migration.results.firstOrNull { it.source.sourceId == targetSourceId }
+                ?: error("Target source is no longer available")
+            val candidate = result.novels.firstOrNull { it.url == targetNovelUrl }
+                ?: error("Target novel is no longer in search results")
+            val source = extensionFor(targetSourceId)?.source ?: error("Target extension is not installed")
+            check(hasChapterList(source)) { "This source does not support chapter lists" }
+            if (closing.get()) return
+            migrationPreviewJob?.cancel()
+            mutable.update { it.copy(migration = migration.copy(previewLoading = true, preview = null, previewFailure = null)) }
+            lateinit var job: Job
+            job = updaterScope.launch(start = CoroutineStart.LAZY) {
+                val change: (MigrationState) -> MigrationState = try {
+                    val details = source.getNovelDetails(candidate)
+                    // The target is keyed by the search result, as Android keys it.
+                    val merged = mergeNovelMetadata(candidate, details)
+                    val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
+                    val preview = if (chapters.isEmpty()) null else migrationPreview(sourceBook, result.source, merged, chapters)
+                    if (preview != null) ({ it.copy(preview = preview) })
+                    else ({ it.copy(previewFailure = SourceFailure(SourceFailureKind.NO_CHAPTERS)) })
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (fatal: VirtualMachineError) {
+                    throw fatal
+                } catch (failure: Throwable) {
+                    System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
+                        "Source $targetSourceId migration preview failed", failure)
+                    val why = sourceFailure(failure, challenges);
+                    { it.copy(previewFailure = why) }
+                }
+                synchronized(operationLock) {
+                    if (migrationPreviewJob === job && job.isActive) {
+                        mutable.update { st -> st.copy(migration = st.migration?.let { change(it).copy(previewLoading = false) }) }
+                    }
+                }
             }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (fatal: VirtualMachineError) {
-            throw fatal
-        } catch (failure: Throwable) {
-            System.getLogger("SourceSearch").log(
-                System.Logger.Level.WARNING,
-                "Source $targetSourceId migration preview failed",
-                failure,
-            )
-            mutable.update { st ->
-                if (migrationGeneration.get() != gen || migrationPreviewGeneration.get() != previewGen) return@update st
-                st.migration?.takeIf { it.sourceKey == sourceBook.key }?.let {
-                    st.copy(migration = it.copy(previewLoading = false, error = failure.message ?: "Could not load target novel"))
-                } ?: st
-            }
+            migrationPreviewJob = job
+            job.start()
         }
     }
 
     fun clearMigrationPreview() {
         synchronized(operationLock) {
-            migrationPreviewGeneration.incrementAndGet()
+            migrationPreviewJob?.cancel()
+            migrationPreviewJob = null
             mutable.update { st ->
-                st.migration?.let { st.copy(migration = it.copy(previewLoading = false, preview = null, error = null)) } ?: st
+                st.copy(migration = st.migration?.copy(previewLoading = false, preview = null, previewFailure = null))
             }
         }
     }
 
+    /** Moves the open novel to the previewed copy. [deleteDownloads] also deletes the current copy's saved chapters. */
     fun confirmMigration(
         migrateChapters: Boolean,
         migrateCategory: Boolean,
         migrateRating: Boolean,
         deleteOld: Boolean,
+        deleteDownloads: Boolean = false,
     ) = operate {
         val current = state.value
-        val sourceBook = current.book ?: error("Open a novel first")
-        val preview = current.migration?.preview?.takeIf { it.sourceKey == sourceBook.key }
+        val from = current.book?.key ?: error("Open a novel first")
+        val preview = current.migration?.preview?.takeIf { it.sourceKey == from }
             ?: error("Select a target novel to migrate to")
-        val targetKey = NovelKey(preview.targetSourceId, preview.targetNovel.url)
-        requireVisible(sourceBook.key)
-        requireVisible(targetKey)
-        val now = System.currentTimeMillis()
-        library.remember(targetKey, preview.targetNovel, preview.targetChapters)
-        setMembership(targetKey, true)
-        library.updateBookMetadata(targetKey) { target ->
-            target.copy(
-                categoryId = if (migrateCategory) (sourceBook.categoryId ?: target.categoryId) else target.categoryId,
-                userRating = if (migrateRating) sourceBook.userRating else target.userRating,
-                alerts = if (migrateRating) sourceBook.alerts else target.alerts,
-                readerTextAlign = if (migrateRating) sourceBook.readerTextAlign else target.readerTextAlign,
-                chapterSortOrder = if (migrateRating) sourceBook.chapterSortOrder else target.chapterSortOrder,
-            )
-        }
-        if (migrateChapters) {
-            markChapters(preview.matchedReadUrls.map { ChapterKey(targetKey, it) }, read = true, now)
-        }
-        if (deleteOld && sourceBook.key != targetKey) {
-            setMembership(sourceBook.key, false)
-        }
-        migrationGeneration.incrementAndGet()
-        migrationPreviewGeneration.incrementAndGet()
-        migrationJob?.cancel()
-        migrationJob = null
-        val migrated = library.book(targetKey)
-        mutable.update {
-            it.copy(
-                view = View.BOOK,
-                book = migrated ?: it.book,
-                library = library.saved(),
-                migration = null,
-            )
+        val to = NovelKey(preview.targetSourceId, preview.targetNovel.url)
+        requireVisible(from)
+        requireVisible(to)
+        val migrated = library.migrateBook(BookMigration(
+            from = from,
+            to = to,
+            novel = preview.targetNovel,
+            chapters = preview.targetChapters,
+            chapterMatches = preview.chapterMatches,
+            targetPackage = extensionFor(to.sourceId)?.packageName,
+            carryProgress = migrateChapters,
+            carryShelf = migrateCategory,
+            carryDetails = migrateRating,
+            removeOriginal = deleteOld,
+        ), clock())
+        stopMigration()
+        mutable.update { it.copy(view = View.BOOK, book = migrated, library = library.saved(), migration = null) }
+        novelUpdates.reload()
+        if (deleteDownloads) {
+            val saved = library.book(from)?.downloaded.orEmpty() + library.bookDownloadStatuses(from).keys
+            deleteSavedChapters(saved.map { ChapterKey(from, it) })
+            downloadWorker.interruptWhere { it.key.novel == from }
+            mutable.update { it.copy(library = library.saved()) }
+            publishDownloadQueue()
         }
     }
 
     fun cancelMigration() {
         synchronized(operationLock) {
-            migrationGeneration.incrementAndGet()
-            migrationJob?.cancel()
-            migrationJob = null
+            stopMigration()
             mutable.update { it.copy(migration = null) }
         }
     }
 
+    private fun stopMigration() = synchronized(operationLock) {
+        migrationJob?.cancel()
+        migrationJob = null
+        migrationPreviewJob?.cancel()
+        migrationPreviewJob = null
+    }
+
     /** Test hook to seed a migration preview without requiring live network extensions. */
     internal fun seedMigrationPreviewForTest(preview: MigrationPreview) {
-        synchronized(operationLock) {
-            val gen = migrationGeneration.incrementAndGet()
-            mutable.update {
-                it.copy(
-                    migration = MigrationState(
-                        sourceKey = preview.sourceKey,
-                        query = preview.targetNovel.title,
-                        pending = 0,
-                        preview = preview,
-                    ),
-                )
-            }
-            check(gen > 0)
-        }
+        mutable.update { it.copy(migration = MigrationState(preview.sourceKey, preview.targetNovel.title, preview = preview)) }
     }
 
     fun setHistoryRecording(enabled: Boolean) {

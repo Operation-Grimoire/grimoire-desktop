@@ -52,4 +52,14 @@ data class NovelOverrides(
     val isEmpty: Boolean
         get() = title == null && author == null && description == null &&
             status == null && genres == null && customCoverUrl == null
+
+    /** These edits, with [other]'s where there are none. */
+    fun over(other: NovelOverrides) = NovelOverrides(
+        title = title ?: other.title,
+        author = author ?: other.author,
+        description = description ?: other.description,
+        status = status ?: other.status,
+        genres = genres ?: other.genres,
+        customCoverUrl = customCoverUrl ?: other.customCoverUrl,
+    )
 }
