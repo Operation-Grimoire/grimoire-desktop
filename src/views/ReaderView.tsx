@@ -553,14 +553,18 @@ export function ReaderView({
   }, []);
 
   /**
-   * An illustration takes no room until it loads, which makes the chapter look shorter than it is. One that
-   * failed holds back only a chapter of nothing but illustrations.
+   * An illustration takes no room until it loads, which makes the chapter look shorter than it is. Only those on
+   * screen count, since the others load when scrolled to. One that failed holds back only a chapter of nothing but
+   * illustrations.
    */
   const illustrationsLoaded = (el: HTMLElement): boolean => {
     const hasText = state.pages.some((page) => page.kind === "text");
-    return Array.from(el.querySelectorAll<HTMLImageElement>("[data-ordinal] img")).every(
-      (img) => img.complete && (hasText || img.naturalWidth > 0),
-    );
+    const screen = el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll<HTMLImageElement>("[data-ordinal] img")).every((img) => {
+      if (img.complete && (hasText || img.naturalWidth > 0)) return true;
+      const box = img.getBoundingClientRect();
+      return box.bottom < screen.top || box.top > screen.bottom;
+    });
   };
 
   // Restore saved viewport and focus reading container once per chapter load.

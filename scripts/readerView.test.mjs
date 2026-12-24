@@ -7,6 +7,8 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf
 
 /** Runs one component's hooks without a DOM, so a test can press its buttons and drive its effects. */
 let hooks = null;
+/** What read-aloud reports, or null while it is closed. */
+let speech = null;
 const reactShim = {
   name: "reader-test-react",
   enforce: "pre",
@@ -51,7 +53,7 @@ function mount(Component, props, attach) {
       effects.push(() => { s.cleanup?.(); s.cleanup = fn(); });
     },
     useContext: (context) => context._currentValue,
-    useSyncExternalStore: (_subscribe, snapshot) => snapshot(),
+    useSyncExternalStore: (_subscribe, snapshot) => snapshot() ?? speech,
   };
   const render = (next = props) => {
     props = next;
@@ -160,7 +162,8 @@ function readerState(patch = {}) {
 }
 
 /** The reader showing [state] in a window 800px tall, over content [scrollHeight] tall. */
-function openReader(t, state, { scrollHeight = 800, images = [] } = {}) {
+function openReader(t, state, { scrollHeight = 800, images = [], speaking = null } = {}) {
+  speech = speaking;
   t.mock.timers.enable({ apis: ["setTimeout"] });
   rpcs = [];
   let resized = () => {};
@@ -178,6 +181,7 @@ function openReader(t, state, { scrollHeight = 800, images = [] } = {}) {
   const page = {
     scrollTop: 0, scrollHeight, clientHeight: 800, children: [{}],
     focus() {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 800 }),
     addEventListener: (type, run) => { listeners[type] = run; },
     removeEventListener: (type) => { delete listeners[type]; },
     querySelectorAll: (selector) => (selector.endsWith("img") ? images : blocks),
@@ -190,7 +194,10 @@ function openReader(t, state, { scrollHeight = 800, images = [] } = {}) {
     const surface = find(rendered, (el) => el.props?.onScroll);
     if (surface) surface.props.ref.current = page;
   });
-  t.after(() => view.unmount());
+  t.after(() => {
+    view.unmount();
+    speech = null;
+  });
   return {
     page,
     resize: () => resized(),
@@ -209,6 +216,10 @@ function openReader(t, state, { scrollHeight = 800, images = [] } = {}) {
     sent: (method) => rpcs.filter(([name]) => name === method).map(([, params]) => params),
   };
 }
+
+const image = ({ complete, naturalWidth = 0, top = 200 }) => ({
+  complete, naturalWidth, getBoundingClientRect: () => ({ top, bottom: top }),
+});
 
 const nextButton = (reader) => reader.find((el) => el.props?.["data-tour"] === "reader-next");
 
@@ -275,7 +286,7 @@ test("a chapter of several screens stays at 0% and unread until it is scrolled",
 });
 
 test("a chapter whose illustration is still loading is not taken for a short one", async (t) => {
-  const illustration = { complete: false, naturalWidth: 0 };
+  const illustration = image({ complete: false });
   const state = readerState({ pages: [{ ordinal: 0, kind: "image", url: "https://img.test/1.png" }] });
   const reader = openReader(t, state, { images: [illustration] });
   await reader.settle();
@@ -294,6 +305,34 @@ test("a chapter whose illustration is still loading is not taken for a short one
   await reader.settle();
   assert.equal(reader.percent(), "100%");
   assert.equal(reader.sent("markCurrentChapterRead").length, 1);
+});
+
+test("a broken illustration does not hold back a short chapter with text", async (t) => {
+  const pages = [paragraph("A note.", 0), { ordinal: 1, kind: "image", url: "https://img.test/1.png" }];
+  const reader = openReader(t, readerState({ pages }), { images: [image({ complete: true })] });
+  await reader.settle();
+  assert.equal(reader.percent(), "100%");
+  assert.equal(reader.sent("markCurrentChapterRead").length, 1);
+});
+
+test("an illustration further down, which loads when scrolled to, does not hold back the chapter", async (t) => {
+  const state = readerState();
+  const pages = [...state.pages, { ordinal: 3, kind: "image", url: "https://img.test/1.png" }];
+  const readerSettings = { ...state.readerSettings, markAsReadStrategy: "PARAGRAPHS_FROM_END" };
+  for (const [top, marks] of [[400, 0], [2000, 1]]) {
+    const reader = openReader(t, { ...state, pages, readerSettings }, { scrollHeight: 2400, images: [image({ complete: false, top })] });
+    await reader.settle();
+    assert.equal(reader.sent("markCurrentChapterRead").length, marks, `illustration at ${top}px`);
+    t.mock.timers.reset();
+  }
+});
+
+test("read-aloud saves its own place in a chapter that fits on screen", async (t) => {
+  const speaking = { open: true, phase: "playing", index: 1, chapter: { url: "/c/1", utterances: [{ ordinal: 0 }, { ordinal: 1 }] } };
+  const reader = openReader(t, readerState(), { speaking });
+  await reader.settle();
+  assert.equal(reader.percent(), "100%");
+  assert.deepEqual(reader.sent("position"), []);
 });
 
 test("a saved position that could not be restored is kept when the chapter fits on screen", async (t) => {
