@@ -1,4 +1,4 @@
-import type { BrowseSource, ChapterListing } from "../api/types";
+import type { BrowseSource, ChapterListing, UpdateIssue } from "../api/types";
 import type { BookFileStatus } from "./bookLocker";
 
 /** What the Chapters section of a novel with no chapters says, and what it offers. */
@@ -103,4 +103,10 @@ export function asksToSignIn(empty: ChapterListEmpty | null): boolean {
  */
 export function shouldRetryAfterBrowser(event: { closed: boolean }, pending: string | null, current: string): boolean {
   return event.closed && pending != null && pending === current;
+}
+
+/** The refused refresh the page of this novel has to mention: its list may be older than the source's. */
+export function keptListIssue(issues: UpdateIssue[], book: { sourceId: string; novelUrl: string } | null | undefined): UpdateIssue | null {
+  if (!book) return null;
+  return issues.find((i) => i.listKept && i.sourceId === book.sourceId && i.novelUrl === book.novelUrl) ?? null;
 }

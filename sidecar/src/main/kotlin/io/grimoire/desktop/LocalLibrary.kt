@@ -198,12 +198,57 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return current
     }
 
-    @Synchronized fun remember(key: NovelKey, novel: Novel, chapters: List<Chapter>): SavedBook {
+    /**
+     * Stores a novel opened from its source. A stored one keeps what it has for each chapter the source still
+     * lists, also under another URL, and keeps its whole list when the new one looks cut off, as a refresh
+     * does: [onKept] is then told why, and a library novel gets the issue.
+     */
+    @Synchronized fun remember(key: NovelKey, novel: Novel, chapters: List<Chapter>, onKept: (String) -> Unit = {}): SavedBook {
         require(novel.url == key.url && chapters.map { it.url }.distinct().size == chapters.size)
-        write(invalidatesPositionEligibility = true) {
-            storeBook(key, book(key), novel, chapters, System.currentTimeMillis())
+        if (key in pendingPositions) flush()
+        val kept = write(invalidatesPositionEligibility = true) {
+            val now = System.currentTimeMillis()
+            val old = book(key)
+            when (val plan = planChapterRefresh(old?.chapters.orEmpty(), chapters) { old?.let(::chaptersInUse).orEmpty() }) {
+                is ChapterRefreshPlan.Keep -> plan.reason.also {
+                    val current = checkNotNull(old)
+                    storeBook(key, current, novel, current.chapters, current.lastUpdated, current.chaptersIncomplete)
+                    if (current.favorite) putIssue(key, current.overrides.title ?: novel.title, UpdateIssueSeverity.WARNING, it, now)
+                }
+                is ChapterRefreshPlan.Apply -> {
+                    storeBook(key, old?.let { moveChapters(it, plan.moved) }, novel, chapters, now)
+                    LIST_KEPT_ISSUES.forEach {
+                        db.execute("DELETE FROM update_issues WHERE source_id=? AND novel_url=? AND message=?", key.sourceId, key.url, it)
+                    }
+                    null
+                }
+            }
         }
+        kept?.let(onKept)
         return book(key)!!
+    }
+
+    /**
+     * [book] as stored once its chapters are under the URLs the source lists them under now ([moveListedChapters]).
+     * Callers hold a transaction, and wrote its unsaved position before it.
+     */
+    private fun moveChapters(book: SavedBook, moved: Map<String, String>): SavedBook {
+        if (moved.isEmpty()) return book
+        db.moveListedChapters(book.key, moved)
+        return checkNotNull(book(book.key))
+    }
+
+    /** The chapters of [book] the reader read, began, downloaded or queued. */
+    private fun chaptersInUse(book: SavedBook): Set<String> {
+        val key = book.key
+        val where = "WHERE source_id=? AND novel_url=?"
+        val opened = db.query("SELECT chapter_url, state FROM reading_states $where", key.sourceId, key.url) { row ->
+            row.getString(1).takeIf { decodeReadingStateRecord(row.getString(2)).value.firstReadAt != null }
+        }.filterNotNull()
+        // The book has all progress: that made while history is off has no row of its own.
+        val begun = book.portableProgress.filterValues { it.fraction > 0.0 }.keys
+        val queued = db.query("SELECT chapter_url FROM download_queue $where", key.sourceId, key.url) { it.getString(1) }
+        return book.readChapters + opened + begun + book.downloaded + queued
     }
 
     /** Writes metadata and the chapter list; callers hold a transaction. */
@@ -264,6 +309,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     @Synchronized internal fun applyRefresh(key: NovelKey, fetched: Novel, chapters: List<Chapter>,
         requireFavorite: Boolean, now: Long): RefreshOutcome {
         val unique = chapters.distinctBy { it.url }
+        // A chapter the source renames takes its position along, also one not saved yet.
+        if (key in pendingPositions) flush()
         return write(invalidatesPositionEligibility = true) {
             val current = book(key) ?: return@write RefreshOutcome.Skipped
             if (requireFavorite && !current.favorite) return@write RefreshOutcome.Skipped
@@ -277,8 +324,8 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             }
             // A list restored from a backup holds only read chapters; completing it is not news.
             // The truncation guard still runs first, so a partial fetch cannot drop restored read state.
-            val plan = planChapterRefresh(current.chapters, unique).let {
-                if (current.chaptersIncomplete && it is ChapterRefreshPlan.Apply) ChapterRefreshPlan.Apply(emptyList()) else it
+            val plan = planChapterRefresh(current.chapters, unique) { chaptersInUse(current) }.let {
+                if (current.chaptersIncomplete && it is ChapterRefreshPlan.Apply) it.copy(found = emptyList()) else it
             }
             when (plan) {
                 is ChapterRefreshPlan.Keep -> {
@@ -288,13 +335,13 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
                 }
                 is ChapterRefreshPlan.Apply -> {
                     val found = plan.found
-                    storeBook(key, current, merged, unique, if (found.isNotEmpty()) now else current.lastUpdated)
+                    storeBook(key, moveChapters(current, plan.moved), merged, unique, if (found.isNotEmpty()) now else current.lastUpdated)
                     val shownTitle = current.overrides.title ?: merged.title
                     if (found.size > MAX_LOGGED_NEW_CHAPTERS) {
                         val burst = "${found.size} chapters appeared at once — update entries suppressed " +
                                 "(source likely recovered from an earlier bad sync)"
                         report(burst)
-                        return@write RefreshOutcome.Updated(0, burst)
+                        return@write RefreshOutcome.Updated(0, burst, moved = plan.moved)
                     }
                     // Only library novels feed the updates list; a browsed novel's refresh is not news.
                     if (current.favorite) found.forEach { (chapter, unlocked) ->
@@ -309,7 +356,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
                     }
                     val warning = ISSUE_REGRESSION.takeIf { regressed }
                     report(warning)
-                    RefreshOutcome.Updated(found.size, warning, found.map { it.chapter })
+                    RefreshOutcome.Updated(found.size, warning, found.map { it.chapter }, plan.moved)
                 }
             }
         }.also { book(key) }
@@ -1400,7 +1447,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         write(invalidatesPositionEligibility = true) {
             val from = requireNotNull(book(move.from)) { "Novel is no longer stored" }
             val present = book(move.to)
-            if (move.file == null) storeBook(move.to, present, move.novel, move.chapters, now)
+            if (move.file == null) {
+                val moved = movedChapters(move.chapters, matchChapters(present?.chapters.orEmpty(), move.chapters))
+                storeBook(move.to, present?.let { moveChapters(it, moved) }, move.novel, move.chapters, now)
+            }
             else {
                 storeBook(move.to, present, move.novel, present?.chapters.orEmpty(), now)
                 putSourceEpub(requireNotNull(book(move.to)), move.file.epub, move.file.chapters, now)
@@ -1689,10 +1739,13 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         removed
     }
 
-    @Synchronized internal fun failQueuedDownload(id: Long, message: String) = write {
-        if (!downloadsPaused()) {
-            db.execute("UPDATE download_queue SET status='FAILED',error=? WHERE id=? AND status='QUEUED'", message, id)
-        }
+    /**
+     * Whether the failure of entry [id] was recorded. Not when the entry has left [chapterUrl], where it was
+     * downloading: a refresh found the chapter under another URL, and it stays queued to be fetched from there.
+     */
+    @Synchronized internal fun failQueuedDownload(id: Long, message: String, chapterUrl: String? = null): Boolean = write {
+        !downloadsPaused() && db.execute("""UPDATE download_queue SET status='FAILED',error=?
+            WHERE id=? AND status='QUEUED' AND chapter_url=COALESCE(?,chapter_url)""", message, id, chapterUrl) > 0
     }
 
     private fun clearCompletedQueue() {

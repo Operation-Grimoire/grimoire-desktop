@@ -112,7 +112,7 @@ function page(chapters, book = {}, state = {}) {
   return render(h(BookDetailView, {
     coverBaseUrl: null,
     state: {
-      sources: [{ sourceId: "7", name: "Source", lang: "en" }], categories: [], library: [], busy: false, offline: false, ...state,
+      sources: [{ sourceId: "7", name: "Source", lang: "en" }], categories: [], library: [], updateIssues: [], busy: false, offline: false, ...state,
       book: {
         sourceId: "7", novelUrl: "/n", novel, sourceNovel: novel, overrides: {}, favorite: false, userRating: null, chapterSortOrder: "NUMBER_ASC",
         totalChapters: chapters.length, downloadedCount: 0, readCount: 0, unreadCount: chapters.length, lockedCount: 0, resumeChapterUrl: null,
@@ -219,4 +219,11 @@ test("an unknown status is left out, and a title without spaces wraps", () => {
   const html = page([chapter("One", 1)], { novel });
   assert.ok(!html.includes(`>${en["status.unknown"]}<`));
   assert.match(html, /<h1 dir="auto" class="[^"]*\bmin-w-0\b[^"]*\bwrap-anywhere\b/);
+});
+
+test("a novel whose new chapter list was refused says so, and offers another try", () => {
+  const issue = { sourceId: "7", novelUrl: "/n", novelTitle: "Novel", severity: "WARNING", message: "Kept the existing list", occurredAt: 1, listKept: true, retrying: false };
+  const chapters = [chapter("One", 1)];
+  assert.match(page(chapters, {}, { updateIssues: [issue] }), /Kept the existing list/);
+  assert.doesNotMatch(page(chapters, {}, { updateIssues: [{ ...issue, novelUrl: "/other" }] }), /Kept the existing list/);
 });

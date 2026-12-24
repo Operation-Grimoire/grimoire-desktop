@@ -305,7 +305,9 @@ class ReaderModel(
     private var pendingBook: ImportedBook? = null
     // Library refreshes run beside navigation instead of claiming the busy flag.
     private val updaterScope = CoroutineScope(SupervisorJob() + operationDispatcher)
-    private val updater = LibraryUpdater(library) { id -> extensionFor(id)?.source }
+    private val updater = LibraryUpdater(library, store = { key, fetched, chapters, requireFavorite ->
+        storeRefresh(key, fetched, chapters, requireFavorite)
+    }) { id -> extensionFor(id)?.source }
     private var libraryUpdateJob: Job? = null
     /** Every refresh of stored novels under way, so that [replaceLibrary] can stop them all. */
     private val refreshJobs: MutableSet<Job> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -1226,8 +1228,18 @@ class ReaderModel(
         val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url })).distinctBy { it.url }
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
         adoptListingKey(key, details.url)
-        val book = library.remember(key, details.copy(url = key.url), chapters)
+        val book = rememberListed(key, details.copy(url = key.url), chapters)
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
+    }
+
+    /** Stores [novel] with the list its source gave. When that one is refused, a library novel shows the issue. */
+    private fun rememberListed(key: NovelKey, novel: Novel, chapters: List<Chapter>): SavedBook {
+        val noted = state.value.updateIssues.any { it.key == key && it.message in LIST_KEPT_ISSUES }
+        var kept: String? = null
+        val book = library.remember(key, novel, chapters) { kept = it }
+        if (book.favorite && (kept != null || noted)) publishUpdateResults(key)
+        else kept?.let { reason -> mutable.update { it.copy(error = reason) } }
+        return book
     }
 
     /**
@@ -1362,7 +1374,7 @@ class ReaderModel(
         val fetched = preview.fetched ?: return library.book(preview.key) ?: error("Novel is no longer stored")
         adoptListingKey(preview.key, preview.sourceUrl)
         if (extensionFor(preview.key.sourceId)?.source is EpubSource) return library.rememberSourceBook(preview.key, fetched)
-        return library.remember(preview.key, fetched, chapters)
+        return rememberListed(preview.key, fetched, chapters)
     }
 
     fun showLibrary() {
@@ -1874,9 +1886,67 @@ class ReaderModel(
         check(hasChapterList(source)) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(current.novel)
         val chapters = sourceChapters(source, chapterListNovel(current.novel, details))
-        val outcome = library.applyRefresh(current.key, details, chapters, requireFavorite = false, System.currentTimeMillis())
+        val outcome = storeRefresh(current.key, details, chapters, requireFavorite = false, claimed = true)
         publishUpdateResults(current.key)
         (outcome as? RefreshOutcome.Updated)?.warning?.let { error(it) }
+    }
+
+    /**
+     * Applies a refresh to the store. When the source now lists chapters under other URLs, what this model
+     * holds by URL follows: the chapter open in the reader, which keeps its pages and its place, the history
+     * on screen and the download queue. [claimed] says that the caller is the operation that runs now.
+     */
+    private suspend fun storeRefresh(key: NovelKey, fetched: Novel, chapters: List<Chapter>, requireFavorite: Boolean,
+        claimed: Boolean = false): RefreshOutcome {
+        fun apply() = library.applyRefresh(key, fetched, chapters, requireFavorite, System.currentTimeMillis())
+        fun readingUnlisted() = state.value.let { st ->
+            st.view == View.READER && st.book?.key == key && st.chapter?.let { open -> chapters.none { it.url == open.url } } == true
+        }
+        val outcome = if (!readingUnlisted()) apply() else {
+            if (!claimed) claimDownloadCommit()
+            val current = state.value
+            val previous = current.checkpointLoad.takeIf { readingUnlisted() }
+            try {
+                if (previous != null) {
+                    // The open view writes under the old URL: what it has is saved first, and nothing more until it has moved.
+                    checkpoints.retire()
+                    flushStoredPositions()
+                    lastHistoryOpen?.join()
+                }
+                apply().also { result ->
+                    val url = (result as? RefreshOutcome.Updated)?.moved?.get(current.chapter?.url)
+                    if (previous != null && url != null) followOpenChapter(key, url, current.pages, previous)
+                }
+            } finally {
+                resumeClaimedReader(previous)
+                if (!claimed) mutable.update { it.copy(busy = false) }
+            }
+        }
+        if ((outcome as? RefreshOutcome.Updated)?.moved?.isNotEmpty() == true) {
+            if (state.value.history.isNotEmpty()) {
+                val entries = library.openedHistory()
+                mutable.update { it.copy(history = entries) }
+            }
+            publishDownloadQueue()
+            downloadWorker.wake()
+        }
+        return outcome
+    }
+
+    /** Shows the open chapter as the one it is now, at [url], with the [pages] it already has. */
+    private suspend fun followOpenChapter(key: NovelKey, url: String, pages: List<NovelPage>, previous: ReaderCheckpointLoad) {
+        try {
+            val book = checkNotNull(library.book(key))
+            val chapter = book.chapters.first { it.url == url }
+            publishChapter(book, chapter, chapterLoader.load(ChapterKey(key, url)) { ChapterPageAccess.Available { pages } })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // Such as a chapter that is locked now. The refresh itself is stored.
+            System.getLogger("LibraryUpdate").log(System.Logger.Level.WARNING, "Could not follow the open chapter (${failure.javaClass.simpleName})")
+            checkpoints.revoke(previous)
+            mutable.update { it.copy(positionNotice = CheckpointNotice.RELOAD.message) }
+        }
     }
 
     /**

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open as openFileDialog, save } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, MoreHorizontal, RefreshCw, SearchX, Star, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, MoreHorizontal, RefreshCw, SearchX, Star, TriangleAlert, X } from "lucide-react";
 import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
@@ -29,7 +29,7 @@ import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "..
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
 import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, matchesChapter } from "../utils/chapterRows";
-import { asksToSignIn, chapterFailureAction, chapterListEmpty, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
+import { asksToSignIn, chapterFailureAction, chapterListEmpty, keptListIssue, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
 import { formatChapterNumber, formatCount, formatProgress } from "../utils/format";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
@@ -264,6 +264,7 @@ export function BookDetailView({
   // A novel from another device arrives with no chapters: its first list is fetched when it opens.
   // An ask that fails before the engine answers offers Load chapters instead of waiting on nothing.
   const [listAskFailed, setListAskFailed] = useState<string | null>(null);
+  const keptIssue = keptListIssue(state.updateIssues, book);
   // An imported book's original file in the account's Book Locker, while someone is signed in.
   const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
   const lockerFile = book && book.sourceId === "0" && locker ? bookLockerFile(locker, book.novelUrl) : null;
@@ -643,6 +644,25 @@ export function BookDetailView({
           {/* The space below the last row keeps the back-to-top button off it. */}
           <div className={cn(pageColumn, "pb-20")}>
             {state.exportNotice && <p role="status" className="mb-4 text-body text-muted-foreground">{state.exportNotice}</p>}
+            {keptIssue && (
+              <div role="status" className="mb-4 flex items-center gap-3 rounded-control bg-warn-soft px-3 py-2 text-meta text-warn">
+                <TriangleAlert aria-hidden className="size-4 shrink-0" />
+                <span className="min-w-0 flex-1 wrap-anywhere">{keptIssue.message}</span>
+                <Button
+                  size="sm"
+                  disabled={keptIssue.retrying || state.offline}
+                  onClick={() => rpc("retryUpdateIssue", { sourceId: keptIssue.sourceId, novelUrl: keptIssue.novelUrl })}
+                >
+                  {keptIssue.retrying ? t("updates.retrying") : t("updates.retry")}
+                </Button>
+                <IconButton
+                  label={t("updates.dismiss")}
+                  onClick={() => rpc("dismissUpdateIssue", { sourceId: keptIssue.sourceId, novelUrl: keptIssue.novelUrl })}
+                >
+                  <X />
+                </IconButton>
+              </div>
+            )}
             {/* Hero: cover, title, metadata, actions */}
             <div className="flex flex-col gap-6 sm:flex-row">
               {cover ? (

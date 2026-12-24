@@ -13,6 +13,7 @@ import io.grimoire.reading.storage.downloadDigest
 import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.NovelSnapshot
+import io.grimoire.reading.sync.ReadCause
 import io.grimoire.reading.sync.RecordKind
 import io.grimoire.reading.sync.RecordRef
 import io.grimoire.reading.sync.SqlSyncStore
@@ -570,5 +571,113 @@ class ReadingProgressSyncTest {
         assertEquals(ChapterProgress(0.85), syncedCh3?.progress)
         val syncedResume = SyncRecords(android.database.sql).resume(novelId(key))
         assertEquals(chapterId(key, "/c/3"), syncedResume?.chapterId)
+    }
+
+    // ---- A source that lists its chapters under other URLs ----
+
+    private fun refresh(peer: DesktopPeer, key: NovelKey, urls: String, count: Int) = peer.library.applyRefresh(
+        key, Novel(key.url, "Novel ${key.url}", Language.EN, initialized = true),
+        (1..count).map { Chapter("$urls$it", "Chapter $it", 0L, it.toFloat()) }, requireFavorite = true, now = System.currentTimeMillis(),
+    )
+
+    @Test fun chaptersUnderNewUrlsReachEveryDeviceOnceWithTheirStateAndResume() {
+        val service = FakeSyncService()
+        val a = DesktopPeer(service)
+        val key = novelKey(1)
+        a.library.setHistoryRecording(true)
+        a.saveChapters(key, 1..30)
+        a.library.markChapters((1..20).map { ChapterKey(key, "/c/$it") }, read = true, now = hourAgo)
+        a.open(key, "/c/21", hourAgo)
+        a.scroll(key, "/c/21", 0.4)
+        a.sync()
+        a.sync()
+        // Read just before the refresh, and not sent yet.
+        a.library.markChapters(listOf(ChapterKey(key, "/c/22")), read = true, now = hourAgo + 1_000)
+        val resumedAt = (service.record(RecordRef(RecordKind.RESUME, novelId(key))) as SyncRecord.Resume).hlc
+        service.pushed.clear()
+
+        assertEquals(2, refresh(a, key, "/new/", 32).newChapters)
+        a.sync()
+
+        val states = service.pushed.filterIsInstance<SyncEdit.PutChapterState>()
+        assertEquals((1..22).map { "/new/$it" }.toSet(), states.map { it.chapterUrl }.toSet())
+        assertEquals(states.size, states.map { it.chapterId }.toSet().size)
+        assertEquals(ReadCause.EXPLICIT, states.single { it.chapterUrl == "/new/22" }.read!!.cause)
+        val resume = service.record(RecordRef(RecordKind.RESUME, novelId(key))) as SyncRecord.Resume
+        assertEquals(chapterId(key, "/new/21"), resume.chapterId)
+        assertTrue(resume.hlc > resumedAt)
+        service.pushed.clear()
+        assertEquals(SyncReport(), a.sync())
+        assertTrue(service.pushed.isEmpty())
+
+        // A computer that adds the novel now lists only the new URLs, and shows what was read once.
+        val b = DesktopPeer(service)
+        b.sync()
+        refresh(b, key, "/new/", 32)
+        b.sync()
+        val there = b.library.book(key)!!
+        assertEquals(32, there.chapters.size)
+        assertEquals(a.library.book(key)!!.readChapters, there.readChapters)
+        assertEquals("/new/21", there.resumeChapterUrl)
+        assertEquals(0.4, there.portableProgress.getValue("/new/21").fraction, 1e-6)
+        assertTrue(service.pushed.isEmpty())
+    }
+
+    @Test fun whatAnotherDeviceReadUnderTheNewUrlsFirstIsNotSetBack() {
+        val service = FakeSyncService()
+        val a = DesktopPeer(service)
+        val key = novelKey(1)
+        a.library.setHistoryRecording(true)
+        a.saveChapters(key, 1..5)
+        a.open(key, "/c/2", hourAgo)
+        a.scroll(key, "/c/2", 0.2)
+        a.scroll(key, "/c/3", 0.6)
+        // Read once, and marked unread again.
+        for (read in listOf(true, false)) a.library.markChapters(listOf(ChapterKey(key, "/c/5")), read, now = hourAgo)
+        a.sync()
+        a.sync()
+
+        // Android refreshed first: it read on under the new URLs, and stopped in another chapter.
+        val later = Hlc(System.currentTimeMillis() + 1_000, 0, "dev_android")
+        for ((chapter, fraction) in listOf(2 to 0.9, 3 to 0.5, 4 to 0.3, 5 to 1.0)) service.insert(SyncRecord.ChapterState(
+            chapterId(key, "/new/$chapter"), novelId(key), "/new/$chapter", read = chapter == 5, firstReadAt = if (chapter == 5) hourAgo - 1_000 else null,
+            progress = ChapterProgress(fraction), chapterTitle = "Chapter $chapter", chapterNumber = chapter.toDouble(), seq = 0, hlc = later,
+        ))
+        service.insert(SyncRecord.Resume(novelId(key), chapterId(key, "/new/4"), anchor = null, seq = 0, hlc = later))
+        a.sync()
+        assertEquals("/c/2", a.library.openedHistory().first().chapter.key.url)
+        service.pushed.clear()
+
+        refresh(a, key, "/new/", 5)
+        a.sync()
+        fun progress(n: Int) = a.library.chapterProgress(ChapterKey(key, "/new/$n"))!!
+        assertEquals(0.9, progress(2), 1e-6)
+        assertEquals(0.3, progress(4), 1e-6)
+        // It read further in this one. That stays here, and is no news to the service.
+        assertEquals(0.6, progress(3), 1e-6)
+        assertEquals(setOf("/new/5"), a.library.book(key)!!.readChapters)
+        assertEquals("/new/4", a.library.book(key)!!.resumeChapterUrl)
+        assertEquals(emptyList<SyncEdit>(), service.pushed)
+        assertEquals(chapterId(key, "/new/4"), (service.record(RecordRef(RecordKind.RESUME, novelId(key))) as SyncRecord.Resume).chapterId)
+    }
+
+    @Test fun aChapterOpenedBeforeTheUrlsChangedAndNotSentYetIsStillWhereToResume() {
+        val service = FakeSyncService()
+        val a = DesktopPeer(service)
+        val key = novelKey(1)
+        a.library.setHistoryRecording(true)
+        a.saveChapters(key, 1..5)
+        a.open(key, "/c/2", hourAgo)
+        a.sync()
+        a.sync()
+        a.open(key, "/c/3", hourAgo + 1_000)
+        a.scroll(key, "/c/3", 0.7)
+        service.pushed.clear()
+
+        refresh(a, key, "/new/", 5)
+        a.sync()
+        assertEquals(listOf(chapterId(key, "/new/3")), service.pushed.filterIsInstance<SyncEdit.PutResume>().map { it.chapterId })
+        val sent = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().single()
+        assertEquals("/new/3" to ChapterProgress(0.7), sent.chapterUrl to sent.progress)
     }
 }
