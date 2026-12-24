@@ -552,6 +552,8 @@
   "library.hiddenInAll": "Pokazuj ukryte w karcie „Wszystkie”",
   "library.lockedInTotals": "Uwzględniaj zablokowane rozdziały w sumach",
   "library.addToLibrary": "Dodaj do biblioteki",
+  "library.alreadyAdded": "Już w Twojej bibliotece",
+  "library.progressKept": "Twój postęp czytania zostanie zachowany.",
   "library.emptyTitle": "Twoja biblioteka jest pusta",
   "library.browseSources": "Przeglądaj źródła",
   "library.noMatches": "Brak pasujących książek",

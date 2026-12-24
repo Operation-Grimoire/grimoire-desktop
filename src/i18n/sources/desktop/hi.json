@@ -129,6 +129,8 @@
   "library.displayBadges": "डिस्प्ले और बैज",
   "library.unreadBadge": "अपठित बैज",
   "library.tabsTotals": "टैब और कुल संख्या",
+  "library.alreadyAdded": "पहले से आपकी लाइब्रेरी में है",
+  "library.progressKept": "आपकी पढ़ने की प्रगति बनी रहेगी।",
   "library.noMatches": "कोई मेल खाती किताब नहीं",
   "library.resumeReading": "पढ़ना जारी रखें",
   "library.openDetails": "विवरण खोलें",

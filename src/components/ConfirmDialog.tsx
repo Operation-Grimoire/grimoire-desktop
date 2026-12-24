@@ -38,7 +38,7 @@ export function ConfirmDialog({
     <AlertDialog open onOpenChange={(open) => !open && onCancel()}>
       <AlertDialogContent className="w-[380px] gap-0" onEscapeKeyDown={(e) => e.stopPropagation()}>
         <AlertDialogTitle>{title}</AlertDialogTitle>
-        <AlertDialogDescription className="mt-1.5 text-body">{message}</AlertDialogDescription>
+        <AlertDialogDescription className="mt-1.5 whitespace-pre-line text-body">{message}</AlertDialogDescription>
         <AlertDialogFooter className="mt-5 flex-row items-center justify-end">
           {extraAction && (
             <Button variant="ghost" className="me-auto" onClick={extraAction.onClick}>

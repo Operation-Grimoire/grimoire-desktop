@@ -129,6 +129,8 @@
   "library.displayBadges": "Affichage et badges",
   "library.unreadBadge": "Badge des non lus",
   "library.tabsTotals": "Onglets et totaux",
+  "library.alreadyAdded": "Déjà dans votre bibliothèque",
+  "library.progressKept": "Votre progression de lecture est conservée.",
   "library.noMatches": "Aucun livre correspondant",
   "library.resumeReading": "Reprendre la lecture",
   "library.openDetails": "Ouvrir les détails",

@@ -129,6 +129,8 @@
   "library.displayBadges": "Вид и значки",
   "library.unreadBadge": "Значок непрочитанного",
   "library.tabsTotals": "Вкладки и итоги",
+  "library.alreadyAdded": "Уже в вашей библиотеке",
+  "library.progressKept": "Ваш прогресс чтения сохранится.",
   "library.noMatches": "Нет подходящих книг",
   "library.resumeReading": "Продолжить чтение",
   "library.openDetails": "Открыть подробности",

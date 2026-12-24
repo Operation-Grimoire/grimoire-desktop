@@ -1430,7 +1430,8 @@ export function BookDetailView({
                     id="custom-cover-url"
                     value={editCover}
                     onChange={(e) => setEditCover(e.target.value)}
-                    placeholder={book.sourceNovel.thumbnailUrl ?? "https://…"}
+                    // An imported book's own cover is image data, not an address.
+                    placeholder={/^https?:/i.test(book.sourceNovel.thumbnailUrl ?? "") ? book.sourceNovel.thumbnailUrl! : "https://…"}
                     className={cn(textField, "min-w-0 flex-1")}
                   />
                 )}

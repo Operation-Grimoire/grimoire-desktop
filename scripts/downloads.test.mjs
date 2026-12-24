@@ -13,6 +13,7 @@ import {
   selectAll,
   selectRange,
   selectionTargets,
+  sourceDownloads,
   summarizeSelection,
   toggleAll,
   toggleChapter,
@@ -128,11 +129,19 @@ test("actions target only the selected chapters they apply to", () => {
   assert.deepEqual(selectionTargets(selection, shown, ["FAILED"]), [{ sourceId: "7", novelUrl: "a", chapterUrls: ["a/4"] }]);
 });
 
-test("imported books are selectable but never deletable", () => {
-  const shown = filterDownloads([novel("epub:1", "sss", { sourceId: "0" }), novel("a", "s")], all);
-  const summary = summarizeSelection(selectAll(shown), shown);
-  assert.equal(summary.total, 4);
-  assert.equal(summary.deletable, 1);
+test("imported books are not downloads, so they are neither counted nor selectable", () => {
+  const listed = sourceDownloads([novel("epub:1", "sss", { sourceId: "0" }), novel("a", "s")]);
+  assert.deepEqual(listed.map((n) => n.novelUrl), ["a"]);
+  assert.equal(countByState(listed).DOWNLOADED, 1);
+  // The view reads the list only through that filter.
+  const view = readFileSync(new URL("../src/views/DownloadsView.tsx", import.meta.url), "utf8");
+  assert.deepEqual(view.match(/state\.downloads\b.*/g), ["state.downloads ?? []), [state.downloads]);"]);
+  assert.match(view, /sourceDownloads\(state\.downloads \?\? \[\]\)/);
+});
+
+test("every selected chapter has an action in the selection bar", () => {
+  const view = readFileSync(new URL("../src/views/DownloadsView.tsx", import.meta.url), "utf8");
+  for (const guard of ["queued + downloading > 0", "failed > 0", "downloaded > 0"]) assert.ok(view.includes(`{${guard} && (`), guard);
 });
 
 test("chapters that leave the list or the filter leave the selection's count", () => {

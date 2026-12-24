@@ -1,4 +1,5 @@
 import type { DownloadChapter, DownloadChapterState, NovelDownloads } from "../api/types";
+import { isImportedBook } from "./chapterListing.ts";
 
 /** Android's `DownloadStatusFilter`, in the order of its segments. */
 export const DOWNLOAD_STATES = ["DOWNLOADING", "QUEUED", "DOWNLOADED", "FAILED"] as const satisfies readonly DownloadChapterState[];
@@ -38,8 +39,8 @@ const sum = (counts: DownloadCounts) => DOWNLOAD_STATES.reduce((total, state) =>
 
 export const novelKey = (novel: Pick<NovelDownloads, "sourceId" | "novelUrl">) => `${novel.sourceId}:${novel.novelUrl}`;
 
-/** Imported books have no source to download from again, so their chapters cannot be deleted (Android's `canManageDownloads`). */
-export const isImported = (novel: Pick<NovelDownloads, "sourceId">) => novel.sourceId === "0";
+/** Imported books are not downloads: their chapters come from their file and cannot be deleted, so no action would apply. */
+export const sourceDownloads = (novels: readonly NovelDownloads[]) => novels.filter((novel) => !isImportedBook(novel.sourceId));
 
 /** Chapters per state over every novel, whatever the filter: the numbers on the filter itself. */
 export function countByState(novels: readonly NovelDownloads[]): DownloadCounts {
@@ -141,20 +142,16 @@ function selectedIn(selection: DownloadSelection, novel: ShownNovel): DownloadCo
 export interface SelectionSummary {
   total: number;
   counts: DownloadCounts;
-  /** Saved chapters that can be deleted: those of imported books cannot. */
-  deletable: number;
 }
 
 /** What the selection covers now. Chapters the filter hides, or that have left the list, do not count. */
 export function summarizeSelection(selection: DownloadSelection, novels: readonly ShownNovel[]): SelectionSummary {
   const counts = none();
-  let deletable = 0;
   for (const novel of novels) {
     const selected = selectedIn(selection, novel);
     for (const state of DOWNLOAD_STATES) counts[state] += selected[state];
-    if (!isImported(novel.novel)) deletable += selected.DOWNLOADED;
   }
-  return { total: sum(counts), counts, deletable };
+  return { total: sum(counts), counts };
 }
 
 /** The selected chapters in one of [states], as the engine's bulk actions take them. */

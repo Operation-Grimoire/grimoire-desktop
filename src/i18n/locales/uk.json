@@ -552,6 +552,8 @@
   "library.hiddenInAll": "Приховані у вкладці «Усі»",
   "library.lockedInTotals": "Враховувати заблоковані розділи",
   "library.addToLibrary": "Додати до бібліотеки",
+  "library.alreadyAdded": "Уже у вашій бібліотеці",
+  "library.progressKept": "Ваш прогрес читання збережеться.",
   "library.emptyTitle": "Ваша бібліотека порожня",
   "library.browseSources": "Переглянути джерела",
   "library.noMatches": "Немає відповідних книг",

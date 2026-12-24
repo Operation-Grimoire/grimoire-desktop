@@ -17,20 +17,24 @@ import org.jsoup.parser.Parser
 import org.jsoup.select.NodeFilter
 import org.jsoup.select.NodeFilter.FilterResult
 import org.jsoup.select.NodeTraversor
+import org.jsoup.select.NodeVisitor
 import java.awt.image.BufferedImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import javax.imageio.ImageIO
 import javax.imageio.stream.MemoryCacheImageInputStream
 
-data class BookImportPreview(val title: String, val author: String?, val chapterCount: Int)
+/** [inLibrary] when the same file is in the library already, so importing it only opens it. */
+data class BookImportPreview(val title: String, val author: String?, val chapterCount: Int, val inLibrary: Boolean = false)
 
 /** [id] names the chapter inside the book; its URL is `<novel URL>/<id>`. */
 internal data class ImportedChapter(
@@ -204,7 +208,11 @@ internal fun parseLocalBook(path: Path, originalName: String? = null): ImportedB
         val staged = Files.createTempFile("grimoire-import-", ".epub")
         try {
             Files.write(staged, bytes)
-            readEpub(staged, url, fallback)
+            try {
+                readEpub(staged, url, fallback)
+            } catch (damaged: IOException) {
+                throw IllegalArgumentException("This EPUB file is damaged or not a valid archive", damaged)
+            }
         } finally {
             Files.deleteIfExists(staged)
         }
@@ -225,7 +233,7 @@ internal fun parseSourceEpub(bytes: ByteArray, url: String, fallback: String): P
     val (novel, chapters) = try {
         Files.write(staged, bytes)
         readEpub(staged, url, fallback.ifBlank { "Untitled book" })
-    } catch (corrupt: java.util.zip.ZipException) {
+    } catch (corrupt: ZipException) {
         throw IllegalArgumentException("The source's file is not a valid EPUB", corrupt)
     } finally {
         Files.deleteIfExists(staged)
@@ -234,43 +242,54 @@ internal fun parseSourceEpub(bytes: ByteArray, url: String, fallback: String): P
     return novel to chapters
 }
 
-private fun localNovel(url: String, title: String, lang: String = "", author: String? = null, cover: String? = null) =
-    Novel(url, title, languageOf(lang), author = author, thumbnailUrl = cover, status = NovelStatus.COMPLETED, initialized = true)
+private fun localNovel(url: String, title: String, lang: String = "", author: String? = null, cover: String? = null,
+                       description: String? = null) =
+    Novel(url, title, languageOf(lang), author = author, description = description, thumbnailUrl = cover, status = NovelStatus.COMPLETED, initialized = true)
 
+/** The lines under one heading of a TXT file. */
+private class TxtSection(val heading: String) {
+    val lines = mutableListOf<String>()
+
+    /** Whether a blank line stands between two lines of text, and not only next to the heading. */
+    val hasBlankLines get() = lines.dropWhile(String::isBlank).dropLastWhile(String::isBlank).any(String::isBlank)
+    val hasManyLines get() = lines.count(String::isNotBlank) > 1
+}
+
+/**
+ * Splits into the chapters Android's `TxtParser` makes. Text before the first heading is a chapter named
+ * after the file, as there, so its title and the numbers of the chapters after it agree on both platforms.
+ *
+ * A blank line ends a paragraph. Where most chapters have none between their lines, each line is a paragraph
+ * of its own; otherwise the single line breaks are kept inside the paragraph, as in hard-wrapped text or verse.
+ */
 private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, List<ImportedChapter>> {
     // As Android's TxtParser: the charset from a sample, a byte-order mark taken off the first line only.
-    val text = String(bytes, txtCharset(bytes))
-    val chapters = mutableListOf<ImportedChapter>()
-    val pages = mutableListOf<PageContent>()
-    val paragraph = StringBuilder()
-    var heading = title
-    fun flushParagraph() {
-        if (paragraph.isNotEmpty()) pages += PageContent.Text(paragraph.toString())
-        paragraph.clear()
-    }
-    fun finishChapter() {
-        flushParagraph()
-        if (pages.isNotEmpty()) chapters += ImportedChapter(heading, pages.toList(), "${chapters.size + 1}")
-        pages.clear()
-    }
-    var first = true
+    val text = String(bytes, txtCharset(bytes)).removePrefix("\uFEFF")
+    val sections = mutableListOf(TxtSection(title))
     text.lineSequence().forEach { raw ->
-        val content = if (first) raw.removePrefix("\uFEFF") else raw
-        first = false
-        val line = content.trim()
-        when {
-            line.isEmpty() -> flushParagraph()
-            isTxtChapterHeading(line) -> {
-                finishChapter()
-                heading = line
-            }
-            else -> {
-                if (paragraph.isNotEmpty()) paragraph.append('\n')
-                paragraph.append(content)
-            }
-        }
+        val line = raw.trim()
+        if (isTxtChapterHeading(line)) sections += TxtSection(line) else sections.last().lines += raw
     }
-    finishChapter()
+    // A title page before the first heading says nothing about how the chapters are written.
+    val chaptersOnly = sections.drop(1).ifEmpty { sections }
+    val lineParagraphs = chaptersOnly.count { it.hasManyLines && !it.hasBlankLines } > chaptersOnly.count { it.hasBlankLines }
+    val chapters = mutableListOf<ImportedChapter>()
+    for (section in sections) {
+        val pages = mutableListOf<PageContent>()
+        val paragraph = StringBuilder()
+        fun flushParagraph() {
+            if (paragraph.isNotEmpty()) pages += PageContent.Text(paragraph.toString())
+            paragraph.clear()
+        }
+        for (line in section.lines) {
+            if (line.isBlank() || lineParagraphs) flushParagraph()
+            if (line.isBlank()) continue
+            if (paragraph.isNotEmpty()) paragraph.append('\n')
+            paragraph.append(line)
+        }
+        flushParagraph()
+        if (pages.isNotEmpty()) chapters += ImportedChapter(section.heading, pages, "${chapters.size + 1}")
+    }
     return localNovel(url, title) to chapters
 }
 
@@ -329,12 +348,12 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
         if (member.isDirectory) return null
         return zip.getInputStream(member).use { it.readLimited(remaining) }.also { remaining -= it.size }
     }
-    fun xml(entry: String) = parseEpubMarkup(readEntry(entry) ?: error("EPUB is missing $entry"), Parser.xmlParser())
+    fun xml(entry: String) = parseEpubMarkup(readEntry(entry) ?: throw ZipException("EPUB is missing $entry"), Parser.xmlParser())
     // The nav document is read for the table of contents and for the old titles: unpacked once.
     val navBytes = HashMap<String, ByteArray?>()
     fun readNav(entry: String): ByteArray? = navBytes.getOrPut(entry) { readEntry(entry) }
     val rootFile = xml("META-INF/container.xml").localElements("rootfile").firstOrNull()
-        ?.attr("full-path")?.takeIf(String::isNotBlank) ?: error("EPUB has no package document")
+        ?.attr("full-path")?.takeIf(String::isNotBlank) ?: throw ZipException("EPUB has no package document")
     val book = xml(rootFile)
     val manifest = book.localElements("manifest").firstOrNull()?.localElements("item").orEmpty()
     val items = manifest.associateBy { it.attr("id") }
@@ -486,7 +505,8 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     Triple(
         localNovel(url, metadataText("title") ?: fallback, metadataText("language").orEmpty(),
             metadataText("creator"), cover?.attr("href")?.let { archivePath(rootFile, it) }
-                ?.let(::image)?.let(::coverThumbnail)?.inlineUrl()),
+                ?.let(::image)?.let(::coverThumbnail)?.inlineUrl(),
+            metadata?.localElements("description")?.firstNotNullOfOrNull(::plainDescription)),
         chapters,
         numbering,
     )
@@ -588,6 +608,50 @@ private fun coverThumbnail(image: EpubImage): EpubImage? {
     } catch (_: Exception) {
         null
     }
+}
+
+/** Where [plainDescription] ends a paragraph and a line; no other white space becomes these. */
+private const val PARAGRAPH_END = '\u2029'
+private const val LINE_END = '\u2028'
+private val BLANK_LINES = Regex("\\n[ \\t\\r]*\\n\\s*")
+private val SPACES = Regex("[\\s\\u00A0]+")
+private val LINE_ENDS = Regex(" *$LINE_END *")
+
+/**
+ * A `<` that opens no HTML tag, such as "the skill <Appraisal>" or "Rank <S>": the synopsis screen's rule
+ * (`safeHtml.tsx`), where one-letter tags are lower case only.
+ */
+private val STRAY_OPEN = Regex(
+    "<(?!!--|/?(?:[abpisuq]|(?i:br|hr|h[1-6]|div|span|em|strong|del|strike|sub|sup|small|big|code|pre|blockquote|" +
+        "ul|ol|li|dl|dt|dd|table|thead|tbody|tr|td|th|center|font|section|article|img|script|style))" +
+        "(?:\\s+[\\w:-]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'<>=]+))*\\s*/?>)",
+)
+
+/**
+ * The package's description as plain text: its paragraphs with a blank line between them, or null when it has
+ * no text. Publishers write it as text, as escaped or CDATA HTML, or as HTML elements.
+ */
+private fun plainDescription(element: Element): String? {
+    val markup = if (element.children().isEmpty()) element.wholeText().replace(STRAY_OPEN, "&lt;") else element.html()
+    val body = Jsoup.parseBodyFragment(markup).body()
+    body.select("script,style").remove()
+    val text = StringBuilder()
+    NodeTraversor.traverse(object : NodeVisitor {
+        override fun head(node: Node, depth: Int) {
+            when {
+                node is TextNode -> text.append(node.wholeText.replace(BLANK_LINES, "$PARAGRAPH_END"))
+                node.normalName() == "br" -> text.append(LINE_END)
+                node is Element && node.isBlock -> text.append(PARAGRAPH_END)
+            }
+        }
+
+        override fun tail(node: Node, depth: Int) {
+            if (node is Element && node.isBlock) text.append(PARAGRAPH_END)
+        }
+    }, body)
+    return text.replace(SPACES, " ").replace(LINE_ENDS, "$LINE_END").replace("$LINE_END$LINE_END", "$PARAGRAPH_END")
+        .split(PARAGRAPH_END).map { it.trim(' ', LINE_END).replace(LINE_END, '\n') }.filter(String::isNotEmpty)
+        .joinToString("\n\n").ifEmpty { null }
 }
 
 private fun Element.localElements(name: String) =

@@ -987,6 +987,8 @@ export const en = {
   "library.importBook": "Import book",
   "library.byAuthor": "by {author}",
   "library.addToLibrary": "Add to library",
+  "library.alreadyAdded": "Already in your library",
+  "library.progressKept": "Your reading progress is kept.",
   "library.emptyTitle": "Your library is empty",
   "library.emptyHint": "Browse a source or import an EPUB or TXT file.",
   "library.browseSources": "Browse sources",

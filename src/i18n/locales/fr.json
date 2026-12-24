@@ -540,6 +540,8 @@
   "library.hiddenInAll": "Afficher les masquées dans l’onglet « Tout »",
   "library.lockedInTotals": "Inclure les chapitres verrouillés dans les totaux",
   "library.addToLibrary": "Ajouter à la bibliothèque",
+  "library.alreadyAdded": "Déjà dans votre bibliothèque",
+  "library.progressKept": "Votre progression de lecture est conservée.",
   "library.emptyTitle": "Votre bibliothèque est vide",
   "library.browseSources": "Parcourir les sources",
   "library.noMatches": "Aucun livre correspondant",

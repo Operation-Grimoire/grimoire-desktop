@@ -129,6 +129,8 @@
   "library.displayBadges": "العرض والشارات",
   "library.unreadBadge": "شارة غير المقروء",
   "library.tabsTotals": "التبويبات والإجماليات",
+  "library.alreadyAdded": "موجود بالفعل في مكتبتك",
+  "library.progressKept": "سيبقى تقدم قراءتك محفوظًا.",
   "library.noMatches": "لا توجد كتب مطابقة",
   "library.resumeReading": "متابعة القراءة",
   "library.openDetails": "فتح التفاصيل",

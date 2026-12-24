@@ -516,6 +516,8 @@
   "library.hiddenInAll": "Tampilkan yang tersembunyi di tab “Semua”",
   "library.lockedInTotals": "Sertakan bab terkunci dalam total",
   "library.addToLibrary": "Tambahkan ke pustaka",
+  "library.alreadyAdded": "Sudah ada di pustaka Anda",
+  "library.progressKept": "Progres membaca Anda tetap tersimpan.",
   "library.emptyTitle": "Pustaka Anda kosong",
   "library.browseSources": "Jelajahi sumber",
   "library.noMatches": "Tidak ada buku yang cocok",

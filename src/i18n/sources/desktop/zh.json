@@ -129,6 +129,8 @@
   "library.displayBadges": "显示与徽标",
   "library.unreadBadge": "未读徽标",
   "library.tabsTotals": "标签页与总数",
+  "library.alreadyAdded": "已在你的书库中",
+  "library.progressKept": "你的阅读进度会保留。",
   "library.noMatches": "没有匹配的书",
   "library.resumeReading": "继续阅读",
   "library.openDetails": "打开详情",

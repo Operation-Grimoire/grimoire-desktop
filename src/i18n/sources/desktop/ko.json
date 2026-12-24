@@ -129,6 +129,8 @@
   "library.displayBadges": "표시 및 배지",
   "library.unreadBadge": "읽지 않음 배지",
   "library.tabsTotals": "탭 및 합계",
+  "library.alreadyAdded": "이미 서재에 있어요",
+  "library.progressKept": "읽기 진행 상황은 그대로 유지돼요.",
   "library.noMatches": "일치하는 책이 없습니다",
   "library.resumeReading": "이어 읽기",
   "library.openDetails": "세부 정보 열기",

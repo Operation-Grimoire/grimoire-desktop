@@ -895,7 +895,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     } ?: JSONObject.NULL)
     .put("bookImportPreview", bookImportPreview?.let { preview ->
         JSONObject().put("title", preview.title).put("author", preview.author ?: JSONObject.NULL)
-            .put("chapterCount", preview.chapterCount)
+            .put("chapterCount", preview.chapterCount).put("inLibrary", preview.inLibrary)
     } ?: JSONObject.NULL)
     .put("exportNotice", exportNotice ?: JSONObject.NULL)
     .put("positionNotice", positionNotice ?: JSONObject.NULL)

@@ -528,6 +528,8 @@
   "library.hiddenInAll": "Versteckte im Tab „Alle“ zeigen",
   "library.lockedInTotals": "Gesperrte Kapitel mitzählen",
   "library.addToLibrary": "Zur Bibliothek hinzufügen",
+  "library.alreadyAdded": "Bereits in deiner Bibliothek",
+  "library.progressKept": "Dein Lesefortschritt bleibt erhalten.",
   "library.emptyTitle": "Deine Bibliothek ist leer",
   "library.browseSources": "Quellen entdecken",
   "library.noMatches": "Keine passenden Bücher",

@@ -128,7 +128,7 @@ class DownloadsListingTest {
     }
 
     @Test
-    fun importedBooksAndNovelsOutsideTheLibraryAreListedAndLockedShelvesAreNot() = runBlocking {
+    fun novelsOutsideTheLibraryAreListedAndImportedBooksAndLockedShelvesAreNot() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val imported = library.importText()
             library.add(first, favorite = false)
@@ -136,10 +136,9 @@ class DownloadsListingTest {
             library.save(first, 1)
             library.save(second, 1)
             library.updateBooksCategory(listOf(second), library.ensureCategory("Private", hidden = true))
-            assertEquals(setOf(imported, first), library.list(hidden = false).map { it.book.key }.toSet())
-            assertEquals(setOf(imported, first, second), library.list(hidden = true).map { it.book.key }.toSet())
-            val local = library.list(opened = setOf(imported)).single { it.book.key == imported }
-            assertTrue(local.chapters!!.isNotEmpty() && local.chapters!!.all { it.state == DOWNLOADED })
+            assertEquals(listOf(first), library.list(hidden = false).map { it.book.key })
+            assertEquals(setOf(first, second), library.list(opened = setOf(imported), hidden = true).map { it.book.key }.toSet())
+            assertTrue("an imported book stays readable", library.book(imported)!!.downloaded.isNotEmpty())
         }
     }
 

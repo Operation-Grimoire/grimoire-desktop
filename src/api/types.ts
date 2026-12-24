@@ -553,7 +553,8 @@ export interface ReaderState {
     localBooks: number;
     readerPreferences: number;
   } | null;
-  bookImportPreview: { title: string; author: string | null; chapterCount: number } | null;
+  /** `inLibrary`: the same file is in the library already. */
+  bookImportPreview: { title: string; author: string | null; chapterCount: number; inLibrary: boolean } | null;
   exportNotice: string | null;
   positionNotice: string | null;
   sources: BrowseSource[];

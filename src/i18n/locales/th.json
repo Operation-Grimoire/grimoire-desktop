@@ -516,6 +516,8 @@
   "library.hiddenInAll": "แสดงที่ซ่อนในแท็บ “ทั้งหมด”",
   "library.lockedInTotals": "นับตอนที่ถูกล็อกในยอดรวม",
   "library.addToLibrary": "เพิ่มลงคลัง",
+  "library.alreadyAdded": "มีอยู่ในคลังของคุณแล้ว",
+  "library.progressKept": "ความคืบหน้าการอ่านของคุณจะยังอยู่",
   "library.emptyTitle": "คลังของคุณยังว่างอยู่",
   "library.browseSources": "เรียกดูแหล่งที่มา",
   "library.noMatches": "ไม่มีหนังสือที่ตรงกัน",

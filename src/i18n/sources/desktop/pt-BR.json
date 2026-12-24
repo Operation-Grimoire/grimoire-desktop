@@ -129,6 +129,8 @@
   "library.displayBadges": "Exibição e selos",
   "library.unreadBadge": "Selo de não lidos",
   "library.tabsTotals": "Abas e totais",
+  "library.alreadyAdded": "Já está na sua biblioteca",
+  "library.progressKept": "Seu progresso de leitura é mantido.",
   "library.noMatches": "Nenhum livro correspondente",
   "library.resumeReading": "Continuar lendo",
   "library.openDetails": "Abrir detalhes",

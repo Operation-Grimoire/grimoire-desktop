@@ -528,6 +528,8 @@
   "library.hiddenInAll": "“सभी” टैब में छिपे हुए दिखाएँ",
   "library.lockedInTotals": "कुल में लॉक अध्याय शामिल करें",
   "library.addToLibrary": "लाइब्रेरी में जोड़ें",
+  "library.alreadyAdded": "पहले से आपकी लाइब्रेरी में है",
+  "library.progressKept": "आपकी पढ़ने की प्रगति बनी रहेगी।",
   "library.emptyTitle": "आपकी लाइब्रेरी खाली है",
   "library.browseSources": "स्रोत ब्राउज़ करें",
   "library.noMatches": "कोई मेल खाती किताब नहीं",

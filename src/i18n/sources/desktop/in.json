@@ -129,6 +129,8 @@
   "library.displayBadges": "Tampilan & lencana",
   "library.unreadBadge": "Lencana belum dibaca",
   "library.tabsTotals": "Tab & total",
+  "library.alreadyAdded": "Sudah ada di pustaka Anda",
+  "library.progressKept": "Progres membaca Anda tetap tersimpan.",
   "library.noMatches": "Tidak ada buku yang cocok",
   "library.resumeReading": "Lanjutkan membaca",
   "library.openDetails": "Buka detail",

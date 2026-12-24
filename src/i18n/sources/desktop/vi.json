@@ -129,6 +129,8 @@
   "library.displayBadges": "Hiển thị và huy hiệu",
   "library.unreadBadge": "Huy hiệu chưa đọc",
   "library.tabsTotals": "Tab và tổng số",
+  "library.alreadyAdded": "Đã có trong thư viện của bạn",
+  "library.progressKept": "Tiến độ đọc của bạn được giữ nguyên.",
   "library.noMatches": "Không có sách phù hợp",
   "library.resumeReading": "Đọc tiếp",
   "library.openDetails": "Mở chi tiết",
