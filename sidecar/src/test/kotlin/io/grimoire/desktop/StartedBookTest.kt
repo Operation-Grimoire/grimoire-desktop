@@ -53,6 +53,7 @@ class StartedBookTest {
         assertTrue(book.copy(readChapters = setOf("/c/1")).isStarted())
         assertTrue(book.copy(resumeChapterUrl = "/c/2").isStarted())
         assertTrue(book.copy(position = ReadPosition("/c/1", 0, 0)).isStarted())
+        assertTrue(book.copy(portableProgress = mapOf("/c/1" to PortableChapterProgress(0.4, 2, 45))).isStarted())
     }
 
     @Test fun historyCarriesTheNumberOfEachChapterTheSourceNumbers() = library { library ->

@@ -129,11 +129,20 @@ test("Browse's source list pins, filters by language and groups the rest", () =>
   // Every multi-language code shares a group.
   assert.deepEqual(
     directory.groups.map((g) => [g.lang, g.sources.map((s) => s.name)]),
-    // Groups sort by label: "English", "Multiple languages".
+    // The app's language leads, then the languages without one: "English", "Multiple languages".
     [
       ["en", ["alpha"]],
       ["multi", ["Multi A", "Multi B", "Unknown"]],
     ],
   );
   assert.equal(directory.hiddenCount, 3);
+});
+
+test("Browse's language groups start with the app's language, then the content languages, then go by label", () => {
+  const source = (name, lang) => ({ sourceId: name, name, lang });
+  const sources = [source("S", "es"), source("M", "all"), source("J", "ja"), source("E", "en"), source("A", "ar")];
+  const order = (contentLanguages) => groupSourcesByLanguage(sources, contentLanguages, []).groups.map((g) => g.lang);
+  assert.deepEqual(order([]), ["en", "ar", "ja", "multi", "es"]);
+  // By label alone, "Multiple languages" would come before "Spanish".
+  assert.deepEqual(order(["ja", "es"]), ["ja", "es", "multi"]);
 });

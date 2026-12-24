@@ -33,7 +33,8 @@ const INTERNAL_ERROR_PATTERNS = [
   /\bat\s+[a-z0-9_$.]+\(/i,
 ];
 
-function formatUserError(err: unknown): string {
+/** What to tell a reader about [err]: its own message, unless that is internal wording such as a class name. */
+export function userError(err: unknown): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
   if (!raw) return t("errors.generic");
   if (/lock poisoned|failed to write to sidecar|closed before replying|exited unexpectedly/i.test(raw)) {
@@ -46,7 +47,7 @@ function formatUserError(err: unknown): string {
 }
 
 function notifyRpcError(err: unknown) {
-  const msg = formatUserError(err);
+  const msg = userError(err);
   if (!msg) return;
   for (const listener of rpcErrorListeners) {
     try {

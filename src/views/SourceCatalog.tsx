@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, Compass, Eye, LayoutGrid, List, Pin, Settings2, TriangleAlert, WifiOff, X } from "lucide-react";
 import type { BrowseMode, BrowseSource, ReaderState } from "../api/types";
-import { coverUrl, rpc } from "../api/client";
+import { coverUrl, rpc, userError } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { CoverCard } from "../components/CoverCard";
@@ -69,13 +69,21 @@ export function SourceCatalog({
   const newError = empty && !state.busy && !waiting ? state.error : null;
   useLayoutEffect(() => {
     if (!newError) return;
-    setFailure({ listing, reason: newError });
+    setFailure({ listing, reason: userError(newError) });
     takeError(newError);
   }, [newError, listing]);
-  useEffect(() => {
-    if (!empty) setFailure(null);
-  }, [empty]);
-  const failed = newError ?? (failure?.listing === listing ? failure.reason : null);
+  // A run that ends without an error loaded the listing, even an empty one, unless it only read the filter choices.
+  const run = useRef<"listing" | "filters" | null>(null);
+  const readingFilters = filters?.status === "LOADING";
+  useLayoutEffect(() => {
+    if (state.busy) {
+      run.current = readingFilters ? "filters" : (run.current ?? "listing");
+      return;
+    }
+    if (!empty || (run.current === "listing" && !state.error)) setFailure(null);
+    run.current = null;
+  }, [state.busy, state.error, readingFilters, empty]);
+  const failed = newError ? userError(newError) : !state.busy && failure?.listing === listing ? failure.reason : null;
 
   useEffect(() => {
     setQueryInput(state.browseQuery);

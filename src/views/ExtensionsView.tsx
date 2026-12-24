@@ -4,7 +4,7 @@ import { MoreHorizontal, Puzzle, SearchX, Settings2, Trash2, X } from "lucide-re
 import type { BrowseSource, ExtensionInstallProgress, ExtensionRow, ReaderState } from "../api/types";
 import { formatPercent } from "../utils/format";
 import { repositoryReview, type RepositoryDraft } from "../utils/repository";
-import { coverUrl, rpc } from "../api/client";
+import { coverUrl, rpc, userError } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { ModalDialog } from "../components/ModalDialog";
@@ -104,7 +104,7 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
   useLayoutEffect(() => {
     if (!awaitingRepo.current || !state.error) return;
     awaitingRepo.current = false;
-    setRepoError(state.error);
+    setRepoError(userError(state.error));
     takeError(state.error);
   }, [state.error]);
   const sendRepo = (method: string, params: Record<string, unknown>) => {

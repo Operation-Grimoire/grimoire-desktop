@@ -5,7 +5,7 @@ const FADE = "32px";
 
 /**
  * One line of tabs that scrolls sideways when it does not fit. A faded edge shows that there is more, the wheel
- * scrolls it, and the pressed tab is always brought into view.
+ * scrolls it, and a newly pressed tab is brought into view.
  */
 export function ScrollStrip({ active, children }: {
   /** Identifies the pressed tab; a change scrolls to it. */
@@ -36,8 +36,9 @@ export function ScrollStrip({ active, children }: {
 
   useLayoutEffect(() => {
     ref.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    measure();
-  }, [active, children, measure]);
+  }, [active]);
+  // The tabs can change while the strip is scrolled elsewhere; only the fades follow that.
+  useLayoutEffect(measure, [children, measure]);
 
   const left = dir === "rtl" ? more.end : more.start;
   const right = dir === "rtl" ? more.start : more.end;

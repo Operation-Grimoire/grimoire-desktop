@@ -113,3 +113,11 @@ test("a right-click menu opens at the pointer: its anchor is outside the animate
   const menu = read("src/components/PointerMenu.tsx");
   assert.match(menu, /createPortal\(\s*<DropdownMenuTrigger[\s\S]*?<\/DropdownMenuTrigger>,\s*document\.body,/);
 });
+
+test("a failure shown on a screen never names a class", async () => {
+  const { userError } = await module("/src/api/client.ts");
+  assert.equal(userError("Royal Road returned HTTP 503"), "Royal Road returned HTTP 503");
+  for (const raw of ["SocketTimeoutException", "java.lang.NullPointerException: null", "ExceptionInInitializerError"]) {
+    assert.equal(userError(raw), "Something went wrong completing that action.");
+  }
+});
