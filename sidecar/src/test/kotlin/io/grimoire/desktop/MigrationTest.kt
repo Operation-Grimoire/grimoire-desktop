@@ -12,15 +12,17 @@ import io.grimoire.reading.NovelKey
 import io.grimoire.reading.encodeChapterContent
 import io.grimoire.reading.storage.PreparedDownload
 import io.grimoire.reading.storage.downloadDigest
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -156,6 +158,40 @@ class MigrationTest {
         assertEquals("nothing else to ask", emptySet<Long>(), optionalCandidates(listOf(books), wholeBook = false))
     }
 
+    /** Installs [wholeBookFixture] beside the source a test loads. */
+    private fun withWholeBooks(library: LocalLibrary): ExtensionManager {
+        val jar = Files.readAllBytes(wholeBookFixture(temp.newFolder().toPath()).resolveSibling("source.jar"))
+        val repo = OFFICIAL_REPOSITORY
+        val manager = ExtensionManager(library, "1.6.0", { _, _ -> jar }, listOf(repo))
+        val catalog = JSONObject().put("format", 1).put("repository", repo.repository).put("sequence", 1).put("libraries", JSONArray())
+            .put("extensions", JSONArray().put(JSONObject().put("pkg", WHOLE).put("name", "Whole Fixture").put("lang", "en")
+                .put("sourceClass", "$WHOLE.WholeSource").put("versionCode", 1).put("versionName", "1.0").put("sourceVersionCode", 1)
+                .put("coreApi", "1.6").put("hostLibraries", JSONArray()).put("file", "whole.jar").put("sha256", sha256(jar))
+                .put("size", jar.size).put("iconUrl", "https://example.invalid/whole.png")))
+        library.extensionWrite { db ->
+            db.execute("UPDATE extension_repositories SET catalog=?, sequence=1, index_sha256=? WHERE repository=?",
+                catalog.toString().toByteArray(), "a".repeat(64), repo.repository)
+        }
+        manager.install(repo.repository, WHOLE)
+        return manager
+    }
+
+    @Test
+    fun aNovelReadByChapterAsksAWholeBookSourceOnlyWhenItIsSelected() = migrating(extensions = ::withWholeBooks) { model, _ ->
+        val books = sourceIdFor(WHOLE)
+        model.startMigration("arcane")
+        val usual = model.searched()
+        assertEquals(setOf(target.sourceId, books), usual.candidates.map { it.sourceId }.toSet())
+        assertEquals(setOf(books), usual.optional)
+        assertEquals(listOf(target.sourceId), usual.results.map { it.source.sourceId })
+
+        model.searchMigrationSources(listOf(books))
+        assertEquals(setOf(target.sourceId, books), model.searched().results.map { it.source.sourceId }.toSet())
+
+        model.startMigration("arcane", sourceIds = setOf(books))
+        assertEquals(listOf(books), model.searched().results.map { it.source.sourceId })
+    }
+
     // ---- What a failure needs ----
 
     @Test
@@ -191,9 +227,9 @@ class MigrationTest {
 
     /** A model on the page of the old copy [from], with [fixture] installed. */
     private fun migrating(fixture: (Path) -> Path = ::listedFixture, challenges: BrowserChallenges? = null, from: NovelKey = old,
-        chapters: List<Chapter> = oldChapters, test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+        chapters: List<Chapter> = oldChapters, extensions: (LocalLibrary) -> ExtensionManager? = { null }, test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
-            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), challenges = challenges)
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), extensions(library), challenges = challenges)
             try {
                 model.load(fixture(temp.newFolder().toPath()))
                 model.await { !it.busy && it.sources.isNotEmpty() }
@@ -239,17 +275,25 @@ class MigrationTest {
     }
 
     @Test
-    fun anAnswerToASearchThatWasReplacedIsDropped() = migrating { model, _ ->
+    fun anAnswerToASearchThatWasReplacedIsDropped() = replacesASearch("slow")
+
+    /** Cancelling does not stop a source that then fails: its failure still arrives. */
+    @Test
+    fun aFailureOfASearchThatWasReplacedIsDropped() = replacesASearch("slow failure")
+
+    private fun replacesASearch(query: String) = migrating { model, _ ->
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         System.getProperties()[SLOW] = arrayOf(entered, release)
         try {
-            model.startMigration("slow")
+            model.startMigration(query)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val replaced = model.migrationJob!!
             model.startMigration("arcane")
             val current = model.searched()
+            assertFalse(replaced.isCompleted)
             release.countDown()
-            delay(200)
+            withTimeout(5_000) { replaced.join() }
             assertEquals(current, model.state.value.migration)
             assertEquals("arcane", current.query)
             assertEquals(listOf("/found"), current.results.single().novels.map { it.url })
@@ -651,10 +695,11 @@ private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directo
                 throw new RuntimeException("Blocked", new CloudflareException("https://example.test/check"));
             }
             if (query.equals("walled")) throw new RuntimeException("Blocked", new CloudflareException("https://example.test/wall"));
-            if (query.equals("slow")) {
+            if (query.startsWith("slow")) {
                 java.util.concurrent.CountDownLatch[] wait = (java.util.concurrent.CountDownLatch[]) System.getProperties().get("$SLOW");
                 wait[0].countDown();
                 try { wait[1].await(); } catch (InterruptedException stopped) { throw new RuntimeException(stopped); }
+                if (query.equals("slow failure")) throw new RuntimeException("Late");
                 return List.of(new Novel("/late", "Late", Language.EN));
             }
             if (query.equals("editions")) return List.of(new Novel("/found", "Found", Language.EN), new Novel("/second", "Found", Language.EN));

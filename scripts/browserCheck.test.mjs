@@ -107,8 +107,9 @@ test("the panel and the browser bridge use the shared verify rules", () => {
   const panel = read("src/components/SourceBrowserPanel.tsx");
   assert.match(panel, /verifyBrowserOptions\(challenge/);
   assert.match(panel, /verifyOutcome\(event, pending\.retryable\)/);
-  // A window opened by a screen that asks again itself is not reported twice.
-  assert.match(panel, /if \(closed\?\.retries\) return;/);
+  // A window opened by a screen that asks again itself is not reported twice, but still settles the notice for a site it covered.
+  assert.match(panel, /\(quiet \|\| closed\?\.purpose === "verify"\) && pending && event\.sites\.includes\(pending\.site\)/);
+  assert.match(panel, /if \(quiet\) return;/);
   assert.doesNotMatch(panel, /sourceBrowser\.savedRetry|sourceBrowser\.savedTryAgain/);
   assert.ok(!("sourceBrowser.savedRetry" in en));
   const bridge = read("src/api/sourceBrowser.ts");

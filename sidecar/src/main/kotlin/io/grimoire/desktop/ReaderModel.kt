@@ -266,7 +266,8 @@ class ReaderModel(
     private var catalogJob: Job? = null
     /** What Browse does once the load in [catalogJob] has stopped; the last request wins. Guarded by [operationLock]. */
     private var afterCatalogJob: (suspend () -> Unit)? = null
-    private var migrationJob: Job? = null
+    internal var migrationJob: Job? = null
+        private set
     private var migrationPreviewJob: Job? = null
     internal var quickViewJob: Job? = null
         private set
