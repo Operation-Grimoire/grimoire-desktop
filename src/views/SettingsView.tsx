@@ -44,11 +44,12 @@ import { BackupSection } from "../components/BackupSection";
 import { CloudAccountSection } from "../components/CloudAccountSection";
 import { ReadAloudSection } from "../components/ReadAloudSection";
 import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "../components/SettingRow";
+import { TaskDetails } from "../components/TaskDetails";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
 import { GuidedToursSection } from "../components/GuidedToursSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useToast } from "../components/Toast";
-import { libraryUpdateSummary, updateScopeSuffix } from "../utils/taskLog";
+import { libraryUpdateResult, updateScopeSuffix } from "../utils/taskLog";
 import { UPDATE_CHANNEL_INFO, UPDATE_CHANNELS, type UpdateChannel } from "../utils/appUpdateChannel";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { AppLanguageSelect } from "../components/AppLanguageSelect";
@@ -905,7 +906,7 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
                 {updateScopeSuffix(lastRun)}
               </span>
             }
-            subtitle={libraryUpdateSummary(lastRun).summary}
+            subtitle={<TaskDetails {...libraryUpdateResult(lastRun)} />}
           >
             <span className="text-meta text-muted-foreground tabular-nums">
               {new Date(lastRun.finishedAt).toLocaleString(lang)}

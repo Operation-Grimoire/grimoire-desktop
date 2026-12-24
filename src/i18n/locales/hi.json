@@ -49,8 +49,6 @@
   "nav.incognitoOffTooltip": "पढ़ने और ब्राउज़िंग का इतिहास रोकें",
   "nav.incognitoOnTooltip": "इस सत्र में इतिहास सेव नहीं हो रहा",
   "nav.offline": "ऑफ़लाइन",
-  "nav.groupRead": "पढ़ें",
-  "nav.groupDiscover": "खोजें",
   "nav.onlineTitle": "ऑनलाइन — ऑफ़लाइन काम करने के लिए क्लिक करें",
   "appUpdate.downloading": "डाउनलोड हो रहा है…",
   "appUpdate.skipVersion": "यह वर्शन छोड़ें",
@@ -60,6 +58,9 @@
   "tasks.downloadingChapters": "अध्याय डाउनलोड हो रहे हैं",
   "tasks.downloadingNew": "नए अध्याय डाउनलोड हो रहे हैं",
   "tasks.updatingLibrary": "लाइब्रेरी अपडेट हो रही है",
+  "tasks.empty": "कोई कार्य नहीं",
+  "tasks.libraryUpdate": "लाइब्रेरी अपडेट",
+  "tasks.backup": "बैकअप",
   "tasks.checkedNovels": {
     "one": "{count} उपन्यास जाँचा गया",
     "other": "{count} उपन्यास जाँचे गए"
@@ -68,6 +69,7 @@
     "one": "{count} नया अध्याय",
     "other": "{count} नए अध्याय"
   },
+  "tasks.noNewChapters": "कोई नया अध्याय नहीं",
   "tasks.warnings": {
     "one": "{count} चेतावनी",
     "other": "{count} चेतावनियाँ"
@@ -76,7 +78,12 @@
     "one": "{count} त्रुटि",
     "other": "{count} त्रुटियाँ"
   },
-  "tasks.backupFailed": "बैकअप विफल",
+  "tasks.cancelled": "रद्द किया गया",
+  "tasks.failed": "विफल",
+  "tasks.novels": {
+    "one": "{count} उपन्यास",
+    "other": "{count} उपन्यास"
+  },
   "tasks.chaptersDownloaded": {
     "one": "{count} अध्याय डाउनलोड हुआ",
     "other": "{count} अध्याय डाउनलोड हुए"

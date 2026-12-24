@@ -53,8 +53,6 @@
   "nav.incognitoOffTooltip": "Приостановить историю чтения и обзора",
   "nav.incognitoOnTooltip": "История в этом сеансе не записывается",
   "nav.offline": "Офлайн",
-  "nav.groupRead": "Чтение",
-  "nav.groupDiscover": "Обзор",
   "nav.onlineTitle": "В сети — нажмите, чтобы работать офлайн",
   "appUpdate.downloading": "Загрузка…",
   "appUpdate.skipVersion": "Пропустить эту версию",
@@ -64,6 +62,9 @@
   "tasks.downloadingChapters": "Загрузка глав",
   "tasks.downloadingNew": "Загрузка новых глав",
   "tasks.updatingLibrary": "Обновление библиотеки",
+  "tasks.empty": "Нет задач",
+  "tasks.libraryUpdate": "Обновление библиотеки",
+  "tasks.backup": "Резервное копирование",
   "tasks.checkedNovels": {
     "one": "Проверена {count} новелла",
     "few": "Проверено {count} новеллы",
@@ -76,6 +77,7 @@
     "many": "{count} новых глав",
     "other": "{count} новой главы"
   },
+  "tasks.noNewChapters": "Нет новых глав",
   "tasks.warnings": {
     "one": "{count} предупреждение",
     "few": "{count} предупреждения",
@@ -88,7 +90,14 @@
     "many": "{count} ошибок",
     "other": "{count} ошибки"
   },
-  "tasks.backupFailed": "Ошибка резервного копирования",
+  "tasks.cancelled": "Отменено",
+  "tasks.failed": "Не удалось",
+  "tasks.novels": {
+    "one": "{count} новелла",
+    "few": "{count} новеллы",
+    "many": "{count} новелл",
+    "other": "{count} новеллы"
+  },
   "tasks.chaptersDownloaded": {
     "one": "{count} глава скачана",
     "few": "{count} главы скачаны",

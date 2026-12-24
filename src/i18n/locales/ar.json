@@ -57,8 +57,6 @@
   "nav.incognitoOffTooltip": "إيقاف سجل القراءة والتصفّح مؤقتًا",
   "nav.incognitoOnTooltip": "لا يُسجَّل السجل في هذه الجلسة",
   "nav.offline": "غير متصل",
-  "nav.groupRead": "القراءة",
-  "nav.groupDiscover": "اكتشاف",
   "nav.onlineTitle": "متصل — انقر للعمل دون اتصال",
   "appUpdate.downloading": "جارٍ التنزيل…",
   "appUpdate.skipVersion": "تخطي هذا الإصدار",
@@ -68,6 +66,9 @@
   "tasks.downloadingChapters": "جارٍ تنزيل الفصول",
   "tasks.downloadingNew": "جارٍ تنزيل الفصول الجديدة",
   "tasks.updatingLibrary": "جارٍ تحديث المكتبة",
+  "tasks.empty": "لا توجد مهام",
+  "tasks.libraryUpdate": "تحديث المكتبة",
+  "tasks.backup": "النسخ الاحتياطي",
   "tasks.checkedNovels": {
     "zero": "تم فحص {count} رواية",
     "one": "تم فحص {count} رواية",
@@ -84,6 +85,7 @@
     "many": "{count} فصلًا جديدًا",
     "other": "{count} فصل جديد"
   },
+  "tasks.noNewChapters": "لا توجد فصول جديدة",
   "tasks.warnings": {
     "zero": "{count} تحذير",
     "one": "{count} تحذير",
@@ -100,7 +102,16 @@
     "many": "{count} خطأً",
     "other": "{count} خطأ"
   },
-  "tasks.backupFailed": "فشل النسخ الاحتياطي",
+  "tasks.cancelled": "تم الإلغاء",
+  "tasks.failed": "فشل",
+  "tasks.novels": {
+    "zero": "{count} رواية",
+    "one": "{count} رواية",
+    "two": "{count} روايتان",
+    "few": "{count} روايات",
+    "many": "{count} روايةً",
+    "other": "{count} رواية"
+  },
   "tasks.chaptersDownloaded": {
     "zero": "تم تنزيل {count} فصل",
     "one": "تم تنزيل {count} فصل",

@@ -49,7 +49,7 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
             const failed = item.status === "FAILED";
             const active = activeIds.includes(item.id);
             return (
-              <li key={item.id} className="flex items-center gap-1">
+              <li key={item.id} className="-me-2 flex items-center gap-1">
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-meta font-medium">{item.chapterTitle}</div>
                   <div className="truncate text-caption text-muted-foreground">{item.bookTitle}</div>
