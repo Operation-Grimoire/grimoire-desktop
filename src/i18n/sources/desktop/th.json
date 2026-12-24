@@ -153,6 +153,12 @@
   "cloud.chooseSync": "เลือกวิธีซิงค์",
   "cloud.notSyncing": "ไม่ได้ซิงค์",
   "cloud.waitingSync": "กำลังรอซิงค์",
+  "cloud.heldTitle": "การเปลี่ยนแปลงของคุณยังไม่ได้ซิงค์",
+  "cloud.heldBody": "บริการซิงค์ขอให้ Grimoire รอก่อน การเปลี่ยนแปลงของคุณบันทึกไว้ในคอมพิวเตอร์เครื่องนี้แล้ว และจะซิงค์เวลาประมาณ {time}",
+  "cloud.heldStatus": "การเปลี่ยนแปลงจากอุปกรณ์อื่นยังคงเข้ามา",
+  "cloud.heldAllTitle": "การซิงค์หยุดชั่วคราว",
+  "cloud.heldAllBody": "บริการซิงค์ขอให้ Grimoire รอก่อน การเปลี่ยนแปลงในคอมพิวเตอร์เครื่องนี้ยังคงอยู่ และจะซิงค์ต่อเวลาประมาณ {time}",
+  "cloud.liveOff": "ขณะนี้การอัปเดตสดปิดอยู่ การเปลี่ยนแปลงจากอุปกรณ์อื่นอาจใช้เวลาหนึ่งนาทีกว่าจะมาถึง",
   "cloud.manage": "จัดการบัญชี",
   "cloud.replace": "แทนที่คลังในเครื่อง",
   "cloud.warning": "คลังในเครื่อง ชั้นหนังสือ และประวัติจะถูกลบก่อนซิงค์ นิยาย {novels} เรื่อง หนังสือที่นำเข้า {imported} เล่ม ไฟล์ต้นฉบับจะยังอยู่",
@@ -242,7 +248,21 @@
   "library.default": "ค่าเริ่มต้น",
   "library.hidden": "ซ่อนอยู่",
   "library.rename": "เปลี่ยนชื่อ",
-  "library.removeTitle": "นำออกจากคลังหรือไม่",
+  "library.removeTitle": "นำ {title} ออกไหม",
+  "library.removeEverywhere": "หนังสือจะถูกนำออกจากคลังในอุปกรณ์ทั้งหมดของคุณ",
+  "library.removeHere": "หนังสือจะถูกนำออกจากคลังของคุณ",
+  "library.removeKeepsFile": "ไฟล์ยังคงอยู่ใน Book Locker ของคุณ",
+  "library.removed": "นำออกจากคลังแล้ว",
+  "library.bulkRemoveTitle": {
+    "other": "นำนิยาย {count} เรื่องออกจากคลังไหม"
+  },
+  "library.bulkRemoveImported": "หนังสือที่นำเข้า: {count} เล่ม",
+  "library.bulkRemoveEverywhere": "ทั้งหมดจะถูกนำออกจากคลังในอุปกรณ์ทั้งหมดของคุณ",
+  "library.bulkRemoveHere": "ทั้งหมดจะถูกนำออกจากคลังของคุณ",
+  "library.bulkRemoveKeepsFiles": "ไฟล์ใน Book Locker ของคุณยังคงอยู่ที่นั่น",
+  "library.removedBooks": {
+    "other": "นำออกแล้ว {count} เรื่อง"
+  },
   "library.markedRead": {
     "other": "ทำเครื่องหมายว่าอ่านแล้ว {count} เล่ม"
   },

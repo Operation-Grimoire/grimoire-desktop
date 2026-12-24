@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { openExternalUrl, rpc } from "../api/client";
 import { currentLang, useI18n } from "../i18n";
-import { cloudAlerts, cloudNeedsManaging, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
+import { cloudAlerts, cloudLiveOff, cloudNeedsManaging, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
 import { bookLockerUsage, formatBytes } from "../utils/bookLocker";
 import { isolateLtr } from "../utils/format";
 import { ModalDialog } from "./ModalDialog";
@@ -16,7 +17,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
   const [replacing, setReplacing] = useState<string>();
   const mismatch = account.accountMismatch;
   const lang = currentLang();
-  const alerts = cloudAlerts(account, offline, t);
+  const alerts = cloudAlerts(account, offline, t, lang);
   const managePrimary = cloudNeedsManaging(account, offline);
   const usage = account.email ? bookLockerUsage(account.bookLocker) : null;
   const size = (bytes: number) => isolateLtr(formatBytes(bytes, lang));
@@ -37,9 +38,13 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
     <SettingsPage title={t("cloud.title")}>
       {alerts.length > 0 && (
         <div className="mt-4 flex flex-col gap-2 text-body">
-          {alerts.map(({ title, body }) => (
-            <div key={title} role="alert" className="rounded-control bg-destructive-soft px-3 py-2">
-              <p className="font-medium text-destructive">{title}</p>
+          {alerts.map(({ title, body, notice }) => (
+            <div
+              key={title}
+              role={notice ? "status" : "alert"}
+              className={cn("rounded-control px-3 py-2", notice ? "bg-highlight" : "bg-destructive-soft")}
+            >
+              <p className={cn("font-medium", notice ? "text-foreground" : "text-destructive")}>{title}</p>
               {body && <p className="text-muted-foreground">{body}</p>}
             </div>
           ))}
@@ -63,7 +68,15 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               </Button>
             </div>
           </SettingRow>
-          <SettingRow title={t("cloud.sync")} subtitle={<span role="status">{cloudStatus(account, offline, lang, t)}</span>}>
+          <SettingRow
+            title={t("cloud.sync")}
+            subtitle={
+              <>
+                <span role="status">{cloudStatus(account, offline, lang, t)}</span>
+                {cloudLiveOff(account, offline) && <span className="mt-0.5 block">{t("cloud.liveOff")}</span>}
+              </>
+            }
+          >
             <Button
               variant={managePrimary ? "secondary" : "primary"}
               disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}

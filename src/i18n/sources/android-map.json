@@ -105,6 +105,7 @@
   ],
   "common.today": "common_today",
   "common.tryAgain": "action_try_again",
+  "common.undo": "action_undo",
   "common.update": "action_update",
   "common.yesterday": "common_yesterday",
   "controls.restore": "action_restore",
@@ -112,6 +113,10 @@
   "detail.addToLibrary": "novel_action_add_to_library",
   "detail.chapterNumber": "novel_jump_chapter_number",
   "detail.chapters": "novel_chapters_title",
+  "detail.continueNamed": [
+    "novel_continue_named",
+    "name"
+  ],
   "detail.deleteAllDownloads": "novel_download_delete_all",
   "detail.deleteDownload": "downloads_delete_download",
   "detail.downloading": "novel_downloading",
@@ -129,6 +134,10 @@
   "detail.markUnread": "novel_mark_unread",
   "detail.scrollToTop": "action_scroll_to_top",
   "detail.showLess": "nu_show_less",
+  "detail.startNamed": [
+    "novel_start_named",
+    "name"
+  ],
   "detail.startReading": "tour_step_novel_read_title",
   "detail.unknown": "library_status_unknown",
   "detail.yourRating": "novel_your_rating",

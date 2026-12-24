@@ -426,18 +426,33 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
     /**
      * A chapter's content: its first heading is left out when it says the title. [illustration]
      * turns an image path into content, or null when the archive has no image there.
+     *
+     * White space reads as in a browser: a run of it, line breaks of the file too, is one space, also
+     * across tags. Only `<br>` breaks a line, `&nbsp;` stays, and `<pre>` keeps what it holds. Versions
+     * before that kept every line break of the file, which [wrapped] still does, to know their content again.
      */
-    fun pages(doc: org.jsoup.nodes.Document, heading: Element?, title: String, entry: String,
+    fun pages(doc: org.jsoup.nodes.Document, heading: Element?, title: String, entry: String, wrapped: Boolean = false,
               illustration: (String) -> PageContent?): List<PageContent> {
         val content = mutableListOf<PageContent>()
         val paragraph = StringBuilder()
+        var preformatted = 0
+        fun append(text: String) {
+            if (wrapped || preformatted > 0) {
+                paragraph.append(text)
+                return
+            }
+            for (char in text) {
+                if (char !in HTML_SPACE) paragraph.append(char)
+                else if (paragraph.isNotEmpty() && paragraph.last() != ' ' && paragraph.last() != '\n') paragraph.append(' ')
+            }
+        }
         fun flushParagraph() {
             paragraph.toString().trim().takeIf(String::isNotBlank)?.let { content += PageContent.Text(it) }
             paragraph.clear()
         }
         NodeTraversor.filter(object : NodeFilter {
             override fun head(node: Node, depth: Int): FilterResult {
-                if (node is TextNode) paragraph.append(node.wholeText)
+                if (node is TextNode) append(node.wholeText)
                 if (node !is Element) return FilterResult.CONTINUE
                 if (node === heading && node.text() == title && content.isEmpty() && paragraph.isBlank() &&
                     node.selectFirst("img") == null) {
@@ -445,7 +460,11 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
                 }
                 if (node.isBlock) flushParagraph()
                 when (node.normalName()) {
-                    "br" -> paragraph.append('\n')
+                    "pre" -> preformatted++
+                    "br" -> {
+                        if (!wrapped && preformatted == 0 && paragraph.endsWith(' ')) paragraph.setLength(paragraph.length - 1)
+                        paragraph.append('\n')
+                    }
                     "img" -> archivePath(entry, node.attr("src"))?.let(illustration)?.let {
                         flushParagraph()
                         content += it
@@ -457,6 +476,7 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
 
             override fun tail(node: Node, depth: Int): FilterResult {
                 if (node is Element && node.isBlock) flushParagraph()
+                if (node is Element && node.normalName() == "pre") preformatted--
                 return FilterResult.CONTINUE
             }
         }, doc.body())
@@ -492,8 +512,7 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
         }
         val legacyTitle = titleFrom(legacyTitles[entry])
         // The same images, so each is already inlined and counted.
-        val legacyContent = if (legacyTitle == title) content
-            else pages(doc, heading, legacyTitle, entry) { path -> inlineImages[path]?.let { PageContent.Image(it) } }
+        val legacyContent = pages(doc, heading, legacyTitle, entry, wrapped = true) { path -> inlineImages[path]?.let { PageContent.Image(it) } }
         legacyReadable[entry] = legacyContent.readable()
         val chapter = content.takeIf { it.readable() }?.let {
             ImportedChapter(title, it, toc[entry]?.target ?: SyncIds.normalizeEpubChapterHref(archiveHref(rootFile), item.attr("href")), legacyContent.takeIf { old -> old != content })
@@ -511,6 +530,9 @@ private fun readEpub(path: Path, url: String, fallback: String): Triple<Novel, L
         numbering,
     )
 }
+
+/** What HTML collapses. A no-break space is not among it. */
+private const val HTML_SPACE = " \t\r\n\u000C"
 
 private class TocEntry(val label: String, val target: String)
 

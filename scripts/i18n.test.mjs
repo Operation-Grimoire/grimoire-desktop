@@ -247,6 +247,17 @@ test("every chapter-list empty state string is translated in every language", ()
   }
 });
 
+test("removing novels and what sync waits for are translated in every language", () => {
+  const keys = Object.keys(en).filter((k) =>
+    /^(library\.(remove|bulkRemove)|cloud\.(held|liveOff))|^detail\.(continue|start)Named$|^common\.undo$/.test(k),
+  );
+  assert.ok(keys.length >= 18, `${keys.length} keys`);
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    assert.deepEqual(keys.filter((k) => !catalog[k]), [], code);
+  }
+});
+
 test("the novel page's sort menu is translated in every language", () => {
   const keys = ["detail.sortChapters", "detail.sortNumber", "detail.sortDate", "library.ascending", "library.descending"];
   for (const code of TRANSLATED) {

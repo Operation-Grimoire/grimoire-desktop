@@ -33,6 +33,7 @@ export function BrowseView({ state, coverBaseUrl }: { state: ReaderState; coverB
           coverBaseUrl={coverBaseUrl}
           libraryKeys={libraryKeys}
           busy={state.busy}
+          cloud={state.cloud}
         />
       )}
     </div>

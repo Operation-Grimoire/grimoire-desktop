@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
@@ -16,6 +17,10 @@ use std::os::windows::process::CommandExt;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 const MAX_STDERR_LINES: usize = 24;
+
+/// How long the engine gets to stop by itself. It sends what was read last for four seconds at most
+/// (`DesktopSync.finish`), then waits for a sync under way and closes the library.
+const SHUTDOWN_WAIT: Duration = Duration::from_secs(7);
 
 /// What points the sidecar at a sync service on this computer (`LocalSyncAccount`). Debug builds only.
 const LOCAL_SYNC_ENV: [&str; 3] = [
@@ -292,7 +297,7 @@ impl SidecarManager {
                     && reader_mgr.generation.load(Ordering::SeqCst) == my_gen
                 {
                     // Give stderr reader a brief moment to capture the final exception line.
-                    std::thread::sleep(std::time::Duration::from_millis(80));
+                    std::thread::sleep(Duration::from_millis(80));
                     if reader_mgr.generation.load(Ordering::SeqCst) != my_gen {
                         return;
                     }
@@ -388,7 +393,7 @@ impl SidecarManager {
             }
         }
         let seconds = if method.starts_with("elevenLabs") { 100 } else { 30 };
-        match tokio::time::timeout(std::time::Duration::from_secs(seconds), rx).await {
+        match tokio::time::timeout(Duration::from_secs(seconds), rx).await {
             Ok(Ok(res)) => res,
             Ok(Err(_)) => Err("Grimoire engine closed before replying".into()),
             Err(_) => {
@@ -409,6 +414,7 @@ impl SidecarManager {
         }
     }
 
+    /// Stops the engine and waits for it. Without one running it returns at once.
     pub fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
         if let Ok(mut guard) = self.stdin.lock() {
@@ -419,14 +425,9 @@ impl SidecarManager {
         }
         if let Ok(mut guard) = self.child.lock() {
             if let Some(mut child) = guard.take() {
-                for _ in 0..30 {
-                    if let Ok(Some(_)) = child.try_wait() {
-                        return;
-                    }
-                    std::thread::sleep(std::time::Duration::from_millis(50));
+                if !exits_within(&mut child, SHUTDOWN_WAIT) {
+                    eprintln!("[sidecar] did not stop in time");
                 }
-                let _ = child.kill();
-                let _ = child.wait();
             }
         }
     }
@@ -443,6 +444,20 @@ fn java_command(java_bin: &Path, classpath: &str) -> Command {
     let mut cmd = Command::new(java_bin);
     cmd.args(JVM_OPTIONS).arg("-cp").arg(classpath).arg("io.grimoire.desktop.DaemonMainKt");
     cmd
+}
+
+/// Waits for `child` to exit and returns true, or kills it after `limit`.
+fn exits_within(child: &mut Child, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+    while Instant::now() < until {
+        if let Ok(Some(_)) = child.try_wait() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 fn resolve_java_bin(resource_dir: Option<&PathBuf>) -> PathBuf {
@@ -538,5 +553,27 @@ mod tests {
         }
         assert_eq!(args[main - 2..main], ["-cp", "lib/*"]);
         assert_eq!(args.len(), main + 1);
+    }
+
+    #[cfg(unix)]
+    fn sleeping(seconds: &str) -> Child {
+        Command::new("sleep").arg(seconds).spawn().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_is_still_sending_is_waited_for() {
+        let mut child = sleeping("0.3");
+        let began = Instant::now();
+        assert!(exits_within(&mut child, SHUTDOWN_WAIT));
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_engine_that_hangs_is_stopped() {
+        let mut child = sleeping("60");
+        assert!(!exits_within(&mut child, Duration::from_millis(200)));
+        assert!(matches!(child.try_wait(), Ok(Some(_))));
     }
 }

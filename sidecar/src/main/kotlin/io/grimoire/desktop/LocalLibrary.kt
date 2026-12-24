@@ -7,14 +7,19 @@ import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.*
 import io.grimoire.reading.storage.*
 import io.grimoire.reading.state.*
+import io.grimoire.reading.anchor.AnchorPosition
+import io.grimoire.reading.anchor.AnchorPrecision
+import io.grimoire.reading.anchor.AnchorResolution
 import io.grimoire.reading.anchor.CanonicalDocument
 import io.grimoire.reading.anchor.ReadingAnchor
+import io.grimoire.reading.anchor.resolveReadingAnchor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.io.Closeable
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
@@ -34,11 +39,15 @@ private const val DOWNLOADS_FIRST = "download_queue_first"
 private const val TXT_SPLIT = "txt_split"
 private const val TXT_SPLIT_VERSION = "android-1"
 
+/** How the text of imported EPUBs treats white space; see [LocalLibrary.rewrapEpubBooks]. */
+private const val EPUB_TEXT = "epub_text"
+private const val EPUB_TEXT_VERSION = "collapsed-1"
+
 /**
- * Coarse reading-progress threshold for syncing in-chapter scroll fraction: avoids per-pixel
- * sync churn while always capturing top (0.0) and bottom (1.0) boundaries.
+ * How far in-chapter progress has to move to count for sync: one point of a hundred. Less is a scroll
+ * that settles, and top (0.0) and bottom (1.0) always count. Sync decides how often it goes out.
  */
-internal const val PROGRESS_SYNC_DELTA = 0.05
+internal const val PROGRESS_SYNC_DELTA = 0.01
 
 /**
  * Normalizes a chapter reading fraction into `0.0..1.0` matching Android's `Float` wire
@@ -82,6 +91,8 @@ data class SavedBook(
     val chapterSortOrder: ChapterSort = ChapterSort.NUMBER_ASC,
     val overrides: NovelOverrides = NovelOverrides(),
     val readChapters: Set<String> = emptySet(),
+    /** When each chapter that was ever read was read first, in epoch milliseconds. */
+    val firstReadAt: Map<String, Long> = emptyMap(),
     /** Restored from a backup that lists only chapters with reading state; the next refresh completes it. */
     val chaptersIncomplete: Boolean = false,
     val alerts: NewChapterAlerts = NewChapterAlerts(),
@@ -103,14 +114,41 @@ internal fun SavedBook.resumeChapter(): Chapter? =
         ?: chapters.find { it.url == position?.chapterUrl && !it.locked }
         ?: readingOrder(chapters).firstOrNull { !it.locked && it.url !in readChapters }
 
+/** A chapter opened again this long after it was first read, in milliseconds, is being read again. */
+private const val REREAD_AFTER_COMPLETION_MS = 1_000L
+
+/**
+ * The chapter that Continue opens. It is Android's rule (`selectContinueChapter` in
+ * Operation-Grimoire/grimoire `app/.../data/reading/ContinueChapter.kt`):
+ * - the chapter read last, while it is unread, or half way through once more after it was read;
+ * - else the next unread one after it, so a chapter that was finished or marked read is behind;
+ * - else the first unread one, the last one that is not locked, or the last one.
+ *
+ * [resumeChapter] is where the book was read last, whether that chapter is finished or not.
+ */
+internal fun SavedBook.continueChapter(): Chapter? {
+    val sorted = readingOrder(chapters)
+    fun unread(chapter: Chapter) = !chapter.locked && chapter.url !in readChapters
+    val at = (resumeChapterUrl ?: position?.chapterUrl)?.let { url -> sorted.indexOfFirst { it.url == url } } ?: -1
+    val last = sorted.getOrNull(at)?.takeUnless { it.locked }
+    if (last != null) {
+        if (unread(last)) return last
+        val read = firstReadAt[last.url]
+        val progress = portableProgress[last.url]?.fraction ?: 0.0
+        if (read != null && lastReadAt >= read + REREAD_AFTER_COMPLETION_MS && progress > 0 && progress < 1) return last
+        sorted.drop(at + 1).firstOrNull(::unread)?.let { return it }
+    }
+    return sorted.firstOrNull(::unread) ?: sorted.lastOrNull { !it.locked } ?: sorted.lastOrNull()
+}
+
 /** Whether any chapter was ever opened or read, here or on a synced device: [resumeChapter] also names one before that. */
 internal fun SavedBook.isStarted(): Boolean =
     readChapters.isNotEmpty() || position != null || resumeChapterUrl != null || portableProgress.isNotEmpty()
 
 /** Desktop facade; SQL owns committed state, pending positions stay off the UI's disk path. */
-class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageCheckpoint) -> Unit) : Closeable {
-    constructor(directory: Path) : this(directory, {})
-    private val database = DesktopDatabase(directory, checkpoint)
+class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, checkpoint: (StorageCheckpoint) -> Unit) : Closeable {
+    constructor(directory: Path) : this(directory, checkpoint = {})
+    private val database = DesktopDatabase(directory, checkpoint, leaseWait)
     private val db get() = database.connection
     private val owner = UUID.randomUUID().toString()
     private val pendingPositions = linkedMapOf<NovelKey, ReadPosition>()
@@ -134,11 +172,15 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         val key = NovelKey(row.getLong(1), row.getString(2))
         val downloaded = db.query("SELECT chapter_url FROM contents WHERE source_id=? AND novel_url=? AND has_content=1",
             key.sourceId, key.url) { it.getString(1) }
-        val readChapters = db.query("SELECT chapter_url, state FROM reading_states WHERE source_id=? AND novel_url=?",
+        val states = db.query("SELECT chapter_url, state FROM reading_states WHERE source_id=? AND novel_url=?",
             key.sourceId, key.url) { r ->
-            r.getString(1) to runCatching { decodeReadingStateRecord(r.getString(2)).value.status == ReadStatus.READ }.getOrDefault(false)
-        }.filter { it.second }.mapTo(LinkedHashSet()) { it.first }
-        return readBookRow(row, downloaded).let { it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters) }
+            r.getString(1) to runCatching { decodeReadingStateRecord(r.getString(2)).value }.getOrNull()
+        }
+        val readChapters = states.filter { it.second?.status == ReadStatus.READ }.mapTo(LinkedHashSet()) { it.first }
+        val firstReadAt = states.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
+        return readBookRow(row, downloaded).let {
+            it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters, firstReadAt = firstReadAt)
+        }
     }
     private fun refresh(): List<SavedBook> = readBooks().also { positionBooks = it.associateBy { b -> b.key } }
     private val writeCount = MutableStateFlow(0L)
@@ -181,7 +223,11 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
     /** What the sync triggers noted since the last sync transaction, or null when that is nothing. */
     @Synchronized internal fun localChange(): LocalChange? {
         database.verifyMarker()
-        val edits = db.query("SELECT NOT (kind IN ('chapter', 'resume') OR field IN ('chapters', 'backfill')) FROM sync_changes GROUP BY 1") { it.getBoolean(1) }
+        // A chapter the user marked by a command is an edit. Its note is made as the command is, not later by reading.
+        val edits = db.query("""SELECT NOT (kind IN ('chapter', 'resume') OR field IN ('chapters', 'backfill'))
+            OR (kind = 'chapter' AND field = 'read' AND EXISTS (SELECT 1 FROM sync_read_requests r WHERE r.source_id = c.source_id
+                AND r.novel_url = c.novel_url AND r.chapter_url = c.chapter_url AND r.at >= c.at - 1000))
+            FROM sync_changes c GROUP BY 1""") { it.getBoolean(1) }
         return when {
             edits.isEmpty() -> null
             true in edits -> LocalChange.EDIT
@@ -623,6 +669,85 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return changed
     }
 
+    /**
+     * EPUBs imported before the parser read white space as a browser does hold every line break of their
+     * file. Once, each one whose original is here takes the text its file gives now. Only the white space
+     * of a chapter changes: a book whose chapters are named otherwise, and a chapter that holds anything
+     * else than its file gives, stay as they are. Read state, progress and the place in each chapter stay.
+     *
+     * It reads each file whole, so it runs beside the app and not before it. A book that [open] names is
+     * left for the next start, and so is one whose file could not be read just now. A damaged file stays
+     * damaged and is not tried again. Returns how many books changed.
+     */
+    internal fun rewrapEpubBooks(
+        /** Takes the kind of a failure, never a title or a path. */
+        log: (String) -> Unit = { System.err.println("Reading an EPUB again failed ($it)") },
+        parse: (Path) -> ImportedBook = { parseLocalBook(it) },
+        open: () -> NovelKey? = { null },
+    ): Int {
+        val urls = synchronized(this) {
+            if (closed || setting(EPUB_TEXT) == EPUB_TEXT_VERSION) return 0
+            db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'epub:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
+                it.getString(1)
+            }
+        }
+        var changed = 0
+        var left = false
+        for (url in urls) {
+            val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+            val original = importedOriginal(key) ?: continue
+            val imported = try {
+                parse(original).also { require(it.novel.url == url) { "The kept file is not the one that was imported" } }
+            } catch (failure: Throwable) {
+                log(failure.javaClass.simpleName)
+                // The parser reports a damaged file as an illegal argument. The rest may go better another time.
+                if (failure is IOException || failure is Error) left = true
+                continue
+            }
+            synchronized(this) {
+                if (closed) return changed
+                if (open() == key) left = true
+                else if (write { rewrap(key, imported) }) changed++
+            }
+        }
+        if (!left) synchronized(this) { if (!closed) write { setSetting(EPUB_TEXT, EPUB_TEXT_VERSION) } }
+        return changed
+    }
+
+    /** [rewrapEpubBooks] for one book. Callers hold a transaction. */
+    private fun rewrap(key: NovelKey, imported: ImportedBook): Boolean {
+        val chapters = imported.chapterList()
+        if (book(key)?.chapters?.map { it.url } != chapters.map { it.url }) return false
+        var changed = false
+        chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
+            val stored = content(ChapterKey(key, chapter.url))?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent) ?: return@forEach
+            val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
+            if (stored.map { it.content } == parsed.content || !sameWords(stored, pages)) return@forEach
+            putSourceEpubContent(key, chapter, parsed)
+            changed = true
+        }
+        return changed
+    }
+
+    /**
+     * The place saved in [key] is a paragraph of the text it had, by that text. When the text is about to
+     * change in its white space only, the place moves to the same paragraph of the new one.
+     */
+    private fun moveCheckpoint(key: ChapterKey, pages: List<NovelPage>) {
+        val state = checkpointState(key) ?: return
+        val anchor = state.anchor ?: return
+        val stored = content(key)?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent) ?: return
+        if (stored == pages || !sameWords(stored, pages)) return
+        if (resolveReadingAnchor(anchor, CanonicalDocument.fromPages(key, stored)) !is AnchorResolution.Exact) return
+        val document = CanonicalDocument.fromPages(key, pages)
+        val position = when (val old = anchor.position) {
+            is AnchorPosition.Block -> old.copy(fingerprint = document.blockFingerprint(old.ordinal), textOffset = 0,
+                precision = AnchorPrecision.BLOCK_START)
+            else -> old
+        }
+        putCheckpoint(state.copy(anchor = anchor.copy(logicalRevision = document.logicalRevision, position = position)))
+    }
+
     /** Content-addressed, so a file already there is the same file. Written whole or not at all. */
     private fun keepOriginal(imported: ImportedBook) {
         val target = importedOriginals.resolve("${imported.sha256}.${imported.format}")
@@ -718,6 +843,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             val stored = book(key)
             if (stored != null) {
                 upgradeNumberedChapters(stored, imported)
+                if (imported.format == "epub") rewrap(key, imported)
                 val old = checkNotNull(book(key))
                 // A book imported before the description was read takes it now.
                 val novel = if (old.novel.description.isNullOrBlank()) old.novel.copy(description = imported.novel.description) else old.novel
@@ -824,6 +950,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     private fun putSourceEpubContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
         val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
+        moveCheckpoint(ChapterKey(key, chapter.url), pages)
         val payload = encodeChapterContent(pages)
         db.execute("""INSERT INTO contents
             (source_id,novel_url,chapter_url,has_content,content,content_version,digest,revision,word_count)
@@ -1132,6 +1259,19 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         return book(key)
     }
 
+    /** Takes [keys] out of the library, all or none. What each novel has here stays, for [restoreToLibrary] or a later add. */
+    @Synchronized internal fun removeFromLibrary(keys: Collection<NovelKey>) = setMemberships(keys, false)
+
+    /** Puts [keys] back as they were when [removeFromLibrary] took them: one with no shelf gets no default one. */
+    @Synchronized internal fun restoreToLibrary(keys: Collection<NovelKey>) = setMemberships(keys, true)
+
+    private fun setMemberships(keys: Collection<NovelKey>, favorite: Boolean) {
+        write {
+            for (key in keys.distinct()) db.putBook(checkNotNull(book(key)) { "Novel is no longer stored" }.copy(favorite = favorite))
+        }
+        keys.forEach(::book)
+    }
+
     private fun defaultCategoryId(): Long? =
         db.query("SELECT id FROM categories WHERE is_default=1 AND is_hidden=0 ORDER BY sort_order ASC, id ASC LIMIT 1") {
             it.getLong(1)
@@ -1418,10 +1558,21 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
      * Marks many chapters read or unread in one transaction: all of them, or none. Each chapter takes the steps
      * of a single explicit command, so reading state and what sync notes are the same as for one at a time.
      * A chapter its novel does not list is skipped.
+     *
+     * [asked] are the chapters the command was about, also those that were as asked already: a mark another
+     * device made before now and sends later does not undo it.
      */
-    @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long, beforeCommit: () -> Unit = {}) {
-        if (closed || chapters.isEmpty()) return
+    @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
+        asked: Collection<ChapterKey> = chapters, beforeCommit: () -> Unit = {}) {
+        if (closed || chapters.isEmpty() && asked.isEmpty()) return
         write(beforeCommit) {
+            if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
+                val listed = book(novel)?.takeIf { it.favorite }?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
+                keys.filter { it.url in listed }.forEach { key ->
+                    db.execute("INSERT OR REPLACE INTO sync_read_requests VALUES(?,?,?,?,?)",
+                        novel.sourceId, novel.url, key.url, if (read) 1 else 0, now)
+                }
+            }
             chapters.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
                 val listed = book(novel)?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
                 keys.filter { it.url in listed }.forEach { key ->
@@ -1970,4 +2121,10 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             DownloadReceipt(key, it, revision, digest!!, version.toInt(), wordCount)
         }
     }
+}
+
+/** Whether two texts of a chapter differ in nothing but white space, paragraph by paragraph. */
+internal fun sameWords(one: List<NovelPage>, other: List<NovelPage>): Boolean {
+    fun words(content: PageContent) = if (content is PageContent.Text) content.copy(text = content.text.filterNot(Char::isWhitespace)) else content
+    return one.size == other.size && one.indices.all { words(one[it].content) == words(other[it].content) }
 }

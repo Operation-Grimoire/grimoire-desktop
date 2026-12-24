@@ -160,6 +160,12 @@
   "cloud.chooseSync": "Synchronisierung wählen",
   "cloud.notSyncing": "Wird nicht synchronisiert",
   "cloud.waitingSync": "Wartet auf Synchronisierung",
+  "cloud.heldTitle": "Deine Änderungen sind noch nicht synchronisiert",
+  "cloud.heldBody": "Der Synchronisierungsdienst hat Grimoire gebeten zu warten. Deine Änderungen sind auf diesem Computer gespeichert und werden gegen {time} synchronisiert.",
+  "cloud.heldStatus": "Änderungen von anderen Geräten kommen weiterhin an",
+  "cloud.heldAllTitle": "Die Synchronisierung ist pausiert",
+  "cloud.heldAllBody": "Der Synchronisierungsdienst hat Grimoire gebeten zu warten. Änderungen auf diesem Computer bleiben erhalten, und die Synchronisierung geht gegen {time} weiter.",
+  "cloud.liveOff": "Live-Aktualisierungen sind gerade aus. Änderungen von anderen Geräten können eine Minute brauchen.",
   "cloud.manage": "Konto verwalten",
   "cloud.replace": "Lokale Bibliothek ersetzen",
   "cloud.warning": "Vor der Synchronisierung werden Bibliothek, Regale und Verlauf gelöscht. Romane: {novels}. Importierte Bücher: {imported}. Originaldateien bleiben erhalten.",
@@ -249,7 +255,23 @@
   "library.default": "Standard",
   "library.hidden": "Ausgeblendet",
   "library.rename": "Umbenennen",
-  "library.removeTitle": "Aus der Bibliothek entfernen?",
+  "library.removeTitle": "{title} entfernen?",
+  "library.removeEverywhere": "Das Buch wird auf allen deinen Geräten aus deiner Bibliothek entfernt.",
+  "library.removeHere": "Das Buch wird aus deiner Bibliothek entfernt.",
+  "library.removeKeepsFile": "Die Datei bleibt in deinem Book Locker.",
+  "library.removed": "Aus Bibliothek entfernt",
+  "library.bulkRemoveTitle": {
+    "one": "{count} Roman aus der Bibliothek entfernen?",
+    "other": "{count} Romane aus der Bibliothek entfernen?"
+  },
+  "library.bulkRemoveImported": "Importierte Bücher: {count}.",
+  "library.bulkRemoveEverywhere": "Sie werden auf allen deinen Geräten aus deiner Bibliothek entfernt.",
+  "library.bulkRemoveHere": "Sie werden aus deiner Bibliothek entfernt.",
+  "library.bulkRemoveKeepsFiles": "Dateien in deinem Book Locker bleiben dort.",
+  "library.removedBooks": {
+    "one": "{count} Roman entfernt",
+    "other": "{count} Romane entfernt"
+  },
   "library.markedRead": {
     "one": "{count} Buch als gelesen markiert",
     "other": "{count} Bücher als gelesen markiert"

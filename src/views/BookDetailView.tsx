@@ -25,12 +25,15 @@ import { OptionSelect } from "../components/OptionSelect";
 import { PointerMenu } from "../components/PointerMenu";
 import { pageColumn, pageScroll, textAction, textField } from "../components/page";
 import { useToast } from "../components/Toast";
+import { useLibraryRemoval } from "../components/useLibraryRemoval";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
 import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, matchesChapter } from "../utils/chapterRows";
 import { asksToSignIn, chapterFailureAction, chapterListEmpty, keptListIssue, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
 import { formatChapterNumber, formatCount, formatProgress } from "../utils/format";
+import { removalBook } from "../utils/libraryRemoval";
+import { readButtonLabel } from "../utils/readButton";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -81,6 +84,7 @@ export function BookDetailView({
   const book = state.book;
   const { t, lang } = useI18n();
   const { showToast } = useToast();
+  const removal = useLibraryRemoval(state.cloud);
   const [desktopPrefs] = useDesktopPrefs();
   const chapterDate = useMemo(
     () => new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }),
@@ -323,19 +327,11 @@ export function BookDetailView({
     ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB")
     : sourceInfo?.name ?? (syncedSourceName ? t("detail.sourceNotInstalled", { source: syncedSourceName }) : t("detail.sourceUninstalled"));
   const cover = coverUrl(coverBaseUrl, book.novel.thumbnailUrl);
-  const resumeChapter = orderedChapters.find((c) => c.url === book.resumeChapterUrl && !c.locked);
-  const startChapter =
-    resumeChapter ??
-    orderedChapters.find((c) => !c.locked && !c.read) ??
-    orderedChapters.find((c) => !c.locked);
+  // The engine names a first chapter to open for a novel that was never opened too.
+  const startChapter = orderedChapters.find((c) => c.url === book.continueChapterUrl && !c.locked);
   const canReadTarget =
     startChapter != null && (!state.offline || Boolean(startChapter.downloaded));
-  // The engine names a first chapter to open for a novel that was never opened too.
-  const readLabel = !book.started
-    ? t("detail.startReading")
-    : startChapter && startChapter.chapterNumber > 0
-      ? t("detail.continueChapter", { number: formatChapterNumber(startChapter.chapterNumber, lang) })
-      : t("detail.continueReading");
+  const readLabel = readButtonLabel(startChapter, { started: book.started, imported: isLocal, lang }, t);
   const webPage = isLocal ? null : sourcePage(book.webUrl, sourceInfo, book.novel.title);
   const webWindow = webPage?.browser;
   const openWebWindow = () => {
@@ -729,10 +725,11 @@ export function BookDetailView({
                     <Button
                       variant="primary"
                       size="lg"
+                      className="max-w-full"
                       disabled={!canReadTarget}
                       onClick={() => rpc("read", { chapterUrl: startChapter.url })}
                     >
-                      {readLabel}
+                      <span className="truncate">{readLabel}</span>
                     </Button>
                   )}
 
@@ -768,7 +765,7 @@ export function BookDetailView({
                             <DropdownMenuSeparator />
                           </>
                         )}
-                        <DropdownMenuItem variant="destructive" onSelect={() => rpc("favorite")}>
+                        <DropdownMenuItem variant="destructive" onSelect={() => removal.remove([removalBook(book)])}>
                           {t("library.removeFromLibrary")}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
@@ -982,7 +979,7 @@ export function BookDetailView({
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               disabled={unreadReadableUrls.length === 0}
-                              onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, read: true })}
+                              onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, askedUrls: allReadableUrls, read: true })}
                             >
                               {t("detail.markAllRead")}
                             </DropdownMenuItem>
@@ -1379,6 +1376,8 @@ export function BookDetailView({
           </div>
         </ModalDialog>
       )}
+
+      {removal.dialog}
 
       {confirmDeleteUrls && (
         <ConfirmDialog

@@ -95,6 +95,14 @@ import io.grimoire.reading.sync.NovelOverrides as SyncOverrides
  *   only says where new books go on this computer, so that category syncs like any other and the
  *   flag itself stays here. A category another device hides loses the flag, as one hidden here does.
  *
+ * **Marks made by a command.** Another device can have marked a chapter before the user marked it here, and
+ * send that later. Where nothing differed here, no edit went out that could win. So the command is kept
+ * ([LocalLibrary.markChapters]): an older, opposite mark that arrives does not show, and the command goes out
+ * for that chapter with its own time. A newer mark wins, and the command is forgotten.
+ *
+ * **The open chapter.** The place of the chapter open in the reader is the reader's. One that arrives for it
+ * is held, and written once the chapter is left, unless reading went on here after it ([releaseHeldPlaces]).
+ *
  * **Stamps.** A note has the wall time of its change. What the monotonic clock said then follows from how
  * long ago that was, so a wall clock set back since the service last answered does not date a change
  * before that answer.
@@ -106,6 +114,8 @@ class DesktopLibraryMirror(
     private val clock: SyncClock = SyncClock.SYSTEM,
     /** [clock]'s monotonic time at the service's latest answer, from the engine, or null before one in this run. */
     private val anchor: () -> MonotonicAnchor? = { null },
+    /** The chapter open in the reader, or null. */
+    private val open: () -> ChapterKey? = { null },
 ) : SyncMirror {
     /** The newest note that was there when the transaction began. Later ones are this mirror's own writes. */
     private var before = 0L
@@ -147,6 +157,7 @@ class DesktopLibraryMirror(
      * that: it replaces triggers an older version made.
      */
     fun install(sql: SyncSql) {
+        sql.execute("DELETE FROM sync_read_requests WHERE at < ?", listOf(clock.wallMillis() - REQUEST_MILLIS))
         val present = triggers(sql)
         val wanted = TRIGGERS.mapValues { (name, body) -> "CREATE TRIGGER $name $body" }
         if (present != wanted) {
@@ -199,6 +210,8 @@ class DesktopLibraryMirror(
         triggers(sql).keys.forEach { sql.execute("DROP TRIGGER $it") }
         sql.execute("DELETE FROM sync_changes")
         sql.execute("DELETE FROM sync_category_rows")
+        sql.execute("DELETE FROM sync_read_requests")
+        sql.execute("DELETE FROM sync_held_places")
     }
 
     private fun triggers(sql: SyncSql): Map<String, String?> = sql.query(
@@ -210,6 +223,7 @@ class DesktopLibraryMirror(
         before = lastNote(sql)
         // Without a sync state nothing can be stamped: the notes wait.
         if (sync.state() == null) return
+        if (releaseHeldPlaces(sql, sync, open(), notes = false)) written = true
         val settled = settled(sync)
         val taken = if (before == 0L) emptyList() else notes(sql).filter { settled || !it.waits }
         // A chapter whose note waits is weighed with its novel now, and again once its note's turn comes.
@@ -306,7 +320,10 @@ class DesktopLibraryMirror(
         when (record) {
             is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false))
             is SyncRecord.Category -> pass.remove(record)
-            is SyncRecord.ChapterState -> pass.show(record.copy(read = false, firstReadAt = null, progress = null))
+            is SyncRecord.ChapterState -> {
+                pass.forgetRequest(record)
+                pass.show(record.copy(read = false, firstReadAt = null, progress = null))
+            }
             is SyncRecord.Resume -> pass.remove(record)
             is SyncRecord.Deleted, is SyncRecord.Other -> Unit
         }
@@ -315,7 +332,7 @@ class DesktopLibraryMirror(
     override suspend fun settle(sql: SyncSql) {
         if (reconciling) reconciled = true
         forget()
-        sql.execute("DELETE FROM sync_changes WHERE id > ? AND field NOT IN ('$ENTERED', '$BACKFILL')", listOf(before))
+        sql.execute("DELETE FROM sync_changes WHERE id > ? AND field NOT IN ('$ENTERED', '$BACKFILL', '$ASKED')", listOf(before))
     }
 
     /** One row that changed: what changed in it, and when it last did. */
@@ -579,8 +596,47 @@ class DesktopLibraryMirror(
         }
 
         private fun writeChapterProgress(key: ChapterKey, fraction: Double) {
+            if (key == open()) {
+                sql.execute("INSERT OR IGNORE INTO sync_held_places VALUES (?, ?, ?)", listOf(key.novel.sourceId, key.novel.url, key.url))
+                return
+            }
             writeChapterProgress(sql, key, fraction)
             written = true
+        }
+
+        /** Whether the user asked for [key] to be read or unread, and when, or null. */
+        private fun request(key: ChapterKey): Pair<Boolean, Long>? = sql.query(
+            "SELECT read, at FROM sync_read_requests WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+            listOf(key.novel.sourceId, key.novel.url, key.url),
+        ) { (it.long(0) != 0L) to it.long(1)!! }.firstOrNull()
+
+        private fun forgetRequest(key: ChapterKey) = sql.execute(
+            "DELETE FROM sync_read_requests WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+            listOf(key.novel.sourceId, key.novel.url, key.url),
+        )
+
+        /** The service took the chapter's record back: what was asked before that counts no longer. */
+        fun forgetRequest(record: SyncRecord.ChapterState) {
+            libraryRow(record.novelId)?.let { forgetRequest(ChapterKey(it, record.chapterUrl)) }
+        }
+
+        /**
+         * The user asked for the opposite of [record]'s mark, and later than anything in it: the command
+         * stands, and goes out with its own time in the next transaction. A record that is as new wins.
+         * So does every record of a pull from the start: the account was restored, say, and is as it says.
+         */
+        private suspend fun commandStands(key: ChapterKey, record: SyncRecord.ChapterState): Boolean {
+            val (read, at) = request(key) ?: return false
+            if (read == record.read) return false
+            val state = sync.state() ?: return false
+            val ago = (clock.wallMillis() - at).coerceAtLeast(0)
+            val asked = state.time(at, clock.monotonicMillis()?.let { it - ago }, clock.generation(), anchor())
+            if (state.fullResync && state.generation > 1 || record.hlc.wallMillis >= asked) {
+                forgetRequest(key)
+                return false
+            }
+            sql.execute("$NOTE VALUES ('$CHAPTER', '$ASKED', ?, ?, ?, ?, NULL)", listOf(at, key.novel.sourceId, key.novel.url, key.url))
+            return true
         }
 
         // ---- What sync knows ----
@@ -863,7 +919,7 @@ class DesktopLibraryMirror(
                 Label(edit.chapterTitle, edit.chapterNumber).takeUnless { it.isEmpty }?.let { label = it }
             }
             // What the service refused is asked about again, as for a novel.
-            val changed = READ in fields || (fields.any { it == PROGRESS || it == LABEL } &&
+            val changed = READ in fields || ASKED in fields || (fields.any { it == PROGRESS || it == LABEL } &&
                 refused.any { it is SyncEdit.PutChapterState && (it.read != null || it.firstReadAt != null) })
             val progressChanged = PROGRESS in fields || (fields.any { it == READ || it == LABEL } &&
                 refused.any { it is SyncEdit.PutChapterState && it.progress != null })
@@ -1060,7 +1116,7 @@ class DesktopLibraryMirror(
             val chapter = ChapterKey(key, record.chapterUrl)
             val row = chapterRow(chapter)
             val waiting = waiting(record.ref).filterIsInstance<SyncEdit.PutChapterState>()
-            val read = if (waiting.any { it.read != null }) row.read else record.read
+            val read = if (waiting.any { it.read != null } || commandStands(chapter, record)) row.read else record.read
             // As the service has it, also when that is later or not at all: a restore can clear a first read.
             val firstReadAt = if (waiting.any { it.firstReadAt != null }) row.firstReadAt else record.firstReadAt
             if (read != row.read || firstReadAt != row.firstReadAt) writeReadState(chapter, read, firstReadAt)
@@ -1118,6 +1174,12 @@ class DesktopLibraryMirror(
 
         // Of a chapter's read state: it changed, or it is one sync has not seen.
         private const val READ = "read"
+
+        /** Of a chapter's read state: a command of the user's stands against an older mark that came after it. */
+        private const val ASKED = "asked"
+
+        /** How long a command stands: a device that was away for longer than this can undo it. */
+        private const val REQUEST_MILLIS = 30L * 24 * 60 * 60_000
         private const val NEW = "new"
 
         /** Of a chapter read here: the source may have renamed it. */
@@ -1363,6 +1425,40 @@ class DesktopLibraryMirror(
         }
 
         /**
+         * Writes the places held back while their chapter was open ([Pass]), except for [open]. Reading that
+         * went on here after one came is newer, waits to be sent and stays. Returns whether any was written.
+         * With [notes], what that wrote is not left noted as a change made here.
+         */
+        suspend fun releaseHeldPlaces(sql: SyncSql, sync: SyncTransaction, open: ChapterKey?, notes: Boolean = true): Boolean {
+            val held = sql.query("SELECT source_id, novel_url, chapter_url FROM sync_held_places") {
+                ChapterKey(NovelKey(it.long(0)!!, it.text(1)!!), it.text(2)!!)
+            }.filter { it != open }
+            if (held.isEmpty()) return false
+            val before = sql.query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.long(0)!! }.single()
+            var written = false
+            for (key in held) {
+                val where = listOf(key.novel.sourceId, key.novel.url, key.url)
+                sql.execute("DELETE FROM sync_held_places WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", where)
+                val id = syncNovelId(key.novel)?.let { SyncIds.chapterId(it, key.url) } ?: continue
+                val place = normalizeProgressFraction(SyncRecords(sql).chapterState(id)?.progress?.fraction) ?: continue
+                val changed = sql.query(
+                    "SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND field = '$PROGRESS' AND source_id = ? AND novel_url = ? AND chapter_url = ?",
+                    where,
+                ) { true }.isNotEmpty()
+                val waits = sync.queuedFor(RecordRef(RecordKind.CHAPTER_STATE, id), 0)
+                    .any { it.rejection == null && (it.edit as? SyncEdit.PutChapterState)?.progress != null }
+                val here = sql.query("SELECT fraction FROM chapter_progress WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", where) {
+                    it.double(0)
+                }.firstOrNull()
+                if (changed || waits || here == place) continue
+                writeChapterProgress(sql, key, place)
+                written = true
+            }
+            if (notes) sql.execute("DELETE FROM sync_changes WHERE id > ? AND field = '$PROGRESS'", listOf(before))
+            return written
+        }
+
+        /**
          * A library book from another device got its first chapter list here: each of [urls] with no
          * read state or progress here takes what sync holds for it now, and its resume pointer takes
          * sync's resume if unset locally, in the transaction that stores the list, so the book shows
@@ -1458,6 +1554,7 @@ class DesktopLibraryMirror(
                     listOf(now, before) + book + url,
                 )
             }
+            moveCommands(sql, key, moved)
             if (!syncing(sql, key)) return
             val novelId = syncNovelId(key)!!
             val urls = moved.values.toHashSet()
@@ -1489,6 +1586,27 @@ class DesktopLibraryMirror(
                 "INSERT INTO sync_changes (kind, field, at, source_id, novel_url, chapter_url) VALUES ('$RESUME', '$OPENED', ?, ?, ?, ?)",
                 listOf<Any?>((held?.hlc?.wallMillis ?: 0L) + 1) + book + moved.getValue(resumed),
             )
+        }
+
+        /** What the user marked, and a place held back from the open chapter, follow the chapter to its new URL. */
+        private fun moveCommands(sql: SyncSql, key: NovelKey, moved: Map<String, String>) {
+            val book = listOf(key.sourceId, key.url)
+            val asked = sql.query("SELECT chapter_url, read, at FROM sync_read_requests WHERE source_id = ? AND novel_url = ?", book) {
+                Triple(it.text(0)!!, it.long(1)!!, it.long(2)!!)
+            }.filter { it.first in moved }
+            val held = sql.query("SELECT chapter_url FROM sync_held_places WHERE source_id = ? AND novel_url = ?", book) { it.text(0)!! }
+                .filter { it in moved }
+            // All leave before any arrives: one chapter can take the URL another is leaving.
+            asked.forEach { sql.execute("DELETE FROM sync_read_requests WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", book + it.first) }
+            held.forEach { sql.execute("DELETE FROM sync_held_places WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", book + it) }
+            asked.forEach { (url, read, at) ->
+                sql.execute(
+                    "INSERT INTO sync_read_requests VALUES (?, ?, ?, ?, ?) ON CONFLICT(source_id, novel_url, chapter_url) DO UPDATE SET " +
+                        "read = excluded.read, at = excluded.at WHERE excluded.at > at",
+                    book + moved.getValue(url) + read + at,
+                )
+            }
+            held.forEach { sql.execute("INSERT OR IGNORE INTO sync_held_places VALUES (?, ?, ?)", book + moved.getValue(it)) }
         }
 
         /** Whether this computer syncs and [key] is one of the library's books that do. */

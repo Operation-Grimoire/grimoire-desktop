@@ -4,8 +4,8 @@ import io.grimoire.reading.sync.SyncSchema
 import java.sql.Connection
 
 /**
- * The tables sync adds to the desktop database: reading-core's store ([SyncSchema]) and two
- * tables the desktop mirror keeps. Nothing reads or writes them until sync is set up on this computer.
+ * The tables sync adds to the desktop database: reading-core's store ([SyncSchema]) and the
+ * tables the desktop mirror and the Book Locker keep. Nothing reads or writes them until sync is set up on this computer.
  * Every statement is `IF NOT EXISTS`, so running them again changes nothing.
  */
 internal object DesktopSyncSchema {
@@ -43,6 +43,27 @@ internal object DesktopSyncSchema {
             url TEXT NOT NULL,
             state TEXT NOT NULL,
             PRIMARY KEY (account, url)
+        )
+        """,
+        // The chapters the user marked read or unread by a command, and when: a mark another device made
+        // before it can still arrive after it (see [DesktopLibraryMirror]). The last command counts.
+        """
+        CREATE TABLE IF NOT EXISTS sync_read_requests (
+            source_id INTEGER NOT NULL,
+            novel_url TEXT NOT NULL,
+            chapter_url TEXT NOT NULL,
+            read INTEGER NOT NULL,
+            at INTEGER NOT NULL,
+            PRIMARY KEY (source_id, novel_url, chapter_url)
+        )
+        """,
+        // The chapters another device read on in while they were open here: their place is written on leaving.
+        """
+        CREATE TABLE IF NOT EXISTS sync_held_places (
+            source_id INTEGER NOT NULL,
+            novel_url TEXT NOT NULL,
+            chapter_url TEXT NOT NULL,
+            PRIMARY KEY (source_id, novel_url, chapter_url)
         )
         """,
     ).map { it.trimIndent() }

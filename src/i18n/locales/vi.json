@@ -6,6 +6,7 @@
   "common.save": "Lưu",
   "common.delete": "Xóa",
   "common.remove": "Xóa",
+  "common.undo": "Hoàn tác",
   "common.done": "Xong",
   "common.apply": "Áp dụng",
   "common.clear": "Xóa",
@@ -450,6 +451,12 @@
   "cloud.deviceLimit": "Đã đạt giới hạn thiết bị",
   "cloud.deviceLimitBody": "Đã đầy giới hạn thiết bị đồng bộ của gói dịch vụ. Hãy xóa thiết bị cũ hoặc nâng cấp trong Quản lý tài khoản, rồi nhấn Đồng bộ ngay.",
   "cloud.syncFailed": "Đồng bộ thất bại. Nhấn Đồng bộ ngay để thử lại.",
+  "cloud.heldTitle": "Các thay đổi của bạn chưa được đồng bộ",
+  "cloud.heldBody": "Dịch vụ đồng bộ yêu cầu Grimoire chờ. Các thay đổi của bạn đã được lưu trên máy tính này và sẽ đồng bộ vào khoảng {time}.",
+  "cloud.heldStatus": "Thay đổi từ các thiết bị khác vẫn đang đến",
+  "cloud.heldAllTitle": "Đồng bộ đang tạm dừng",
+  "cloud.heldAllBody": "Dịch vụ đồng bộ yêu cầu Grimoire chờ. Các thay đổi trên máy tính này được giữ lại và quá trình đồng bộ sẽ tiếp tục vào khoảng {time}.",
+  "cloud.liveOff": "Cập nhật trực tiếp hiện đang tắt. Thay đổi từ các thiết bị khác có thể mất một phút để đến.",
   "cloud.manage": "Quản lý tài khoản",
   "cloud.replace": "Thay thư viện cục bộ",
   "cloud.warning": "Thư viện cục bộ, kệ sách và lịch sử sẽ bị xóa trước khi đồng bộ. Tiểu thuyết: {novels}. Sách đã nhập: {imported}. Các tệp gốc vẫn được giữ lại.",
@@ -617,7 +624,21 @@
   "library.default": "Mặc định",
   "library.hidden": "Đã ẩn",
   "library.rename": "Đổi tên",
-  "library.removeTitle": "Xóa khỏi thư viện?",
+  "library.removeTitle": "Xóa {title}?",
+  "library.removeEverywhere": "Sách sẽ bị xóa khỏi thư viện trên tất cả thiết bị của bạn.",
+  "library.removeHere": "Sách sẽ bị xóa khỏi thư viện của bạn.",
+  "library.removeKeepsFile": "Tệp của sách vẫn ở trong Book Locker của bạn.",
+  "library.removed": "Đã xóa khỏi thư viện",
+  "library.bulkRemoveTitle": {
+    "other": "Xóa {count} tiểu thuyết khỏi thư viện?"
+  },
+  "library.bulkRemoveImported": "Sách đã nhập: {count}.",
+  "library.bulkRemoveEverywhere": "Chúng sẽ bị xóa khỏi thư viện trên tất cả thiết bị của bạn.",
+  "library.bulkRemoveHere": "Chúng sẽ bị xóa khỏi thư viện của bạn.",
+  "library.bulkRemoveKeepsFiles": "Các tệp trong Book Locker của bạn vẫn ở đó.",
+  "library.removedBooks": {
+    "other": "Đã xóa {count} tiểu thuyết"
+  },
   "library.markedRead": {
     "other": "Đã đánh dấu {count} sách là đã đọc"
   },
@@ -742,6 +763,8 @@
   "detail.continueReading": "Đọc tiếp",
   "detail.continueChapter": "Đọc tiếp ch. {number}",
   "detail.startReading": "Bắt đầu đọc",
+  "detail.continueNamed": "Tiếp tục {name}",
+  "detail.startNamed": "Bắt đầu {name}",
   "detail.inLibrary": "Trong thư viện",
   "detail.addToLibrary": "Thêm vào thư viện",
   "detail.category": "Danh mục",

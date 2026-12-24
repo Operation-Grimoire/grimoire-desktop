@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { nextChapterSort, splitChapterSort } from "../src/utils/chapterSort.ts";
+import { readButtonLabel } from "../src/utils/readButton.ts";
 import { en } from "../src/i18n/en.ts";
+import { tEnglish } from "../src/i18n/runtime.ts";
 import { nuSummary, shortRating } from "../src/utils/novelUpdates.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -100,7 +102,24 @@ test("the novel page runs on the Radix primitives with a desktop action hierarch
     assert.ok(overflow.includes(`t("${key}")`), `${key} is not in the overflow menu`);
   }
   // The library control holds the shelf choice and removal.
-  assert.match(view, /<DropdownMenuRadioGroup[\s\S]+?setBookCategory[\s\S]+?library\.removeFromLibrary/);
+  assert.match(view, /<DropdownMenuRadioGroup[\s\S]+?setBookCategory[\s\S]+?removal\.remove\(\[removalBook\(book\)\]\)[\s\S]+?library\.removeFromLibrary/);
+});
+
+test("the main button opens the chapter the engine names and says which", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  assert.match(view, /const startChapter = orderedChapters\.find\(\(c\) => c\.url === book\.continueChapterUrl && !c\.locked\);/);
+  // The list still marks and jumps to the chapter read last.
+  assert.match(view, /displayedChapters\.findIndex\(\(c\) => c\.url === book\.resumeChapterUrl\)/);
+
+  const label = (chapter, options) => readButtonLabel(chapter, { started: true, imported: false, lang: "en", ...options }, tEnglish);
+  assert.equal(label({ name: "Gate", chapterNumber: 12.5 }), "Continue ch. 12.5");
+  assert.equal(label({ name: "Gate", chapterNumber: 1 }, { started: false }), "Start reading");
+  // An imported book numbers its cover and preface too.
+  assert.equal(label({ name: " Chapter I. Loomings ", chapterNumber: 3 }, { imported: true }), "Continue Chapter I. Loomings");
+  assert.equal(label({ name: "Cover", chapterNumber: 1 }, { imported: true, started: false }), "Start Cover");
+  assert.equal(label({ name: "Prologue", chapterNumber: 0 }), "Continue Prologue");
+  assert.equal(label({ name: " ", chapterNumber: 2 }, { imported: true }), "Continue reading");
+  assert.equal(label(undefined, { started: false }), "Start reading");
 });
 
 test("selection actions stay below the scrolling page, as in Downloads", () => {

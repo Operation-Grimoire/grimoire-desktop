@@ -5,6 +5,9 @@ import io.grimoire.reading.sync.NudgeConnector
 import io.grimoire.reading.sync.NudgeSocket
 import io.grimoire.reading.sync.NudgeTiming
 import io.grimoire.reading.sync.SyncNudgeClient
+import io.grimoire.reading.sync.SyncRemoteException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -15,6 +18,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.OkHttpClient
@@ -116,51 +122,201 @@ internal suspend fun watchSuspends(
 }
 
 /**
+ * How the Sync Nudge WebSocket is doing. While it is wanted and not open, sync pulls more often
+ * ([SyncTimes.unlinked]) and the window says that live updates are off.
+ */
+internal class NudgeLink(
+    /** Milliseconds from any fixed point, never going back. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Takes what kind of failure it was: a type, a refusal's name or an HTTP status. Never an address or a ticket. */
+    private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.WARNING, "Live updates could not connect ($it)") },
+) {
+    enum class State {
+        /** Nobody wants a socket: signed out, offline, away, or the service has none. */
+        IDLE,
+        CONNECTING,
+        OPEN,
+
+        /** It failed or closed. The client tries again after its wait, or at once on [mayRetry]. */
+        WAITING,
+
+        /** The account was refused. Asking again soon changes nothing. */
+        REFUSED,
+    }
+
+    private val current = MutableStateFlow(State.IDLE)
+    val state: StateFlow<State> = current.asStateFlow()
+
+    /** Sync has to look for changes by itself: a socket is wanted and none is open. A refused account is not asked more often. */
+    val down: Flow<Boolean> = current.map { it == State.CONNECTING || it == State.WAITING }.distinctUntilChanged()
+
+    /** What the window says, only once it has lasted [after]: opening a socket takes a moment. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun off(after: Long = NOTE_AFTER): Flow<Boolean> = current
+        .map { it == State.CONNECTING || it == State.WAITING }
+        .distinctUntilChanged()
+        .transformLatest { off ->
+            if (off) delay(after)
+            emit(off)
+        }
+        .onStart { emit(false) }
+        .distinctUntilChanged()
+
+    /** When someone coming back may try again at once, or null when they may now. */
+    @Volatile private var retryAt: Long? = null
+
+    /** Until when the service asked not to be asked for a ticket, or null. */
+    @Volatile private var askedUntil: Long? = null
+
+    /** Failures since a socket was last open. */
+    private var failures = 0
+    private var logged = false
+
+    fun idle() { current.value = State.IDLE }
+    fun connecting() { current.value = State.CONNECTING }
+    fun refused() { current.value = State.REFUSED }
+
+    /**
+     * Whether someone coming back may try at once. An attempt under way goes on, and one that failed just now
+     * is not repeated: the gap grows with each failure, and is never shorter than the service asked for.
+     */
+    fun mayRetry(): Boolean = current.value == State.WAITING && retryAt.let { it == null || clock() >= it }
+
+    /** Returns once the wait the service asked for is over. [SyncNudgeClient] knows only its own. */
+    suspend fun waitAsAsked() {
+        askedUntil?.let { delay(it - clock()) }
+        askedUntil = null
+    }
+
+    /** The socket [connect] opens. It counts as open until it is closed. */
+    suspend fun open(connect: suspend () -> NudgeSocket): NudgeSocket {
+        val socket = attempt(connect)
+        logged = false
+        retryAt = null
+        failures = 0
+        current.value = State.OPEN
+        return object : NudgeSocket by socket {
+            override fun close() {
+                current.compareAndSet(State.OPEN, State.WAITING)
+                socket.close()
+            }
+        }
+    }
+
+    /** One step on the way to a socket. Of a run of failures the log names the first. */
+    suspend fun <T> attempt(step: suspend () -> T): T {
+        try {
+            return step()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            val now = clock()
+            val asked = (failure as? SyncRemoteException)?.retryAfterSeconds?.let { now + it.coerceIn(0, LONGEST_WAIT) * 1000 }
+            askedUntil = asked
+            retryAt = maxOf(now + (RETRY_GAP shl failures.coerceAtMost(8)).coerceAtMost(LONGEST_GAP), asked ?: now)
+            failures++
+            current.value = State.WAITING
+            if (!logged) log(kind(failure))
+            logged = true
+            throw failure
+        }
+    }
+
+    private fun kind(failure: Exception): String = when (failure) {
+        is NudgeConnectException -> failure.kind
+        is SyncRemoteException -> listOfNotNull(failure.failure.name, failure.message?.let(STATUS::find)?.value).joinToString(", ")
+        else -> failure.javaClass.simpleName
+    }
+
+    companion object {
+        /** A connect that failed this lately is not tried again just because someone used the window. */
+        const val RETRY_GAP = 5_000L
+
+        /** What the gap grows to while connecting keeps failing. */
+        const val LONGEST_GAP = 60_000L
+
+        /** Seconds. The service knows best when to come back, but not to stay away for good. */
+        private const val LONGEST_WAIT = 30 * 60L
+
+        /** How long live updates are off before the window says so. */
+        const val NOTE_AFTER = 20_000L
+
+        /** The status in a refusal's message. The rest of it is the service's words, and not for the log. */
+        private val STATUS = Regex("""HTTP \d{3}""")
+    }
+}
+
+/** A nudge socket that did not open. [kind] is an error's type or an HTTP status, and is all that is said of it. */
+internal class NudgeConnectException(val kind: String) : IOException("The nudge socket failed ($kind)")
+
+/**
  * Holds the Sync Nudge WebSocket while, and only while, the scheduler names a live session that has a
  * socket address, offline mode is off and someone is at this computer ([DesktopPresence]). Each wake from
  * sleep opens it again. Going away, sleep, offline mode, sign-out and shutdown close it at once.
  *
  * Each socket that opens asks for one catch-up sync, as reading-core's [SyncNudgeClient] does: coming
  * back from idle or sleep takes what changed meanwhile. A socket or ticket that fails changes nothing of
- * the sync status: the pull cadence goes on as before.
+ * the sync status: [link] says that it is down, and sync pulls more often until it is open.
  */
 internal class DesktopSyncNudges(
     private val live: StateFlow<LiveSync?>,
     private val online: Flow<Boolean>,
     private val present: Flow<Boolean>,
     private val woken: Flow<Long>,
+    private val link: NudgeLink = NudgeLink(),
     private val hold: suspend (LiveSync) -> Unit,
 ) {
+    private val retries = MutableStateFlow(0L)
+
+    /** Someone is here: a socket that is down is opened now instead of after its wait. */
+    fun retry() {
+        if (link.mayRetry()) retries.update { it + 1 }
+    }
+
     suspend fun run() {
-        combine(live, online, present, woken) { live, online, present, wake ->
-            live?.takeIf { online && present && it.session.wsUrl != null }?.let { it to wake }
+        combine(live, online, present, woken, retries) { live, online, present, wake, retry ->
+            live?.takeIf { online && present && it.session.wsUrl != null }?.let { Triple(it, wake, retry) }
         }
             .distinctUntilChanged()
-            .collectLatest { held -> if (held != null) hold(held.first) }
+            .collectLatest { held ->
+                if (held == null) return@collectLatest link.idle()
+                link.connecting()
+                hold(held.first)
+            }
     }
 
     companion object {
+        /** Someone is here while the socket is held, so it is never left closed for longer than a minute. */
+        val NUDGE_TIMING = NudgeTiming(backoffMax = 60_000L)
+
         /**
          * Holds one session's socket: tickets from its cell over a connection that sends nothing in offline
-         * mode, sockets from [connector], and [pull] for each nudge. Logs only why the account refused it.
+         * mode, sockets from [connector], and [pull] for each nudge. [link] follows it. Logs only why the
+         * account refused it.
          */
         fun holder(
             connector: NudgeConnector,
             online: () -> Boolean,
             pull: () -> Unit,
-            timing: NudgeTiming = NudgeTiming(),
+            timing: NudgeTiming = NUDGE_TIMING,
             log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.INFO, it) },
+            link: NudgeLink = NudgeLink(),
         ): suspend (LiveSync) -> Unit = { live ->
             CloudConnection(live.session, online).use { connection ->
                 val cell = HttpCellRemote(connection.session, connection)
                 val refused = SyncNudgeClient(
-                    ticket = { cell.wsTicket(live.deviceId) },
+                    ticket = {
+                        link.waitAsAsked()
+                        link.connecting()
+                        link.attempt { cell.wsTicket(live.deviceId) }
+                    },
                     wsUrl = live.session.wsUrl,
-                    connector = connector,
+                    connector = { url -> link.open { connector.connect(url) } },
                     cursorSeq = live::cursorSeq,
                     pull = pull,
                     timing = timing,
                 ).run()
+                link.refused()
                 log("Sync nudges stopped ($refused)")
             }
         }
@@ -189,7 +345,7 @@ internal class OkHttpNudgeConnector(client: OkHttpClient = OkHttpClient()) : Nud
         val request = try {
             Request.Builder().url(url).build()
         } catch (_: IllegalArgumentException) {
-            continuation.resumeWithException(IOException("The nudge socket's address does not read"))
+            continuation.resumeWithException(NudgeConnectException("unreadable address"))
             return@suspendCancellableCoroutine
         }
         val listener = object : WebSocketListener() {
@@ -214,7 +370,8 @@ internal class OkHttpNudgeConnector(client: OkHttpClient = OkHttpClient()) : Nud
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 socket.incoming.close()
                 // OkHttp's own message may name the request: say only what kind of failure it was.
-                if (continuation.isActive) continuation.resumeWithException(IOException("The nudge socket failed (${t.javaClass.simpleName})"))
+                val kind = response?.let { "HTTP ${it.code}" } ?: t.javaClass.simpleName
+                if (continuation.isActive) continuation.resumeWithException(NudgeConnectException(kind))
             }
         }
         socket.socket = client.newWebSocket(request, listener)

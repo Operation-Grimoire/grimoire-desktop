@@ -64,7 +64,7 @@ class SyncSchemaMigrationTest {
             assertFalse(after.getValue(second).favorite)
 
             library.extensionRead { db ->
-                assertEquals(18L, db.scalar("PRAGMA user_version"))
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
                 val row = db.query("SELECT favorite,category_id,user_rating,override_title,override_author,metadata " +
                     "FROM books WHERE novel_url=?", first.url) { r ->
                     listOf(r.getLong(1), r.getLong(2), r.getLong(3), r.getString(4), r.getString(5), r.getString(6))
@@ -184,7 +184,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(18L, db.scalar("PRAGMA user_version"))
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 val columns = db.query("PRAGMA table_info(sync_chapter_states)") { it.getString(2) }
                 assertTrue("$columns", columns.containsAll(listOf("chapterTitle", "chapterNumber")))
@@ -199,7 +199,7 @@ class SyncSchemaMigrationTest {
         downgradeToVersionTwelve(fresh)
         LocalLibrary(fresh).use { library ->
             library.extensionRead { db ->
-                assertEquals(18L, db.scalar("PRAGMA user_version"))
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_state"))
             }
         }
@@ -221,7 +221,7 @@ class SyncSchemaMigrationTest {
     private fun assertSyncTables(db: Connection) {
         val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
         val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
-            listOf("sync_changes", "sync_category_rows", "book_locker_files")
+            listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places")
         assertTrue("$tables", tables.containsAll(expected))
         val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
         assertFalse(categories, categories.contains("UNIQUE"))
@@ -292,7 +292,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(18L, db.scalar("PRAGMA user_version"))
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM sync_hidden_lock"))
@@ -334,7 +334,7 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(18L, db.scalar("PRAGMA user_version"))
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
                 assertSyncTables(db)
                 assertEquals(listOf<Any?>(null, 1L), db.query("SELECT cursor, fullResync FROM sync_state") { listOf(it.getString(1), it.getLong(2)) }.single())
                 assertEquals(0L, db.scalar("SELECT COUNT(*) FROM book_locker_files"))
@@ -369,10 +369,32 @@ class SyncSchemaMigrationTest {
 
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
-                assertEquals(18L, db.scalar("PRAGMA user_version"))
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
             }
             assertEquals(0.45, library.chapterProgress(io.grimoire.reading.ChapterKey(first, "/c/1"))!!, 1e-6)
             assertNull(library.chapterProgress(io.grimoire.reading.ChapterKey(first, "/c/2")))
+        }
+    }
+
+    /** Version 19 adds what the user marked by a command, and the places held back from an open chapter. */
+    @Test
+    fun versionEighteenGainsReadRequestsAndHeldPlaces() {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE sync_read_requests")
+            db.execute("DROP TABLE sync_held_places")
+            db.execute("PRAGMA user_version=18")
+        }
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
+                assertSyncTables(db)
+            }
+            assertTrue(library.book(first)!!.favorite)
         }
     }
 

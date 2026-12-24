@@ -101,7 +101,8 @@ internal fun runDaemon(
     val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar, platform::userAgent)
     val coverBaseUrl = coverProxy.start()
 
-    val library = LocalLibrary(data)
+    // An app that was just closed still sends its last changes: opened again at once, this one waits for it to let go.
+    val library = LocalLibrary(data, leaseWait = LIBRARY_WAIT_MS) {}
     // What an import or a download from the Book Locker left half written.
     runCatching { library.sweepOriginals() }.onFailure { System.err.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
     // Before sync starts, so no read state goes out under an old TXT split.
@@ -183,12 +184,29 @@ internal fun runDaemon(
         }
     }
 
+    // Reads every imported EPUB again, once: too long to hold up the start.
+    val rewrapJob = daemonScope.launch {
+        runCatching { library.rewrapEpubBooks { openChapter(model.state.value)?.novel } }
+            .onFailure { System.err.println("Reading EPUBs again failed (${it.javaClass.simpleName})") }
+    }
     val syncJob = daemonScope.launch { sync.run() }
     // A wake from sleep that the shell could not report: the nudge socket is likely dead.
     val suspendsJob = daemonScope.launch { watchSuspends(sync::woke) }
     // Opening a novel of the library takes what other devices read of it. The scheduler keeps it from syncing too often.
     val openedJob = daemonScope.launch { watchOpenedNovels(model.state, OPENED_SETTLE_MS, sync::opened) }
-    // Before the model closes the library. The shell gives the whole shutdown 1.5 s, and a sync that is cut short loses nothing.
+    // Leaving a chapter sends how far it was read at once. Incognito pauses history, so it hurries nothing either.
+    val leftJob = daemonScope.launch {
+        watchLeftChapters(model.state) {
+            model.flushPosition()
+            runCatching { sync.leftChapter() }.onFailure { System.err.println("Leaving a chapter failed (${it.javaClass.simpleName})") }
+        }
+    }
+    // Saves how far the open chapter was read, then sends what waits, for [DesktopSync.FINISH_MS] at most.
+    suspend fun sendLast() {
+        runCatching { model.flushPosition() }
+        runCatching { sync.finish() }.onFailure { System.err.println("The last sync failed (${it.javaClass.simpleName})") }
+    }
+    // Before the model closes the library. A sync that is cut short loses nothing. The shell waits longer than all of the shutdown takes.
     fun stopSync() = runBlocking {
         withTimeoutOrNull(SYNC_SHUTDOWN_MS) {
             cloudJob.cancel()
@@ -254,6 +272,13 @@ internal fun runDaemon(
                 continue
             }
 
+            if (method == "windowHidden") {
+                // The window went to the tray: what was read there goes to the other devices now.
+                daemonScope.launch { sendLast() }
+                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                continue
+            }
+
             // What the shell and the window know of the person and the computer, for the nudge socket.
             when (method) {
                 "userActive" -> sync.active()
@@ -273,6 +298,7 @@ internal fun runDaemon(
             }
 
             if (method == "shutdown") {
+                runBlocking { sendLast() }
                 stopSync()
                 runBlocking {
                     runCatching { model.close() }
@@ -343,6 +369,8 @@ internal fun runDaemon(
         flushJob.cancel()
         stateJob.cancel()
         openedJob.cancel()
+        leftJob.cancel()
+        rewrapJob.cancel()
         suspendsJob.cancel()
         stopSync()
         runCatching { nudgeConnector.close() }
@@ -354,6 +382,9 @@ internal fun runDaemon(
 }
 
 private const val SYNC_SHUTDOWN_MS = 500L
+
+/** How long a start waits for the library: longer than the shell lets a shutdown take. */
+private const val LIBRARY_WAIT_MS = 10_000L
 
 /** How long a novel stays open before sync asks for it: passing through on the way elsewhere asks nothing. */
 internal const val OPENED_SETTLE_MS = 1_000L
@@ -374,6 +405,20 @@ internal suspend fun watchOpenedNovels(states: Flow<ReaderState>, settle: Long, 
         }
     }
 }
+
+/** Calls [left] each time the reader leaves a chapter, for another one or for another page. */
+internal suspend fun watchLeftChapters(states: Flow<ReaderState>, left: suspend () -> Unit) {
+    var open: ChapterKey? = null
+    states.map(::openChapter).distinctUntilChanged().collect { key ->
+        val before = open
+        open = key
+        if (before != null) left()
+    }
+}
+
+/** The chapter open in the reader, or null. */
+internal fun openChapter(state: ReaderState): ChapterKey? =
+    if (state.view != View.READER) null else state.book?.let { book -> state.chapter?.let { ChapterKey(book.key, it.url) } }
 
 /** [LocalSyncAccount] when the environment names a service on this computer, and [NoSyncAccount] otherwise. */
 internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Unit = System.err::println): SyncAccounts =
@@ -578,7 +623,8 @@ private fun dispatchMethod(
         "markChaptersRead" -> {
             val arr = params.getJSONArray("chapterUrls")
             val urls = (0 until arr.length()).map(arr::getString)
-            model.markChaptersRead(urls, params.getBoolean("read"))
+            val asked = params.optJSONArray("askedUrls")?.let { (0 until it.length()).map(it::getString) }
+            model.markChaptersRead(urls, params.getBoolean("read"), asked ?: urls)
         }
 
         "downloadChapters" -> {
@@ -593,9 +639,8 @@ private fun dispatchMethod(
             model.deleteDownloads(urls)
         }
 
-        "removeFromLibrary" -> model.removeFromLibrary(
-            NovelKey(params.sourceId(), params.getString("novelUrl")),
-        )
+        "removeFromLibrary" -> model.removeFromLibrary(params.novelKeys("books"))
+        "restoreToLibrary" -> model.restoreToLibrary(params.novelKeys("books"))
 
         "createCategory" -> model.createCategory(params.getString("name"))
         "renameCategory" -> model.renameCategory(params.getLong("id"), params.getString("name"))
@@ -610,8 +655,6 @@ private fun dispatchMethod(
             val catId = if (params.has("categoryId") && !params.isNull("categoryId")) params.getLong("categoryId") else null
             model.bulkSetBookCategory(params.novelKeys("books"), catId)
         }
-        "bulkRemoveFromLibrary" -> model.bulkRemoveFromLibrary(params.novelKeys("books"))
-
         "bulkMarkBooksRead" -> model.bulkMarkBooksRead(params.novelKeys("books"), params.getBoolean("read"))
         "bulkDownloadBooks" -> model.bulkDownloadBooks(params.novelKeys("books"))
 
@@ -1336,6 +1379,8 @@ private fun SavedBook.toJson(
             JSONObject().put("chapterUrl", it.chapterUrl).put("paragraph", it.paragraph).put("offset", it.offset)
         } ?: JSONObject.NULL)
     if (includeChapters) {
+        // What Continue opens. [resumeChapterUrl] is where the book was read last, for the list to show.
+        obj.put("continueChapterUrl", continueChapter()?.url ?: JSONObject.NULL)
         val ordered = readingOrder(chapters)
         obj.put("chapters", JSONArray(ordered.map { ch ->
             val queueStatus = when {

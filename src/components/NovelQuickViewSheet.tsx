@@ -3,10 +3,13 @@ import { Loader2 } from "lucide-react";
 import type { QuickView } from "../api/types";
 import { coverUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
+import type { CloudAccount } from "../utils/cloudAccount";
+import { removalBook } from "../utils/libraryRemoval";
 import { quickViewActions } from "../utils/quickView";
 import { renderRichText } from "../utils/safeHtml";
 import { CoverImage } from "./CoverImage";
 import { textAction } from "./page";
+import { useLibraryRemoval } from "./useLibraryRemoval";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -20,13 +23,16 @@ export function NovelQuickViewSheet({
   coverBaseUrl,
   libraryKeys,
   busy,
+  cloud,
 }: {
   view: QuickView;
   coverBaseUrl: string | null;
   libraryKeys: ReadonlySet<string>;
   busy: boolean;
+  cloud?: CloudAccount;
 }) {
   const { t } = useI18n();
+  const removal = useLibraryRemoval(cloud);
   const [expanded, setExpanded] = useState(false);
   const { novel } = view;
   const actions = quickViewActions(view, libraryKeys, busy);
@@ -39,9 +45,9 @@ export function NovelQuickViewSheet({
       <Button
         aria-disabled={!actions.canToggleLibrary}
         onClick={() => {
-          if (actions.canToggleLibrary) {
-            void rpc("setQuickViewLibrary", { inLibrary: !actions.inLibrary }).catch(() => {});
-          }
+          if (!actions.canToggleLibrary) return;
+          if (actions.inLibrary) removal.remove([removalBook(view)]);
+          else void rpc("setQuickViewLibrary", { inLibrary: true }).catch(() => {});
         }}
         className="aria-disabled:opacity-50"
       >
@@ -136,6 +142,7 @@ export function NovelQuickViewSheet({
           )}
         </div>
         <SheetFooter>{footer}</SheetFooter>
+        {removal.dialog}
       </SheetContent>
     </Sheet>
   );

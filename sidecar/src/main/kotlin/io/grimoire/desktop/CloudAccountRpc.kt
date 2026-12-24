@@ -17,7 +17,7 @@ internal class CloudAccountRpc(
     libraryWrites: Flow<Long> = flowOf(0L),
     identity: Flow<CloudIdentity> = auth?.identity ?: flowOf(CloudIdentity()),
 ) {
-    val state = combine(identity, sync.status, sync.books.version, libraryWrites) { identity, status, _, _ ->
+    val state = combine(identity, sync.status, sync.books.version, libraryWrites, sync.liveUpdatesOff) { identity, status, _, _, liveOff ->
         val failure = (status as? SyncStatus.Failed)?.failure
         val signedIn = identity.email != null
         val choice = (status as? SyncStatus.ChoiceRequired)?.takeIf { signedIn }
@@ -38,6 +38,9 @@ internal class CloudAccountRpc(
             })
             .put("syncError", failure?.reason?.name)
             .put("syncQuotaCode", failure?.quotaCode?.trim()?.ifEmpty { null })
+            // The service asked for a wait: when what changed here goes, or with syncHeldAll the whole sync is tried again.
+            .also { json -> heldUntil(status)?.let { json.put("syncHeldUntil", it.until).put("syncHeldAll", it.all) } }
+            .put("liveUpdatesOff", signedIn && liveOff)
             .put("lastSyncedAt", (status as? SyncStatus.Synced)?.at)
             .put("rejected", (status as? SyncStatus.Synced)?.report?.rejected)
             .put("accountMismatch", choice?.let {
@@ -45,6 +48,19 @@ internal class CloudAccountRpc(
             })
             .put("bookLocker", bookLocker(signedIn))
     }
+
+    /** The next look at the service starts with the same wait, so it stays known while that sync runs. */
+    @Volatile private var held: Held? = null
+
+    /** [all] when nothing comes from other devices either, and not only sending waits. */
+    private class Held(val until: Long, val all: Boolean)
+
+    private fun heldUntil(status: SyncStatus): Held? = when (status) {
+        is SyncStatus.Synced -> status.sendsInMillis?.let { Held(status.at + it, all = false) }
+        is SyncStatus.Failed -> status.retryInMillis?.takeIf { status.failure.retryAfterSeconds != null }?.let { Held(status.at + it, all = true) }
+        is SyncStatus.Syncing -> held?.takeIf { it.until > System.currentTimeMillis() }
+        else -> null
+    }.also { held = it }
 
     /** The account's Book Locker and each imported book's file. Only while someone is signed in. */
     private suspend fun bookLocker(signedIn: Boolean): JSONObject? {

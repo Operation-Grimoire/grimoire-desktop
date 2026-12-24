@@ -37,6 +37,11 @@ export function formatDateTime(millis: number, lang = currentLang()): string {
   return new Date(millis).toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** A time of day, without seconds, in the UI language. */
+export function formatTime(millis: number, lang = currentLang()): string {
+  return new Date(millis).toLocaleTimeString(lang, { timeStyle: "short" });
+}
+
 /** Text that always reads left to right, such as a version, for use inside a translated sentence. */
 export function isolateLtr(text: string): string {
   return `\u2066${text}\u2069`;

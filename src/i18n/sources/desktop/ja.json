@@ -153,6 +153,12 @@
   "cloud.chooseSync": "同期方法を選択",
   "cloud.notSyncing": "同期していません",
   "cloud.waitingSync": "同期を待機中",
+  "cloud.heldTitle": "変更はまだ同期されていません",
+  "cloud.heldBody": "同期サービスから待機を求められました。変更はこのコンピューターに保存されており、{time}ごろに同期されます。",
+  "cloud.heldStatus": "他のデバイスの変更は引き続き届きます",
+  "cloud.heldAllTitle": "同期は一時停止中です",
+  "cloud.heldAllBody": "同期サービスから待機を求められました。このコンピューターでの変更は保持され、{time}ごろに同期を再開します。",
+  "cloud.liveOff": "現在、ライブ更新はオフです。他のデバイスの変更が届くまで1分ほどかかることがあります。",
   "cloud.manage": "アカウント管理",
   "cloud.replace": "ローカルライブラリを置換",
   "cloud.warning": "同期前にローカルのライブラリ、書棚、履歴を削除します。小説は{novels}冊、インポートした本は{imported}冊です。元のファイルは残ります。",
@@ -242,7 +248,21 @@
   "library.default": "既定",
   "library.hidden": "非表示",
   "library.rename": "名前を変更",
-  "library.removeTitle": "ライブラリから削除しますか？",
+  "library.removeTitle": "{title}を削除しますか？",
+  "library.removeEverywhere": "すべてのデバイスのライブラリから削除されます。",
+  "library.removeHere": "ライブラリから削除されます。",
+  "library.removeKeepsFile": "ファイルはBook Lockerに残ります。",
+  "library.removed": "ライブラリから削除しました",
+  "library.bulkRemoveTitle": {
+    "other": "小説{count}作品をライブラリから削除しますか？"
+  },
+  "library.bulkRemoveImported": "インポートした本: {count}冊。",
+  "library.bulkRemoveEverywhere": "すべてのデバイスのライブラリから削除されます。",
+  "library.bulkRemoveHere": "ライブラリから削除されます。",
+  "library.bulkRemoveKeepsFiles": "Book Lockerのファイルは残ります。",
+  "library.removedBooks": {
+    "other": "小説{count}作品を削除しました"
+  },
   "library.markedRead": {
     "other": "{count} 冊を既読にしました"
   },
