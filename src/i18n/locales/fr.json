@@ -494,6 +494,8 @@
   "cloud.heldTitle": "Vos modifications ne sont pas encore synchronisées",
   "cloud.heldBody": "Le service de synchronisation a demandé à Grimoire d’attendre. Vos modifications sont enregistrées sur cet ordinateur et seront synchronisées vers {time}.",
   "cloud.heldStatus": "Les modifications des autres appareils arrivent toujours",
+  "cloud.heldAllTitle": "La synchronisation est en pause",
+  "cloud.heldAllBody": "Le service de synchronisation a demandé à Grimoire d’attendre. Les modifications de cet ordinateur sont conservées et la synchronisation reprendra vers {time}.",
   "cloud.liveOff": "Les mises à jour en direct sont désactivées pour le moment. Les modifications des autres appareils peuvent mettre une minute à arriver.",
   "cloud.manage": "Gérer le compte",
   "cloud.replace": "Remplacer la bibliothèque locale",

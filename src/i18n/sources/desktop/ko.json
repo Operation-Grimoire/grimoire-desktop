@@ -156,6 +156,8 @@
   "cloud.heldTitle": "변경 사항이 아직 동기화되지 않았습니다",
   "cloud.heldBody": "동기화 서비스가 Grimoire에 잠시 기다려 달라고 요청했습니다. 변경 사항은 이 컴퓨터에 저장되어 있으며 {time}쯤 동기화됩니다.",
   "cloud.heldStatus": "다른 기기의 변경 사항은 계속 들어옵니다",
+  "cloud.heldAllTitle": "동기화가 일시중지되었습니다",
+  "cloud.heldAllBody": "동기화 서비스가 Grimoire에 잠시 기다려 달라고 요청했습니다. 이 컴퓨터의 변경 사항은 유지되며 {time}쯤 동기화가 계속됩니다.",
   "cloud.liveOff": "지금은 실시간 업데이트가 꺼져 있습니다. 다른 기기의 변경 사항이 도착하는 데 1분 정도 걸릴 수 있습니다.",
   "cloud.manage": "계정 관리",
   "cloud.replace": "로컬 서재 교체",

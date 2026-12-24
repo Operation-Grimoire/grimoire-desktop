@@ -221,7 +221,7 @@ class SyncSchemaMigrationTest {
     private fun assertSyncTables(db: Connection) {
         val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
         val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
-            listOf("sync_changes", "sync_category_rows", "book_locker_files")
+            listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places")
         assertTrue("$tables", tables.containsAll(expected))
         val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
         assertFalse(categories, categories.contains("UNIQUE"))
@@ -373,6 +373,28 @@ class SyncSchemaMigrationTest {
             }
             assertEquals(0.45, library.chapterProgress(io.grimoire.reading.ChapterKey(first, "/c/1"))!!, 1e-6)
             assertNull(library.chapterProgress(io.grimoire.reading.ChapterKey(first, "/c/2")))
+        }
+    }
+
+    /** Version 19 adds what the user marked by a command, and the places held back from an open chapter. */
+    @Test
+    fun versionEighteenGainsReadRequestsAndHeldPlaces() {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE sync_read_requests")
+            db.execute("DROP TABLE sync_held_places")
+            db.execute("PRAGMA user_version=18")
+        }
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(19L, db.scalar("PRAGMA user_version"))
+                assertSyncTables(db)
+            }
+            assertTrue(library.book(first)!!.favorite)
         }
     }
 

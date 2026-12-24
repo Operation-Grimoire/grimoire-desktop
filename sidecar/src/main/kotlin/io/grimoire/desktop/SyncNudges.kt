@@ -162,21 +162,38 @@ internal class NudgeLink(
         .onStart { emit(false) }
         .distinctUntilChanged()
 
-    @Volatile private var failedAt: Long? = null
+    /** When someone coming back may try again at once, or null when they may now. */
+    @Volatile private var retryAt: Long? = null
+
+    /** Until when the service asked not to be asked for a ticket, or null. */
+    @Volatile private var askedUntil: Long? = null
+
+    /** Failures since a socket was last open. */
+    private var failures = 0
     private var logged = false
 
     fun idle() { current.value = State.IDLE }
     fun connecting() { current.value = State.CONNECTING }
     fun refused() { current.value = State.REFUSED }
 
-    /** Whether someone coming back may try at once. An attempt under way goes on, and one that failed just now is not repeated. */
-    fun mayRetry(): Boolean = current.value == State.WAITING && failedAt.let { it == null || clock() - it >= RETRY_GAP }
+    /**
+     * Whether someone coming back may try at once. An attempt under way goes on, and one that failed just now
+     * is not repeated: the gap grows with each failure, and is never shorter than the service asked for.
+     */
+    fun mayRetry(): Boolean = current.value == State.WAITING && retryAt.let { it == null || clock() >= it }
+
+    /** Returns once the wait the service asked for is over. [SyncNudgeClient] knows only its own. */
+    suspend fun waitAsAsked() {
+        askedUntil?.let { delay(it - clock()) }
+        askedUntil = null
+    }
 
     /** The socket [connect] opens. It counts as open until it is closed. */
     suspend fun open(connect: suspend () -> NudgeSocket): NudgeSocket {
         val socket = attempt(connect)
         logged = false
-        failedAt = null
+        retryAt = null
+        failures = 0
         current.value = State.OPEN
         return object : NudgeSocket by socket {
             override fun close() {
@@ -193,7 +210,11 @@ internal class NudgeLink(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            failedAt = clock()
+            val now = clock()
+            val asked = (failure as? SyncRemoteException)?.retryAfterSeconds?.let { now + it.coerceIn(0, LONGEST_WAIT) * 1000 }
+            askedUntil = asked
+            retryAt = maxOf(now + (RETRY_GAP shl failures.coerceAtMost(8)).coerceAtMost(LONGEST_GAP), asked ?: now)
+            failures++
             current.value = State.WAITING
             if (!logged) log(kind(failure))
             logged = true
@@ -210,6 +231,12 @@ internal class NudgeLink(
     companion object {
         /** A connect that failed this lately is not tried again just because someone used the window. */
         const val RETRY_GAP = 5_000L
+
+        /** What the gap grows to while connecting keeps failing. */
+        const val LONGEST_GAP = 60_000L
+
+        /** Seconds. The service knows best when to come back, but not to stay away for good. */
+        private const val LONGEST_WAIT = 30 * 60L
 
         /** How long live updates are off before the window says so. */
         const val NOTE_AFTER = 20_000L
@@ -279,6 +306,7 @@ internal class DesktopSyncNudges(
                 val cell = HttpCellRemote(connection.session, connection)
                 val refused = SyncNudgeClient(
                     ticket = {
+                        link.waitAsAsked()
                         link.connecting()
                         link.attempt { cell.wsTicket(live.deviceId) }
                     },

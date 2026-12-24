@@ -454,6 +454,8 @@
   "cloud.heldTitle": "Các thay đổi của bạn chưa được đồng bộ",
   "cloud.heldBody": "Dịch vụ đồng bộ yêu cầu Grimoire chờ. Các thay đổi của bạn đã được lưu trên máy tính này và sẽ đồng bộ vào khoảng {time}.",
   "cloud.heldStatus": "Thay đổi từ các thiết bị khác vẫn đang đến",
+  "cloud.heldAllTitle": "Đồng bộ đang tạm dừng",
+  "cloud.heldAllBody": "Dịch vụ đồng bộ yêu cầu Grimoire chờ. Các thay đổi trên máy tính này được giữ lại và quá trình đồng bộ sẽ tiếp tục vào khoảng {time}.",
   "cloud.liveOff": "Cập nhật trực tiếp hiện đang tắt. Thay đổi từ các thiết bị khác có thể mất một phút để đến.",
   "cloud.manage": "Quản lý tài khoản",
   "cloud.replace": "Thay thư viện cục bộ",

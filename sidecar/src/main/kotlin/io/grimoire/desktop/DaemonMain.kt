@@ -623,7 +623,8 @@ private fun dispatchMethod(
         "markChaptersRead" -> {
             val arr = params.getJSONArray("chapterUrls")
             val urls = (0 until arr.length()).map(arr::getString)
-            model.markChaptersRead(urls, params.getBoolean("read"))
+            val asked = params.optJSONArray("askedUrls")?.let { (0 until it.length()).map(it::getString) }
+            model.markChaptersRead(urls, params.getBoolean("read"), asked ?: urls)
         }
 
         "downloadChapters" -> {

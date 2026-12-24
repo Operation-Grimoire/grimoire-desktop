@@ -454,6 +454,8 @@
   "cloud.heldTitle": "你的變更尚未同步",
   "cloud.heldBody": "同步服務要求 Grimoire 等候。你的變更已儲存在這部電腦上，將於 {time} 左右同步。",
   "cloud.heldStatus": "來自其他裝置的變更仍會送達",
+  "cloud.heldAllTitle": "同步已暫停",
+  "cloud.heldAllBody": "同步服務要求 Grimoire 等候。這部電腦上的變更會保留，同步將於 {time} 左右繼續。",
   "cloud.liveOff": "即時更新目前已關閉。來自其他裝置的變更可能需要一分鐘才會送達。",
   "cloud.manage": "管理帳戶",
   "cloud.replace": "取代本機書櫃",

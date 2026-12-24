@@ -3,7 +3,9 @@ package io.grimoire.desktop
 import io.grimoire.reading.sync.NudgeConnector
 import io.grimoire.reading.sync.NudgeSocket
 import io.grimoire.reading.sync.NudgeTiming
+import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncNudgeClient
+import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.WsTicket
@@ -432,6 +434,27 @@ class SyncNudgesTest {
         run.nudges.retry()
         runCurrent()
         assertEquals(5, run.events.size)
+    }
+
+    @Test fun theGapBeforeTryingAtOnceGrowsAndIsNeverShorterThanTheServiceAsked() = runTest {
+        val link = NudgeLink(clock = { currentTime }, log = {})
+        suspend fun gapAfter(failure: Exception): Long {
+            runCatching { link.attempt { throw failure } }
+            val from = currentTime
+            while (!link.mayRetry()) advanceTimeBy(1_000)
+            return currentTime - from
+        }
+        assertEquals(listOf(5_000L, 10_000L, 20_000L, 40_000L, 60_000L, 60_000L), List(6) { gapAfter(IOException()) })
+        link.open { FakeSocket() }.close()
+        assertTrue(link.mayRetry())
+        val asked = SyncRemoteException(RemoteFailure.UNAVAILABLE, "HTTP 429", retryAfterSeconds = 300)
+        assertEquals(300_000L, gapAfter(asked))
+        // The client's own next try waits as long too, once.
+        runCatching { link.attempt { throw asked } }
+        val from = currentTime
+        link.waitAsAsked()
+        link.waitAsAsked()
+        assertEquals(300_000L, currentTime - from)
     }
 
     @Test fun theLinkSaysItIsDownOnlyWhileASocketIsWanted() = runTest {

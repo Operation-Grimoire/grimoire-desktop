@@ -798,6 +798,8 @@ export const en = {
   "cloud.heldTitle": "Your changes haven’t synced yet",
   "cloud.heldBody": "The sync service asked Grimoire to wait. Your changes are saved on this computer and will sync at about {time}.",
   "cloud.heldStatus": "Changes from other devices still arrive",
+  "cloud.heldAllTitle": "Sync is paused",
+  "cloud.heldAllBody": "The sync service asked Grimoire to wait. Changes on this computer are kept, and sync continues at about {time}.",
   "cloud.liveOff": "Live updates are off right now. Changes from other devices can take a minute to arrive.",
   "cloud.manage": "Manage account",
   "cloud.replace": "Replace local library",

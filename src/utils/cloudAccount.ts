@@ -16,6 +16,8 @@ export interface CloudAccount {
   syncQuotaCode?: string;
   /** The service asked for a wait: when what changed here is sent, in epoch milliseconds. It stays queued until then. */
   syncHeldUntil?: number;
+  /** The wait is for the whole sync: nothing comes from other devices until then either. */
+  syncHeldAll?: boolean;
   /** The connection that says at once what changed elsewhere is down. Sync then looks every minute. */
   liveUpdatesOff?: boolean;
   accountMismatch?: { id: string; novels: number; importedBooks: number };
@@ -89,8 +91,8 @@ export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translat
     // A wait the service asked for ends by itself, and nothing is lost meanwhile.
     if (account.syncHeldUntil != null && (failure === null || failure === "cloud.syncFailed")) {
       alerts.push({
-        title: t("cloud.heldTitle"),
-        body: t("cloud.heldBody", { time: formatTime(account.syncHeldUntil, lang) }),
+        title: t(account.syncHeldAll ? "cloud.heldAllTitle" : "cloud.heldTitle"),
+        body: t(account.syncHeldAll ? "cloud.heldAllBody" : "cloud.heldBody", { time: formatTime(account.syncHeldUntil, lang) }),
         notice: true,
       });
     } else if (failure) alerts.push({ title: t(failure) });

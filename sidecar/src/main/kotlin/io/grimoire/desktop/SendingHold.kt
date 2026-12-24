@@ -28,11 +28,16 @@ internal class SendingHold(
     service: SyncRemote,
     /** Milliseconds from any fixed point, never going back. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Takes what kind of refusal it was and for how long, and nothing the service said with it. */
+    private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.WARNING, "Sending changes waits ($it)") },
 ) {
     @Volatile private var until: Long? = null
 
     /** The refusal of the last push, when it asked for a wait. */
     private var asked: SyncRemoteException? = null
+
+    /** Of a run of refusals the log names the first. */
+    private var logged = false
 
     /** What the engine reads and writes. */
     val store: SyncStore = object : SyncStore by inner {
@@ -66,13 +71,16 @@ internal class SendingHold(
             val wait = failure.retryAfterSeconds
             if (failure !== asked || wait == null) throw failure
             takeApart()
-            until = clock() + wait.coerceIn(SHORTEST, LONGEST) * 1000
+            val seconds = wait.coerceIn(SHORTEST, LONGEST)
+            until = clock() + seconds * 1000
+            if (!logged) log("${failure.failure.name}, $seconds s")
+            logged = true
             engine.sync()
         }
     }
 
     private suspend fun <T> watched(push: suspend () -> T): T = try {
-        push()
+        push().also { logged = false }
     } catch (failure: SyncRemoteException) {
         if (failure.retryAfterSeconds != null) asked = failure
         throw failure

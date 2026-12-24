@@ -454,6 +454,8 @@
   "cloud.heldTitle": "Perubahan Anda belum disinkronkan",
   "cloud.heldBody": "Layanan sinkronisasi meminta Grimoire menunggu. Perubahan Anda tersimpan di komputer ini dan akan disinkronkan sekitar pukul {time}.",
   "cloud.heldStatus": "Perubahan dari perangkat lain tetap masuk",
+  "cloud.heldAllTitle": "Sinkronisasi dijeda",
+  "cloud.heldAllBody": "Layanan sinkronisasi meminta Grimoire menunggu. Perubahan di komputer ini tetap disimpan, dan sinkronisasi berlanjut sekitar pukul {time}.",
   "cloud.liveOff": "Pembaruan langsung sedang nonaktif. Perubahan dari perangkat lain mungkin perlu satu menit untuk masuk.",
   "cloud.manage": "Kelola akun",
   "cloud.replace": "Ganti pustaka lokal",

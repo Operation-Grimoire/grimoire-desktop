@@ -1864,9 +1864,10 @@ class ReaderModel(
             library.markChapters(chapters, read, now, asked) { context.ensureActive() }
         }
 
-    fun markChaptersRead(chapterUrls: List<String>, read: Boolean) = operate {
+    /** [asked] are the chapters the command was about, also those that were as asked already. */
+    fun markChaptersRead(chapterUrls: List<String>, read: Boolean, asked: List<String> = chapterUrls) = operate {
         val book = state.value.book ?: error("Open a novel first")
-        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read)
+        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read, asked = asked.map { ChapterKey(book.key, it) })
         val updated = library.book(book.key)
         mutable.update { it.copy(book = updated ?: it.book, library = library.saved()) }
     }

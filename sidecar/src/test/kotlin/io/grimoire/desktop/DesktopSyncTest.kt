@@ -251,6 +251,17 @@ class DesktopSyncTest {
 
     // ---- A service that asks to wait ----
 
+    @Test fun aServiceThatAnswersNothingYetHoldsTheWholeSync() {
+        val install = Install()
+        install.running {
+            instead = { MockResponse().setResponseCode(429).setHeader("Retry-After", "600").setBody("{}") }
+            install.accounts.signIn("acct_a")
+            install.status<SyncStatus.Failed> { it.retryInMillis != null }
+            val state = CloudAccountRpc(null, install.sync).state.first { it.has("syncHeldUntil") }
+            assertEquals("off" to true, state.getString("syncStatus") to state.getBoolean("syncHeldAll"))
+        }
+    }
+
     @Test fun editsAServiceWillNotTakeYetSurviveARestartAndGoWhenItMay() {
         val install = Install()
         install.running {
@@ -264,6 +275,8 @@ class DesktopSyncTest {
             // It says when, and never leaves it for longer than half an hour.
             assertTrue(held.sendsInMillis.toString(), held.sendsInMillis!! in 1_700_000..1_800_000)
             assertEquals(1L, install.rows.long("SELECT COUNT(*) FROM sync_outbox"))
+            val rpc = CloudAccountRpc(null, install.sync)
+            assertFalse(rpc.state.first { it.has("syncHeldUntil") }.getBoolean("syncHeldAll"))
             // Asked again, it still takes what others changed, and sends nothing.
             val posts = requests.count { "POST" in it }
             val pulls = requests.count { "GET" in it }

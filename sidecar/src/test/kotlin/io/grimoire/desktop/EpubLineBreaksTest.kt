@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.ZipEntry
@@ -124,6 +125,24 @@ class EpubLineBreaksTest {
         LocalLibrary(dir).use { library ->
             assertEquals(1, library.rewrapEpubBooks())
             assertEquals("First paragraph of one.", library.text(ChapterKey(key, library.book(key)!!.chapters[0].url))[0])
+        }
+    }
+
+    @Test fun aFileThatCouldNotBeReadIsTriedAgainAndADamagedOneIsNot() {
+        val path = epub(*chapters)
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            earlier(library, path)
+            val logged = ArrayList<String>()
+            assertEquals(0, library.rewrapEpubBooks(logged::add, parse = { throw IOException("secret") }))
+            assertEquals(listOf("IOException"), logged)
+            assertEquals("tried again", 1, library.rewrapEpubBooks())
+        }
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            earlier(library, path)
+            val logged = ArrayList<String>()
+            assertEquals(0, library.rewrapEpubBooks(logged::add, parse = { throw IllegalArgumentException("secret") }))
+            assertEquals(listOf("IllegalArgumentException"), logged)
+            assertEquals("not again", 0, library.rewrapEpubBooks())
         }
     }
 

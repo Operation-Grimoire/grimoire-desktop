@@ -474,6 +474,8 @@
   "cloud.heldTitle": "Deine Änderungen sind noch nicht synchronisiert",
   "cloud.heldBody": "Der Synchronisierungsdienst hat Grimoire gebeten zu warten. Deine Änderungen sind auf diesem Computer gespeichert und werden gegen {time} synchronisiert.",
   "cloud.heldStatus": "Änderungen von anderen Geräten kommen weiterhin an",
+  "cloud.heldAllTitle": "Die Synchronisierung ist pausiert",
+  "cloud.heldAllBody": "Der Synchronisierungsdienst hat Grimoire gebeten zu warten. Änderungen auf diesem Computer bleiben erhalten, und die Synchronisierung geht gegen {time} weiter.",
   "cloud.liveOff": "Live-Aktualisierungen sind gerade aus. Änderungen von anderen Geräten können eine Minute brauchen.",
   "cloud.manage": "Konto verwalten",
   "cloud.replace": "Lokale Bibliothek ersetzen",

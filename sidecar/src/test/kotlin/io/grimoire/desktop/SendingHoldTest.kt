@@ -42,6 +42,7 @@ class SendingHoldTest {
         /** Whether the refused push was in fact taken: only its answer was. */
         var takenAnyway = false
         val pushes = ArrayList<Pair<String, List<SyncEdit>>>()
+        val logged = ArrayList<String>()
         private val remote = object : SyncRemote by service.remote {
             override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse = push(deviceId, clientToken, edits, null)
             override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>, hiddenLock: StampedHiddenLock?): PushResponse {
@@ -64,7 +65,7 @@ class SendingHoldTest {
             library = LocalLibrary(dir).also { opened += it }
             val database = DesktopSyncDatabase(library)
             val mirror = DesktopLibraryMirror(Random(++seed))
-            hold = SendingHold(SqlSyncStore(database, mirror), remote, clock = { now })
+            hold = SendingHold(SqlSyncStore(database, mirror), remote, clock = { now }, log = logged::add)
             engine = SyncEngine("owner", syncDevice("1.0"), hold.store, hold.remote, random = Random(++seed))
             runBlocking { database.transaction { mirror.install(it) } }
         }
@@ -154,6 +155,25 @@ class SendingHoldTest {
         assertEquals(5, a.library.saved().single().userRating)
         assertEquals(5, b.library.saved().single().userRating)
         assertEquals("each push has its own token", b.pushes.size, b.pushes.map { it.first }.distinct().size)
+    }
+
+    @Test fun aRunOfRefusalsIsLoggedOnceByKindAndWait() {
+        val b = Computer()
+        b.sync()
+        b.rows.save(Book(2))
+        b.refusal = wait(600)
+        b.sync()
+        now += 600_000
+        b.sync()
+        assertEquals(listOf("UNAVAILABLE, 600 s"), b.logged)
+        // One that comes after a push went through is news again.
+        now += 600_000
+        b.refusal = null
+        b.sync()
+        b.rows.save(Book(3))
+        b.refusal = wait(20)
+        b.sync()
+        assertEquals(listOf("UNAVAILABLE, 600 s", "UNAVAILABLE, 20 s"), b.logged)
     }
 
     @Test fun anyOtherFailureIsTheEnginesOwn() {

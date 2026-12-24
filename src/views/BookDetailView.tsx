@@ -979,7 +979,7 @@ export function BookDetailView({
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               disabled={unreadReadableUrls.length === 0}
-                              onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, read: true })}
+                              onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, askedUrls: allReadableUrls, read: true })}
                             >
                               {t("detail.markAllRead")}
                             </DropdownMenuItem>

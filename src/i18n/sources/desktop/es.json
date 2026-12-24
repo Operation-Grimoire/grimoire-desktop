@@ -170,6 +170,8 @@
   "cloud.heldTitle": "Tus cambios aún no se han sincronizado",
   "cloud.heldBody": "El servicio de sincronización ha pedido a Grimoire que espere. Tus cambios están guardados en este equipo y se sincronizarán hacia las {time}.",
   "cloud.heldStatus": "Los cambios de otros dispositivos siguen llegando",
+  "cloud.heldAllTitle": "La sincronización está en pausa",
+  "cloud.heldAllBody": "El servicio de sincronización ha pedido a Grimoire que espere. Los cambios de este equipo se conservan y la sincronización continuará hacia las {time}.",
   "cloud.liveOff": "Las actualizaciones en directo están desactivadas ahora mismo. Los cambios de otros dispositivos pueden tardar un minuto en llegar.",
   "cloud.manage": "Gestionar cuenta",
   "cloud.replace": "Reemplazar biblioteca local",

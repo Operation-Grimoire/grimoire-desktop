@@ -38,8 +38,8 @@ internal class CloudAccountRpc(
             })
             .put("syncError", failure?.reason?.name)
             .put("syncQuotaCode", failure?.quotaCode?.trim()?.ifEmpty { null })
-            // The service asked for a wait: when what changed here goes, or the whole sync is tried again.
-            .put("syncHeldUntil", heldUntil(status))
+            // The service asked for a wait: when what changed here goes, or with syncHeldAll the whole sync is tried again.
+            .also { json -> heldUntil(status)?.let { json.put("syncHeldUntil", it.until).put("syncHeldAll", it.all) } }
             .put("liveUpdatesOff", signedIn && liveOff)
             .put("lastSyncedAt", (status as? SyncStatus.Synced)?.at)
             .put("rejected", (status as? SyncStatus.Synced)?.report?.rejected)
@@ -50,12 +50,15 @@ internal class CloudAccountRpc(
     }
 
     /** The next look at the service starts with the same wait, so it stays known while that sync runs. */
-    @Volatile private var held: Long? = null
+    @Volatile private var held: Held? = null
 
-    private fun heldUntil(status: SyncStatus): Long? = when (status) {
-        is SyncStatus.Synced -> status.sendsInMillis?.let { status.at + it }
-        is SyncStatus.Failed -> status.retryInMillis?.takeIf { status.failure.retryAfterSeconds != null }?.let { status.at + it }
-        is SyncStatus.Syncing -> held?.takeIf { it > System.currentTimeMillis() }
+    /** [all] when nothing comes from other devices either, and not only sending waits. */
+    private class Held(val until: Long, val all: Boolean)
+
+    private fun heldUntil(status: SyncStatus): Held? = when (status) {
+        is SyncStatus.Synced -> status.sendsInMillis?.let { Held(status.at + it, all = false) }
+        is SyncStatus.Failed -> status.retryInMillis?.takeIf { status.failure.retryAfterSeconds != null }?.let { Held(status.at + it, all = true) }
+        is SyncStatus.Syncing -> held?.takeIf { it.until > System.currentTimeMillis() }
         else -> null
     }.also { held = it }
 

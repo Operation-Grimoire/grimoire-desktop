@@ -42,12 +42,21 @@ test("each account failure is said once, in an alert", () => {
 test("a wait the service asked for is told as one, with nothing lost and nothing to do", () => {
   const until = new Date(2026, 5, 10, 14, 35).getTime();
   const held = { email: "reader@example.org", syncStatus: "synced", lastSyncedAt: until - 60_000, syncHeldUntil: until };
-  for (const fields of [held, { ...held, syncStatus: "syncing" }, { ...held, syncStatus: "failed", syncError: "UNAVAILABLE" }]) {
+  for (const fields of [held, { ...held, syncStatus: "syncing" }]) {
     const [alert, ...others] = cloudAlerts(fields, false, tEnglish, "en-US");
     assert.deepEqual(others, []);
     assert.equal(alert.title, en["cloud.heldTitle"]);
     assert.equal(alert.notice, true);
     assert.match(alert.body, /saved on this computer and will sync at about 2:35\sPM/);
+  }
+  // When nothing syncs at all, it does not say that something here was left unsent.
+  const all = { ...held, syncHeldAll: true };
+  for (const fields of [{ ...all, syncStatus: "syncing" }, { ...all, syncStatus: "failed", syncError: "UNAVAILABLE" }]) {
+    const [alert, ...others] = cloudAlerts(fields, false, tEnglish, "en-US");
+    assert.deepEqual(others, []);
+    assert.equal(alert.title, en["cloud.heldAllTitle"]);
+    assert.equal(alert.notice, true);
+    assert.match(alert.body, /sync continues at about 2:35\sPM/);
   }
   // Never "Last synced" while something waits.
   assert.equal(cloudStatus(held, false, "en-US", tEnglish), en["cloud.heldStatus"]);

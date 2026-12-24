@@ -368,10 +368,10 @@ pub fn run() {
         }
         // A click on the Dock icon while the window is hidden.
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { has_visible_windows: false, .. } => {
-            if !app_handle.state::<closing::Closing>().reopen() {
-                tray::show_main_window(app_handle);
-            }
+        RunEvent::Reopen { has_visible_windows: false, .. }
+            if !app_handle.state::<closing::Closing>().reopen() =>
+        {
+            tray::show_main_window(app_handle);
         }
         _ => {}
     });

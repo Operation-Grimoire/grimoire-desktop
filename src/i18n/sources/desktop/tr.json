@@ -163,6 +163,8 @@
   "cloud.heldTitle": "Değişiklikleriniz henüz eşitlenmedi",
   "cloud.heldBody": "Eşitleme hizmeti Grimoire’dan beklemesini istedi. Değişiklikleriniz bu bilgisayarda kayıtlı ve yaklaşık {time} itibarıyla eşitlenecek.",
   "cloud.heldStatus": "Diğer cihazlardaki değişiklikler gelmeye devam ediyor",
+  "cloud.heldAllTitle": "Eşitleme duraklatıldı",
+  "cloud.heldAllBody": "Eşitleme hizmeti Grimoire’dan beklemesini istedi. Bu bilgisayardaki değişiklikler korunur ve eşitleme yaklaşık {time} itibarıyla sürer.",
   "cloud.liveOff": "Canlı güncellemeler şu anda kapalı. Diğer cihazlardaki değişikliklerin gelmesi bir dakika sürebilir.",
   "cloud.manage": "Hesabı yönet",
   "cloud.replace": "Yerel kitaplığı değiştir",

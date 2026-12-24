@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.io.Closeable
 import java.nio.channels.FileChannel
 import java.nio.file.FileAlreadyExistsException
@@ -675,9 +676,15 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * else than its file gives, stay as they are. Read state, progress and the place in each chapter stay.
      *
      * It reads each file whole, so it runs beside the app and not before it. A book that [open] names is
-     * left for the next start. Returns how many books changed.
+     * left for the next start, and so is one whose file could not be read just now. A damaged file stays
+     * damaged and is not tried again. Returns how many books changed.
      */
-    internal fun rewrapEpubBooks(open: () -> NovelKey? = { null }): Int {
+    internal fun rewrapEpubBooks(
+        /** Takes the kind of a failure, never a title or a path. */
+        log: (String) -> Unit = { System.err.println("Reading an EPUB again failed ($it)") },
+        parse: (Path) -> ImportedBook = { parseLocalBook(it) },
+        open: () -> NovelKey? = { null },
+    ): Int {
         val urls = synchronized(this) {
             if (closed || setting(EPUB_TEXT) == EPUB_TEXT_VERSION) return 0
             db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'epub:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
@@ -689,7 +696,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         for (url in urls) {
             val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
             val original = importedOriginal(key) ?: continue
-            val imported = runCatching { parseLocalBook(original) }.getOrNull()?.takeIf { it.novel.url == url } ?: continue
+            val imported = try {
+                parse(original).also { require(it.novel.url == url) { "The kept file is not the one that was imported" } }
+            } catch (failure: Throwable) {
+                log(failure.javaClass.simpleName)
+                // The parser reports a damaged file as an illegal argument. The rest may go better another time.
+                if (failure is IOException || failure is Error) left = true
+                continue
+            }
             synchronized(this) {
                 if (closed) return changed
                 if (open() == key) left = true

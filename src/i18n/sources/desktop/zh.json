@@ -156,6 +156,8 @@
   "cloud.heldTitle": "你的更改尚未同步",
   "cloud.heldBody": "同步服务要求 Grimoire 等待。你的更改已保存在此电脑上，将在 {time} 左右同步。",
   "cloud.heldStatus": "来自其他设备的更改仍会到达",
+  "cloud.heldAllTitle": "同步已暂停",
+  "cloud.heldAllBody": "同步服务要求 Grimoire 等待。此电脑上的更改会保留，同步将在 {time} 左右继续。",
   "cloud.liveOff": "实时更新目前已关闭。来自其他设备的更改可能需要一分钟才能到达。",
   "cloud.manage": "管理账户",
   "cloud.replace": "替换本地书库",
