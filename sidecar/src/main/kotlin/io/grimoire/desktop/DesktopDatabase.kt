@@ -25,6 +25,8 @@ internal enum class StorageCheckpoint { BEFORE_COMMIT, AFTER_COMMIT, BEFORE_PUBL
 internal class DesktopDatabase(
     private val directory: Path,
     private val checkpoint: (StorageCheckpoint) -> Unit,
+    /** How long to wait for a process that is closing to let go of the library, in milliseconds. */
+    leaseWait: Long = 0,
 ) : Closeable {
     private val leaseChannel: FileChannel
     private val lease: java.nio.channels.FileLock
@@ -38,7 +40,7 @@ internal class DesktopDatabase(
         Files.createDirectories(directory)
         leaseChannel = FileChannel.open(directory.resolve(".library.lock"), CREATE, WRITE)
         lease = try {
-            leaseChannel.tryLock() ?: throw IOException("Desktop library is already open in another process")
+            leaseWithin(leaseWait) ?: throw IOException("Desktop library is already open in another process")
         } catch (failure: Exception) {
             leaseChannel.close()
             if (failure is OverlappingFileLockException) throw IOException("Desktop library is already open", failure)
@@ -101,6 +103,8 @@ internal class DesktopDatabase(
                 // SQL18: per-chapter reading progress fraction for two-way sync. Backfills non-incognito progress
                 // from stored portableProgress entries that have an opened_history row.
                 if (oldVersion < 18L) migrateToChapterProgress(connection)
+                // SQL19: what the user marked read or unread by a command, and places held back from an open chapter.
+                if (oldVersion < 19L) DesktopSyncSchema.create(connection)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -110,6 +114,20 @@ internal class DesktopDatabase(
             lease.release()
             leaseChannel.close()
             throw failure
+        }
+    }
+
+    private fun leaseWithin(wait: Long): java.nio.channels.FileLock? {
+        val until = System.nanoTime() + wait * 1_000_000
+        while (true) {
+            val waited = System.nanoTime() >= until
+            try {
+                leaseChannel.tryLock()?.let { return it }
+            } catch (here: OverlappingFileLockException) {
+                if (waited) throw here
+            }
+            if (waited) return null
+            Thread.sleep(LEASE_POLL_MS)
         }
     }
 
@@ -270,7 +288,10 @@ internal class DesktopDatabase(
         }
     }
 
-    companion object { private const val APPLICATION_ID = 0x4752494D }
+    companion object {
+        private const val APPLICATION_ID = 0x4752494D
+        private const val LEASE_POLL_MS = 100L
+    }
 }
 
 internal fun Connection.execute(sql: String, vararg args: Any?): Int = prepareStatement(sql).use { s ->
@@ -346,7 +367,7 @@ private fun migrateToChapterProgress(db: Connection) {
     }
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 18L
+private const val DESKTOP_SCHEMA_VERSION = 19L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

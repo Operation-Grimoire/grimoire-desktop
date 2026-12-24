@@ -3,7 +3,7 @@
 //! it runs, and the updater exits the process without ever reaching `RunEvent::Exit`.
 
 use crate::sidecar::SidecarManager;
-use crate::window_state;
+use crate::{closing, window_state};
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -142,9 +142,7 @@ pub async fn check_app_update(
             if let Some(window) = hook_app.get_webview_window("main") {
                 window_state::save(&hook_app, &window);
             }
-            if let Some(sidecar) = hook_app.try_state::<Arc<SidecarManager>>() {
-                sidecar.shutdown();
-            }
+            closing::stop_engine(&hook_app);
             hook_app.cleanup_before_exit();
         })
         .endpoints(vec![channel.feed_url()])
@@ -285,6 +283,8 @@ pub async fn install_app_update(
 
     if let Some(window) = app.get_webview_window("main") {
         window_state::save(&app, &window);
+        // The engine still sends what was read last, which can take a few seconds.
+        let _ = window.hide();
     }
     let sidecar = Arc::clone(&sidecar);
     let _ = tokio::task::spawn_blocking(move || sidecar.shutdown()).await;

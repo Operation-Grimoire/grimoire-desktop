@@ -53,6 +53,15 @@ class SyncSchedulerTest {
         val session = MutableStateFlow(session)
         val online = MutableStateFlow(true)
         val writes = MutableStateFlow(0L)
+
+        /** Whether a nudge socket is wanted and none is open. */
+        val unlinked = MutableStateFlow(false)
+
+        /** How long the service takes no edits, in milliseconds, or null when it does. */
+        var sendingHeldFor: Long? = null
+
+        /** Whether edits wait in the queue for the service. */
+        var unsent = false
         var waiting: LocalChange? = null
         var look: () -> Unit = {}
 
@@ -99,12 +108,14 @@ class SyncSchedulerTest {
                     }
                     override suspend fun deviceId() = deviceFailure?.let { throw it } ?: this@Run.deviceId
                     override fun takeLibraryWritten() = wrote.also { wrote = false }
+                    override fun sendingHeldFor() = this@Run.sendingHeldFor
+                    override suspend fun unsent() = this@Run.unsent
                     override fun close() { events += "close ${on.accountId}" }
                 }
             },
             deleting = { deleting(it) },
             online = online, writes = writes, waiting = { look(); waiting }, publish = { show(); published++ },
-            clock = { scope.currentTime }, log = { logged += it },
+            unlinked = unlinked, clock = { scope.currentTime }, log = { logged += it },
         )
         val job: Job = scope.backgroundScope.launch { scheduler.run() }
 
@@ -119,6 +130,7 @@ class SyncSchedulerTest {
         fun focus() { scheduler.focused(); scope.runCurrent() }
         fun open() { scheduler.opened(); scope.runCurrent() }
         fun pause() { scheduler.readingPaused(); scope.runCurrent() }
+        fun leave() { scheduler.leftChapter(); scope.runCurrent() }
         fun nudge() { scheduler.nudged(); scope.runCurrent() }
 
         /** Moves to this second, and runs what is due by then. */
@@ -413,22 +425,22 @@ class SyncSchedulerTest {
         run.write(LocalChange.CHAPTERS)
         run.until(116)
         run.pause()
-        run.until(135)
+        run.until(165)
         assertEquals(listOf(0L, 106L), run.syncs)
         // More reading and more pauses meanwhile do not put it off.
         run.write(LocalChange.CHAPTERS)
         run.pause()
-        run.until(136)
-        assertEquals(listOf(0L, 106L, 136L), run.syncs)
+        run.until(166)
+        assertEquals(listOf(0L, 106L, 166L), run.syncs)
         // A pause with nothing waiting sends nothing, and later chapters wait their minute.
-        run.until(200)
+        run.until(230)
         run.pause()
-        run.until(260)
+        run.until(290)
         run.write(LocalChange.CHAPTERS)
-        run.until(319)
-        assertEquals(listOf(0L, 106L, 136L), run.syncs)
-        run.until(320)
-        assertEquals(listOf(0L, 106L, 136L, 320L), run.syncs)
+        run.until(349)
+        assertEquals(listOf(0L, 106L, 166L), run.syncs)
+        run.until(350)
+        assertEquals(listOf(0L, 106L, 166L, 350L), run.syncs)
     }
 
     @Test fun aPauseBringsChaptersForwardAndLeavesAnEditAlone() = runTest {
@@ -437,18 +449,154 @@ class SyncSchedulerTest {
         run.focus()
         assertEquals(listOf(0L, 100L), run.syncs)
         // The pause brings the minute forward to the gap after the last sync.
+        run.until(120)
         run.write(LocalChange.CHAPTERS)
         run.pause()
-        run.until(130)
-        assertEquals(listOf(0L, 100L, 130L), run.syncs)
+        run.until(159)
+        assertEquals(listOf(0L, 100L), run.syncs)
+        run.until(160)
+        assertEquals(listOf(0L, 100L, 160L), run.syncs)
         // An edit waits its few seconds, pause or not.
         run.until(200)
         run.write(LocalChange.EDIT)
         run.pause()
         run.until(204)
-        assertEquals(listOf(0L, 100L, 130L), run.syncs)
+        assertEquals(listOf(0L, 100L, 160L), run.syncs)
         run.until(205)
-        assertEquals(listOf(0L, 100L, 130L, 205L), run.syncs)
+        assertEquals(listOf(0L, 100L, 160L, 205L), run.syncs)
+    }
+
+    @Test fun leavingAChapterSendsItAtOnceHoweverRecentTheLastSync() = runTest {
+        val run = Run(this)
+        run.until(100)
+        run.focus()
+        run.until(102)
+        run.write(LocalChange.CHAPTERS)
+        run.leave()
+        assertEquals(listOf(0L, 100L, 102L), run.syncs)
+        // Also when the place is saved a moment after.
+        run.until(110)
+        run.leave()
+        run.until(111)
+        run.write(LocalChange.CHAPTERS)
+        assertEquals(listOf(0L, 100L, 102L, 111L), run.syncs)
+        // Leaving with nothing new sends nothing, and an edit waits its few seconds.
+        run.until(120)
+        run.leave()
+        run.until(130)
+        assertEquals(listOf(0L, 100L, 102L, 111L), run.syncs)
+        run.write(LocalChange.EDIT)
+        run.leave()
+        run.until(134)
+        assertEquals(listOf(0L, 100L, 102L, 111L), run.syncs)
+        run.until(135)
+        assertEquals(listOf(0L, 100L, 102L, 111L, 135L), run.syncs)
+    }
+
+    @Test fun withoutLiveUpdatesItLooksEveryMinute() = runTest {
+        val run = Run(this)
+        run.until(200)
+        assertEquals(listOf(0L), run.syncs)
+        // The socket went down: the last look is more than a minute old.
+        run.unlinked.value = true
+        runCurrent()
+        assertEquals(listOf(0L, 200L), run.syncs)
+        run.until(320)
+        assertEquals(listOf(0L, 200L, 260L, 320L), run.syncs)
+        // Up again: every five minutes.
+        run.unlinked.value = false
+        run.until(619)
+        assertEquals(listOf(0L, 200L, 260L, 320L), run.syncs)
+        run.until(620)
+        assertEquals(listOf(0L, 200L, 260L, 320L, 620L), run.syncs)
+    }
+
+    @Test fun withoutLiveUpdatesAWaitTheServiceAskedForStillCounts() = runTest {
+        val run = Run(this)
+        run.unlinked.value = true
+        run.until(10)
+        run.sync = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "busy", retryAfterSeconds = 600) }
+        run.nudge()
+        run.until(609)
+        assertEquals(listOf(0L, 10L), run.syncs)
+        run.until(610)
+        assertEquals(listOf(0L, 10L, 610L), run.syncs)
+    }
+
+    @Test fun whileTheServiceTakesNoEditsSyncStillTakesAndChangesWaitForTheirTime() = runTest {
+        val run = Run(this)
+        run.until(10)
+        run.sendingHeldFor = 200_000
+        run.nudge()
+        assertEquals(200_000L, (run.scheduler.status.value as SyncStatus.Synced).sendsInMillis)
+        // What changes here meanwhile starts nothing, however it comes.
+        run.until(20)
+        run.write(LocalChange.EDIT)
+        run.leave()
+        run.until(60)
+        assertEquals(listOf(0L, 10L), run.syncs)
+        // Another device's change does, and leaves the wait as it is.
+        run.sendingHeldFor = 150_000
+        run.nudge()
+        assertEquals(listOf(0L, 10L, 60L), run.syncs)
+        run.until(209)
+        assertEquals(listOf(0L, 10L, 60L), run.syncs)
+        // Then it all goes at once.
+        run.sendingHeldFor = null
+        run.until(210)
+        assertEquals(listOf(0L, 10L, 60L, 210L), run.syncs)
+        assertNull((run.scheduler.status.value as SyncStatus.Synced).sendsInMillis)
+    }
+
+    @Test fun aClosingAppSendsWhatWaitsWithOneSyncAndNothingElse() = runTest {
+        val run = Run(this)
+        suspend fun flush() = kotlinx.coroutines.withTimeoutOrNull(4_000) { run.scheduler.flush(); true }
+        run.until(100)
+        assertEquals(true, flush())
+        assertEquals("nothing waits", listOf(0L), run.syncs)
+        run.write(LocalChange.CHAPTERS)
+        assertEquals(true, flush())
+        assertEquals(listOf(0L, 100L), run.syncs)
+        // Edits an earlier sync could not send wait too.
+        run.until(200)
+        run.unsent = true
+        assertEquals(true, flush())
+        assertEquals(listOf(0L, 100L, 200L), run.syncs)
+        // Not while the service takes none.
+        run.sendingHeldFor = 60_000
+        run.nudge()
+        assertEquals(true, flush())
+        assertEquals(listOf(0L, 100L, 200L, 200L), run.syncs)
+        // A service that never answers costs the closing app no more than it allows.
+        run.sendingHeldFor = null
+        run.until(300)
+        run.sync = { awaitCancellation() }
+        val began = currentTime
+        assertNull(flush())
+        assertEquals(4_000L, currentTime - began)
+    }
+
+    @Test fun aClosingAppWaitsOutTheSyncUnderWayAndSendsWhatThatOneMissed() = runTest {
+        val run = Run(this)
+        val answer = CompletableDeferred<SyncReport>()
+        run.until(100)
+        run.sync = { answer.await() }
+        run.focus()
+        run.write(LocalChange.CHAPTERS)
+        val closing = backgroundScope.launch { run.scheduler.flush() }
+        runCurrent()
+        assertFalse(closing.isCompleted)
+        run.sync = { SyncReport() }
+        run.until(101)
+        answer.complete(SyncReport())
+        runCurrent()
+        assertTrue(closing.isCompleted)
+        assertEquals(listOf(0L, 100L, 101L), run.syncs)
+        // With nobody signed in there is nothing to send to.
+        val out = Run(this, session = null)
+        out.write(LocalChange.EDIT)
+        out.scheduler.flush()
+        assertEquals(emptyList<Long>(), out.syncs)
     }
 
     @Test fun aPauseThatComesBeforeItsWriteStillSendsIt() = runTest {
@@ -542,6 +690,24 @@ class SyncSchedulerTest {
         advanceTimeBy(5_000); runCurrent()
         assertEquals(listOf(11_000L, 31_000L), asked)
         assertNull(openedNovel(ReaderState(view = View.LIBRARY, book = a)))
+    }
+
+    @Test fun leavingAChapterIsNoticedForAnotherChapterAndForAnotherPage() = runTest {
+        fun book(url: String) = SavedBook(NovelKey(7, url), Novel(url, "N", Language.EN), listOf(Chapter("$url/1", "One"), Chapter("$url/2", "Two")))
+        val a = book("/a")
+        val states = MutableStateFlow(ReaderState())
+        var left = 0
+        backgroundScope.launch { watchLeftChapters(states) { left++ } }
+        fun show(state: ReaderState): Int { states.value = state; runCurrent(); return left }
+
+        assertEquals(0, show(ReaderState(view = View.BOOK, book = a)))
+        val reading = ReaderState(view = View.READER, book = a, chapter = a.chapters[0])
+        assertEquals(0, show(reading))
+        // Something else about the page changed.
+        assertEquals(0, show(reading.copy(busy = true)))
+        assertEquals(1, show(reading.copy(chapter = a.chapters[1])))
+        assertEquals(2, show(ReaderState(view = View.BOOK, book = a, chapter = a.chapters[1])))
+        assertEquals(2, show(ReaderState()))
     }
 
     @Test fun aChangeSyncsSoonAndMoreOfThemDoNotPutItOff() = runTest {

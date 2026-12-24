@@ -199,21 +199,28 @@ class SyncNudgesTest {
         val service = Service()
         val pulls = AtomicInteger()
         val logged = CopyOnWriteArrayList<String>()
-        // The service fails to give a ticket, then refuses the socket: it is asked again, with backoff, and nothing is logged.
+        // The service fails to give a ticket, then refuses the socket: it is asked again, with backoff, and the log says once why.
         service.ticketAnswer = { n ->
             if (n == 1) MockResponse().setResponseCode(503).setBody("""{"error":"secret-ticket-0"}""")
             else MockResponse().setBody(JSONObject().put("wsUrl", wsBase).put("ticket", "secret-ticket-$n").toString())
         }
         service.socketAnswer = { MockResponse().setResponseCode(403).setBody("secret-ticket") }
-        val hold = DesktopSyncNudges.holder(connector, { true }, { pulls.incrementAndGet() }, fast, logged::add)
+        val link = NudgeLink(log = logged::add)
+        val hold = DesktopSyncNudges.holder(connector, { true }, { pulls.incrementAndGet() }, fast, logged::add, link)
         val job = launch(Dispatchers.Default) { hold(LiveSync(Session(api, wsBase), "dev_here", Client())) }
         try {
             waitFor("tickets asked again after failures") { service.tickets.get() >= 4 }
+            assertTrue(link.down.first())
         } finally {
             job.cancelAndJoin()
         }
         assertEquals(0, pulls.get())
-        assertTrue(logged.toString(), logged.isEmpty())
+        assertEquals(listOf("UNAVAILABLE"), logged)
+        // A run of refused sockets names the status, and nothing the service said with it.
+        val refusals = CopyOnWriteArrayList<String>()
+        val refusing = NudgeLink(log = refusals::add)
+        repeat(3) { runCatching { refusing.open { connector.connect("$wsBase?ticket=secret-ticket-x") } } }
+        assertEquals(listOf("HTTP 403"), refusals)
 
         // What the connector throws names no ticket and no address.
         val failure = runCatching { connector.connect("$wsBase?ticket=secret-ticket-x") }.exceptionOrNull()
@@ -270,7 +277,7 @@ class SyncNudgesTest {
             log = { schedulerLog += it },
         )
         val nudges = DesktopSyncNudges(scheduler.live, flowOf(true), flowOf(true), MutableStateFlow(0L),
-            DesktopSyncNudges.holder(connector, { true }, scheduler::nudged, fast))
+            hold = DesktopSyncNudges.holder(connector, { true }, scheduler::nudged, fast))
         val jobs = listOf(launch(Dispatchers.Default) { scheduler.run() }, launch(Dispatchers.Default) { nudges.run() })
         try {
             val open = service.sockets.next()
@@ -298,7 +305,8 @@ class SyncNudgesTest {
         val live = MutableStateFlow<LiveSync?>(LiveSync(session, "dev_here", Client()))
         val online = MutableStateFlow(true)
         val presence = DesktopPresence(clock = { scope.currentTime })
-        val nudges = DesktopSyncNudges(live, online, presence.present, presence.woken) { held ->
+        val link = NudgeLink(clock = { scope.currentTime }, log = {})
+        val nudges = DesktopSyncNudges(live, online, presence.present, presence.woken, link) { held ->
             events += "open ${held.deviceId}"
             try {
                 awaitCancellation()
@@ -392,6 +400,72 @@ class SyncNudgesTest {
         run.presence.woke()
         runCurrent()
         assertEquals("open dev_here", run.events.last())
+    }
+
+    @Test fun comingBackTriesASocketThatIsDownAtOnceAndOnlyThen() = runTest {
+        val run = Lifecycle(this)
+        suspend fun fail() = runCatching { run.link.open { throw IOException("secret") } }
+        // An attempt under way goes on.
+        run.nudges.retry()
+        runCurrent()
+        assertEquals(1, run.events.size)
+        fail()
+        // One that failed just now is not repeated by the same click.
+        run.nudges.retry()
+        runCurrent()
+        assertEquals(1, run.events.size)
+        advanceTimeBy(NudgeLink.RETRY_GAP)
+        run.nudges.retry()
+        runCurrent()
+        assertEquals(listOf("open dev_here", "close", "open dev_here"), run.events)
+        // An open socket is left alone, and so is an account the service refused.
+        val socket = run.link.open { FakeSocket() }
+        advanceTimeBy(MINUTE)
+        run.nudges.retry()
+        runCurrent()
+        assertEquals(3, run.events.size)
+        socket.close()
+        run.nudges.retry()
+        runCurrent()
+        assertEquals(5, run.events.size)
+        run.link.refused()
+        run.nudges.retry()
+        runCurrent()
+        assertEquals(5, run.events.size)
+    }
+
+    @Test fun theLinkSaysItIsDownOnlyWhileASocketIsWanted() = runTest {
+        val link = NudgeLink(clock = { currentTime }, log = {})
+        val off = ArrayList<Pair<Long, Boolean>>()
+        backgroundScope.launch { link.off().collect { off += currentTime to it } }
+        runCurrent()
+        assertFalse(link.down.first())
+        // Opening one takes a moment, and is no news.
+        link.connecting()
+        assertTrue(link.down.first())
+        advanceTimeBy(5_000)
+        val socket = link.open { FakeSocket() }
+        assertFalse(link.down.first())
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(listOf(0L to false), off)
+        // It closed and does not open again: after a while the window says so, once.
+        socket.close()
+        runCatching { link.open { throw IOException("down") } }
+        link.connecting()
+        runCatching { link.open { throw IOException("down") } }
+        advanceTimeBy(NudgeLink.NOTE_AFTER + 1)
+        runCurrent()
+        assertEquals(listOf(0L to false, 85_000L to true), off)
+        // Away, offline or signed out nobody wants one.
+        link.idle()
+        runCurrent()
+        assertFalse(link.down.first())
+        assertEquals(false, off.last().second)
+    }
+
+    @Test fun someoneHereNeverWaitsMoreThanAMinuteForTheNextTry() {
+        assertEquals(MINUTE, DesktopSyncNudges.NUDGE_TIMING.backoffMax)
     }
 
     @Test fun noSocketWithoutAnAddressOrWhileSignedOut() = runTest {

@@ -6,6 +6,7 @@
   "common.save": "儲存",
   "common.delete": "刪除",
   "common.remove": "移除",
+  "common.undo": "復原",
   "common.done": "完成",
   "common.apply": "套用",
   "common.clear": "清除",
@@ -450,6 +451,10 @@
   "cloud.deviceLimit": "已達裝置數量上限",
   "cloud.deviceLimitBody": "目前方案的同步裝置數量已滿。請在管理帳戶中移除舊裝置或升級方案，然後點擊立即同步。",
   "cloud.syncFailed": "同步失敗。輕觸「立即同步」再試一次。",
+  "cloud.heldTitle": "你的變更尚未同步",
+  "cloud.heldBody": "同步服務要求 Grimoire 等候。你的變更已儲存在這部電腦上，將於 {time} 左右同步。",
+  "cloud.heldStatus": "來自其他裝置的變更仍會送達",
+  "cloud.liveOff": "即時更新目前已關閉。來自其他裝置的變更可能需要一分鐘才會送達。",
   "cloud.manage": "管理帳戶",
   "cloud.replace": "取代本機書櫃",
   "cloud.warning": "同步前將刪除本機書櫃、書架與閱讀紀錄。小說 {novels} 本，匯入的書籍 {imported} 本。原始檔案將保留。",
@@ -617,7 +622,21 @@
   "library.default": "預設",
   "library.hidden": "已隱藏",
   "library.rename": "重新命名",
-  "library.removeTitle": "要從書櫃中移除嗎？",
+  "library.removeTitle": "移除《{title}》？",
+  "library.removeEverywhere": "它會從你所有裝置的書櫃中移除。",
+  "library.removeHere": "它會從你的書櫃中移除。",
+  "library.removeKeepsFile": "其檔案會保留在你的 Book Locker 中。",
+  "library.removed": "已從書櫃移除",
+  "library.bulkRemoveTitle": {
+    "other": "從書櫃移除 {count} 部小說？"
+  },
+  "library.bulkRemoveImported": "匯入的書籍：{count} 本。",
+  "library.bulkRemoveEverywhere": "它們會從你所有裝置的書櫃中移除。",
+  "library.bulkRemoveHere": "它們會從你的書櫃中移除。",
+  "library.bulkRemoveKeepsFiles": "你 Book Locker 中的檔案會保留。",
+  "library.removedBooks": {
+    "other": "已移除 {count} 部小說"
+  },
   "library.markedRead": {
     "other": "已將 {count} 本書標為已讀"
   },
@@ -742,6 +761,8 @@
   "detail.continueReading": "繼續閱讀",
   "detail.continueChapter": "繼續第 {number} 章",
   "detail.startReading": "開始閱讀",
+  "detail.continueNamed": "繼續閱讀 {name}",
+  "detail.startNamed": "開始閱讀 {name}",
   "detail.inLibrary": "已在書櫃中",
   "detail.addToLibrary": "加入書櫃",
   "detail.category": "分類",

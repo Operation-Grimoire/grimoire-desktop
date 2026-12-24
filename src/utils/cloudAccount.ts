@@ -1,7 +1,7 @@
 import type { MessageKey } from "../i18n/en.ts";
-import type { Translate } from "../i18n/runtime.ts";
+import { currentLang, type Translate } from "../i18n/runtime.ts";
 import { bookLockerFull, type BookLocker } from "./bookLocker.ts";
-import { formatDateTime } from "./format.ts";
+import { formatDateTime, formatTime } from "./format.ts";
 
 export interface CloudAccount {
   email?: string;
@@ -14,6 +14,10 @@ export interface CloudAccount {
   rejected?: number;
   syncError?: string;
   syncQuotaCode?: string;
+  /** The service asked for a wait: when what changed here is sent, in epoch milliseconds. It stays queued until then. */
+  syncHeldUntil?: number;
+  /** The connection that says at once what changed elsewhere is down. Sync then looks every minute. */
+  liveUpdatesOff?: boolean;
   accountMismatch?: { id: string; novels: number; importedBooks: number };
   /** The account's Book Locker and each imported book's file; absent while signed out. */
   bookLocker?: BookLocker;
@@ -66,10 +70,12 @@ export function cloudPlanLimit(account: CloudAccount, offline: boolean): CloudPl
 export interface CloudAlert {
   title: string;
   body?: string;
+  /** Nothing is wrong and nothing has to be done. */
+  notice?: boolean;
 }
 
 /** Everything that stops this account from syncing or storing books, each said once. */
-export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translate): CloudAlert[] {
+export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translate, lang = currentLang()): CloudAlert[] {
   const alerts: CloudAlert[] = account.error ? [{ title: t(cloudError(account.error)) }] : [];
   if (account.loading || account.signingIn) return alerts;
   // The session ends when the account is being deleted, and this still says why.
@@ -79,8 +85,16 @@ export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translat
   if (planLimit === "device_limit") {
     alerts.push({ title: t("cloud.deviceLimit"), body: t("cloud.deviceLimitBody") });
   } else if (!planLimit && !offline && !account.accountMismatch) {
-    if (account.syncStatus === "failed") alerts.push({ title: t(syncFailure(account.syncError)) });
-    else if (account.rejected) alerts.push({ title: t("cloud.rejected", { count: account.rejected }) });
+    const failure = account.syncStatus === "failed" ? syncFailure(account.syncError) : null;
+    // A wait the service asked for ends by itself, and nothing is lost meanwhile.
+    if (account.syncHeldUntil != null && (failure === null || failure === "cloud.syncFailed")) {
+      alerts.push({
+        title: t("cloud.heldTitle"),
+        body: t("cloud.heldBody", { time: formatTime(account.syncHeldUntil, lang) }),
+        notice: true,
+      });
+    } else if (failure) alerts.push({ title: t(failure) });
+    if (failure === null && account.rejected) alerts.push({ title: t("cloud.rejected", { count: account.rejected }) });
   }
   if (planLimit === "book_storage" || bookLockerFull(account.bookLocker)) {
     alerts.push({ title: t("bookLocker.full"), body: t("bookLocker.fullHint") });
@@ -116,9 +130,23 @@ export function cloudStatus(account: CloudAccount, offline: boolean, lang: strin
   if (offline) return t("nav.offline");
   if (account.syncStatus === "waiting") return t("cloud.waitingSync");
   if (account.syncStatus === "syncing") return t("cloud.syncing");
+  // Not "Last synced": that would say that what changed here went too.
+  if (account.syncStatus === "synced" && account.syncHeldUntil != null) return t("cloud.heldStatus");
   // "off" with an account shown: sign-out could not remove the saved sign-in, and nothing syncs.
   if (account.syncStatus !== "off" && account.lastSyncedAt != null && Number.isFinite(account.lastSyncedAt)) {
     return t("cloud.synced", { time: formatDateTime(account.lastSyncedAt, lang) });
   }
   return t("cloud.notSyncing");
+}
+
+/** Whether to say that other devices' changes take longer to arrive: only while sync works otherwise. */
+export function cloudLiveOff(account: CloudAccount, offline: boolean): boolean {
+  return (
+    Boolean(account.email && account.liveUpdatesOff) &&
+    !offline &&
+    !account.loading &&
+    !account.signingIn &&
+    !account.accountMismatch &&
+    (account.syncStatus === "synced" || account.syncStatus === "syncing")
+  );
 }

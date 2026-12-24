@@ -184,10 +184,10 @@ test("an imported book, saved by definition, has no download column", () => {
 test("a novel that was never opened says Start reading, and none of its chapters is the current one", () => {
   const list = [chapter("One", 1), chapter("Two", 2)];
   // The engine names the first unread chapter to open either way.
-  const fresh = page(list, { resumeChapterUrl: "/c/One", started: false });
+  const fresh = page(list, { resumeChapterUrl: "/c/One", continueChapterUrl: "/c/One", started: false });
   assert.ok(fresh.includes(en["detail.startReading"]));
   assert.doesNotMatch(fresh, /aria-current/);
-  const started = page(list, { resumeChapterUrl: "/c/Two", started: true });
+  const started = page(list, { resumeChapterUrl: "/c/Two", continueChapterUrl: "/c/Two", started: true });
   assert.ok(started.includes(en["detail.continueChapter"].replace("{number}", "2")));
   assert.equal(started.match(/aria-current="true"/g).length, 1);
 });

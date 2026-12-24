@@ -214,6 +214,10 @@
   "cloud.chooseSync": "اختر طريقة المزامنة",
   "cloud.notSyncing": "لا تتم المزامنة",
   "cloud.waitingSync": "في انتظار المزامنة",
+  "cloud.heldTitle": "لم تتم مزامنة تغييراتك بعد",
+  "cloud.heldBody": "طلبت خدمة المزامنة من Grimoire الانتظار. تغييراتك محفوظة على هذا الكمبيوتر وستتم مزامنتها في حوالي {time}.",
+  "cloud.heldStatus": "ما زالت التغييرات من الأجهزة الأخرى تصل",
+  "cloud.liveOff": "التحديثات الفورية متوقفة الآن. قد تستغرق التغييرات من الأجهزة الأخرى دقيقة حتى تصل.",
   "cloud.manage": "إدارة الحساب",
   "cloud.replace": "استبدال المكتبة المحلية",
   "cloud.warning": "ستُحذف المكتبة المحلية والرفوف والسجل قبل المزامنة. الروايات: {novels}. الكتب المستوردة: {imported}. ستبقى الملفات الأصلية.",
@@ -303,7 +307,21 @@
   "library.default": "افتراضي",
   "library.hidden": "مخفية",
   "library.rename": "إعادة تسمية",
-  "library.removeTitle": "إزالة من المكتبة؟",
+  "library.removeTitle": "إزالة {title}؟",
+  "library.removeEverywhere": "سيُزال من مكتبتك على جميع أجهزتك.",
+  "library.removeHere": "سيُزال من مكتبتك.",
+  "library.removeKeepsFile": "يبقى ملفه في Book Locker.",
+  "library.removed": "تمت الإزالة من المكتبة",
+  "library.bulkRemoveTitle": {
+    "other": "إزالة الروايات المحددة ({count}) من المكتبة؟"
+  },
+  "library.bulkRemoveImported": "الكتب المستوردة: {count}.",
+  "library.bulkRemoveEverywhere": "ستُزال من مكتبتك على جميع أجهزتك.",
+  "library.bulkRemoveHere": "ستُزال من مكتبتك.",
+  "library.bulkRemoveKeepsFiles": "تبقى الملفات الموجودة في Book Locker مكانها.",
+  "library.removedBooks": {
+    "other": "الروايات التي أُزيلت: {count}"
+  },
   "library.markedRead": {
     "zero": "تم تعليم {count} كتاب كمقروء",
     "one": "تم تعليم {count} كتاب كمقروء",

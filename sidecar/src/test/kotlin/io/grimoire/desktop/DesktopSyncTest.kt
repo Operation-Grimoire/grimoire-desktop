@@ -4,6 +4,7 @@ import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.source.sourceIdFor
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncIds
@@ -112,15 +113,14 @@ class DesktopSyncTest {
     private fun denied(reason: String) =
         MockResponse().setResponseCode(403).setBody("""{"__type":"AccessDeniedException","reason":"$reason"}""")
 
-    private inner class Install(cacheImages: suspend () -> Unit = {}) {
+    private inner class Install(times: SyncTimes = SyncTimes(focusGap = 0, chapters = 50, edit = 50), cacheImages: suspend () -> Unit = {}) {
         val directory = temp.newFolder().toPath()
         val rows = LibraryRows(LocalLibrary(directory))
         val accounts = Accounts("http://localhost:${server.port}")
         val networkEnabled = AtomicBoolean(true)
         val model = desktopReaderModel(rows.library, "1.6.0", networkEnabled, cacheImages = { cacheImages() })
             .also { opened += AutoCloseable { runBlocking { it.close() } } }
-        val sync = DesktopSync(accounts, rows.library, model, networkEnabled, "1.0",
-            SyncTimes(focusGap = 0, chapters = 50, edit = 50))
+        val sync = DesktopSync(accounts, rows.library, model, networkEnabled, "1.0", times)
 
         init { serve() }
 
@@ -197,6 +197,91 @@ class DesktopSyncTest {
             install.sync.signOutCleanup(unregisterBestEffort = false)
             assertTrue(requests.drop(asked).none { "DELETE" in it })
         }
+    }
+
+    // ---- Closing ----
+
+    @Test fun aClosingAppSendsTheLastPlaceAndNothingWhenItMayNot() {
+        val install = Install(times = SyncTimes(focusGap = 0, chapters = 600_000, edit = 600_000))
+        install.rows.save(Book(1, chapters = listOf(1)))
+        install.rows.library.setHistoryRecording(true)
+        install.model.setHistoryRecording(true)
+        install.running {
+            withTimeout(10_000) { install.model.state.first { it.historyRecording } }
+            install.synced("acct_a")
+            fun read(fraction: Double) {
+                install.rows.library.position(ChapterKey(install.rows.key(1), "/c/1"), 0, 0, portable = PortableChapterProgress(fraction, 1, 0))
+                install.rows.library.flush()
+            }
+            fun sent() = pushed.count { it == "acct_a chapterState" || it == "acct_a /n/1" }
+            var before = sent()
+            install.sync.finish()
+            assertEquals("nothing waits", before, sent())
+            read(0.4)
+            install.sync.finish()
+            assertTrue(sent() > before)
+
+            // Incognito and offline mode send nothing.
+            before = requests.size
+            read(0.5)
+            install.model.setHistoryRecording(false)
+            withTimeout(10_000) { install.model.state.first { !it.historyRecording } }
+            install.sync.finish()
+            install.model.setHistoryRecording(true)
+            withTimeout(10_000) { install.model.state.first { it.historyRecording } }
+            install.networkEnabled.set(false)
+            install.sync.finish()
+            assertEquals(before, requests.size)
+            install.networkEnabled.set(true)
+
+            // A service that hangs holds the app back no longer than the cap, and the place stays queued.
+            instead = { MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE) }
+            val began = System.nanoTime()
+            install.sync.finish(cap = 700)
+            val took = (System.nanoTime() - began) / 1_000_000
+            assertTrue("$took ms", took in 600..3_000)
+            assertTrue(install.rows.long("SELECT COUNT(*) FROM sync_outbox")!! > 0)
+        }
+        // Signed out there is nobody to send to.
+        install.accounts.session.value = null
+        val asked = requests.size
+        runBlocking { install.sync.finish() }
+        assertEquals(asked, requests.size)
+    }
+
+    // ---- A service that asks to wait ----
+
+    @Test fun editsAServiceWillNotTakeYetSurviveARestartAndGoWhenItMay() {
+        val install = Install()
+        install.running {
+            install.synced("acct_a")
+            instead = { request ->
+                if (request.method != "POST") null
+                else MockResponse().setResponseCode(429).setHeader("Retry-After", "36000").setBody("{}")
+            }
+            install.rows.save(Book(1))
+            val held = install.status<SyncStatus.Synced> { it.sendsInMillis != null }
+            // It says when, and never leaves it for longer than half an hour.
+            assertTrue(held.sendsInMillis.toString(), held.sendsInMillis!! in 1_700_000..1_800_000)
+            assertEquals(1L, install.rows.long("SELECT COUNT(*) FROM sync_outbox"))
+            // Asked again, it still takes what others changed, and sends nothing.
+            val posts = requests.count { "POST" in it }
+            val pulls = requests.count { "GET" in it }
+            install.sync.syncNow()
+            withTimeout(10_000) { while (requests.count { "GET" in it } == pulls) delay(10) }
+            assertEquals(posts, requests.count { "POST" in it })
+        }
+        // Another run of the app, with the service back: the edit is still there, and goes.
+        assertEquals(1L, install.rows.long("SELECT COUNT(*) FROM sync_outbox"))
+        assertTrue(pushed.isEmpty())
+        instead = { null }
+        val again = DesktopSync(install.accounts, install.rows.library, install.model, install.networkEnabled, "1.0")
+        runBlocking {
+            val job = launch(Dispatchers.Default) { again.run() }
+            withTimeout(10_000) { while (install.rows.long("SELECT COUNT(*) FROM sync_outbox") != 0L) delay(10) }
+            job.cancelAndJoin()
+        }
+        assertEquals(listOf("acct_a /n/1"), pushed)
     }
 
     // ---- An account that is being deleted ----

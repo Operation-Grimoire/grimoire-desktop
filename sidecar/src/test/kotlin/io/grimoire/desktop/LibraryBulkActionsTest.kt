@@ -43,6 +43,34 @@ class LibraryBulkActionsTest {
     }
 
     @Test
+    fun removedNovelsComeBackAsTheyWere() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            val rows = LibraryRows(lib)
+            val shelf = rows.category("Shelf")
+            rows.category("Default", order = 1, isDefault = true)
+            val rated = rows.save(Book(1, category = shelf, rating = 4, title = "Mine", chapters = listOf(1, 2)))
+            val loose = rows.save(Book(2, chapters = listOf(1)))
+            lib.markChapters(listOf(io.grimoire.reading.ChapterKey(rated, "/c/1")), true, 5L)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                val before = lib.saved().associateBy { it.key }
+                assertEquals(null, before.getValue(loose).categoryId)
+                model.removeFromLibrary(listOf(rated, loose))
+                // Written before the call returns, so an answer to it means it is done.
+                assertTrue(lib.saved().isEmpty())
+                withTimeout(5_000) { model.state.first { it.library.none { book -> book.favorite } } }
+                model.restoreToLibrary(listOf(rated, loose))
+                assertEquals(before, lib.saved().associateBy { it.key })
+                withTimeout(5_000) { model.state.first { it.library.count { book -> book.favorite } == 2 } }
+                Unit
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun markReadCoversEveryReadableChapterAndUnreadClearsThem() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { lib ->
             lib.add(first)

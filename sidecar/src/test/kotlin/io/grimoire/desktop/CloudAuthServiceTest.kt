@@ -330,7 +330,7 @@ class CloudAuthServiceTest {
             val state = withTimeout(5000) { rpc.state.first { it.has("accountMismatch") } }
             assertEquals("Reader", state.getString("name"))
             assertEquals("reader@example.org", state.getString("email"))
-            assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "bookLocker"), state.keySet())
+            assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "bookLocker", "liveUpdatesOff"), state.keySet())
             val question = state.getJSONObject("accountMismatch")
             assertEquals(setOf("novels", "importedBooks", "id"), question.keySet())
             assertEquals(1, question.getInt("novels"))

@@ -10,10 +10,17 @@ interface ToastItem {
   id: number;
   message: string;
   tone: ToastTone;
+  action?: ToastAction;
+}
+
+/** A button in the message, such as Undo. Using it closes the message. */
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
 }
 
 interface ToastContextValue {
-  showToast: (message: string, tone?: ToastTone, durationMs?: number) => void;
+  showToast: (message: string, tone?: ToastTone, durationMs?: number, action?: ToastAction) => void;
   /** Where every message sits. */
   area: HTMLElement | null;
 }
@@ -53,11 +60,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (message: string, tone: ToastTone = "info", durationMs = 3400) => {
+    (message: string, tone: ToastTone = "info", durationMs = 3400, action?: ToastAction) => {
       const trimmed = message.trim();
       if (!trimmed) return;
       const id = nextId.current++;
-      setToasts((prev) => [...prev.slice(-2), { id, message: trimmed, tone }]);
+      setToasts((prev) => [...prev.slice(-2), { id, message: trimmed, tone, action }]);
       const timer = window.setTimeout(() => {
         timers.current.delete(id);
         setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -108,6 +115,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 }`}
               />
               <span className="min-w-0 flex-1 wrap-anywhere select-text">{toast.message}</span>
+              {toast.action && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-accent"
+                  onClick={() => {
+                    dismiss(toast.id);
+                    toast.action?.onClick();
+                  }}
+                >
+                  {toast.action.label}
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="icon-sm"

@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.BookFileTransport
 import io.grimoire.reading.sync.BookLockerRemote
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
@@ -45,13 +46,16 @@ internal class DesktopSyncClient(
     private val books: DesktopBookLocker? = null,
     /** Carries Book Locker files to and from their presigned addresses. */
     files: BookFileTransport = OnlineBookFileTransport(online),
+    /** The chapter open in the reader. Its place here is not written by sync. */
+    open: () -> ChapterKey? = { null },
 ) : SyncClient {
     private val accountId = session.accountId
     private val connection = CloudConnection(session, online)
     private val database = DesktopSyncDatabase(library)
-    private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(clock = clock, anchor = { engine.monotonicAnchor })
+    private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(clock = clock, anchor = { engine.monotonicAnchor }, open = open)
     private val store = SqlSyncStore(database, mirror)
-    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
+    private val hold = SendingHold(store, HttpSyncRemote(connection.session, connection))
+    private val engine: SyncEngine = SyncEngine(accountId, device, hold.store, hold.remote, clock)
     private val locker = HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
@@ -87,7 +91,7 @@ internal class DesktopSyncClient(
                 store.seedInChunks(step = mirror::seed)
             }
         }
-        return syncWithBookFiles(engine, accountId, books, locker)
+        return syncWithBookFiles(engine, accountId, books, locker, hold)
     }
 
     override suspend fun deviceId(): String? = database.transaction { LibraryAccount(it).deviceId(accountId) }
@@ -97,6 +101,12 @@ internal class DesktopSyncClient(
     )
 
     override fun takeLibraryWritten(): Boolean = mirror.takeWritten()
+
+    override fun sendingHeldFor(): Long? = hold.heldFor()
+
+    override suspend fun unsent(): Boolean = store.transaction {
+        sendable(1).isNotEmpty() || pendingHiddenLock()?.let { it.rejection == null } == true
+    }
 
     override fun close() = connection.close()
 }
@@ -108,8 +118,10 @@ internal class DesktopSyncClient(
  */
 private val bookFilesLog: System.Logger = System.getLogger("Sync")
 
-internal suspend fun syncWithBookFiles(engine: SyncEngine, account: String, books: DesktopBookLocker?, locker: BookLockerRemote): SyncReport {
-    val report = engine.sync()
+internal suspend fun syncWithBookFiles(
+    engine: SyncEngine, account: String, books: DesktopBookLocker?, locker: BookLockerRemote, hold: SendingHold? = null,
+): SyncReport {
+    val report = hold?.sync(engine) ?: engine.sync()
     books ?: return report
     books.synced(report)
     // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
@@ -120,6 +132,8 @@ internal suspend fun syncWithBookFiles(engine: SyncEngine, account: String, book
     } catch (failure: Exception) {
         bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
     }
+    // A file that went up now could not be kept with its book until edits may go again.
+    if (hold?.heldFor() != null) return report
     val queued = try {
         books.upload(account, locker) { engine.queue(it) }
     } catch (cancelled: CancellationException) {
@@ -131,7 +145,7 @@ internal suspend fun syncWithBookFiles(engine: SyncEngine, account: String, book
     if (!queued) return report
     // The service keeps the uploaded files now, not at the next sync. What fails here waits in the queue for it.
     val kept = try {
-        engine.sync()
+        hold?.sync(engine) ?: engine.sync()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {

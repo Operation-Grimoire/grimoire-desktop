@@ -3,7 +3,7 @@
 //! Attached only on macOS so Windows and Linux frameless custom titlebars stay unobstructed.
 
 #[cfg(target_os = "macos")]
-use crate::{tray, window_state};
+use crate::{closing, tray, window_state};
 #[cfg(target_os = "macos")]
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID};
 #[cfg(target_os = "macos")]
@@ -18,6 +18,8 @@ pub const ID_ABOUT: &str = "app.about";
 pub const ID_CHECK_UPDATES: &str = "app.check_updates";
 #[cfg(any(target_os = "macos", test))]
 pub const ID_SETTINGS: &str = "app.settings";
+#[cfg(any(target_os = "macos", test))]
+pub const ID_QUIT: &str = "app.quit";
 #[cfg(any(target_os = "macos", test))]
 pub const ID_IMPORT_BOOK: &str = "file.import_book";
 #[cfg(any(target_os = "macos", test))]
@@ -60,6 +62,7 @@ pub enum MenuRoute {
     FrontendAction(&'static str),
     OpenExternalUrl(&'static str),
     ToggleMaximize,
+    Quit,
     Ignored,
 }
 
@@ -78,6 +81,7 @@ pub fn route_menu_id(id: &str) -> MenuRoute {
         ID_VIEW_DOWNLOADS => MenuRoute::FrontendAction("nav-downloads"),
         ID_VIEW_EXTENSIONS => MenuRoute::FrontendAction("nav-extensions"),
         ID_WINDOW_TOGGLE_MAXIMIZE => MenuRoute::ToggleMaximize,
+        ID_QUIT => MenuRoute::Quit,
         ID_HELP_GUIDED_TOUR => MenuRoute::FrontendAction("guided-tour"),
         ID_HELP_WEBSITE => MenuRoute::OpenExternalUrl(URL_WEBSITE),
         ID_HELP_RELEASE_NOTES => MenuRoute::OpenExternalUrl(URL_RELEASE_NOTES),
@@ -172,7 +176,8 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::show_all(app, None)?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, Some("Quit Grimoire"))?,
+            // Not the predefined item, which ends the app before the page can hand over what was read last.
+            &MenuItem::with_id(app, ID_QUIT, "Quit Grimoire", true, Some("CmdOrCtrl+Q"))?,
         ],
     )?;
 
@@ -344,6 +349,7 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
                 }
             }
         }
+        MenuRoute::Quit => closing::quit(app),
         MenuRoute::Ignored => {}
     }
 }
@@ -400,6 +406,7 @@ mod tests {
         assert_eq!(route_menu_id(ID_VIEW_DOWNLOADS), MenuRoute::FrontendAction("nav-downloads"));
         assert_eq!(route_menu_id(ID_VIEW_EXTENSIONS), MenuRoute::FrontendAction("nav-extensions"));
         assert_eq!(route_menu_id(ID_WINDOW_TOGGLE_MAXIMIZE), MenuRoute::ToggleMaximize);
+        assert_eq!(route_menu_id(ID_QUIT), MenuRoute::Quit);
         assert_eq!(route_menu_id(ID_HELP_GUIDED_TOUR), MenuRoute::FrontendAction("guided-tour"));
         assert_eq!(route_menu_id(ID_HELP_WEBSITE), MenuRoute::OpenExternalUrl(URL_WEBSITE));
         assert_eq!(route_menu_id(ID_HELP_RELEASE_NOTES), MenuRoute::OpenExternalUrl(URL_RELEASE_NOTES));

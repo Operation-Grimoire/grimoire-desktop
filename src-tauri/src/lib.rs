@@ -1,6 +1,7 @@
 mod app_menu;
 mod app_update;
 mod biometric;
+mod closing;
 mod power;
 mod repo_link;
 mod save_png;
@@ -162,8 +163,12 @@ async fn rpc_call(
 }
 
 #[tauri::command]
-fn restart_sidecar(sidecar: State<'_, Arc<SidecarManager>>) -> Result<(), String> {
-    sidecar.restart()
+async fn restart_sidecar(sidecar: State<'_, Arc<SidecarManager>>) -> Result<(), String> {
+    // Waits for the engine to stop, which the window should not.
+    let sidecar = Arc::clone(&sidecar);
+    tokio::task::spawn_blocking(move || sidecar.restart())
+        .await
+        .map_err(|e| format!("Could not restart the Grimoire engine: {e}"))?
 }
 
 #[tauri::command]
@@ -205,18 +210,11 @@ fn open_external_url(url: String) -> Result<(), String> {
 fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
     match event {
         WindowEvent::CloseRequested { api, .. } => {
+            // The window is hidden instead, now or while the app quits.
+            api.prevent_close();
             let app = window.app_handle();
-            if let Some(wv) = app.get_webview_window(window.label()) {
-                window_state::save(app, &wv);
-            }
-            // The source browser would keep the app running without its engine.
-            source_browser::close_without_saving(app);
-            if tray::hide(app) {
-                api.prevent_close();
-                return;
-            }
-            if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
-                sidecar.shutdown();
+            if !tray::hide(app) {
+                closing::quit(app);
             }
         }
         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
@@ -300,6 +298,7 @@ pub fn run() {
         .manage(app_update::AppUpdates::default())
         .manage(source_browser::SourceBrowser::default())
         .manage(tray::CloseToTray::default())
+        .manage(closing::Closing::default())
         .setup(|app| {
             #[cfg(target_os = "macos")]
             if let Err(error) = app_menu::install(app.handle()) {
@@ -343,6 +342,7 @@ pub fn run() {
             get_storage_info,
             open_data_folder,
             tray::set_close_to_tray,
+            closing::reader_flushed,
             app_menu::set_menu_item_states,
             window_state::toggle_window_maximize,
             save_png::save_png,
@@ -359,12 +359,7 @@ pub fn run() {
         .expect("error while building Grimoire Desktop");
 
     app.run(|app_handle, event| match event {
-        RunEvent::Exit => {
-            source_browser::close_without_saving(app_handle);
-            if let Some(sidecar) = app_handle.try_state::<Arc<SidecarManager>>() {
-                sidecar.shutdown();
-            }
-        }
+        RunEvent::Exit => closing::stop_engine(app_handle),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for url in urls {
@@ -373,7 +368,11 @@ pub fn run() {
         }
         // A click on the Dock icon while the window is hidden.
         #[cfg(target_os = "macos")]
-        RunEvent::Reopen { has_visible_windows: false, .. } => tray::show_main_window(app_handle),
+        RunEvent::Reopen { has_visible_windows: false, .. } => {
+            if !app_handle.state::<closing::Closing>().reopen() {
+                tray::show_main_window(app_handle);
+            }
+        }
         _ => {}
     });
 }

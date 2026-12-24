@@ -1,6 +1,8 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.RemoteFailure
+import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.NudgeConnector
@@ -8,10 +10,12 @@ import io.grimoire.reading.sync.NudgeTiming
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -30,11 +34,12 @@ internal class DesktopSync(
     connector: NudgeConnector? = null,
     /** Whether someone is at this computer, for the nudge socket. */
     private val presence: DesktopPresence = DesktopPresence(),
-    nudgeTiming: NudgeTiming = NudgeTiming(),
+    nudgeTiming: NudgeTiming = DesktopSyncNudges.NUDGE_TIMING,
     /** The Book Locker of a session. */
     lockers: BookLockers = httpBookLockers(networkEnabled::get),
 ) {
     private val device = syncDevice(appVersion)
+    private val link = NudgeLink()
     private val database = DesktopSyncDatabase(library)
 
     /** Imported books' files in the Book Locker: uploaded after each sync, downloaded and deleted when asked. */
@@ -47,13 +52,16 @@ internal class DesktopSync(
 
     private val scheduler: SyncScheduler = SyncScheduler(
         accounts,
-        connect = { session -> DesktopSyncClient(library, session, device, networkEnabled::get, books = books) },
+        connect = { session ->
+            DesktopSyncClient(library, session, device, networkEnabled::get, books = books, open = { openChapter(model.state.value) })
+        },
         online = model.state.map { !it.offline }.distinctUntilChanged(),
         writes = library.writes,
         waiting = { withContext(Dispatchers.IO) { library.localChange() } },
         publish = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
         deleting = { session -> leave(session) },
         times = times,
+        unlinked = link.down,
     )
 
     private val nudges = connector?.let {
@@ -62,11 +70,15 @@ internal class DesktopSync(
             online = model.state.map { !it.offline }.distinctUntilChanged(),
             present = presence.present,
             woken = presence.woken,
-            hold = DesktopSyncNudges.holder(it, networkEnabled::get, scheduler::nudged, nudgeTiming),
+            link = link,
+            hold = DesktopSyncNudges.holder(it, networkEnabled::get, scheduler::nudged, nudgeTiming, link = link),
         )
     }
 
     val status: StateFlow<SyncStatus> get() = scheduler.status
+
+    /** Another device's changes are not announced for now, and come with the next look a minute apart. */
+    val liveUpdatesOff: Flow<Boolean> = link.off()
 
     init {
         // A PIN set or removed here goes at once.
@@ -75,6 +87,8 @@ internal class DesktopSync(
 
     /** Runs until it is cancelled. With nobody signed in it only waits. The nudge socket follows the session. */
     suspend fun run() = coroutineScope {
+        // What the last run held back for a chapter that was open when the app stopped.
+        releaseHeldPlaces(openChapter(model.state.value))
         // At the start and after every sync that went through, a nudged one too: the PIN here and the account's
         // lock are brought in line, and another device's newer lock locks the hidden shelves at once.
         launch { scheduler.synced.collect { reconcileHiddenLock() } }
@@ -88,11 +102,15 @@ internal class DesktopSync(
     /** The window has focus again: also someone is here, for the nudge socket. */
     fun focused() {
         presence.activity()
+        nudges?.retry()
         scheduler.focused()
     }
 
-    /** Someone used the window. Only the nudge socket cares: it closes after half an hour without. */
-    fun active() = presence.activity()
+    /** Someone used the window. Only the nudge socket cares: it closes after half an hour without, and one that is down is tried at once. */
+    fun active() {
+        presence.activity()
+        nudges?.retry()
+    }
 
     /** The computer is about to sleep: the nudge socket closes. */
     fun sleeping() = presence.sleeping()
@@ -106,7 +124,38 @@ internal class DesktopSync(
     /** The reader has stood still a while. See [SyncScheduler.readingPaused]. */
     fun readingPaused() {
         presence.activity()
+        nudges?.retry()
         scheduler.readingPaused()
+    }
+
+    /**
+     * The reader left a chapter, and its place is saved. A place another device sent for it meanwhile is
+     * taken now, unless reading went on here after it. What was read here goes out at once ([SyncScheduler.leftChapter]),
+     * unless reading is not recorded.
+     */
+    suspend fun leftChapter() {
+        releaseHeldPlaces(openChapter(model.state.value))
+        if (model.state.value.historyRecording) scheduler.leftChapter()
+    }
+
+    private suspend fun releaseHeldPlaces(open: ChapterKey?) {
+        var written = false
+        SqlSyncStore(database).seedInChunks { sql, sync, _ ->
+            written = DesktopLibraryMirror.releaseHeldPlaces(sql, sync, open)
+            false
+        }
+        if (written) withContext(Dispatchers.IO) { model.publishSyncedLibrary() }
+    }
+
+    /**
+     * The window closes or hides: what was read or changed last goes to the other devices now, if anything
+     * waits. It takes [cap] milliseconds at most, and what did not go by then goes the next time. Incognito
+     * and offline mode send nothing, and neither does a library nobody signed in to sync.
+     */
+    suspend fun finish(cap: Long = FINISH_MS) {
+        releaseHeldPlaces(null)
+        if (accounts.session.value == null || !networkEnabled.get() || !model.state.value.historyRecording) return
+        withTimeoutOrNull(cap) { scheduler.flush() }
     }
 
     /**
@@ -203,6 +252,11 @@ internal class DesktopSync(
         CloudConnection(session, networkEnabled::get).use { connection ->
             DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(session.accountId) } }.request()
         }
+
+    companion object {
+        /** The longest a closing window waits for its last sync. */
+        const val FINISH_MS = 4_000L
+    }
 }
 
 /** Also used when Cognito ends the session during a sync request. */

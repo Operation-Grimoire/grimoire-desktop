@@ -1857,10 +1857,11 @@ class ReaderModel(
     }
 
     /** One transaction for all of [chapters], so a failure or a cancelled operation leaves none of them marked. */
-    internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis()) =
+    internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis(),
+        asked: Collection<ChapterKey> = chapters) =
         withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            library.markChapters(chapters, read, now) { context.ensureActive() }
+            library.markChapters(chapters, read, now, asked) { context.ensureActive() }
         }
 
     fun markChaptersRead(chapterUrls: List<String>, read: Boolean) = operate {
@@ -2923,14 +2924,23 @@ class ReaderModel(
         publishDownloadQueue()
     }
 
-    fun removeFromLibrary(key: NovelKey) = operate {
-        requireVisible(key)
-        val updated = setMembership(key, false)
-        mutable.update { st ->
-            st.copy(
-                book = if (st.book?.key == key) updated else st.book,
-                library = library.saved(),
-            )
+    /**
+     * Written in the call itself, as [createCategory]: the client offers Undo as soon as it returns, so
+     * neither may be dropped because something else runs. All of [keys] leave, or none.
+     */
+    fun removeFromLibrary(keys: Collection<NovelKey>) = changeMembership(keys, library::removeFromLibrary)
+
+    /** Undoes [removeFromLibrary]: the novels come back with the shelf, rating and settings they had. */
+    fun restoreToLibrary(keys: Collection<NovelKey>) = changeMembership(keys, library::restoreToLibrary)
+
+    private fun changeMembership(keys: Collection<NovelKey>, change: (Collection<NovelKey>) -> Unit) {
+        check(!closing.get()) { "Grimoire is closing" }
+        keys.forEach(::requireVisible)
+        change(keys)
+        synchronized(publishLock) {
+            val open = state.value.book?.key?.takeIf { it in keys }?.let(library::book)
+            val saved = library.saved()
+            mutable.update { st -> st.copy(book = if (open != null && st.book?.key == open.key) open else st.book, library = saved, error = null) }
         }
     }
 
@@ -3001,24 +3011,15 @@ class ReaderModel(
         mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }
 
-    fun bulkRemoveFromLibrary(keys: List<NovelKey>) = operate {
-        keys.forEach(::requireVisible)
-        keys.distinct().forEach { key -> setMembership(key, false) }
-        val activeBook = state.value.book?.let { library.book(it.key) }
-        mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
-    }
-
     /** Android's library "Mark as read/unread": every readable chapter of each novel. */
     fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = operate {
         keys.forEach(::requireVisible)
-        val targets = keys.distinct().mapNotNull(library::book).flatMap { book ->
-            // Chapters already in the target state are left alone.
-            // Locked chapters cannot be read; unread still clears a read mark they carry.
-            val chapters = if (read) book.chapters.filter { !it.locked && it.url !in book.readChapters }
-            else book.chapters.filter { it.url in book.readChapters }
-            chapters.map { ChapterKey(book.key, it.url) }
-        }
-        markChapters(targets, read)
+        val books = keys.distinct().mapNotNull(library::book)
+        // Locked chapters cannot be read; unread still clears a read mark they carry.
+        val asked = books.flatMap { book -> book.chapters.filter { !read || !it.locked }.map { ChapterKey(book.key, it.url) } }
+        // Chapters already in the target state are left alone here.
+        val already = books.associate { it.key to it.readChapters }
+        markChapters(asked.filter { (it.url in already.getValue(it.novel)) != read }, read, asked = asked)
         val activeBook = state.value.book?.let { library.book(it.key) }
         mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }
@@ -3136,8 +3137,8 @@ class ReaderModel(
     fun resumeSaved(key: NovelKey) = navigate {
         requireVisible(key)
         val stored = library.book(key) ?: error("Book not found in library")
-        val target = stored.resumeChapter()
-        if (target != null) {
+        val target = stored.continueChapter()
+        if (target != null && !target.locked) {
             readChapter(stored, target, View.LIBRARY)
         } else {
             publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.LIBRARY) }

@@ -19,6 +19,7 @@ import {
 } from "./utils/appMenu";
 import { useBrowsingRecorder } from "./utils/browsingHistory";
 import { useTaskLogRecorder } from "./utils/taskLog";
+import { answerFlush, FLUSH_EVENT, type FlushRequest } from "./utils/closing";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { createUserActivity, watchUserActivity } from "./utils/userActivity";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
@@ -27,7 +28,7 @@ import { windowDragProps } from "./utils/windowDrag";
 import { NAV_VIEWS, navViewForDigit } from "./utils/navOrder";
 import { applyTheme, isDark, readStartupTheme, saveStartupTheme } from "./utils/startupTheme";
 import { resolveVisibleView } from "./utils/novelUpdates";
-import { useReadAloudSync } from "./utils/readAloudRuntime";
+import { readAloud, useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
 import { AppLogo } from "./components/AppLogo";
 import { AppUpdateButton } from "./components/AppUpdateButton";
@@ -83,6 +84,17 @@ function AppShell() {
   const [overlayOpen, setOverlayOpen] = useState(false);
   const settingsSectionSeqRef = useRef(0);
   const ready = state !== null;
+  // The window closes or hides: what was read last is saved first.
+  useEffect(() => {
+    const subscription = listen<FlushRequest>(FLUSH_EVENT, (event) =>
+      answerFlush(event.payload, {
+        stopAudio: () => readAloud?.stop(),
+        flush: flushReaderBeforeNavigate,
+        answer: (id) => invoke("reader_flushed", { id }),
+      }),
+    );
+    return () => void subscription.then((stop) => stop()).catch(() => {});
+  }, []);
   useEffect(() => {
     if (!ready) return;
     let active = true;

@@ -6,6 +6,7 @@
   "common.save": "Simpan",
   "common.delete": "Hapus",
   "common.remove": "Hapus",
+  "common.undo": "Urungkan",
   "common.done": "Selesai",
   "common.apply": "Terapkan",
   "common.clear": "Hapus",
@@ -450,6 +451,10 @@
   "cloud.deviceLimit": "Batas perangkat tercapai",
   "cloud.deviceLimitBody": "Batas perangkat sinkronisasi paket Anda sudah penuh. Hapus perangkat lama atau tingkatkan paket di Kelola akun, lalu ketuk Sinkronkan sekarang.",
   "cloud.syncFailed": "Sinkronisasi gagal. Ketuk Sinkronkan sekarang untuk mencoba lagi.",
+  "cloud.heldTitle": "Perubahan Anda belum disinkronkan",
+  "cloud.heldBody": "Layanan sinkronisasi meminta Grimoire menunggu. Perubahan Anda tersimpan di komputer ini dan akan disinkronkan sekitar pukul {time}.",
+  "cloud.heldStatus": "Perubahan dari perangkat lain tetap masuk",
+  "cloud.liveOff": "Pembaruan langsung sedang nonaktif. Perubahan dari perangkat lain mungkin perlu satu menit untuk masuk.",
   "cloud.manage": "Kelola akun",
   "cloud.replace": "Ganti pustaka lokal",
   "cloud.warning": "Pustaka lokal, rak, dan riwayat akan dihapus sebelum sinkronisasi. Novel: {novels}. Buku impor: {imported}. Berkas asli tetap tersimpan.",
@@ -617,7 +622,21 @@
   "library.default": "Bawaan",
   "library.hidden": "Tersembunyi",
   "library.rename": "Ganti nama",
-  "library.removeTitle": "Hapus dari pustaka?",
+  "library.removeTitle": "Hapus {title}?",
+  "library.removeEverywhere": "Buku ini akan dihapus dari pustaka di semua perangkat Anda.",
+  "library.removeHere": "Buku ini akan dihapus dari pustaka Anda.",
+  "library.removeKeepsFile": "File-nya tetap ada di Book Locker Anda.",
+  "library.removed": "Dihapus dari pustaka",
+  "library.bulkRemoveTitle": {
+    "other": "Hapus {count} novel dari pustaka?"
+  },
+  "library.bulkRemoveImported": "Buku yang diimpor: {count}.",
+  "library.bulkRemoveEverywhere": "Semuanya akan dihapus dari pustaka di semua perangkat Anda.",
+  "library.bulkRemoveHere": "Semuanya akan dihapus dari pustaka Anda.",
+  "library.bulkRemoveKeepsFiles": "File di Book Locker Anda tetap ada di sana.",
+  "library.removedBooks": {
+    "other": "{count} novel dihapus"
+  },
   "library.markedRead": {
     "other": "{count} buku ditandai dibaca"
   },
@@ -742,6 +761,8 @@
   "detail.continueReading": "Lanjutkan membaca",
   "detail.continueChapter": "Lanjutkan bab {number}",
   "detail.startReading": "Mulai membaca",
+  "detail.continueNamed": "Lanjutkan {name}",
+  "detail.startNamed": "Mulai {name}",
   "detail.inLibrary": "Di pustaka",
   "detail.addToLibrary": "Tambahkan ke pustaka",
   "detail.category": "Kategori",

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { en } from "../src/i18n/en.ts";
 import { tEnglish } from "../src/i18n/runtime.ts";
-import { cloudAlerts, cloudPlanLimit, cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
+import { cloudAlerts, cloudLiveOff, cloudPlanLimit, cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
 
 test("account status distinguishes browser, offline, blocked, failed and successful sync", () => {
   const status = (fields, offline = false) => cloudStatus(fields, offline, "en-US", tEnglish);
@@ -37,6 +37,38 @@ test("each account failure is said once, in an alert", () => {
   assert.deepEqual(titles(active, true), []);
   // The session ends when the account is being deleted, and the alert still says why.
   assert.deepEqual(titles({ syncStatus: "off", syncError: "ACCOUNT_DELETING" }), [en["cloud.deleting"]]);
+});
+
+test("a wait the service asked for is told as one, with nothing lost and nothing to do", () => {
+  const until = new Date(2026, 5, 10, 14, 35).getTime();
+  const held = { email: "reader@example.org", syncStatus: "synced", lastSyncedAt: until - 60_000, syncHeldUntil: until };
+  for (const fields of [held, { ...held, syncStatus: "syncing" }, { ...held, syncStatus: "failed", syncError: "UNAVAILABLE" }]) {
+    const [alert, ...others] = cloudAlerts(fields, false, tEnglish, "en-US");
+    assert.deepEqual(others, []);
+    assert.equal(alert.title, en["cloud.heldTitle"]);
+    assert.equal(alert.notice, true);
+    assert.match(alert.body, /saved on this computer and will sync at about 2:35\sPM/);
+  }
+  // Never "Last synced" while something waits.
+  assert.equal(cloudStatus(held, false, "en-US", tEnglish), en["cloud.heldStatus"]);
+  assert.match(cloudStatus({ ...held, syncHeldUntil: undefined }, false, "en-US", tEnglish), /^Last synced/);
+  // A failure the user can do something about is said instead.
+  assert.deepEqual(cloudAlerts({ ...held, syncStatus: "failed", syncError: "SIGNED_OUT" }, false, tEnglish), [{ title: en["cloud.refused"] }]);
+  assert.deepEqual(cloudAlerts(held, true, tEnglish), []);
+});
+
+test("live updates being off is a note, and only while sync works otherwise", () => {
+  const account = { email: "reader@example.org", syncStatus: "synced", liveUpdatesOff: true };
+  assert.equal(cloudLiveOff(account, false), true);
+  assert.equal(cloudLiveOff({ ...account, syncStatus: "syncing" }, false), true);
+  for (const [fields, offline] of [
+    [{ ...account, liveUpdatesOff: false }, false],
+    [account, true],
+    [{ ...account, email: undefined }, false],
+    [{ ...account, syncStatus: "failed" }, false],
+    [{ ...account, syncStatus: "waiting" }, false],
+    [{ ...account, accountMismatch: { id: "a", novels: 1, importedBooks: 0 } }, false],
+  ]) assert.equal(cloudLiveOff(fields, offline), false);
 });
 
 test("cloudPlanLimit recognizes device_limit and book_storage only when online and failed with QUOTA_EXCEEDED", () => {
@@ -75,6 +107,18 @@ test("CloudAccountSection renders dedicated alerts and Manage account CTA for de
   assert.ok(deviceLimitHtml.includes(en["cloud.deviceLimit"]));
   assert.ok(deviceLimitHtml.includes(en["cloud.deviceLimitBody"].replace(/'/g, "&#x27;")));
   assert.ok(deviceLimitHtml.includes(en["cloud.manage"]));
+
+  const waitingHtml = render({
+    email: "reader@example.org",
+    loading: false,
+    signingIn: false,
+    syncStatus: "synced",
+    lastSyncedAt: Date.UTC(2026, 5, 10),
+    syncHeldUntil: Date.UTC(2026, 5, 11),
+    liveUpdatesOff: true,
+  });
+  assert.doesNotMatch(waitingHtml, /role="alert"|destructive/);
+  for (const key of ["cloud.heldTitle", "cloud.heldStatus", "cloud.liveOff"]) assert.ok(waitingHtml.includes(en[key]), key);
 
   const genericQuotaHtml = render({
     email: "reader@example.org",

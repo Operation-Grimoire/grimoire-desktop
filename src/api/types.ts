@@ -219,8 +219,10 @@ export interface SavedBook {
   readCount: number;
   unreadCount: number;
   lockedCount: number;
-  /** Where reading goes on, or the first unread chapter of a novel not started yet. */
+  /** The chapter read last, which the chapter list marks. */
   resumeChapterUrl: string | null;
+  /** What Continue opens: the chapter read last, or the next unread one once that is finished. The open novel only. */
+  continueChapterUrl?: string | null;
   /** The reader has opened, read or synced a chapter of it. */
   started: boolean;
   position: ReadPosition | null;

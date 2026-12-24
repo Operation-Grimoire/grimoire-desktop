@@ -132,21 +132,20 @@ class ReadingProgressSyncTest {
 
     @Test fun meaningfulProgressChangeEnforcesCoarseDeltaAndExactBoundaries() {
         assertFalse(isMeaningfulProgressChange(0.0, null))
-        assertFalse(isMeaningfulProgressChange(0.01, null))
-        assertFalse(isMeaningfulProgressChange(0.04, null))
-        assertTrue(isMeaningfulProgressChange(0.05, null))
+        assertFalse(isMeaningfulProgressChange(0.005, null))
+        assertTrue(isMeaningfulProgressChange(0.01, null))
         assertTrue(isMeaningfulProgressChange(1.0, null))
 
         assertFalse(isMeaningfulProgressChange(0.50, 0.50))
-        assertFalse(isMeaningfulProgressChange(0.52, 0.50))
-        assertFalse(isMeaningfulProgressChange(0.54, 0.50))
-        assertTrue(isMeaningfulProgressChange(0.55, 0.50))
-        assertTrue(isMeaningfulProgressChange(0.45, 0.50))
-        // IEEE-754 boundary check: 0.15 - 0.10 == 0.04999999999999999
-        assertTrue(isMeaningfulProgressChange(0.15, 0.10))
+        assertFalse(isMeaningfulProgressChange(0.505, 0.50))
+        assertTrue(isMeaningfulProgressChange(0.51, 0.50))
+        assertTrue(isMeaningfulProgressChange(0.49, 0.50))
+        // Three points further is not lost, and neither is one point where IEEE-754 falls just short of it.
+        assertTrue(isMeaningfulProgressChange(0.66, 0.63))
+        assertTrue(isMeaningfulProgressChange(0.15, 0.14))
         // Exact top and bottom boundaries always flush
-        assertTrue(isMeaningfulProgressChange(1.0, 0.98))
-        assertTrue(isMeaningfulProgressChange(0.0, 0.03))
+        assertTrue(isMeaningfulProgressChange(1.0, 0.995))
+        assertTrue(isMeaningfulProgressChange(0.0, 0.005))
         assertFalse(isMeaningfulProgressChange(1.0, 1.0))
         assertFalse(isMeaningfulProgressChange(0.0, 0.0))
     }
@@ -162,10 +161,10 @@ class ReadingProgressSyncTest {
         a.sync()
         service.pushed.clear()
 
-        // Micro-scrolls below 5% do not trigger sync notes or mutations.
-        a.scroll(key, "/c/1", 0.01)
-        a.scroll(key, "/c/1", 0.03)
-        a.scroll(key, "/c/1", 0.04)
+        // Less than one point of a hundred does not trigger sync notes or mutations.
+        a.scroll(key, "/c/1", 0.002)
+        a.scroll(key, "/c/1", 0.006)
+        a.scroll(key, "/c/1", 0.009)
         assertNull(a.library.chapterProgress(ChapterKey(key, "/c/1")))
         assertNull(a.library.localChange())
         assertEquals(SyncReport(), a.sync())
@@ -188,9 +187,9 @@ class ReadingProgressSyncTest {
         val resumeEdit = service.pushed.filterIsInstance<SyncEdit.PutResume>().single()
         assertEquals(chapterId(key, "/c/1"), resumeEdit.chapterId)
 
-        // Sub-threshold scroll after sync (0.55 -> 0.58) sends nothing.
+        // Sub-threshold scroll after sync (0.55 -> 0.555) sends nothing.
         service.pushed.clear()
-        a.scroll(key, "/c/1", 0.58)
+        a.scroll(key, "/c/1", 0.555)
         assertNull(a.library.localChange())
         assertEquals(SyncReport(), a.sync())
         assertTrue(service.pushed.isEmpty())
@@ -206,6 +205,29 @@ class ReadingProgressSyncTest {
         assertEquals(ChapterProgress(1.0), combined.progress)
         assertEquals(true, combined.read?.read)
         assertEquals(hourAgo + 1000, combined.firstReadAt)
+    }
+
+    @Test fun aFewPointsFurtherReachTheOtherComputerWhenTheChapterIsLeft() {
+        val service = FakeSyncService()
+        val a = DesktopPeer(service)
+        val b = DesktopPeer(service)
+        val key = novelKey(1)
+        for (peer in listOf(a, b)) {
+            peer.library.setHistoryRecording(true)
+            peer.saveChapters(key, 1..2)
+            peer.sync()
+        }
+        a.scroll(key, "/c/1", 0.63)
+        a.sync()
+        b.sync()
+        assertEquals(0.63, b.library.chapterProgress(ChapterKey(key, "/c/1"))!!, 1e-6)
+        // Read on to 66% and left: it is not dropped for being less than five points.
+        a.scroll(key, "/c/1", 0.66)
+        assertEquals(LocalChange.CHAPTERS, a.library.localChange())
+        a.sync()
+        b.sync()
+        assertEquals(0.66, b.library.chapterProgress(ChapterKey(key, "/c/1"))!!, 1e-6)
+        assertEquals(0.66, b.library.book(key)!!.portableProgress["/c/1"]!!.fraction, 1e-6)
     }
 
     @Test fun incognitoNeverPushesProgressOrResume() {
@@ -567,7 +589,8 @@ class ReadingProgressSyncTest {
         assertEquals(0.64, openedOnDesktop.toJson { false }.getJSONObject("restoreViewport").getDouble("fraction"), 1e-6)
 
         // Desktop finishes /c/2, opens /c/3, reads to 85%, and pushes back to Android.
-        desktop.open(key, "/c/3", hourAgo + 20_000)
+        // After the window's own note that /c/2 was opened, which it can still be writing.
+        desktop.open(key, "/c/3", System.currentTimeMillis() + 1)
         desktop.scroll(key, "/c/3", 0.85, paragraph = 8)
         desktop.sync()
         android.engine.sync()

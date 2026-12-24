@@ -153,6 +153,10 @@
   "cloud.chooseSync": "选择同步方式",
   "cloud.notSyncing": "未同步",
   "cloud.waitingSync": "等待同步",
+  "cloud.heldTitle": "你的更改尚未同步",
+  "cloud.heldBody": "同步服务要求 Grimoire 等待。你的更改已保存在此电脑上，将在 {time} 左右同步。",
+  "cloud.heldStatus": "来自其他设备的更改仍会到达",
+  "cloud.liveOff": "实时更新目前已关闭。来自其他设备的更改可能需要一分钟才能到达。",
   "cloud.manage": "管理账户",
   "cloud.replace": "替换本地书库",
   "cloud.warning": "同步前将删除本地书库、书架和阅读历史。小说 {novels} 本，导入的书籍 {imported} 本。原始文件将保留。",
@@ -242,7 +246,21 @@
   "library.default": "默认",
   "library.hidden": "已隐藏",
   "library.rename": "重命名",
-  "library.removeTitle": "要从书库中移除吗？",
+  "library.removeTitle": "移除《{title}》？",
+  "library.removeEverywhere": "它将从你所有设备的书库中移除。",
+  "library.removeHere": "它将从你的书库中移除。",
+  "library.removeKeepsFile": "其文件会保留在你的 Book Locker 中。",
+  "library.removed": "已从书库移除",
+  "library.bulkRemoveTitle": {
+    "other": "从书库移除 {count} 部小说？"
+  },
+  "library.bulkRemoveImported": "导入的图书：{count} 本。",
+  "library.bulkRemoveEverywhere": "它们将从你所有设备的书库中移除。",
+  "library.bulkRemoveHere": "它们将从你的书库中移除。",
+  "library.bulkRemoveKeepsFiles": "你 Book Locker 中的文件会保留。",
+  "library.removedBooks": {
+    "other": "已移除 {count} 部小说"
+  },
   "library.markedRead": {
     "other": "已将 {count} 本书标为已读"
   },

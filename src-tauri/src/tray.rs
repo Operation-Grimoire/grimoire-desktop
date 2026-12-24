@@ -3,7 +3,7 @@
 //! the mode is on, so an app that never turned it on starts and quits as before.
 
 use crate::sidecar::SidecarManager;
-use crate::{source_browser, window_state};
+use crate::{closing, source_browser, window_state};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -69,7 +69,7 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             OPEN => show_main_window(app),
             UPDATE => update_library(app),
-            QUIT => quit(app),
+            QUIT => closing::quit(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -98,7 +98,13 @@ pub fn hide(app: &AppHandle) -> bool {
     let Some(window) = app.get_webview_window("main") else {
         return false;
     };
-    window.hide().is_ok()
+    window_state::save(app, &window);
+    source_browser::close_without_saving(app);
+    let hidden = window.hide().is_ok();
+    if hidden {
+        closing::hidden(app);
+    }
+    hidden
 }
 
 pub fn show_main_window(app: &AppHandle) {
@@ -119,18 +125,6 @@ fn update_library(app: &AppHandle) {
             eprintln!("[tray] could not update the library: {e}");
         }
     });
-}
-
-/// `RunEvent::Exit` stops the engine.
-fn quit(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        // A hidden window was saved when it closed.
-        if window.is_visible().unwrap_or(false) {
-            window_state::save(app, &window);
-        }
-    }
-    source_browser::close_without_saving(app);
-    app.exit(0);
 }
 
 /// Whether the desktop shows tray icons. On Linux that takes a StatusNotifier host, which GNOME has

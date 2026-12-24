@@ -57,6 +57,8 @@ import { cn } from "@/lib/utils";
 import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
 import { useToast } from "../components/Toast";
+import { useLibraryRemoval } from "../components/useLibraryRemoval";
+import { removalBook } from "../utils/libraryRemoval";
 import { formatCount } from "../utils/format";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { CARD_SIZE_MIN_PX, useDesktopPrefs, type CardSizePreset, type DesktopPrefs } from "../utils/desktopPrefs";
@@ -211,7 +213,6 @@ export function LibraryView({
   const [showStatsModal, setShowStatsModal] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedBookKeys, setSelectedBookKeys] = useState<Set<string>>(() => new Set());
-  const [confirmBulkRemove, setConfirmBulkRemove] = useState<SavedBook[] | null>(null);
   const [draggingImport, setDraggingImport] = useState(false);
   const preview = state.bookImportPreview;
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -232,7 +233,7 @@ export function LibraryView({
     y: number;
     book: SavedBook;
   } | null>(null);
-  const [confirmRemoveBook, setConfirmRemoveBook] = useState<SavedBook | null>(null);
+  const removal = useLibraryRemoval(state.cloud);
   const [confirmDeleteCat, setConfirmDeleteCat] = useState<{ id: number; name: string } | null>(null);
 
   // Drag-and-drop EPUB/TXT import directly onto the Library window.
@@ -271,7 +272,7 @@ export function LibraryView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (showCategoriesModal || showStatsModal || confirmRemoveBook || confirmDeleteCat || confirmBulkRemove || preview) {
+      if (showCategoriesModal || showStatsModal || removal.asking || confirmDeleteCat || preview) {
         return;
       }
       // An open menu, popover or select closes itself first.
@@ -291,9 +292,8 @@ export function LibraryView({
     selectMode,
     showCategoriesModal,
     showStatsModal,
-    confirmRemoveBook,
+    removal.asking,
     confirmDeleteCat,
-    confirmBulkRemove,
     preview,
   ]);
 
@@ -545,7 +545,16 @@ export function LibraryView({
           },
         ]
       : []),
-    { label: t("common.remove"), destructive: true, disabled: noneSelected, run: () => setConfirmBulkRemove(selectedBooks) },
+    {
+      label: t("common.remove"),
+      destructive: true,
+      disabled: noneSelected,
+      run: () =>
+        removal.remove(selectedBooks.map(removalBook), () => {
+          setSelectMode(false);
+          setSelectedBookKeys(new Set());
+        }),
+    },
   ];
   const sortLabel = LIBRARY_SORTS.find(([key]) => key === sortBy)?.[1] ?? LIBRARY_SORTS[0][1];
   const hiddenShelves = useHiddenShelves(state);
@@ -1075,7 +1084,7 @@ export function LibraryView({
               </DropdownMenuSub>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onSelect={() => setConfirmRemoveBook(contextMenu.book)}>
+            <DropdownMenuItem variant="destructive" onSelect={() => removal.remove([removalBook(contextMenu.book)])}>
               {t("library.removeFromLibrary")}
             </DropdownMenuItem>
           </>
@@ -1340,21 +1349,7 @@ export function LibraryView({
         </ModalDialog>
       )}
 
-      {confirmRemoveBook && (
-        <ConfirmDialog
-          title={t("library.removeTitle")}
-          message={t("library.removeMessage", { title: confirmRemoveBook.novel.title })}
-          confirmLabel={t("common.remove")}
-          onCancel={() => setConfirmRemoveBook(null)}
-          onConfirm={() => {
-            const target = confirmRemoveBook;
-            setConfirmRemoveBook(null);
-            void rpc("removeFromLibrary", { sourceId: target.sourceId, novelUrl: target.novelUrl })
-              .then(() => showToast(t("library.removed", { title: target.novel.title }), "info"))
-              .catch(() => {});
-          }}
-        />
-      )}
+      {removal.dialog}
 
       {confirmDeleteCat && (
         <ConfirmDialog
@@ -1366,26 +1361,6 @@ export function LibraryView({
             const target = confirmDeleteCat;
             setConfirmDeleteCat(null);
             void rpc("deleteCategory", { id: target.id }).catch(() => {});
-          }}
-        />
-      )}
-
-      {confirmBulkRemove && (
-        <ConfirmDialog
-          title={t("library.bulkRemoveTitle", { count: confirmBulkRemove.length })}
-          message={t("library.bulkRemoveMessage")}
-          confirmLabel={t("common.remove")}
-          onCancel={() => setConfirmBulkRemove(null)}
-          onConfirm={() => {
-            const targets = confirmBulkRemove;
-            setConfirmBulkRemove(null);
-            setSelectMode(false);
-            setSelectedBookKeys(new Set());
-            void rpc("bulkRemoveFromLibrary", {
-              books: targets.map((b) => ({ sourceId: b.sourceId, novelUrl: b.novelUrl })),
-            })
-              .then(() => showToast(t("library.removedBooks", { count: targets.length }), "info"))
-              .catch(() => {});
           }}
         />
       )}

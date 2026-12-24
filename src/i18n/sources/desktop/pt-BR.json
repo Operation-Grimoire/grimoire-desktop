@@ -167,6 +167,10 @@
   "cloud.chooseSync": "Escolher como sincronizar",
   "cloud.notSyncing": "Não sincronizando",
   "cloud.waitingSync": "Aguardando sincronização",
+  "cloud.heldTitle": "Suas alterações ainda não foram sincronizadas",
+  "cloud.heldBody": "O serviço de sincronização pediu que o Grimoire esperasse. Suas alterações estão salvas neste computador e serão sincronizadas por volta de {time}.",
+  "cloud.heldStatus": "As alterações de outros dispositivos continuam chegando",
+  "cloud.liveOff": "As atualizações ao vivo estão desativadas no momento. As alterações de outros dispositivos podem levar um minuto para chegar.",
   "cloud.manage": "Gerenciar conta",
   "cloud.replace": "Substituir biblioteca local",
   "cloud.warning": "A biblioteca local, as estantes e o histórico serão apagados antes de sincronizar. Romances: {novels}. Livros importados: {imported}. Os arquivos originais serão mantidos.",
@@ -256,7 +260,23 @@
   "library.default": "Padrão",
   "library.hidden": "Oculta",
   "library.rename": "Renomear",
-  "library.removeTitle": "Remover da biblioteca?",
+  "library.removeTitle": "Remover {title}?",
+  "library.removeEverywhere": "Será removido da sua biblioteca em todos os seus dispositivos.",
+  "library.removeHere": "Será removido da sua biblioteca.",
+  "library.removeKeepsFile": "O arquivo continua no seu Book Locker.",
+  "library.removed": "Removido da biblioteca",
+  "library.bulkRemoveTitle": {
+    "one": "Remover {count} novel da biblioteca?",
+    "other": "Remover {count} novels da biblioteca?"
+  },
+  "library.bulkRemoveImported": "Livros importados: {count}.",
+  "library.bulkRemoveEverywhere": "Serão removidos da sua biblioteca em todos os seus dispositivos.",
+  "library.bulkRemoveHere": "Serão removidos da sua biblioteca.",
+  "library.bulkRemoveKeepsFiles": "Os arquivos no seu Book Locker continuam lá.",
+  "library.removedBooks": {
+    "one": "{count} novel removida",
+    "other": "{count} novels removidas"
+  },
   "library.markedRead": {
     "one": "{count} livro marcado como lido",
     "other": "{count} livros marcados como lidos"

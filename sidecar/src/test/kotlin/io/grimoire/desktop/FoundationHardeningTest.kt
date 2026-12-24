@@ -41,6 +41,23 @@ class FoundationHardeningTest {
     )
 
     @Test
+    fun aLibraryStillClosingIsWaitedFor() {
+        val dir = temp.newFolder().toPath()
+        // As the process of an app that is quitting holds it.
+        java.nio.channels.FileChannel.open(dir.resolve(".library.lock"), java.nio.file.StandardOpenOption.CREATE,
+            java.nio.file.StandardOpenOption.WRITE).use { channel ->
+            val lock = channel.lock()
+            val began = System.nanoTime()
+            assertThrows(java.io.IOException::class.java) { LocalLibrary(dir) }
+            assertThrows(java.io.IOException::class.java) { LocalLibrary(dir, leaseWait = 300) {} }
+            assertTrue(System.nanoTime() - began >= 300_000_000)
+            val closing = Thread { Thread.sleep(300); lock.release() }.apply { start() }
+            LocalLibrary(dir, leaseWait = 10_000) {}.use { assertTrue(it.saved().isEmpty()) }
+            closing.join()
+        }
+    }
+
+    @Test
     fun hiddenShelfPinMatchesReturnsFalseOnMalformedRecords() {
         assertFalse(LegacyDesktopPin.matches("123456", ""))
         assertFalse(LegacyDesktopPin.matches("123456", "no-colon-separator"))
@@ -306,11 +323,9 @@ class FoundationHardeningTest {
                 assertEquals(c1Id, lib.book(bookA)!!.categoryId)
                 model.clearError()
 
-                // 4. Locked bulkRemoveFromLibrary must reject hidden bookB and leave it favorited
-                model.bulkRemoveFromLibrary(listOf(bookB))
-                withTimeout(5_000) { model.state.first { !it.busy && it.error != null } }
-                assertTrue(lib.book(bookB)!!.favorite)
-                model.clearError()
+                // 4. Locked removeFromLibrary must reject hidden bookB and leave both books favorited
+                assertThrows(IllegalStateException::class.java) { model.removeFromLibrary(listOf(bookA, bookB)) }
+                assertTrue(lib.book(bookA)!!.favorite && lib.book(bookB)!!.favorite)
 
                 // 5. Model cancelAllDownloads while locked must preserve hidden bookB's failed item and remove visible bookA's queued item
                 lib.enqueueDownloads(mapOf(bookA to listOf("/ch/1")))
