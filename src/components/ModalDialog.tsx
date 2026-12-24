@@ -11,6 +11,8 @@ interface ModalDialogProps {
   children: ReactNode;
   footer?: ReactNode;
   widthClass?: string;
+  /** Shown before the title. */
+  leading?: ReactNode;
   /** Extra attributes for the dialog element, e.g. a data hook to find it. */
   dataAttributes?: Record<`data-${string}`, string>;
 }
@@ -25,6 +27,7 @@ export function ModalDialog({
   children,
   footer,
   widthClass = "w-[460px] max-w-[calc(100vw-32px)]",
+  leading,
   dataAttributes,
 }: ModalDialogProps) {
   const { t } = useI18n();
@@ -60,8 +63,9 @@ export function ModalDialog({
             widthClass,
           )}
         >
-          <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
-            <DialogPrimitive.Title className="min-w-0 text-title font-semibold wrap-anywhere text-foreground">{title}</DialogPrimitive.Title>
+          <div className="flex items-center gap-3 px-5 pt-4 pb-3">
+            {leading}
+            <DialogPrimitive.Title className="min-w-0 flex-1 text-title font-semibold wrap-anywhere text-foreground">{title}</DialogPrimitive.Title>
             <DialogPrimitive.Close
               aria-label={t("common.closeNamed", { name: title })}
               className="flex size-7 shrink-0 items-center justify-center rounded-full text-faint transition-colors hover:bg-highlight hover:text-foreground"

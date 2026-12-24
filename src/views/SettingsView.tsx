@@ -37,6 +37,7 @@ import type {
 } from "../api/types";
 import { clearCoverCache, getStorageInfo, openDataFolder, openExternalUrl, rpc, setCloseToTray, type StorageInfo } from "../api/client";
 import { releaseNotesUrl, type AppUpdate } from "../api/appUpdate";
+import { AppLogo } from "../components/AppLogo";
 import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
 import { PrivacySection, GitHubSection } from "../components/SystemSettings";
@@ -318,6 +319,7 @@ export function SettingsView({
               <SettingsPage title={t("settings.about")}>
                 <SettingGroup>
                   <SettingRow
+                    leading={<AppLogo size="md" />}
                     title={t("settings.appName")}
                     subtitle={
                       <span className="select-text tabular-nums">

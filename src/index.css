@@ -59,6 +59,7 @@
   --color-control-border: var(--control-border);
   --color-control-border-hover: var(--control-border-hover);
   --color-ring: var(--accent);
+  --color-logo-edge: var(--logo-edge);
   --color-overlay: rgb(0 0 0 / 0.5);
 
   /* Type scale: the only five UI sizes new code should use. */
@@ -144,6 +145,8 @@
     --bg-elevated: #22222e;
     --border-hairline: rgba(255, 255, 255, 0.075);
     --border-strong: rgba(255, 255, 255, 0.14);
+    /* The app logo's navy plate is as dark as the dark themes, so there it needs an edge. */
+    --logo-edge: var(--border-strong);
     --text-primary: #f3f3f7;
     /* Secondary and muted text stay >= 4.5:1 on every surface (scripts/contrast.test.mjs). */
     --text-secondary: #b1b1bd;
@@ -176,6 +179,7 @@
     --bg-elevated: #ffffff;
     --border-hairline: rgba(15, 15, 25, 0.085);
     --border-strong: rgba(15, 15, 25, 0.16);
+    --logo-edge: transparent;
     --text-primary: #14141b;
     --text-secondary: #4a4a57;
     --text-muted: #616172;
