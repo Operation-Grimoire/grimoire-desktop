@@ -1736,18 +1736,9 @@ class ReaderModel(
         val book = current.book ?: error("Open a novel first")
         val chapter = current.chapter ?: error("Open a chapter first")
         val target = adjacentChapter(book.chapters, chapter, step) ?: error(if (step < 0) "This is the first chapter" else "This is the last chapter")
-        if (step > 0) {
-            val currentKey = ChapterKey(book.key, chapter.url)
-            val input = ReadingCompletionInput.Next(
-                key = currentKey,
-                loadedChapter = currentKey,
-                hasSuccessor = true,
-                atMillis = System.currentTimeMillis(),
-            )
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-        }
         val refreshedBook = library.book(book.key) ?: book
-        readChapter(refreshedBook, target, current.bookOrigin)
+        readChapter(refreshedBook, target, current.bookOrigin,
+            finished = ChapterKey(book.key, chapter.url).takeIf { step > 0 })
     }
 
     /** Marks the active chapter in Reader read (e.g. after scrolling past threshold) without interrupting reading. */
@@ -3024,44 +3015,53 @@ class ReaderModel(
         readChapter(book, chapter, View.HISTORY)
     }
 
-    private suspend fun readChapter(book: SavedBook, chapter: Chapter, origin: View) {
+    /** Opens [chapter]. [finished] is the chapter that going on to this one completes, once this one has loaded. */
+    private suspend fun readChapter(book: SavedBook, chapter: Chapter, origin: View, finished: ChapterKey? = null) {
         requireVisible(book.key)
         val key = ChapterKey(book.key, chapter.url)
+        // The open chapter stays open when it is already known that this one cannot load.
+        if (state.value.view == View.READER && library.readSavedContent(key) == null) {
+            val access = pageAccess(book, chapter)
+            if (access is ChapterPageAccess.Unavailable) error(unavailableMessage(book, access.reason))
+        }
         historyWrites.open(incognito = !state.value.historyRecording, openedAtMillis = System.currentTimeMillis()) {
             DesktopOpenedChapter(key, book.novel.title, chapter.name)
         }?.let { lastHistoryOpen = it }
         // Retire the old view before storage/source suspension can admit stale callbacks.
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
         val loadedChapter = try {
-            chapterLoader.load(key) {
-                when {
-                    state.value.offline -> ChapterPageAccess.Unavailable(ChapterLoadFailure.OFFLINE)
-                    else -> {
-                        val loaded = extensionFor(book.key.sourceId)
-                        val source = loaded?.source as? PageListSource
-                        when {
-                            loaded == null -> ChapterPageAccess.Unavailable(ChapterLoadFailure.SOURCE_UNAVAILABLE)
-                            source == null -> ChapterPageAccess.Unavailable(ChapterLoadFailure.PAGES_UNSUPPORTED)
-                            else -> ChapterPageAccess.Available { source.getPageList(chapter) }
-                        }
-                    }
-                }
-            }
+            chapterLoader.load(key) { pageAccess(book, chapter) }
         } catch (failure: ChapterLoadException) {
-            error(when (failure.reason) {
-                ChapterLoadFailure.OFFLINE -> if (extensionFor(book.key.sourceId)?.source is EpubSource) {
-                    "Go online and refresh this book to download it again"
-                } else "Download this chapter before reading offline"
-                ChapterLoadFailure.SOURCE_UNAVAILABLE -> "Install this novel's extension to read chapters that have not been downloaded"
-                ChapterLoadFailure.PAGES_UNSUPPORTED -> if (extensionFor(book.key.sourceId)?.source is EpubSource) {
-                    "Refresh this book to download it again from its source"
-                } else "This source cannot provide chapter pages"
-            })
+            error(unavailableMessage(book, failure.reason))
         }
-        publishChapter(book, chapter, loadedChapter)
+        publishChapter(book, chapter, loadedChapter, finished)
     }
 
-    private suspend fun publishChapter(book: SavedBook, chapter: Chapter, loaded: io.grimoire.reading.LoadedChapter) {
+    /** How [chapter] can be fetched now, when it is not saved. */
+    private fun pageAccess(book: SavedBook, chapter: Chapter): ChapterPageAccess {
+        if (state.value.offline) return ChapterPageAccess.Unavailable(ChapterLoadFailure.OFFLINE)
+        val loaded = extensionFor(book.key.sourceId)
+            ?: return ChapterPageAccess.Unavailable(ChapterLoadFailure.SOURCE_UNAVAILABLE)
+        val source = loaded.source as? PageListSource
+            ?: return ChapterPageAccess.Unavailable(ChapterLoadFailure.PAGES_UNSUPPORTED)
+        return ChapterPageAccess.Available { source.getPageList(chapter) }
+    }
+
+    private fun unavailableMessage(book: SavedBook, reason: ChapterLoadFailure): String {
+        val wholeBook = extensionFor(book.key.sourceId)?.source is EpubSource
+        return when (reason) {
+            ChapterLoadFailure.OFFLINE ->
+                if (wholeBook) "Go online and refresh this book to download it again"
+                else "Download this chapter before reading offline"
+            ChapterLoadFailure.SOURCE_UNAVAILABLE -> "Install this novel's extension to read chapters that have not been downloaded"
+            ChapterLoadFailure.PAGES_UNSUPPORTED ->
+                if (wholeBook) "Refresh this book to download it again from its source"
+                else "This source cannot provide chapter pages"
+        }
+    }
+
+    private suspend fun publishChapter(book: SavedBook, chapter: Chapter, loaded: io.grimoire.reading.LoadedChapter,
+        finished: ChapterKey? = null) {
         val key = ChapterKey(book.key, chapter.url)
         val pages = loaded.pages
         check(pages.any {
@@ -3079,6 +3079,15 @@ class ReaderModel(
             legacyBook?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback } == null &&
             legacyBook?.portableProgress?.get(chapter.url)?.let { it.index == null } == true
         val notice = checkpoint.restore.notice?.takeUnless { restoredFromSyncedFraction && it == CheckpointNotice.LEGACY }?.message
+        if (finished != null) {
+            val input = ReadingCompletionInput.Next(
+                key = finished,
+                loadedChapter = finished,
+                hasSuccessor = true,
+                atMillis = System.currentTimeMillis(),
+            )
+            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+        }
         val stored = library.selectResumeChapter(key)
         publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
             projection = projection, observedAnchor = null, storageObservation = loaded.storageObservation,

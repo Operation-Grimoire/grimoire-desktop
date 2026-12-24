@@ -41,7 +41,14 @@ import { sourcePage } from "../utils/sourcePage";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
-import { progressFractionForScroll, scrollTopForFraction } from "../utils/readerProgress";
+import {
+  contentFitsViewport,
+  openingMarksRead,
+  progressFractionForScroll,
+  scrollMarksRead,
+  scrollTopForFraction,
+  type ReadingView,
+} from "../utils/readerProgress";
 import { READER_WIDTH_PX, useDesktopPrefs, type DesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
 import { textField } from "../components/page";
 import { SwitchRow } from "../components/SettingRow";
@@ -63,11 +70,26 @@ import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
 import { readAloudShortcut } from "../utils/readAloudVoices";
 import { t as translate, useI18n, type MessageKey } from "../i18n";
 
+/** How long the page stands still before a chapter that never scrolled is measured. */
+const LAYOUT_SETTLE_MS = 200;
+
 const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
 const GRIMOIRE_RE = /\b(grimoires?)\b/gi;
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function readingView(el: HTMLElement): ReadingView {
+  return {
+    scrollTop: el.scrollTop,
+    scrollHeight: el.scrollHeight,
+    clientHeight: el.clientHeight,
+    paragraphs: Array.from(el.querySelectorAll<HTMLElement>("[data-ordinal]"), (block) => ({
+      top: block.offsetTop,
+      bottom: block.offsetTop + block.offsetHeight,
+    })),
+  };
 }
 
 type SearchMatchRange = { start: number; end: number; matchIdx: number };
@@ -299,6 +321,7 @@ export function ReaderView({
   const findInputRef = useRef<HTMLInputElement>(null);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
+  const savedUnscrolledFor = useRef<string | null>(null);
   const saveTimer = useRef<number | null>(null);
   const idleSync = useRef<ReadingIdleSync | null>(null);
   idleSync.current ??= createReadingIdleSync({ send: () => void rpc("readingPaused").catch(() => {}) });
@@ -529,6 +552,17 @@ export function ReaderView({
     };
   }, []);
 
+  /**
+   * An illustration takes no room until it loads, which makes the chapter look shorter than it is. One that
+   * failed holds back only a chapter of nothing but illustrations.
+   */
+  const illustrationsLoaded = (el: HTMLElement): boolean => {
+    const hasText = state.pages.some((page) => page.kind === "text");
+    return Array.from(el.querySelectorAll<HTMLImageElement>("[data-ordinal] img")).every(
+      (img) => img.complete && (hasText || img.naturalWidth > 0),
+    );
+  };
+
   // Restore saved viewport and focus reading container once per chapter load.
   useEffect(() => {
     if (!chapterKey || restoredFor.current === chapterKey) return;
@@ -557,8 +591,11 @@ export function ReaderView({
       } else {
         container.scrollTop = 0;
       }
+      const loading = contentFitsViewport(container.scrollHeight, container.clientHeight) && !illustrationsLoaded(container);
       setChapterPercent(
-        Math.round(progressFractionForScroll(container.scrollTop, container.scrollHeight, container.clientHeight) * 100),
+        loading
+          ? 0
+          : Math.round(progressFractionForScroll(container.scrollTop, container.scrollHeight, container.clientHeight) * 100),
       );
       container.focus({ preventScroll: true });
       unlockFrame = requestAnimationFrame(() => {
@@ -573,41 +610,20 @@ export function ReaderView({
     };
   }, [chapterKey]);
 
-  const handleScroll = () => {
-    const el = scrollRef.current;
-    if (el) setTitleScrolledOut(el.scrollTop > 100);
-    if (!el || !chapterKey || !book || !chapter || restoring.current) return;
-    const fraction = progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight);
-    const pct = Math.round(fraction * 100);
-    setChapterPercent(pct);
-    idleSync.current?.touch();
+  const autoMarkRead = (el: HTMLElement, marksRead: typeof scrollMarksRead) => {
+    if (!chapterKey || !book || !chapter) return;
+    if (autoMarkedFor.current === chapterKey || state.pages.length === 0 || ordered[currentIdx]?.read) return;
+    if (!marksRead(readingView(el), settings)) return;
+    autoMarkedFor.current = chapterKey;
+    rpc("markCurrentChapterRead", {
+      sourceId: book.sourceId,
+      novelUrl: book.novelUrl,
+      chapterUrl: chapter.url,
+    }).catch(() => {});
+  };
 
-    // Check auto-mark-as-read threshold.
-    if (autoMarkedFor.current !== chapterKey && state.pages.length > 0 && !ordered[currentIdx]?.read) {
-      let shouldMark = false;
-      if (settings.markAsReadStrategy === "PERCENT") {
-        shouldMark = pct >= settings.markAsReadThreshold;
-      } else if (settings.markAsReadStrategy === "AT_END") {
-        shouldMark = el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
-      } else if (settings.markAsReadStrategy === "PARAGRAPHS_FROM_END") {
-        const blocks = el.querySelectorAll<HTMLElement>("[data-ordinal]");
-        const bottom = el.scrollTop + el.clientHeight;
-        let lastVisibleIdx = 0;
-        blocks.forEach((b, i) => {
-          if (b.offsetTop <= bottom) lastVisibleIdx = i;
-        });
-        shouldMark = blocks.length - 1 - lastVisibleIdx <= settings.markAsReadParagraphsFromEnd;
-      }
-      if (shouldMark) {
-        autoMarkedFor.current = chapterKey;
-        rpc("markCurrentChapterRead", {
-          sourceId: book.sourceId,
-          novelUrl: book.novelUrl,
-          chapterUrl: chapter.url,
-        }).catch(() => {});
-      }
-    }
-
+  const savePositionSoon = (el: HTMLElement) => {
+    if (!book || !chapter) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     const recording = state.historyRecording;
     const persistPosition = () => {
@@ -642,6 +658,60 @@ export function ReaderView({
       persistPosition();
     }, 160);
   };
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (el) setTitleScrolledOut(el.scrollTop > 100);
+    if (!el || !chapterKey || !book || !chapter || restoring.current) return;
+    setChapterPercent(Math.round(progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight) * 100));
+    idleSync.current?.touch();
+    autoMarkRead(el, scrollMarksRead);
+    savePositionSoon(el);
+  };
+
+  /** Reports a chapter that is read as far as it goes without scrolling. */
+  const handleLayoutSettled = (el: HTMLElement) => {
+    if (!illustrationsLoaded(el)) return;
+    setChapterPercent(Math.round(progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight) * 100));
+    autoMarkRead(el, openingMarksRead);
+    // Read-aloud saves its own place, and a saved position that could not be restored is kept until the reader scrolls.
+    if (!contentFitsViewport(el.scrollHeight, el.clientHeight) || spokenOrdinal !== null || state.positionNotice) return;
+    if (savedUnscrolledFor.current === chapterKey) return;
+    savedUnscrolledFor.current = chapterKey;
+    savePositionSoon(el);
+  };
+  const layoutSettled = useRef(handleLayoutSettled);
+  layoutSettled.current = handleLayoutSettled;
+
+  // A chapter that fits on screen never scrolls, so it is measured whenever its layout settles.
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!chapterKey || !container) return;
+    let active = true;
+    let timer = 0;
+    const settle = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        await document.fonts.ready;
+        if (!active) return;
+        if (restoring.current) settle();
+        else layoutSettled.current(container);
+      }, LAYOUT_SETTLE_MS);
+    };
+    const observer = new ResizeObserver(settle);
+    observer.observe(container);
+    for (const child of container.children) observer.observe(child);
+    // An illustration that fails, or that loads into a box of the same size, resizes nothing.
+    container.addEventListener("load", settle, true);
+    container.addEventListener("error", settle, true);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      observer.disconnect();
+      container.removeEventListener("load", settle, true);
+      container.removeEventListener("error", settle, true);
+    };
+  }, [chapterKey]);
 
   // Cancel any un-flushed timer once the chapter changes (navigation callers flush before RPC).
   useEffect(() => {
