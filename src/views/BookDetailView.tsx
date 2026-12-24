@@ -1,25 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open as openFileDialog, save } from "@tauri-apps/plugin-dialog";
-import {
-  ArrowLeft,
-  ArrowUp,
-  Check,
-  CheckSquare,
-  ChevronDown,
-  Clock,
-  Download,
-  Eye,
-  EyeOff,
-  Globe,
-  Loader2,
-  Lock,
-  MoreHorizontal,
-  RefreshCw,
-  Square,
-  Star,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, MoreHorizontal, RefreshCw, Star, X } from "lucide-react";
 import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
@@ -28,6 +10,7 @@ import { useI18n, type MessageKey } from "../i18n";
 import { renderRichText } from "../utils/safeHtml";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
+import { ChapterRow } from "../components/ChapterRow";
 import { SortTrigger } from "../components/SortTrigger";
 import { NewChapterAlertsButton } from "../components/NewChapterAlertsButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -44,6 +27,7 @@ import { useToast } from "../components/Toast";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
+import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent } from "../utils/chapterRows";
 import { chapterFailureAction, chapterListEmpty, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
@@ -100,7 +84,11 @@ export function BookDetailView({
     () => new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }),
     [lang],
   );
-  const chapterNumberFormat = useMemo(() => new Intl.NumberFormat(lang, { maximumFractionDigits: 2 }), [lang]);
+  const chapterNumberFormat = useMemo(
+    () => new Intl.NumberFormat(lang, { maximumFractionDigits: 2, useGrouping: false }),
+    [lang],
+  );
+  const percentFormat = useMemo(() => new Intl.NumberFormat(lang, { style: "percent" }), [lang]);
   const [chapterQuery, setChapterQuery] = useState("");
   const [chapterFilter, setChapterFilter] = useState<ChapterFilter>("ALL");
   const [selectMode, setSelectMode] = useState(false);
@@ -198,6 +186,13 @@ export function BookDetailView({
     () => new Map(orderedChapters.map((c, i) => [c.url, i] as const)),
     [orderedChapters],
   );
+
+  const numbers = useMemo(() => {
+    const values = chapterNumbers(orderedChapters);
+    const chars = values.reduce<number>((max, n) => (n == null ? max : Math.max(max, chapterNumberFormat.format(n).length)), 2);
+    return { values, chars };
+  }, [orderedChapters, chapterNumberFormat]);
+  const dated = useMemo(() => orderedChapters.some((c) => c.uploadDate > 0), [orderedChapters]);
 
   const displayedChapters = useMemo(() => {
     const sort = book?.chapterSortOrder ?? "NUMBER_ASC";
@@ -1126,14 +1121,12 @@ export function BookDetailView({
               />
             )}
 
-            <div ref={listRef} className="relative" style={{ height: virtualizer.getTotalSize() }}>
+            <div ref={listRef} className="relative mt-1" style={{ height: virtualizer.getTotalSize() }}>
               {virtualizer.getVirtualItems().map((item) => {
                 const ch = displayedChapters[item.index];
-                const readable = !ch.locked && (!state.offline || Boolean(ch.downloaded));
-                const isResume = ch.url === book.resumeChapterUrl;
-                const isSelected = selectMode && selectedUrls.has(ch.url);
                 const readingIdx = readingIndex.get(ch.url) ?? -1;
-                const dateStr = ch.uploadDate > 0 ? chapterDate.format(ch.uploadDate) : null;
+                const number = numbers.values[readingIdx] ?? null;
+                const percent = chapterPercent(ch);
 
                 const toggleSelectRow = (shiftKey: boolean) => {
                   if (ch.locked) return;
@@ -1159,152 +1152,41 @@ export function BookDetailView({
                   setLastSelectedIdx(item.index);
                 };
 
-                // Shown on hover, or while a control in the row has keyboard focus.
-                const reveal = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";
-
                 return (
-                  <div
+                  <ChapterRow
                     key={item.key}
-                    data-index={item.index}
-                    ref={virtualizer.measureElement}
+                    chapter={ch}
+                    number={number}
+                    numberLabel={number == null ? null : chapterNumberFormat.format(number)}
+                    numberChars={numbers.chars}
+                    percent={percent == null ? null : percentFormat.format(percent / 100)}
+                    date={ch.uploadDate > 0 ? chapterDate.format(ch.uploadDate) : null}
+                    dated={dated}
+                    current={ch.url === book.resumeChapterUrl}
+                    readable={!ch.locked && (!state.offline || Boolean(ch.downloaded))}
+                    local={isLocal}
+                    canDownload={canDownload}
+                    selecting={selectMode}
+                    selected={selectMode && selectedUrls.has(ch.url)}
                     style={{
                       position: "absolute",
                       top: 0,
                       insetInlineStart: 0,
                       insetInlineEnd: 0,
+                      height: item.size,
                       transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
                     }}
+                    onOpen={() => void rpc("read", { chapterUrl: ch.url }).catch(() => {})}
+                    onSelect={toggleSelectRow}
+                    onToggleRead={() => rpc("markChaptersRead", { chapterUrls: [ch.url], read: !ch.read })}
+                    onDownload={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
+                    onDeleteDownload={() => setConfirmDeleteUrls([ch.url])}
                     onContextMenu={(e) => {
                       if (ch.locked) return;
                       e.preventDefault();
-                      setChapterMenu({
-                        x: e.clientX,
-                        y: e.clientY,
-                        chapter: ch,
-                        indexInReadingOrder: readingIdx,
-                      });
+                      setChapterMenu({ x: e.clientX, y: e.clientY, chapter: ch, indexInReadingOrder: readingIdx });
                     }}
-                    className={cn(
-                      "group -mx-3 flex items-center gap-2.5 rounded-control px-3 py-1.5 transition-colors",
-                      isSelected
-                        ? "bg-accent-soft"
-                        : readable || selectMode
-                          ? "hover:bg-highlight focus-within:bg-highlight"
-                          : "opacity-45",
-                    )}
-                  >
-                    {selectMode && (
-                      <button
-                        type="button"
-                        disabled={ch.locked}
-                        aria-label={isSelected ? t("detail.deselectNamed", { name: ch.name }) : t("detail.selectNamed", { name: ch.name })}
-                        onClick={(e) => toggleSelectRow(e.shiftKey)}
-                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-accent disabled:opacity-25"
-                      >
-                        {isSelected ? (
-                          <CheckSquare className="h-4 w-4" />
-                        ) : (
-                          <Square className="h-4 w-4 text-faint" />
-                        )}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={selectMode ? ch.locked : !readable}
-                      onClick={(e) => {
-                        if (selectMode) {
-                          toggleSelectRow(e.shiftKey);
-                        } else {
-                          rpc("read", { chapterUrl: ch.url });
-                        }
-                      }}
-                      className="min-w-0 flex-1 rounded-control text-start outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed"
-                    >
-                      <div
-                        className={cn(
-                          "truncate text-body",
-                          ch.locked
-                            ? "text-gold"
-                            : isResume
-                              ? "text-accent"
-                              : ch.read
-                                ? "text-faint"
-                                : "text-foreground",
-                        )}
-                      >
-                        {ch.name}
-                      </div>
-                      {dateStr && (
-                        <div className="text-caption text-faint">{dateStr}</div>
-                      )}
-                    </button>
-
-                    {/* Quick per-chapter actions */}
-                    {ch.locked ? (
-                      <Lock className="me-1 h-3.5 w-3.5 shrink-0 text-gold" />
-                    ) : (
-                      <div className="flex shrink-0 items-center gap-0.5">
-                        <IconButton
-                          size="sm"
-                          label={ch.read ? t("detail.markUnread") : t("detail.markRead")}
-                          onClick={() => rpc("markChaptersRead", { chapterUrls: [ch.url], read: !ch.read })}
-                          className={reveal}
-                        >
-                          {ch.read ? <EyeOff /> : <Eye />}
-                        </IconButton>
-
-                        {(() => {
-                          if (ch.downloaded) {
-                            return (
-                              <IconButton
-                                size="sm"
-                                label={isLocal ? t("detail.savedOffline") : t("detail.savedOfflineDelete")}
-                                disabled={isLocal}
-                                onClick={() => setConfirmDeleteUrls([ch.url])}
-                                className="disabled:opacity-100"
-                              >
-                                <Check />
-                              </IconButton>
-                            );
-                          }
-                          if (ch.queueStatus === "DOWNLOADING") {
-                            return (
-                              <span
-                                role="img"
-                                aria-label={t("detail.downloading")}
-                                className="flex size-7 items-center justify-center text-accent"
-                              >
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              </span>
-                            );
-                          }
-                          if (ch.queueStatus === "QUEUED") {
-                            return (
-                              <span
-                                role="img"
-                                aria-label={t("detail.queued")}
-                                className="flex size-7 items-center justify-center text-faint"
-                              >
-                                <Clock className="h-3.5 w-3.5" />
-                              </span>
-                            );
-                          }
-                          return (
-                            <IconButton
-                              size="sm"
-                              label={ch.queueStatus === "FAILED" ? t("detail.downloadFailedRetry") : t("detail.downloadChapter")}
-                              disabled={!canDownload}
-                              onClick={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
-                              className={ch.queueStatus === "FAILED" ? "text-destructive" : reveal}
-                            >
-                              <Download />
-                            </IconButton>
-                          );
-                        })()}
-                      </div>
-                    )}
-                  </div>
+                  />
                 );
               })}
             </div>
@@ -1562,9 +1444,6 @@ export function BookDetailView({
     </div>
   );
 }
-
-/** Estimated chapter row height; rows are measured after mount, so this only seeds the layout. */
-const CHAPTER_ROW_HEIGHT = 46;
 
 /** The Chapters section of a novel with no chapters: why, and what the user can do about it. */
 function ChapterListEmptyState({

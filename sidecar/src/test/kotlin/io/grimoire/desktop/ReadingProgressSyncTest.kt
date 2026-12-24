@@ -282,6 +282,10 @@ class ReadingProgressSyncTest {
         model.publishSyncedLibrary()
         assertEquals("/c/2", model.state.value.book?.resumeChapterUrl)
         assertEquals("/c/2", model.state.value.library.single().resumeChapterUrl)
+        // The chapter list shows how far each chapter was read, and nothing for one never opened.
+        val listed = model.state.value.toJson { false }.getJSONObject("book").getJSONArray("chapters")
+        assertEquals(0.42, listed.getJSONObject(1).getDouble("progress"), 1e-6)
+        assertTrue(listed.getJSONObject(2).isNull("progress"))
 
         // Resuming the novel opens /c/2 straight at its synced 42% fraction with no misleading LEGACY banner.
         model.resumeSaved(key)

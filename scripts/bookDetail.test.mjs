@@ -110,8 +110,8 @@ test("selection replaces the chapter toolbar instead of floating a second bar", 
 });
 
 test("chapter row actions appear on hover and on keyboard focus", () => {
-  const view = read("src/views/BookDetailView.tsx");
-  assert.match(view, /const reveal = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";/);
+  const row = read("src/components/ChapterRow.tsx");
+  assert.match(row, /const reveal = "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100";/);
 });
 
 test("the chapter listing from #62 is kept as it was", () => {
@@ -124,7 +124,7 @@ test("the chapter listing from #62 is kept as it was", () => {
 });
 
 test("the novel page files use logical sides so RTL mirrors", () => {
-  for (const file of ["src/views/BookDetailView.tsx", "src/components/NovelUpdatesSection.tsx", "src/components/NewChapterAlertsButton.tsx"]) {
+  for (const file of ["src/views/BookDetailView.tsx", "src/components/ChapterRow.tsx", "src/components/NovelUpdatesSection.tsx", "src/components/NewChapterAlertsButton.tsx"]) {
     const physical = [...read(file).matchAll(/(?<![\w-])-?(?:ml|mr|pl|pr|left|right|border-l|border-r|rounded-l|rounded-r)-[\w[.]+|\btext-(?:left|right)\b/g)];
     assert.deepEqual(physical.map((m) => m[0]), [], `${file} uses physical left/right utilities`);
   }

@@ -187,6 +187,8 @@ export interface Chapter {
   downloaded?: boolean;
   read?: boolean;
   queueStatus?: "DOWNLOADING" | "QUEUED" | "FAILED" | null;
+  /** The open novel's chapters only: how far into it the reader got, 0 to 1; null when it was never opened. */
+  progress?: number | null;
   /** The open chapter only: its page on the source's site; null when it has none. */
   webUrl?: string | null;
 }
