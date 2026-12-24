@@ -20,6 +20,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SourceCookiesTest {
@@ -119,7 +121,8 @@ class SourceCookiesTest {
         assertTrue(imported[1].hostOnly)
 
         assertEquals(2, store.importBrowserCookies(imported, "Mozilla/5.0 Test"))
-        assertEquals("Mozilla/5.0 Test", store.browserUserAgent)
+        assertEquals("Mozilla/5.0 Test", store.browserAgent("https://example.com/".toHttpUrl()))
+        assertNull("another site never sees it", store.browserAgent("https://other.org/".toHttpUrl()))
         // The engine's own cookie never reached the browser, so the import leaves it alone.
         assertEquals("old=1; cf_clearance=v; login=me", store.cookieHeader("https://www.example.com/".toHttpUrl()))
         // The Secure clearance cookie stays off plain HTTP.
@@ -127,7 +130,10 @@ class SourceCookiesTest {
         assertEquals("keep=1", store.cookieHeader("https://other.org/".toHttpUrl()))
         store.close()
 
-        DesktopCookieStore(file).use { assertEquals("Mozilla/5.0 Test", it.browserUserAgent) }
+        DesktopCookieStore(file).use {
+            assertEquals("Mozilla/5.0 Test", it.browserAgent("https://www.example.com/".toHttpUrl()))
+            assertNull(it.browserAgent("https://other.org/".toHttpUrl()))
+        }
     }
 
     @Test
@@ -137,6 +143,76 @@ class SourceCookiesTest {
         assertNull(browserCookie("name" to "a;b", "value" to "b", "domain" to "example.com"))
         assertNull(browserCookie("name" to "a", "value" to "b", "domain" to "example.com", "sameSite" to "None"))
         assertNotNull(browserCookie("name" to "a", "value" to "b", "domain" to "example.com"))
+    }
+
+    /**
+     * What `cookie_json` in source_browser.rs sends for a cookie that names no SameSite policy, as Z-Library's check
+     * sets it. The webview calls that `None`, which is refused without `Secure`, so the passed check was lost.
+     */
+    @Test
+    fun aCookieWithoutASameSitePolicyArrivesFromTheBrowserAndIsSentToItsSite() {
+        val sent = checkNotNull(javaClass.getResource("/browser-cookies.json")).readText()
+        DesktopCookieStore(file).use { store ->
+            val params = JSONObject().put("cookies", org.json.JSONArray(sent)).put("userAgent", "Mozilla/5.0 Browser")
+            assertEquals(3, importBrowserCookies(params, store))
+            assertEquals(listOf("bsrv", "lang"), store.cookiesForRequest("https://z-lib.gd/s/x".toHttpUrl()).map { it.name })
+            assertEquals("cf_clearance=v", store.cookieHeader("https://www.foxaholic.com/?s=x".toHttpUrl()))
+        }
+    }
+
+    @Test
+    fun theWindowLearnsHowManyCookiesWereStoredAndTheLogWhyOthersWereNot() {
+        DesktopCookieStore(file).use { store ->
+            fun cookie(name: String, domain: String) = JSONObject().put("name", name).put("value", "SECRETVALUE").put("domain", domain)
+            val cookies = org.json.JSONArray(listOf(
+                cookie("kept", "example.com"),
+                cookie("unsafe", "example.com").put("sameSite", "None").put("secure", false),
+                cookie("wide", "co.uk"),
+                cookie("late", "example.com").put("expires", "SECRETVALUE"),
+                cookie("two\nlines", "example.com"),
+            ))
+            val logged = logged("Cookies") { assertEquals(1, importBrowserCookies(JSONObject().put("cookies", cookies), store)) }.single()
+            assertTrue(logged, logged.contains("stored 1 of 5 cookies, clearance not included"))
+            assertTrue(logged, logged.contains("rejected 1 (SameSite=None requires Secure): [unsafe]"))
+            assertTrue(logged, logged.contains("rejected 1 (Domain is a public suffix): [wide]"))
+            assertTrue(logged, logged.contains("rejected 1 (Malformed cookie): [late]"))
+            assertTrue(logged, logged.contains("rejected 1 (Invalid cookie name): [two?lines]"))
+            assertFalse(logged, logged.contains("SECRET") || logged.contains('\n'))
+        }
+    }
+
+    /** Runs [action] and returns what [name] logged meanwhile. */
+    private fun logged(name: String, action: () -> Unit): List<String> {
+        val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val logger = java.util.logging.Logger.getLogger(name)
+        val handler = object : java.util.logging.Handler() {
+            override fun publish(record: java.util.logging.LogRecord) { lines += record.message }
+            override fun flush() = Unit
+            override fun close() = Unit
+        }
+        logger.addHandler(handler)
+        try { action() } finally { logger.removeHandler(handler) }
+        return lines
+    }
+
+    @Test
+    fun aVerifiedSiteThatAsksAgainLogsWhatWasSentWithoutValues() {
+        val store = DesktopCookieStore(file)
+        val client = client(DesktopHttpPlatform(AtomicBoolean(true), store))
+        fun check() = server.enqueue(MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge").setBody("<title>Just a moment...</title>"))
+        fun ask() { assertThrows(IOException::class.java) { get(client, "/s?q=SECRETQUERY") } }
+        check()
+        assertEquals("a site never verified has nothing to compare", emptyList<String>(), logged("BrowserCheck") { ask() })
+
+        store.importBrowserCookies(listOf(
+            browserCookie("name" to "sid", "value" to "SECRETSID", "domain" to "127.0.0.1")!!,
+            // Stored, but only sent over HTTPS.
+            browserCookie("name" to "cf_clearance", "value" to "SECRETCLEARANCE", "domain" to "127.0.0.1", "secure" to true)!!,
+        ), "Mozilla/5.0 Browser")
+        check()
+        assertEquals(listOf("Browser check again despite a browser session: host=127.0.0.1 status=403 cf-mitigated=yes cookies=[sid] " +
+            "clearance-stored=yes clearance-sent=no browser-agent=yes address=IPv4 protocol=http/1.1"), logged("BrowserCheck") { ask() })
+        store.close()
     }
 
     @Test
@@ -252,14 +328,14 @@ class SourceCookiesTest {
         store.setCookie(url("/"), "sid=1; Path=/")
         val png = okio.Buffer().write(byteArrayOf(1, 2, 3, 4))
         repeat(2) { server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(png.copy())) }
-        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), platform.cookieJar) { "Agent/1" }
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), platform.cookieJar, platform::userAgent)
         val base = proxy.start()
         try {
             proxy.cacheChapterImages(listOf(io.grimoire.api.model.novel.NovelPage(0,
                 io.grimoire.api.model.novel.PageContent.Image(url("/chapter.png").toString()))))
             val cached = server.takeRequest()
             assertEquals("sid=1", cached.getHeader("Cookie"))
-            assertEquals("Agent/1", cached.getHeader("User-Agent"))
+            assertEquals(DesktopHttpPlatform.DEFAULT_USER_AGENT, cached.getHeader("User-Agent"))
 
             val cover = url("/cover.png").toString()
             OkHttpClient().newCall(Request.Builder().url("$base/cover?url=${java.net.URLEncoder.encode(cover, "UTF-8")}").build())
@@ -267,10 +343,66 @@ class SourceCookiesTest {
             val public = server.takeRequest()
             assertEquals("/cover.png", public.path)
             assertNull(public.getHeader("Cookie"))
+            assertEquals(DesktopHttpPlatform.DEFAULT_USER_AGENT, public.getHeader("User-Agent"))
+
+            // Images of a site verified in the browser are asked for as that browser, like its pages.
+            store.importBrowserCookies(listOf(browserCookie("name" to "check", "value" to "1", "domain" to "127.0.0.1")!!), "Mozilla/5.0 Browser")
+            server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(png.copy()))
+            proxy.cacheChapterImages(listOf(io.grimoire.api.model.novel.NovelPage(0,
+                io.grimoire.api.model.novel.PageContent.Image(url("/verified.png").toString()))))
+            assertEquals("Mozilla/5.0 Browser", server.takeRequest().getHeader("User-Agent"))
         } finally {
             proxy.stop()
             store.close()
         }
+    }
+
+    @Test
+    fun aRedirectedImageIsAskedForAsTheBrowserOnlyOnTheVerifiedSite() = kotlinx.coroutines.runBlocking {
+        val store = DesktopCookieStore(file)
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+        store.importBrowserCookies(listOf(browserCookie("name" to "check", "value" to "1", "domain" to "127.0.0.1")!!), "Mozilla/5.0 Browser")
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), platform.cookieJar, platform::userAgent)
+        val verified = url("/a.png")
+        val other = verified.newBuilder().host("localhost").build()
+        try {
+            for ((from, to) in listOf(verified to other, other to verified)) {
+                server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", to.toString()))
+                server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody("image"))
+                proxy.cacheChapterImages(listOf(io.grimoire.api.model.novel.NovelPage(0,
+                    io.grimoire.api.model.novel.PageContent.Image(from.toString()))))
+                for (hop in listOf(from, to)) {
+                    val expected = if (hop == verified) "Mozilla/5.0 Browser" else DesktopHttpPlatform.DEFAULT_USER_AGENT
+                    assertEquals("$hop after $from", expected, server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("User-Agent"))
+                }
+            }
+        } finally {
+            proxy.stop()
+            store.close()
+        }
+    }
+
+    /** The window calls a save failed when the engine's reply does not carry this count. */
+    @Test
+    fun theEnginesReplyToTheWindowCarriesTheStoredCount() {
+        val lines = LinkedBlockingQueue<String>()
+        val account = object : CloudSessionStore {
+            override fun read(): String? = null
+            override fun write(payload: String) = error("unexpected sign-in")
+            override fun clear() {}
+        }
+        val cookies = org.json.JSONArray(listOf(
+            JSONObject().put("name", "kept").put("value", "1").put("domain", "example.com"),
+            JSONObject().put("name", "wide").put("value", "1").put("domain", "co.uk"),
+        ))
+        val requests = ArrayDeque(listOf(
+            JSONObject().put("id", 1).put("method", "importBrowserCookies").put("params", JSONObject().put("cookies", cookies)).toString(),
+        ))
+        runDaemon(mapOf("--data" to temp.newFolder().absolutePath), requests::removeFirstOrNull, { lines.add(it) },
+            account, account, githubCredentials = account, cookieKeys = ProcessCookieKeyStore(), installProcessHooks = false)
+        val reply = lines.map(::JSONObject).single { it.optInt("id") == 1 }
+        assertTrue(reply.getBoolean("ok"))
+        assertEquals(1, reply.get("result"))
     }
 
     @Test

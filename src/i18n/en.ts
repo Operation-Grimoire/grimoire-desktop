@@ -437,6 +437,7 @@ export const en = {
   "sourceBrowser.signInSaved": "Saved your sign-in for {source}",
   "sourceBrowser.nothingSaved": "Nothing new was saved for {source}",
   "sourceBrowser.sessionSaved": "Saved the {source} session",
+  "sourceBrowser.notSaved": "The browser session wasn’t saved",
   "sourceBrowser.verifyRetry": "Complete the check in the browser window. Grimoire tries again when you close it.",
   "sourceBrowser.verifyManual": "Complete the check in the browser window, then close it and try again.",
   "sourceBrowser.loginHint": "Sign in using the browser window. Grimoire saves your sign-in when you close it.",

@@ -149,6 +149,7 @@
   "readAloud.storage": "التخزين الآمن غير متاح",
   "readAloud.addLanguage": "إضافة لغة…",
   "sourceBrowser.noNewCookies": "لا توجد ملفات تعريف ارتباط جديدة من {source}، لذا لا يزال التحقق عبر المتصفح مطلوبًا.",
+  "sourceBrowser.notSaved": "لم تُحفظ جلسة المتصفح",
   "sourceBrowser.verifyRetry": "أكمل التحقق في نافذة المتصفح. سيعيد Grimoire المحاولة عند إغلاقها.",
   "sourceBrowser.verifyTitle": "التحقق من {source}",
   "sourceBrowser.verifyInBrowser": "التحقق في المتصفح",

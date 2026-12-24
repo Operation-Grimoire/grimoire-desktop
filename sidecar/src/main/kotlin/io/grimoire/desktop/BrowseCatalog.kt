@@ -26,6 +26,17 @@ private fun sourceMessage(failure: Throwable): String? {
         ?.let(SourceSettings::readableMessage)
 }
 
+/**
+ * Whether the network failed, rather than a source refusing what a site answered (an HTTP error, a blocked mirror).
+ * Both are IOExceptions, so what tells them apart is who threw the first one: the source's own code, which this
+ * class loader cannot see, or the host and its HTTP client.
+ */
+private fun neverAnswered(failure: Throwable): Boolean {
+    val first = generateSequence(failure) { it.cause }.take(8).filterIsInstance<IOException>().lastOrNull() ?: return false
+    val thrower = first.stackTrace.firstOrNull()?.className ?: return true
+    return runCatching { Class.forName(thrower, false, SourceFailure::class.java.classLoader) }.isSuccess
+}
+
 /** Classifies [failure], and takes a browser check over from [challenges]: whoever asked offers it in place. */
 internal fun sourceFailure(failure: Throwable, challenges: BrowserChallenges?): SourceFailure {
     val check = browserCheckOf(failure)
@@ -34,7 +45,7 @@ internal fun sourceFailure(failure: Throwable, challenges: BrowserChallenges?): 
         check != null -> SourceFailure(SourceFailureKind.BROWSER_CHECK, challenges?.takeOver(check) ?: check.url)
         failure is UnreadableBookFile -> SourceFailure(SourceFailureKind.UNREADABLE)
         detail != null -> SourceFailure(SourceFailureKind.FAILED, detail = detail)
-        generateSequence(failure) { it.cause }.take(8).any { it is IOException } -> SourceFailure(SourceFailureKind.UNREACHABLE)
+        neverAnswered(failure) -> SourceFailure(SourceFailureKind.UNREACHABLE)
         else -> SourceFailure(SourceFailureKind.FAILED)
     }
 }

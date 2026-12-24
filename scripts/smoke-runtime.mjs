@@ -11,7 +11,7 @@ const java = join(root, "jre", "bin", process.platform === "win32" ? "java.exe" 
 const data = mkdtempSync(join(tmpdir(), "grimoire-smoke-"));
 const child = spawn(
   java,
-  ["-Djava.awt.headless=true", "-cp", join(root, "sidecar", "lib", "*"), "io.grimoire.desktop.DaemonMainKt", "--data", data],
+  ["-Djava.awt.headless=true", "-Djava.net.useSystemProxies=true", "-Djava.net.preferIPv6Addresses=system", "-cp", join(root, "sidecar", "lib", "*"), "io.grimoire.desktop.DaemonMainKt", "--data", data],
   { stdio: ["pipe", "pipe", "inherit"] },
 );
 

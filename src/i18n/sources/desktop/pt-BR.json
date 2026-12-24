@@ -115,6 +115,7 @@
   "readAloud.storage": "Armazenamento seguro indisponível",
   "readAloud.addLanguage": "Adicionar idioma…",
   "sourceBrowser.noNewCookies": "Nenhum cookie novo de {source}, então a verificação do navegador ainda é necessária.",
+  "sourceBrowser.notSaved": "A sessão do navegador não foi salva",
   "sourceBrowser.verifyRetry": "Conclua a verificação na janela do navegador. O Grimoire tenta de novo quando você a fecha.",
   "sourceBrowser.verifyTitle": "Verificar {source}",
   "sourceBrowser.verifyInBrowser": "Verificar no navegador",

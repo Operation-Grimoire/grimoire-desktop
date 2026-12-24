@@ -103,6 +103,7 @@
   "readAloud.storage": "無法使用安全儲存空間",
   "readAloud.addLanguage": "新增語言…",
   "sourceBrowser.noNewCookies": "沒有從 {source} 取得新的 Cookie，因此仍需要瀏覽器驗證。",
+  "sourceBrowser.notSaved": "瀏覽器工作階段未儲存",
   "sourceBrowser.verifyRetry": "請在瀏覽器視窗中完成驗證。關閉視窗後，Grimoire 會重試。",
   "sourceBrowser.verifyTitle": "驗證 {source}",
   "sourceBrowser.verifyInBrowser": "在瀏覽器中驗證",

@@ -76,6 +76,7 @@ internal fun runDaemon(
     sessionStore: CloudSessionStore,
     speechStore: CloudSessionStore,
     githubCredentials: CloudSessionStore = githubStore(options["--data"]?.let(Paths::get)),
+    cookieKeys: CloudSessionStore = sourceCookieKeyStore(options["--data"]?.let(Paths::get)),
     installProcessHooks: Boolean = true,
 ) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
@@ -83,6 +84,7 @@ internal fun runDaemon(
         "GrimoireDesktop",
     )
     Files.createDirectories(data)
+    if (installProcessHooks) SystemProxies.install()
 
     val hostApi = HostRuntime.apiVersion
     val networkEnabled = AtomicBoolean(true)
@@ -91,13 +93,12 @@ internal fun runDaemon(
     if (installProcessHooks) diagnostics.install()
     val github = GitHubDevice(daemonScope, githubCredentials, networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
-    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
-        sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
+    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME), cookieKeys)
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
     if (installProcessHooks) SourceNetwork.install(platform)
 
     // The HTTP endpoint answers any local caller, so only the engine's own chapter-image caching uses source cookies.
-    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar) { platform.userAgent }
+    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar, platform::userAgent)
     val coverBaseUrl = coverProxy.start()
 
     val library = LocalLibrary(data)
@@ -280,10 +281,11 @@ internal fun runDaemon(
                 break
             }
 
-            fun respond(action: () -> Unit) {
+            fun answer(action: () -> Any?) {
                 try {
-                    action()
-                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                    val result = action()
+                    // org.json leaves out a null result.
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", result))
                 } catch (failure: Exception) {
                     if (id != null) {
                         emit(
@@ -296,6 +298,7 @@ internal fun runDaemon(
                     }
                 }
             }
+            fun respond(action: () -> Unit) = answer { action(); null }
             if (cloud != null && method in CloudAccountRpc.bookMethods) {
                 daemonScope.launch {
                     val done = runCatching { cloud.book(method, params) }.getOrDefault(false)
@@ -321,6 +324,11 @@ internal fun runDaemon(
                 daemonScope.launch {
                     respond { saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image) }
                 }
+                continue
+            }
+            if (method == "importBrowserCookies") {
+                // The window tells the user what was saved, so it needs the count of what the store took.
+                answer { importBrowserCookies(params, cookieStore) }
                 continue
             }
             respond {
@@ -378,22 +386,37 @@ internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Uni
         NoSyncAccount
     }
 
-/** Source browser support: cookie import from the Tauri webview, per-source clearing and browser checks. */
+/**
+ * Stores the cookies the Tauri source browser hands over and returns how many. One line says what was stored and what
+ * could not be, by name and reason, never by value.
+ */
+internal fun importBrowserCookies(params: JSONObject, store: DesktopCookieStore): Int {
+    val list = params.optJSONArray("cookies") ?: JSONArray()
+    val dropped = params.optJSONArray("removed") ?: JSONArray()
+    require(list.length() <= DesktopCookieStore.MAX_COOKIES && dropped.length() <= DesktopCookieStore.MAX_COOKIES) {
+        "Too many cookies"
+    }
+    val sent = (0 until list.length()).mapNotNull(list::optJSONObject)
+    val rejected = LinkedHashMap<String, MutableList<String>>()
+    // Cookies OkHttp cannot represent (partitioned, malformed) are skipped.
+    val cookies = sent.mapNotNull { json ->
+        DesktopCookieStore.browserCookie(json) { reason -> rejected.getOrPut(reason) { mutableListOf() } += json.optString("name", "") }
+    }
+    val removed = (0 until dropped.length()).mapNotNull(dropped::optJSONObject).map {
+        BrowserCookieKey(it.optString("name", ""), it.optString("domain", ""), it.optString("path", "/"))
+    }
+    val stored = store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
+    val refusals = rejected.entries.joinToString("") { (reason, names) -> "; rejected ${names.size} (${reason}): ${loggedNames(names)}" }
+    System.getLogger("Cookies").log(
+        if (rejected.isEmpty()) System.Logger.Level.INFO else System.Logger.Level.WARNING,
+        "Browser session: stored $stored of ${sent.size} cookies, clearance ${if (cookies.any { it.name == CLEARANCE_COOKIE }) "included" else "not included"}$refusals",
+    )
+    return stored
+}
+
+/** Source browser support: per-source clearing and browser checks. */
 private fun dispatchSourceSession(method: String, params: JSONObject, model: ReaderModel, platform: DesktopHttpPlatform): Boolean {
     when (method) {
-        "importBrowserCookies" -> {
-            val list = params.optJSONArray("cookies") ?: JSONArray()
-            val dropped = params.optJSONArray("removed") ?: JSONArray()
-            require(list.length() <= DesktopCookieStore.MAX_COOKIES && dropped.length() <= DesktopCookieStore.MAX_COOKIES) {
-                "Too many cookies"
-            }
-            // Cookies OkHttp cannot represent (partitioned, malformed) are skipped.
-            val cookies = (0 until list.length()).mapNotNull(list::optJSONObject).mapNotNull(DesktopCookieStore::browserCookie)
-            val removed = (0 until dropped.length()).mapNotNull(dropped::optJSONObject).map {
-                BrowserCookieKey(it.optString("name", ""), it.optString("domain", ""), it.optString("path", "/"))
-            }
-            platform.store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
-        }
         "clearSourceCookies" -> clearSourceCookies(model.liveSources(), platform.store, params.sourceId())
         "retryBrowserChallenge" -> platform.challenges.retry()
         "dismissBrowserChallenge" -> platform.challenges.dismiss()
@@ -1341,10 +1364,15 @@ internal class CoverProxyServer(
     private val networkEnabled: AtomicBoolean,
     /** Source sessions, for [cacheChapterImages] only; never for requests to the local endpoint. */
     sessionCookies: okhttp3.CookieJar = okhttp3.CookieJar.NO_COOKIES,
-    private val userAgent: () -> String = { "Grimoire-Desktop/0.1" },
+    /** The user agent for each address, redirects included, by the same rule as the sources' own requests. */
+    private val userAgent: (okhttp3.HttpUrl) -> String = { DesktopHttpPlatform.DEFAULT_USER_AGENT },
 ) {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            chain.proceed(request.newBuilder().header("User-Agent", userAgent(request.url)).build())
+        }
         .build()
     private val sessionClient = client.newBuilder().cookieJar(sessionCookies).build()
     private var server: HttpServer? = null
@@ -1454,7 +1482,7 @@ internal class CoverProxyServer(
             }
             if (!fetch || !networkEnabled.get()) throw ImageUnavailable(503)
             if (!url.startsWith("http://") && !url.startsWith("https://")) throw ImageUnavailable(400)
-            val request = Request.Builder().url(url).header("User-Agent", userAgent()).build()
+            val request = Request.Builder().url(url).build()
             val image = (if (withSession) sessionClient else client).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw ImageUnavailable(response.code)
                 val body = response.body ?: throw ImageUnavailable(502)

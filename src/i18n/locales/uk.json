@@ -323,6 +323,7 @@
   "controls.restore": "Відновити",
   "sourceBrowser.theSource": "джерело",
   "sourceBrowser.noNewCookies": "Нових cookie від {source} немає, тож перевірка в браузері досі потрібна.",
+  "sourceBrowser.notSaved": "Сеанс браузера не збережено",
   "sourceBrowser.verifyRetry": "Пройдіть перевірку у вікні браузера. Grimoire спробує ще раз, коли ви його закриєте.",
   "sourceBrowser.verifyTitle": "Перевірка: {source}",
   "sourceBrowser.verifyInBrowser": "Перевірити в браузері",

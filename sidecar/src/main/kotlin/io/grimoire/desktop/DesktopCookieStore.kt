@@ -45,7 +45,8 @@ data class BrowserCookieKey(val name: String, val domain: String, val path: Stri
  * The sidecar's source cookie profile. Desktop has no browser engine in the JVM, so this store
  * owns persistence, and the Tauri source browser hands it the cookies a login or Cloudflare check
  * produced ([importBrowserCookies]). Cookies use browser-sessions' [SessionCookie] model, so
- * SameSite and priority survive the round trip.
+ * SameSite and priority survive the round trip. A site whose cookies came from the browser is requested with
+ * that browser's user agent ([browserAgent]); every other site never sees it.
  *
  * The file stays in the app data folder with owner-only permissions where the file system
  * supports them, sealed with AES-256-GCM ([SourceCookieCipher]) under a key that [keys] keeps in the
@@ -81,7 +82,8 @@ class DesktopCookieStore internal constructor(
     /** Held while the file is replaced or removed, never while [keys] is asked. */
     private val fileLock = Any()
     private val cookies = LinkedHashMap<BrowserCookieKey, SessionCookie>()
-    private var agent: String? = null
+    /** The user agent of the browser that handed over a site's cookies, by registrable domain. */
+    private val agents = HashMap<String, String>()
     private var dirty = false
     private var pendingSave: ScheduledFuture<*>? = null
     private val saver = Executors.newSingleThreadScheduledExecutor { task ->
@@ -125,10 +127,24 @@ class DesktopCookieStore internal constructor(
         if (!finished(opening)) slowSave = opening
     }
 
-    /** The user agent of the browser that produced the stored session, or null before one was imported. */
-    val browserUserAgent: String? get() {
+    /**
+     * The user agent of the browser that handed over [url]'s session, or null when its site has none. A site may tie
+     * its session to it, as Cloudflare does with `cf_clearance`; another site may refuse it, so it stays with this one.
+     */
+    fun browserAgent(url: HttpUrl): String? {
+        val site = siteOf(url) ?: return null
         awaitLoad()
-        return synchronized(lock) { agent }
+        return synchronized(lock) {
+            purgeExpired()
+            agents[site]
+        }
+    }
+
+    /** True when a cookie called [name] is stored for [url]'s site, whether or not [url] would send it. */
+    internal fun holds(url: HttpUrl, name: String): Boolean {
+        val site = siteOf(url) ?: return false
+        awaitLoad()
+        return synchronized(lock) { cookies.values.any { it.name == name && !it.expired() && inSite(it.domain, site) } }
     }
 
     override fun cookiesForRequest(url: HttpUrl): List<Cookie> = awaitLoad().let { synchronized(lock) {
@@ -221,14 +237,12 @@ class DesktopCookieStore internal constructor(
         }
     }
 
-    /** True when [url] would send a cookie called [name]. */
-    fun has(url: HttpUrl, name: String): Boolean = cookiesForRequest(url).any { it.name == name }
-
     /**
      * Merges the source browser's cookies into the store. Each imported cookie replaces the stored one
      * with the same name, domain and path; [removed] lists cookies the browser had and then dropped
      * (a sign-out, or a page deleting them), which go too. Nothing else is touched: cookies the engine
      * got from its own requests never reached the browser, so their absence there means nothing.
+     * The sites of the stored cookies are requested with [userAgent] from now on.
      * Returns how many cookies were stored.
      */
     fun importBrowserCookies(
@@ -241,13 +255,10 @@ class DesktopCookieStore internal constructor(
         val count = synchronized(lock) {
             val live = imported.filterNot { it.expired() }
             val gone = removed.mapNotNullTo(HashSet()) { it.normalized() } + imported.filter { it.expired() }.map { it.key() }
-            if (cookies.keys.removeAll(gone)) changed()
+            val removedAny = cookies.keys.removeAll(gone)
             live.forEach { cookies[it.key()] = it }
-            if (live.isNotEmpty()) changed()
-            if (ua != null && ua != agent) {
-                agent = ua
-                changed()
-            }
+            if (ua != null) live.mapNotNull { it.site() }.forEach { agents[it] = ua }
+            if (removedAny || live.isNotEmpty()) changed()
             trim()
             live.count { cookies[it.key()] == it }
         }
@@ -255,7 +266,10 @@ class DesktopCookieStore internal constructor(
         return count
     }
 
-    /** Removes the cookies of [site] (a registrable domain) and its subdomains. Returns how many were removed. */
+    /**
+     * Removes the cookies of [site] (a registrable domain) and its subdomains, and with them its browser's user agent.
+     * Returns how many were removed.
+     */
     fun clearSite(site: String): Int {
         val target = site.trim().trimStart('.').lowercase()
         // Same rule as siteOf: a registrable domain, an IP, or a single-label host such as localhost.
@@ -320,6 +334,8 @@ class DesktopCookieStore internal constructor(
 
     private fun SessionCookie.key() = BrowserCookieKey(name, domain, path)
 
+    private fun SessionCookie.site() = siteOf("https://$domain/")
+
     private fun SessionCookie.expired() = expiresAt?.let { it <= clock() } == true
 
     private fun purgeExpired() {
@@ -342,14 +358,19 @@ class DesktopCookieStore internal constructor(
         }
     }
 
-    /** Called with [lock] held. A StateFlow ignores an equal set, so most changes publish nothing. */
+    /**
+     * Called with [lock] held. A StateFlow ignores an equal set, so most changes publish nothing. A site without
+     * cookies has no browser session left, so its user agent goes too.
+     */
     private fun refreshDomains() {
-        liveDomains.value = cookies.values.filterNot { it.expired() }.mapTo(sortedSetOf()) { it.domain }
+        val live = cookies.values.filterNot { it.expired() }.mapTo(sortedSetOf()) { it.domain }
+        liveDomains.value = live
+        agents.keys.retainAll { site -> live.any { inSite(it, site) } }
     }
 
     private fun encode(): String = JSONObject()
         .put("version", FORMAT_VERSION)
-        .put("userAgent", agent ?: JSONObject.NULL)
+        .put("browserAgents", JSONObject(agents.toMap()))
         .put("cookies", JSONArray(cookies.values.filterNot { it.expired() }.map { it.toJson() }))
         .toString()
 
@@ -465,14 +486,28 @@ class DesktopCookieStore internal constructor(
     private fun readCookies(root: JSONObject) {
         synchronized(lock) {
             if (gaveUp) return
-            agent = root.optString("userAgent", "").trim().takeIf(::validUserAgent)
             val list = root.optJSONArray("cookies") ?: JSONArray()
             for (index in 0 until minOf(list.length(), MAX_COOKIES)) {
                 val cookie = list.optJSONObject(index)?.let(::storedCookie) ?: continue
                 if (!cookie.expired()) cookies[cookie.key()] = cookie
             }
+            readAgents(root)
             refreshDomains()
         }
+    }
+
+    /**
+     * An older version kept one user agent and sent it to every site. It stays only with the sites whose cookies the
+     * browser handed over ([fromBrowser]), so signed-in sites keep theirs and the rest are asked as Grimoire again.
+     */
+    private fun readAgents(root: JSONObject) {
+        val saved = root.optJSONObject("browserAgents")
+        if (saved != null) {
+            for (site in saved.keySet()) saved.optString(site).takeIf(::validUserAgent)?.let { agents[site] = it }
+            return
+        }
+        val single = root.optString("userAgent", "").trim().takeIf(::validUserAgent) ?: return
+        cookies.values.filter(::fromBrowser).mapNotNull { it.site() }.forEach { agents[it] = single }
     }
 
     private fun reportFailure(failure: Throwable) = log("Could not save cookies (${failure.javaClass.simpleName})")
@@ -486,6 +521,16 @@ class DesktopCookieStore internal constructor(
         private const val FORMAT_VERSION = 1
         const val MAX_COOKIES = 3_000
         private const val MAX_FILE_BYTES = 8L * 1024 * 1024
+
+        /** Cloudflare sets these on requests of any client, so they say nothing about a browser visit. */
+        private val EDGE_COOKIES = setOf("__cf_bm", "_cfuvid", "__cflb")
+
+        /**
+         * Whether an older version's cookie came from the source browser. The webview names a SameSite policy for every
+         * cookie, while most sites leave it out of the answers the engine reads. The engine never stores a clearance itself.
+         */
+        private fun fromBrowser(cookie: SessionCookie): Boolean =
+            cookie.name == CLEARANCE_COOKIE || (cookie.sameSite != null && cookie.name !in EDGE_COOKIES)
 
         internal fun validUserAgent(value: String): Boolean =
             value.isNotEmpty() && value.length <= 512 && value.all { it.code in 0x20..0x7e }
@@ -521,8 +566,9 @@ class DesktopCookieStore internal constructor(
          * A cookie handed over by the source browser. `domain` may carry the leading dot browsers use
          * for domain cookies; that, or an explicit `hostOnly: false`, makes it a domain cookie.
          * `expires` is seconds since the epoch (browser style), `expiresAt` milliseconds; neither means a session cookie.
+         * A cookie OkHttp cannot represent gives null, and [rejected] gets the reason, which never quotes the cookie.
          */
-        fun browserCookie(json: JSONObject): SessionCookie? = runCatching {
+        fun browserCookie(json: JSONObject, rejected: (String) -> Unit = {}): SessionCookie? = try {
             val rawDomain = json.getString("domain").trim().lowercase()
             val dotted = rawDomain.startsWith(".")
             val domain = rawDomain.trimStart('.')
@@ -547,8 +593,15 @@ class DesktopCookieStore internal constructor(
                 expiresAt = expiresAt,
                 sameSite = sameSite,
                 priority = priority,
-            ).takeIf { acceptableDomain(it.domain) }
-        }.getOrNull()
+            ).takeIf { acceptableDomain(it.domain) }.also { if (it == null) rejected("Domain is a public suffix") }
+        } catch (invalid: IllegalArgumentException) {
+            // SessionCookie words its own checks without the values it checked; a subclass may quote them.
+            rejected(invalid.message?.takeIf { invalid.javaClass == IllegalArgumentException::class.java } ?: "Malformed cookie")
+            null
+        } catch (_: RuntimeException) {
+            rejected("Malformed cookie")
+            null
+        }
 
         /** Rejects cookies scoped to a public suffix such as `com` or `co.uk`. */
         internal fun acceptableDomain(domain: String): Boolean {
@@ -557,6 +610,9 @@ class DesktopCookieStore internal constructor(
         }
     }
 }
+
+/** The cookie Cloudflare sets once a browser passed its check. */
+internal const val CLEARANCE_COOKIE = "cf_clearance"
 
 /** [domain] is [site] itself or one of its subdomains; both in the store's spelling (lowercase, no leading dot). */
 internal fun inSite(domain: String, site: String) = domain == site || domain.endsWith(".$site")
@@ -568,8 +624,11 @@ private fun isIpHost(host: String) = host.contains(':') || (host.isNotEmpty() &&
  * single-label hosts such as `localhost` are their own site; a public suffix such as `github.io` is none.
  */
 fun siteOf(url: String?): String? {
-    val parsed = url?.trim()?.toHttpUrlOrNull() ?: return null
-    parsed.topPrivateDomain()?.let { return it }
-    val host = parsed.host
+    return siteOf(url?.trim()?.toHttpUrlOrNull() ?: return null)
+}
+
+internal fun siteOf(url: HttpUrl): String? {
+    url.topPrivateDomain()?.let { return it }
+    val host = url.host
     return host.takeIf { isIpHost(it) || '.' !in it }
 }

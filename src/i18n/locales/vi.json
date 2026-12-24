@@ -266,6 +266,7 @@
   "controls.restore": "Khôi phục",
   "sourceBrowser.theSource": "nguồn",
   "sourceBrowser.noNewCookies": "Không có cookie mới từ {source}, nên vẫn cần kiểm tra trình duyệt.",
+  "sourceBrowser.notSaved": "Phiên trình duyệt chưa được lưu",
   "sourceBrowser.verifyRetry": "Hoàn tất kiểm tra trong cửa sổ trình duyệt. Grimoire sẽ thử lại khi bạn đóng cửa sổ.",
   "sourceBrowser.verifyTitle": "Xác minh {source}",
   "sourceBrowser.verifyInBrowser": "Xác minh trong trình duyệt",

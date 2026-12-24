@@ -153,6 +153,31 @@ class MirrorChallengeTest {
         assertNull(platform.challenges.state.value)
     }
 
+    /** LibGen answers a browser's user agent with an empty page, so verifying another source must not change what it is asked with. */
+    @Test
+    fun verifyingOneSiteLeavesEveryOtherSiteAskedAsGrimoire() {
+        val libgen = "libgen.example"
+        verifyInBrowser(mirrorB)
+        // A check a site runs itself has no cf_clearance, and is tied to the browser all the same.
+        val own = "own-check.example"
+        store.importBrowserCookies(listOf(DesktopCookieStore.browserCookie(
+            JSONObject(mapOf("name" to "passed", "value" to "1", "domain" to own, "path" to "/", "hostOnly" to false)))!!), BROWSER_AGENT)
+
+        fun agentFor(host: String, userAgent: String? = null): String? {
+            runCatching { get(url(host, "/s"), userAgent) }
+            return take().getHeader("User-Agent")
+        }
+        assertEquals(DesktopHttpPlatform.DEFAULT_USER_AGENT, platform.userAgent)
+        assertEquals(DesktopHttpPlatform.DEFAULT_USER_AGENT, agentFor(libgen))
+        assertEquals("SourceAgent/1", agentFor(libgen, "SourceAgent/1"))
+        assertEquals(BROWSER_AGENT, agentFor(own))
+        assertEquals(BROWSER_AGENT, agentFor("www.$mirrorB"))
+
+        store.clearSite(mirrorB)
+        assertEquals(DesktopHttpPlatform.DEFAULT_USER_AGENT, agentFor(mirrorB))
+        assertEquals(BROWSER_AGENT, agentFor(own))
+    }
+
     @Test
     fun clearanceForTheFirstMirrorDoesNotPassTheSecond() {
         // The old loop: the browser saved mirror A's cookies, so mirror B kept asking.

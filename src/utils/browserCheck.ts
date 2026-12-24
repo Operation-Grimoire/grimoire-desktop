@@ -2,7 +2,7 @@ import type { BrowserChallenge } from "../api/types";
 
 /** What the source browser reported when a verify visit saved its cookies. */
 export interface VerifyResult {
-  /** Cookies handed to the engine. */
+  /** Cookies the engine stored. */
   imported: number;
   /** Cookies new or changed since the visit started; null when the start could not be read. */
   changed: number | null;
@@ -19,6 +19,15 @@ export function verifyOutcome(result: VerifyResult, retryable: boolean): "retry"
   if (retryable) return "retry";
   const saved = result.changed === null ? result.imported > 0 : result.changed > 0;
   return saved ? "solved" : "unchanged";
+}
+
+/** How a source's visit ended: it was asked again, or its browser session could not be saved, so asking again is pointless. */
+export type VisitEnd = "asked" | "unsaved";
+
+/** Once a source is asked for anything again, its answer says what is wrong, not the session lost before. All sources without [sourceIds]. */
+export function forgetUnsaved(visited: Record<string, VisitEnd>, sourceIds = Object.keys(visited)): Record<string, VisitEnd> {
+  const lost = sourceIds.filter((id) => visited[id] === "unsaved");
+  return lost.length === 0 ? visited : { ...visited, ...Object.fromEntries(lost.map((id) => [id, "asked" as const])) };
 }
 
 /**
@@ -40,12 +49,15 @@ export class BrowserVisits {
     this.waiting.delete(id);
   }
 
-  /** Runs what waited once the window [closed] (a save on demand, or one that failed, keeps it open). Returns whose it was. */
-  finish(event: { closed: boolean }): string[] {
+  /**
+   * Runs what waited once the window [closed] (a save on demand, or one that failed, keeps it open), unless the session
+   * was discarded with an [error]. Returns whose it was.
+   */
+  finish(event: { closed: boolean; error?: string | null }): string[] {
     if (!event.closed) return [];
     const finished = [...this.waiting];
     this.waiting.clear();
-    for (const [, retry] of finished) retry();
+    if (!event.error) for (const [, retry] of finished) retry();
     return finished.map(([id]) => id);
   }
 }

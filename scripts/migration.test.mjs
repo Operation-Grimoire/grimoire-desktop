@@ -137,7 +137,7 @@ test("the search keeps the current copy above it and offers the sources that can
 });
 
 const footer = (over) => render(ui.MigrateSources, {
-  ...shared, migration: migration({ results: [...answered, result("5", "Cale")] }), open: false, verifying: [], visited: [],
+  ...shared, migration: migration({ results: [...answered, result("5", "Cale")] }), open: false, verifying: [], visited: {},
   onToggle: noop, onVerify: noop, onRetry: noop, onSettings: noop, ...over,
 });
 
@@ -166,14 +166,29 @@ test("a browser check is verified and any other failure is tried again, from its
 });
 
 test("a source verified in the browser shows it is searched again, and what to do when the check is still there", () => {
-  const searching = footer({ open: true, visited: ["2"], migration: migration({ results: answered, searching: ["2"] }) });
+  const searching = footer({ open: true, visited: { 2: "asked" }, migration: migration({ results: answered, searching: ["2"] }) });
   assert.match(searching, /Foxglove<.*Searching again…/s);
   assert.doesNotMatch(searching, /browser check</);
   assert.match(searching, /<button[^>]*disabled=""[^>]*><svg[^>]*animate-spin.*?Verify in browser/s);
 
-  const still = footer({ open: true, visited: ["2"] });
+  const still = footer({ open: true, visited: { 2: "asked" } });
   assert.match(still, /Foxglove<.*Still needs a browser check</s);
   assert.deepEqual(buttons(still).slice(0, 2), ["Try again", "Verify in browser"]);
+});
+
+test("a visit whose browser session could not be saved says so instead of blaming the site", () => {
+  const lost = footer({ open: true, visited: { 2: "unsaved" } });
+  assert.match(lost, /Foxglove<.*The browser session wasn’t saved</s);
+  assert.doesNotMatch(lost, /Still needs a browser check/);
+  assert.deepEqual(buttons(lost).slice(0, 2), ["Try again", "Verify in browser"]);
+  assert.match(compare({}, { preview: null, failure: check, visited: "unsaved" }), /The browser session wasn’t saved/);
+  // Whatever asks a source again lets its own answer count.
+  const modal = read("src/components/MigrateModal.tsx");
+  for (const method of ["startMigration", "searchMigrationSources", "previewMigration", "downloadMigrationTarget"]) {
+    const before = modal.slice(0, modal.indexOf(`rpc("${method}"`)).split("\n").slice(-4).join("\n");
+    assert.match(before, /setVisited\(\(before\) => forgetUnsaved\(/, method);
+    assert.equal(modal.split(`rpc("${method}"`).length, 2, `${method} is asked for in one place`);
+  }
 });
 
 test("a source's own words say what is wrong before a general text does", () => {
@@ -190,7 +205,7 @@ const options = { chapters: true, category: true, details: true, removeOriginal:
 const compare = (over = {}, props = {}) => render(ui.MigrateComparison, {
   book, sourceName: "Old Source", sourceIcon: null, match: { sourceId: "3", sourceName: "Zeta", novel: novel("/z", "The Count") }, matchIcon: null,
   sourceIsBook: false, matchIsBook: false, preview: { ...preview, ...over }, failure: null, coverBaseUrl: null, hiddenShelf: false, options,
-  verifying: false, visited: false, offline: false, onOptions: noop, onVerify: noop, onRetry: noop, ...props,
+  verifying: false, visited: undefined, offline: false, onOptions: noop, onVerify: noop, onRetry: noop, ...props,
 });
 const cells = (html) => [...html.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
 
@@ -226,7 +241,7 @@ test("a match that does not load offers the same fixes, and another match's comp
   const failed = compare({}, { preview: null, failure: check });
   assert.match(failed, /Couldn’t load this novel/);
   assert.deepEqual(buttons(failed), ["Verify in browser"]);
-  assert.deepEqual(buttons(compare({}, { preview: null, failure: check, visited: true })), ["Try again", "Verify in browser"]);
+  assert.deepEqual(buttons(compare({}, { preview: null, failure: check, visited: "asked" })), ["Try again", "Verify in browser"]);
   assert.match(compare({}, { preview: null }), /animate-shimmer/);
   const match = { sourceId: "3", sourceName: "Zeta", novel: novel("/z", "The Count") };
   assert.equal(previewOf(migration({ preview }), match), preview);

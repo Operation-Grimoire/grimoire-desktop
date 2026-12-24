@@ -285,6 +285,7 @@
   "controls.restore": "Wiederherstellen",
   "sourceBrowser.theSource": "der Quelle",
   "sourceBrowser.noNewCookies": "Keine neuen Cookies von {source}, die Browserprüfung ist also weiterhin nötig.",
+  "sourceBrowser.notSaved": "Die Browsersitzung wurde nicht gespeichert",
   "sourceBrowser.verifyRetry": "Schließe die Prüfung im Browserfenster ab. Grimoire versucht es erneut, sobald du es schließt.",
   "sourceBrowser.verifyTitle": "{source} verifizieren",
   "sourceBrowser.verifyInBrowser": "Im Browser verifizieren",

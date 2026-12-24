@@ -11,15 +11,21 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
+import okhttp3.Response
+import okhttp3.Route
 import java.io.IOException
+import java.net.Inet6Address
+import java.net.Proxy
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Source HTTP for the desktop host. Cookies live in [store], which the Tauri source browser fills
- * after a login or a Cloudflare check. Once a browser session was imported, requests use that
- * browser's user agent, because Cloudflare binds `cf_clearance` to it. A challenge page is never
+ * after a login or a browser check. Requests introduce themselves as Grimoire, except to a site whose session
+ * came from that browser: those carry the browser's user agent, because a passed check is tied to it
+ * (Cloudflare's `cf_clearance`, and the checks some sites run themselves). A challenge page is never
  * handed to a source as content: it fails with [CloudflareException] and is reported to [challenges].
  */
 class DesktopHttpPlatform(
@@ -31,23 +37,23 @@ class DesktopHttpPlatform(
 
     override val cookieJar: CookieJar = session.cookieJar
     override val cookies: SourceCookieStore = store
-    override val userAgent: String get() = store.browserUserAgent ?: DEFAULT_USER_AGENT
+    override val userAgent: String get() = DEFAULT_USER_AGENT
+
+    /** The user agent for a request to [url]: the browser's where its session came from there, else Grimoire's own. */
+    fun userAgent(url: HttpUrl): String = store.browserAgent(url) ?: DEFAULT_USER_AGENT
 
     /**
      * Network interceptors see every hop of a redirect, so a mirror that forwards to another domain
-     * gets that domain's cookies and, when it holds a clearance, the browser's user agent. An
-     * application interceptor sees only the first address, whose site may hold no clearance at all.
+     * gets that domain's cookies and, when it holds a browser session, the browser's user agent. An
+     * application interceptor sees only the first address, whose site may hold no session at all.
      */
     override val networkInterceptors: List<Interceptor> = listOf(
-        // A source may set its own user agent; a clearance cookie only works with the browser's.
+        // A source may set its own user agent; a browser session only works with the browser's.
         Interceptor { chain ->
             val request = chain.request()
-            val browser = store.browserUserAgent
-            if (browser == null || request.header("User-Agent") == browser || !store.has(request.url, CLEARANCE_COOKIE)) {
-                chain.proceed(request)
-            } else {
-                chain.proceed(request.newBuilder().header("User-Agent", browser).build())
-            }
+            request.tag(Hop::class.java)?.address = remoteAddress(chain.connection()?.route())
+            val browser = store.browserAgent(request.url)
+            chain.proceed(if (browser == null) request else request.newBuilder().header("User-Agent", browser).build())
         },
         session.networkInterceptor,
     )
@@ -58,7 +64,8 @@ class DesktopHttpPlatform(
             chain.proceed(chain.request())
         },
         Interceptor { chain ->
-            val request = chain.request()
+            val hop = Hop()
+            val request = chain.request().newBuilder().tag(Hop::class.java, hop).build()
             val response = chain.proceed(request)
             // After redirects this is the address that actually answered, often another mirror.
             val answered = response.request.url.toString()
@@ -66,6 +73,7 @@ class DesktopHttpPlatform(
             // Every answer updates the memory, so an address that stopped redirecting is its own again.
             challenges.answered(asked, answered)
             if (!response.isSourceBrowserChallenge()) return@Interceptor response
+            logRepeatedCheck(response, hop)
             response.close()
             // The browser check belongs to the host that showed it, so the source browser opens that
             // host and saves its cookies, not those of the address the source asked for.
@@ -74,10 +82,50 @@ class DesktopHttpPlatform(
         },
     )
 
+    /**
+     * One line when a site still asks for a check although the browser handed over its session, to tell a session that
+     * was not sent as the browser would from one the site refuses. Cookie names only, never a value.
+     */
+    private fun logRepeatedCheck(response: Response, hop: Hop) {
+        val url = response.request.url
+        val browser = store.browserAgent(url) ?: return
+        // What went over the network: the cookies and the user agent are only added there.
+        val sent = response.networkResponse?.request ?: response.request
+        val names = sent.header("Cookie").orEmpty().split(';').map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }
+        fun yes(value: Boolean) = if (value) "yes" else "no"
+        System.getLogger("BrowserCheck").log(
+            System.Logger.Level.WARNING,
+            "Browser check again despite a browser session: host=${url.host} status=${response.code} " +
+                "cf-mitigated=${yes(response.header("cf-mitigated") != null)} cookies=${loggedNames(names)} " +
+                "clearance-stored=${yes(store.holds(url, CLEARANCE_COOKIE))} clearance-sent=${yes(CLEARANCE_COOKIE in names)} " +
+                "browser-agent=${yes(sent.header("User-Agent") == browser)} address=${hop.address} protocol=${response.protocol}",
+        )
+    }
+
+    /** What a request learns on its way that its response does not tell: the address family of its last hop. */
+    private class Hop {
+        @Volatile var address = "unknown"
+    }
+
     companion object {
         const val DEFAULT_USER_AGENT = "Grimoire-Desktop/0.1 (+https://github.com/Operation-Grimoire/grimoire)"
-        private const val CLEARANCE_COOKIE = "cf_clearance"
+
+        internal fun remoteAddress(route: Route?): String = when {
+            route == null -> "unknown"
+            route.proxy.type() != Proxy.Type.DIRECT -> "proxy"
+            route.socketAddress.address is Inet6Address -> "IPv6"
+            else -> "IPv4"
+        }
     }
+}
+
+private const val MAX_LOGGED_NAMES = 20
+private const val MAX_LOGGED_NAME = 40
+
+/** Cookie names for the log. A site chooses them, so they are cut and cannot break the line. */
+internal fun loggedNames(names: Collection<String>): String {
+    val shown = names.take(MAX_LOGGED_NAMES).map { name -> name.take(MAX_LOGGED_NAME).map { if (it.code in 0x21..0x7e) it else '?' }.joinToString("") }
+    return (if (names.size > shown.size) shown + "+${names.size - shown.size}" else shown).joinToString(",", "[", "]")
 }
 
 /** A site answered with a browser check (Cloudflare) that only the source browser can pass. */

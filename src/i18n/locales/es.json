@@ -304,6 +304,7 @@
   "controls.restore": "Restaurar",
   "sourceBrowser.theSource": "la fuente",
   "sourceBrowser.noNewCookies": "No hay cookies nuevas de {source}, así que la comprobación del navegador sigue siendo necesaria.",
+  "sourceBrowser.notSaved": "No se guardó la sesión del navegador",
   "sourceBrowser.verifyRetry": "Completa la comprobación en la ventana del navegador. Grimoire lo intentará de nuevo cuando la cierres.",
   "sourceBrowser.verifyTitle": "Verificar {source}",
   "sourceBrowser.verifyInBrowser": "Verificar en el navegador",

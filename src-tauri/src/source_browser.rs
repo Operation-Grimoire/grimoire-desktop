@@ -146,6 +146,7 @@ struct ClosedPayload {
     sites: Vec<String>,
     /// Hosts the visit followed beyond `sites` (a redirect to another mirror), for messages.
     hosts: Vec<String>,
+    /// Cookies the sidecar stored.
     imported: usize,
     /// Cookies that are new, or have a new value, since the visit started; None when unknown.
     changed: Option<usize>,
@@ -286,18 +287,23 @@ fn page_loaded(session: &mut Session, url: &Url) {
 /// The cookie as the sidecar's `importBrowserCookies` reads it. The webview's cookie API strips the
 /// leading dot that marks a domain cookie, so cookies count as domain cookies except `__Host-`
 /// ones, which are host-only by definition. Cloudflare's `cf_clearance` is a domain cookie.
+///
+/// It also reports `SameSite=None` for a cookie that names no policy. Browsers refuse that policy without `Secure`,
+/// and so does the sidecar, so on a cookie that is not secure it can only mean that none was named.
 fn cookie_json(cookie: &Cookie<'_>) -> Value {
     let host_only = cookie.name().to_ascii_lowercase().starts_with("__host-");
+    let secure = cookie.secure().unwrap_or(false);
+    let same_site = cookie.same_site().filter(|policy| secure || !policy.is_none());
     json!({
         "name": cookie.name(),
         "value": cookie.value(),
         "domain": cookie.domain().unwrap_or_default(),
         "path": cookie.path().unwrap_or("/"),
         "hostOnly": host_only,
-        "secure": cookie.secure().unwrap_or(false),
+        "secure": secure,
         "httpOnly": cookie.http_only().unwrap_or(false),
         "expires": cookie.expires_datetime().map(|at| at.unix_timestamp()),
-        "sameSite": cookie.same_site().map(|s| s.to_string()),
+        "sameSite": same_site.map(|s| s.to_string()),
     })
 }
 
@@ -651,25 +657,26 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) -> bool {
                 .ok()
                 .and_then(|mut guard| guard.take())
                 .filter(|session| !session.reported);
-            // Closed without a save (after a failed one): the app still has to drop its Done card.
             if let Some(session) = unreported {
-                let _ = app.emit_to(
-                    "main",
-                    CLOSED_EVENT,
-                    ClosedPayload {
-                    sites: session.sites,
-                    hosts: session.hosts,
-                    imported: 0,
-                    changed: Some(0),
-                    closed: true,
-                    error: None,
-                },
-                );
+                let _ = app.emit_to("main", CLOSED_EVENT, discarded(session));
             }
         }
         _ => {}
     }
     true
+}
+
+/// What the app is told when the window closed without a save (after a failed one): it drops its Done card, and the
+/// error keeps the visit from passing for one whose session was saved.
+fn discarded(session: Session) -> ClosedPayload {
+    ClosedPayload {
+        sites: session.sites,
+        hosts: session.hosts,
+        imported: 0,
+        changed: Some(0),
+        closed: true,
+        error: Some("The browser session was not saved.".into()),
+    }
 }
 
 /// Closes the source browser without saving, for app shutdown.
@@ -751,8 +758,9 @@ fn capture(app: AppHandle, close: bool) {
     });
 }
 
-/// Saves the browser's cookies for the session's scope; returns how many were sent, how many
-/// changed during the visit, the cookies the browser now holds within that scope, and the scope.
+/// Saves the browser's cookies for the session's scope; returns how many the sidecar stored, how many
+/// changed during the visit (none when it stored none), the cookies the browser now holds within that
+/// scope, and the scope.
 async fn import(
     app: &AppHandle,
     window: WebviewWindow,
@@ -771,19 +779,31 @@ async fn import(
         .ok_or("The Grimoire engine is not running.")?;
     // A merge: cookies the engine set through its own requests never reached the browser, so only
     // the ones the browser dropped are removed.
-    sidecar
-        .call(
+    let stored = sidecar
+        .query(
             "importBrowserCookies",
             json!({ "cookies": json, "userAgent": session.user_agent, "removed": removed }),
         )
-        .await?;
-    let changed = session.visit_start.as_ref().map(|start| changed_since(start, &cookies));
-    Ok((json.len(), changed, now, scope))
+        .await?
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+        .ok_or("Grimoire's engine did not say what it saved.")?;
+    Ok((stored, saved_changes(stored, session.visit_start.as_ref(), &cookies), now, scope))
+}
+
+/// How many cookies the visit changed, for the app's message; None when unknown. A change the sidecar stored nothing of
+/// was not saved.
+fn saved_changes(stored: usize, start: Option<&HashMap<CookieId, String>>, cookies: &[Cookie<'_>]) -> Option<usize> {
+    if stored == 0 {
+        return Some(0);
+    }
+    start.map(|start| changed_since(start, cookies))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::webview::cookie::SameSite;
 
     #[test]
     fn cookies_match_the_site_and_its_subdomains_only() {
@@ -1103,6 +1123,45 @@ mod tests {
         assert_eq!(json["httpOnly"], true);
         let host = Cookie::build(("__Host-id", "v")).domain("example.com").path("/").secure(true).build();
         assert_eq!(cookie_json(&host)["hostOnly"], true);
+    }
+
+    /// Z-Library's own check sets a cookie that is neither `Secure` nor names a SameSite policy. wry reports that as
+    /// `SameSite=None`, and the sidecar refuses it without `Secure`, so the passed check was lost. The sidecar's
+    /// `SourceCookiesTest` stores these very cookies.
+    #[test]
+    fn a_cookie_without_a_same_site_policy_is_sent_without_one() {
+        let cookie = |name: &'static str, domain: &'static str| Cookie::build((name, "v")).domain(domain).path("/");
+        let sent: Vec<Value> = [
+            cookie("bsrv", "z-lib.gd").secure(false).same_site(SameSite::None).build(),
+            cookie("lang", "z-lib.gd").secure(false).same_site(SameSite::Lax).build(),
+            cookie(CLEARANCE_COOKIE, ".foxaholic.com").secure(true).http_only(true).same_site(SameSite::None).build(),
+        ]
+        .iter()
+        .map(cookie_json)
+        .collect();
+        let shared: Value = serde_json::from_str(include_str!("../../sidecar/src/test/resources/browser-cookies.json")).unwrap();
+        assert_eq!(Value::Array(sent), shared);
+    }
+
+    #[test]
+    fn a_window_closed_after_a_failed_save_says_nothing_was_saved() {
+        let mut visit = session(&["foxaholic.com"], true);
+        visit.hosts = vec!["www.foxaholic.com".into()];
+        visit.save_failed = true;
+        let told = serde_json::to_value(discarded(visit)).unwrap();
+        assert_eq!(told["closed"], true);
+        assert_eq!(told["imported"], 0);
+        assert_eq!(told["sites"], json!(["foxaholic.com"]));
+        assert!(told["error"].as_str().is_some_and(|error| !error.is_empty()));
+    }
+
+    #[test]
+    fn a_change_the_engine_stored_nothing_of_was_not_saved() {
+        let cookies = [Cookie::build(("login", "me")).domain("example.com").path("/").build()];
+        assert_eq!(saved_changes(1, Some(&HashMap::new()), &cookies), Some(1));
+        assert_eq!(saved_changes(0, Some(&HashMap::new()), &cookies), Some(0));
+        assert_eq!(saved_changes(0, None, &cookies), Some(0));
+        assert_eq!(saved_changes(1, None, &cookies), None);
     }
 
     #[test]

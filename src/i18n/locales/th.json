@@ -266,6 +266,7 @@
   "controls.restore": "กู้คืน",
   "sourceBrowser.theSource": "แหล่งที่มา",
   "sourceBrowser.noNewCookies": "ไม่มีคุกกี้ใหม่จาก {source} จึงยังต้องตรวจสอบผ่านเบราว์เซอร์",
+  "sourceBrowser.notSaved": "ไม่ได้บันทึกเซสชันของเบราว์เซอร์",
   "sourceBrowser.verifyRetry": "ทำการตรวจสอบในหน้าต่างเบราว์เซอร์ให้เสร็จ Grimoire จะลองใหม่เมื่อคุณปิดหน้าต่าง",
   "sourceBrowser.verifyTitle": "ยืนยัน {source}",
   "sourceBrowser.verifyInBrowser": "ยืนยันในเบราว์เซอร์",

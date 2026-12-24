@@ -210,6 +210,15 @@ class MigrationTest {
         assertEquals(SourceFailureKind.FAILED, sourceFailure(IllegalStateException("parse"), null).kind)
     }
 
+    /** Both are IOExceptions: a mirror that answered with something else was reached, one without an address was not. */
+    @Test
+    fun aSourceThatAnsweredIsNotCalledUnreachable() = migrating { model, _ ->
+        for ((query, kind) in listOf("refused" to SourceFailureKind.FAILED, "unreachable" to SourceFailureKind.UNREACHABLE)) {
+            model.startMigration(query)
+            assertEquals(query, SourceFailure(kind), model.searched().results.single().failure)
+        }
+    }
+
     @Test
     fun answersKeepTheOrderTheyArriveInAndARetryReplacesItsOwn() {
         fun source(id: Long, name: String) = BrowseSource(id, name, "en")
@@ -669,6 +678,7 @@ class MigrationTest {
 /**
  * Searchable with a chapter list; "blocked" asks for a browser check once and "walled" always, "empty" finds a novel
  * without chapters, "guarded" one whose list asks for a check once, "editions" two, and "slow" waits for the test.
+ * "refused" is a mirror that answered with nothing usable, and "unreachable" one that never did.
  */
 private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directory, LISTED, "ListedSource", """
     package $LISTED;
@@ -695,6 +705,11 @@ private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directo
                 throw new RuntimeException("Blocked", new CloudflareException("https://example.test/check"));
             }
             if (query.equals("walled")) throw new RuntimeException("Blocked", new CloudflareException("https://example.test/wall"));
+            if (query.equals("refused")) throw new java.io.UncheckedIOException(new java.io.IOException("Mirror blocked or unavailable."));
+            if (query.equals("unreachable")) {
+                try { new java.net.Socket().connect(java.net.InetSocketAddress.createUnresolved("mirror.invalid", 443)); }
+                catch (java.io.IOException failure) { throw new RuntimeException("Mirrors unavailable", new java.io.IOException("Mirrors unavailable", failure)); }
+            }
             if (query.startsWith("slow")) {
                 java.util.concurrent.CountDownLatch[] wait = (java.util.concurrent.CountDownLatch[]) System.getProperties().get("$SLOW");
                 wait[0].countDown();

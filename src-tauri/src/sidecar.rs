@@ -2,7 +2,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -125,12 +125,8 @@ impl SidecarManager {
 
         // scripts/smoke-app.mjs reads the starting, ready and exited lines.
         eprintln!("[sidecar] starting {}", java_bin.display());
-        let mut cmd = Command::new(&java_bin);
-        cmd.arg("-Djava.awt.headless=true")
-            .arg("-cp")
-            .arg(&classpath)
-            .arg("io.grimoire.desktop.DaemonMainKt")
-            .arg("--app-version")
+        let mut cmd = java_command(&java_bin, &classpath);
+        cmd.arg("--app-version")
             .arg(self.app.package_info().version.to_string())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -436,6 +432,19 @@ impl SidecarManager {
     }
 }
 
+/// The engine reaches sites the way the source browser's window does: through the system's proxy, and over IPv4 or IPv6
+/// in the system's order. Java's own default skips the proxy and puts IPv4 first, so a site could see another address
+/// than the one that passed its browser check. `SystemProxies` in the sidecar says what still goes direct.
+const JVM_OPTIONS: [&str; 3] =
+    ["-Djava.awt.headless=true", "-Djava.net.useSystemProxies=true", "-Djava.net.preferIPv6Addresses=system"];
+
+/// Starts the engine's main class; what follows are its own arguments.
+fn java_command(java_bin: &Path, classpath: &str) -> Command {
+    let mut cmd = Command::new(java_bin);
+    cmd.args(JVM_OPTIONS).arg("-cp").arg(classpath).arg("io.grimoire.desktop.DaemonMainKt");
+    cmd
+}
+
 fn resolve_java_bin(resource_dir: Option<&PathBuf>) -> PathBuf {
     if let Ok(custom) = std::env::var("GRIMOIRE_JAVA_BIN") {
         if !custom.trim().is_empty() {
@@ -512,4 +521,22 @@ fn resolve_sidecar_lib_dir(resource_dir: Option<&PathBuf>) -> Result<PathBuf, St
         }
     }
     Err("Could not locate grimoire-sidecar lib directory. Run `npm run sidecar` first.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_uses_the_systems_proxy_and_address_order() {
+        let cmd = java_command(Path::new("java"), "lib/*");
+        let args: Vec<_> = cmd.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        let main = args.iter().position(|arg| *arg == "io.grimoire.desktop.DaemonMainKt").unwrap();
+        // After the main class they would be the engine's arguments, and Java would not see them.
+        for option in ["-Djava.awt.headless=true", "-Djava.net.useSystemProxies=true", "-Djava.net.preferIPv6Addresses=system"] {
+            assert!(args[..main].contains(&option), "{option}");
+        }
+        assert_eq!(args[main - 2..main], ["-cp", "lib/*"]);
+        assert_eq!(args.len(), main + 1);
+    }
 }

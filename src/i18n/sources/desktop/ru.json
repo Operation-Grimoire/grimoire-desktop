@@ -121,6 +121,7 @@
   "readAloud.storage": "Защищённое хранилище недоступно",
   "readAloud.addLanguage": "Добавить язык…",
   "sourceBrowser.noNewCookies": "Новых cookie от {source} нет, поэтому проверка в браузере всё ещё нужна.",
+  "sourceBrowser.notSaved": "Сеанс браузера не сохранён",
   "sourceBrowser.verifyRetry": "Пройдите проверку в окне браузера. Grimoire повторит попытку, когда вы его закроете.",
   "sourceBrowser.verifyTitle": "Проверка: {source}",
   "sourceBrowser.verifyInBrowser": "Проверить в браузере",

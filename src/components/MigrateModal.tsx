@@ -3,7 +3,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import type { ReaderState, SavedBook, SourceFailure } from "../api/types";
 import { rpc } from "../api/client";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
-import { BrowserVisits, verifyBrowserOptions } from "../utils/browserCheck";
+import { BrowserVisits, forgetUnsaved, verifyBrowserOptions, type VisitEnd } from "../utils/browserCheck";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { candidateSources, migrationSummary, otherTitles, previewOf, unsearchedSources, type MigrationMatch } from "../utils/migration";
 import { bookInfoFor } from "../utils/novelUpdates";
@@ -49,8 +49,8 @@ export function MigrateModal({
   });
   /** The sources whose browser check or sign-in is open in the source browser. */
   const [verifying, setVerifying] = useState<string[]>([]);
-  /** The sources asked again after a visit. */
-  const [visited, setVisited] = useState<string[]>([]);
+  /** How each source's last visit ended. */
+  const [visited, setVisited] = useState<Record<string, VisitEnd>>({});
   const visits = useRef(new BrowserVisits());
   /** The sources asked again whose answer is still to be shown, and whether they were seen searching. */
   const awaited = useRef(new Map<string, boolean>());
@@ -72,16 +72,22 @@ export function MigrateModal({
     if (offline) return;
     setSourcesOpen(false);
     scroller.current?.scrollTo({ top: 0 });
+    setVisited((before) => forgetUnsaved(before));
     const sourceIds = picked.length > 0 ? { sourceIds: picked } : {};
     void rpc("startMigration", { query, languages: contentLanguages, ...sourceIds }).catch(() => {});
   };
-  const searchSources = (sourceIds: string[]) => void rpc("searchMigrationSources", { sourceIds }).catch(() => {});
+  const searchSources = (sourceIds: string[]) => {
+    setVisited((before) => forgetUnsaved(before, sourceIds));
+    void rpc("searchMigrationSources", { sourceIds }).catch(() => {});
+  };
   const searchAgain = (sourceId: string) => {
     awaited.current.set(sourceId, false);
     searchSources([sourceId]);
   };
-  const loadPreview = (match: MigrationMatch) =>
+  const loadPreview = (match: MigrationMatch) => {
+    setVisited((before) => forgetUnsaved(before, [match.sourceId]));
     void rpc("previewMigration", { sourceId: match.sourceId, novelUrl: match.novel.url }).catch(() => {});
+  };
 
   useEffect(() => {
     if (!migration) search(book.novel.title);
@@ -116,7 +122,8 @@ export function MigrateModal({
         const finished = visits.current.finish(event);
         if (finished.length === 0) return;
         setVerifying([]);
-        setVisited((before) => [...new Set([...before, ...finished])]);
+        const end: VisitEnd = event.error ? "unsaved" : "asked";
+        setVisited((before) => ({ ...before, ...Object.fromEntries(finished.map((id) => [id, end])) }));
       }),
     [],
   );
@@ -169,6 +176,7 @@ export function MigrateModal({
     if (missing.length > 0 && !offline) searchSources(missing);
   };
   const visit = (sourceId: string, options: Parameters<typeof openSourceBrowser>[0], retry: () => void) => {
+    setVisited((before) => forgetUnsaved(before, [sourceId]));
     visits.current.add(sourceId, retry);
     setVerifying(visits.current.open);
     openSourceBrowser({ ...options, retries: true }).catch((err) => {
@@ -185,7 +193,10 @@ export function MigrateModal({
     const challenge = { url: failure.url, site: failure.site, retryable: true, error: null };
     visit(sourceId, verifyBrowserOptions(challenge, name, t("sourceBrowser.verifyTitle", { source: name })), retry);
   };
-  const download = () => void rpc("downloadMigrationTarget").catch(() => {});
+  const download = () => {
+    if (chosen) setVisited((before) => forgetUnsaved(before, [chosen.sourceId]));
+    void rpc("downloadMigrationTarget").catch(() => {});
+  };
   const migrate = () => {
     if (!chosen) return;
     sawBusyRef.current = false;
@@ -254,7 +265,7 @@ export function MigrateModal({
           hiddenShelf={state.categories.some((c) => c.id === book.categoryId && c.isHidden)}
           options={options}
           verifying={verifying.includes(chosen.sourceId)}
-          visited={visited.includes(chosen.sourceId)}
+          visited={visited[chosen.sourceId]}
           offline={offline}
           onOptions={setOptions}
           onVerify={() => verify(chosen.sourceId, chosen.sourceName, failure!, reload)}

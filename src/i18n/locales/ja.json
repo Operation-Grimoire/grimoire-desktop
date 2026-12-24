@@ -266,6 +266,7 @@
   "controls.restore": "復元",
   "sourceBrowser.theSource": "ソース",
   "sourceBrowser.noNewCookies": "{source}から新しいCookieを取得できなかったため、ブラウザでの確認がまだ必要です。",
+  "sourceBrowser.notSaved": "ブラウザのセッションは保存されませんでした",
   "sourceBrowser.verifyRetry": "ブラウザのウィンドウで確認を完了してください。閉じるとGrimoireが再試行します。",
   "sourceBrowser.verifyTitle": "{source}を確認",
   "sourceBrowser.verifyInBrowser": "ブラウザで確認",

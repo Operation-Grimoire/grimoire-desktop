@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createServer } from "vite";
-import { BrowserVisits, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
+import { BrowserVisits, forgetUnsaved, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
+import { shouldRetryAfterBrowser } from "../src/utils/chapterListing.ts";
 import { en } from "../src/i18n/en.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -22,7 +23,7 @@ test("a closed verify visit always repeats the failed action, whatever it change
   assert.equal(verifyOutcome({ imported: 3, changed: 1 }, false), "solved");
   // The page opened without a check: the browser held a clearance the engine never got, so nothing changed there.
   assert.equal(verifyOutcome({ imported: 3, changed: 0 }, true), "retry");
-  // Closed after a save that failed, or before the check was solved: a check that is still there comes back.
+  // Closed before the check was solved: a check that is still there comes back.
   assert.equal(verifyOutcome({ imported: 0, changed: 0 }, true), "retry");
   // Nothing to repeat: only something new says the check was solved.
   assert.equal(verifyOutcome({ imported: 3, changed: 0 }, false), "unchanged");
@@ -47,6 +48,25 @@ test("every source verified in the window is asked again once it closes", () => 
   assert.deepEqual(asked, ["1", "2"]);
   assert.deepEqual(visits.finish({ closed: true }), []);
   assert.deepEqual(asked, ["1", "2"], "once");
+});
+
+test("a lost session is forgotten for the sources asked again, and for all of them in a new search", () => {
+  const visited = { 1: "unsaved", 2: "unsaved", 3: "asked" };
+  assert.deepEqual(forgetUnsaved(visited, ["1", "3", "4"]), { 1: "asked", 2: "unsaved", 3: "asked" });
+  assert.deepEqual(forgetUnsaved(visited), { 1: "asked", 2: "asked", 3: "asked" });
+  assert.equal(forgetUnsaved(visited, ["3"]), visited, "nothing to forget changes nothing");
+});
+
+test("a session discarded after a failed save asks nothing again", () => {
+  const visits = new BrowserVisits();
+  const asked = [];
+  visits.add("1", () => asked.push("1"));
+  const discarded = { closed: true, error: "The browser session was not saved." };
+  assert.deepEqual(visits.finish(discarded), ["1"], "its source learns that the visit is over");
+  assert.deepEqual(asked, []);
+  assert.deepEqual(visits.open, []);
+  assert.equal(shouldRetryAfterBrowser(discarded, "a", "a"), false);
+  assert.equal(shouldRetryAfterBrowser({ closed: true, error: null }, "a", "a"), true);
 });
 
 /** Tauri's side of `invoke` and `listen`, as the app's window has it. */
@@ -110,6 +130,8 @@ test("the panel and the browser bridge use the shared verify rules", () => {
   // A window opened by a screen that asks again itself is not reported twice, but still settles the notice for a site it covered.
   assert.match(panel, /\(quiet \|\| closed\?\.purpose === "verify"\) && pending && event\.sites\.includes\(pending\.site\)/);
   assert.match(panel, /if \(quiet\) return;/);
+  // A discarded session is reported once: by the screen that opened the window, else here.
+  assert.match(panel, /else if \(!closed\?\.retries\) showToast\(t\("sourceBrowser\.notSaved"\), "error"\);/);
   assert.doesNotMatch(panel, /sourceBrowser\.savedRetry|sourceBrowser\.savedTryAgain/);
   assert.ok(!("sourceBrowser.savedRetry" in en));
   const bridge = read("src/api/sourceBrowser.ts");

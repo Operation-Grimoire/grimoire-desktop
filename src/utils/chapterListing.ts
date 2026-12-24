@@ -98,9 +98,9 @@ export function asksToSignIn(empty: ChapterListEmpty | null): boolean {
 
 /**
  * Whether a source browser window that just reported back should ask for the failed list again: only once it closed
- * (a save on demand keeps it open), only when this page opened it ([pending] is the novel it was opened for), and only
+ * (a save on demand keeps it open) with its session saved (an [error] means it was discarded), only when this page opened it ([pending] is the novel it was opened for), and only
  * while that novel is still the open one.
  */
-export function shouldRetryAfterBrowser(event: { closed: boolean }, pending: string | null, current: string): boolean {
-  return event.closed && pending != null && pending === current;
+export function shouldRetryAfterBrowser(event: { closed: boolean; error?: string | null }, pending: string | null, current: string): boolean {
+  return event.closed && !event.error && pending != null && pending === current;
 }

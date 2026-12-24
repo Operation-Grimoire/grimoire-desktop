@@ -2,6 +2,7 @@ import { useId, useMemo, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
 import type { MigrationPreview, SavedBook, SourceFailure } from "../api/types";
 import { coverUrl } from "../api/client";
+import type { VisitEnd } from "../utils/browserCheck";
 import type { MigrationMatch } from "../utils/migration";
 import { isMultiLanguage, languageLabel } from "../utils/extensionFilters";
 import { formatCount } from "../utils/format";
@@ -105,7 +106,7 @@ export function MigrateComparison({
   hiddenShelf: boolean;
   options: MigrateOptions;
   verifying: boolean;
-  visited: boolean;
+  visited?: VisitEnd;
   offline: boolean;
   onOptions: (options: MigrateOptions) => void;
   onVerify: () => void;
