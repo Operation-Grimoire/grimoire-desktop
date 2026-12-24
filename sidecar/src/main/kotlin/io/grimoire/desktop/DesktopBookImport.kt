@@ -618,11 +618,22 @@ private val SPACES = Regex("[\\s\\u00A0]+")
 private val LINE_ENDS = Regex(" *$LINE_END *")
 
 /**
+ * A `<` that opens no HTML tag, such as "the skill <Appraisal>" or "Rank <S>": the synopsis screen's rule
+ * (`safeHtml.tsx`), where one-letter tags are lower case only.
+ */
+private val STRAY_OPEN = Regex(
+    "<(?!!--|/?(?:[abpisuq]|(?i:br|hr|h[1-6]|div|span|em|strong|del|strike|sub|sup|small|big|code|pre|blockquote|" +
+        "ul|ol|li|dl|dt|dd|table|thead|tbody|tr|td|th|center|font|section|article|img|script|style))" +
+        "(?:\\s+[\\w:-]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'<>=]+))*\\s*/?>)",
+)
+
+/**
  * The package's description as plain text: its paragraphs with a blank line between them, or null when it has
  * no text. Publishers write it as text, as escaped or CDATA HTML, or as HTML elements.
  */
 private fun plainDescription(element: Element): String? {
-    val body = Jsoup.parseBodyFragment(if (element.children().isEmpty()) element.wholeText() else element.html()).body()
+    val markup = if (element.children().isEmpty()) element.wholeText().replace(STRAY_OPEN, "&lt;") else element.html()
+    val body = Jsoup.parseBodyFragment(markup).body()
     body.select("script,style").remove()
     val text = StringBuilder()
     NodeTraversor.traverse(object : NodeVisitor {

@@ -274,6 +274,13 @@ class EpubSourceTest {
         assertEquals("The source's EPUB must be between 1 byte and 32 MB", rejected(ByteArray(0)))
         assertEquals("The source's EPUB must be between 1 byte and 32 MB", rejected(ByteArray(32 * 1024 * 1024 + 1)))
         assertEquals("The book contains no readable chapters", rejected(book(chapters = listOf("Blank" to ""))))
+        val otherArchive = java.io.ByteArrayOutputStream().also { bytes ->
+            java.util.zip.ZipOutputStream(bytes).use {
+                it.putNextEntry(java.util.zip.ZipEntry("notes.txt"))
+                it.closeEntry()
+            }
+        }.toByteArray()
+        assertEquals("The source's file is not a valid EPUB", rejected(otherArchive))
         // A small file that unpacks past the limit (a zip bomb) is refused while it is read.
         val bomb = book(chapters = listOf("Big" to "<p>${"a".repeat(33 * 1024 * 1024)}</p>"))
         assertTrue(bomb.size < 1024 * 1024)

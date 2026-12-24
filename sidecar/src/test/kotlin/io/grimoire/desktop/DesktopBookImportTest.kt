@@ -295,6 +295,9 @@ class DesktopBookImportTest {
         assertEquals("escaped HTML", plain, description(html.replace("&nbsp;", "&#160;").replace("&amp;amp;", "&amp;").replace("&", "&amp;").replace("<", "&lt;")))
         assertEquals("CDATA", plain, description("<![CDATA[${html.replace("&amp;amp;", "&amp;")}]]>"))
         assertEquals("elements", "A door opens.\n\nThe end.", description("<p>A <b>door</b> opens.</p><p>The end.</p>"))
+        assertEquals("The skill <Appraisal> shows Rank <S> & x <y z.", description("The skill &lt;Appraisal&gt; shows Rank &lt;S&gt; &amp; x &lt;y z."))
+        assertEquals("One <Status> window.\n\nTwo.",
+            description("&lt;DIV class=\"a\"&gt;One &lt;Status&gt; &lt;a href='https://example.test'&gt;window&lt;/a&gt;.&lt;/DIV&gt;&lt;p&gt;Two.&lt;/p&gt;"))
         assertNull(description("&lt;p&gt; &lt;/p&gt;"))
         assertNull(parseLocalBook(epub("Plain.epub", "")).novel.description)
     }
@@ -309,6 +312,14 @@ class DesktopBookImportTest {
             assertNull(old.novel.description)
             val again = library.importLocalBook(parsed, 2L)
             assertEquals(old.copy(novel = old.novel.copy(description = "A door opens.")), again)
+
+            // A removed book comes back with it too, and one it has already stays.
+            fun reimported(description: String?): SavedBook {
+                library.extensionWrite { db -> db.putBook(again.copy(favorite = false, novel = again.novel.copy(description = description))) }
+                return library.importLocalBook(parsed, 3L)
+            }
+            assertEquals(true to "A door opens.", reimported(null).let { it.favorite to it.novel.description })
+            assertEquals(true to "Another synopsis", reimported("Another synopsis").let { it.favorite to it.novel.description })
         }
     }
 
@@ -316,7 +327,11 @@ class DesktopBookImportTest {
     fun aDamagedEpubSaysSoInPlainWords() {
         val good = Files.readAllBytes(epub("Gate.epub", ""))
         val notAnEpub = ByteArrayOutputStream().also { bytes -> ZipOutputStream(bytes).use { it.entry("notes.txt", "Hi".toByteArray()) } }.toByteArray()
+        val noPackage = ByteArrayOutputStream().also { bytes ->
+            ZipOutputStream(bytes).use { it.entry("META-INF/container.xml", "<container><rootfiles><rootfile/></rootfiles></container>".toByteArray()) }
+        }.toByteArray()
         val damaged = mapOf(
+            "no package document" to noPackage,
             "text" to "This is not an archive".toByteArray(),
             "cut short" to good.copyOf(good.size / 2),
             "broken inside" to good.copyOf().also { it.fill(0x7F, 60, 110) },
