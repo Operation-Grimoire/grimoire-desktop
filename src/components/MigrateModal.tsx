@@ -3,7 +3,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import type { ReaderState, SavedBook, SourceFailure } from "../api/types";
 import { rpc } from "../api/client";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
-import { BrowserVisits, verifyBrowserOptions } from "../utils/browserCheck";
+import { BrowserVisits, verifyBrowserOptions, type VisitEnd } from "../utils/browserCheck";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { candidateSources, migrationSummary, otherTitles, previewOf, unsearchedSources, type MigrationMatch } from "../utils/migration";
 import { bookInfoFor } from "../utils/novelUpdates";
@@ -49,8 +49,8 @@ export function MigrateModal({
   });
   /** The sources whose browser check or sign-in is open in the source browser. */
   const [verifying, setVerifying] = useState<string[]>([]);
-  /** The sources asked again after a visit. */
-  const [visited, setVisited] = useState<string[]>([]);
+  /** How each source's last visit ended. */
+  const [visited, setVisited] = useState<Record<string, VisitEnd>>({});
   const visits = useRef(new BrowserVisits());
   /** The sources asked again whose answer is still to be shown, and whether they were seen searching. */
   const awaited = useRef(new Map<string, boolean>());
@@ -76,7 +76,11 @@ export function MigrateModal({
     void rpc("startMigration", { query, languages: contentLanguages, ...sourceIds }).catch(() => {});
   };
   const searchSources = (sourceIds: string[]) => void rpc("searchMigrationSources", { sourceIds }).catch(() => {});
+  /** A discarded session no longer says what is wrong with a source once it is asked or visited again. */
+  const forgetUnsaved = (sourceId: string) =>
+    setVisited((before) => (before[sourceId] === "unsaved" ? { ...before, [sourceId]: "asked" } : before));
   const searchAgain = (sourceId: string) => {
+    forgetUnsaved(sourceId);
     awaited.current.set(sourceId, false);
     searchSources([sourceId]);
   };
@@ -116,7 +120,8 @@ export function MigrateModal({
         const finished = visits.current.finish(event);
         if (finished.length === 0) return;
         setVerifying([]);
-        setVisited((before) => [...new Set([...before, ...finished])]);
+        const end: VisitEnd = event.error ? "unsaved" : "asked";
+        setVisited((before) => ({ ...before, ...Object.fromEntries(finished.map((id) => [id, end])) }));
       }),
     [],
   );
@@ -169,6 +174,7 @@ export function MigrateModal({
     if (missing.length > 0 && !offline) searchSources(missing);
   };
   const visit = (sourceId: string, options: Parameters<typeof openSourceBrowser>[0], retry: () => void) => {
+    forgetUnsaved(sourceId);
     visits.current.add(sourceId, retry);
     setVerifying(visits.current.open);
     openSourceBrowser({ ...options, retries: true }).catch((err) => {
@@ -212,7 +218,11 @@ export function MigrateModal({
     const preview = previewOf(migration, chosen);
     const failure = migration?.previewFailure ?? null;
     const downloading = Boolean(preview?.needsDownload && migration?.previewLoading);
-    const reload = () => (preview?.needsDownload ? download() : loadPreview(chosen));
+    const reload = () => {
+      forgetUnsaved(chosen.sourceId);
+      if (preview?.needsDownload) download();
+      else loadPreview(chosen);
+    };
     const login = failure?.kind === "FAILED" && target?.web?.loginUrl ? sourceLoginOptions(target) : null;
     return (
       <ModalDialog
@@ -254,7 +264,7 @@ export function MigrateModal({
           hiddenShelf={state.categories.some((c) => c.id === book.categoryId && c.isHidden)}
           options={options}
           verifying={verifying.includes(chosen.sourceId)}
-          visited={visited.includes(chosen.sourceId)}
+          visited={visited[chosen.sourceId]}
           offline={offline}
           onOptions={setOptions}
           onVerify={() => verify(chosen.sourceId, chosen.sourceName, failure!, reload)}

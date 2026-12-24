@@ -266,6 +266,7 @@
   "controls.restore": "Pulihkan",
   "sourceBrowser.theSource": "sumber",
   "sourceBrowser.noNewCookies": "Tidak ada cookie baru dari {source}, jadi pemeriksaan browser masih diperlukan.",
+  "sourceBrowser.notSaved": "Sesi browser tidak tersimpan",
   "sourceBrowser.verifyRetry": "Selesaikan pemeriksaan di jendela browser. Grimoire mencoba lagi saat Anda menutupnya.",
   "sourceBrowser.verifyTitle": "Verifikasi {source}",
   "sourceBrowser.verifyInBrowser": "Verifikasi di browser",

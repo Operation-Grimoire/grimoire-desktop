@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Loader2 } from "lucide-react";
 import type { BrowseSource, MigrationResult, MigrationState, SavedBook, SourceFailure } from "../api/types";
 import { coverUrl } from "../api/client";
+import type { VisitEnd } from "../utils/browserCheck";
 import { migrationMatches, migrationSummary, togglePicked, type MigrationMatch } from "../utils/migration";
 import { formatCount } from "../utils/format";
 import { isMultiLanguage, languageLabel } from "../utils/extensionFilters";
@@ -266,8 +267,8 @@ export function FailureAction({
   busy: boolean;
   /** Its browser window is open. */
   verifying: boolean;
-  /** Verified before, so asking again without another visit can help too. */
-  visited: boolean;
+  /** Set once it was visited, so asking again without another visit can help too. */
+  visited?: VisitEnd;
   offline: boolean;
   size?: "sm";
   onVerify: () => void;
@@ -293,8 +294,9 @@ export function FailureAction({
   );
 }
 
-/** What is wrong with a source, in its own words when it has them. */
-export function failureText(t: ReturnType<typeof useI18n>["t"], failure: SourceFailure, visited: boolean): string {
+/** What is wrong with a source, in its own words when it has them. A visit whose session was lost comes first: nothing was asked since. */
+export function failureText(t: ReturnType<typeof useI18n>["t"], failure: SourceFailure, visited?: VisitEnd): string {
+  if (visited === "unsaved") return t("sourceBrowser.notSaved");
   if (visited && failure.kind === "BROWSER_CHECK") return t("migrate.stillChecked");
   return failure.detail ?? t(`migrate.failure.${failure.kind}`);
 }
@@ -321,8 +323,8 @@ export function MigrateSources({
   open: boolean;
   /** The sources whose browser window is open. */
   verifying: string[];
-  /** The sources asked again after a visit. */
-  visited: string[];
+  /** How each source's last visit ended. */
+  visited: Record<string, VisitEnd>;
   offline: boolean;
   onToggle: () => void;
   onVerify: (result: MigrationResult) => void;
@@ -347,7 +349,7 @@ export function MigrateSources({
               {failed.map((result) => {
                 const source = sources.find((s) => s.sourceId === result.sourceId);
                 const again = migration.searching.includes(result.sourceId);
-                const seen = visited.includes(result.sourceId);
+                const seen = visited[result.sourceId];
                 return (
                   <li key={result.sourceId} className="flex min-h-9 items-center gap-2.5">
                     <SourceIcon name={result.name} src={iconFor(source)} />

@@ -323,6 +323,7 @@
   "controls.restore": "Przywróć",
   "sourceBrowser.theSource": "źródła",
   "sourceBrowser.noNewCookies": "Brak nowych plików cookie z {source}, więc weryfikacja w przeglądarce jest nadal potrzebna.",
+  "sourceBrowser.notSaved": "Sesja przeglądarki nie została zapisana",
   "sourceBrowser.verifyRetry": "Dokończ weryfikację w oknie przeglądarki. Grimoire spróbuje ponownie, gdy je zamkniesz.",
   "sourceBrowser.verifyTitle": "Zweryfikuj {source}",
   "sourceBrowser.verifyInBrowser": "Zweryfikuj w przeglądarce",

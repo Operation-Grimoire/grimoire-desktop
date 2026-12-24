@@ -41,11 +41,13 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
   useEffect(() => {
     return onSourceBrowserClosed((event, closed) => {
       setFinishing(false);
+      const t = translate;
       if (event.error) {
-        showToast(event.error, "error", 6000);
+        // Discarded: whoever asks again itself says so where it asks.
+        if (!event.closed) showToast(event.error, "error", 6000);
+        else if (!closed?.retries) showToast(t("sourceBrowser.notSaved"), "error");
         return;
       }
-      const t = translate;
       const label = closed?.label ?? event.sites[0] ?? t("sourceBrowser.theSource");
       const pending = challengeRef.current;
       // Whoever opened it asks again and shows the answer itself. The notice here still counts: the window may have verified its site first.

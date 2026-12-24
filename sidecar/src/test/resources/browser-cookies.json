@@ -1,0 +1,5 @@
+[
+  {"name": "bsrv", "value": "v", "domain": "z-lib.gd", "path": "/", "hostOnly": false, "secure": false, "httpOnly": false, "expires": null, "sameSite": null},
+  {"name": "lang", "value": "v", "domain": "z-lib.gd", "path": "/", "hostOnly": false, "secure": false, "httpOnly": false, "expires": null, "sameSite": "Lax"},
+  {"name": "cf_clearance", "value": "v", "domain": "foxaholic.com", "path": "/", "hostOnly": false, "secure": true, "httpOnly": true, "expires": null, "sameSite": "None"}
+]

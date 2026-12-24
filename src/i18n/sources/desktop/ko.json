@@ -103,6 +103,7 @@
   "readAloud.storage": "보안 저장소를 사용할 수 없습니다",
   "readAloud.addLanguage": "언어 추가…",
   "sourceBrowser.noNewCookies": "{source}에서 새 쿠키를 받지 못해 브라우저 확인이 아직 필요합니다.",
+  "sourceBrowser.notSaved": "브라우저 세션이 저장되지 않았습니다",
   "sourceBrowser.verifyRetry": "브라우저 창에서 확인을 완료하세요. 창을 닫으면 Grimoire가 다시 시도합니다.",
   "sourceBrowser.verifyTitle": "{source} 확인",
   "sourceBrowser.verifyInBrowser": "브라우저에서 확인",

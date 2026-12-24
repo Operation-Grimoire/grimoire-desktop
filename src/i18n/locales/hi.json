@@ -285,6 +285,7 @@
   "controls.restore": "रीस्टोर करें",
   "sourceBrowser.theSource": "स्रोत",
   "sourceBrowser.noNewCookies": "{source} से कोई नई कुकी नहीं मिली, इसलिए ब्राउज़र जाँच अब भी ज़रूरी है।",
+  "sourceBrowser.notSaved": "ब्राउज़र सत्र सहेजा नहीं गया",
   "sourceBrowser.verifyRetry": "ब्राउज़र विंडो में जाँच पूरी करें। उसे बंद करने पर Grimoire फिर से कोशिश करेगा।",
   "sourceBrowser.verifyTitle": "{source} सत्यापित करें",
   "sourceBrowser.verifyInBrowser": "ब्राउज़र में सत्यापित करें",

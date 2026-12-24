@@ -109,6 +109,7 @@
   "readAloud.storage": "Güvenli depolama kullanılamıyor",
   "readAloud.addLanguage": "Dil ekle…",
   "sourceBrowser.noNewCookies": "{source} yeni çerez vermedi, bu yüzden tarayıcı doğrulaması hâlâ gerekli.",
+  "sourceBrowser.notSaved": "Tarayıcı oturumu kaydedilmedi",
   "sourceBrowser.verifyRetry": "Doğrulamayı tarayıcı penceresinde tamamlayın. Pencereyi kapattığınızda Grimoire yeniden dener.",
   "sourceBrowser.verifyTitle": "{source} doğrulaması",
   "sourceBrowser.verifyInBrowser": "Tarayıcıda doğrula",

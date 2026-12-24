@@ -266,6 +266,7 @@
   "controls.restore": "恢复",
   "sourceBrowser.theSource": "书源",
   "sourceBrowser.noNewCookies": "没有从 {source} 获得新的 Cookie，因此仍需要浏览器验证。",
+  "sourceBrowser.notSaved": "浏览器会话未保存",
   "sourceBrowser.verifyRetry": "请在浏览器窗口中完成验证。关闭窗口后，Grimoire 会重试。",
   "sourceBrowser.verifyTitle": "验证 {source}",
   "sourceBrowser.verifyInBrowser": "在浏览器中验证",

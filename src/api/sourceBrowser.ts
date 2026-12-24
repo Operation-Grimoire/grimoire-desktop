@@ -10,11 +10,12 @@ export interface SourceBrowserClosed {
   sites: string[];
   /** Hosts a verify visit followed beyond `sites`, such as the mirror a redirect led to. */
   hosts?: string[];
-  /** Cookies handed to the engine. */
+  /** Cookies the engine stored. */
   imported: number;
   /** Cookies that are new, or have a new value, since the visit started; null when unknown. */
   changed: number | null;
   closed: boolean;
+  /** Why the session was not saved. The window stays open for another try; once [closed], the session was discarded. */
   error: string | null;
 }
 

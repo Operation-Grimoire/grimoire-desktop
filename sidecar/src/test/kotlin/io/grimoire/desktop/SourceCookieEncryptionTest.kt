@@ -201,7 +201,7 @@ class SourceCookieEncryptionTest {
             assertNoPlaintext("SECRETV1", "SECRETV2", "SECRETV3", "Mozilla")
             assertTrue(JSONObject(raw).has("iv"))
             assertEquals("SECRETLIVE=SECRETV1; SECRETSESSION=SECRETV2", store.cookieHeader(site))
-            assertEquals("Mozilla/5.0 Old", store.browserUserAgent)
+            assertNull("nothing says these cookies came from a browser", store.browserAgent(site))
         }
         if ("posix" in file.fileSystem.supportedFileAttributeViews()) {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
@@ -211,6 +211,37 @@ class SourceCookieEncryptionTest {
             assertTrue(store.hasSessionCookies("example.com"))
         }
         assertLogsSilent(keys)
+    }
+
+    @Test fun `an older version's one user agent stays only with the sites its browser verified`() {
+        fun held(name: String, domain: String, sameSite: String? = null) = legacyCookie(name, "SECRETV", null)
+            .put("domain", domain).put("sameSite", sameSite ?: JSONObject.NULL)
+        legacyFile(
+            held("cf_clearance", "foxaholic.com", "NONE").put("secure", true).put("hostOnly", false),
+            held("remix_userid", "z-lib.gd", "LAX"),
+            // What LibGen's answers, and Cloudflare in front of one, set for any client.
+            held("res", "libgen.la"),
+            held("__cf_bm", "libgen.la", "NONE").put("secure", true),
+        )
+        val keys = FakeKeys()
+        fun agents(store: DesktopCookieStore) = listOf("https://www.foxaholic.com/", "https://z-lib.gd/s/x", "https://libgen.la/", "https://libgen.li/")
+            .map { store.browserAgent(it.toHttpUrl()) }
+        val expected = listOf("Mozilla/5.0 Old", "Mozilla/5.0 Old", null, null)
+        open(keys).use { store ->
+            assertEquals(expected, agents(store))
+            assertEquals("the sign-ins stay", setOf("foxaholic.com", "libgen.la", "z-lib.gd"), store.domains())
+        }
+        // Saved per site now, so a cookie LibGen sets later cannot bring it back.
+        open(keys).use { store ->
+            assertEquals(expected, agents(store))
+            store.setCookie("https://libgen.la/".toHttpUrl(), "late=1; Path=/; SameSite=Lax")
+        }
+        open(keys).use { store ->
+            assertEquals(expected, agents(store))
+            store.clearSite("foxaholic.com")
+            assertEquals(listOf(null, "Mozilla/5.0 Old", null, null), agents(store))
+        }
+        open(keys).use { assertEquals(listOf(null, "Mozilla/5.0 Old", null, null), agents(it)) }
     }
 
     @Test fun `without secret storage cookies stay in memory and no plaintext stays on disk`() {
