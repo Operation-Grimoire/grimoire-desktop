@@ -45,6 +45,8 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         showToast(event.error, "error", 6000);
         return;
       }
+      // Whoever opened it asks again and shows the answer.
+      if (closed?.retries) return;
       const t = translate;
       const label = closed?.label ?? event.sites[0] ?? t("sourceBrowser.theSource");
       const pending = challengeRef.current;

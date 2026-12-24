@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
+import { createServer } from "vite";
+import { BrowserVisits, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
 import { en } from "../src/i18n/en.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -16,22 +17,98 @@ test("Verify in browser opens the page that showed the check and follows its red
   assert.equal(options.followNavigation, true);
 });
 
-test("a saved verify visit repeats the failed action, and only an empty one keeps the card", () => {
+test("a closed verify visit always repeats the failed action, whatever it changed", () => {
   assert.equal(verifyOutcome({ imported: 3, changed: 1 }, true), "retry");
   assert.equal(verifyOutcome({ imported: 3, changed: 1 }, false), "solved");
-  assert.equal(verifyOutcome({ imported: 3, changed: 0 }, true), "unchanged");
-  assert.equal(verifyOutcome({ imported: 0, changed: 0 }, true), "unchanged");
+  // The page opened without a check: the browser held a clearance the engine never got, so nothing changed there.
+  assert.equal(verifyOutcome({ imported: 3, changed: 0 }, true), "retry");
+  // Closed after a save that failed, or before the check was solved: a check that is still there comes back.
+  assert.equal(verifyOutcome({ imported: 0, changed: 0 }, true), "retry");
+  // Nothing to repeat: only something new says the check was solved.
+  assert.equal(verifyOutcome({ imported: 3, changed: 0 }, false), "unchanged");
   // macOS: the visit's starting cookies could not be read in time. The card used to stay up even after the
   // user passed the check; now any saved cookie counts, and a check that is still there simply comes back.
   assert.equal(verifyOutcome({ imported: 2, changed: null }, true), "retry");
   assert.equal(verifyOutcome({ imported: 2, changed: null }, false), "solved");
-  assert.equal(verifyOutcome({ imported: 0, changed: null }, true), "unchanged");
+  assert.equal(verifyOutcome({ imported: 0, changed: null }, false), "unchanged");
+});
+
+test("every source verified in the window is asked again once it closes", () => {
+  const visits = new BrowserVisits();
+  const asked = [];
+  visits.add("1", () => asked.push("1"));
+  visits.add("2", () => asked.push("2"));
+  visits.add("3", () => asked.push("3"));
+  visits.drop("3");
+  assert.deepEqual(visits.open, ["1", "2"]);
+  assert.deepEqual(visits.finish({ closed: false }), [], "a save on demand, or one that failed, keeps the window open");
+  assert.deepEqual(asked, []);
+  assert.deepEqual(visits.finish({ closed: true }), ["1", "2"]);
+  assert.deepEqual(asked, ["1", "2"]);
+  assert.deepEqual(visits.finish({ closed: true }), []);
+  assert.deepEqual(asked, ["1", "2"], "once");
+});
+
+/** Tauri's side of `invoke` and `listen`, as the app's window has it. */
+function tauriWindow() {
+  const callbacks = new Map();
+  const calls = [];
+  let next = 1;
+  let listener = null;
+  globalThis.window = globalThis;
+  globalThis.__TAURI_INTERNALS__ = {
+    transformCallback: (callback) => (callbacks.set(next, callback), next++),
+    invoke: async (command, args) => {
+      calls.push([command, args]);
+      if (command === "plugin:event|listen") listener = args;
+      return 1;
+    },
+  };
+  return { calls, emit: (payload) => callbacks.get(listener.handler)({ event: listener.event, id: 1, payload }), event: () => listener?.event };
+}
+
+test("a source opens its browser, and closing it reaches the source with nothing changed", async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+  const tauri = tauriWindow();
+  try {
+    const browser = await server.ssrLoadModule("/src/api/sourceBrowser.ts");
+    const visits = new BrowserVisits();
+    const asked = [];
+    const seen = [];
+    browser.onSourceBrowserClosed((event, session) => {
+      seen.push(session?.retries);
+      visits.finish(event);
+    });
+    visits.add("7", () => asked.push("7"));
+    const challenge = { url: "https://www.foxaholic.com/?s=x", site: "foxaholic.com", retryable: true, error: null };
+    await browser.openSourceBrowser({ ...verifyBrowserOptions(challenge, "Foxaholic", "Verify Foxaholic"), retries: true });
+    const [, open] = tauri.calls.find(([command]) => command === "open_source_browser");
+    assert.equal(open.request.followNavigation, true);
+    assert.equal(tauri.event(), "source-browser://closed");
+    assert.deepEqual(asked, [], "opening the window asks nothing");
+
+    // What `capture` in source_browser.rs sends for a page that opened without a check.
+    const closed = { sites: ["foxaholic.com"], hosts: ["www.foxaholic.com"], imported: 2, changed: 0, closed: true, error: null };
+    tauri.emit({ ...closed, imported: 0, closed: false, error: "Could not read browser cookies" });
+    assert.deepEqual(asked, []);
+    assert.ok(browser.getSourceBrowserSession(), "the window is still open");
+    tauri.emit(closed);
+    assert.deepEqual(asked, ["7"]);
+    assert.deepEqual(seen, [true, true]);
+    assert.equal(browser.getSourceBrowserSession(), null);
+  } finally {
+    delete globalThis.__TAURI_INTERNALS__;
+    delete globalThis.window;
+    await server.close();
+  }
 });
 
 test("the panel and the browser bridge use the shared verify rules", () => {
   const panel = read("src/components/SourceBrowserPanel.tsx");
   assert.match(panel, /verifyBrowserOptions\(challenge/);
   assert.match(panel, /verifyOutcome\(event, pending\.retryable\)/);
+  // A window opened by a screen that asks again itself is not reported twice.
+  assert.match(panel, /if \(closed\?\.retries\) return;/);
   assert.doesNotMatch(panel, /sourceBrowser\.savedRetry|sourceBrowser\.savedTryAgain/);
   assert.ok(!("sourceBrowser.savedRetry" in en));
   const bridge = read("src/api/sourceBrowser.ts");

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { ArrowLeft, Loader2 } from "lucide-react";
 import type { ReaderState, SavedBook, SourceFailure } from "../api/types";
 import { rpc } from "../api/client";
-import { onSourceBrowserClosed, openSourceBrowser } from "../api/sourceBrowser";
-import { verifyBrowserOptions, verifyOutcome } from "../utils/browserCheck";
+import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
+import { BrowserVisits, verifyBrowserOptions } from "../utils/browserCheck";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
-import { candidateSources, migrationSummary, otherTitles, unsearchedSources, type MigrationMatch } from "../utils/migration";
+import { candidateSources, migrationSummary, otherTitles, previewOf, unsearchedSources, type MigrationMatch } from "../utils/migration";
 import { bookInfoFor } from "../utils/novelUpdates";
 import { useI18n } from "../i18n";
 import { MigrateComparison, type MigrateOptions } from "./MigrateComparison";
@@ -16,7 +16,7 @@ import { useToast } from "./Toast";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 
-/** Moves a novel to another source in two steps: find its copy there, then compare the two and migrate. */
+/** Moves a novel to another copy in two steps: find it on this or another source, then compare the two and migrate. */
 export function MigrateModal({
   state,
   book,
@@ -47,12 +47,17 @@ export function MigrateModal({
     removeOriginal: true,
     deleteDownloads: false,
   });
-  /** The source whose browser check is being verified, and what to ask it again afterwards. */
-  const [verifying, setVerifying] = useState<{ sourceId: string; name: string; retry: () => void } | null>(null);
-  const verifyingRef = useRef(verifying);
-  verifyingRef.current = verifying;
+  /** The sources whose browser check or sign-in is open in the source browser. */
+  const [verifying, setVerifying] = useState<string[]>([]);
+  /** The sources asked again after a visit. */
+  const [visited, setVisited] = useState<string[]>([]);
+  const visits = useRef(new BrowserVisits());
+  /** The sources asked again whose answer is still to be shown, and whether they were seen searching. */
+  const awaited = useRef(new Map<string, boolean>());
   const [pendingConfirm, setPendingConfirm] = useState<{ match: MigrationMatch; initialError: string | null } | null>(null);
   const sawBusyRef = useRef(false);
+  /** The source this window was opened on; the book in the state is the new copy once it moved. */
+  const from = useRef(book.sourceId);
   const scroller = useRef<HTMLDivElement | null>(null);
   /** Where the matches were scrolled to, and the match opened from there. */
   const leftMatches = useRef<{ top: number; id: string | null } | null>(null);
@@ -71,6 +76,10 @@ export function MigrateModal({
     void rpc("startMigration", { query, languages: contentLanguages, ...sourceIds }).catch(() => {});
   };
   const searchSources = (sourceIds: string[]) => void rpc("searchMigrationSources", { sourceIds }).catch(() => {});
+  const searchAgain = (sourceId: string) => {
+    awaited.current.set(sourceId, false);
+    searchSources([sourceId]);
+  };
   const loadPreview = (match: MigrationMatch) =>
     void rpc("previewMigration", { sourceId: match.sourceId, novelUrl: match.novel.url }).catch(() => {});
 
@@ -88,7 +97,7 @@ export function MigrateModal({
     }
     const { match, initialError } = pendingConfirm;
     if (book.sourceId === match.sourceId && book.novelUrl === match.novel.url) {
-      showToast(t("migrate.toast", { source: match.sourceName }), "success");
+      showToast(match.sourceId === from.current ? t("migrate.toastSame") : t("migrate.toast", { source: match.sourceName }), "success");
       setPendingConfirm(null);
       onClose();
       return;
@@ -100,18 +109,29 @@ export function MigrateModal({
     if (sawBusyRef.current || (error != null && error !== initialError)) setPendingConfirm(null);
   }, [pendingConfirm, book.sourceId, book.novelUrl, busy, error, showToast, onClose]);
 
+  // Whatever the visit changed: a site can open without showing its check, which leaves the browser's cookies as they were.
   useEffect(
     () =>
       onSourceBrowserClosed((event) => {
-        const pending = verifyingRef.current;
-        if (!event.closed || !pending) return;
-        setVerifying(null);
-        if (event.error) return;
-        if (verifyOutcome(event, true) === "retry") pending.retry();
-        else showToast(t("sourceBrowser.noNewCookies", { source: pending.name }), "info");
+        const finished = visits.current.finish(event);
+        if (finished.length === 0) return;
+        setVerifying([]);
+        setVisited((before) => [...new Set([...before, ...finished])]);
       }),
-    [showToast, t],
+    [],
   );
+
+  // What a source asked again finds joins the end of the list, so bring it into view.
+  useEffect(() => {
+    if (!migration) return;
+    for (const [sourceId, searching] of awaited.current) {
+      if (migration.searching.includes(sourceId)) awaited.current.set(sourceId, true);
+      else if (searching) {
+        awaited.current.delete(sourceId);
+        scroller.current?.querySelector(`[data-match^="${CSS.escape(sourceId)} "]`)?.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [migration]);
 
   // Going back returns to the same place in the matches, and the focus never leaves the window.
   useLayoutEffect(() => {
@@ -134,6 +154,7 @@ export function MigrateModal({
     void rpc("openSourceSettings", { sourceId }).catch(() => {});
   };
   const back = () => {
+    if (chosen) endVisit(chosen.sourceId);
     setChosen(null);
     void rpc("clearMigrationPreview").catch(() => {});
   };
@@ -147,15 +168,24 @@ export function MigrateModal({
     const missing = migration ? unsearchedSources(migration, next) : [];
     if (missing.length > 0 && !offline) searchSources(missing);
   };
-  const verify = (sourceId: string, name: string, failure: SourceFailure, retry: () => void) => {
-    if (!failure.url || !failure.site) return;
-    setVerifying({ sourceId, name, retry });
-    const challenge = { url: failure.url, site: failure.site, retryable: true, error: null };
-    openSourceBrowser({ ...verifyBrowserOptions(challenge, name, t("sourceBrowser.verifyTitle", { source: name })), retries: true }).catch((err) => {
-      setVerifying(null);
+  const visit = (sourceId: string, options: Parameters<typeof openSourceBrowser>[0], retry: () => void) => {
+    visits.current.add(sourceId, retry);
+    setVerifying(visits.current.open);
+    openSourceBrowser({ ...options, retries: true }).catch((err) => {
+      endVisit(sourceId);
       showToast(String(err), "error");
     });
   };
+  const endVisit = (sourceId: string) => {
+    visits.current.drop(sourceId);
+    setVerifying(visits.current.open);
+  };
+  const verify = (sourceId: string, name: string, failure: SourceFailure, retry: () => void) => {
+    if (!failure.url || !failure.site) return;
+    const challenge = { url: failure.url, site: failure.site, retryable: true, error: null };
+    visit(sourceId, verifyBrowserOptions(challenge, name, t("sourceBrowser.verifyTitle", { source: name })), retry);
+  };
+  const download = () => void rpc("downloadMigrationTarget").catch(() => {});
   const migrate = () => {
     if (!chosen) return;
     sawBusyRef.current = false;
@@ -173,13 +203,20 @@ export function MigrateModal({
   if (settingsOpen) return null;
 
   const window = "h-[min(640px,calc(100vh-48px))] max-h-none w-[640px] max-w-[calc(100vw-32px)]";
-  const sourceIcon = iconFor(sources.find((s) => s.sourceId === book.sourceId));
+  const source = sources.find((s) => s.sourceId === book.sourceId);
+  const sourceIcon = iconFor(source);
 
   if (chosen) {
     const confirming = busy || pendingConfirm != null;
+    const target = sources.find((s) => s.sourceId === chosen.sourceId);
+    const preview = previewOf(migration, chosen);
+    const failure = migration?.previewFailure ?? null;
+    const downloading = Boolean(preview?.needsDownload && migration?.previewLoading);
+    const reload = () => (preview?.needsDownload ? download() : loadPreview(chosen));
+    const login = failure?.kind === "FAILED" && target?.web?.loginUrl ? sourceLoginOptions(target) : null;
     return (
       <ModalDialog
-        title={t("migrate.to", { source: chosen.sourceName })}
+        title={t(chosen.sourceId === book.sourceId ? "migrate.toSame" : "migrate.to", { source: chosen.sourceName })}
         onClose={close}
         leading={
           !confirming && (
@@ -192,9 +229,14 @@ export function MigrateModal({
         scrollRef={scrollRef}
         footerClass="justify-end border-t border-border pt-3"
         footer={
-          <Button variant="primary" size="lg" disabled={confirming || !migration?.preview} onClick={migrate}>
-            {confirming && <Loader2 className="animate-spin" />}
-            {t("migrate.action")}
+          <Button
+            variant="primary"
+            size="lg"
+            disabled={confirming || !preview || downloading || Boolean(failure) || (preview.needsDownload && offline)}
+            onClick={preview?.needsDownload ? download : migrate}
+          >
+            {(confirming || downloading) && <Loader2 className="animate-spin" />}
+            {t(preview?.needsDownload ? "migrate.download" : "migrate.action")}
           </Button>
         }
       >
@@ -203,16 +245,21 @@ export function MigrateModal({
           sourceName={sourceName}
           sourceIcon={sourceIcon}
           match={chosen}
-          matchIcon={iconFor(sources.find((s) => s.sourceId === chosen.sourceId))}
-          migration={migration}
+          matchIcon={iconFor(target)}
+          sourceIsBook={Boolean(source?.epub)}
+          matchIsBook={Boolean(target?.epub)}
+          preview={preview}
+          failure={failure}
           coverBaseUrl={coverBaseUrl}
           hiddenShelf={state.categories.some((c) => c.id === book.categoryId && c.isHidden)}
           options={options}
-          verifying={verifying?.sourceId === chosen.sourceId}
+          verifying={verifying.includes(chosen.sourceId)}
+          visited={visited.includes(chosen.sourceId)}
           offline={offline}
           onOptions={setOptions}
-          onVerify={() => verify(chosen.sourceId, chosen.sourceName, migration!.previewFailure!, () => loadPreview(chosen))}
-          onRetry={() => loadPreview(chosen)}
+          onVerify={() => verify(chosen.sourceId, chosen.sourceName, failure!, reload)}
+          onSignIn={login ? () => visit(chosen.sourceId, login, reload) : undefined}
+          onRetry={reload}
         />
       </ModalDialog>
     );
@@ -237,6 +284,7 @@ export function MigrateModal({
           query={query}
           titles={titles}
           candidates={candidateSources(migration, sources)}
+          optional={migration?.optional ?? []}
           picked={picked}
           iconFor={iconFor}
           offline={offline}
@@ -252,11 +300,12 @@ export function MigrateModal({
             sources={sources}
             iconFor={iconFor}
             open={sourcesOpen}
-            verifying={verifying?.sourceId ?? null}
+            verifying={verifying}
+            visited={visited}
             offline={offline}
             onToggle={() => setSourcesOpen((open) => !open)}
-            onVerify={(result) => verify(result.sourceId, result.name, result.failure!, () => searchSources([result.sourceId]))}
-            onRetry={(sourceId) => searchSources([sourceId])}
+            onVerify={(result) => verify(result.sourceId, result.name, result.failure!, () => searchAgain(result.sourceId))}
+            onRetry={searchAgain}
             onSettings={openSettings}
           />
         ) : undefined
@@ -266,6 +315,7 @@ export function MigrateModal({
         migration={migration}
         picked={picked}
         sources={sources}
+        language={book.novel.lang}
         iconFor={iconFor}
         coverBaseUrl={coverBaseUrl}
         nextTitle={titles[0] ?? null}

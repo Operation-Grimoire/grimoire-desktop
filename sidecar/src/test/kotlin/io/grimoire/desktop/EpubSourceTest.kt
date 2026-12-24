@@ -364,7 +364,7 @@ class EpubSourceTest {
         assertEquals(listOf(null, null), matchPreviousBookChapters(chapters("Same", "Same", "X"), listOf("Same", "Same")).map { it?.url })
     }
 
-    private companion object {
+    internal companion object {
         const val CALLS = "epubsource.test.calls"
         const val BYTES = "epubsource.test.bytes"
         const val ASKED = "epubsource.test.asked"

@@ -439,6 +439,7 @@ private fun SourceFailure.toJson(): JSONObject = JSONObject()
     .put("kind", kind.name)
     .put("url", url ?: JSONObject.NULL)
     .put("site", siteOf(url) ?: JSONObject.NULL)
+    .put("detail", detail ?: JSONObject.NULL)
 
 private fun SourceWeb.toJson(): JSONObject = JSONObject()
     .put("baseUrl", baseUrl)
@@ -702,6 +703,7 @@ private fun dispatchMethod(
         )
         "searchMigrationSources" -> model.searchMigrationSources(params.getJSONArray("sourceIds").longs())
         "previewMigration" -> model.previewMigration(params.sourceId(), params.getString("novelUrl"))
+        "downloadMigrationTarget" -> model.downloadMigrationTarget()
         "clearMigrationPreview" -> model.clearMigrationPreview()
         "confirmMigration" -> model.confirmMigration(
             migrateChapters = params.optBoolean("migrateChapters", true),
@@ -854,6 +856,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             .put("novelUrl", m.sourceKey.url)
             .put("query", m.query)
             .put("candidates", JSONArray(m.candidates.map { it.sourceId.toString() }))
+            .put("optional", JSONArray(m.optional.map(Long::toString)))
             .put("searching", JSONArray(m.searching.map(Long::toString)))
             .put("results", JSONArray(m.results.map { result ->
                 JSONObject()
@@ -878,6 +881,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
                     .put("targetNextChapter", p.targetNextChapter ?: JSONObject.NULL)
                     .put("targetFirstChapter", p.targetFirstChapter ?: JSONObject.NULL)
                     .put("namesDiffer", p.namesDiffer)
+                    .put("needsDownload", p.toDownload != null)
             } ?: JSONObject.NULL)
     } ?: JSONObject.NULL)
     .put("hiddenShelvesUnlocked", hiddenShelvesUnlocked)

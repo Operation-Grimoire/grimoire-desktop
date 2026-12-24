@@ -355,7 +355,7 @@ export function BookDetailView({
       showToast(String(err), "error");
     });
   };
-  const canMigrate = !isLocal && state.sources.some((s) => s.sourceId !== book.sourceId);
+  const canMigrate = !isLocal && state.sources.length > 0;
   const refreshing = state.busy || Boolean(book.chapterListing?.loading);
 
   const openEditModal = () => {

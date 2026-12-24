@@ -9,15 +9,45 @@ export interface VerifyResult {
 }
 
 /**
- * What to do with a browser check once its verify visit saved: run the failed action again, drop the card (nothing to
- * repeat), or keep it because the visit saved nothing new. A visit whose start could not be read (WKWebView can time
- * out) counts as solved when it saved any cookie: repeating the action is harmless, as a check that is still there
- * comes back, whereas keeping the card made the user verify again and again.
+ * What to do with a browser check once its verify visit closed: run the failed action again when there is one, else drop
+ * the card, or keep it because the visit saved nothing new. An action runs again whatever the cookies say. A page can
+ * open without showing a check, for one because the browser still holds an earlier clearance that the engine never
+ * got: the visit then changes nothing in the browser, but the request can work now. A check that is still there
+ * comes back. Without an action, a start that could not be read (WKWebView can time out) counts any saved cookie as new.
  */
 export function verifyOutcome(result: VerifyResult, retryable: boolean): "retry" | "solved" | "unchanged" {
+  if (retryable) return "retry";
   const saved = result.changed === null ? result.imported > 0 : result.changed > 0;
-  if (!saved) return "unchanged";
-  return retryable ? "retry" : "solved";
+  return saved ? "solved" : "unchanged";
+}
+
+/**
+ * What waits for the source browser to close, by source. Two sources can be verified in one window, one after the other,
+ * and both are asked again when it closes.
+ */
+export class BrowserVisits {
+  private readonly waiting = new Map<string, () => void>();
+
+  get open(): string[] {
+    return [...this.waiting.keys()];
+  }
+
+  add(id: string, retry: () => void) {
+    this.waiting.set(id, retry);
+  }
+
+  drop(id: string) {
+    this.waiting.delete(id);
+  }
+
+  /** Runs what waited once the window [closed] (a save on demand, or one that failed, keeps it open). Returns whose it was. */
+  finish(event: { closed: boolean }): string[] {
+    if (!event.closed) return [];
+    const finished = [...this.waiting];
+    this.waiting.clear();
+    for (const [, retry] of finished) retry();
+    return finished.map(([id]) => id);
+  }
 }
 
 /**

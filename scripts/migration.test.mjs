@@ -7,14 +7,14 @@ import { createServer } from "vite";
 import { en } from "../src/i18n/en.ts";
 import { LOCALES } from "../src/i18n/locales.ts";
 import {
-  migrationMatches, migrationSummary, otherTitles, togglePicked, unsearchedSources,
+  migrationMatches, migrationSummary, otherTitles, previewOf, togglePicked, unsearchedSources,
 } from "../src/utils/migration.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-const novel = (url, title) => ({ url, title, author: null, thumbnailUrl: null });
+const novel = (url, title) => ({ url, title, lang: "en", author: null, thumbnailUrl: null });
 const result = (sourceId, name, novels = [], failure = null) => ({ sourceId, name, novels, failure });
-const check = { kind: "BROWSER_CHECK", url: "https://check.test/s", site: "check.test" };
-const down = { kind: "UNREACHABLE", url: null, site: null };
+const check = { kind: "BROWSER_CHECK", url: "https://check.test/s", site: "check.test", detail: null };
+const down = { kind: "UNREACHABLE", url: null, site: null, detail: null };
 const source = (sourceId, name, extra = {}) => ({
   sourceId, name, lang: "en", adult: false, web: null, hasSessionCookies: false, pkg: null, configurable: false, ...extra,
 });
@@ -23,7 +23,7 @@ const book = {
   novel: novel("/old", "The Count"), sourceNovel: novel("/old", "The Count"), chapters: [{ url: "/c/413", name: "413. A Broken Vase" }],
 };
 const migration = (over = {}) => ({
-  sourceId: "9", novelUrl: "/old", query: "The Count", candidates: ["1", "2", "3", "4"], searching: [], results: [],
+  sourceId: "9", novelUrl: "/old", query: "The Count", candidates: ["1", "2", "3", "4"], optional: [], searching: [], results: [],
   previewLoading: false, preview: null, previewFailure: null, ...over,
 });
 const answered = [
@@ -34,7 +34,7 @@ const answered = [
 ];
 
 test("matches stay in the order the sources answered, and later answers only add below", () => {
-  const names = (results, picked = []) => migrationMatches(results, picked).map((m) => m.sourceName);
+  const names = (results, picked = []) => migrationMatches(migration({ results }), picked).map((m) => m.sourceName);
   assert.deepEqual(names(answered), ["Zeta", "Alpha"]);
   assert.deepEqual(names([...answered, result("5", "Beta", [novel("/b", "B")])]), ["Zeta", "Alpha", "Beta"]);
   assert.deepEqual(names(answered, ["1"]), ["Alpha"]);
@@ -44,6 +44,11 @@ test("the summary counts what failed, found nothing or still searches, and a ret
   const retrying = migrationSummary(migration({ results: answered, searching: ["2"] }), []);
   assert.deepEqual(retrying.failed.map((r) => r.name), ["Foxglove", "Mirror Library"]);
   assert.equal(retrying.waiting, 0);
+  const failing = (id) => result(id, id, [], down);
+  assert.deepEqual(
+    migrationSummary(migration({ candidates: ["1", "2"], results: [failing("2"), failing("1")] }), []).failed.map((r) => r.sourceId),
+    ["1", "2"],
+  );
   assert.equal(migrationSummary(migration({ results: answered.slice(0, 1), searching: ["1", "2", "4"] }), []).waiting, 3);
   assert.equal(migrationSummary(migration({ searching: ["1", "2"] }), ["2"]).waiting, 1);
   assert.deepEqual(migrationSummary(migration({ results: [result("1", "Alpha")] }), []).empty.map((r) => r.name), ["Alpha"]);
@@ -56,6 +61,17 @@ test("picking sources searches only what was not searched, and picking all of th
   assert.deepEqual(togglePicked([], "1", ["1", "2"]), ["1"]);
   assert.deepEqual(togglePicked(["1"], "2", ["1", "2"]), []);
   assert.deepEqual(togglePicked(["1"], "1", ["1", "2"]), []);
+});
+
+test("whole-book sources wait to be picked for a novel that is not a whole book", () => {
+  const state = migration({ optional: ["4"], results: [result("1", "Alpha"), result("4", "Mirror Library", [novel("/b", "The Count")])] });
+  assert.deepEqual(unsearchedSources(state, []), ["2", "3"]);
+  assert.deepEqual(unsearchedSources(migration({ optional: ["4"] }), ["4"]), ["4"]);
+  assert.deepEqual(migrationMatches(state, []), []);
+  assert.deepEqual(migrationMatches(state, ["4"]).map((m) => m.sourceName), ["Mirror Library"]);
+  // Every usual source and a whole-book one is still a choice of its own.
+  assert.deepEqual(togglePicked(["1", "4"], "2", ["1", "2"]), ["1", "4", "2"]);
+  assert.deepEqual(togglePicked(["1", "2", "4"], "4", ["1", "2"]), []);
 });
 
 test("other titles come from the source and NovelUpdates, without repeats or the title searched for", () => {
@@ -80,7 +96,7 @@ after(() => server?.close());
 
 const noop = () => {};
 const sources = [source("1", "Alpha"), source("2", "Foxglove", { configurable: true }), source("3", "Zeta"), source("4", "Mirror Library", { configurable: true })];
-const shared = { picked: [], sources, iconFor: () => null, coverBaseUrl: null, offline: false };
+const shared = { picked: [], optional: [], language: "en", sources, iconFor: () => null, coverBaseUrl: null, offline: false };
 const buttons = (html) => [...html.matchAll(/<button[^>]*>(.*?)<\/button>/gs)].map((m) => m[1].replace(/<[^>]+>/g, "").trim()).filter(Boolean);
 
 test("step one is one flat list: no source headings and no errors between the matches", () => {
@@ -97,7 +113,16 @@ test("step one is one flat list: no source headings and no errors between the ma
   const none = list(migration({ results: [result("1", "Alpha")], candidates: ["1"] }));
   assert.match(none, /No matches/);
   assert.deepEqual(buttons(none), ["Search “Lout of the Count”"]);
-  assert.match(list(migration({ candidates: [] })), /No other source can be searched/);
+  assert.match(list(migration({ candidates: [] })), /No source can be searched/);
+});
+
+test("copies on one source are told apart by author, and by language when it is another", () => {
+  const editions = [{ ...novel("/book/1", "The Count"), author: "Ada Author", lang: "en" }, { ...novel("/book/2", "The Count"), author: "Bea Editor", lang: "de" }];
+  const html = render(ui.MigrateMatches, {
+    ...shared, migration: migration({ results: [result("9", "Old Source", editions)] }), nextTitle: null, onChoose: noop, onSearch: noop,
+  });
+  assert.match(html, /9 \/book\/1.*Old Source<.*Ada Author<.*9 \/book\/2.*Bea Editor<.*German/s);
+  assert.equal(html.match(/English/g), null);
 });
 
 test("the search keeps the current copy above it and offers the sources that can be searched", () => {
@@ -112,7 +137,7 @@ test("the search keeps the current copy above it and offers the sources that can
 });
 
 const footer = (over) => render(ui.MigrateSources, {
-  ...shared, migration: migration({ results: [...answered, result("5", "Cale")] }), open: false, verifying: null,
+  ...shared, migration: migration({ results: [...answered, result("5", "Cale")] }), open: false, verifying: [], visited: [],
   onToggle: noop, onVerify: noop, onRetry: noop, onSettings: noop, ...over,
 });
 
@@ -134,22 +159,38 @@ test("a browser check is verified and any other failure is tried again, from its
   assert.match(open, /Foxglove<.*Needs a browser check<.*Mirror Library<.*Couldn’t be reached</s);
   assert.match(open, /No matches in Cale\./);
 
-  assert.ok(buttons(footer({ open: true, verifying: "2" })).includes("Waiting for browser"));
+  assert.ok(buttons(footer({ open: true, verifying: ["2"] })).includes("Waiting for browser"));
   const retrying = footer({ open: true, migration: migration({ results: answered, searching: ["4"] }) });
   assert.match(retrying, /<button[^>]*disabled=""[^>]*><svg[^>]*animate-spin.*?Try again/s);
   assert.match(retrying, /2 sources couldn’t be searched/, "trying one again keeps the line open");
 });
 
+test("a source verified in the browser shows it is searched again, and what to do when the check is still there", () => {
+  const searching = footer({ open: true, visited: ["2"], migration: migration({ results: answered, searching: ["2"] }) });
+  assert.match(searching, /Foxglove<.*Searching again…/s);
+  assert.doesNotMatch(searching, /browser check</);
+  assert.match(searching, /<button[^>]*disabled=""[^>]*><svg[^>]*animate-spin.*?Verify in browser/s);
+
+  const still = footer({ open: true, visited: ["2"] });
+  assert.match(still, /Foxglove<.*Still needs a browser check</s);
+  assert.deepEqual(buttons(still).slice(0, 2), ["Try again", "Verify in browser"]);
+});
+
+test("a source's own words say what is wrong before a general text does", () => {
+  const quota = { ...down, kind: "FAILED", detail: "Daily download limit reached. Try again after it resets." };
+  assert.match(footer({ open: true, migration: migration({ results: [result("4", "Mirror Library", [], quota)] }) }), /Daily download limit reached\./);
+});
+
 const preview = {
   targetSourceId: "3", targetSourceName: "Zeta", targetNovel: novel("/z", "The Count"), targetChapterCount: 801, sourceReadCount: 412,
   matchedReadCount: 412, sourceUpdatedAt: Date.UTC(2026, 9, 5, 12), targetUpdatedAt: null, sourceNextChapter: "413. A Broken Vase",
-  targetNextChapter: "Ch. 413", targetFirstChapter: "Ch. 1", namesDiffer: false,
+  targetNextChapter: "Ch. 413", targetFirstChapter: "Ch. 1", namesDiffer: false, needsDownload: false,
 };
 const options = { chapters: true, category: true, details: true, removeOriginal: true, deleteDownloads: false };
 const compare = (over = {}, props = {}) => render(ui.MigrateComparison, {
   book, sourceName: "Old Source", sourceIcon: null, match: { sourceId: "3", sourceName: "Zeta", novel: novel("/z", "The Count") }, matchIcon: null,
-  migration: migration({ preview: { ...preview, ...over } }), coverBaseUrl: null, hiddenShelf: false, options, verifying: false, offline: false,
-  onOptions: noop, onVerify: noop, onRetry: noop, ...props,
+  sourceIsBook: false, matchIsBook: false, preview: { ...preview, ...over }, failure: null, coverBaseUrl: null, hiddenShelf: false, options,
+  verifying: false, visited: false, offline: false, onOptions: noop, onVerify: noop, onRetry: noop, ...props,
 });
 const cells = (html) => [...html.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
 
@@ -182,12 +223,40 @@ test("the options remove the original but never delete downloads unless asked", 
 });
 
 test("a match that does not load offers the same fixes, and another match's comparison is never shown", () => {
-  const failed = compare({}, { migration: migration({ previewFailure: check }) });
+  const failed = compare({}, { preview: null, failure: check });
   assert.match(failed, /Couldn’t load this novel/);
   assert.deepEqual(buttons(failed), ["Verify in browser"]);
-  const stale = compare({ targetSourceId: "1" });
-  assert.match(stale, /animate-shimmer/);
-  assert.doesNotMatch(stale, /801/);
+  assert.deepEqual(buttons(compare({}, { preview: null, failure: check, visited: true })), ["Try again", "Verify in browser"]);
+  assert.match(compare({}, { preview: null }), /animate-shimmer/);
+  const match = { sourceId: "3", sourceName: "Zeta", novel: novel("/z", "The Count") };
+  assert.equal(previewOf(migration({ preview }), match), preview);
+  assert.equal(previewOf(migration({ preview: { ...preview, targetSourceId: "1" } }), match), null);
+  assert.equal(previewOf(migration({ preview: { ...preview, targetNovel: novel("/y", "The Count") } }), match), null);
+});
+
+test("two copies on one source are current and new, and the source is not repeated", () => {
+  const same = compare({ targetSourceId: "9" }, { match: { sourceId: "9", sourceName: "Old Source", novel: novel("/z", "The Count") } });
+  assert.doesNotMatch(same, /Old Source/);
+  assert.match(same, /Current<.*New<.*Current copy</s);
+  assert.match(compare(), /Old Source copy</);
+});
+
+test("a whole book says its chapters are unknown until it is downloaded, and warns about nothing", () => {
+  const books = { sourceIsBook: true, matchIsBook: true, book: { ...book, novel: { ...book.novel, author: "Ada Author", lang: "en" } } };
+  const targetNovel = { ...novel("/book/2", "The Count"), author: "Bea Editor", lang: "de" };
+  const before = compare({ needsDownload: true, targetChapterCount: 0, matchedReadCount: 0, targetNextChapter: null, targetFirstChapter: null, targetNovel }, books);
+  assert.deepEqual(cells(before), ["762", "Known after download", "412", "–", "413. A Broken Vase", "–", "Ada Author", "Bea Editor", "English", "German (Deutsch)"]);
+  assert.doesNotMatch(before, /text-warn|fewer|carry over<.*won’t|different novel|Last updated/);
+
+  const after = compare({ targetChapterCount: 760, matchedReadCount: 412, targetNovel }, books);
+  assert.deepEqual(cells(after).slice(0, 4), ["762", "760 2 fewer", "412", "412"]);
+  // A copy that was never downloaded has no chapters to compare with.
+  assert.equal(cells(compare({ targetNovel }, { ...books, book: { ...books.book, totalChapters: 0 } }))[0], "–");
+
+  const quota = { ...down, kind: "FAILED", detail: "Daily download limit reached. Try again after it resets." };
+  const failed = compare({ needsDownload: true, targetNovel }, { ...books, failure: quota, onSignIn: noop });
+  assert.match(failed, /Couldn’t download this book<.*Daily download limit reached\./s);
+  assert.deepEqual(buttons(failed), ["Try again", "Sign in"]);
 });
 
 test("the window goes back to its matches, gives way to source settings and searches the saved languages", () => {
@@ -197,8 +266,10 @@ test("the window goes back to its matches, gives way to source settings and sear
   const back = modal.slice(modal.indexOf("const back ="), modal.indexOf("const close ="));
   assert.match(back, /clearMigrationPreview/);
   assert.doesNotMatch(back, /startMigration|cancelMigration/, "going back keeps the results");
-  // Verified: that source is asked again without another click.
-  assert.match(modal, /verifyOutcome\(event, true\) === "retry"\) pending\.retry\(\)/);
+  // Verified: that source is asked again without another click, whatever the visit changed.
+  assert.match(modal, /visits\.current\.finish\(event\)/);
+  assert.doesNotMatch(modal, /noNewCookies|verifyOutcome/);
+  assert.match(modal, /preview\?\.needsDownload \? download : migrate/);
 });
 
 test("every migration string is translated everywhere, in English order", () => {

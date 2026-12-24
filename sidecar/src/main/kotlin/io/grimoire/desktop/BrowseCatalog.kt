@@ -11,16 +11,29 @@ import java.io.IOException
 enum class BrowseMode(val label: String) { POPULAR("Popular"), LATEST("Latest"), SEARCH("Search") }
 
 /** What went wrong at a source, so the client can offer the fix: a browser check is verified, the rest are tried again. */
-enum class SourceFailureKind { BROWSER_CHECK, TIMEOUT, UNREACHABLE, NO_CHAPTERS, FAILED }
+enum class SourceFailureKind { BROWSER_CHECK, TIMEOUT, UNREACHABLE, NO_CHAPTERS, UNREADABLE, FAILED }
 
-/** [url] is the page a browser check is on. */
-data class SourceFailure(val kind: SourceFailureKind, val url: String? = null)
+/** A source delivered a book file that cannot be read. */
+internal class UnreadableBookFile(cause: Throwable) : Exception(cause)
+
+/** [url] is the page a browser check is on. [detail] is what the source itself says is wrong, such as a used-up quota. */
+data class SourceFailure(val kind: SourceFailureKind, val url: String? = null, val detail: String? = null)
+
+/** The message of an exception class the extension declares itself, which it words for the reader ("Sign in to …"). */
+private fun sourceMessage(failure: Throwable): String? {
+    val host = setOf(null, ClassLoader.getPlatformClassLoader(), SourceFailure::class.java.classLoader)
+    return generateSequence(failure) { it.cause }.take(8).firstOrNull { it.javaClass.classLoader !in host }
+        ?.let(SourceSettings::readableMessage)
+}
 
 /** Classifies [failure], and takes a browser check over from [challenges]: whoever asked offers it in place. */
 internal fun sourceFailure(failure: Throwable, challenges: BrowserChallenges?): SourceFailure {
     val check = browserCheckOf(failure)
+    val detail = sourceMessage(failure)
     return when {
         check != null -> SourceFailure(SourceFailureKind.BROWSER_CHECK, challenges?.takeOver(check) ?: check.url)
+        failure is UnreadableBookFile -> SourceFailure(SourceFailureKind.UNREADABLE)
+        detail != null -> SourceFailure(SourceFailureKind.FAILED, detail = detail)
         generateSequence(failure) { it.cause }.take(8).any { it is IOException } -> SourceFailure(SourceFailureKind.UNREACHABLE)
         else -> SourceFailure(SourceFailureKind.FAILED)
     }
