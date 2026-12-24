@@ -24,6 +24,12 @@ export function verifyOutcome(result: VerifyResult, retryable: boolean): "retry"
 /** How a source's visit ended: it was asked again, or its browser session could not be saved, so asking again is pointless. */
 export type VisitEnd = "asked" | "unsaved";
 
+/** Once a source is asked for anything again, its answer says what is wrong, not the session lost before. All sources without [sourceIds]. */
+export function forgetUnsaved(visited: Record<string, VisitEnd>, sourceIds = Object.keys(visited)): Record<string, VisitEnd> {
+  const lost = sourceIds.filter((id) => visited[id] === "unsaved");
+  return lost.length === 0 ? visited : { ...visited, ...Object.fromEntries(lost.map((id) => [id, "asked" as const])) };
+}
+
 /**
  * What waits for the source browser to close, by source. Two sources can be verified in one window, one after the other,
  * and both are asked again when it closes.

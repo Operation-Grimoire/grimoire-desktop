@@ -182,9 +182,13 @@ test("a visit whose browser session could not be saved says so instead of blamin
   assert.doesNotMatch(lost, /Still needs a browser check/);
   assert.deepEqual(buttons(lost).slice(0, 2), ["Try again", "Verify in browser"]);
   assert.match(compare({}, { preview: null, failure: check, visited: "unsaved" }), /The browser session wasn’t saved/);
-  // Asked or visited again, the site's own answer counts.
+  // Whatever asks a source again lets its own answer count.
   const modal = read("src/components/MigrateModal.tsx");
-  assert.equal(modal.match(/forgetUnsaved\((?:chosen\.)?sourceId\);/g).length, 3);
+  for (const method of ["startMigration", "searchMigrationSources", "previewMigration", "downloadMigrationTarget"]) {
+    const before = modal.slice(0, modal.indexOf(`rpc("${method}"`)).split("\n").slice(-4).join("\n");
+    assert.match(before, /setVisited\(\(before\) => forgetUnsaved\(/, method);
+    assert.equal(modal.split(`rpc("${method}"`).length, 2, `${method} is asked for in one place`);
+  }
 });
 
 test("a source's own words say what is wrong before a general text does", () => {

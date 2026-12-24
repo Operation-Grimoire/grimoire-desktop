@@ -20,6 +20,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SourceCookiesTest {
@@ -353,6 +355,54 @@ class SourceCookiesTest {
             proxy.stop()
             store.close()
         }
+    }
+
+    @Test
+    fun aRedirectedImageIsAskedForAsTheBrowserOnlyOnTheVerifiedSite() = kotlinx.coroutines.runBlocking {
+        val store = DesktopCookieStore(file)
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+        store.importBrowserCookies(listOf(browserCookie("name" to "check", "value" to "1", "domain" to "127.0.0.1")!!), "Mozilla/5.0 Browser")
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), platform.cookieJar, platform::userAgent)
+        val verified = url("/a.png")
+        val other = verified.newBuilder().host("localhost").build()
+        try {
+            for ((from, to) in listOf(verified to other, other to verified)) {
+                server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", to.toString()))
+                server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody("image"))
+                proxy.cacheChapterImages(listOf(io.grimoire.api.model.novel.NovelPage(0,
+                    io.grimoire.api.model.novel.PageContent.Image(from.toString()))))
+                for (hop in listOf(from, to)) {
+                    val expected = if (hop == verified) "Mozilla/5.0 Browser" else DesktopHttpPlatform.DEFAULT_USER_AGENT
+                    assertEquals("$hop after $from", expected, server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("User-Agent"))
+                }
+            }
+        } finally {
+            proxy.stop()
+            store.close()
+        }
+    }
+
+    /** The window calls a save failed when the engine's reply does not carry this count. */
+    @Test
+    fun theEnginesReplyToTheWindowCarriesTheStoredCount() {
+        val lines = LinkedBlockingQueue<String>()
+        val account = object : CloudSessionStore {
+            override fun read(): String? = null
+            override fun write(payload: String) = error("unexpected sign-in")
+            override fun clear() {}
+        }
+        val cookies = org.json.JSONArray(listOf(
+            JSONObject().put("name", "kept").put("value", "1").put("domain", "example.com"),
+            JSONObject().put("name", "wide").put("value", "1").put("domain", "co.uk"),
+        ))
+        val requests = ArrayDeque(listOf(
+            JSONObject().put("id", 1).put("method", "importBrowserCookies").put("params", JSONObject().put("cookies", cookies)).toString(),
+        ))
+        runDaemon(mapOf("--data" to temp.newFolder().absolutePath), requests::removeFirstOrNull, { lines.add(it) },
+            account, account, githubCredentials = account, cookieKeys = ProcessCookieKeyStore(), installProcessHooks = false)
+        val reply = lines.map(::JSONObject).single { it.optInt("id") == 1 }
+        assertTrue(reply.getBoolean("ok"))
+        assertEquals(1, reply.get("result"))
     }
 
     @Test

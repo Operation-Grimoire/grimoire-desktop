@@ -3,7 +3,7 @@ import { ArrowLeft, Loader2 } from "lucide-react";
 import type { ReaderState, SavedBook, SourceFailure } from "../api/types";
 import { rpc } from "../api/client";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
-import { BrowserVisits, verifyBrowserOptions, type VisitEnd } from "../utils/browserCheck";
+import { BrowserVisits, forgetUnsaved, verifyBrowserOptions, type VisitEnd } from "../utils/browserCheck";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { candidateSources, migrationSummary, otherTitles, previewOf, unsearchedSources, type MigrationMatch } from "../utils/migration";
 import { bookInfoFor } from "../utils/novelUpdates";
@@ -72,20 +72,22 @@ export function MigrateModal({
     if (offline) return;
     setSourcesOpen(false);
     scroller.current?.scrollTo({ top: 0 });
+    setVisited((before) => forgetUnsaved(before));
     const sourceIds = picked.length > 0 ? { sourceIds: picked } : {};
     void rpc("startMigration", { query, languages: contentLanguages, ...sourceIds }).catch(() => {});
   };
-  const searchSources = (sourceIds: string[]) => void rpc("searchMigrationSources", { sourceIds }).catch(() => {});
-  /** A discarded session no longer says what is wrong with a source once it is asked or visited again. */
-  const forgetUnsaved = (sourceId: string) =>
-    setVisited((before) => (before[sourceId] === "unsaved" ? { ...before, [sourceId]: "asked" } : before));
+  const searchSources = (sourceIds: string[]) => {
+    setVisited((before) => forgetUnsaved(before, sourceIds));
+    void rpc("searchMigrationSources", { sourceIds }).catch(() => {});
+  };
   const searchAgain = (sourceId: string) => {
-    forgetUnsaved(sourceId);
     awaited.current.set(sourceId, false);
     searchSources([sourceId]);
   };
-  const loadPreview = (match: MigrationMatch) =>
+  const loadPreview = (match: MigrationMatch) => {
+    setVisited((before) => forgetUnsaved(before, [match.sourceId]));
     void rpc("previewMigration", { sourceId: match.sourceId, novelUrl: match.novel.url }).catch(() => {});
+  };
 
   useEffect(() => {
     if (!migration) search(book.novel.title);
@@ -174,7 +176,7 @@ export function MigrateModal({
     if (missing.length > 0 && !offline) searchSources(missing);
   };
   const visit = (sourceId: string, options: Parameters<typeof openSourceBrowser>[0], retry: () => void) => {
-    forgetUnsaved(sourceId);
+    setVisited((before) => forgetUnsaved(before, [sourceId]));
     visits.current.add(sourceId, retry);
     setVerifying(visits.current.open);
     openSourceBrowser({ ...options, retries: true }).catch((err) => {
@@ -191,7 +193,10 @@ export function MigrateModal({
     const challenge = { url: failure.url, site: failure.site, retryable: true, error: null };
     visit(sourceId, verifyBrowserOptions(challenge, name, t("sourceBrowser.verifyTitle", { source: name })), retry);
   };
-  const download = () => void rpc("downloadMigrationTarget").catch(() => {});
+  const download = () => {
+    if (chosen) setVisited((before) => forgetUnsaved(before, [chosen.sourceId]));
+    void rpc("downloadMigrationTarget").catch(() => {});
+  };
   const migrate = () => {
     if (!chosen) return;
     sawBusyRef.current = false;
@@ -218,11 +223,7 @@ export function MigrateModal({
     const preview = previewOf(migration, chosen);
     const failure = migration?.previewFailure ?? null;
     const downloading = Boolean(preview?.needsDownload && migration?.previewLoading);
-    const reload = () => {
-      forgetUnsaved(chosen.sourceId);
-      if (preview?.needsDownload) download();
-      else loadPreview(chosen);
-    };
+    const reload = () => (preview?.needsDownload ? download() : loadPreview(chosen));
     const login = failure?.kind === "FAILED" && target?.web?.loginUrl ? sourceLoginOptions(target) : null;
     return (
       <ModalDialog

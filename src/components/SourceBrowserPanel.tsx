@@ -54,7 +54,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       const quiet = closed?.retries === true;
       if ((quiet || closed?.purpose === "verify") && pending && event.sites.includes(pending.site)) {
         const outcome = verifyOutcome(event, pending.retryable);
-        // Nothing new (closed before the check was solved, or the session was discarded): keep the card.
+        // Nothing new (closed before the check was solved): keep the card.
         if (outcome === "unchanged") {
           if (!quiet) showToast(t("sourceBrowser.noNewCookies", { source: label }), "info");
           return;

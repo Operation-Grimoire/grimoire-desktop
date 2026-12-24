@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createServer } from "vite";
-import { BrowserVisits, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
+import { BrowserVisits, forgetUnsaved, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
 import { shouldRetryAfterBrowser } from "../src/utils/chapterListing.ts";
 import { en } from "../src/i18n/en.ts";
 
@@ -48,6 +48,13 @@ test("every source verified in the window is asked again once it closes", () => 
   assert.deepEqual(asked, ["1", "2"]);
   assert.deepEqual(visits.finish({ closed: true }), []);
   assert.deepEqual(asked, ["1", "2"], "once");
+});
+
+test("a lost session is forgotten for the sources asked again, and for all of them in a new search", () => {
+  const visited = { 1: "unsaved", 2: "unsaved", 3: "asked" };
+  assert.deepEqual(forgetUnsaved(visited, ["1", "3", "4"]), { 1: "asked", 2: "unsaved", 3: "asked" });
+  assert.deepEqual(forgetUnsaved(visited), { 1: "asked", 2: "asked", 3: "asked" });
+  assert.equal(forgetUnsaved(visited, ["3"]), visited, "nothing to forget changes nothing");
 });
 
 test("a session discarded after a failed save asks nothing again", () => {

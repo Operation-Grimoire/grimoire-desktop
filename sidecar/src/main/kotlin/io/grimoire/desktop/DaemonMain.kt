@@ -76,6 +76,7 @@ internal fun runDaemon(
     sessionStore: CloudSessionStore,
     speechStore: CloudSessionStore,
     githubCredentials: CloudSessionStore = githubStore(options["--data"]?.let(Paths::get)),
+    cookieKeys: CloudSessionStore = sourceCookieKeyStore(options["--data"]?.let(Paths::get)),
     installProcessHooks: Boolean = true,
 ) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
@@ -92,8 +93,7 @@ internal fun runDaemon(
     if (installProcessHooks) diagnostics.install()
     val github = GitHubDevice(daemonScope, githubCredentials, networkEnabled::get)
     // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
-    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME),
-        sourceCookieKeyStore(options["--data"]?.let(Paths::get)))
+    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME), cookieKeys)
     val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
     if (installProcessHooks) SourceNetwork.install(platform)
 
