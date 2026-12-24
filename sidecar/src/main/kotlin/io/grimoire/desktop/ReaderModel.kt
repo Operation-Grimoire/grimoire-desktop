@@ -266,7 +266,8 @@ class ReaderModel(
     private var catalogJob: Job? = null
     /** What Browse does once the load in [catalogJob] has stopped; the last request wins. Guarded by [operationLock]. */
     private var afterCatalogJob: (suspend () -> Unit)? = null
-    private var migrationJob: Job? = null
+    internal var migrationJob: Job? = null
+        private set
     private var migrationPreviewJob: Job? = null
     internal var quickViewJob: Job? = null
         private set
@@ -1473,8 +1474,9 @@ class ReaderModel(
     }
 
     /**
-     * Searches the sources [query] could move the open novel to: those that list chapters and are in [languages], as
-     * Browse searches them, or only [sourceIds] of those.
+     * Searches the sources [query] could move the open novel to, or only [sourceIds] of those: the one it is on now,
+     * which may have another copy, and those in [languages]. Whole-book sources are asked by themselves only
+     * for a novel that is a whole book, or when there is nothing else to ask.
      */
     fun startMigration(query: String, languages: List<String> = emptyList(), sourceIds: Set<Long>? = null) {
         val term = query.trim()
@@ -1490,11 +1492,12 @@ class ReaderModel(
             migrationJob?.cancel()
             migrationPreviewJob?.cancel()
             val candidates = browseSources().filter {
-                it.sourceId != book.key.sourceId && canMigrateTo(extensionFor(it.sourceId)?.source) &&
-                    matchesContentLanguage(it.lang, languages)
+                canMigrateTo(extensionFor(it.sourceId)?.source) &&
+                    (it.sourceId == book.key.sourceId || matchesContentLanguage(it.lang, languages))
             }
-            val asked = candidates.map { it.sourceId }.filter { sourceIds == null || it in sourceIds }
-            mutable.update { it.copy(migration = MigrationState(book.key, term, candidates), error = null) }
+            val optional = optionalCandidates(candidates, isWholeBook(book, extensionFor(book.key.sourceId)?.source))
+            val asked = candidates.map { it.sourceId }.filter { if (sourceIds == null) it !in optional else it in sourceIds }
+            mutable.update { it.copy(migration = MigrationState(book.key, term, candidates, optional), error = null) }
             migrationJob = SupervisorJob(updaterScope.coroutineContext.job)
             searchMigration(asked)
         }
@@ -1523,7 +1526,9 @@ class ReaderModel(
         val requests = Semaphore(4)
         targets.forEach { (source, extension) ->
             updaterScope.launch(parent) {
-                val result = requests.withPermit { searchSource(source, extension, migration.query, takeOver = challenges) }
+                val found = requests.withPermit { searchSource(source, extension, migration.query, takeOver = challenges) }
+                // The novel's own source finds the novel itself too.
+                val result = found.copy(novels = found.novels.filterNot { isSameBook(migration.sourceKey, source.sourceId, it.url) })
                 synchronized(operationLock) {
                     if (migrationJob === parent && parent.isActive) {
                         mutable.update { it.copy(migration = it.migration?.answered(result)) }
@@ -1533,7 +1538,11 @@ class ReaderModel(
         }
     }
 
-    /** Loads a search result's details and chapters to compare with the open novel. Another call replaces it. */
+    /**
+     * Loads a search result's details and chapters to compare with the open novel. Another call replaces it. A whole
+     * book has its chapters only in its file, which counts against a quota at some sources, so
+     * [downloadMigrationTarget] waits until the user asks. A book stored here already has them.
+     */
     fun previewMigration(targetSourceId: Long, targetNovelUrl: String) {
         synchronized(operationLock) {
             val current = state.value
@@ -1547,39 +1556,86 @@ class ReaderModel(
             val candidate = result.novels.firstOrNull { it.url == targetNovelUrl }
                 ?: error("Target novel is no longer in search results")
             val source = extensionFor(targetSourceId)?.source ?: error("Target extension is not installed")
-            check(hasChapterList(source)) { "This source does not support chapter lists" }
+            check(canMigrateTo(source)) { "This source does not support chapter lists" }
             if (closing.get()) return
-            migrationPreviewJob?.cancel()
-            mutable.update { it.copy(migration = migration.copy(previewLoading = true, preview = null, previewFailure = null)) }
-            lateinit var job: Job
-            job = updaterScope.launch(start = CoroutineStart.LAZY) {
-                val change: (MigrationState) -> MigrationState = try {
-                    val details = source.getNovelDetails(candidate)
-                    // The target is keyed by the search result, as Android keys it.
-                    val merged = mergeNovelMetadata(candidate, details)
-                    val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
-                    val preview = if (chapters.isEmpty()) null else migrationPreview(sourceBook, result.source, merged, chapters)
-                    if (preview != null) ({ it.copy(preview = preview) })
-                    else ({ it.copy(previewFailure = SourceFailure(SourceFailureKind.NO_CHAPTERS)) })
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (fatal: VirtualMachineError) {
-                    throw fatal
-                } catch (failure: Throwable) {
-                    System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
-                        "Source $targetSourceId migration preview failed", failure)
-                    val why = sourceFailure(failure, challenges);
-                    { it.copy(previewFailure = why) }
-                }
-                synchronized(operationLock) {
-                    if (migrationPreviewJob === job && job.isActive) {
-                        mutable.update { st -> st.copy(migration = st.migration?.let { change(it).copy(previewLoading = false) }) }
+            val wholeBook = isWholeBook(sourceBook, extensionFor(sourceBook.key.sourceId)?.source)
+            loadMigrationPreview(migration.copy(preview = null), targetSourceId) {
+                val details = source.getNovelDetails(candidate)
+                // The target is keyed by the search result, as Android keys it.
+                val merged = mergeNovelMetadata(candidate, details)
+                if (source is EpubSource) {
+                    val stored = library.book(NovelKey(targetSourceId, targetNovelUrl))
+                        ?.takeIf { it.chapters.isNotEmpty() && it.chapters.all { chapter -> chapter.url in it.downloaded } }
+                    return@loadMigrationPreview if (stored != null) {
+                        // As when it is opened: its file said more than its page does.
+                        val novel = mergeNovelMetadata(merged, stored.novel).copy(url = merged.url)
+                        migrationPreview(sourceBook, result.source, novel, stored.chapters, wholeBook)
+                    } else {
+                        migrationPreview(sourceBook, result.source, merged, emptyList(), wholeBook)
+                            .copy(toDownload = chapterListNovel(merged, details))
                     }
                 }
+                val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
+                if (chapters.isEmpty()) null else migrationPreview(sourceBook, result.source, merged, chapters, wholeBook)
             }
-            migrationPreviewJob = job
-            job.start()
         }
+    }
+
+    /** Downloads the previewed whole book and compares its chapters. [confirmMigration] stores that same file. */
+    fun downloadMigrationTarget() {
+        synchronized(operationLock) {
+            val current = state.value
+            val book = current.book ?: error("Open a novel first")
+            val migration = current.migration?.takeIf { it.sourceKey == book.key } ?: error("Start a migration search first")
+            val preview = migration.preview ?: error("Select a target novel to migrate to")
+            val request = preview.toDownload ?: return
+            check(!current.offline) { "Go online to download this book" }
+            val target = migration.candidates.firstOrNull { it.sourceId == preview.targetSourceId } ?: error("Target source is no longer available")
+            val source = extensionFor(preview.targetSourceId)?.source as? EpubSource ?: error("Target extension is not installed")
+            if (closing.get() || migration.previewLoading) return
+            loadMigrationPreview(migration, preview.targetSourceId) {
+                val bytes = source.getEpub(request)
+                val (epub, chapters) = withContext(Dispatchers.IO) {
+                    try {
+                        parseSourceEpub(bytes, preview.targetNovel.url, preview.targetNovel.title)
+                    } catch (failure: IllegalArgumentException) {
+                        throw UnreadableBookFile(failure)
+                    }
+                }
+                migrationPreview(book, target, withEpubDetails(preview.targetNovel, epub), sourceEpubChapters(preview.targetNovel.url, chapters),
+                    isWholeBook(book, extensionFor(book.key.sourceId)?.source)).copy(file = SourceBookFile(epub, chapters))
+            }
+        }
+    }
+
+    /** Shows [migration] as loading, then what [load] returns; null when the target has no chapters. Callers hold [operationLock]. */
+    private fun loadMigrationPreview(migration: MigrationState, targetSourceId: Long, load: suspend () -> MigrationPreview?) {
+        migrationPreviewJob?.cancel()
+        mutable.update { it.copy(migration = migration.copy(previewLoading = true, previewFailure = null)) }
+        lateinit var job: Job
+        job = updaterScope.launch(start = CoroutineStart.LAZY) {
+            val change: (MigrationState) -> MigrationState = try {
+                val preview = load()
+                if (preview != null) ({ it.copy(preview = preview) })
+                else ({ it.copy(previewFailure = SourceFailure(SourceFailureKind.NO_CHAPTERS)) })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (fatal: VirtualMachineError) {
+                throw fatal
+            } catch (failure: Throwable) {
+                System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
+                    "Source $targetSourceId migration preview failed", failure)
+                val why = sourceFailure(failure, challenges);
+                { it.copy(previewFailure = why) }
+            }
+            synchronized(operationLock) {
+                if (migrationPreviewJob === job && job.isActive) {
+                    mutable.update { st -> st.copy(migration = st.migration?.let { change(it).copy(previewLoading = false) }) }
+                }
+            }
+        }
+        migrationPreviewJob = job
+        job.start()
     }
 
     fun clearMigrationPreview() {
@@ -1604,6 +1660,7 @@ class ReaderModel(
         val from = current.book?.key ?: error("Open a novel first")
         val preview = current.migration?.preview?.takeIf { it.sourceKey == from }
             ?: error("Select a target novel to migrate to")
+        check(preview.toDownload == null) { "Download this book first" }
         val to = NovelKey(preview.targetSourceId, preview.targetNovel.url)
         requireVisible(from)
         requireVisible(to)
@@ -1618,6 +1675,7 @@ class ReaderModel(
             carryShelf = migrateCategory,
             carryDetails = migrateRating,
             removeOriginal = deleteOld,
+            file = preview.file,
         ), clock())
         stopMigration()
         mutable.update { it.copy(view = View.BOOK, book = migrated, library = library.saved(), migration = null) }

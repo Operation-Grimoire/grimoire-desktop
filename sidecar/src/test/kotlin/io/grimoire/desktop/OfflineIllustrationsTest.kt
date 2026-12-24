@@ -306,9 +306,13 @@ internal fun sourceFixtureManifest(directory: Path, pkg: String, simpleName: Str
         mainAttributes.putValue("Grimoire-Host-Libraries", "")
     }
     JarOutputStream(Files.newOutputStream(jar), metadata).use {
-        it.putNextEntry(JarEntry(classEntry))
-        Files.copy(directory.resolve(classEntry), it)
-        it.closeEntry()
+        // Nested classes are files of their own.
+        val classes = Files.newDirectoryStream(directory.resolve(classEntry).parent, "*.class").use { files -> files.toList() }
+        for (file in classes.sorted()) {
+            it.putNextEntry(JarEntry(classEntry.substringBeforeLast('/') + "/" + file.fileName))
+            Files.copy(file, it)
+            it.closeEntry()
+        }
     }
     return Files.writeString(directory.resolve("source.properties"), """
         source.file=source.jar

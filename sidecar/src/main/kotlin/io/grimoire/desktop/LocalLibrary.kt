@@ -754,28 +754,25 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         require(key.sourceId != ANDROID_LOCAL_SOURCE_ID && chapters.isNotEmpty())
         if (pendingPositions.isNotEmpty()) flush()
         write(invalidatesPositionEligibility = true) {
-            val current = book(key) ?: return@write
-            val listed = chapters.mapIndexed { index, chapter ->
-                Chapter(sourceEpubChapterUrl(key.url, index), chapter.title, 0L, (index + 1).toFloat())
-            }
-            val prior = matchPreviousBookChapters(current.chapters, listed.map { it.name })
-            val target = HashMap<String, String>()
-            prior.forEachIndexed { index, old -> if (old != null) target[old.url] = listed[index].url }
-            if (current.chapters.isNotEmpty() && current.chapters.any { target[it.url] != it.url }) {
-                db.rekeyBook(key, key) { url -> target[url] }
-            }
-            val stored = checkNotNull(book(key))
-            val novel = stored.novel.copy(
-                title = epub.title.ifBlank { stored.novel.title },
-                author = epub.author?.takeIf(String::isNotBlank) ?: stored.novel.author,
-                language = epub.language.takeIf { it != io.grimoire.api.model.lang.Language.UNKNOWN } ?: stored.novel.language,
-                thumbnailUrl = stored.novel.thumbnailUrl?.takeIf(String::isNotBlank) ?: epub.thumbnailUrl,
-            )
-            // A novel from another device that had no chapters yet takes what was read there.
-            storeBook(key, stored, novel, listed, now)
-            listed.zip(chapters).forEach { (chapter, parsed) -> putSourceEpubContent(key, chapter, parsed) }
+            book(key)?.let { putSourceEpub(it, epub, chapters, now) }
         }
         return book(key)
+    }
+
+    /** [storeSourceEpub] for the stored book [current]. Callers hold a transaction. */
+    private fun putSourceEpub(current: SavedBook, epub: Novel, chapters: List<ImportedChapter>, now: Long) {
+        val key = current.key
+        val listed = sourceEpubChapters(key.url, chapters)
+        val prior = matchPreviousBookChapters(current.chapters, listed.map { it.name })
+        val target = HashMap<String, String>()
+        prior.forEachIndexed { index, old -> if (old != null) target[old.url] = listed[index].url }
+        if (current.chapters.isNotEmpty() && current.chapters.any { target[it.url] != it.url }) {
+            db.rekeyBook(key, key) { url -> target[url] }
+        }
+        val stored = checkNotNull(book(key))
+        // A novel from another device that had no chapters yet takes what was read there.
+        storeBook(key, stored, withEpubDetails(stored.novel, epub), listed, now)
+        listed.zip(chapters).forEach { (chapter, parsed) -> putSourceEpubContent(key, chapter, parsed) }
     }
 
     private fun putSourceEpubContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
@@ -1402,7 +1399,12 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         flush() // Where reading stopped may still wait to be saved.
         write(invalidatesPositionEligibility = true) {
             val from = requireNotNull(book(move.from)) { "Novel is no longer stored" }
-            storeBook(move.to, book(move.to), move.novel, move.chapters, now)
+            val present = book(move.to)
+            if (move.file == null) storeBook(move.to, present, move.novel, move.chapters, now)
+            else {
+                storeBook(move.to, present, move.novel, present?.chapters.orEmpty(), now)
+                putSourceEpub(requireNotNull(book(move.to)), move.file.epub, move.file.chapters, now)
+            }
             val stored = requireNotNull(book(move.to))
             val urls = move.chapters.mapTo(HashSet()) { it.url }
             val matches = if (move.carryProgress) move.chapterMatches.filterValues { it in urls } else emptyMap()

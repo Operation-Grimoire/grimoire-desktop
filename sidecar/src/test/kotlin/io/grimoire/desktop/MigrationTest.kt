@@ -15,16 +15,25 @@ import io.grimoire.reading.storage.downloadDigest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val LISTED = "io.grimoire.extension.migrationlistedfixture"
 private const val WHOLE = "io.grimoire.extension.migrationwholefixture"
+private const val SLOW = "migration.test.slow"
+private const val CALLS = "migration.test.calls"
+private const val BYTES = "migration.test.bytes"
 
 class MigrationTest {
     @get:Rule val temp = TemporaryFolder()
@@ -107,6 +116,82 @@ class MigrationTest {
         assertEquals("Ch. 4", preview.targetNextChapter)
     }
 
+    @Test
+    fun aWholeBooksPlaceInItsFileIsNotAChapterNumber() {
+        fun book(prefix: String, vararg names: String) = names.mapIndexed { i, name -> chapter("/$prefix/$i", name, i + 1f) }
+        val current = book("a", "Cover", "Chapter 1", "Chapter 2")
+        val foreword = book("b", "Cover", "Foreword", "Ch. 1 Dawn", "Ch. 2 Dusk")
+        // Its third section is chapter 2, not chapter 3; the names say which.
+        assertEquals(mapOf("/a/0" to "/b/0", "/a/1" to "/b/2", "/a/2" to "/b/3"), matchCopies(current, true, foreword, true))
+        val listed = listOf(chapter("/n/1", "Dawn", 1f), chapter("/n/2", "Dusk", 2f), chapter("/n/3", "Night", 3f))
+        assertEquals(mapOf("/a/1" to "/n/1", "/a/2" to "/n/2"), matchCopies(current, true, listed, false))
+        assertEquals(mapOf("/n/1" to "/a/1", "/n/2" to "/a/2"), matchCopies(listed, false, current, true))
+        // Two books of one length match by place what the names leave open; other lengths never do.
+        assertEquals(mapOf("/a/0" to "/c/0", "/a/1" to "/c/1", "/a/2" to "/c/2"), matchCopies(current, true, book("c", "Front", "I", "II"), true))
+        assertEquals(emptyMap<String, String>(), matchCopies(current, true, book("c", "I", "II"), true))
+    }
+
+    @Test
+    fun aWholeBookIsKnownByItsSourceOrWithoutItByItsChapters() {
+        val sections = listOf(chapter("/old/0", "One"), chapter("/old/1", "Two"))
+        assertTrue(isWholeBook(SavedBook(old, novel(old), sections), null))
+        assertFalse(isWholeBook(SavedBook(old, novel(old), oldChapters), null))
+        assertFalse(isWholeBook(SavedBook(old, novel(old), emptyList()), null))
+    }
+
+    @Test
+    fun onlyTheVeryBookItselfIsLeftOut() {
+        val book = NovelKey(10L, "/book/1")
+        assertTrue(isSameBook(book, 10L, "/book/1"))
+        assertTrue(isSameBook(NovelKey(10L, "https://z.test/book/1"), 10L, "/book/1"))
+        assertTrue(isSameBook(book, 10L, "https://z.test/book/1"))
+        assertFalse(isSameBook(book, 10L, "/book/12"))
+        assertFalse("another source may use the same address", isSameBook(book, 11L, "/book/1"))
+    }
+
+    @Test
+    fun wholeBookSourcesWaitToBeSelectedUnlessTheNovelIsOne() {
+        val listed = BrowseSource(1L, "Listed", "en")
+        val books = BrowseSource(2L, "Books", "all", epub = true)
+        assertEquals(setOf(2L), optionalCandidates(listOf(listed, books), wholeBook = false))
+        assertEquals(emptySet<Long>(), optionalCandidates(listOf(listed, books), wholeBook = true))
+        assertEquals("nothing else to ask", emptySet<Long>(), optionalCandidates(listOf(books), wholeBook = false))
+    }
+
+    /** Installs [wholeBookFixture] beside the source a test loads. */
+    private fun withWholeBooks(library: LocalLibrary): ExtensionManager {
+        val jar = Files.readAllBytes(wholeBookFixture(temp.newFolder().toPath()).resolveSibling("source.jar"))
+        val repo = OFFICIAL_REPOSITORY
+        val manager = ExtensionManager(library, "1.6.0", { _, _ -> jar }, listOf(repo))
+        val catalog = JSONObject().put("format", 1).put("repository", repo.repository).put("sequence", 1).put("libraries", JSONArray())
+            .put("extensions", JSONArray().put(JSONObject().put("pkg", WHOLE).put("name", "Whole Fixture").put("lang", "en")
+                .put("sourceClass", "$WHOLE.WholeSource").put("versionCode", 1).put("versionName", "1.0").put("sourceVersionCode", 1)
+                .put("coreApi", "1.6").put("hostLibraries", JSONArray()).put("file", "whole.jar").put("sha256", sha256(jar))
+                .put("size", jar.size).put("iconUrl", "https://example.invalid/whole.png")))
+        library.extensionWrite { db ->
+            db.execute("UPDATE extension_repositories SET catalog=?, sequence=1, index_sha256=? WHERE repository=?",
+                catalog.toString().toByteArray(), "a".repeat(64), repo.repository)
+        }
+        manager.install(repo.repository, WHOLE)
+        return manager
+    }
+
+    @Test
+    fun aNovelReadByChapterAsksAWholeBookSourceOnlyWhenItIsSelected() = migrating(extensions = ::withWholeBooks) { model, _ ->
+        val books = sourceIdFor(WHOLE)
+        model.startMigration("arcane")
+        val usual = model.searched()
+        assertEquals(setOf(target.sourceId, books), usual.candidates.map { it.sourceId }.toSet())
+        assertEquals(setOf(books), usual.optional)
+        assertEquals(listOf(target.sourceId), usual.results.map { it.source.sourceId })
+
+        model.searchMigrationSources(listOf(books))
+        assertEquals(setOf(target.sourceId, books), model.searched().results.map { it.source.sourceId }.toSet())
+
+        model.startMigration("arcane", sourceIds = setOf(books))
+        assertEquals(listOf(books), model.searched().results.map { it.source.sourceId })
+    }
+
     // ---- What a failure needs ----
 
     @Test
@@ -140,18 +225,18 @@ class MigrationTest {
 
     // ---- Searching ----
 
-    /** A model on the page of the old copy, with [fixture] installed. */
-    private fun migrating(fixture: (Path) -> Path = ::listedFixture, challenges: BrowserChallenges? = null,
-        test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+    /** A model on the page of the old copy [from], with [fixture] installed. */
+    private fun migrating(fixture: (Path) -> Path = ::listedFixture, challenges: BrowserChallenges? = null, from: NovelKey = old,
+        chapters: List<Chapter> = oldChapters, extensions: (LocalLibrary) -> ExtensionManager? = { null }, test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
-            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), challenges = challenges)
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true), extensions(library), challenges = challenges)
             try {
                 model.load(fixture(temp.newFolder().toPath()))
                 model.await { !it.busy && it.sources.isNotEmpty() }
-                library.remember(old, novel(old), oldChapters)
-                library.favorite(old, true)
-                model.openSaved(checkNotNull(library.book(old)))
-                model.await { it.view == View.BOOK && !it.busy && it.book?.key == old }
+                library.remember(from, novel(from), chapters)
+                library.favorite(from, true)
+                model.openSaved(checkNotNull(library.book(from)))
+                model.await { it.view == View.BOOK && !it.busy && it.book?.key == from }
                 test(model, library)
             } finally {
                 model.close()
@@ -163,11 +248,59 @@ class MigrationTest {
     private suspend fun ReaderModel.searched() = checkNotNull(await { it.migration?.pending == 0 }.migration)
 
     @Test
-    fun wholeBookSourcesAreNeverSearched() = migrating(::wholeBookFixture) { model, _ ->
-        model.startMigration("arcane")
+    fun theNovelsOwnSourceIsSearchedForOtherCopiesInAnyLanguage() = migrating(from = target, chapters = newChapters) { model, library ->
+        library.markChapters(listOf(ChapterKey(target, "/n/1")), read = true, now = 5L)
+        library.save(target, "/n/1", "/n/2")
+        model.openSaved(checkNotNull(library.book(target)))
+        model.await { !it.busy && it.book?.downloaded?.size == 2 }
+        model.startMigration("editions", languages = listOf("fr"))
         val migration = model.searched()
-        assertTrue(migration.candidates.isEmpty())
-        assertTrue(migration.results.isEmpty())
+        assertEquals(listOf(target.sourceId), migration.candidates.map { it.sourceId })
+        assertEquals("never itself", listOf("/second"), migration.results.single().novels.map { it.url })
+        assertThrows(IllegalStateException::class.java) { model.previewMigration(target.sourceId, target.url) }
+
+        // The other copy lists chapters at the same addresses: each novel keeps its own.
+        val second = NovelKey(target.sourceId, "/second")
+        model.previewMigration(second.sourceId, second.url)
+        assertEquals(1, model.await { it.migration?.preview != null }.migration?.preview?.matchedReadCount)
+        library.remember(second, novel(second), newChapters)
+        library.save(second, "/n/1")
+        model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = true, deleteDownloads = true)
+        val moved = model.await { !it.busy && it.book?.key == second }.book!!
+        assertEquals(setOf("/n/1"), moved.readChapters)
+        assertEquals("only the old copy's downloads go", setOf("/n/1"), moved.downloaded)
+        assertTrue(library.book(target)!!.downloaded.isEmpty())
+        assertFalse(library.book(target)!!.favorite)
+        assertEquals(listOf(second), library.saved().map { it.key })
+    }
+
+    @Test
+    fun anAnswerToASearchThatWasReplacedIsDropped() = replacesASearch("slow")
+
+    /** Cancelling does not stop a source that then fails: its failure still arrives. */
+    @Test
+    fun aFailureOfASearchThatWasReplacedIsDropped() = replacesASearch("slow failure")
+
+    private fun replacesASearch(query: String) = migrating { model, _ ->
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        System.getProperties()[SLOW] = arrayOf(entered, release)
+        try {
+            model.startMigration(query)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val replaced = model.migrationJob!!
+            model.startMigration("arcane")
+            val current = model.searched()
+            assertFalse(replaced.isCompleted)
+            release.countDown()
+            withTimeout(5_000) { replaced.join() }
+            assertEquals(current, model.state.value.migration)
+            assertEquals("arcane", current.query)
+            assertEquals(listOf("/found"), current.results.single().novels.map { it.url })
+        } finally {
+            release.countDown()
+            System.getProperties().remove(SLOW)
+        }
     }
 
     @Test
@@ -200,6 +333,20 @@ class MigrationTest {
         }
     }
 
+    /** The visit changed nothing at the source: it asks again, and can be verified again. */
+    @Test
+    fun aSourceStillBlockedAfterItsVisitSaysSoAgain() {
+        val challenges = BrowserChallenges()
+        migrating(challenges = challenges) { model, _ ->
+            model.startMigration("walled")
+            val first = model.searched().results.single()
+            model.searchMigrationSources(listOf(target.sourceId))
+            val again = model.await { it.migration?.pending == 0 && it.migration.results.single() !== first }.migration!!.results.single()
+            assertEquals(SourceFailure(SourceFailureKind.BROWSER_CHECK, "https://example.test/wall"), again.failure)
+            assertNull(challenges.state.value)
+        }
+    }
+
     @Test
     fun aSearchInBrowseLeavesTheBrowserCheckNotice() {
         val challenges = BrowserChallenges()
@@ -224,6 +371,152 @@ class MigrationTest {
         model.clearMigrationPreview()
         assertNull(model.state.value.migration?.previewFailure)
         assertEquals("the results stay for another choice", 1, model.state.value.migration?.results?.size)
+    }
+
+    @Test
+    fun aTargetWhoseSourceAsksForACheckIsComparedOnceItIsVerified() {
+        val challenges = BrowserChallenges()
+        migrating(challenges = challenges) { model, _ ->
+            model.startMigration("guarded")
+            model.searched()
+            model.previewMigration(target.sourceId, "/guarded")
+            val blocked = model.await { it.migration?.previewFailure != null }
+            assertEquals(SourceFailure(SourceFailureKind.BROWSER_CHECK, "https://example.test/guarded"), blocked.migration?.previewFailure)
+            assertFalse(blocked.migration!!.previewLoading)
+            assertNull(blocked.migration.preview)
+            assertNull("the window offers it itself", challenges.state.value)
+            assertNull(blocked.error)
+            model.previewMigration(target.sourceId, "/guarded")
+            val loaded = model.await { it.migration?.preview != null }.migration!!
+            assertNull(loaded.previewFailure)
+            assertEquals(5, loaded.preview?.targetChapters?.size)
+        }
+    }
+
+    // ---- Whole books ----
+
+    private val edition = NovelKey(sourceIdFor(WHOLE), "/book/1")
+    private val other = NovelKey(sourceIdFor(WHOLE), "/book/2")
+
+    /** On the page of a book of three chapters, its second read, whose source has another edition. */
+    private fun withEditions(test: suspend (ReaderModel, LocalLibrary, AtomicInteger) -> Unit) {
+        val calls = AtomicInteger()
+        System.getProperties()[CALLS] = calls
+        System.getProperties()[BYTES] = EpubSourceTest.book(listOf("Foreword" to "Words first.") + EpubSourceTest.CHAPTERS)
+        val chapters = EpubSourceTest.CHAPTERS.mapIndexed { i, (name) -> chapter("/book/1/$i", name, i + 1f) }
+        try {
+            migrating(::wholeBookFixture, from = edition, chapters = chapters) { model, library ->
+                library.markChapters(listOf(ChapterKey(edition, "/book/1/1")), read = true, now = 5L)
+                model.openSaved(checkNotNull(library.book(edition)))
+                model.await { !it.busy && it.book?.readChapters?.isNotEmpty() == true }
+                model.startMigration("book")
+                val found = model.searched()
+                assertTrue(found.optional.isEmpty())
+                assertEquals(listOf("/book/2"), found.results.single().novels.map { it.url })
+                model.previewMigration(other.sourceId, other.url)
+                model.await { it.migration?.preview != null }
+                test(model, library, calls)
+            }
+        } finally {
+            listOf(CALLS, BYTES).forEach(System.getProperties()::remove)
+        }
+    }
+
+    @Test
+    fun aWholeBookIsDownloadedWhenAskedComparedAndStoredOnce() = withEditions { model, library, calls ->
+        val unknown = checkNotNull(model.state.value.migration?.preview)
+        assertNotNull(unknown.toDownload)
+        assertEquals("Them", unknown.targetNovel.author)
+        assertFalse(unknown.namesDiffer)
+        assertEquals("choosing it downloads nothing", 0, calls.get())
+        model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = true)
+        assertEquals("Download this book first", model.await { !it.busy && it.error != null }.error)
+        assertNull(library.book(other))
+
+        model.downloadMigrationTarget()
+        val preview = checkNotNull(model.await { it.migration?.preview?.toDownload == null }.migration?.preview)
+        assertEquals(4, preview.targetChapters.size)
+        assertEquals(1, preview.matchedReadCount)
+        assertEquals("Foreword", preview.targetFirstChapter)
+        assertEquals("Downloaded Book", preview.targetNovel.title)
+        assertNull("nothing is stored before Migrate", library.book(other))
+
+        model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = true)
+        val moved = model.await { !it.busy && it.book?.key == other }.book!!
+        assertEquals(1, calls.get())
+        assertEquals("the same chapter, one place later", setOf("/book/2/2"), moved.readChapters)
+        assertEquals(4, moved.downloaded.size)
+        assertEquals("Words first.", (library.downloaded(ChapterKey(other, "/book/2/0"))!!.first().content as PageContent.Text).text)
+        assertEquals(listOf(other), library.saved().map { it.key })
+    }
+
+    @Test
+    fun aBookThatCannotBeDownloadedOrReadKeepsTheComparisonAndTheOldCopy() = withEditions { model, library, calls ->
+        val good = System.getProperties()[BYTES] as ByteArray
+        System.getProperties()[BYTES] = ByteArray(0)
+        model.downloadMigrationTarget()
+        val quota = model.await { it.migration?.previewFailure != null }.migration!!
+        assertEquals(SourceFailure(SourceFailureKind.FAILED, detail = "Daily download limit reached."), quota.previewFailure)
+        assertNotNull(quota.preview?.toDownload)
+
+        System.getProperties()[BYTES] = "not a zip".toByteArray()
+        model.downloadMigrationTarget()
+        assertEquals(SourceFailure(SourceFailureKind.UNREADABLE), model.await { it.migration?.previewFailure?.kind == SourceFailureKind.UNREADABLE }.migration?.previewFailure)
+        assertTrue(library.book(edition)!!.favorite)
+
+        System.getProperties()[BYTES] = good
+        model.downloadMigrationTarget()
+        assertEquals(4, model.await { it.migration?.preview?.toDownload == null }.migration?.preview?.targetChapters?.size)
+        assertEquals(3, calls.get())
+    }
+
+    @Test
+    fun aBookAlreadyHereIsComparedAndMovedToWithoutAnotherDownload() = withEditions { model, library, calls ->
+        library.rememberSourceBook(other, Novel(other.url, "Second", Language.EN))
+        val (epub, chapters) = parseSourceEpub(System.getProperties()[BYTES] as ByteArray, other.url, "Second")
+        library.storeSourceEpub(other, epub, chapters, 1L)
+        library.markChapters(listOf(ChapterKey(other, "/book/2/0")), read = true, now = 6L)
+        model.previewMigration(other.sourceId, other.url)
+        val preview = checkNotNull(model.await { it.migration?.preview?.targetChapters?.size == 4 }.migration?.preview)
+        assertNull(preview.toDownload)
+        assertEquals("Downloaded Book", preview.targetNovel.title)
+        model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = false)
+        val moved = model.await { !it.busy && it.book?.key == other }.book!!
+        assertEquals(setOf("/book/2/0", "/book/2/2"), moved.readChapters)
+        assertEquals(4, moved.downloaded.size)
+        assertEquals(0, calls.get())
+        assertEquals(setOf(edition, other), library.saved().map { it.key }.toSet())
+    }
+
+    @Test
+    fun aBookFileMovesInOneTransactionOverAnOlderCopy() {
+        var fail = false
+        LocalLibrary(temp.newFolder().toPath()) { boundary ->
+            if (boundary == StorageCheckpoint.BEFORE_COMMIT && fail) { fail = false; error("Disk full") }
+        }.use { library ->
+            library.addOld()
+            val shelf = library.createCategory("Shelf").last().id
+            library.markChapters(listOf(ChapterKey(old, "/o/1")), read = true, now = 5L)
+            library.updateBookMetadata(old) { it.copy(categoryId = shelf, userRating = 8) }
+            // The target was here once, in an edition whose chapters sat elsewhere.
+            library.remember(other, novel(other), listOf(chapter("/book/2/0", "Chapter 2", 1f)))
+            library.markChapters(listOf(ChapterKey(other, "/book/2/0")), read = true, now = 6L)
+            val (epub, chapters) = parseSourceEpub(EpubSourceTest.book(listOf("Chapter 1" to "One.", "Chapter 2" to "Two.")), other.url, "Second")
+            val listed = sourceEpubChapters(other.url, chapters)
+            val move = BookMigration(old, other, novel(other), listed, matchCopies(oldChapters, false, listed, true), WHOLE,
+                carryProgress = true, carryShelf = true, carryDetails = true, removeOriginal = true, file = SourceBookFile(epub, chapters))
+            fail = true
+            assertThrows(IllegalStateException::class.java) { library.migrateBook(move, 9L) }
+            assertEquals(1, library.book(other)!!.chapters.size)
+            assertTrue(library.book(old)!!.favorite)
+
+            val moved = library.migrateBook(move, 9L)
+            assertEquals(setOf("/book/2/0", "/book/2/1"), moved.readChapters)
+            assertEquals(2, moved.downloaded.size)
+            assertEquals(shelf, moved.categoryId)
+            assertEquals(8, moved.userRating)
+            assertFalse(library.book(old)!!.favorite)
+        }
     }
 
     @Test
@@ -373,7 +666,10 @@ class MigrationTest {
     }
 }
 
-/** Searchable with a chapter list; "blocked" asks for a browser check once, "empty" finds a novel without chapters. */
+/**
+ * Searchable with a chapter list; "blocked" asks for a browser check once and "walled" always, "empty" finds a novel
+ * without chapters, "guarded" one whose list asks for a check once, "editions" two, and "slow" waits for the test.
+ */
 private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directory, LISTED, "ListedSource", """
     package $LISTED;
     import java.util.List;
@@ -390,6 +686,7 @@ private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directo
     @SourceInfo(name = "Listed Fixture", lang = Language.EN, baseUrl = "https://example.test")
     public final class ListedSource implements SearchSource, ChapterListSource {
         private volatile boolean checked = false;
+        private volatile boolean guarded = true;
         public String getName() { return "Listed Fixture"; }
         public Language getLang() { return Language.EN; }
         public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
@@ -397,17 +694,30 @@ private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directo
                 checked = true;
                 throw new RuntimeException("Blocked", new CloudflareException("https://example.test/check"));
             }
-            return List.of(new Novel(query.equals("empty") ? "/empty" : "/found", "Found", Language.EN));
+            if (query.equals("walled")) throw new RuntimeException("Blocked", new CloudflareException("https://example.test/wall"));
+            if (query.startsWith("slow")) {
+                java.util.concurrent.CountDownLatch[] wait = (java.util.concurrent.CountDownLatch[]) System.getProperties().get("$SLOW");
+                wait[0].countDown();
+                try { wait[1].await(); } catch (InterruptedException stopped) { throw new RuntimeException(stopped); }
+                if (query.equals("slow failure")) throw new RuntimeException("Late");
+                return List.of(new Novel("/late", "Late", Language.EN));
+            }
+            if (query.equals("editions")) return List.of(new Novel("/found", "Found", Language.EN), new Novel("/second", "Found", Language.EN));
+            return List.of(new Novel(query.equals("empty") || query.equals("guarded") ? "/" + query : "/found", "Found", Language.EN));
         }
         public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
         public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
+            if (novel.getUrl().equals("/guarded") && guarded) {
+                guarded = false;
+                throw new RuntimeException("Blocked", new CloudflareException("https://example.test/guarded"));
+            }
             return novel.getUrl().equals("/empty") ? List.of() : IntStream.rangeClosed(1, 5)
                 .mapToObj(i -> new Chapter("/n/" + i, "Ch. " + i, i == 5 ? 1700000000000L : 0L, (float) i)).collect(Collectors.toList());
         }
     }
 """.trimIndent())
 
-/** Searchable, but each novel is one whole book without a chapter list. */
+/** Two editions of one whole book. An empty file stands for a used-up quota, which the source words itself. */
 private fun wholeBookFixture(directory: Path): Path = sourceFixtureManifest(directory, WHOLE, "WholeSource", """
     package $WHOLE;
     import java.util.List;
@@ -424,9 +734,19 @@ private fun wholeBookFixture(directory: Path): Path = sourceFixtureManifest(dire
         public String getName() { return "Whole Fixture"; }
         public Language getLang() { return Language.EN; }
         public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
-            return List.of(new Novel("/book", "Book", Language.EN));
+            return List.of(new Novel("/book/1", "Book", Language.EN), new Novel("/book/2", "Book", Language.EN));
         }
-        public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
-        public Object getEpub(Novel novel, Continuation<? super byte[]> completion) { return new byte[0]; }
+        public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+            return new Novel(novel.getUrl(), "Book", Language.EN, null, "Them", null, List.of(), NovelStatus.COMPLETED);
+        }
+        public Object getEpub(Novel novel, Continuation<? super byte[]> completion) {
+            ((java.util.concurrent.atomic.AtomicInteger) System.getProperties().get("$CALLS")).incrementAndGet();
+            byte[] bytes = (byte[]) System.getProperties().get("$BYTES");
+            if (bytes.length == 0) throw new RuntimeException("Failed", new Quota("Daily download limit reached."));
+            return bytes;
+        }
+        private static final class Quota extends java.io.IOException {
+            Quota(String message) { super(message); }
+        }
     }
 """.trimIndent())

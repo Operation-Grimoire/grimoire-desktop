@@ -48,11 +48,13 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       const t = translate;
       const label = closed?.label ?? event.sites[0] ?? t("sourceBrowser.theSource");
       const pending = challengeRef.current;
-      if (closed?.purpose === "verify" && pending && event.sites.includes(pending.site)) {
+      // Whoever opened it asks again and shows the answer itself. The notice here still counts: the window may have verified its site first.
+      const quiet = closed?.retries === true;
+      if ((quiet || closed?.purpose === "verify") && pending && event.sites.includes(pending.site)) {
         const outcome = verifyOutcome(event, pending.retryable);
         // Nothing new (closed before the check was solved, or the session was discarded): keep the card.
         if (outcome === "unchanged") {
-          showToast(t("sourceBrowser.noNewCookies", { source: label }), "info");
+          if (!quiet) showToast(t("sourceBrowser.noNewCookies", { source: label }), "info");
           return;
         }
         if (outcome === "retry") {
@@ -60,10 +62,11 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
         } else {
           void rpc("dismissBrowserChallenge").catch(() => {});
           if (errorRef.current && errorRef.current === pending.error) void rpc("clearError").catch(() => {});
-          showToast(t("sourceBrowser.checkSaved", { source: label }), "success");
+          if (!quiet) showToast(t("sourceBrowser.checkSaved", { source: label }), "success");
         }
         return;
       }
+      if (quiet) return;
       if (closed?.purpose === "login") {
         const saved = event.changed === null ? event.imported > 0 : event.changed > 0;
         showToast(t(saved ? "sourceBrowser.signInSaved" : "sourceBrowser.nothingSaved", { source: label }), saved ? "success" : "info");

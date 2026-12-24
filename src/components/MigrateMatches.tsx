@@ -4,6 +4,7 @@ import type { BrowseSource, MigrationResult, MigrationState, SavedBook, SourceFa
 import { coverUrl } from "../api/client";
 import { migrationMatches, migrationSummary, togglePicked, type MigrationMatch } from "../utils/migration";
 import { formatCount } from "../utils/format";
+import { isMultiLanguage, languageLabel } from "../utils/extensionFilters";
 import { useI18n } from "../i18n";
 import { CoverThumb } from "./CoverThumb";
 import { SearchPill } from "./SearchPill";
@@ -15,6 +16,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -25,7 +27,7 @@ export function SourceName({ name, icon, children }: { name: string; icon: strin
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
       <SourceIcon name={name} src={icon} size="xs" />
-      <span dir="auto" className="truncate">{name}</span>
+      <span dir="auto" className="truncate [&:not(:last-child)]:max-w-3/5 [&:not(:last-child)]:shrink-0">{name}</span>
       {children}
     </span>
   );
@@ -40,6 +42,7 @@ export function MigrateSearch({
   query,
   titles,
   candidates,
+  optional,
   picked,
   iconFor,
   offline,
@@ -54,7 +57,9 @@ export function MigrateSearch({
   /** Other titles this novel goes by. */
   titles: string[];
   candidates: BrowseSource[];
-  /** The only sources shown; empty for all of them. */
+  /** The candidates searched only when picked. */
+  optional: string[];
+  /** The only sources shown; empty for all that are not optional. */
   picked: string[];
   iconFor: SourceIconFor;
   offline: boolean;
@@ -67,7 +72,21 @@ export function MigrateSearch({
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => setDraft(query), [query]);
   const text = draft.trim();
-  const ids = candidates.map((s) => s.sourceId);
+  const usual = candidates.filter((s) => !optional.includes(s.sourceId));
+  const extra = candidates.filter((s) => optional.includes(s.sourceId));
+  const ids = usual.map((s) => s.sourceId);
+  const choice = (source: BrowseSource) => (
+    <DropdownMenuCheckboxItem
+      key={source.sourceId}
+      checked={picked.includes(source.sourceId)}
+      // Several can be picked before the menu closes.
+      onSelect={(e) => e.preventDefault()}
+      onCheckedChange={() => onPick(togglePicked(picked, source.sourceId, ids))}
+    >
+      <SourceIcon name={source.name} src={iconFor(source)} size="xs" />
+      <span className="min-w-0 truncate">{source.name}</span>
+    </DropdownMenuCheckboxItem>
+  );
   const search = (value: string) => {
     if (!value.trim() || offline) return;
     setDraft(value.trim());
@@ -82,8 +101,12 @@ export function MigrateSearch({
         <div className="min-w-0 flex-1">
           <div dir="auto" className="truncate text-body font-medium text-foreground">{book.novel.title}</div>
           <SourceName name={sourceName} icon={sourceIcon}>
-            <span className="ms-2.5 shrink-0 tabular-nums">{t("common.chapterCount", { count: book.totalChapters })}</span>
-            <span className="ms-2.5 shrink-0 tabular-nums">{t("migrate.readCount", { count: formatCount(book.readCount) })}</span>
+            {book.totalChapters > 0 && (
+              <>
+                <span className="ms-2.5 shrink-0 tabular-nums">{t("common.chapterCount", { count: book.totalChapters })}</span>
+                <span className="ms-2.5 shrink-0 tabular-nums">{t("migrate.readCount", { count: formatCount(book.readCount) })}</span>
+              </>
+            )}
           </SourceName>
         </div>
       </div>
@@ -128,18 +151,14 @@ export function MigrateSearch({
                 {t("library.allSources")}
               </DropdownMenuCheckboxItem>
               <DropdownMenuSeparator />
-              {candidates.map((source) => (
-                <DropdownMenuCheckboxItem
-                  key={source.sourceId}
-                  checked={picked.includes(source.sourceId)}
-                  // Several can be picked before the menu closes.
-                  onSelect={(e) => e.preventDefault()}
-                  onCheckedChange={() => onPick(togglePicked(picked, source.sourceId, ids))}
-                >
-                  <SourceIcon name={source.name} src={iconFor(source)} size="xs" />
-                  <span className="min-w-0 truncate">{source.name}</span>
-                </DropdownMenuCheckboxItem>
-              ))}
+              {usual.map(choice)}
+              {extra.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="font-normal text-muted-foreground">{t("migrate.onlyWhenPicked")}</DropdownMenuLabel>
+                  {extra.map(choice)}
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -148,11 +167,15 @@ export function MigrateSearch({
   );
 }
 
+const otherLanguage = (lang: string, language: string) =>
+  !isMultiLanguage(lang) && !isMultiLanguage(language) && lang !== language;
+
 /** One flat list of matches. New ones only ever join at the end. */
 export function MigrateMatches({
   migration,
   picked,
   sources,
+  language,
   iconFor,
   coverBaseUrl,
   nextTitle,
@@ -163,6 +186,8 @@ export function MigrateMatches({
   migration: MigrationState | null;
   picked: string[];
   sources: BrowseSource[];
+  /** The novel's language: a match in another one says so. */
+  language: string;
   iconFor: SourceIconFor;
   coverBaseUrl: string | null;
   /** Another title to offer when nothing matched. */
@@ -175,7 +200,7 @@ export function MigrateMatches({
   if (migration && migration.candidates.length === 0) {
     return <p className="py-10 text-center text-body text-muted-foreground">{t("migrate.noSources")}</p>;
   }
-  const matches = migrationMatches(migration?.results ?? [], picked);
+  const matches = migration ? migrationMatches(migration, picked) : [];
   const waiting = !migration || migrationSummary(migration, picked).waiting > 0;
   if (matches.length === 0 && !waiting) {
     return (
@@ -205,7 +230,14 @@ export function MigrateMatches({
               <CoverThumb src={coverUrl(coverBaseUrl, match.novel.thumbnailUrl)} />
               <span className="min-w-0 flex-1">
                 <span dir="auto" className="line-clamp-2 text-body font-medium text-foreground">{match.novel.title}</span>
-                <SourceName name={match.sourceName} icon={iconFor(sources.find((s) => s.sourceId === match.sourceId))} />
+                <SourceName name={match.sourceName} icon={iconFor(sources.find((s) => s.sourceId === match.sourceId))}>
+                  {match.novel.author && (
+                    <span className="ms-2.5 flex min-w-0">
+                      <span dir="auto" className="truncate">{match.novel.author}</span>
+                    </span>
+                  )}
+                  {otherLanguage(match.novel.lang, language) && <span className="ms-2.5 shrink-0">{languageLabel(match.novel.lang)}</span>}
+                </SourceName>
               </span>
               <ChevronRight className="size-4 shrink-0 text-faint rtl:-scale-x-100" />
             </button>
@@ -222,9 +254,11 @@ export function FailureAction({
   failure,
   busy,
   verifying,
+  visited,
   offline,
   size,
   onVerify,
+  onSignIn,
   onRetry,
 }: {
   failure: SourceFailure;
@@ -232,19 +266,37 @@ export function FailureAction({
   busy: boolean;
   /** Its browser window is open. */
   verifying: boolean;
+  /** Verified before, so asking again without another visit can help too. */
+  visited: boolean;
   offline: boolean;
   size?: "sm";
   onVerify: () => void;
+  /** Signs in to the source, when that can help. */
+  onSignIn?: () => void;
   onRetry: () => void;
 }) {
   const { t } = useI18n();
   const check = failure.kind === "BROWSER_CHECK" && failure.url && failure.site;
+  const visit = check ? onVerify : onSignIn;
   return (
-    <Button size={size} disabled={offline || busy || verifying} onClick={check ? onVerify : onRetry}>
-      {(busy || verifying) && <Loader2 className="animate-spin" />}
-      {verifying ? t("migrate.waiting") : check ? t("sourceBrowser.verifyInBrowser") : t("common.tryAgain")}
-    </Button>
+    <>
+      {visit && (visited || !check) && !busy && !verifying && (
+        <Button size={size} variant="ghost" disabled={offline} onClick={onRetry}>
+          {t("common.tryAgain")}
+        </Button>
+      )}
+      <Button size={size} disabled={offline || busy || verifying} onClick={visit ?? onRetry}>
+        {(busy || verifying) && <Loader2 className="animate-spin" />}
+        {verifying ? t("migrate.waiting") : check ? t("sourceBrowser.verifyInBrowser") : onSignIn ? t("webMenu.logIn") : t("common.tryAgain")}
+      </Button>
+    </>
   );
+}
+
+/** What is wrong with a source, in its own words when it has them. */
+export function failureText(t: ReturnType<typeof useI18n>["t"], failure: SourceFailure, visited: boolean): string {
+  if (visited && failure.kind === "BROWSER_CHECK") return t("migrate.stillChecked");
+  return failure.detail ?? t(`migrate.failure.${failure.kind}`);
 }
 
 /** One quiet line for the sources that gave nothing. It opens upwards, so the line stays under the pointer. */
@@ -255,6 +307,7 @@ export function MigrateSources({
   iconFor,
   open,
   verifying,
+  visited,
   offline,
   onToggle,
   onVerify,
@@ -266,8 +319,10 @@ export function MigrateSources({
   sources: BrowseSource[];
   iconFor: SourceIconFor;
   open: boolean;
-  /** The source whose browser window is open. */
-  verifying: string | null;
+  /** The sources whose browser window is open. */
+  verifying: string[];
+  /** The sources asked again after a visit. */
+  visited: string[];
   offline: boolean;
   onToggle: () => void;
   onVerify: (result: MigrationResult) => void;
@@ -291,12 +346,16 @@ export function MigrateSources({
             <ul className="flex flex-col gap-2">
               {failed.map((result) => {
                 const source = sources.find((s) => s.sourceId === result.sourceId);
+                const again = migration.searching.includes(result.sourceId);
+                const seen = visited.includes(result.sourceId);
                 return (
                   <li key={result.sourceId} className="flex min-h-9 items-center gap-2.5">
                     <SourceIcon name={result.name} src={iconFor(source)} />
                     <div className="min-w-0 flex-1">
                       <div dir="auto" className="truncate text-body font-medium text-foreground">{result.name}</div>
-                      <div className="text-meta text-muted-foreground">{t(`migrate.failure.${result.failure!.kind}`)}</div>
+                      <div role="status" dir="auto" className="text-meta text-muted-foreground">
+                        {again ? t("migrate.searchingAgain") : failureText(t, result.failure!, seen)}
+                      </div>
                     </div>
                     {source?.configurable && result.failure!.kind !== "BROWSER_CHECK" && (
                       <Button size="sm" variant="ghost" onClick={() => onSettings(result.sourceId)}>
@@ -306,8 +365,9 @@ export function MigrateSources({
                     <FailureAction
                       size="sm"
                       failure={result.failure!}
-                      busy={migration.searching.includes(result.sourceId)}
-                      verifying={verifying === result.sourceId}
+                      busy={again}
+                      verifying={verifying.includes(result.sourceId)}
+                      visited={seen}
                       offline={offline}
                       onVerify={() => onVerify(result)}
                       onRetry={() => onRetry(result.sourceId)}

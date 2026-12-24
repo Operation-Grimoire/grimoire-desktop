@@ -8,6 +8,12 @@
 //! verify visit therefore also saves the cookies the browser would send to each top-level page
 //! the window reached during the visit (see [`Scope`]), and nothing for third-party frames.
 //!
+//! Passing the check ends a verify visit by itself: once a page finished loading with a clearance the
+//! visit did not start with, the session is saved and the window closes (see [`check_passed`]). A
+//! site can also open without showing a check, for one because the clearance of an earlier visit is
+//! still valid. Nothing changes then, so the window stays until the user closes it, and the app
+//! repeats its request after every closed verify visit, whatever the visit changed.
+//!
 //! A sign-in on a mirrored source ends on yet another host (Z-Library sends `z-library.sk` through
 //! `singlelogin.re` to the account's own mirror), which sets the session there. A login visit
 //! therefore also saves the cookies the browser sends to the page the window rests on when
@@ -66,6 +72,8 @@ const IDENTITY_PROVIDERS: &[&str] = &[
     "onelogin.com",
     "patreon.com",
 ];
+/// The cookie Cloudflare sets once a browser passed its check.
+const CLEARANCE_COOKIE: &str = "cf_clearance";
 /// WKWebView's cookie read gives up after one second; a fresh window can take longer to answer.
 const COOKIE_READ_ATTEMPTS: usize = 3;
 
@@ -350,6 +358,34 @@ async fn start_visit(app: &AppHandle, window: WebviewWindow) {
     };
 }
 
+/// True when a verify visit was given a clearance it did not start with, for a site or page it saves.
+/// Without a readable start it is unknown whether a clearance is new, and an old one may be the very
+/// one the site no longer accepts, so the window stays for the user to close.
+fn check_passed(session: &Session, cookies: &[Cookie<'_>]) -> bool {
+    let Some(start) = session.visit_start.as_ref().filter(|_| session.follow_navigation) else { return false };
+    let scope = Scope::of(session);
+    cookies.iter().any(|c| {
+        c.name() == CLEARANCE_COOKIE
+            && scope.contains(c.domain().unwrap_or_default())
+            && start.get(&cookie_id(c)).map(String::as_str) != Some(c.value())
+    })
+}
+
+/// Saves the visit and closes the window once its browser check is passed.
+fn finish_if_passed(app: AppHandle, window: WebviewWindow) {
+    tauri::async_runtime::spawn(async move {
+        let Ok(cookies) = all_cookies(window).await else { return };
+        let passed = app
+            .state::<SourceBrowser>()
+            .session
+            .lock()
+            .is_ok_and(|guard| guard.as_ref().is_some_and(|session| check_passed(session, &cookies)));
+        if passed {
+            capture(app, true);
+        }
+    });
+}
+
 /// How many of `cookies` are new or have a new value compared with `start`.
 fn changed_since(start: &HashMap<CookieId, String>, cookies: &[Cookie<'_>]) -> usize {
     cookies.iter().filter(|c| start.get(&cookie_id(c)).map(String::as_str) != Some(c.value())).count()
@@ -504,19 +540,15 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
             if payload.event() != PageLoadEvent::Finished {
                 return;
             }
-            let done = app
-                .state::<SourceBrowser>()
-                .session
-                .lock()
-                .ok()
-                .and_then(|guard| guard.clone())
-                .and_then(|session| {
-                    let success = session.success_url?;
-                    Some(is_success_url(payload.url().as_str(), &session.login_url, &success))
-                })
-                .unwrap_or(false);
-            if done {
+            let session = app.state::<SourceBrowser>().session.lock().ok().and_then(|guard| guard.clone());
+            let Some(session) = session else { return };
+            let signed_in = session
+                .success_url
+                .is_some_and(|success| is_success_url(payload.url().as_str(), &session.login_url, &success));
+            if signed_in {
                 capture(app, true);
+            } else if session.follow_navigation {
+                finish_if_passed(app, window);
             }
         });
     if let Some(ua) = user_agent.as_deref() {
@@ -804,6 +836,33 @@ mod tests {
         assert!(!scope.contains("fm"));
         assert!(!scope.contains("ec"));
         assert!(!scope.contains(""));
+    }
+
+    /// The window closes by itself once the check is passed, also on the mirror the visit was redirected
+    /// to. A clearance the browser already had proves nothing: a page that opens with it shows no check,
+    /// and one the site stopped accepting is still there while the check waits to be solved.
+    #[test]
+    fn a_verify_visit_ends_with_a_clearance_it_did_not_start_with() {
+        let cookie = |name: &str, value: &str, domain: &str| Cookie::build((name.to_string(), value.to_string())).domain(domain.to_string()).path("/").build();
+        let start = |cookies: &[Cookie<'_>]| Some(cookies.iter().map(|c| (cookie_id(c), c.value().to_string())).collect::<HashMap<_, _>>());
+        let old = cookie(CLEARANCE_COOKIE, "old", ".foxaholic.com");
+        let mut visit = session(&["foxaholic.com"], true);
+        visit.visit_start = start(std::slice::from_ref(&old));
+        // Still on the check, or opened without one.
+        assert!(!check_passed(&visit, std::slice::from_ref(&old)));
+        assert!(!check_passed(&visit, &[old.clone(), cookie("__cf_bm", "x", ".foxaholic.com")]));
+        assert!(check_passed(&visit, &[cookie(CLEARANCE_COOKIE, "new", ".foxaholic.com")]));
+        // Another site's clearance is not this visit's, until a redirect leads there.
+        let elsewhere = [cookie(CLEARANCE_COOKIE, "new", ".mirror.example")];
+        assert!(!check_passed(&visit, &elsewhere));
+        page_loaded(&mut visit, &Url::parse("https://mirror.example/s").unwrap());
+        assert!(check_passed(&visit, &elsewhere));
+        // The start could not be read, or the visit is a sign-in: only the user ends it.
+        visit.visit_start = None;
+        assert!(!check_passed(&visit, &elsewhere));
+        let mut login = session(&["foxaholic.com"], false);
+        login.visit_start = start(&[]);
+        assert!(!check_passed(&login, &[cookie(CLEARANCE_COOKIE, "new", ".foxaholic.com")]));
     }
 
     #[test]

@@ -501,9 +501,11 @@ export interface NovelDownloads {
 
 /** Why a source gave no answer. A browser check names the page to verify and its site. */
 export interface SourceFailure {
-  kind: "BROWSER_CHECK" | "TIMEOUT" | "UNREACHABLE" | "NO_CHAPTERS" | "FAILED";
+  kind: "BROWSER_CHECK" | "TIMEOUT" | "UNREACHABLE" | "NO_CHAPTERS" | "UNREADABLE" | "FAILED";
   url: string | null;
   site: string | null;
+  /** What the source itself says is wrong, such as a used-up quota. */
+  detail: string | null;
 }
 
 export interface MigrationPreview {
@@ -522,6 +524,8 @@ export interface MigrationPreview {
   targetFirstChapter: string | null;
   /** The chapter names have next to nothing in common. */
   namesDiffer: boolean;
+  /** A whole book whose chapters are unknown until its file is downloaded. */
+  needsDownload: boolean;
 }
 
 export interface MigrationResult {
@@ -537,6 +541,8 @@ export interface MigrationState {
   query: string;
   /** The sources this novel can move to, whether or not they were asked. */
   candidates: string[];
+  /** The candidates searched only when they are picked: whole-book sources, for a novel that is not one. */
+  optional: string[];
   /** Asked and not answered yet, also when a source is tried again. */
   searching: string[];
   /** In the order the sources answered. */

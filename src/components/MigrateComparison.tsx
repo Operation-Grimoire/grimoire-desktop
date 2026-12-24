@@ -1,12 +1,13 @@
 import { useId, useMemo, type ReactNode } from "react";
 import { TriangleAlert } from "lucide-react";
-import type { MigrationState, SavedBook } from "../api/types";
+import type { MigrationPreview, SavedBook, SourceFailure } from "../api/types";
 import { coverUrl } from "../api/client";
 import type { MigrationMatch } from "../utils/migration";
+import { isMultiLanguage, languageLabel } from "../utils/extensionFilters";
 import { formatCount } from "../utils/format";
 import { useI18n } from "../i18n";
 import { CoverImage } from "./CoverImage";
-import { FailureAction, SourceName } from "./MigrateMatches";
+import { FailureAction, failureText, SourceName } from "./MigrateMatches";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 
@@ -19,7 +20,7 @@ export interface MigrateOptions {
   deleteDownloads: boolean;
 }
 
-function Copy({ label, cover, title, source, icon }: { label: string; cover: string | null; title: string; source: string; icon: string | null }) {
+function Copy({ label, cover, title, source, icon }: { label: string; cover: string | null; title: string; source: string | null; icon: string | null }) {
   return (
     <th scope="col" className="pb-3 pe-4 text-start align-top font-normal last:pe-0">
       <span className="flex gap-3">
@@ -29,7 +30,7 @@ function Copy({ label, cover, title, source, icon }: { label: string; cover: str
         <span className="flex min-w-0 flex-col gap-0.5">
           <span className="text-meta text-muted-foreground">{label}</span>
           <span dir="auto" className="line-clamp-3 text-body font-medium wrap-anywhere text-foreground">{title}</span>
-          <SourceName name={source} icon={icon} />
+          {source && <SourceName name={source} icon={icon} />}
         </span>
       </span>
     </th>
@@ -72,14 +73,19 @@ export function MigrateComparison({
   sourceIcon,
   match,
   matchIcon,
-  migration,
+  sourceIsBook,
+  matchIsBook,
+  preview,
+  failure,
   coverBaseUrl,
   hiddenShelf,
   options,
   verifying,
+  visited,
   offline,
   onOptions,
   onVerify,
+  onSignIn,
   onRetry,
 }: {
   book: SavedBook;
@@ -87,30 +93,41 @@ export function MigrateComparison({
   sourceIcon: string | null;
   match: MigrationMatch;
   matchIcon: string | null;
-  migration: MigrationState | null;
+  /** Whether each copy is a whole book, which its file splits into chapters. */
+  sourceIsBook: boolean;
+  matchIsBook: boolean;
+  /** What the new copy's source says about it; null while it loads. */
+  preview: MigrationPreview | null;
+  /** Why the new copy, or its file, could not be loaded. */
+  failure: SourceFailure | null;
   coverBaseUrl: string | null;
   /** The novel is on a hidden shelf, where its new copy stays too. */
   hiddenShelf: boolean;
   options: MigrateOptions;
   verifying: boolean;
+  visited: boolean;
   offline: boolean;
   onOptions: (options: MigrateOptions) => void;
   onVerify: () => void;
+  onSignIn?: () => void;
   onRetry: () => void;
 }) {
   const { t, lang } = useI18n();
   const headingId = useId();
   const date = useMemo(() => new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }), [lang]);
-  // A comparison of another match may still be in the state while this one starts to load.
-  const loaded = migration?.preview;
-  const preview = loaded?.targetSourceId === match.sourceId && loaded.targetNovel.url === match.novel.url ? loaded : null;
-  const failure = migration?.previewFailure ?? null;
+  // The window's title names the source both copies are on.
+  const sameSource = match.sourceId === book.sourceId;
+  // Its file is not downloaded yet, so nothing is known about its chapters.
+  const unknown = preview?.needsDownload ?? false;
+  const target = preview?.targetNovel ?? match.novel;
   const updated = (at: number | null) => (at ? date.format(at) : t("detail.unknown"));
   const set = (change: Partial<MigrateOptions>) => onOptions({ ...options, ...change });
+  const name = (value: string | null) => <span dir="auto" className="line-clamp-2 wrap-anywhere">{value || "–"}</span>;
+  const language = (code: string) => (isMultiLanguage(code) ? "–" : languageLabel(code));
   const skeleton = <span aria-hidden className="inline-block h-3.5 w-2/3 rounded bg-surface align-middle animate-shimmer" />;
 
-  const chapterGap = preview ? preview.targetChapterCount - book.totalChapters : 0;
-  const lost = preview ? preview.sourceReadCount - preview.matchedReadCount : 0;
+  const chapterGap = preview && !unknown ? preview.targetChapterCount - book.totalChapters : 0;
+  const lost = preview && !unknown ? preview.sourceReadCount - preview.matchedReadCount : 0;
   const next = preview && (options.chapters ? preview.targetNextChapter : preview.targetFirstChapter);
   const resume = book.chapters?.find((c) => c.url === book.resumeChapterUrl)?.name;
 
@@ -125,12 +142,12 @@ export function MigrateComparison({
         <thead>
           <tr>
             <td />
-            <Copy label={t("migrate.current")} cover={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)} title={book.novel.title} source={sourceName} icon={sourceIcon} />
+            <Copy label={t("migrate.current")} cover={coverUrl(coverBaseUrl, book.novel.thumbnailUrl)} title={book.novel.title} source={sameSource ? null : sourceName} icon={sourceIcon} />
             <Copy
               label={t("migrate.new")}
-              cover={coverUrl(coverBaseUrl, preview?.targetNovel.thumbnailUrl ?? match.novel.thumbnailUrl)}
-              title={preview?.targetNovel.title ?? match.novel.title}
-              source={match.sourceName}
+              cover={coverUrl(coverBaseUrl, target.thumbnailUrl)}
+              title={target.title}
+              source={sameSource ? null : match.sourceName}
               icon={matchIcon}
             />
           </tr>
@@ -139,9 +156,11 @@ export function MigrateComparison({
           <tbody>
             <Row
               label={t("detail.chapters")}
-              current={formatCount(book.totalChapters)}
+              current={sourceIsBook && book.totalChapters === 0 ? "–" : formatCount(book.totalChapters)}
               next={
-                preview ? (
+                unknown ? (
+                  <span className="text-muted-foreground">{t("migrate.afterDownload")}</span>
+                ) : preview ? (
                   <Difference
                     value={formatCount(preview.targetChapterCount)}
                     note={
@@ -154,12 +173,12 @@ export function MigrateComparison({
                 ) : skeleton
               }
             />
-            <Row label={t("updates.lastUpdated")} current={preview ? updated(preview.sourceUpdatedAt) : skeleton} next={preview ? updated(preview.targetUpdatedAt) : skeleton} />
+            {!(sourceIsBook && matchIsBook) && <Row label={t("updates.lastUpdated")} current={preview ? updated(preview.sourceUpdatedAt) : skeleton} next={preview ? updated(preview.targetUpdatedAt) : skeleton} />}
             <Row
               label={t("detail.chapterRead")}
               current={formatCount(book.readCount)}
               next={
-                preview ? (
+                unknown ? "–" : preview ? (
                   options.chapters ? (
                     <Difference
                       value={formatCount(preview.matchedReadCount)}
@@ -177,6 +196,12 @@ export function MigrateComparison({
               current={<span dir="auto" className="line-clamp-2 wrap-anywhere">{preview?.sourceNextChapter ?? resume ?? "–"}</span>}
               next={preview ? <span dir="auto" className="line-clamp-2 wrap-anywhere">{next ?? "–"}</span> : skeleton}
             />
+            {(sourceIsBook || matchIsBook) && (
+              <>
+                <Row label={t("detail.fieldAuthor")} current={name(book.novel.author)} next={name(target.author)} />
+                <Row label={t("nu.factLanguage")} current={language(book.novel.lang)} next={language(target.lang)} />
+              </>
+            )}
           </tbody>
         )}
       </table>
@@ -184,10 +209,10 @@ export function MigrateComparison({
       {failure && (
         <div role="alert" className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <div className="text-body font-medium text-foreground">{t("migrate.loadFailed")}</div>
-            <div className="text-meta text-muted-foreground">{t(`migrate.failure.${failure.kind}`)}</div>
+            <div className="text-body font-medium text-foreground">{t(unknown ? "migrate.downloadFailed" : "migrate.loadFailed")}</div>
+            <div dir="auto" className="text-meta text-muted-foreground">{failureText(t, failure, visited)}</div>
           </div>
-          <FailureAction failure={failure} busy={migration!.previewLoading} verifying={verifying} offline={offline} onVerify={onVerify} onRetry={onRetry} />
+          <FailureAction failure={failure} busy={false} verifying={verifying} visited={visited} offline={offline} onVerify={onVerify} onSignIn={onSignIn} onRetry={onRetry} />
         </div>
       )}
 
@@ -209,7 +234,7 @@ export function MigrateComparison({
             <Option checked={options.details} onChange={(details) => set({ details })}>{t("migrate.carryDetails")}</Option>
           </fieldset>
           <fieldset aria-labelledby={`${headingId}-old`}>
-            <h3 id={`${headingId}-old`} className="mb-1 truncate text-meta font-semibold text-muted-foreground">{t("migrate.oldCopy", { source: sourceName })}</h3>
+            <h3 id={`${headingId}-old`} className="mb-1 truncate text-meta font-semibold text-muted-foreground">{sameSource ? t("migrate.currentCopy") : t("migrate.oldCopy", { source: sourceName })}</h3>
             <Option checked={options.removeOriginal} onChange={(removeOriginal) => set({ removeOriginal })}>
               {t("library.removeFromLibrary")}
             </Option>
