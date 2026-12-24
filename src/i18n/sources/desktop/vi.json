@@ -39,6 +39,49 @@
   "hidden.pinChanged": "Đã đổi mã PIN.",
   "hidden.pinRemoved": "Đã xóa mã PIN. Các kệ ẩn vẫn bị ẩn.",
   "lightbox.save": "Lưu ảnh",
+  "migrate.toast": "Đã chuyển sang {source}",
+  "migrate.to": "Chuyển sang {source}",
+  "migrate.action": "Chuyển",
+  "migrate.searchPlaceholder": "Tên truyện cần tìm",
+  "migrate.otherTitles": "Tên khác của truyện này",
+  "migrate.sourceCount": {
+    "other": "{count} nguồn"
+  },
+  "migrate.readCount": "Đã đọc {count}",
+  "migrate.searching": {
+    "other": "Đang tìm trên {count} nguồn nữa…"
+  },
+  "migrate.noSources": "Không có nguồn nào khác để tìm truyện này. Hãy cài thêm tiện ích mở rộng hoặc đổi ngôn ngữ nội dung trong Tiện ích mở rộng.",
+  "migrate.noMatchesHint": "Hãy thử một tên khác của truyện này.",
+  "migrate.searchFor": "Tìm “{title}”",
+  "migrate.failedSources": {
+    "other": "Không thể tìm kiếm trên {count} nguồn"
+  },
+  "migrate.emptySources": {
+    "other": "{count} nguồn không có kết quả"
+  },
+  "migrate.noMatchesIn": "Không có kết quả trên {sources}.",
+  "migrate.waiting": "Đang chờ trình duyệt",
+  "migrate.failure.BROWSER_CHECK": "Cần kiểm tra trình duyệt",
+  "migrate.failure.TIMEOUT": "Phản hồi quá lâu",
+  "migrate.failure.UNREACHABLE": "Không kết nối được",
+  "migrate.failure.NO_CHAPTERS": "Không có chương nào của truyện này",
+  "migrate.failure.FAILED": "Trả về lỗi",
+  "migrate.loadFailed": "Không tải được truyện này",
+  "migrate.current": "Hiện tại",
+  "migrate.new": "Mới",
+  "migrate.nextToRead": "Đọc tiếp",
+  "migrate.more": "nhiều hơn {count}",
+  "migrate.fewer": "ít hơn {count}",
+  "migrate.lost": "{count} sẽ không được chuyển",
+  "migrate.namesDiffer": "Tên chương không khớp. Đây có thể là một truyện khác.",
+  "migrate.carryOver": "Chuyển kèm",
+  "migrate.carryRead": "Chương đã đọc",
+  "migrate.carryDetails": "Đánh giá, chỉnh sửa và cài đặt đọc",
+  "migrate.oldCopy": "Bản trên {source}",
+  "migrate.deleteDownloads": {
+    "other": "Xóa {count} bản tải xuống"
+  },
   "readAloud.plan": "ElevenLabs: gói của bạn không cho phép thao tác này — xem Cài đặt → Đọc to",
   "readAloud.missing": "Thêm khóa API ElevenLabs trong Cài đặt → Đọc to để chọn giọng đám mây.",
   "readAloud.noVoice": "Không có giọng ElevenLabs mặc định — hãy chọn một giọng trong Cài đặt → Đọc to",
@@ -49,6 +92,10 @@
   "readAloud.verified": "Đã xác minh khóa",
   "readAloud.storage": "Bộ nhớ bảo mật không khả dụng",
   "readAloud.addLanguage": "Thêm ngôn ngữ…",
+  "sourceBrowser.noNewCookies": "Không có cookie mới từ {source}, nên vẫn cần kiểm tra trình duyệt.",
+  "sourceBrowser.verifyRetry": "Hoàn tất kiểm tra trong cửa sổ trình duyệt. Grimoire sẽ thử lại khi bạn đóng cửa sổ.",
+  "sourceBrowser.verifyTitle": "Xác minh {source}",
+  "sourceBrowser.verifyInBrowser": "Xác minh trong trình duyệt",
   "webMenu.title": "Trang web và đăng nhập",
   "webMenu.website": "Trang web {source}",
   "webMenu.openWindow": "Mở trong cửa sổ trình duyệt",
@@ -264,6 +311,7 @@
   "detail.category": "Danh mục",
   "detail.uncategorized": "Chưa phân loại",
   "detail.rate": "Đánh giá",
+  "detail.migrateToAnother": "Chuyển sang nguồn khác",
   "detail.readMore": "Đọc thêm",
   "detail.chapterFilter": "Hiển thị chương",
   "detail.moreActions": "Thao tác truyện khác",

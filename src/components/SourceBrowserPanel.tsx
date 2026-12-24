@@ -80,7 +80,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
             <div className="truncate font-semibold">{session.title}</div>
             <div className="text-meta text-muted-foreground">
               {session.purpose === "verify"
-                ? challenge?.retryable
+                ? session.retries || challenge?.retryable
                   ? t("sourceBrowser.verifyRetry")
                   : t("sourceBrowser.verifyManual")
                 : session.purpose === "login"

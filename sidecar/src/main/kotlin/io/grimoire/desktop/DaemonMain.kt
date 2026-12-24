@@ -435,6 +435,11 @@ private fun BrowserChallenge.toJson(): JSONObject = JSONObject()
     .put("retryable", retryable)
     .put("error", error ?: JSONObject.NULL)
 
+private fun SourceFailure.toJson(): JSONObject = JSONObject()
+    .put("kind", kind.name)
+    .put("url", url ?: JSONObject.NULL)
+    .put("site", siteOf(url) ?: JSONObject.NULL)
+
 private fun SourceWeb.toJson(): JSONObject = JSONObject()
     .put("baseUrl", baseUrl)
     .put("site", site)
@@ -646,7 +651,7 @@ private fun dispatchMethod(
         "showGlobalSearch" -> model.showGlobalSearch()
         "searchAllSources" -> model.searchAllSources(
             params.getString("query"),
-            params.optJSONArray("languages")?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty(),
+            params.languages(),
         )
         "retryGlobalSearch" -> model.retryGlobalSearch()
         "clearGlobalSearch" -> model.clearGlobalSearch()
@@ -690,7 +695,12 @@ private fun dispatchMethod(
                 hideInlineImages = params.optBoolean("hideInlineImages", current.hideInlineImages),
             )
         }
-        "startMigration" -> model.startMigration(params.getString("query"))
+        "startMigration" -> model.startMigration(
+            params.getString("query"),
+            params.languages(),
+            params.optJSONArray("sourceIds")?.longs()?.toSet(),
+        )
+        "searchMigrationSources" -> model.searchMigrationSources(params.getJSONArray("sourceIds").longs())
         "previewMigration" -> model.previewMigration(params.sourceId(), params.getString("novelUrl"))
         "clearMigrationPreview" -> model.clearMigrationPreview()
         "confirmMigration" -> model.confirmMigration(
@@ -698,6 +708,7 @@ private fun dispatchMethod(
             migrateCategory = params.optBoolean("migrateCategory", true),
             migrateRating = params.optBoolean("migrateRating", true),
             deleteOld = params.optBoolean("deleteOld", true),
+            deleteDownloads = params.optBoolean("deleteDownloads", false),
         )
         "cancelMigration" -> model.cancelMigration()
         "clearError" -> model.clearError()
@@ -842,16 +853,17 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             .put("sourceId", m.sourceKey.sourceId.toString())
             .put("novelUrl", m.sourceKey.url)
             .put("query", m.query)
-            .put("pending", m.pending)
-            .put("previewLoading", m.previewLoading)
-            .put("error", m.error ?: JSONObject.NULL)
+            .put("candidates", JSONArray(m.candidates.map { it.sourceId.toString() }))
+            .put("searching", JSONArray(m.searching.map(Long::toString)))
             .put("results", JSONArray(m.results.map { result ->
                 JSONObject()
                     .put("sourceId", result.source.sourceId.toString())
                     .put("name", result.source.name)
-                    .put("error", result.error ?: JSONObject.NULL)
+                    .put("failure", result.failure?.toJson() ?: JSONObject.NULL)
                     .put("novels", JSONArray(result.novels.map { it.toJson() }))
             }))
+            .put("previewLoading", m.previewLoading)
+            .put("previewFailure", m.previewFailure?.toJson() ?: JSONObject.NULL)
             .put("preview", m.preview?.let { p ->
                 JSONObject()
                     .put("targetSourceId", p.targetSourceId.toString())
@@ -859,7 +871,13 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
                     .put("targetNovel", p.targetNovel.toJson())
                     .put("targetChapterCount", p.targetChapters.size)
                     .put("sourceReadCount", p.sourceReadCount)
-                    .put("matchedReadCount", p.matchedReadUrls.size)
+                    .put("matchedReadCount", p.matchedReadCount)
+                    .put("sourceUpdatedAt", p.sourceUpdatedAt ?: JSONObject.NULL)
+                    .put("targetUpdatedAt", p.targetUpdatedAt ?: JSONObject.NULL)
+                    .put("sourceNextChapter", p.sourceNextChapter ?: JSONObject.NULL)
+                    .put("targetNextChapter", p.targetNextChapter ?: JSONObject.NULL)
+                    .put("targetFirstChapter", p.targetFirstChapter ?: JSONObject.NULL)
+                    .put("namesDiffer", p.namesDiffer)
             } ?: JSONObject.NULL)
     } ?: JSONObject.NULL)
     .put("hiddenShelvesUnlocked", hiddenShelvesUnlocked)
@@ -1140,6 +1158,12 @@ private fun ReaderState.updatesJson(): JSONArray {
  * Source ids are 64-bit and exceed JavaScript's exact integer range, so they cross the
  * bridge as strings. A plain number is still accepted for small ids.
  */
+private fun JSONObject.languages(): List<String> =
+    optJSONArray("languages")?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty()
+
+/** Source ids arrive as strings: some do not fit a JavaScript number. */
+private fun JSONArray.longs(): List<Long> = (0 until length()).map { getString(it).toLong() }
+
 private fun JSONObject.sourceId(): Long = when (val value = get("sourceId")) {
     is Number -> value.toLong()
     else -> value.toString().toLong()

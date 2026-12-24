@@ -186,6 +186,49 @@
   "quickView.showLess": "Thu gọn",
   "stats.sourceFallback": "Nguồn {id}",
   "stats.chaptersRead": "Số chương đã đọc",
+  "migrate.toast": "Đã chuyển sang {source}",
+  "migrate.to": "Chuyển sang {source}",
+  "migrate.action": "Chuyển",
+  "migrate.searchPlaceholder": "Tên truyện cần tìm",
+  "migrate.otherTitles": "Tên khác của truyện này",
+  "migrate.sourceCount": {
+    "other": "{count} nguồn"
+  },
+  "migrate.readCount": "Đã đọc {count}",
+  "migrate.searching": {
+    "other": "Đang tìm trên {count} nguồn nữa…"
+  },
+  "migrate.noSources": "Không có nguồn nào khác để tìm truyện này. Hãy cài thêm tiện ích mở rộng hoặc đổi ngôn ngữ nội dung trong Tiện ích mở rộng.",
+  "migrate.noMatchesHint": "Hãy thử một tên khác của truyện này.",
+  "migrate.searchFor": "Tìm “{title}”",
+  "migrate.failedSources": {
+    "other": "Không thể tìm kiếm trên {count} nguồn"
+  },
+  "migrate.emptySources": {
+    "other": "{count} nguồn không có kết quả"
+  },
+  "migrate.noMatchesIn": "Không có kết quả trên {sources}.",
+  "migrate.waiting": "Đang chờ trình duyệt",
+  "migrate.failure.BROWSER_CHECK": "Cần kiểm tra trình duyệt",
+  "migrate.failure.TIMEOUT": "Phản hồi quá lâu",
+  "migrate.failure.UNREACHABLE": "Không kết nối được",
+  "migrate.failure.NO_CHAPTERS": "Không có chương nào của truyện này",
+  "migrate.failure.FAILED": "Trả về lỗi",
+  "migrate.loadFailed": "Không tải được truyện này",
+  "migrate.current": "Hiện tại",
+  "migrate.new": "Mới",
+  "migrate.nextToRead": "Đọc tiếp",
+  "migrate.more": "nhiều hơn {count}",
+  "migrate.fewer": "ít hơn {count}",
+  "migrate.lost": "{count} sẽ không được chuyển",
+  "migrate.namesDiffer": "Tên chương không khớp. Đây có thể là một truyện khác.",
+  "migrate.carryOver": "Chuyển kèm",
+  "migrate.carryRead": "Chương đã đọc",
+  "migrate.carryDetails": "Đánh giá, chỉnh sửa và cài đặt đọc",
+  "migrate.oldCopy": "Bản trên {source}",
+  "migrate.deleteDownloads": {
+    "other": "Xóa {count} bản tải xuống"
+  },
   "readAloud.engine": "Công cụ giọng nói",
   "readAloud.cloudSummary": "Phát trực tuyến giọng đọc tự nhiên trên đám mây từ ElevenLabs. Cần kết nối mạng và tính phí theo ký tự trên tài khoản của bạn.",
   "readAloud.apiKey": "Khóa API",
@@ -212,6 +255,10 @@
   "readAloud.noReadableText": "Chương này không có văn bản để đọc",
   "controls.restore": "Khôi phục",
   "sourceBrowser.theSource": "nguồn",
+  "sourceBrowser.noNewCookies": "Không có cookie mới từ {source}, nên vẫn cần kiểm tra trình duyệt.",
+  "sourceBrowser.verifyRetry": "Hoàn tất kiểm tra trong cửa sổ trình duyệt. Grimoire sẽ thử lại khi bạn đóng cửa sổ.",
+  "sourceBrowser.verifyTitle": "Xác minh {source}",
+  "sourceBrowser.verifyInBrowser": "Xác minh trong trình duyệt",
   "webMenu.title": "Trang web và đăng nhập",
   "webMenu.website": "Trang web {source}",
   "webMenu.logIn": "Đăng nhập",
@@ -690,6 +737,7 @@
   "detail.uncategorized": "Chưa phân loại",
   "detail.rate": "Đánh giá",
   "detail.yourRating": "Đánh giá của bạn",
+  "detail.migrateToAnother": "Chuyển sang nguồn khác",
   "detail.readMore": "Đọc thêm",
   "detail.chapters": "Danh sách chương",
   "detail.chapterFilter": "Hiển thị chương",

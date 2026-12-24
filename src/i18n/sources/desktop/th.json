@@ -39,6 +39,49 @@
   "hidden.pinChanged": "เปลี่ยน PIN แล้ว",
   "hidden.pinRemoved": "ลบ PIN แล้ว ชั้นที่ซ่อนยังคงซ่อนอยู่",
   "lightbox.save": "บันทึกรูปภาพ",
+  "migrate.toast": "ย้ายไปยัง {source} แล้ว",
+  "migrate.to": "ย้ายไปยัง {source}",
+  "migrate.action": "ย้าย",
+  "migrate.searchPlaceholder": "ชื่อที่ต้องการค้นหา",
+  "migrate.otherTitles": "ชื่ออื่นของนิยายเรื่องนี้",
+  "migrate.sourceCount": {
+    "other": "{count} แหล่ง"
+  },
+  "migrate.readCount": "อ่านแล้ว {count}",
+  "migrate.searching": {
+    "other": "กำลังค้นหาอีก {count} แหล่ง…"
+  },
+  "migrate.noSources": "ไม่มีแหล่งอื่นให้ค้นหานิยายเรื่องนี้ ติดตั้งส่วนขยายเพิ่มหรือเปลี่ยนภาษาของเนื้อหาในส่วนขยาย",
+  "migrate.noMatchesHint": "ลองใช้ชื่ออื่นของนิยายเรื่องนี้",
+  "migrate.searchFor": "ค้นหา “{title}”",
+  "migrate.failedSources": {
+    "other": "ค้นหาไม่ได้ {count} แหล่ง"
+  },
+  "migrate.emptySources": {
+    "other": "ไม่พบผลลัพธ์ {count} แหล่ง"
+  },
+  "migrate.noMatchesIn": "ไม่พบผลลัพธ์ใน {sources}",
+  "migrate.waiting": "กำลังรอเบราว์เซอร์",
+  "migrate.failure.BROWSER_CHECK": "ต้องตรวจสอบผ่านเบราว์เซอร์",
+  "migrate.failure.TIMEOUT": "ตอบกลับช้าเกินไป",
+  "migrate.failure.UNREACHABLE": "เชื่อมต่อไม่ได้",
+  "migrate.failure.NO_CHAPTERS": "ไม่มีตอนของนิยายเรื่องนี้",
+  "migrate.failure.FAILED": "ตอบกลับด้วยข้อผิดพลาด",
+  "migrate.loadFailed": "โหลดนิยายเรื่องนี้ไม่ได้",
+  "migrate.current": "ปัจจุบัน",
+  "migrate.new": "ใหม่",
+  "migrate.nextToRead": "อ่านต่อ",
+  "migrate.more": "มากกว่า {count}",
+  "migrate.fewer": "น้อยกว่า {count}",
+  "migrate.lost": "{count} ตอนจะไม่ถูกย้าย",
+  "migrate.namesDiffer": "ชื่อตอนไม่ตรงกัน อาจเป็นนิยายคนละเรื่อง",
+  "migrate.carryOver": "ย้ายไปด้วย",
+  "migrate.carryRead": "ตอนที่อ่านแล้ว",
+  "migrate.carryDetails": "คะแนน การแก้ไข และการตั้งค่าการอ่าน",
+  "migrate.oldCopy": "สำเนาใน {source}",
+  "migrate.deleteDownloads": {
+    "other": "ลบรายการดาวน์โหลด {count} รายการ"
+  },
   "readAloud.plan": "ElevenLabs: แพ็กเกจของคุณไม่รองรับการใช้งานนี้ — ดูการตั้งค่า → อ่านออกเสียง",
   "readAloud.missing": "เพิ่ม API key ของ ElevenLabs ในการตั้งค่า → อ่านออกเสียงเพื่อเลือกเสียงคลาวด์",
   "readAloud.noVoice": "ไม่มีเสียงเริ่มต้นของ ElevenLabs — เลือกเสียงในการตั้งค่า → อ่านออกเสียง",
@@ -49,6 +92,10 @@
   "readAloud.verified": "ยืนยันคีย์แล้ว",
   "readAloud.storage": "พื้นที่จัดเก็บที่ปลอดภัยไม่พร้อมใช้งาน",
   "readAloud.addLanguage": "เพิ่มภาษา…",
+  "sourceBrowser.noNewCookies": "ไม่มีคุกกี้ใหม่จาก {source} จึงยังต้องตรวจสอบผ่านเบราว์เซอร์",
+  "sourceBrowser.verifyRetry": "ทำการตรวจสอบในหน้าต่างเบราว์เซอร์ให้เสร็จ Grimoire จะลองใหม่เมื่อคุณปิดหน้าต่าง",
+  "sourceBrowser.verifyTitle": "ยืนยัน {source}",
+  "sourceBrowser.verifyInBrowser": "ยืนยันในเบราว์เซอร์",
   "webMenu.title": "เว็บไซต์และการลงชื่อเข้าใช้",
   "webMenu.website": "เว็บไซต์ {source}",
   "webMenu.openWindow": "เปิดในหน้าต่างเบราว์เซอร์",
@@ -264,6 +311,7 @@
   "detail.category": "หมวดหมู่",
   "detail.uncategorized": "ไม่มีหมวดหมู่",
   "detail.rate": "ให้คะแนน",
+  "detail.migrateToAnother": "ย้ายไปแหล่งอื่น",
   "detail.readMore": "อ่านเพิ่มเติม",
   "detail.chapterFilter": "แสดงตอน",
   "detail.moreActions": "การทำงานอื่นของนิยาย",

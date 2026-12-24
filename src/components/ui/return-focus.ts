@@ -33,6 +33,12 @@ export function liveOpener(opener: Opener | null): HTMLElement | null {
   return current?.element ?? null;
 }
 
+/** The focus already moved on to another layer, opened in place of the one closing, that [target] is not part of. */
+export function movedOn(active: Element | null, target: HTMLElement | null): boolean {
+  const layer = active?.closest(LAYER);
+  return Boolean(layer && !layer.contains(target));
+}
+
 /**
  * Gives the focus back to whatever opened a dialog. Radix only returns it to a `Trigger`, and the
  * app's dialogs are mounted already open without one. Call it in a component that mounts with the dialog.
@@ -46,7 +52,8 @@ export function useReturnFocus() {
     },
     onCloseAutoFocus: (event: Event) => {
       event.preventDefault();
-      liveOpener(opener)?.focus({ preventScroll: true });
+      const target = liveOpener(opener);
+      if (!movedOn(document.activeElement, target)) target?.focus({ preventScroll: true });
     },
   };
 }

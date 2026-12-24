@@ -39,6 +39,49 @@
   "hidden.pinChanged": "PIN を変更しました。",
   "hidden.pinRemoved": "PIN を削除しました。非表示の棚は非表示のままです。",
   "lightbox.save": "画像を保存",
+  "migrate.toast": "{source}に移行しました",
+  "migrate.to": "{source}に移行",
+  "migrate.action": "移行",
+  "migrate.searchPlaceholder": "検索するタイトル",
+  "migrate.otherTitles": "この小説の別タイトル",
+  "migrate.sourceCount": {
+    "other": "{count}件のソース"
+  },
+  "migrate.readCount": "既読{count}話",
+  "migrate.searching": {
+    "other": "残り{count}件のソースを検索中…"
+  },
+  "migrate.noSources": "この小説を検索できるソースがほかにありません。別の拡張機能をインストールするか、「拡張機能」でコンテンツの言語を変更してください。",
+  "migrate.noMatchesHint": "この小説の別のタイトルで試してください。",
+  "migrate.searchFor": "「{title}」を検索",
+  "migrate.failedSources": {
+    "other": "{count}件のソースを検索できませんでした"
+  },
+  "migrate.emptySources": {
+    "other": "{count}件のソースは一致なし"
+  },
+  "migrate.noMatchesIn": "一致なし: {sources}",
+  "migrate.waiting": "ブラウザを待っています",
+  "migrate.failure.BROWSER_CHECK": "ブラウザでの確認が必要です",
+  "migrate.failure.TIMEOUT": "応答に時間がかかりすぎました",
+  "migrate.failure.UNREACHABLE": "接続できませんでした",
+  "migrate.failure.NO_CHAPTERS": "この小説の章がありません",
+  "migrate.failure.FAILED": "エラーが返されました",
+  "migrate.loadFailed": "この小説を読み込めませんでした",
+  "migrate.current": "現在",
+  "migrate.new": "移行先",
+  "migrate.nextToRead": "次に読む章",
+  "migrate.more": "{count}話多い",
+  "migrate.fewer": "{count}話少ない",
+  "migrate.lost": "{count}話は引き継がれません",
+  "migrate.namesDiffer": "章の名前が一致しません。別の小説の可能性があります。",
+  "migrate.carryOver": "引き継ぐ内容",
+  "migrate.carryRead": "既読の章",
+  "migrate.carryDetails": "評価、編集内容、読書設定",
+  "migrate.oldCopy": "{source}版",
+  "migrate.deleteDownloads": {
+    "other": "ダウンロード{count}件を削除"
+  },
   "readAloud.plan": "ElevenLabs: ご利用のプランではこの操作はできません — 「設定 → 読み上げ」を確認してください",
   "readAloud.missing": "クラウド音声を選ぶには、「設定 → 読み上げ」で ElevenLabs の API キーを追加してください。",
   "readAloud.noVoice": "ElevenLabs のデフォルト音声がありません — 「設定 → 読み上げ」で選択してください",
@@ -49,6 +92,10 @@
   "readAloud.verified": "キーを確認しました",
   "readAloud.storage": "安全なストレージを利用できません",
   "readAloud.addLanguage": "言語を追加…",
+  "sourceBrowser.noNewCookies": "{source}から新しいCookieを取得できなかったため、ブラウザでの確認がまだ必要です。",
+  "sourceBrowser.verifyRetry": "ブラウザのウィンドウで確認を完了してください。閉じるとGrimoireが再試行します。",
+  "sourceBrowser.verifyTitle": "{source}を確認",
+  "sourceBrowser.verifyInBrowser": "ブラウザで確認",
   "webMenu.title": "ウェブサイトとログイン",
   "webMenu.website": "{source} のウェブサイト",
   "webMenu.openWindow": "ブラウザウィンドウで開く",
@@ -264,6 +311,7 @@
   "detail.category": "カテゴリ",
   "detail.uncategorized": "未分類",
   "detail.rate": "評価",
+  "detail.migrateToAnother": "別のソースに移行",
   "detail.readMore": "続きを表示",
   "detail.chapterFilter": "表示する章",
   "detail.moreActions": "小説のその他の操作",

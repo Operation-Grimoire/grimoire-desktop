@@ -99,7 +99,7 @@ test("a field inside ModalDialog can claim the first Escape before the dialog cl
   // Radix's document-level Escape is turned off; the panel's bubbling handler closes instead.
   assert.match(modal, /onEscapeKeyDown=\{\(e\) => e\.preventDefault\(\)\}/);
   assert.match(modal, /if \(e\.key !== "Escape" \|\| e\.isPropagationStopped\(\)\) return;/);
-  assert.match(modal, /panelRef\.current\?\.contains\(e\.target\)/);
+  assert.match(modal, /e\.currentTarget\.contains\(e\.target\)/);
   // SourceSettingsDialog relies on this: its field claims the first Escape to drop an unsaved edit.
   const settings = read("src/components/SourceSettingsDialog.tsx");
   const handler = settings.indexOf('e.key === "Escape" && draft !== undefined');

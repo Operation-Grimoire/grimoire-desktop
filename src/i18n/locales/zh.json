@@ -186,6 +186,49 @@
   "quickView.showLess": "收起",
   "stats.sourceFallback": "书源 {id}",
   "stats.chaptersRead": "已读章节",
+  "migrate.toast": "已迁移到 {source}",
+  "migrate.to": "迁移到 {source}",
+  "migrate.action": "迁移",
+  "migrate.searchPlaceholder": "要搜索的书名",
+  "migrate.otherTitles": "这本小说的其他书名",
+  "migrate.sourceCount": {
+    "other": "{count} 个来源"
+  },
+  "migrate.readCount": "已读 {count} 章",
+  "migrate.searching": {
+    "other": "还在搜索 {count} 个来源…"
+  },
+  "migrate.noSources": "没有其他来源可以搜索这本小说。请安装其他扩展，或在“扩展”中更改内容语言。",
+  "migrate.noMatchesHint": "试试这本小说的其他书名。",
+  "migrate.searchFor": "搜索“{title}”",
+  "migrate.failedSources": {
+    "other": "{count} 个来源无法搜索"
+  },
+  "migrate.emptySources": {
+    "other": "{count} 个来源没有结果"
+  },
+  "migrate.noMatchesIn": "在 {sources} 中没有结果。",
+  "migrate.waiting": "正在等待浏览器",
+  "migrate.failure.BROWSER_CHECK": "需要浏览器验证",
+  "migrate.failure.TIMEOUT": "响应超时",
+  "migrate.failure.UNREACHABLE": "无法连接",
+  "migrate.failure.NO_CHAPTERS": "没有这本小说的章节",
+  "migrate.failure.FAILED": "返回了错误",
+  "migrate.loadFailed": "无法加载这本小说",
+  "migrate.current": "当前",
+  "migrate.new": "新来源",
+  "migrate.nextToRead": "接下来阅读",
+  "migrate.more": "多 {count} 章",
+  "migrate.fewer": "少 {count} 章",
+  "migrate.lost": "{count} 章无法保留",
+  "migrate.namesDiffer": "章节名称不一致，这可能是另一本小说。",
+  "migrate.carryOver": "保留内容",
+  "migrate.carryRead": "已读章节",
+  "migrate.carryDetails": "评分、编辑内容和阅读设置",
+  "migrate.oldCopy": "{source} 上的副本",
+  "migrate.deleteDownloads": {
+    "other": "删除其 {count} 个下载"
+  },
   "readAloud.engine": "语音引擎",
   "readAloud.cloudSummary": "使用 ElevenLabs 的自然云端语音，需要网络连接，并按账户朗读字符数计费。",
   "readAloud.apiKey": "API 密钥",
@@ -212,6 +255,10 @@
   "readAloud.noReadableText": "本章没有可朗读的文本",
   "controls.restore": "恢复",
   "sourceBrowser.theSource": "书源",
+  "sourceBrowser.noNewCookies": "没有从 {source} 获得新的 Cookie，因此仍需要浏览器验证。",
+  "sourceBrowser.verifyRetry": "请在浏览器窗口中完成验证。关闭窗口后，Grimoire 会重试。",
+  "sourceBrowser.verifyTitle": "验证 {source}",
+  "sourceBrowser.verifyInBrowser": "在浏览器中验证",
   "webMenu.title": "网站和登录",
   "webMenu.website": "{source} 网站",
   "webMenu.logIn": "登录",
@@ -690,6 +737,7 @@
   "detail.uncategorized": "未分类",
   "detail.rate": "评分",
   "detail.yourRating": "我的评分",
+  "detail.migrateToAnother": "迁移到其他来源",
   "detail.readMore": "展开阅读",
   "detail.chapters": "章节",
   "detail.chapterFilter": "显示章节",

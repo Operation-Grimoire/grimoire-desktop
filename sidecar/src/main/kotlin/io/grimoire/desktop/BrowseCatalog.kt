@@ -6,10 +6,33 @@ import io.grimoire.api.source.Source
 import io.grimoire.api.source.feature.LatestSource
 import io.grimoire.api.source.feature.PopularSource
 import io.grimoire.api.source.feature.SearchSource
+import java.io.IOException
 
 enum class BrowseMode(val label: String) { POPULAR("Popular"), LATEST("Latest"), SEARCH("Search") }
 
-data class SourceSearchResult(val source: BrowseSource, val novels: List<Novel>, val error: String? = null)
+/** What went wrong at a source, so the client can offer the fix: a browser check is verified, the rest are tried again. */
+enum class SourceFailureKind { BROWSER_CHECK, TIMEOUT, UNREACHABLE, NO_CHAPTERS, FAILED }
+
+/** [url] is the page a browser check is on. */
+data class SourceFailure(val kind: SourceFailureKind, val url: String? = null)
+
+/** Classifies [failure], and takes a browser check over from [challenges]: whoever asked offers it in place. */
+internal fun sourceFailure(failure: Throwable, challenges: BrowserChallenges?): SourceFailure {
+    val check = browserCheckOf(failure)
+    return when {
+        check != null -> SourceFailure(SourceFailureKind.BROWSER_CHECK, challenges?.takeOver(check) ?: check.url)
+        generateSequence(failure) { it.cause }.take(8).any { it is IOException } -> SourceFailure(SourceFailureKind.UNREACHABLE)
+        else -> SourceFailure(SourceFailureKind.FAILED)
+    }
+}
+
+/** [failure] says why there is an [error], for a client that offers a fix. */
+data class SourceSearchResult(
+    val source: BrowseSource,
+    val novels: List<Novel>,
+    val error: String? = null,
+    val failure: SourceFailure? = null,
+)
 
 data class GlobalSearch(
     val query: String = "",

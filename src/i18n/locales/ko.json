@@ -186,6 +186,49 @@
   "quickView.showLess": "간략히 보기",
   "stats.sourceFallback": "소스 {id}",
   "stats.chaptersRead": "읽은 챕터",
+  "migrate.toast": "{source}(으)로 이전했습니다",
+  "migrate.to": "{source}(으)로 이전",
+  "migrate.action": "이전",
+  "migrate.searchPlaceholder": "검색할 제목",
+  "migrate.otherTitles": "이 소설의 다른 제목",
+  "migrate.sourceCount": {
+    "other": "소스 {count}개"
+  },
+  "migrate.readCount": "{count}화 읽음",
+  "migrate.searching": {
+    "other": "소스 {count}개 더 검색 중…"
+  },
+  "migrate.noSources": "이 소설을 검색할 수 있는 다른 소스가 없습니다. 다른 확장 기능을 설치하거나 확장 기능에서 콘텐츠 언어를 변경하세요.",
+  "migrate.noMatchesHint": "이 소설의 다른 제목으로 검색해 보세요.",
+  "migrate.searchFor": "‘{title}’ 검색",
+  "migrate.failedSources": {
+    "other": "소스 {count}개를 검색할 수 없음"
+  },
+  "migrate.emptySources": {
+    "other": "소스 {count}개에 결과 없음"
+  },
+  "migrate.noMatchesIn": "결과 없음: {sources}",
+  "migrate.waiting": "브라우저 대기 중",
+  "migrate.failure.BROWSER_CHECK": "브라우저 확인 필요",
+  "migrate.failure.TIMEOUT": "응답이 너무 오래 걸림",
+  "migrate.failure.UNREACHABLE": "연결할 수 없음",
+  "migrate.failure.NO_CHAPTERS": "이 소설의 회차가 없음",
+  "migrate.failure.FAILED": "오류로 응답함",
+  "migrate.loadFailed": "이 소설을 불러올 수 없습니다",
+  "migrate.current": "현재",
+  "migrate.new": "새 소스",
+  "migrate.nextToRead": "다음에 읽을 회차",
+  "migrate.more": "{count}화 많음",
+  "migrate.fewer": "{count}화 적음",
+  "migrate.lost": "{count}화는 이전되지 않음",
+  "migrate.namesDiffer": "회차 이름이 일치하지 않습니다. 다른 소설일 수 있습니다.",
+  "migrate.carryOver": "함께 이전",
+  "migrate.carryRead": "읽은 회차",
+  "migrate.carryDetails": "평점, 편집 내용, 읽기 설정",
+  "migrate.oldCopy": "{source} 사본",
+  "migrate.deleteDownloads": {
+    "other": "다운로드 {count}개 삭제"
+  },
   "readAloud.engine": "음성 엔진",
   "readAloud.cloudSummary": "ElevenLabs의 자연스러운 클라우드 음성을 스트리밍해요. 네트워크 연결이 필요하며 계정에서 글자 수에 따라 요금이 청구돼요.",
   "readAloud.apiKey": "API 키",
@@ -212,6 +255,10 @@
   "readAloud.noReadableText": "이 챕터에는 읽을 수 있는 텍스트가 없어요",
   "controls.restore": "복원",
   "sourceBrowser.theSource": "소스",
+  "sourceBrowser.noNewCookies": "{source}에서 새 쿠키를 받지 못해 브라우저 확인이 아직 필요합니다.",
+  "sourceBrowser.verifyRetry": "브라우저 창에서 확인을 완료하세요. 창을 닫으면 Grimoire가 다시 시도합니다.",
+  "sourceBrowser.verifyTitle": "{source} 확인",
+  "sourceBrowser.verifyInBrowser": "브라우저에서 확인",
   "webMenu.title": "웹사이트 및 로그인",
   "webMenu.website": "{source} 웹사이트",
   "webMenu.logIn": "로그인",
@@ -690,6 +737,7 @@
   "detail.uncategorized": "미분류",
   "detail.rate": "평가",
   "detail.yourRating": "내 평점",
+  "detail.migrateToAnother": "다른 소스로 이전",
   "detail.readMore": "더 보기",
   "detail.chapters": "챕터",
   "detail.chapterFilter": "표시할 챕터",

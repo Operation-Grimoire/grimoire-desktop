@@ -186,6 +186,49 @@
   "quickView.showLess": "Tampilkan lebih sedikit",
   "stats.sourceFallback": "Sumber {id}",
   "stats.chaptersRead": "Bab dibaca",
+  "migrate.toast": "Dipindahkan ke {source}",
+  "migrate.to": "Pindahkan ke {source}",
+  "migrate.action": "Pindahkan",
+  "migrate.searchPlaceholder": "Judul yang dicari",
+  "migrate.otherTitles": "Judul lain novel ini",
+  "migrate.sourceCount": {
+    "other": "{count} sumber"
+  },
+  "migrate.readCount": "{count} dibaca",
+  "migrate.searching": {
+    "other": "Mencari di {count} sumber lagi…"
+  },
+  "migrate.noSources": "Tidak ada sumber lain untuk mencari novel ini. Pasang ekstensi lain atau ubah bahasa konten di Ekstensi.",
+  "migrate.noMatchesHint": "Coba judul lain untuk novel ini.",
+  "migrate.searchFor": "Cari “{title}”",
+  "migrate.failedSources": {
+    "other": "{count} sumber tidak dapat dicari"
+  },
+  "migrate.emptySources": {
+    "other": "{count} sumber tanpa hasil"
+  },
+  "migrate.noMatchesIn": "Tidak ada hasil di {sources}.",
+  "migrate.waiting": "Menunggu browser",
+  "migrate.failure.BROWSER_CHECK": "Perlu pemeriksaan browser",
+  "migrate.failure.TIMEOUT": "Terlalu lama menjawab",
+  "migrate.failure.UNREACHABLE": "Tidak dapat dihubungi",
+  "migrate.failure.NO_CHAPTERS": "Tidak punya bab untuk novel ini",
+  "migrate.failure.FAILED": "Menjawab dengan galat",
+  "migrate.loadFailed": "Tidak dapat memuat novel ini",
+  "migrate.current": "Saat ini",
+  "migrate.new": "Baru",
+  "migrate.nextToRead": "Bacaan berikutnya",
+  "migrate.more": "{count} lebih banyak",
+  "migrate.fewer": "{count} lebih sedikit",
+  "migrate.lost": "{count} tidak akan ikut dipindahkan",
+  "migrate.namesDiffer": "Nama babnya tidak cocok. Ini mungkin novel lain.",
+  "migrate.carryOver": "Ikut dipindahkan",
+  "migrate.carryRead": "Bab yang sudah dibaca",
+  "migrate.carryDetails": "Rating, suntingan, dan setelan membaca",
+  "migrate.oldCopy": "Salinan {source}",
+  "migrate.deleteDownloads": {
+    "other": "Hapus {count} unduhannya"
+  },
   "readAloud.engine": "Mesin ucapan",
   "readAloud.cloudSummary": "Memutar suara cloud yang natural dari ElevenLabs. Memerlukan koneksi jaringan dan ditagih per karakter ke akun Anda.",
   "readAloud.apiKey": "Kunci API",
@@ -212,6 +255,10 @@
   "readAloud.noReadableText": "Bab ini tidak memiliki teks yang bisa dibaca",
   "controls.restore": "Pulihkan",
   "sourceBrowser.theSource": "sumber",
+  "sourceBrowser.noNewCookies": "Tidak ada cookie baru dari {source}, jadi pemeriksaan browser masih diperlukan.",
+  "sourceBrowser.verifyRetry": "Selesaikan pemeriksaan di jendela browser. Grimoire mencoba lagi saat Anda menutupnya.",
+  "sourceBrowser.verifyTitle": "Verifikasi {source}",
+  "sourceBrowser.verifyInBrowser": "Verifikasi di browser",
   "webMenu.title": "Situs web dan masuk",
   "webMenu.website": "Situs web {source}",
   "webMenu.logIn": "Masuk",
@@ -690,6 +737,7 @@
   "detail.uncategorized": "Tanpa kategori",
   "detail.rate": "Beri nilai",
   "detail.yourRating": "Rating Anda",
+  "detail.migrateToAnother": "Pindahkan ke sumber lain",
   "detail.readMore": "Baca selengkapnya",
   "detail.chapters": "Bab",
   "detail.chapterFilter": "Tampilkan bab",

@@ -26,6 +26,8 @@ export interface SourceBrowserSession {
   purpose: SourceBrowserPurpose;
   /** Display name of the source or site, for messages. */
   label: string;
+  /** Whoever opened it repeats its own request once the window closes. */
+  retries?: boolean;
 }
 
 let session: SourceBrowserSession | null = null;
@@ -57,11 +59,12 @@ export async function openSourceBrowser(options: {
   successUrl?: string | null;
   /** Also save the cookies of the pages the window reaches (a browser check on a redirected mirror). */
   followNavigation?: boolean;
+  retries?: boolean;
 }): Promise<void> {
   ensureCloseListener();
   // Set first: a window closed before invoke resolves must still clear this session.
   const previous = session;
-  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label });
+  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label, retries: options.retries });
   try {
     await invoke<void>("open_source_browser", {
       request: {

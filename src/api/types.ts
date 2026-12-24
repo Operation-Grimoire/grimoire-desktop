@@ -499,6 +499,13 @@ export interface NovelDownloads {
   chapters: DownloadChapter[] | null;
 }
 
+/** Why a source gave no answer. A browser check names the page to verify and its site. */
+export interface SourceFailure {
+  kind: "BROWSER_CHECK" | "TIMEOUT" | "UNREACHABLE" | "NO_CHAPTERS" | "FAILED";
+  url: string | null;
+  site: string | null;
+}
+
 export interface MigrationPreview {
   targetSourceId: string;
   targetSourceName: string;
@@ -506,17 +513,37 @@ export interface MigrationPreview {
   targetChapterCount: number;
   sourceReadCount: number;
   matchedReadCount: number;
+  /** When the newest chapter came out; null when the source gives no dates. */
+  sourceUpdatedAt: number | null;
+  targetUpdatedAt: number | null;
+  sourceNextChapter: string | null;
+  targetNextChapter: string | null;
+  /** Where reading starts when nothing is carried over. */
+  targetFirstChapter: string | null;
+  /** The chapter names have next to nothing in common. */
+  namesDiffer: boolean;
+}
+
+export interface MigrationResult {
+  sourceId: string;
+  name: string;
+  failure: SourceFailure | null;
+  novels: Novel[];
 }
 
 export interface MigrationState {
   sourceId: string;
   novelUrl: string;
   query: string;
-  pending: number;
+  /** The sources this novel can move to, whether or not they were asked. */
+  candidates: string[];
+  /** Asked and not answered yet, also when a source is tried again. */
+  searching: string[];
+  /** In the order the sources answered. */
+  results: MigrationResult[];
   previewLoading: boolean;
-  error: string | null;
-  results: { sourceId: string; name: string; error: string | null; novels: Novel[] }[];
   preview: MigrationPreview | null;
+  previewFailure: SourceFailure | null;
 }
 
 export interface ReaderState {

@@ -964,14 +964,7 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             readerTextAlign = entry.readerTextAlign.takeIf { it != ReaderTextAlign.AUTO }
                 ?: old?.readerTextAlign ?: ReaderTextAlign.AUTO,
             chapterSortOrder = entry.chapterSortOrder,
-            overrides = NovelOverrides(
-                title = entry.overrides.title ?: old?.overrides?.title,
-                author = entry.overrides.author ?: old?.overrides?.author,
-                description = entry.overrides.description ?: old?.overrides?.description,
-                status = entry.overrides.status ?: old?.overrides?.status,
-                genres = entry.overrides.genres ?: old?.overrides?.genres,
-                customCoverUrl = entry.overrides.customCoverUrl ?: old?.overrides?.customCoverUrl,
-            ),
+            overrides = entry.overrides.over(old?.overrides ?: NovelOverrides()),
             // A novel this computer already fetched keeps its full list.
             chaptersIncomplete = old == null || old.chapters.isEmpty() || old.chaptersIncomplete,
             // Android's restore merge: a setting on either side stays on.
@@ -1388,12 +1381,75 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             chapters.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
                 val listed = book(novel)?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
                 keys.filter { it.url in listed }.forEach { key ->
-                    val input = if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key)
-                    val binding = prepareStateRecord(key).binding
-                    applyReadingState(ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0), stateRecord(key))
+                    storeCompletion(if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key))
                 }
             }
         }
+    }
+
+    /** One explicit read or unread mark. Callers hold a transaction and know that the chapter exists. */
+    private fun storeCompletion(input: ReadingCompletionInput) {
+        val binding = prepareStateRecord(input.key).binding
+        applyReadingState(ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0), stateRecord(input.key))
+    }
+
+    /**
+     * Stores [move]'s new copy with what it takes over from the current one, and removes that one from the library when
+     * asked: all of it, or nothing. What the new copy already had stays where the current one has nothing to give.
+     */
+    @Synchronized internal fun migrateBook(move: BookMigration, now: Long): SavedBook {
+        require(move.from != move.to && move.novel.url == move.to.url)
+        flush() // Where reading stopped may still wait to be saved.
+        write(invalidatesPositionEligibility = true) {
+            val from = requireNotNull(book(move.from)) { "Novel is no longer stored" }
+            storeBook(move.to, book(move.to), move.novel, move.chapters, now)
+            val stored = requireNotNull(book(move.to))
+            val urls = move.chapters.mapTo(HashSet()) { it.url }
+            val matches = if (move.carryProgress) move.chapterMatches.filterValues { it in urls } else emptyMap()
+            // A hidden novel's new copy stays hidden: the default shelf would show it.
+            val shelf = if (move.carryShelf || !stored.favorite && move.from in hiddenBookKeys()) from.categoryId else null
+            var next = stored.copy(
+                categoryId = shelf ?: stored.categoryId,
+                portableProgress = stored.portableProgress + matches.mapNotNull { (old, new) ->
+                    // The item index counts the old copy's paragraphs; how far through the chapter holds in both.
+                    val progress = from.portableProgress[old]?.copy(index = null, offset = null) ?: return@mapNotNull null
+                    if (progress.fraction > (stored.portableProgress[new]?.fraction ?: 0.0)) new to progress else null
+                },
+            )
+            if (move.carryProgress) {
+                next = next.copy(
+                    lastReadAt = maxOf(from.lastReadAt, stored.lastReadAt),
+                    resumeChapterUrl = from.takeIf { it.isStarted() }?.resumeChapter()?.let { matches[it.url] } ?: stored.resumeChapterUrl,
+                )
+            }
+            if (move.carryDetails) {
+                next = next.copy(
+                    userRating = from.userRating ?: stored.userRating,
+                    alerts = from.alerts or stored.alerts,
+                    readerTextAlign = from.readerTextAlign.takeIf { it != ReaderTextAlign.AUTO } ?: stored.readerTextAlign,
+                    chapterSortOrder = from.chapterSortOrder,
+                    overrides = from.overrides.over(stored.overrides),
+                )
+            }
+            storeMembership(next, true)
+            for ((old, new) in matches) {
+                val key = ChapterKey(move.to, new)
+                // Only what sync may see: reading done in incognito has no row here.
+                chapterProgress(ChapterKey(move.from, old))?.let { fraction ->
+                    if (fraction > (chapterProgress(key) ?: 0.0)) writeSyncedChapterProgress(key, fraction)
+                }
+                if (old in from.readChapters && new !in stored.readChapters) {
+                    val readAt = stateRecord(ChapterKey(move.from, old))?.value?.firstReadAt ?: now
+                    storeCompletion(ReadingCompletionInput.MarkRead(key, readAt))
+                }
+            }
+            val links = nuLinks()
+            links.firstOrNull { it.key == move.from }?.takeIf { links.none { link -> link.key == move.to } }?.let { link ->
+                setSetting("nu_links", encodeNuLinks(mergeNuLinks(links, listOf(link.copy(key = move.to, pkg = move.targetPackage)))))
+            }
+            if (move.removeOriginal) storeMembership(from, false)
+        }
+        return requireNotNull(book(move.to))
     }
     @Synchronized internal fun registerStateWriter(binding: ReadingStateBinding, content: ChapterStorageObservation, document: CanonicalDocument,
         kind: ReadingStateWriterKind, beforeCommit: () -> Unit): ReadingStateSession? {
