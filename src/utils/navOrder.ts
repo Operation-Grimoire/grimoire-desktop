@@ -22,21 +22,20 @@ export interface NavOptions {
 }
 
 /**
- * The sidebar's visible entries, top to bottom, in its three blocks. The sidebar renders this list
- * and Ctrl/Cmd+1–9 count through it, so the two can never disagree.
+ * Every visible sidebar entry, top to bottom; Settings, always last, sits in the footer. The sidebar
+ * renders this list and Ctrl/Cmd+1–9 count through it, so the two can never disagree.
  */
-export function navGroups({ hasDownloads, showNovelUpdates }: NavOptions): Record<"read" | "discover" | "footer", NavView[]> {
-  return {
-    read: ["LIBRARY", "UPDATES", "HISTORY", ...(hasDownloads ? (["DOWNLOADS"] as const) : [])],
-    discover: ["BROWSE", ...(showNovelUpdates ? (["NOVEL_UPDATES"] as const) : []), "EXTENSIONS"],
-    footer: ["SETTINGS"],
-  };
-}
-
-/** Every visible entry in order: the view at index 0 opens with Ctrl/Cmd+1. */
-export function navOrder(options: NavOptions): NavView[] {
-  const { read, discover, footer } = navGroups(options);
-  return [...read, ...discover, ...footer];
+export function navOrder({ hasDownloads, showNovelUpdates }: NavOptions): NavView[] {
+  return [
+    "LIBRARY",
+    "UPDATES",
+    "HISTORY",
+    ...(hasDownloads ? (["DOWNLOADS"] as const) : []),
+    "BROWSE",
+    ...(showNovelUpdates ? (["NOVEL_UPDATES"] as const) : []),
+    "EXTENSIONS",
+    "SETTINGS",
+  ];
 }
 
 /** The view Ctrl/Cmd+[key] opens, or undefined when no entry has that number. */

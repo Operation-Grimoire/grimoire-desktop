@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "暫停記錄閱讀與瀏覽紀錄",
   "nav.incognitoOnTooltip": "本次工作階段不會記錄歷史紀錄",
   "nav.offline": "離線",
-  "nav.groupRead": "閱讀",
-  "nav.groupDiscover": "探索",
   "nav.onlineTitle": "線上 — 按一下改為離線工作",
   "appUpdate.downloading": "下載中…",
   "appUpdate.skipVersion": "略過此版本",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "正在下載章節",
   "tasks.downloadingNew": "正在下載新章節",
   "tasks.updatingLibrary": "正在更新書櫃",
+  "tasks.empty": "沒有任務",
+  "tasks.libraryUpdate": "書櫃更新",
+  "tasks.backup": "備份",
   "tasks.checkedNovels": {
     "other": "已檢查 {count} 本小說"
   },
   "tasks.newChapters": {
     "other": "{count} 個新章節"
   },
+  "tasks.noNewChapters": "沒有新章節",
   "tasks.warnings": {
     "other": "{count} 個警告"
   },
   "tasks.errors": {
     "other": "{count} 個錯誤"
   },
-  "tasks.backupFailed": "備份失敗",
+  "tasks.cancelled": "已取消",
+  "tasks.failed": "失敗",
+  "tasks.novels": {
+    "other": "{count} 本小說"
+  },
   "tasks.chaptersDownloaded": {
     "other": "已下載 {count} 章"
   },

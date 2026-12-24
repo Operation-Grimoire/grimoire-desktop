@@ -51,8 +51,6 @@
   "nav.incognitoOffTooltip": "Pausar o histórico de leitura e navegação",
   "nav.incognitoOnTooltip": "O histórico não está sendo registrado nesta sessão",
   "nav.offline": "Offline",
-  "nav.groupRead": "Ler",
-  "nav.groupDiscover": "Descobrir",
   "nav.onlineTitle": "On-line — clique para trabalhar off-line",
   "appUpdate.downloading": "Baixando…",
   "appUpdate.skipVersion": "Pular esta versão",
@@ -62,6 +60,9 @@
   "tasks.downloadingChapters": "Baixando capítulos",
   "tasks.downloadingNew": "Baixando novos capítulos",
   "tasks.updatingLibrary": "Atualizando biblioteca",
+  "tasks.empty": "Nenhuma tarefa",
+  "tasks.libraryUpdate": "Atualização da biblioteca",
+  "tasks.backup": "Backup",
   "tasks.checkedNovels": {
     "one": "{count} novel verificada",
     "many": "{count} novels verificadas",
@@ -72,6 +73,7 @@
     "many": "{count} novos capítulos",
     "other": "{count} novos capítulos"
   },
+  "tasks.noNewChapters": "Nenhum capítulo novo",
   "tasks.warnings": {
     "one": "{count} aviso",
     "many": "{count} avisos",
@@ -82,7 +84,13 @@
     "many": "{count} erros",
     "other": "{count} erros"
   },
-  "tasks.backupFailed": "Falha no backup",
+  "tasks.cancelled": "Cancelado",
+  "tasks.failed": "Falhou",
+  "tasks.novels": {
+    "one": "{count} novel",
+    "many": "{count} novels",
+    "other": "{count} novels"
+  },
   "tasks.chaptersDownloaded": {
     "one": "{count} capítulo baixado",
     "many": "{count} capítulos baixados",

@@ -53,8 +53,6 @@
   "nav.incognitoOffTooltip": "Wstrzymaj historię czytania i przeglądania",
   "nav.incognitoOnTooltip": "Historia nie jest zapisywana w tej sesji",
   "nav.offline": "Offline",
-  "nav.groupRead": "Czytaj",
-  "nav.groupDiscover": "Odkrywaj",
   "nav.onlineTitle": "Online — kliknij, aby pracować offline",
   "appUpdate.downloading": "Pobieranie…",
   "appUpdate.skipVersion": "Pomiń tę wersję",
@@ -64,6 +62,9 @@
   "tasks.downloadingChapters": "Pobieranie rozdziałów",
   "tasks.downloadingNew": "Pobieranie nowych rozdziałów",
   "tasks.updatingLibrary": "Aktualizowanie biblioteki",
+  "tasks.empty": "Brak zadań",
+  "tasks.libraryUpdate": "Aktualizacja biblioteki",
+  "tasks.backup": "Kopia zapasowa",
   "tasks.checkedNovels": {
     "one": "Sprawdzono {count} powieść",
     "few": "Sprawdzono {count} powieści",
@@ -76,6 +77,7 @@
     "many": "{count} nowych rozdziałów",
     "other": "{count} nowego rozdziału"
   },
+  "tasks.noNewChapters": "Brak nowych rozdziałów",
   "tasks.warnings": {
     "one": "{count} ostrzeżenie",
     "few": "{count} ostrzeżenia",
@@ -88,7 +90,14 @@
     "many": "{count} błędów",
     "other": "{count} błędu"
   },
-  "tasks.backupFailed": "Tworzenie kopii zapasowej nie powiodło się",
+  "tasks.cancelled": "Anulowano",
+  "tasks.failed": "Niepowodzenie",
+  "tasks.novels": {
+    "one": "{count} powieść",
+    "few": "{count} powieści",
+    "many": "{count} powieści",
+    "other": "{count} powieści"
+  },
   "tasks.chaptersDownloaded": {
     "one": "Pobrano {count} rozdział",
     "few": "Pobrano {count} rozdziały",

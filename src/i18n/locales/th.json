@@ -47,8 +47,6 @@
   "nav.incognitoOffTooltip": "หยุดบันทึกประวัติการอ่านและการเรียกดูชั่วคราว",
   "nav.incognitoOnTooltip": "ไม่บันทึกประวัติในเซสชันนี้",
   "nav.offline": "ออฟไลน์",
-  "nav.groupRead": "อ่าน",
-  "nav.groupDiscover": "ค้นพบ",
   "nav.onlineTitle": "ออนไลน์ — คลิกเพื่อทำงานแบบออฟไลน์",
   "appUpdate.downloading": "กำลังดาวน์โหลด…",
   "appUpdate.skipVersion": "ข้ามเวอร์ชันนี้",
@@ -58,19 +56,27 @@
   "tasks.downloadingChapters": "กำลังดาวน์โหลดตอน",
   "tasks.downloadingNew": "กำลังดาวน์โหลดตอนใหม่",
   "tasks.updatingLibrary": "กำลังอัปเดตคลัง",
+  "tasks.empty": "ไม่มีงาน",
+  "tasks.libraryUpdate": "การอัปเดตคลัง",
+  "tasks.backup": "สำรองข้อมูล",
   "tasks.checkedNovels": {
     "other": "ตรวจสอบแล้ว {count} เรื่อง"
   },
   "tasks.newChapters": {
     "other": "ตอนใหม่ {count} ตอน"
   },
+  "tasks.noNewChapters": "ไม่มีตอนใหม่",
   "tasks.warnings": {
     "other": "คำเตือน {count} รายการ"
   },
   "tasks.errors": {
     "other": "ข้อผิดพลาด {count} รายการ"
   },
-  "tasks.backupFailed": "สำรองข้อมูลไม่สำเร็จ",
+  "tasks.cancelled": "ยกเลิกแล้ว",
+  "tasks.failed": "ล้มเหลว",
+  "tasks.novels": {
+    "other": "{count} เรื่อง"
+  },
   "tasks.chaptersDownloaded": {
     "other": "ดาวน์โหลดแล้ว {count} ตอน"
   },

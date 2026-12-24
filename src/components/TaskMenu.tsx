@@ -1,10 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Archive, Download, ListChecks, RefreshCw, Search, X, type LucideIcon } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Archive, Ban, Check, CircleAlert, Download, ListChecks, RefreshCw, Search, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
-import { currentLang, useI18n, type Translate } from "../i18n";
-import { clearTaskLog, useTaskLog, type TaskLogEntry } from "../utils/taskLog";
+import { currentLang, useI18n, type MessageKey, type Translate } from "../i18n";
+import { clearTaskLog, useTaskLog, type TaskKind, type TaskLogEntry, type TaskStatus } from "../utils/taskLog";
 import { DownloadQueuePanel } from "./DownloadQueuePanel";
+import { TaskDetails } from "./TaskDetails";
 import { Button } from "@/components/ui/button";
+import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 
 function finishedAgo(at: number, now: number, t: Translate): string {
@@ -28,6 +31,11 @@ interface RunningTask {
   /** What is being worked on now, one line each. */
   detail?: string[];
   progress?: Progress;
+  cancel?: { label: string; method: string };
+}
+
+function queueShown({ downloadQueue }: ReaderState): boolean {
+  return Boolean(downloadQueue && (downloadQueue.queued > 0 || downloadQueue.failed > 0));
 }
 
 function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
@@ -38,7 +46,8 @@ function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
       id: "download",
       label: t("tasks.downloadingChapters"),
       icon: Download,
-      detail: [download.bookTitle, download.chapterTitle],
+      // The queue under the task names the chapters, with their cancel buttons.
+      detail: queueShown(state) ? undefined : [download.bookTitle, download.chapterTitle],
       progress: download,
     });
   }
@@ -50,6 +59,7 @@ function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
       icon: update.downloading ? Download : RefreshCw,
       detail: update.current ? [update.current] : undefined,
       progress: update.total > 0 ? update : undefined,
+      cancel: { label: t("libraryUpdate.cancel"), method: "cancelLibraryUpdate" },
     });
   }
   const search = state.globalSearch;
@@ -76,9 +86,13 @@ export function TaskMenu({ state, fallbackFocus, compact = false, onOpenDownload
   const { t } = useI18n();
   const tasks = runningTasks(state, t);
   const log = useTaskLog();
+  const [open, setOpen] = useState(false);
   // Idle, the menu stays reachable for the log of finished runs, as Android's Tasks screen does.
-  return tasks.length || log.length ? (
+  // An open one also outlives its last entry, so clearing the log doesn't snatch it away.
+  return tasks.length || log.length || open ? (
     <ActiveTaskMenu
+      open={open}
+      onOpenChange={setOpen}
       tasks={tasks}
       log={log}
       state={state}
@@ -89,7 +103,9 @@ export function TaskMenu({ state, fallbackFocus, compact = false, onOpenDownload
   ) : null;
 }
 
-function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownloads }: {
+function ActiveTaskMenu({ open, onOpenChange, tasks, log, state, fallbackFocus, compact, onOpenDownloads }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   tasks: RunningTask[];
   log: TaskLogEntry[];
   state: ReaderState;
@@ -98,7 +114,6 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
   onOpenDownloads: () => void;
 }) {
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // The panel lives in a portal; keep the last one so unmounting can tell whether it held focus.
@@ -106,7 +121,17 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
   const openRef = useRef(open);
   openRef.current = open;
   const panelId = useId();
+  const focusPanel = () => panel.current?.focus();
   const idle = tasks.length === 0;
+  const queued = queueShown(state);
+  const queue = queued && (
+    <div className="flex flex-col items-start gap-2 *:first:w-full">
+      <DownloadQueuePanel state={state} />
+      <Button size="sm" onClick={() => { onOpenChange(false); onOpenDownloads(); }}>
+        {t("tasks.openDownloads")}
+      </Button>
+    </div>
+  );
   const { label, icon: Icon, progress } = tasks[0] ?? { label: t("tasks.recent"), icon: ListChecks };
 
   useLayoutEffect(() => {
@@ -121,7 +146,7 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
 
   return (
     <div ref={root} className="relative mb-1">
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <button
             ref={trigger}
@@ -176,38 +201,41 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
           side={compact ? "right" : "top"}
           align={compact ? "end" : "start"}
           sideOffset={8}
-          className="flex w-[300px] flex-col overflow-hidden p-0"
+          className="flex max-h-[min(30rem,var(--radix-popover-content-available-height))] w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0"
           onOpenAutoFocus={(event) => {
-            // Focus the panel itself, as before, rather than its first button (Close).
+            // Focus the panel itself, as before, rather than its first button.
             event.preventDefault();
-            panel.current?.focus();
+            focusPanel();
           }}
           tabIndex={-1}
         >
-          <div className="flex items-center justify-between px-3 pt-2 pb-1">
-            <h2 id={`${panelId}-heading`} className="text-body font-semibold text-foreground">{t("tasks.title")}</h2>
-            <PopoverClose
-              aria-label={t("tasks.close")}
-              className="flex size-6 items-center justify-center rounded-control text-muted-foreground transition-colors hover:bg-highlight hover:text-foreground"
-            >
-              <X className="size-3.5" />
+          <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border ps-4 pe-2">
+            <h2 id={`${panelId}-heading`} className="me-auto text-body font-semibold text-foreground">{t("tasks.title")}</h2>
+            {log.length > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => { focusPanel(); clearTaskLog(); }}>
+                {t("tasks.clearLog")}
+              </Button>
+            )}
+            <PopoverClose asChild>
+              <Button variant="ghost" size="icon-sm" aria-label={t("tasks.close")}><X /></Button>
             </PopoverClose>
           </div>
-          <div className="flex max-h-[calc(100vh-13rem)] flex-col gap-4 overflow-y-auto px-3 pb-3">
-            {!idle && (
-              <ul className="flex flex-col gap-3">
-                {tasks.map((task) => <TaskProgress key={task.id} task={task} />)}
+          <div className="min-h-0 divide-y divide-border overflow-y-auto">
+            {(!idle || queued) && (
+              <ul className="flex flex-col gap-4 px-4 py-3">
+                {tasks.map((task) => (
+                  <TaskProgress key={task.id} task={task} onCancel={focusPanel}>
+                    {task.id === "download" && queue}
+                  </TaskProgress>
+                ))}
+                {/* Paused or failed downloads wait here with none running. */}
+                {!state.chapterDownload && queue && <li>{queue}</li>}
               </ul>
             )}
-            {state.downloadQueue && (state.downloadQueue.queued > 0 || state.downloadQueue.failed > 0) && (
-              <div className="flex flex-col items-start gap-2 *:first:w-full">
-                <DownloadQueuePanel state={state} />
-                <Button size="sm" onClick={() => { setOpen(false); onOpenDownloads(); }}>
-                  {t("tasks.openDownloads")}
-                </Button>
-              </div>
+            {log.length > 0 && <TaskLogList log={log} titled={!idle || queued} />}
+            {idle && !queued && log.length === 0 && (
+              <p className="px-4 py-6 text-center text-meta text-muted-foreground">{t("tasks.empty")}</p>
             )}
-            {log.length > 0 && <TaskLogList log={log} />}
           </div>
         </PopoverContent>
       </Popover>
@@ -218,47 +246,105 @@ function ActiveTaskMenu({ tasks, log, state, fallbackFocus, compact, onOpenDownl
 /** Finished runs shown before "Show all". */
 const LOG_PREVIEW = 5;
 
-function TaskLogList({ log }: { log: TaskLogEntry[] }) {
+const KIND_LABEL: Record<TaskKind, MessageKey> = {
+  LIBRARY_UPDATE: "tasks.libraryUpdate",
+  DOWNLOAD: "nav.downloads",
+  BACKUP: "tasks.backup",
+};
+
+const STATUS_ICON: Record<TaskStatus, { icon: LucideIcon; tone: string }> = {
+  ok: { icon: Check, tone: "text-faint" },
+  warning: { icon: TriangleAlert, tone: "text-warn" },
+  error: { icon: CircleAlert, tone: "text-destructive" },
+  cancelled: { icon: Ban, tone: "text-faint" },
+};
+
+/** Finished runs, newest first. [titled] names the list when running tasks are shown above it. */
+export function TaskLogList({ log, titled }: { log: TaskLogEntry[]; titled: boolean }) {
   const { t } = useI18n();
   const [all, setAll] = useState(false);
+  const list = useRef<HTMLUListElement>(null);
   const now = Date.now();
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <h3 className="text-meta font-semibold text-foreground">{t("tasks.recentHeading")}</h3>
-        <Button variant="ghost" size="sm" className="-me-2.5" onClick={clearTaskLog}>
-          {t("tasks.clearLog")}
-        </Button>
-      </div>
-      <ul className="flex flex-col gap-1.5">
-        {(all ? log : log.slice(0, LOG_PREVIEW)).map((entry) => (
-          <li key={entry.id} className="flex items-baseline justify-between gap-3 text-meta">
-            <span className={entry.success ? "text-muted-foreground" : "text-destructive"}>{entry.summary}</span>
-            <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-              {finishedAgo(entry.completedAt, now, t)}
-            </span>
-          </li>
-        ))}
+    <section>
+      {titled && <h3 className="px-4 pt-3 text-meta font-semibold text-foreground">{t("tasks.recentHeading")}</h3>}
+      <ul
+        ref={list}
+        tabIndex={-1}
+        aria-label={t("tasks.recent")}
+        className="divide-y divide-border outline-none"
+      >
+        {(all ? log : log.slice(0, LOG_PREVIEW)).map((entry) => <TaskLogRow key={entry.id} entry={entry} now={now} />)}
       </ul>
       {!all && log.length > LOG_PREVIEW && (
-        <Button variant="ghost" size="sm" className="-ms-2.5 mt-1" onClick={() => setAll(true)}>
-          {t("nu.showAll", { count: log.length })}
-        </Button>
+        <div className="border-t border-border px-1.5 py-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setAll(true);
+              // The button goes away; from the list, arrow keys scroll the rest.
+              list.current?.focus({ preventScroll: true });
+            }}
+          >
+            {t("nu.showAll", { count: log.length })}
+          </Button>
+        </div>
       )}
-    </div>
+    </section>
   );
 }
 
-function TaskProgress({ task }: { task: RunningTask }) {
-  const progress = task.progress;
+function TaskLogRow({ entry, now }: { entry: TaskLogEntry; now: number }) {
+  const { t } = useI18n();
+  const { icon: Icon, tone } = STATUS_ICON[entry.status];
+  const finished = new Date(entry.completedAt);
+  return (
+    // The details name every status but "done", so the icon stays silent.
+    <li className="grid grid-cols-[auto_1fr_auto] items-center gap-x-2.5 gap-y-0.5 px-4 py-2.5">
+      <Icon aria-hidden="true" className={`size-3.5 ${tone}`} />
+      <span className="min-w-0 text-meta font-medium text-foreground">{t(KIND_LABEL[entry.kind])}</span>
+      <time
+        dateTime={finished.toISOString()}
+        title={finished.toLocaleString(currentLang())}
+        className="text-caption tabular-nums text-muted-foreground"
+      >
+        {finishedAgo(entry.completedAt, now, t)}
+      </time>
+      <div className="col-span-2 col-start-2 text-meta text-muted-foreground">
+        <TaskDetails status={entry.status} counts={entry.counts} />
+      </div>
+    </li>
+  );
+}
+
+function TaskProgress({ task, onCancel, children }: {
+  task: RunningTask;
+  onCancel: () => void;
+  children?: ReactNode;
+}) {
+  const { progress, cancel } = task;
   return (
     <li className="space-y-1.5">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-meta font-medium text-foreground">{task.label}</span>
+      <div className="flex min-h-7 items-center gap-2">
+        <span className="me-auto text-meta font-medium text-foreground">{task.label}</span>
         {progress && (
           <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
             {progress.done}/{progress.total}
           </span>
+        )}
+        {cancel && (
+          <IconButton
+            size="sm"
+            label={cancel.label}
+            className="-me-2"
+            onClick={() => {
+              onCancel();
+              void rpc(cancel.method);
+            }}
+          >
+            <X />
+          </IconButton>
         )}
       </div>
       {task.detail?.map((line) => (
@@ -267,6 +353,7 @@ function TaskProgress({ task }: { task: RunningTask }) {
         </p>
       ))}
       <ProgressBar label={task.label} progress={progress} />
+      {children && <div className="pt-1.5">{children}</div>}
     </li>
   );
 }
