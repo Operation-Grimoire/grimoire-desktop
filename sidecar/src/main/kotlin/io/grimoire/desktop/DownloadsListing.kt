@@ -34,10 +34,11 @@ data class DownloadTarget(val novel: NovelKey, val chapterUrls: Set<String>? = n
 }
 
 /**
- * Every novel with a saved, running, waiting or failed chapter, as Android's Downloads screen lists them: novels
- * in progress first, in the order their chapters will download, then the rest as they were added. A chapter is
- * listed once; its queue entry wins over its saved text. Only [opened] novels carry their chapters, so a library
- * with thousands of saved chapters stays cheap to publish while downloads run.
+ * Every novel of a source with a saved, running, waiting or failed chapter: novels in progress first, in the order
+ * their chapters will download, then the rest as they were added. Imported books are not listed: their chapters
+ * come from their file, so none was downloaded and none can be deleted. A chapter is listed once; its queue entry
+ * wins over its saved text. Only [opened] novels carry their chapters, so a library with thousands of saved
+ * chapters stays cheap to publish while downloads run.
  *
  * [known] are books already read from the store; a novel outside it, such as one removed from the library with its
  * downloads kept, is read here.

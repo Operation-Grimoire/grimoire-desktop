@@ -129,6 +129,8 @@
   "library.displayBadges": "表示とバッジ",
   "library.unreadBadge": "未読バッジ",
   "library.tabsTotals": "タブと合計",
+  "library.alreadyAdded": "すでにライブラリにあります",
+  "library.progressKept": "読書の進捗はそのまま残ります。",
   "library.noMatches": "一致する本はありません",
   "library.resumeReading": "続きを読む",
   "library.openDetails": "詳細を開く",

@@ -129,6 +129,8 @@
   "library.displayBadges": "Görünüm ve rozetler",
   "library.unreadBadge": "Okunmamış rozeti",
   "library.tabsTotals": "Sekmeler ve toplamlar",
+  "library.alreadyAdded": "Zaten kitaplığınızda",
+  "library.progressKept": "Okuma ilerlemeniz korunur.",
   "library.noMatches": "Eşleşen kitap yok",
   "library.resumeReading": "Okumaya devam et",
   "library.openDetails": "Ayrıntıları aç",

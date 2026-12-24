@@ -2635,10 +2635,12 @@ class ReaderModel(
         pendingBook = null
         mutable.update { it.copy(bookImportPreview = null) }
         val imported = parseLocalBook(path)
-        requireVisible(NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url))
+        val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, imported.novel.url)
+        requireVisible(key)
         pendingBook = imported
         mutable.update { it.copy(bookImportPreview = BookImportPreview(
-            imported.novel.title, imported.novel.author, imported.chapters.size)) }
+            imported.novel.title, imported.novel.author, imported.chapters.size,
+            inLibrary = library.book(key)?.favorite == true)) }
     }
 
     fun cancelBookImport() = operate {

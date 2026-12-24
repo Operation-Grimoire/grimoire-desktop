@@ -129,6 +129,8 @@
   "library.displayBadges": "Widok i plakietki",
   "library.unreadBadge": "Plakietka nieprzeczytanych",
   "library.tabsTotals": "Karty i sumy",
+  "library.alreadyAdded": "Już w Twojej bibliotece",
+  "library.progressKept": "Twój postęp czytania zostanie zachowany.",
   "library.noMatches": "Brak pasujących książek",
   "library.resumeReading": "Wznów czytanie",
   "library.openDetails": "Otwórz szczegóły",

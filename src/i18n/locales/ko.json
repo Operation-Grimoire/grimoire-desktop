@@ -516,6 +516,8 @@
   "library.hiddenInAll": "“전체” 탭에 숨긴 항목 표시",
   "library.lockedInTotals": "잠긴 챕터를 합계에 포함",
   "library.addToLibrary": "서재에 추가",
+  "library.alreadyAdded": "이미 서재에 있어요",
+  "library.progressKept": "읽기 진행 상황은 그대로 유지돼요.",
   "library.emptyTitle": "서재가 비어 있어요",
   "library.browseSources": "소스 탐색",
   "library.noMatches": "일치하는 책이 없습니다",

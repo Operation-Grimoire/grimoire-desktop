@@ -903,9 +903,9 @@ export function LibraryView({
       )}
 
       {preview && (
-        <ConfirmDialog title={t("library.importBook")}
-          message={`${preview.title}${preview.author ? ` ${t("library.byAuthor", { author: preview.author })}` : ""} (${t("common.chapterCount", { count: preview.chapterCount })})`}
-          confirmLabel={t("library.addToLibrary")} tone="accent"
+        <ConfirmDialog title={t(preview.inLibrary ? "library.alreadyAdded" : "library.importBook")}
+          message={`${preview.title}${preview.author ? ` ${t("library.byAuthor", { author: preview.author })}` : ""} (${t("common.chapterCount", { count: preview.chapterCount })})${preview.inLibrary ? `\n${t("library.progressKept")}` : ""}`}
+          confirmLabel={t(preview.inLibrary ? "bookLocker.openFile" : "library.addToLibrary")} tone="accent"
           onCancel={() => void rpc("cancelBookImport")}
           onConfirm={() => void rpc("confirmBookImport")} />
       )}

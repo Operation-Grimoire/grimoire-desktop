@@ -516,6 +516,8 @@
   "library.hiddenInAll": "在「全部」分頁中顯示隱藏項目",
   "library.lockedInTotals": "將鎖定章節計入總數",
   "library.addToLibrary": "加入書櫃",
+  "library.alreadyAdded": "已在你的書櫃中",
+  "library.progressKept": "你的閱讀進度會保留。",
   "library.emptyTitle": "你的書櫃是空的",
   "library.browseSources": "瀏覽來源",
   "library.noMatches": "沒有符合的書",

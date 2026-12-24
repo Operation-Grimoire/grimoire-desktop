@@ -129,3 +129,23 @@ test("the novel page files use logical sides so RTL mirrors", () => {
     assert.deepEqual(physical.map((m) => m[0]), [], `${file} uses physical left/right utilities`);
   }
 });
+
+test("an imported book's cover data never shows as the custom cover's placeholder", () => {
+  const view = read("src/views/BookDetailView.tsx");
+  const [, condition] = view.match(/placeholder=\{(.*) \? book\.sourceNovel\.thumbnailUrl! : "https:\/\/…"\}/) ?? [];
+  assert.ok(condition, "the placeholder must be guarded");
+  const shown = (thumbnailUrl) => new Function("book", `return ${condition}`)({ sourceNovel: { thumbnailUrl } });
+  assert.equal(shown("https://covers.example/1.jpg"), true);
+  assert.equal(shown("data:image/png;base64,iVBORw0KGgo="), false);
+  assert.equal(shown(null), false);
+});
+
+test("importing a file that is in the library already says so and offers to open the book", () => {
+  const library = read("src/views/LibraryView.tsx");
+  assert.match(library, /preview\.inLibrary \? "library\.alreadyAdded" : "library\.importBook"/);
+  assert.match(library, /preview\.inLibrary \? "bookLocker\.openFile" : "library\.addToLibrary"/);
+  for (const file of readdirSync(new URL("../src/i18n/locales", import.meta.url))) {
+    const catalog = JSON.parse(read(`src/i18n/locales/${file}`));
+    for (const key of ["library.alreadyAdded", "library.progressKept", "bookLocker.openFile"]) assert.ok(catalog[key]?.trim(), `${file}: ${key}`);
+  }
+});

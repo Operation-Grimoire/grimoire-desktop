@@ -516,6 +516,8 @@
   "library.hiddenInAll": "在“全部”标签中显示隐藏内容",
   "library.lockedInTotals": "总数中包含锁定章节",
   "library.addToLibrary": "添加到书库",
+  "library.alreadyAdded": "已在你的书库中",
+  "library.progressKept": "你的阅读进度会保留。",
   "library.emptyTitle": "书库还是空的",
   "library.browseSources": "浏览书源",
   "library.noMatches": "没有匹配的书",

@@ -528,6 +528,8 @@
   "library.hiddenInAll": "Gizlileri “Tümü” sekmesinde göster",
   "library.lockedInTotals": "Kilitli bölümleri toplama dahil et",
   "library.addToLibrary": "Kitaplığa ekle",
+  "library.alreadyAdded": "Zaten kitaplığınızda",
+  "library.progressKept": "Okuma ilerlemeniz korunur.",
   "library.emptyTitle": "Kitaplığınız boş",
   "library.browseSources": "Kaynaklara göz at",
   "library.noMatches": "Eşleşen kitap yok",

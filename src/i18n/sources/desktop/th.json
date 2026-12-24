@@ -129,6 +129,8 @@
   "library.displayBadges": "การแสดงผลและป้าย",
   "library.unreadBadge": "ป้ายยังไม่อ่าน",
   "library.tabsTotals": "แท็บและยอดรวม",
+  "library.alreadyAdded": "มีอยู่ในคลังของคุณแล้ว",
+  "library.progressKept": "ความคืบหน้าการอ่านของคุณจะยังอยู่",
   "library.noMatches": "ไม่มีหนังสือที่ตรงกัน",
   "library.resumeReading": "อ่านต่อ",
   "library.openDetails": "เปิดรายละเอียด",

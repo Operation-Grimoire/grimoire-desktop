@@ -668,10 +668,12 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
             if (stored != null) {
                 upgradeNumberedChapters(stored, imported)
                 val old = checkNotNull(book(key))
+                // A book imported before the description was read takes it now.
+                val novel = if (old.novel.description.isNullOrBlank()) old.novel.copy(description = imported.novel.description) else old.novel
                 if (!old.favorite) {
                     val catId = old.categoryId ?: defaultCategoryId()
-                    db.putBook(old.copy(favorite = true, addedAt = now, categoryId = catId))
-                }
+                    db.putBook(old.copy(novel = novel, favorite = true, addedAt = now, categoryId = catId))
+                } else if (novel != old.novel) db.putBook(old.copy(novel = novel))
                 return@write
             }
             val chapters = imported.chapterList()
@@ -1518,15 +1520,15 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
         ) { it.getString(1) to QueuedDownloadStatus.valueOf(it.getString(2)) }.toMap()
     }
 
-    /** Novels holding a saved, waiting or failed chapter, in the order they were added. */
+    /** Novels of a source holding a saved, waiting or failed chapter, in the order they were added. */
     @Synchronized internal fun novelsWithDownloads(includeHidden: Boolean): List<NovelKey> {
         if (closed) return emptyList()
         database.verifyMarker()
         val hidden = if (includeHidden) emptySet() else hiddenBookKeys()
-        return db.query("""SELECT b.source_id,b.novel_url FROM books b WHERE
-            EXISTS(SELECT 1 FROM contents c WHERE c.source_id=b.source_id AND c.novel_url=b.novel_url AND c.has_content=1) OR
-            EXISTS(SELECT 1 FROM download_queue q WHERE q.source_id=b.source_id AND q.novel_url=b.novel_url AND q.status<>'SAVED')
-            ORDER BY b.rowid""") { NovelKey(it.getLong(1), it.getString(2)) }.filterNot { it in hidden }
+        return db.query("""SELECT b.source_id,b.novel_url FROM books b WHERE b.source_id<>? AND
+            (EXISTS(SELECT 1 FROM contents c WHERE c.source_id=b.source_id AND c.novel_url=b.novel_url AND c.has_content=1) OR
+            EXISTS(SELECT 1 FROM download_queue q WHERE q.source_id=b.source_id AND q.novel_url=b.novel_url AND q.status<>'SAVED'))
+            ORDER BY b.rowid""", ANDROID_LOCAL_SOURCE_ID) { NovelKey(it.getLong(1), it.getString(2)) }.filterNot { it in hidden }
     }
 
     /** What the queue holds of each novel, counted without reading its rows. */

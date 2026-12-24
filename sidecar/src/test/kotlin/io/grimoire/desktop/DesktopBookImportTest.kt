@@ -7,6 +7,7 @@ import io.grimoire.reading.NovelKey
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -234,5 +235,136 @@ class DesktopBookImportTest {
         assertTrue(Files.size(file) < 1024 * 1024)
         val failure = assertThrows(IllegalArgumentException::class.java) { parseLocalBook(file) }
         assertEquals("Unpacked book content exceeds 32 MB", failure.message)
+    }
+
+    private fun txtParagraphs(text: String): List<Pair<String, List<String>>> {
+        val path = temp.newFolder().toPath().resolve("My story.txt")
+        Files.writeString(path, text)
+        return parseLocalBook(path).chapters.map { it.title to it.content.map { page -> (page as PageContent.Text).text } }
+    }
+
+    @Test
+    fun txtLinesAreParagraphsWhenNoBlankLineSeparatesThem() {
+        val expected = listOf(
+            "Chapter 1" to listOf("The lantern flickered.", "Nobody spoke."),
+            "Chapter 2" to listOf("The courtyard opened.", "Rain fell."),
+        )
+        assertEquals(expected, txtParagraphs("Chapter 1\nThe lantern flickered.\nNobody spoke.\nChapter 2\nThe courtyard opened.\nRain fell.\n"))
+        // Blank lines only around the headings, Windows line ends and a byte-order mark.
+        assertEquals(expected, txtParagraphs(
+            "\uFEFFChapter 1\r\n\r\nThe lantern flickered.\r\nNobody spoke.\r\n\r\nChapter 2\r\n\r\nThe courtyard opened.\r\nRain fell.\r\n"))
+        assertEquals(listOf("My story" to listOf("One.", "Two.")), txtParagraphs("One.\nTwo."))
+    }
+
+    @Test
+    fun txtKeepsLineBreaksInsideParagraphsThatBlankLinesSeparate() {
+        assertEquals(
+            listOf("Chapter 1" to listOf("The lantern\nflickered.", "Nobody spoke."), "Chapter 2" to listOf("One hard-wrapped\nparagraph.")),
+            txtParagraphs("Chapter 1\n\nThe lantern\nflickered.\n\nNobody spoke.\n\nChapter 2\n\nOne hard-wrapped\nparagraph.\n"),
+        )
+    }
+
+    @Test
+    fun aSceneBreakOrATitlePageDoesNotMergeTheLinesOfTheOtherChapters() {
+        val book = txtParagraphs("My story\n\nby Someone\n\nChapter 1\nOne.\nTwo.\n\nThree.\nChapter 2\nFour.\nFive.\nChapter 3\nSix.\nSeven.\n")
+        assertEquals(listOf(
+            // Text before the first heading is named after the file, as on Android.
+            "My story" to listOf("My story", "by Someone"),
+            "Chapter 1" to listOf("One.", "Two.", "Three."),
+            "Chapter 2" to listOf("Four.", "Five."),
+            "Chapter 3" to listOf("Six.", "Seven."),
+        ), book)
+    }
+
+    private fun epub(name: String, metadata: String) = temp.newFolder().toPath().resolve(name).also { path ->
+        ZipOutputStream(Files.newOutputStream(path)).use { zip ->
+            zip.entry("META-INF/container.xml", """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""".toByteArray())
+            zip.entry("book.opf", """<package xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:title>Gate</dc:title>$metadata</metadata>
+                <manifest><item id="c" href="c.xhtml"/></manifest><spine><itemref idref="c"/></spine></package>""".toByteArray())
+            zip.entry("c.xhtml", "<p>Text</p>".toByteArray())
+        }
+    }
+
+    @Test
+    fun epubDescriptionBecomesThePlainTextSynopsis() {
+        fun description(markup: String) = parseLocalBook(epub("Gate.epub", "<dc:description>$markup</dc:description>")).novel.description
+        assertEquals("A door opens & a cat walks in.", description("\n   A door   opens &amp; a\n   cat walks in.  "))
+        assertEquals("First.\n\nSecond.", description("First.\n\n   Second."))
+        val html = "<div><p>A <b>door</b>&nbsp;opens.<br/>It creaks &amp;amp; groans.</p>\n<p>The end<br><br>Or not.</p><script>x()</script></div>"
+        val plain = "A door opens.\nIt creaks & groans.\n\nThe end\n\nOr not."
+        assertEquals("escaped HTML", plain, description(html.replace("&nbsp;", "&#160;").replace("&amp;amp;", "&amp;").replace("&", "&amp;").replace("<", "&lt;")))
+        assertEquals("CDATA", plain, description("<![CDATA[${html.replace("&amp;amp;", "&amp;")}]]>"))
+        assertEquals("elements", "A door opens.\n\nThe end.", description("<p>A <b>door</b> opens.</p><p>The end.</p>"))
+        assertNull(description("&lt;p&gt; &lt;/p&gt;"))
+        assertNull(parseLocalBook(epub("Plain.epub", "")).novel.description)
+    }
+
+    @Test
+    fun importingAgainFillsInAMissingSynopsisOnly() {
+        val parsed = parseLocalBook(epub("Gate.epub", "<dc:description>A door opens.</dc:description>"))
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            // As a version that did not read descriptions stored it.
+            val old = library.importLocalBook(ImportedBook(parsed.novel.copy(description = null), parsed.chapters, parsed.format, parsed.sha256,
+                parsed.original, parsed.numbering), 1L)
+            assertNull(old.novel.description)
+            val again = library.importLocalBook(parsed, 2L)
+            assertEquals(old.copy(novel = old.novel.copy(description = "A door opens.")), again)
+        }
+    }
+
+    @Test
+    fun aDamagedEpubSaysSoInPlainWords() {
+        val good = Files.readAllBytes(epub("Gate.epub", ""))
+        val notAnEpub = ByteArrayOutputStream().also { bytes -> ZipOutputStream(bytes).use { it.entry("notes.txt", "Hi".toByteArray()) } }.toByteArray()
+        val damaged = mapOf(
+            "text" to "This is not an archive".toByteArray(),
+            "cut short" to good.copyOf(good.size / 2),
+            "broken inside" to good.copyOf().also { it.fill(0x7F, 60, 110) },
+            "another archive" to notAnEpub,
+        )
+        for ((case, bytes) in damaged) {
+            val path = temp.newFolder().toPath().resolve("Broken.epub")
+            Files.write(path, bytes)
+            val failure = assertThrows(case, IllegalArgumentException::class.java) { parseLocalBook(path) }
+            assertEquals(case, "This EPUB file is damaged or not a valid archive", failure.message)
+        }
+        // What the import shows is that message.
+        runBlocking {
+            val path = temp.newFolder().toPath().resolve("Broken.epub")
+            Files.write(path, damaged.getValue("text"))
+            LocalLibrary(temp.newFolder().toPath()).use { library ->
+                val model = desktopReaderModel(library, "test", AtomicBoolean(false))
+                try {
+                    model.prepareBookImport(path)
+                    val state = withTimeout(5_000) { model.state.first { !it.busy } }
+                    assertEquals("This EPUB file is damaged or not a valid archive", state.error)
+                    assertNull(state.bookImportPreview)
+                } finally {
+                    model.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun theImportPreviewSaysWhenTheFileIsInTheLibrary() = runBlocking {
+        val path = epub("Gate.epub", "")
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val model = desktopReaderModel(library, "test", AtomicBoolean(false))
+            suspend fun preview(): JSONObject {
+                model.prepareBookImport(path)
+                return withTimeout(5_000) { model.state.first { !it.busy } }.toJson { false }.getJSONObject("bookImportPreview")
+            }
+            try {
+                assertFalse(preview().getBoolean("inLibrary"))
+                model.confirmBookImport()
+                val book = withTimeout(5_000) { model.state.first { !it.busy } }.book!!
+                assertTrue(preview().getBoolean("inLibrary"))
+                library.favorite(book.key, false)
+                assertFalse("a removed book is added again", preview().getBoolean("inLibrary"))
+            } finally {
+                model.close()
+            }
+        }
     }
 }

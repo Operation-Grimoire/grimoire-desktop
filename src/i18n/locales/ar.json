@@ -576,6 +576,8 @@
   "library.hiddenInAll": "إظهار المخفية في علامة التبويب «الكل»",
   "library.lockedInTotals": "تضمين الفصول المقفلة في الإجماليات",
   "library.addToLibrary": "إضافة إلى المكتبة",
+  "library.alreadyAdded": "موجود بالفعل في مكتبتك",
+  "library.progressKept": "سيبقى تقدم قراءتك محفوظًا.",
   "library.emptyTitle": "مكتبتك فارغة",
   "library.browseSources": "تصفّح المصادر",
   "library.noMatches": "لا توجد كتب مطابقة",

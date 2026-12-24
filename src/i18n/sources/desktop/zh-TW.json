@@ -129,6 +129,8 @@
   "library.displayBadges": "顯示與標記",
   "library.unreadBadge": "未讀標記",
   "library.tabsTotals": "分頁與總數",
+  "library.alreadyAdded": "已在你的書櫃中",
+  "library.progressKept": "你的閱讀進度會保留。",
   "library.noMatches": "沒有符合的書",
   "library.resumeReading": "繼續閱讀",
   "library.openDetails": "開啟詳細資料",

@@ -35,7 +35,6 @@ import {
   countByState,
   downloadRows,
   filterDownloads,
-  isImported,
   isSelected,
   nextFilter,
   novelKey,
@@ -43,6 +42,7 @@ import {
   novelsToOpen,
   selectRange,
   selectionTargets,
+  sourceDownloads,
   summarizeSelection,
   toggleAll,
   toggleChapter,
@@ -98,7 +98,7 @@ const send = (method: string, params: Record<string, unknown> = {}) => void rpc(
 export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; coverBaseUrl: string | null }) {
   const { t } = useI18n();
   const queue = state.downloadQueue;
-  const novels = useMemo(() => state.downloads ?? [], [state.downloads]);
+  const novels = useMemo(() => sourceDownloads(state.downloads ?? []), [state.downloads]);
   const [filter, setFilter] = useState<DownloadFilter>(remembered.filter);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(remembered.expanded);
   const [selecting, setSelecting] = useState(false);
@@ -194,7 +194,7 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
   };
 
   const pending = queue.queued + queue.failed;
-  const { DOWNLOADING: downloading, QUEUED: queued, FAILED: failed } = summary.counts;
+  const { DOWNLOADING: downloading, QUEUED: queued, DOWNLOADED: downloaded, FAILED: failed } = summary.counts;
 
   return (
     <div className="flex h-full flex-col">
@@ -357,12 +357,12 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
                   </Button>
                 </>
               )}
-              {summary.deletable > 0 && (
+              {downloaded > 0 && (
                 <Button
                   variant="ghost"
                   className="text-destructive hover:bg-destructive-soft hover:text-destructive"
                   onClick={() =>
-                    setConfirmDelete({ count: summary.deletable, targets: selectionTargets(selection, shown, ["DOWNLOADED"]) })
+                    setConfirmDelete({ count: downloaded, targets: selectionTargets(selection, shown, ["DOWNLOADED"]) })
                   }
                 >
                   {t("common.delete")}
@@ -571,7 +571,7 @@ function ChapterRow({
                 <X />
               </IconButton>
             )}
-            {chapter.state === "DOWNLOADED" && !isImported(novel) && (
+            {chapter.state === "DOWNLOADED" && (
               <IconButton size="sm" label={t("downloads.deleteNamed", { title })} tooltip={t("detail.deleteDownload")} onClick={() => onDelete(target)}>
                 <Trash2 />
               </IconButton>

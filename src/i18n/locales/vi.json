@@ -516,6 +516,8 @@
   "library.hiddenInAll": "Hiện mục ẩn trong tab “Tất cả”",
   "library.lockedInTotals": "Tính cả chương bị khóa vào tổng",
   "library.addToLibrary": "Thêm vào thư viện",
+  "library.alreadyAdded": "Đã có trong thư viện của bạn",
+  "library.progressKept": "Tiến độ đọc của bạn được giữ nguyên.",
   "library.emptyTitle": "Thư viện của bạn đang trống",
   "library.browseSources": "Duyệt nguồn",
   "library.noMatches": "Không có sách phù hợp",

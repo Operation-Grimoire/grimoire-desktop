@@ -540,6 +540,8 @@
   "library.hiddenInAll": "Mostrar ocultas na aba “Todas”",
   "library.lockedInTotals": "Incluir capítulos bloqueados nos totais",
   "library.addToLibrary": "Adicionar à biblioteca",
+  "library.alreadyAdded": "Já está na sua biblioteca",
+  "library.progressKept": "Seu progresso de leitura é mantido.",
   "library.emptyTitle": "Sua biblioteca está vazia",
   "library.browseSources": "Explorar fontes",
   "library.noMatches": "Nenhum livro correspondente",

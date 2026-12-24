@@ -552,6 +552,8 @@
   "library.hiddenInAll": "Показывать скрытые во вкладке «Все»",
   "library.lockedInTotals": "Учитывать закрытые главы в итогах",
   "library.addToLibrary": "Добавить в библиотеку",
+  "library.alreadyAdded": "Уже в вашей библиотеке",
+  "library.progressKept": "Ваш прогресс чтения сохранится.",
   "library.emptyTitle": "Ваша библиотека пуста",
   "library.browseSources": "Обзор источников",
   "library.noMatches": "Нет подходящих книг",
