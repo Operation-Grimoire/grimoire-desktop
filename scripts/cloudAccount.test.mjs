@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { en } from "../src/i18n/en.ts";
 import { tEnglish } from "../src/i18n/runtime.ts";
-import { cloudPlanLimit, cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
+import { cloudAlerts, cloudPlanLimit, cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
 
 test("account status distinguishes browser, offline, blocked, failed and successful sync", () => {
   const status = (fields, offline = false) => cloudStatus(fields, offline, "en-US", tEnglish);
@@ -16,17 +16,27 @@ test("account status distinguishes browser, offline, blocked, failed and success
   assert.equal(status(active), en["cloud.syncing"]);
   assert.equal(status(active, true), en["nav.offline"]);
   assert.equal(status({ ...active, accountMismatch: {} }), en["cloud.mismatch"]);
-  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" }), en["cloud.quota"]);
-  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "novels" }), en["cloud.quota"]);
-  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "device_limit" }), en["cloud.deviceLimit"]);
-  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "devices" }), en["cloud.deviceLimit"]);
-  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "book_storage" }), en["cloud.bookStorageLimit"]);
+  // What went wrong is an alert of its own; the status says when sync last worked, if it ever did.
+  assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" }), en["cloud.notSyncing"]);
+  assert.match(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
   assert.match(status({ ...active, syncStatus: "synced", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
-  assert.match(status({ ...active, rejected: 4 }), /4/);
   assert.equal(status({ ...active, syncStatus: "off", error: "clear" }), en["cloud.notSyncing"]);
-  // The session ends when the account is being deleted, and the status still says why.
-  assert.equal(status({ syncStatus: "off", syncError: "ACCOUNT_DELETING" }), en["cloud.deleting"]);
   assert.equal(status({ ...active, syncStatus: "waiting" }), en["cloud.waitingSync"]);
+});
+
+test("each account failure is said once, in an alert", () => {
+  const titles = (fields, offline = false) => cloudAlerts(fields, offline, tEnglish).map((alert) => alert.title);
+  const active = { email: "reader@example.org", syncStatus: "failed", syncError: "QUOTA_EXCEEDED" };
+  assert.deepEqual(titles(active), [en["cloud.quota"]]);
+  assert.deepEqual(titles({ ...active, syncQuotaCode: "novels" }), [en["cloud.quota"]]);
+  assert.deepEqual(titles({ ...active, syncQuotaCode: "device_limit" }), [en["cloud.deviceLimit"]]);
+  assert.deepEqual(titles({ ...active, syncQuotaCode: "devices" }), [en["cloud.deviceLimit"]]);
+  assert.deepEqual(titles({ ...active, syncQuotaCode: "book_storage" }), [en["bookLocker.full"]]);
+  assert.deepEqual(titles({ ...active, syncError: "SIGNED_OUT" }), [en["cloud.refused"]]);
+  assert.match(titles({ email: "reader@example.org", syncStatus: "synced", rejected: 4 })[0], /4/);
+  assert.deepEqual(titles(active, true), []);
+  // The session ends when the account is being deleted, and the alert still says why.
+  assert.deepEqual(titles({ syncStatus: "off", syncError: "ACCOUNT_DELETING" }), [en["cloud.deleting"]]);
 });
 
 test("cloudPlanLimit recognizes device_limit and book_storage only when online and failed with QUOTA_EXCEEDED", () => {
@@ -65,7 +75,6 @@ test("CloudAccountSection renders dedicated alerts and Manage account CTA for de
   assert.ok(deviceLimitHtml.includes(en["cloud.deviceLimit"]));
   assert.ok(deviceLimitHtml.includes(en["cloud.deviceLimitBody"].replace(/'/g, "&#x27;")));
   assert.ok(deviceLimitHtml.includes(en["cloud.manage"]));
-  assert.doesNotMatch(deviceLimitHtml, /role="status"/);
 
   const genericQuotaHtml = render({
     email: "reader@example.org",
@@ -74,7 +83,7 @@ test("CloudAccountSection renders dedicated alerts and Manage account CTA for de
     syncStatus: "failed",
     syncError: "QUOTA_EXCEEDED",
   });
-  assert.match(genericQuotaHtml, /role="status"/);
+  assert.match(genericQuotaHtml, /role="alert"/);
   assert.ok(genericQuotaHtml.includes(en["cloud.quota"]));
   assert.ok(genericQuotaHtml.includes(en["cloud.manage"]));
 

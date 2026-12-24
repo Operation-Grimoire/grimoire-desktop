@@ -16,11 +16,13 @@ test("progress has no value without a chapter to count, so 0/0 never shows", () 
 });
 
 test("progress follows the locked-chapters setting and stops at 100%", () => {
-  assert.deepEqual(progressOf(counts({ totalChapters: 3278, readCount: 2085 }), false), { read: 2085, total: 3278, percent: 64 });
+  assert.deepEqual(progressOf(counts({ totalChapters: 3278, readCount: 2085 }), false), { read: 2085, total: 3278, percent: 63 });
   const locked = counts({ totalChapters: 548, readCount: 40, lockedCount: 60 });
   assert.deepEqual(progressOf(locked, false), { read: 40, total: 488, percent: 8 });
   assert.deepEqual(progressOf(locked, true), { read: 40, total: 548, percent: 7 });
   assert.equal(progressOf(counts({ totalChapters: 10, readCount: 10, lockedCount: 2 }), false).percent, 100);
+  // One chapter short is not finished.
+  assert.equal(progressOf(counts({ totalChapters: 1009, readCount: 1008 }), false).percent, 99);
 });
 
 let n = 0;
@@ -86,7 +88,7 @@ test("list rows keep the same columns whatever values a book has", async (t) => 
   assert.deepEqual(columns(rows.Cloud), columns(rows.Everything));
 
   const everything = text(rows.Everything);
-  for (const shown of ["1,187", "2,085 / 3,278", "64%", "1,193"]) assert.ok(everything.includes(shown), `${shown} in ${everything}`);
+  for (const shown of ["1,187", "2,085 / 3,278", "63%", "1,193"]) assert.ok(everything.includes(shown), `${shown} in ${everything}`);
   assert.match(text(rows.Locked), /Author 60 .*40 \/ 488 8% Unread 448$/);
 });
 

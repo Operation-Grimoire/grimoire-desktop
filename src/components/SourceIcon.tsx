@@ -15,10 +15,16 @@ export function useSourceIcons(rows: ReaderState["extensionRows"], coverBaseUrl:
   );
 }
 
+const SHAPES = {
+  sm: "size-5 rounded-[5px] text-caption",
+  md: "size-8 rounded-control text-body",
+  lg: "size-9 rounded-control text-body",
+};
+
 /** A source's icon, or the first letter of its name when it has none. */
-export function SourceIcon({ name, src, size = "sm" }: { name: string; src: string | null; size?: "sm" | "md" }) {
+export function SourceIcon({ name, src, size = "sm" }: { name: string; src: string | null; size?: keyof typeof SHAPES }) {
   const [failed, setFailed] = useState<string | null>(null);
-  const shape = size === "md" ? "size-8 rounded-control text-body" : "size-5 rounded-[5px] text-caption";
+  const shape = SHAPES[size];
   if (src && failed !== src) {
     return <img src={src} alt="" onError={() => setFailed(src)} className={cn("shrink-0 object-cover", shape)} />;
   }

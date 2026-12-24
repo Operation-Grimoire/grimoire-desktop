@@ -2,7 +2,7 @@ import type { ComponentProps } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cva } from "class-variance-authority";
 import { X } from "lucide-react";
-import { overlayClass } from "@/components/ui/dialog";
+import { DialogPanel, overlayClass } from "@/components/ui/dialog";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -44,7 +44,7 @@ export function SheetContent({
   side = "end",
   showCloseButton = true,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & {
+}: Omit<ComponentProps<typeof DialogPrimitive.Content>, "ref"> & {
   side?: "start" | "end" | "top" | "bottom";
   showCloseButton?: boolean;
 }) {
@@ -52,7 +52,7 @@ export function SheetContent({
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay data-slot="sheet-overlay" className={overlayClass} />
-      <DialogPrimitive.Content data-slot="sheet-content" className={cn(sheetVariants({ side }), className)} {...props}>
+      <DialogPanel data-slot="sheet-content" className={cn(sheetVariants({ side }), className)} {...props}>
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -63,7 +63,7 @@ export function SheetContent({
             <X className="size-4" />
           </DialogPrimitive.Close>
         )}
-      </DialogPrimitive.Content>
+      </DialogPanel>
     </DialogPrimitive.Portal>
   );
 }
@@ -82,7 +82,7 @@ export function SheetFooter({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="sheet-footer"
-      className={cn("mt-auto flex justify-end gap-2 p-4 pt-0", className)}
+      className={cn("mt-auto flex justify-end gap-2 border-t border-border p-4", className)}
       {...props}
     />
   );

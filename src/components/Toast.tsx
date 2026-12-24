@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { t } from "../i18n";
@@ -13,18 +14,32 @@ interface ToastItem {
 
 interface ToastContextValue {
   showToast: (message: string, tone?: ToastTone, durationMs?: number) => void;
+  /** Where every message sits. */
+  area: HTMLElement | null;
 }
+
+/** One message card. A dialog above the page turns the page's pointer events off; a card takes them back. */
+export const toastCard =
+  "pointer-events-auto max-w-full rounded-surface border border-border-strong bg-popover text-body text-foreground shadow-popover animate-modal-enter";
 
 const ToastContext = createContext<ToastContextValue>({
   showToast: () => {},
+  area: null,
 });
 
 export function useToast() {
   return useContext(ToastContext);
 }
 
+/** A message that stays until it is dealt with, in the same place as the ones that go away by themselves. */
+export function ToastSlot({ children }: { children: ReactNode }) {
+  const { area } = useContext(ToastContext);
+  return area && createPortal(children, area);
+}
+
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [area, setArea] = useState<HTMLElement | null>(null);
   const nextId = useRef(1);
   const timers = useRef(new Map<number, number>());
 
@@ -61,15 +76,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const contextValue = useMemo(() => ({ showToast }), [showToast]);
+  const contextValue = useMemo(() => ({ showToast, area }), [showToast, area]);
 
   return (
     <ToastContext.Provider value={contextValue}>
       {children}
+      {/* Above every dialog, so an error is never hidden behind the one it happened in. */}
       <div
+        ref={setArea}
+        data-toast-area
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed end-5 bottom-4 z-50 flex flex-col items-end gap-2"
+        className="pointer-events-none fixed end-5 bottom-4 z-[55] flex w-[420px] max-w-[calc(100vw-40px)] flex-col items-end gap-2"
       >
         {toasts.map((toast) => {
           const Icon =
@@ -82,14 +100,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <div
               key={toast.id}
               role={toast.tone === "error" ? "alert" : "status"}
-              className="pointer-events-auto flex max-w-[380px] items-center gap-2.5 rounded-surface border border-border-strong bg-popover py-2 ps-3 pe-1.5 text-body text-foreground shadow-popover animate-modal-enter"
+              className={`${toastCard} flex items-center gap-2.5 py-2 ps-3 pe-1.5`}
             >
               <Icon
                 className={`size-4 shrink-0 ${
                   toast.tone === "success" ? "text-accent" : toast.tone === "error" ? "text-destructive" : "text-muted-foreground"
                 }`}
               />
-              <span className="min-w-0 flex-1 break-words select-text">{toast.message}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere select-text">{toast.message}</span>
               <Button
                 variant="ghost"
                 size="icon-sm"

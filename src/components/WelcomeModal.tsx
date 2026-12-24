@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ColorTheme, ReaderState, ThemeMode } from "../api/types";
 import { rpc } from "../api/client";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
-import { languageLabel } from "../utils/extensionFilters";
+import { languageLabel, toggleContentLanguage } from "../utils/extensionFilters";
 import {
   ONBOARDING_STEPS,
   ONBOARDING_STEP_TITLES,
@@ -12,7 +12,6 @@ import {
   nextOnboardingMove,
   onboardingLanguages,
   previousOnboardingIndex,
-  toggleOnboardingLanguage,
 } from "../utils/onboarding";
 import { startGuidedTour } from "./GuidedTour";
 import { ModalDialog } from "./ModalDialog";
@@ -246,7 +245,7 @@ function LanguagesStep({ state }: { state: ReaderState }) {
             key={code}
             label={languageLabel(code)}
             state={selected.includes(code)}
-            onClick={() => updatePrefs({ contentLanguages: toggleOnboardingLanguage(selected, code) })}
+            onClick={() => updatePrefs({ contentLanguages: toggleContentLanguage(selected, code) })}
           />
         ))}
       </div>

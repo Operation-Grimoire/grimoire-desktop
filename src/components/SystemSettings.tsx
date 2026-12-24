@@ -5,6 +5,7 @@ import { biometricName, query } from "../api/system";
 import type { ReaderState } from "../api/types";
 import { useI18n } from "../i18n";
 import { HiddenPinSettings, useHiddenShelves } from "./HiddenShelves";
+import { Disclosure } from "./Disclosure";
 import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "./SettingRow";
 import { useToast } from "./Toast";
 import { Button } from "./ui/button";
@@ -84,9 +85,8 @@ export function PrivacySection({ state }: { state: ReaderState }) {
           }
         >
           {privacy.reports.slice().reverse().map((report, i) => (
-            <details className="py-1.5 text-body" key={i} open={i === 0}>
-              <summary className="truncate font-medium">{report.split("\n")[0]}</summary>
-              <pre className="my-2 max-h-40 select-text overflow-auto rounded-control bg-surface p-3 text-meta" dir="ltr">
+            <Disclosure key={i} open={i === 0} summary={<bdi>{report.split("\n")[0]}</bdi>} className="py-1.5 text-body">
+              <pre className="my-2 max-h-40 select-text overflow-auto rounded-control bg-surface p-3 text-left text-meta" dir="ltr">
                 {report.split("\n").slice(1).join("\n")}
               </pre>
               <div className="flex gap-2">
@@ -102,7 +102,7 @@ export function PrivacySection({ state }: { state: ReaderState }) {
                 </Button>
                 <Button onClick={() => void invoke("save_report", { report }).catch(fail)}>{t("common.save")}</Button>
               </div>
-            </details>
+            </Disclosure>
           ))}
         </SettingGroup>
       )}

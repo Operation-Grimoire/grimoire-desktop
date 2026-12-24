@@ -188,8 +188,8 @@
     --warn: #92400e;
     --warn-soft: rgba(217, 119, 6, 0.12);
     --chart-extensions: #0284c7;
-    --premium-gold: #8a6a11;
-    --premium-gold-soft: rgba(138, 106, 17, 0.13);
+    --premium-gold: #735607;
+    --premium-gold-soft: rgba(115, 86, 7, 0.13);
     --control-bg: #ffffff;
     --control-bg-hover: #fbfbfd;
     --control-border: rgba(15, 15, 25, 0.13);
@@ -437,6 +437,14 @@
   :focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* Names keep their own reading direction, so a cut one keeps its beginning, but line up with the interface. */
+  :where([dir="ltr"]) :where([dir="auto"]) {
+    text-align: left;
+  }
+  :where([dir="rtl"]) :where([dir="auto"]) {
+    text-align: right;
   }
 }
 

@@ -1,20 +1,23 @@
-import { useEffect, useState } from "react";
-import { ArrowLeft, Compass, Eye, LayoutGrid, List, Pin, Settings2, SlidersHorizontal, WifiOff, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, Compass, Eye, LayoutGrid, List, Pin, Settings2, TriangleAlert, WifiOff, X } from "lucide-react";
 import type { BrowseMode, BrowseSource, ReaderState } from "../api/types";
-import { coverUrl, rpc } from "../api/client";
+import { coverUrl, rpc, userError } from "../api/client";
 import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { CoverCard } from "../components/CoverCard";
 import { CoverThumb } from "../components/CoverThumb";
 import { EmptyState } from "../components/EmptyState";
 import { FilterDrawer } from "../components/FilterDrawer";
+import { FiltersButton } from "../components/FiltersButton";
+import { scrollY, scrollYAlways, wideToolbar } from "../components/page";
 import { SourceIcon, useSourceIcons } from "../components/SourceIcon";
 import { SourceWebMenu } from "../components/SourceWebMenu";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { CoverGridSkeleton, useDelayedLoading } from "../components/Skeletons";
+import { CoverGridSkeleton, CoverListSkeleton, useDelayedLoading } from "../components/Skeletons";
+import { takeError } from "../utils/inlineError";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { useI18n, type MessageKey } from "../i18n";
@@ -43,7 +46,8 @@ export function SourceCatalog({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
   const iconFor = useSourceIcons(state.extensionRows, coverBaseUrl);
-  const scrollRef = useScrollMemory(`browse:${source.sourceId}:${state.browseMode ?? "none"}:${state.browseQuery}`);
+  const listing = `${source.sourceId}:${state.browseMode ?? "none"}:${state.browseQuery}`;
+  const scrollRef = useScrollMemory(`browse:${listing}`);
   const showSkeleton = useDelayedLoading(state.busy && state.novels.length === 0, 200);
   const pinned = desktopPrefs.pinnedSources.includes(source.sourceId);
   const togglePin = () =>
@@ -58,6 +62,28 @@ export function SourceCatalog({
   const filtered = filters?.applied === true && state.browseMode === "SEARCH";
   /** A source with no listing shows nothing until something is searched for. */
   const waiting = state.browseMode === "SEARCH" && !state.browseQuery && !filtered;
+
+  // A listing that failed is not an empty one: its reason stays here until it loads.
+  const [failure, setFailure] = useState<{ listing: string; reason: string } | null>(null);
+  const empty = state.novels.length === 0;
+  const newError = empty && !state.busy && !waiting ? state.error : null;
+  useLayoutEffect(() => {
+    if (!newError) return;
+    setFailure({ listing, reason: userError(newError) });
+    takeError(newError);
+  }, [newError, listing]);
+  // A run that ends without an error loaded the listing, even an empty one, unless it only read the filter choices.
+  const run = useRef<"listing" | "filters" | null>(null);
+  const readingFilters = filters?.status === "LOADING";
+  useLayoutEffect(() => {
+    if (state.busy) {
+      run.current = readingFilters ? "filters" : (run.current ?? "listing");
+      return;
+    }
+    if (!empty || (run.current === "listing" && !state.error)) setFailure(null);
+    run.current = null;
+  }, [state.busy, state.error, readingFilters, empty]);
+  const failed = newError ? userError(newError) : !state.busy && failure?.listing === listing ? failure.reason : null;
 
   useEffect(() => {
     setQueryInput(state.browseQuery);
@@ -84,7 +110,7 @@ export function SourceCatalog({
               {t("browse.title")}
             </Button>
             <SourceIcon name={source.name} src={iconFor(source)} />
-            <h1 className="min-w-0 text-title font-semibold tracking-[-0.015em]">{source.name}</h1>
+            <h1 dir="auto" className="min-w-0 text-title font-semibold tracking-[-0.015em]">{source.name}</h1>
           </>
         }
         actions={
@@ -107,7 +133,7 @@ export function SourceCatalog({
       />
 
       {state.offline ? (
-        <div className="flex-1 overflow-y-auto animate-view-enter">
+        <div className={`flex-1 ${scrollY} animate-view-enter`}>
           <EmptyState
             icon={WifiOff}
             title={t("browse.offlineTitle")}
@@ -117,12 +143,12 @@ export function SourceCatalog({
           />
         </div>
       ) : state.browseModes.length === 0 ? (
-        <div className="flex-1 overflow-y-auto animate-view-enter">
+        <div className={`flex-1 ${scrollY} animate-view-enter`}>
           <EmptyState icon={Compass} title={t("browse.noCatalog")} subtitle={t("browse.noCatalogHint", { source: source.name })} />
         </div>
       ) : (
-        <div className="flex flex-1 flex-col overflow-hidden animate-view-enter">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 ps-6 pe-[31px] pt-3">
+        <div className="@container/source flex flex-1 flex-col overflow-hidden animate-view-enter">
+          <div className={cn(wideToolbar, "flex-wrap")}>
             {listings.length > 1 && (
               <ToggleGroup
                 type="single"
@@ -144,31 +170,27 @@ export function SourceCatalog({
                 onChange={changeQuery}
                 onSubmit={submitSearch}
                 placeholder={t("browse.searchPlaceholder", { source: source.name })}
-                className="min-w-[180px] max-w-[320px] flex-1"
+                className="min-w-[140px] max-w-[320px] flex-1"
               />
             )}
 
             {filters && (
               <div className="flex items-center">
-                <Button
-                  variant="control"
+                <FiltersButton
+                  label={t("browse.filters")}
+                  count={filtered ? Math.max(1, filters.activeCount) : 0}
+                  labelClassName="@max-[600px]/source:hidden"
                   onClick={() => setFiltersOpen(true)}
-                  aria-pressed={filtered}
-                  className={cn(filtered && "border-accent/50 bg-accent-soft text-accent hover:border-accent/50 hover:bg-accent-soft")}
+                />
+                {/* Keeps its place while no filter is on, so applying one never wraps this row. */}
+                <IconButton
+                  label={t("common.clearFilters")}
+                  className={cn(!filtered && "invisible")}
+                  disabled={state.busy}
+                  onClick={() => void rpc("clearFilters").catch(() => {})}
                 >
-                  <SlidersHorizontal />
-                  {t("browse.filters")}
-                  {filtered && filters.activeCount > 0 && <span className="tabular-nums">{filters.activeCount}</span>}
-                </Button>
-                {filtered && (
-                  <IconButton
-                    label={t("browse.clearFilters")}
-                    disabled={state.busy}
-                    onClick={() => void rpc("clearFilters").catch(() => {})}
-                  >
-                    <X />
-                  </IconButton>
-                )}
+                  <X />
+                </IconButton>
               </div>
             )}
 
@@ -188,91 +210,101 @@ export function SourceCatalog({
             </ToggleGroup>
           </div>
 
-          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-scroll px-6 pt-4 pb-10">
-            {showSkeleton ? (
-              <CoverGridSkeleton />
-            ) : state.novels.length === 0 && !state.busy ? (
-              <EmptyState
-                icon={Compass}
-                title={waiting ? t("browse.searchSource", { source: source.name }) : t("browse.noTitles")}
-                subtitle={
-                  waiting
-                    ? filters
-                      ? t("browse.enterTitleOrFilters")
-                      : t("browse.enterTitle")
-                    : filtered
-                      ? t("browse.tryFilters")
-                      : state.browseMode === "SEARCH"
-                        ? t("browse.tryDifferentTitle")
-                        : undefined
-                }
-                actionLabel={state.browseMode !== "SEARCH" || filtered ? t("common.retry") : undefined}
-                onAction={() => void rpc("browse").catch(() => {})}
-              />
-            ) : (
-              <>
-                {desktopPrefs.browseView === "LIST" ? (
-                  <div className="-mx-3 flex flex-col">
-                    {state.novels.map((novel) => (
-                      <div key={novel.url} className="flex items-center gap-2 rounded-control px-3 transition-colors hover:bg-highlight">
-                        <button
-                          type="button"
-                          onClick={() => rpc("details", { novelUrl: novel.url })}
-                          onContextMenu={(e) => {
-                            e.preventDefault();
-                            onQuickView(novel.url);
-                          }}
-                          className="flex min-w-0 flex-1 cursor-default items-center gap-3 py-1.5 text-start"
-                        >
-                          <CoverThumb src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-body font-medium text-foreground">{novel.title}</span>
-                            {novel.author && (
-                              <span className="block truncate text-meta text-muted-foreground">{novel.author}</span>
+          <div ref={scrollRef} className={`min-h-0 flex-1 ${scrollYAlways}`}>
+            <div className="px-6 pt-2 pb-10">
+              {showSkeleton ? (
+                desktopPrefs.browseView === "LIST" ? <CoverListSkeleton /> : <CoverGridSkeleton />
+              ) : failed ? (
+                <EmptyState
+                  icon={TriangleAlert}
+                  title={t("browse.loadFailed", { source: source.name })}
+                  subtitle={failed}
+                  actionLabel={t("common.tryAgain")}
+                  onAction={() => void rpc("browse").catch(() => {})}
+                />
+              ) : state.novels.length === 0 && !state.busy ? (
+                <EmptyState
+                  icon={Compass}
+                  title={waiting ? t("browse.searchSource", { source: source.name }) : t("browse.noTitles")}
+                  subtitle={
+                    waiting
+                      ? filters
+                        ? t("browse.enterTitleOrFilters")
+                        : t("browse.enterTitle")
+                      : filtered
+                        ? t("browse.tryFilters")
+                        : state.browseMode === "SEARCH"
+                          ? t("browse.tryDifferentTitle")
+                          : undefined
+                  }
+                  actionLabel={state.browseMode !== "SEARCH" || filtered ? t("common.retry") : undefined}
+                  onAction={() => void rpc("browse").catch(() => {})}
+                />
+              ) : (
+                <>
+                  {desktopPrefs.browseView === "LIST" ? (
+                    <div className="-mx-3 flex flex-col">
+                      {state.novels.map((novel) => (
+                        <div key={novel.url} className="flex items-center gap-2 rounded-control px-3 transition-colors hover:bg-highlight">
+                          <button
+                            type="button"
+                            onClick={() => rpc("details", { novelUrl: novel.url })}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              onQuickView(novel.url);
+                            }}
+                            className="flex min-w-0 flex-1 cursor-default items-center gap-3 py-1.5 text-start"
+                          >
+                            <CoverThumb src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} />
+                            <span className="min-w-0 flex-1">
+                              <span dir="auto" title={novel.title} className="block truncate text-body font-medium text-foreground">{novel.title}</span>
+                              {novel.author && (
+                                <span dir="auto" className="block truncate text-meta text-muted-foreground">{novel.author}</span>
+                              )}
+                            </span>
+                            {libraryKeys.has(`${source.sourceId}:${novel.url}`) && (
+                              <span className="shrink-0 text-meta text-muted-foreground">{t("browse.inLibrary")}</span>
                             )}
-                          </span>
-                          {libraryKeys.has(`${source.sourceId}:${novel.url}`) && (
-                            <span className="shrink-0 text-meta text-muted-foreground">{t("browse.inLibrary")}</span>
-                          )}
-                        </button>
-                        <IconButton
-                          size="sm"
-                          label={t("cover.quickViewOf", { title: novel.title })}
-                          tooltip={t("cover.quickView")}
-                          onClick={() => onQuickView(novel.url)}
-                        >
-                          <Eye />
-                        </IconButton>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6">
-                    {state.novels.map((novel) => (
-                      <CoverCard
-                        key={novel.url}
-                        title={novel.title}
-                        imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
-                        inLibrary={libraryKeys.has(`${source.sourceId}:${novel.url}`)}
-                        onClick={() => rpc("details", { novelUrl: novel.url })}
-                        onQuickView={() => onQuickView(novel.url)}
-                      />
-                    ))}
-                  </div>
-                )}
+                          </button>
+                          <IconButton
+                            size="sm"
+                            label={t("cover.quickViewOf", { title: novel.title })}
+                            tooltip={t("cover.quickView")}
+                            onClick={() => onQuickView(novel.url)}
+                          >
+                            <Eye />
+                          </IconButton>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(146px,1fr))] gap-x-4 gap-y-6">
+                      {state.novels.map((novel) => (
+                        <CoverCard
+                          key={novel.url}
+                          title={novel.title}
+                          imageUrl={coverUrl(coverBaseUrl, novel.thumbnailUrl)}
+                          inLibrary={libraryKeys.has(`${source.sourceId}:${novel.url}`)}
+                          onClick={() => rpc("details", { novelUrl: novel.url })}
+                          onQuickView={() => onQuickView(novel.url)}
+                        />
+                      ))}
+                    </div>
+                  )}
 
-                {state.browseHasMore && (
-                  <div className="mt-8 flex justify-center">
-                    <Button
-                      disabled={state.busy}
-                      onClick={() => rpc("loadMore")}
-                    >
-                      {state.busy ? t("common.loading") : t("browse.loadMore")}
-                    </Button>
-                  </div>
-                )}
-              </>
-            )}
+                  {state.browseHasMore && (
+                    <div className="mt-8 flex justify-center">
+                      <Button
+                        disabled={state.busy}
+                        onClick={() => rpc("loadMore")}
+                      >
+                        {state.busy ? t("common.loading") : t("browse.loadMore")}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

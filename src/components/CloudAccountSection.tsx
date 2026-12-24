@@ -1,21 +1,13 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { openExternalUrl, rpc } from "../api/client";
 import { currentLang, useI18n } from "../i18n";
-import { cloudError, cloudPlanLimit, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
-import { bookLockerFull, bookLockerUsage, formatBytes } from "../utils/bookLocker";
+import { cloudAlerts, cloudNeedsManaging, cloudStatus, cloudSyncLabel, type CloudAccount } from "../utils/cloudAccount";
+import { bookLockerUsage, formatBytes } from "../utils/bookLocker";
+import { isolateLtr } from "../utils/format";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { SettingsPage } from "./SettingRow";
-
-function Alert({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div role="alert" className="rounded-control bg-destructive-soft px-3 py-2">
-      <p className="font-medium text-destructive">{title}</p>
-      <p className="text-muted-foreground">{children}</p>
-    </div>
-  );
-}
+import { SettingGroup, SettingRow, SettingsPage } from "./SettingRow";
 
 export function CloudAccountSection({ account, offline }: { account: CloudAccount; offline: boolean }) {
   const { t } = useI18n();
@@ -24,17 +16,10 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
   const [replacing, setReplacing] = useState<string>();
   const mismatch = account.accountMismatch;
   const lang = currentLang();
-  const planLimit = cloudPlanLimit(account, offline);
+  const alerts = cloudAlerts(account, offline, t);
+  const managePrimary = cloudNeedsManaging(account, offline);
   const usage = account.email ? bookLockerUsage(account.bookLocker) : null;
-  const lockerFull = Boolean(account.email) && bookLockerFull(account.bookLocker);
-  const managePrimary =
-    planLimit !== null ||
-    lockerFull ||
-    (!offline &&
-      !mismatch &&
-      Boolean(account.email) &&
-      account.syncStatus === "failed" &&
-      account.syncError === "QUOTA_EXCEEDED");
+  const size = (bytes: number) => isolateLtr(formatBytes(bytes, lang));
 
   async function act(method: string, params?: Record<string, unknown>) {
     if (busy) return;
@@ -50,45 +35,23 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
 
   return (
     <SettingsPage title={t("cloud.title")}>
-      <div className="mt-4 flex flex-col gap-4 text-body">
-        {account.email && (
-          <div className="break-words">
-            {account.name && <bdi className="block font-medium">{account.name}</bdi>}
-            <bdi className={account.name ? "block text-muted-foreground" : "block font-medium"}>{account.email}</bdi>
-          </div>
-        )}
-        {(!planLimit || usage) && (
-          <div className="text-muted-foreground tabular-nums">
-            {!planLimit && <p role="status">{cloudStatus(account, offline, lang, t)}</p>}
-            {usage && (
-              <p>{t("bookLocker.usage", { used: formatBytes(usage.used, lang), limit: formatBytes(usage.limit, lang) })}</p>
-            )}
-          </div>
-        )}
-        {planLimit === "device_limit" && <Alert title={t("cloud.deviceLimit")}>{t("cloud.deviceLimitBody")}</Alert>}
-        {planLimit === "book_storage" && !lockerFull && (
-          <Alert title={t("cloud.bookStorageLimit")}>{t("cloud.bookStorageLimitBody")}</Alert>
-        )}
-        {lockerFull && <Alert title={t("bookLocker.full")}>{t("bookLocker.fullHint")}</Alert>}
-        {account.error && (
-          <p role="alert" className="text-destructive">
-            {t(cloudError(account.error))}
-          </p>
-        )}
-        <div className="flex flex-wrap gap-2">
-          {account.email ? (
-            <>
-              <Button
-                variant={managePrimary ? "secondary" : "primary"}
-                disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
-                onClick={() => {
-                  // With a choice open, the sidecar asks it again with the counts of now, under a new id.
-                  setDismissed(undefined);
-                  void act("syncCloudNow");
-                }}
-              >
-                {t(cloudSyncLabel(account))}
-              </Button>
+      {alerts.length > 0 && (
+        <div className="mt-4 flex flex-col gap-2 text-body">
+          {alerts.map(({ title, body }) => (
+            <div key={title} role="alert" className="rounded-control bg-destructive-soft px-3 py-2">
+              <p className="font-medium text-destructive">{title}</p>
+              {body && <p className="text-muted-foreground">{body}</p>}
+            </div>
+          ))}
+        </div>
+      )}
+      {account.email ? (
+        <SettingGroup>
+          <SettingRow
+            title={<bdi className="wrap-anywhere">{account.name || account.email}</bdi>}
+            subtitle={account.name && <bdi className="wrap-anywhere">{account.email}</bdi>}
+          >
+            <div className="flex flex-wrap gap-2">
               <Button
                 variant={managePrimary ? "primary" : "secondary"}
                 onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}
@@ -98,8 +61,33 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               <Button disabled={busy} onClick={() => void act("signOutCloud")}>
                 {t("cloud.signOut")}
               </Button>
-            </>
-          ) : account.signingIn ? (
+            </div>
+          </SettingRow>
+          <SettingRow title={t("cloud.sync")} subtitle={<span role="status">{cloudStatus(account, offline, lang, t)}</span>}>
+            <Button
+              variant={managePrimary ? "secondary" : "primary"}
+              disabled={busy || offline || account.syncStatus === "syncing" || account.syncStatus === "off"}
+              onClick={() => {
+                // With a choice open, the sidecar asks it again with the counts of now, under a new id.
+                setDismissed(undefined);
+                void act("syncCloudNow");
+              }}
+            >
+              {t(cloudSyncLabel(account))}
+            </Button>
+          </SettingRow>
+          {usage && (
+            <SettingRow title={t("bookLocker.title")}>
+              <span className="text-body text-muted-foreground tabular-nums">
+                {t("bookLocker.usage", { used: size(usage.used), limit: size(usage.limit) })}
+              </span>
+            </SettingRow>
+          )}
+        </SettingGroup>
+      ) : (
+        <div className="mt-4 flex flex-col items-start gap-4 text-body">
+          <p role="status" className="text-muted-foreground">{cloudStatus(account, offline, lang, t)}</p>
+          {account.signingIn ? (
             <Button disabled={busy} onClick={() => void act("cancelCloudSignIn")}>
               {t("common.cancel")}
             </Button>
@@ -113,7 +101,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             </Button>
           )}
         </div>
-      </div>
+      )}
       {mismatch && dismissed !== mismatch.id && (replacing === mismatch.id ? (
         <ConfirmDialog title={t("cloud.replace")} message={t("cloud.warning", { novels: mismatch.novels, imported: mismatch.importedBooks })}
           confirmLabel={t("cloud.replace")} onCancel={() => setReplacing(undefined)}

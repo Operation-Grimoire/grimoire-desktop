@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, chapterTitle } from "../src/utils/chapterRows.ts";
+import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, chapterTitle, matchesChapter, missingNumber } from "../src/utils/chapterRows.ts";
 
 const numbered = (...values) => values.map((chapterNumber) => ({ chapterNumber }));
 
@@ -42,6 +42,25 @@ test("only a chapter in progress shows a percentage", () => {
   }
 });
 
+test("a chapter named outside its list shows its number only when the name does not", () => {
+  assert.equal(missingNumber("Fury", 38), 38);
+  assert.equal(missingNumber("Fury 2", 38), 38);
+  assert.equal(missingNumber("Chapter 38: Fury", 38), null);
+  assert.equal(missingNumber("Chapter 038", 38), null);
+  assert.equal(missingNumber("Interlude 12.1", Math.fround(12.1)), null);
+  for (const none of [null, undefined, -1, 0]) assert.equal(missingNumber("Fury", none), null);
+});
+
+test("a chapter search finds a bare name by the number beside it", () => {
+  assert.ok(matchesChapter("Fury", 38, "38"));
+  assert.ok(matchesChapter("Fury", 380, "38"));
+  assert.ok(matchesChapter("Fury", 38, "٣٨"));
+  assert.ok(matchesChapter("Interlude", Math.fround(12.1), "12.1"));
+  assert.ok(matchesChapter("Fury", 38, " fur "));
+  assert.ok(!matchesChapter("Fury", 138, "38"));
+  assert.ok(!matchesChapter("Prologue", null, "1"));
+});
+
 let server;
 let render;
 let BookDetailView;
@@ -78,23 +97,28 @@ const chapter = (name, chapterNumber, over) => ({
 
 /** The rows of the novel page's list: their number and title as shown, and their markup. */
 function rows(chapters, book = {}, state = {}) {
+  const html = page(chapters, book, state);
+  return html.split('<div style="position:absolute').slice(1).map((row) => ({
+    html: row,
+    number: row.match(/tabular-nums">(?:<span[^>]*>)?([^<]*)</)[1],
+    title: row.match(/min-w-0 flex-1 truncate[^>]*>([^<]*)</)[1],
+    trailing: row.match(/lucide-(chevron-right|lock)\b/g)?.at(-1) ?? null,
+  }));
+}
+
+/** The whole novel page. */
+function page(chapters, book = {}, state = {}) {
   const novel = { url: "/n", title: "Novel", thumbnailUrl: null, author: null, description: null, status: "ONGOING", genres: [] };
-  const html = render(h(BookDetailView, {
+  return render(h(BookDetailView, {
     coverBaseUrl: null,
     state: {
       sources: [{ sourceId: "7", name: "Source", lang: "en" }], categories: [], library: [], busy: false, offline: false, ...state,
       book: {
         sourceId: "7", novelUrl: "/n", novel, sourceNovel: novel, overrides: {}, favorite: false, userRating: null, chapterSortOrder: "NUMBER_ASC",
         totalChapters: chapters.length, downloadedCount: 0, readCount: 0, unreadCount: chapters.length, lockedCount: 0, resumeChapterUrl: null,
-        alerts: {}, chapters, ...book,
+        alerts: {}, chapters, started: false, ...book,
       },
     },
-  }));
-  return html.split('<div style="position:absolute').slice(1).map((row) => ({
-    html: row,
-    number: row.match(/tabular-nums">(?:<span[^>]*>)?([^<]*)</)[1],
-    title: row.match(/min-w-0 flex-1 truncate[^>]*>([^<]*)</)[1],
-    trailing: row.match(/lucide-(chevron-right|lock)\b/g)?.at(-1) ?? null,
   }));
 }
 
@@ -143,7 +167,7 @@ test("the dates keep one column when a novel has any, and take no room when it h
 test("the current chapter, a read one and one in progress differ by tone and percentage, never by weight", () => {
   const list = rows(
     [chapter("Read", 1, { read: true, progress: 1 }), chapter("Now", 2, { progress: 0.42 }), chapter("Next", 3)],
-    { resumeChapterUrl: "/c/Now" },
+    { resumeChapterUrl: "/c/Now", started: true },
   );
   const tone = (r) => r.html.match(/truncate text-body (text-[\w-]+)/)[1];
   assert.deepEqual(list.map(tone), ["text-faint", "text-accent", "text-foreground"]);
@@ -155,4 +179,44 @@ test("the current chapter, a read one and one in progress differ by tone and per
 test("an imported book, saved by definition, has no download column", () => {
   const local = rows([chapter("One", 1, { downloaded: true })], { sourceId: "0", novelUrl: "epub:1" });
   assert.doesNotMatch(local[0].html, /lucide-(?:check|download)\b/);
+});
+
+test("a novel that was never opened says Start reading, and none of its chapters is the current one", () => {
+  const list = [chapter("One", 1), chapter("Two", 2)];
+  // The engine names the first unread chapter to open either way.
+  const fresh = page(list, { resumeChapterUrl: "/c/One", started: false });
+  assert.ok(fresh.includes(en["detail.startReading"]));
+  assert.doesNotMatch(fresh, /aria-current/);
+  const started = page(list, { resumeChapterUrl: "/c/Two", started: true });
+  assert.ok(started.includes(en["detail.continueChapter"].replace("{number}", "2")));
+  assert.equal(started.match(/aria-current="true"/g).length, 1);
+});
+
+test("chapter counts are grouped, and an imported book has no Downloaded filter", () => {
+  const html = page([chapter("One", 1)], { totalChapters: 3278, downloadedCount: 1187 });
+  assert.ok(html.includes(">3,278<") && html.includes(">1,187<"));
+  const local = page([chapter("One", 1, { downloaded: true })], { sourceId: "0", novelUrl: "epub:1", downloadedCount: 1 });
+  assert.ok(html.includes(`>${en["detail.filterDownloaded"]}<`));
+  assert.ok(!local.includes(`>${en["detail.filterDownloaded"]}<`));
+});
+
+test("a list that failed has no filters to use, and signing in leads when the source asks for it", () => {
+  const web = { baseUrl: "https://a.example", site: "a.example", loginUrl: "https://a.example/login", loginSuccessUrl: null };
+  const failed = (error) =>
+    page([], { chapterListing: { loading: false, error, empty: false, unsupported: false, sourceName: null } }, {
+      sources: [{ sourceId: "7", name: "Source", lang: "en", web }],
+    });
+  const primary = (html) => html.match(/<button[^>]*bg-accent[^>]*>([^<]*)<\/button>/)?.[1];
+  const signIn = failed("Sign in to read this novel");
+  assert.equal(primary(signIn), en["webMenu.logIn"]);
+  assert.ok(signIn.includes(`>${en["chapterList.retry"]}<`));
+  assert.ok(!signIn.includes(`aria-label="${en["detail.chapterFilter"]}"`));
+  assert.equal(primary(failed("Timed out")), en["chapterList.retry"]);
+});
+
+test("an unknown status is left out, and a title without spaces wraps", () => {
+  const novel = { url: "/n", title: "my_scanned_novel_volume_01", thumbnailUrl: null, author: null, description: null, status: "UNKNOWN", genres: [] };
+  const html = page([chapter("One", 1)], { novel });
+  assert.ok(!html.includes(`>${en["status.unknown"]}<`));
+  assert.match(html, /<h1 dir="auto" class="[^"]*\bmin-w-0\b[^"]*\bwrap-anywhere\b/);
 });

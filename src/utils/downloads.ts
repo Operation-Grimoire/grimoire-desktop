@@ -49,6 +49,12 @@ export function countByState(novels: readonly NovelDownloads[]): DownloadCounts 
   return counts;
 }
 
+/** Failed chapters need a decision, so they lead a list that can run to hundreds. The rest keep their order. */
+function failedFirst(chapters: DownloadChapter[] | null): DownloadChapter[] | null {
+  if (!chapters?.some((c) => c.state === "FAILED")) return chapters;
+  return [...chapters.filter((c) => c.state === "FAILED"), ...chapters.filter((c) => c.state !== "FAILED")];
+}
+
 /** Keeps the novels with a chapter in one of the filter's states, in the order given. */
 export function filterDownloads(novels: readonly NovelDownloads[], filter: DownloadFilter): ShownNovel[] {
   const shows = (state: DownloadChapterState) => filter.size === 0 || filter.has(state);
@@ -57,7 +63,7 @@ export function filterDownloads(novels: readonly NovelDownloads[], filter: Downl
     for (const state of DOWNLOAD_STATES) if (shows(state)) shown[state] = novel.counts[state];
     const total = sum(shown);
     if (total === 0) return [];
-    return [{ key: novelKey(novel), novel, shown, total, chapters: novel.chapters?.filter((c) => shows(c.state)) ?? null }];
+    return [{ key: novelKey(novel), novel, shown, total, chapters: failedFirst(novel.chapters?.filter((c) => shows(c.state)) ?? null) }];
   });
 }
 

@@ -82,17 +82,18 @@ test("nothing in the header can push the caption buttons out of the window", asy
   for (const name of ["min-w-0", "flex-1", "overflow-x-clip"]) assert.ok(slots.includes(name), `the slots lost ${name}`);
   // The captions are the header's own last child, beside the box that shrinks, and never shrink themselves.
   const captions = html.slice(html.lastIndexOf("<div"));
-  assert.match(captions, /^<div dir="ltr" class="flex shrink-0 /);
+  assert.match(captions, /^<div class="flex shrink-0 /);
   assert.equal([...captions.matchAll(/aria-label="(Minimize|Maximize|Close)"/g)].length, 3);
-  assert.match(html, /B<\/button><\/div><\/div><div dir="ltr"/);
+  assert.match(html, /B<\/button><\/div><\/div><div class="flex shrink-0 /);
 });
 
 test("a settings control moves below its title instead of covering it", async (t) => {
   const { module, render } = await load(t);
   const { SettingRow } = await module("/src/components/SettingRow.tsx");
   const html = render(h(SettingRow, { title: "App language" }, h("button", null, "English")));
-  assert.match(html, /^<div class="[^"]*\bflex-wrap\b/);
-  assert.match(html, /<div class="min-w-0 grow basis-32">/);
+  // All rows change together at one page width, so no control lines up with nothing.
+  assert.match(html, /^<div class="[^"]*@max-\[400px\]\/settings:flex-col\b/);
+  assert.match(html, /<div class="min-w-32 grow basis-32\b/);
 });
 
 test("a book card's name holds its title once, and a missing cover is not a nameless button", async (t) => {
@@ -100,7 +101,8 @@ test("a book card's name holds its title once, and a missing cover is not a name
   const { CoverCard } = await module("/src/components/CoverCard.tsx");
   const card = render(h(CoverCard, { title: "Mother of Learning", imageUrl: "https://example.com/c.png", onClick() {} }));
   assert.match(card, /<img[^>]* alt=""/);
-  assert.equal(card.split("Mother of Learning").length - 1, 1);
+  // The tooltip for a cut title is not part of the name.
+  assert.equal(card.replace(/ title="[^"]*"/g, "").split("Mother of Learning").length - 1, 1);
 
   const detail = read("src/views/BookDetailView.tsx");
   assert.match(detail, /\{cover \? \(\s+<button\s+type="button"\s+onClick=\{\(\) => setShowCoverLightbox\(true\)\}\s+aria-label=/);

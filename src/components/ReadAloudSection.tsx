@@ -106,7 +106,7 @@ export function ReadAloudSection({ state }: { state: ReaderState }) {
               value=""
               className="w-[220px]"
               options={[
-                { value: "", label: t("onboarding.contentLanguages") },
+                { value: "", label: t("readAloud.addLanguage") },
                 ...otherLanguages.map(value => ({ value, label: languageLabel(value) })),
               ]}
               onChange={value => { if (value) setAdded(previous => [...previous, value]); }}

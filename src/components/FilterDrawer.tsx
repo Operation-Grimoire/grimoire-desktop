@@ -4,7 +4,7 @@ import type { BrowseFilters, FilterEntry, FilterState, SortValue } from "../api/
 import { rpc } from "../api/client";
 import { useI18n, type MessageKey } from "../i18n";
 import { OptionSelect } from "./OptionSelect";
-import { textField } from "./page";
+import { scrollY, textField } from "./page";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -92,42 +92,44 @@ export function FilterDrawer({
           <SheetTitle>{t("filters.title")}</SheetTitle>
         </SheetHeader>
 
-        <div className="flex-1 overflow-y-auto p-4">
-          {filters.status !== "READY" && filters.status !== "LOADED" && (
-            <div className="mb-6 text-body text-muted-foreground">
-              {filters.status === "ERROR" ? (
-                <p className="text-destructive">{t("filters.loadError", { error: filters.error ?? "" })}</p>
-              ) : (
-                <p>{t("filters.needLoad")}</p>
-              )}
-              <Button
-                disabled={filters.status === "LOADING" || busy}
-                onClick={() => void rpc("loadFilterOptions").catch(() => {})}
-                className="mt-2"
-              >
-                {filters.status === "LOADING" && <Loader2 className="animate-spin" />}
-                {filters.status === "LOADING" ? t("filters.loadingOptions") : filters.status === "ERROR" ? t("common.tryAgain") : t("filters.loadOptions")}
-              </Button>
-            </div>
-          )}
+        <div className={`min-h-0 flex-1 ${scrollY}`}>
+          <div className="p-4">
+            {filters.status !== "READY" && filters.status !== "LOADED" && (
+              <div className="mb-6 text-body text-muted-foreground">
+                {filters.status === "ERROR" ? (
+                  <p className="text-destructive">{t("filters.loadError", { error: filters.error ?? "" })}</p>
+                ) : (
+                  <p>{t("filters.needLoad")}</p>
+                )}
+                <Button
+                  disabled={filters.status === "LOADING" || busy}
+                  onClick={() => void rpc("loadFilterOptions").catch(() => {})}
+                  className="mt-2"
+                >
+                  {filters.status === "LOADING" && <Loader2 className="animate-spin" />}
+                  {filters.status === "LOADING" ? t("filters.loadingOptions") : filters.status === "ERROR" ? t("common.tryAgain") : t("filters.loadOptions")}
+                </Button>
+              </div>
+            )}
 
-          {filters.searchWithFilters && (
-            <label className="mb-4 block">
-              <span className="text-meta font-medium text-muted-foreground">{t("filters.titleField")}</span>
-              <input
-                type="text"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                className={INPUT}
-              />
-            </label>
-          )}
+            {filters.searchWithFilters && (
+              <label className="mb-4 block">
+                <span className={FIELD_LABEL}>{t("filters.titleField")}</span>
+                <input
+                  type="text"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  className={INPUT}
+                />
+              </label>
+            )}
 
-          <fieldset disabled={!canApply} className="space-y-3 disabled:opacity-50">
-            {filters.entries.map((entry, i) => (
-              <FilterControl key={i} entry={entry} draft={drafts[i]} path={[i]} onChange={update} />
-            ))}
-          </fieldset>
+            <fieldset disabled={!canApply} className="space-y-3 disabled:opacity-50">
+              {filters.entries.map((entry, i) => (
+                <FilterControl key={i} entry={entry} draft={drafts[i]} path={[i]} onChange={update} />
+              ))}
+            </fieldset>
+          </div>
         </div>
 
         <SheetFooter className="justify-between">
@@ -150,6 +152,9 @@ export function FilterDrawer({
   );
 }
 
+const FIELD_LABEL = "text-meta font-medium text-muted-foreground";
+/** Rows with a hover background: their text lines up with the labels around them. */
+const ROWS = "-mx-1.5";
 const INPUT = cn(textField, "mt-1 w-full");
 
 function FilterControl({
@@ -174,7 +179,7 @@ function FilterControl({
     case "TEXT":
       return (
         <label className="block">
-          <span className="text-meta font-medium text-muted-foreground">{entry.name}</span>
+          <span className={FIELD_LABEL}>{entry.name}</span>
           <input
             type="text"
             value={typeof draft.state === "string" ? draft.state : ""}
@@ -196,7 +201,7 @@ function FilterControl({
     case "SELECT":
       return (
         <div className="flex items-center justify-between gap-3">
-          <span className="text-body text-foreground">{entry.name}</span>
+          <span className={FIELD_LABEL}>{entry.name}</span>
           <OptionSelect
             label={entry.name}
             value={String(typeof draft.state === "number" ? draft.state : 0)}
@@ -218,7 +223,7 @@ function FilterControl({
 function CheckRow({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   const id = useId();
   return (
-    <div className="flex items-center gap-2.5 rounded-control px-1.5 py-1 transition-colors hover:bg-highlight">
+    <div className={cn(ROWS, "flex items-center gap-2.5 rounded-control px-1.5 py-1 transition-colors hover:bg-highlight")}>
       <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
       <label htmlFor={id} className="flex-1 cursor-default text-body text-foreground">
         {label}
@@ -235,7 +240,7 @@ function TriStateRow({ label, value, onChange }: { label: string; value: number;
       type="button"
       aria-label={`${label}: ${t(TRISTATE_LABEL[value] ?? "filters.any")}`}
       onClick={() => onChange((value + 1) % 3)}
-      className="flex w-full items-center gap-2.5 cursor-default rounded-control px-1.5 py-1 text-start text-body transition-colors hover:bg-highlight"
+      className={cn(ROWS, "flex w-[calc(100%+12px)] items-center gap-2.5 cursor-default rounded-control px-1.5 py-1 text-start text-body transition-colors hover:bg-highlight")}
     >
       <span
         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
@@ -269,8 +274,8 @@ function SortControl({
   const { t } = useI18n();
   return (
     <div>
-      <div className="mb-1 text-meta font-medium text-muted-foreground">{entry.name}</div>
-      <div className="space-y-0.5">
+      <div className={cn(FIELD_LABEL, "mb-1")}>{entry.name}</div>
+      <div className={cn(ROWS, "space-y-0.5")}>
         {entry.values.map((label, i) => {
           const selected = value?.index === i;
           const Arrow = value?.ascending ? ArrowUp : ArrowDown;
@@ -318,7 +323,7 @@ function GroupControl({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center justify-between gap-2 cursor-default rounded-control px-1.5 py-1.5 text-start text-body font-semibold text-foreground hover:bg-highlight"
+        className={cn(ROWS, "flex w-[calc(100%+12px)] items-center justify-between gap-2 cursor-default rounded-control px-1.5 py-1.5 text-start text-body font-semibold text-foreground hover:bg-highlight")}
       >
         <span className="flex items-center gap-1.5">
           <ChevronRight className={`h-3.5 w-3.5 text-faint transition-transform ${open ? "rotate-90" : "rtl:-scale-x-100"}`} />

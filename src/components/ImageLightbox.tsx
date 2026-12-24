@@ -80,7 +80,8 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
       }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-black/85 p-6 outline-none animate-modal-enter"
     >
-      <div className="fixed end-5 top-5 z-10 flex items-center gap-2">
+      {/* Below the window buttons, which stay where they are on every system. */}
+      <div className="fixed end-5 top-[64px] z-10 flex items-center gap-2">
         <button
           type="button"
           aria-label={zoomed ? t("lightbox.zoomOut") : t("lightbox.zoomIn")}
@@ -106,7 +107,6 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
           type="button"
           aria-label={t("lightbox.close")}
           title={t("lightbox.closeKey")}
-
           onClick={onClose}
           className="flex h-9 w-9 items-center justify-center rounded-control bg-black/75 text-white transition-colors hover:bg-black/85"
         >
@@ -129,12 +129,6 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
           }`}
         />
       </div>
-
-      {alt && (
-        <div className="mt-3 max-w-[70vw] truncate text-meta text-white/80">
-          {alt}
-        </div>
-      )}
     </div>
   );
 }

@@ -7,7 +7,6 @@ import {
   nextOnboardingMove,
   onboardingLanguages,
   previousOnboardingIndex,
-  toggleOnboardingLanguage,
 } from "../src/utils/onboarding.ts";
 
 test("onboarding runs welcome, languages, then appearance", () => {
@@ -36,13 +35,7 @@ test("offered languages merge extensions, common ones and saved picks", () => {
   assert.ok(offered.includes("ja"));
   assert.ok(!offered.includes("multi"));
   assert.ok(!offered.includes("xx"));
-  assert.deepEqual(offered, [...offered].sort());
+  // In the order of the names shown, so Arabic comes before English and German.
+  assert.ok(offered.indexOf("de") > offered.indexOf("en"));
   assert.equal(new Set(offered).size, offered.length);
-});
-
-test("toggling languages keeps a sorted explicit selection; empty means all", () => {
-  assert.deepEqual(toggleOnboardingLanguage([], "JA"), ["ja"]);
-  assert.deepEqual(toggleOnboardingLanguage(["ja"], "en"), ["en", "ja"]);
-  assert.deepEqual(toggleOnboardingLanguage(["en", "ja"], "ja"), ["en"]);
-  assert.deepEqual(toggleOnboardingLanguage(["en"], "en"), []);
 });

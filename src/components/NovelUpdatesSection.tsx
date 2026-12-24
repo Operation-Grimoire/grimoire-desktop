@@ -116,7 +116,7 @@ export function NovelUpdatesSection({
       quick = linkManually;
       break;
     case "error":
-      line = <span className="truncate text-destructive">{summary.message}</span>;
+      line = <span className="wrap-anywhere text-destructive">{summary.message}</span>;
       quick = (
         <Button size="sm" variant="ghost" disabled={state.offline} onClick={load}>
           {t("common.retry")}

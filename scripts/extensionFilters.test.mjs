@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   groupExtensions,
   groupSourcesByLanguage,
+  languageChoices,
+  languageLabel,
   matchesContentLanguage,
   normalizeContentLanguages,
   toggleContentLanguage,
@@ -63,12 +65,22 @@ test("search matches name, package and exact language code", () => {
   assert.deepEqual(names(groupExtensions(rows, { ...none, query: "ja" }).installed), ["Kaze"]);
 });
 
-test("toggling a language expands 'all' first and keeps an explicit full list", () => {
-  const offered = ["en", "es", "ja"];
-  assert.deepEqual(toggleContentLanguage("es", [], offered), ["en", "ja"]);
-  assert.deepEqual(toggleContentLanguage("ES", ["en"], offered), ["en", "es"]);
-  assert.deepEqual(toggleContentLanguage("en", ["en"], offered), []);
-  assert.deepEqual(toggleContentLanguage("ja", ["en", "es"], offered), ["en", "es", "ja"]);
+test("choosing a language selects it, and removing the last one shows every language again", () => {
+  assert.deepEqual(toggleContentLanguage([], "JA"), ["ja"]);
+  assert.deepEqual(toggleContentLanguage(["ja"], "en"), ["en", "ja"]);
+  assert.deepEqual(toggleContentLanguage(["en", "ja"], "ja"), ["en"]);
+  assert.deepEqual(toggleContentLanguage(["en"], "EN"), []);
+});
+
+test("a language picker offers what is on offer and what is chosen, by name, without repeats", () => {
+  assert.deepEqual(languageChoices(["ja", "EN", "multi", "de"], ["ko", "en"]), ["en", "de", "ja", "ko"]);
+});
+
+test("a language is named once, with at most one pair of brackets", () => {
+  for (const code of ["pt-br", "pt-BR", "zh-tw", "ja", "en"]) {
+    const label = languageLabel(code);
+    assert.ok((label.match(/\(/g) ?? []).length <= 1, label);
+  }
 });
 
 test("a conflict warns on the installed row instead of listing the package again", () => {
@@ -117,11 +129,20 @@ test("Browse's source list pins, filters by language and groups the rest", () =>
   // Every multi-language code shares a group.
   assert.deepEqual(
     directory.groups.map((g) => [g.lang, g.sources.map((s) => s.name)]),
-    // Groups sort by label: "English", "Multiple languages".
+    // The app's language leads, then the languages without one: "English", "Multiple languages".
     [
       ["en", ["alpha"]],
       ["multi", ["Multi A", "Multi B", "Unknown"]],
     ],
   );
   assert.equal(directory.hiddenCount, 3);
+});
+
+test("Browse's language groups start with the app's language, then the content languages, then go by label", () => {
+  const source = (name, lang) => ({ sourceId: name, name, lang });
+  const sources = [source("S", "es"), source("M", "all"), source("J", "ja"), source("E", "en"), source("A", "ar")];
+  const order = (contentLanguages) => groupSourcesByLanguage(sources, contentLanguages, []).groups.map((g) => g.lang);
+  assert.deepEqual(order([]), ["en", "ar", "ja", "multi", "es"]);
+  // By label alone, "Multiple languages" would come before "Spanish".
+  assert.deepEqual(order(["ja", "es"]), ["ja", "es", "multi"]);
 });

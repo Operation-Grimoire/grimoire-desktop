@@ -10,7 +10,7 @@ import { HeaderBar } from "../components/HeaderBar";
 import { PageToolbar } from "../components/PageToolbar";
 import { SourceIcon, useSourceIcons } from "../components/SourceIcon";
 import { SourceTile } from "../components/SourceTile";
-import { pageColumn, pageScroll, textAction } from "../components/page";
+import { pageColumn, pageScroll, scrollY, textAction } from "../components/page";
 import { useDelayedLoading } from "../components/Skeletons";
 import { browsingKey, useBrowsingHistory, visibleBrowsingEntries } from "../utils/browsingHistory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
@@ -63,7 +63,7 @@ export function BrowseHome({
     return (
       <>
         {header}
-        <div className="flex-1 overflow-y-auto animate-view-enter">
+        <div className={`flex-1 ${scrollY} animate-view-enter`}>
           {state.sources.length === 0 ? (
             <EmptyState
               icon={Puzzle}
@@ -236,12 +236,19 @@ function SearchResults({
   const found = search.results.filter((r) => r.novels.length > 0);
   const failed = search.pending === 0 ? search.results.filter((r) => r.error) : [];
   const showSkeleton = useDelayedLoading(search.pending > 0 && found.length === 0, 200);
-  const failedText = t("browse.searchFailed", { sources: new Intl.ListFormat(lang).format(failed.map((r) => r.name)) });
+  const failedNames = new Intl.ListFormat(lang).format(failed.map((r) => r.name));
+  const failedText = t("browse.searchFailed", { sources: failedNames });
   const retry = () => void rpc("retryGlobalSearch").catch(() => {});
 
   if (search.pending === 0 && found.length === 0) {
     return failed.length > 0 ? (
-      <EmptyState icon={Search} title={t("browse.noResults")} subtitle={failedText} actionLabel={t("common.tryAgain")} onAction={retry} />
+      <EmptyState
+        icon={Search}
+        title={t(failed.length === search.results.length ? "browse.searchFailedAll" : "browse.noResults")}
+        subtitle={<span title={failedNames}>{t("browse.searchFailedCount", { count: failed.length })}</span>}
+        actionLabel={t("common.tryAgain")}
+        onAction={retry}
+      />
     ) : (
       <EmptyState
         icon={Search}
@@ -267,7 +274,7 @@ function SearchResults({
               className="flex h-9 w-full cursor-default items-center gap-2.5 rounded-control px-2 text-start transition-colors hover:bg-highlight"
             >
               <SourceIcon name={result.name} src={iconFor(state.sources.find((s) => s.sourceId === result.sourceId))} />
-              <span className="min-w-0 flex-1 truncate text-title font-semibold text-foreground">{result.name}</span>
+              <span dir="auto" className="min-w-0 flex-1 truncate text-title font-semibold text-foreground">{result.name}</span>
               <span className="flex shrink-0 items-center gap-0.5 text-meta font-medium text-accent">
                 {t("browse.seeAll")}
                 <ChevronRight className="size-3.5 rtl:-scale-x-100" />

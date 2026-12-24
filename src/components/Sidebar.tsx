@@ -23,6 +23,7 @@ import type { ReaderState, ViewName } from "../api/types";
 import { useI18n } from "../i18n";
 import { AppUpdateButton } from "./AppUpdateButton";
 import { TaskMenu } from "./TaskMenu";
+import { formatCount } from "../utils/format";
 import { NAV_VIEWS, navOrder, type NavView } from "../utils/navOrder";
 import { platform } from "../utils/platform";
 import { windowDragProps } from "../utils/windowDrag";
@@ -330,11 +331,11 @@ function SidebarItem({
                 <span
                   className={
                     highlightCount
-                      ? "rounded-full bg-accent px-1.5 text-[10px] font-semibold text-accent-foreground tabular-nums"
+                      ? "rounded-full bg-accent px-1.5 text-caption font-semibold text-accent-foreground tabular-nums"
                       : "text-caption text-faint tabular-nums"
                   }
                 >
-                  {count}
+                  {formatCount(count)}
                 </span>
               )}
             </>

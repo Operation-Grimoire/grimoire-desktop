@@ -36,7 +36,7 @@ export function HeaderBar({
   return (
     <header
       {...windowDragProps}
-      style={{ paddingRight: platform === "windows" ? 0 : undefined }}
+      style={{ paddingInlineEnd: platform === "windows" ? 0 : undefined }}
       className={`sticky top-0 z-20 flex h-[52px] shrink-0 items-center gap-3 px-5 ${
         transparent ? "bg-transparent" : "border-b border-border bg-[var(--header-glass)] backdrop-blur-xl"
       }`}

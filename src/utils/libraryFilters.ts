@@ -1,5 +1,6 @@
 import type { SavedBook } from "../api/types";
 import type { MessageKey } from "../i18n/en.ts";
+import { percentRead } from "./format.ts";
 
 export const LIBRARY_SORTS = [
   ["LAST_READ", "library.sortLastRead"], ["LAST_UPDATED", "library.sortLastUpdated"], ["TITLE", "library.sortTitle"],
@@ -41,7 +42,7 @@ export function progressOf(
 ): { read: number; total: number; percent: number } | null {
   const total = totalOf(book, includeLocked);
   if (total <= 0) return null;
-  return { read: book.readCount, total, percent: Math.min(100, Math.round((book.readCount / total) * 100)) };
+  return { read: book.readCount, total, percent: percentRead(book.readCount, total) };
 }
 
 export const LIBRARY_STATUSES = ["ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;

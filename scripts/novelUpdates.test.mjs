@@ -281,6 +281,7 @@ function createHookServerPlugin() {
         export const useRef = (init) => h() ? h().useRef(init) : RealReact.useRef(init);
         export const useCallback = (fn, deps) => h() ? h().useCallback(fn, deps) : RealReact.useCallback(fn, deps);
         export const useMemo = (fn, deps) => h() ? h().useMemo(fn, deps) : RealReact.useMemo(fn, deps);
+        export const useSyncExternalStore = (subscribe, get) => h() ? get() : RealReact.useSyncExternalStore(subscribe, get);
         export const useContext = (ctx) => h() ? h().useContext(ctx) : RealReact.useContext(ctx);
       `;
     },

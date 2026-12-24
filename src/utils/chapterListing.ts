@@ -91,6 +91,11 @@ export function chapterFailureAction(
   return /^https?:\/\//i.test(page) ? { kind: "openBrowser", url: page } : null;
 }
 
+/** Whether a failed list says signing in is what helps, so trying again before that cannot. */
+export function asksToSignIn(empty: ChapterListEmpty | null): boolean {
+  return empty?.kind === "failed" && /\b(sign|log)(ged|ging)?[ -]?in\b|\b40[13]\b/i.test(empty.message ?? "");
+}
+
 /**
  * Whether a source browser window that just reported back should ask for the failed list again: only once it closed
  * (a save on demand keeps it open), only when this page opened it ([pending] is the novel it was opened for), and only

@@ -2,7 +2,8 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import type { AutoBackupSettings, ReaderState } from "../api/types";
 import { rpc } from "../api/client";
-import { currentLang, t as translate, useI18n, type MessageKey } from "../i18n";
+import { t as translate, useI18n, type MessageKey } from "../i18n";
+import { formatDateTime } from "../utils/format";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { OptionSelect } from "./OptionSelect";
 import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "./SettingRow";
@@ -105,7 +106,6 @@ function AutomaticBackups({ state }: { state: ReaderState }) {
     save({ enabled });
   };
 
-  const time = (at: number) => new Date(at).toLocaleString(currentLang());
   return (
     <SettingGroup title={t("backup.automaticTitle")}>
       <SwitchRow
@@ -115,7 +115,7 @@ function AutomaticBackups({ state }: { state: ReaderState }) {
           settings.enabled &&
           settings.nextAt != null &&
           settings.nextAt > Date.now() &&
-          t("backup.next", { time: time(settings.nextAt) })
+          t("backup.next", { time: formatDateTime(settings.nextAt) })
         }
         checked={settings.enabled}
         onChange={toggle}
@@ -134,7 +134,7 @@ function AutomaticBackups({ state }: { state: ReaderState }) {
         <>
           <SettingRow
             title={t("backup.folder")}
-            subtitle={<span className="block font-mono break-all select-text">{settings.folder}</span>}
+            subtitle={<bdi dir="ltr" className="font-mono break-all select-text">{settings.folder}</bdi>}
           >
             <Button
               onClick={async () => {
@@ -152,7 +152,7 @@ function AutomaticBackups({ state }: { state: ReaderState }) {
             {last && (
               <div role="status" className="min-w-0 text-meta text-muted-foreground">
                 <div className={last.success ? undefined : "text-destructive"}>{last.message}</div>
-                <div className="tabular-nums">{time(last.at)}</div>
+                <div className="tabular-nums">{formatDateTime(last.at)}</div>
               </div>
             )}
           </div>

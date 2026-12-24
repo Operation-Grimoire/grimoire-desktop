@@ -1,6 +1,7 @@
 import type { MessageKey } from "../i18n/en.ts";
 import type { Translate } from "../i18n/runtime.ts";
-import type { BookLocker } from "./bookLocker.ts";
+import { bookLockerFull, type BookLocker } from "./bookLocker.ts";
+import { formatDateTime } from "./format.ts";
 
 export interface CloudAccount {
   email?: string;
@@ -62,34 +63,62 @@ export function cloudPlanLimit(account: CloudAccount, offline: boolean): CloudPl
   return null;
 }
 
+export interface CloudAlert {
+  title: string;
+  body?: string;
+}
+
+/** Everything that stops this account from syncing or storing books, each said once. */
+export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translate): CloudAlert[] {
+  const alerts: CloudAlert[] = account.error ? [{ title: t(cloudError(account.error)) }] : [];
+  if (account.loading || account.signingIn) return alerts;
+  // The session ends when the account is being deleted, and this still says why.
+  if (account.syncError === "ACCOUNT_DELETING") return [...alerts, { title: t("cloud.deleting") }];
+  if (!account.email) return alerts;
+  const planLimit = cloudPlanLimit(account, offline);
+  if (planLimit === "device_limit") {
+    alerts.push({ title: t("cloud.deviceLimit"), body: t("cloud.deviceLimitBody") });
+  } else if (!planLimit && !offline && !account.accountMismatch) {
+    if (account.syncStatus === "failed") alerts.push({ title: t(syncFailure(account.syncError)) });
+    else if (account.rejected) alerts.push({ title: t("cloud.rejected", { count: account.rejected }) });
+  }
+  if (planLimit === "book_storage" || bookLockerFull(account.bookLocker)) {
+    alerts.push({ title: t("bookLocker.full"), body: t("bookLocker.fullHint") });
+  }
+  return alerts;
+}
+
+function syncFailure(syncError: string | undefined): MessageKey {
+  switch (syncError) {
+    case "SIGNED_OUT": return "cloud.refused";
+    case "QUOTA_EXCEEDED": return "cloud.quota";
+    case "ACCOUNT_UNAVAILABLE": return "cloud.accountUnavailable";
+    case "ACCOUNT_NOT_PROVISIONED": return "cloud.provisioning";
+    default: return "cloud.syncFailed";
+  }
+}
+
+/** Whether only Manage account can help: the plan or the Book Locker is full. */
+export function cloudNeedsManaging(account: CloudAccount, offline: boolean): boolean {
+  if (!account.email) return false;
+  return (
+    bookLockerFull(account.bookLocker) ||
+    (!offline && !account.accountMismatch && account.syncStatus === "failed" && account.syncError === "QUOTA_EXCEEDED")
+  );
+}
+
+/** What sync is doing, or when it last worked. What went wrong is in [cloudAlerts]. */
 export function cloudStatus(account: CloudAccount, offline: boolean, lang: string, t: Translate): string {
   if (account.loading) return t("common.loading");
   if (account.signingIn) return t("cloud.waiting");
-  if (account.syncError === "ACCOUNT_DELETING") return t("cloud.deleting");
   if (!account.email) return t("cloud.hint");
   if (account.accountMismatch) return t("cloud.mismatch");
   if (offline) return t("nav.offline");
-  if (account.syncStatus === "failed") {
-    switch (account.syncError) {
-      case "SIGNED_OUT": return t("cloud.refused");
-      case "QUOTA_EXCEEDED":
-        if (account.syncQuotaCode === "device_limit" || account.syncQuotaCode === "devices") return t("cloud.deviceLimit");
-        if (account.syncQuotaCode === "book_storage") return t("cloud.bookStorageLimit");
-        return t("cloud.quota");
-      case "ACCOUNT_UNAVAILABLE": return t("cloud.accountUnavailable");
-      case "ACCOUNT_NOT_PROVISIONED": return t("cloud.provisioning");
-      default: return t("cloud.syncFailed");
-    }
-  }
-  if (account.rejected) return t("cloud.rejected", { count: account.rejected });
-  if (account.syncStatus === "synced" && account.lastSyncedAt != null) {
-    const date = new Date(account.lastSyncedAt);
-    if (Number.isFinite(date.getTime())) {
-      return t("cloud.synced", { time: date.toLocaleString(lang, { dateStyle: "medium", timeStyle: "short" }) });
-    }
-  }
-  // "off" with an account shown: sign-out could not remove the saved sign-in, and nothing syncs.
-  if (account.syncStatus === "off") return t("cloud.notSyncing");
   if (account.syncStatus === "waiting") return t("cloud.waitingSync");
-  return t("cloud.syncing");
+  if (account.syncStatus === "syncing") return t("cloud.syncing");
+  // "off" with an account shown: sign-out could not remove the saved sign-in, and nothing syncs.
+  if (account.syncStatus !== "off" && account.lastSyncedAt != null && Number.isFinite(account.lastSyncedAt)) {
+    return t("cloud.synced", { time: formatDateTime(account.lastSyncedAt, lang) });
+  }
+  return t("cloud.notSyncing");
 }

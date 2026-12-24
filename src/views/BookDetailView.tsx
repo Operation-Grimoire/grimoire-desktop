@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open as openFileDialog, save } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, MoreHorizontal, RefreshCw, Star, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, MoreHorizontal, RefreshCw, SearchX, Star, X } from "lucide-react";
 import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
@@ -14,6 +14,7 @@ import { ChapterRow } from "../components/ChapterRow";
 import { SortTrigger } from "../components/SortTrigger";
 import { NewChapterAlertsButton } from "../components/NewChapterAlertsButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { EmptyState } from "../components/EmptyState";
 import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
 import { ImageLightbox } from "../components/ImageLightbox";
@@ -27,8 +28,9 @@ import { useToast } from "../components/Toast";
 import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "../api/sourceBrowser";
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
-import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent } from "../utils/chapterRows";
-import { chapterFailureAction, chapterListEmpty, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
+import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, matchesChapter } from "../utils/chapterRows";
+import { asksToSignIn, chapterFailureAction, chapterListEmpty, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
+import { formatChapterNumber, formatCount, formatProgress } from "../utils/format";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,10 +86,6 @@ export function BookDetailView({
     () => new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" }),
     [lang],
   );
-  const chapterNumberFormat = useMemo(
-    () => new Intl.NumberFormat(lang, { maximumFractionDigits: 2, useGrouping: false }),
-    [lang],
-  );
   const percentFormat = useMemo(() => new Intl.NumberFormat(lang, { style: "percent" }), [lang]);
   const [chapterQuery, setChapterQuery] = useState("");
   const [chapterFilter, setChapterFilter] = useState<ChapterFilter>("ALL");
@@ -116,6 +114,9 @@ export function BookDetailView({
   const [confirmResetOverrides, setConfirmResetOverrides] = useState(false);
   // Set while the chapter menu hands focus to the jump-to-number field instead of back to its trigger.
   const jumpFromMenu = useRef(false);
+  // Set while the chapter menu closes on "Jump to current chapter": its own focus return would scroll back up to it.
+  const currentFromMenu = useRef(false);
+  const bulkMenuRef = useRef<HTMLButtonElement>(null);
   const descRef = useRef<HTMLDivElement>(null);
 
   // Edit metadata form state
@@ -189,9 +190,9 @@ export function BookDetailView({
 
   const numbers = useMemo(() => {
     const values = chapterNumbers(orderedChapters);
-    const chars = values.reduce<number>((max, n) => (n == null ? max : Math.max(max, chapterNumberFormat.format(n).length)), 2);
+    const chars = values.reduce<number>((max, n) => (n == null ? max : Math.max(max, formatChapterNumber(n, lang).length)), 2);
     return { values, chars };
-  }, [orderedChapters, chapterNumberFormat]);
+  }, [orderedChapters, lang]);
   const dated = useMemo(() => orderedChapters.some((c) => c.uploadDate > 0), [orderedChapters]);
 
   const displayedChapters = useMemo(() => {
@@ -218,9 +219,9 @@ export function BookDetailView({
     } else if (chapterFilter === "LOCKED") {
       list = list.filter((c) => c.locked);
     }
-    const q = chapterQuery.trim().toLowerCase();
-    return q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list;
-  }, [orderedChapters, book?.chapterSortOrder, chapterFilter, chapterQuery]);
+    const q = chapterQuery.trim();
+    return q ? list.filter((c) => matchesChapter(c.name, numbers.values[readingIndex.get(c.url)!], q)) : list;
+  }, [orderedChapters, book?.chapterSortOrder, chapterFilter, chapterQuery, numbers, readingIndex]);
 
   // Only the rows on screen are mounted; thousands of chapters stay cheap to open and update.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -313,6 +314,7 @@ export function BookDetailView({
 
   // Sources often repeat genres, sometimes with different casing.
   const genres = uniqueGenres(book.novel.genres);
+  const status = novelStatusLabel(book.novel.status);
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
   const syncedSourceName = book.chapterListing?.sourceName;
@@ -327,11 +329,11 @@ export function BookDetailView({
     orderedChapters.find((c) => !c.locked);
   const canReadTarget =
     startChapter != null && (!state.offline || Boolean(startChapter.downloaded));
-  const continuing = book.readCount > 0 || Boolean(resumeChapter);
-  const readLabel = !continuing
+  // The engine names a first chapter to open for a novel that was never opened too.
+  const readLabel = !book.started
     ? t("detail.startReading")
     : startChapter && startChapter.chapterNumber > 0
-      ? t("detail.continueChapter", { number: chapterNumberFormat.format(startChapter.chapterNumber) })
+      ? t("detail.continueChapter", { number: formatChapterNumber(startChapter.chapterNumber, lang) })
       : t("detail.continueReading");
   const webPage = isLocal ? null : sourcePage(book.webUrl, sourceInfo, book.novel.title);
   const webWindow = webPage?.browser;
@@ -446,10 +448,21 @@ export function BookDetailView({
   const jumpToCurrent = () => {
     const idx = displayedChapters.findIndex((c) => c.url === book.resumeChapterUrl);
     if (idx >= 0) {
+      currentFromMenu.current = true;
       virtualizer.scrollToIndex(idx, { align: "center" });
     } else {
       showToast(t("detail.clearFilterToLocate"), "info");
     }
+  };
+
+  /** Once its row is on screen, the current chapter takes the focus the menu had. */
+  const focusCurrentChapter = () => {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const row = listRef.current?.querySelector<HTMLButtonElement>('button[aria-current="true"]:not(:disabled)');
+        (row ?? bulkMenuRef.current)?.focus({ preventScroll: true });
+      }),
+    );
   };
 
   const jumpToNumber = () => {
@@ -484,6 +497,9 @@ export function BookDetailView({
     setLastSelectedIdx(null);
   };
 
+  const selectable = (chapters: Chapter[]) => chapters.filter((c) => !c.locked).map((c) => c.url);
+  const alsoSelect = (chapters: Chapter[]) => setSelectedUrls((prev) => new Set([...prev, ...selectable(chapters)]));
+
   const { field: sortField, direction: sortDirection } = splitChapterSort(book.chapterSortOrder);
   const changeChapterSort = (change: Parameters<typeof nextChapterSort>[1]) => {
     const sort = nextChapterSort(book.chapterSortOrder, change);
@@ -510,7 +526,8 @@ export function BookDetailView({
   const filters = [
     ["ALL", t("detail.filterAll"), book.totalChapters],
     ["UNREAD", t("detail.filterUnread"), book.unreadCount],
-    ["DOWNLOADED", t("detail.filterDownloaded"), book.downloadedCount],
+    // Every chapter of an imported book is on this computer.
+    ...(isLocal ? [] : [["DOWNLOADED", t("detail.filterDownloaded"), book.downloadedCount] as const]),
     ...(book.lockedCount > 0 ? [["LOCKED", t("detail.filterLocked"), book.lockedCount] as const] : []),
   ] as readonly (readonly [ChapterFilter, string, number])[];
 
@@ -525,6 +542,7 @@ export function BookDetailView({
             {/* The page's own title is just below; this one takes over once it scrolls away. */}
             <span
               aria-hidden
+              dir="auto"
               className={cn("truncate text-title font-semibold transition-opacity", titleHidden ? "opacity-100" : "opacity-0")}
             >
               {book.novel.title}
@@ -612,587 +630,579 @@ export function BookDetailView({
         }
       />
 
-      <div
-        ref={scrollRef}
-        onScroll={(e) => {
-          const top = e.currentTarget.scrollTop;
-          if (top > 480 !== showScrollTop) setShowScrollTop(top > 480);
-          if (top > 48 !== titleHidden) setTitleHidden(top > 48);
-        }}
-        className={cn("relative", pageScroll)}
-      >
-        <div className={pageColumn}>
-          {state.exportNotice && <p role="status" className="mb-4 text-body text-muted-foreground">{state.exportNotice}</p>}
-          {/* Hero: cover, title, metadata, actions */}
-          <div className="flex flex-col gap-6 sm:flex-row">
-            {cover ? (
-              <button
-                type="button"
-                onClick={() => setShowCoverLightbox(true)}
-                aria-label={t("detail.viewFullCover")}
-                className={cn(heroCover, "cursor-zoom-in")}
-              >
-                <CoverImage src={cover} alt="" iconClassName="h-8 w-8 opacity-40" loading="eager" />
-              </button>
-            ) : (
-              <div aria-hidden className={heroCover}>
-                <CoverImage src={null} alt="" iconClassName="h-8 w-8 opacity-40" />
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scrollRef}
+          onScroll={(e) => {
+            const top = e.currentTarget.scrollTop;
+            if (top > 480 !== showScrollTop) setShowScrollTop(top > 480);
+            if (top > 48 !== titleHidden) setTitleHidden(top > 48);
+          }}
+          className={cn("relative", pageScroll)}
+        >
+          {/* The space below the last row keeps the back-to-top button off it. */}
+          <div className={cn(pageColumn, "pb-20")}>
+            {state.exportNotice && <p role="status" className="mb-4 text-body text-muted-foreground">{state.exportNotice}</p>}
+            {/* Hero: cover, title, metadata, actions */}
+            <div className="flex flex-col gap-6 sm:flex-row">
+              {cover ? (
+                <button
+                  type="button"
+                  onClick={() => setShowCoverLightbox(true)}
+                  aria-label={t("detail.viewFullCover")}
+                  className={cn(heroCover, "cursor-zoom-in")}
+                >
+                  <CoverImage src={cover} alt="" iconClassName="h-8 w-8 opacity-40" loading="eager" />
+                </button>
+              ) : (
+                <div aria-hidden className={heroCover}>
+                  <CoverImage src={null} alt="" iconClassName="h-8 w-8 opacity-40" />
+                </div>
+              )}
+
+              <div className="flex min-w-0 flex-1 flex-col">
+                <h1 dir="auto" className="min-w-0 text-display font-semibold tracking-[-0.015em] wrap-anywhere text-foreground select-text">
+                  {book.novel.title}
+                </h1>
+
+                {book.novel.author && (
+                  <div dir="auto" className="mt-1 text-body wrap-anywhere text-muted-foreground select-text">{book.novel.author}</div>
+                )}
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-body text-muted-foreground">
+                  {status && <span>{status}</span>}
+                  {isLocal || sourceInfo ? <span>{sourceName}</span> : <Badge variant="warn">{sourceName}</Badge>}
+                </div>
+
+                {lockerStatus && lockerFile && listEmpty?.kind !== "cloudFile" && listEmpty?.kind !== "keptFile" && (
+                  <BookFileLine
+                    status={lockerStatus}
+                    action={lockerAction}
+                    offline={state.offline}
+                    onAction={() => {
+                      // Deleting again asks first, as Delete from cloud in the menu does.
+                      if (lockerAction === "delete") setConfirmCloudDelete(true);
+                      else bookFileRequest(lockerAction === "download" ? "bookLockerDownload" : "bookLockerUploadAgain");
+                    }}
+                  />
+                )}
+
+                {genres.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
+                    {(showAllGenres ? genres : genres.slice(0, GENRE_LIMIT)).map((genre) => (
+                      <span key={genre}>{genre}</span>
+                    ))}
+                    {genres.length > GENRE_LIMIT && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllGenres((v) => !v)}
+                        className="font-medium text-accent hover:underline"
+                      >
+                        {showAllGenres ? t("detail.showLess") : t("detail.moreGenres", { count: genres.length - GENRE_LIMIT })}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* One primary action, then the library, alerts and rating controls */}
+                <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
+                  {startChapter && (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      disabled={!canReadTarget}
+                      onClick={() => rpc("read", { chapterUrl: startChapter.url })}
+                    >
+                      {readLabel}
+                    </Button>
+                  )}
+
+                  {book.favorite ? (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="lg">
+                          {t("detail.inLibrary")}
+                          <ChevronDown className="text-muted-foreground" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="w-56">
+                        {state.categories.length > 0 && (
+                          <>
+                            <DropdownMenuLabel>{t("detail.category")}</DropdownMenuLabel>
+                            <DropdownMenuRadioGroup
+                              value={book.categoryId == null ? "" : String(book.categoryId)}
+                              onValueChange={(value) =>
+                                rpc("setBookCategory", {
+                                  sourceId: book.sourceId,
+                                  novelUrl: book.novelUrl,
+                                  categoryId: value === "" ? null : Number(value),
+                                })
+                              }
+                            >
+                              <DropdownMenuRadioItem value="">{t("detail.uncategorized")}</DropdownMenuRadioItem>
+                              {state.categories.map((cat) => (
+                                <DropdownMenuRadioItem key={cat.id} value={String(cat.id)}>
+                                  <span className="truncate">{cat.name}</span>
+                                </DropdownMenuRadioItem>
+                              ))}
+                            </DropdownMenuRadioGroup>
+                            <DropdownMenuSeparator />
+                          </>
+                        )}
+                        <DropdownMenuItem variant="destructive" onSelect={() => rpc("favorite")}>
+                          {t("library.removeFromLibrary")}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  ) : (
+                    <Button size="lg" onClick={() => rpc("favorite")}>
+                      {t("detail.addToLibrary")}
+                    </Button>
+                  )}
+
+                  {book.favorite && !isLocal && <NewChapterAlertsButton book={book} />}
+
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button size="lg">
+                        <Star className={book.userRating != null ? "fill-current text-gold" : undefined} />
+                        {book.userRating != null ? <bdi dir="ltr">{formatProgress(book.userRating, 10)}</bdi> : t("detail.rate")}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-[236px]">
+                      <div className="flex items-center justify-between text-meta font-semibold">
+                        <span>{t("detail.yourRating")}</span>
+                        {book.userRating != null && (
+                          <PopoverClose
+                            onClick={() =>
+                              rpc("setBookRating", { sourceId: book.sourceId, novelUrl: book.novelUrl, rating: null })
+                            }
+                            className="font-medium text-muted-foreground hover:text-foreground"
+                          >
+                            {t("common.clear")}
+                          </PopoverClose>
+                        )}
+                      </div>
+                      <div className="mt-2 grid grid-cols-5 gap-1.5">
+                        {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => (
+                          <PopoverClose
+                            key={score}
+                            aria-pressed={book.userRating === score}
+                            onClick={() =>
+                              rpc("setBookRating", { sourceId: book.sourceId, novelUrl: book.novelUrl, rating: score })
+                            }
+                            className={cn(
+                              "h-8 rounded-control text-meta font-medium tabular-nums transition-colors",
+                              book.userRating === score
+                                ? "bg-gold-soft text-gold"
+                                : "bg-highlight hover:bg-selected",
+                            )}
+                          >
+                            {formatCount(score)}
+                          </PopoverClose>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+            </div>
+
+            {/* Description */}
+            {description && (
+              <div className="mt-5">
+                <div
+                  ref={descRef}
+                  dir="auto"
+                  className={cn(
+                    "select-text text-body text-muted-foreground",
+                    // Collapsed, a blank line between paragraphs would use up one of the three.
+                    expandedDesc ? "whitespace-pre-line" : "line-clamp-3",
+                  )}
+                >
+                  {renderRichText(description)}
+                </div>
+                {(descClamped || expandedDesc) && (
+                  <button
+                    type="button"
+                    aria-expanded={expandedDesc}
+                    onClick={() => setExpandedDesc((v) => !v)}
+                    className={cn("mt-1", textAction)}
+                  >
+                    {expandedDesc ? t("detail.showLess") : t("detail.readMore")}
+                  </button>
+                )}
               </div>
             )}
 
-            <div className="flex min-w-0 flex-1 flex-col">
-              <h1 className="select-text text-display font-semibold tracking-[-0.015em] text-foreground">
-                {book.novel.title}
-              </h1>
+            {desktopPrefs.showNovelUpdates && (
+              <NovelUpdatesSection state={state} book={book} coverBaseUrl={coverBaseUrl} />
+            )}
 
-              {book.novel.author && (
-                <div className="mt-1 text-body text-muted-foreground select-text">{book.novel.author}</div>
-              )}
-              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-body text-muted-foreground">
-                <span>{novelStatusLabel(book.novel.status) ?? t("status.unknown")}</span>
-                {isLocal || sourceInfo ? <span>{sourceName}</span> : <Badge variant="warn">{sourceName}</Badge>}
-              </div>
-
-              {lockerStatus && lockerFile && listEmpty?.kind !== "cloudFile" && listEmpty?.kind !== "keptFile" && (
-                <BookFileLine
-                  status={lockerStatus}
-                  action={lockerAction}
-                  offline={state.offline}
-                  onAction={() => {
-                    // Deleting again asks first, as Delete from cloud in the menu does.
-                    if (lockerAction === "delete") setConfirmCloudDelete(true);
-                    else bookFileRequest(lockerAction === "download" ? "bookLockerDownload" : "bookLockerUploadAgain");
-                  }}
-                />
-              )}
-
-              {genres.length > 0 && (
-                <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-meta text-muted-foreground">
-                  {(showAllGenres ? genres : genres.slice(0, GENRE_LIMIT)).map((genre) => (
-                    <span key={genre}>{genre}</span>
-                  ))}
-                  {genres.length > GENRE_LIMIT && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllGenres((v) => !v)}
-                      className="font-medium text-accent hover:underline"
-                    >
-                      {showAllGenres ? t("detail.showLess") : t("detail.moreGenres", { count: genres.length - GENRE_LIMIT })}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* One primary action, then the library, alerts and rating controls */}
-              <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
-                {startChapter && (
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    disabled={!canReadTarget}
-                    onClick={() => rpc("read", { chapterUrl: startChapter.url })}
-                  >
-                    {readLabel}
-                  </Button>
-                )}
-
-                {book.favorite ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button size="lg">
-                        {t("detail.inLibrary")}
-                        <ChevronDown className="text-muted-foreground" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-56">
-                      {state.categories.length > 0 && (
-                        <>
-                          <DropdownMenuLabel>{t("detail.category")}</DropdownMenuLabel>
-                          <DropdownMenuRadioGroup
-                            value={book.categoryId == null ? "" : String(book.categoryId)}
-                            onValueChange={(value) =>
-                              rpc("setBookCategory", {
-                                sourceId: book.sourceId,
-                                novelUrl: book.novelUrl,
-                                categoryId: value === "" ? null : Number(value),
-                              })
-                            }
-                          >
-                            <DropdownMenuRadioItem value="">{t("detail.uncategorized")}</DropdownMenuRadioItem>
-                            {state.categories.map((cat) => (
-                              <DropdownMenuRadioItem key={cat.id} value={String(cat.id)}>
-                                <span className="truncate">{cat.name}</span>
-                              </DropdownMenuRadioItem>
-                            ))}
-                          </DropdownMenuRadioGroup>
-                          <DropdownMenuSeparator />
-                        </>
-                      )}
-                      <DropdownMenuItem variant="destructive" onSelect={() => rpc("favorite")}>
-                        {t("library.removeFromLibrary")}
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : (
-                  <Button size="lg" onClick={() => rpc("favorite")}>
-                    {t("detail.addToLibrary")}
-                  </Button>
-                )}
-
-                {book.favorite && !isLocal && <NewChapterAlertsButton book={book} />}
-
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button size="lg">
-                      <Star className={book.userRating != null ? "fill-current text-gold" : undefined} />
-                      {book.userRating != null ? t("detail.ratingOutOf", { rating: book.userRating }) : t("detail.rate")}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" className="w-[236px]">
-                    <div className="flex items-center justify-between text-meta font-semibold">
-                      <span>{t("detail.yourRating")}</span>
-                      {book.userRating != null && (
-                        <PopoverClose
-                          onClick={() =>
-                            rpc("setBookRating", { sourceId: book.sourceId, novelUrl: book.novelUrl, rating: null })
-                          }
-                          className="font-medium text-muted-foreground hover:text-foreground"
-                        >
-                          {t("common.clear")}
-                        </PopoverClose>
-                      )}
-                    </div>
-                    <div className="mt-2 grid grid-cols-5 gap-1.5">
-                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((score) => (
-                        <PopoverClose
-                          key={score}
-                          aria-pressed={book.userRating === score}
-                          onClick={() =>
-                            rpc("setBookRating", { sourceId: book.sourceId, novelUrl: book.novelUrl, rating: score })
-                          }
-                          className={cn(
-                            "h-8 rounded-control text-meta font-medium tabular-nums transition-colors",
-                            book.userRating === score
-                              ? "bg-gold-soft text-gold"
-                              : "bg-highlight hover:bg-selected",
-                          )}
-                        >
-                          {score}
-                        </PopoverClose>
-                      ))}
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              </div>
-            </div>
-          </div>
-
-          {/* Description */}
-          {description && (
-            <div className="mt-5">
-              <div
-                ref={descRef}
-                className={cn(
-                  "select-text text-body text-muted-foreground",
-                  // Collapsed, a blank line between paragraphs would use up one of the three.
-                  expandedDesc ? "whitespace-pre-line" : "line-clamp-3",
-                )}
-              >
-                {renderRichText(description)}
-              </div>
-              {(descClamped || expandedDesc) && (
-                <button
-                  type="button"
-                  aria-expanded={expandedDesc}
-                  onClick={() => setExpandedDesc((v) => !v)}
-                  className={cn("mt-1", textAction)}
-                >
-                  {expandedDesc ? t("detail.showLess") : t("detail.readMore")}
-                </button>
-              )}
-            </div>
-          )}
-
-          {desktopPrefs.showNovelUpdates && (
-            <NovelUpdatesSection state={state} book={book} coverBaseUrl={coverBaseUrl} />
-          )}
-
-          {/* Chapters: one toolbar row, or the selection bar in its place */}
-          <section aria-labelledby="chapters-title" className="mt-6">
-            {selectMode ? (
-              <div
-                role="region"
-                aria-label={t("detail.selectionRegion")}
-                className="flex min-h-11 flex-wrap items-center gap-1 rounded-control bg-accent-soft px-1.5 py-1.5"
-              >
-                <IconButton size="sm" label={t("detail.exitSelection")} onClick={finishSelection}>
-                  <X />
-                </IconButton>
-                <span className="px-1 text-meta font-semibold tabular-nums">
-                  {t("common.selectedCount", { count: selectedReadable.length })}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setSelectedUrls(new Set(displayedChapters.filter((c) => !c.locked).map((c) => c.url)))}
-                >
-                  {t("common.selectAll")}
-                </Button>
-                {lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length && (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setSelectedUrls((prev) => {
-                          const next = new Set(prev);
-                          for (let i = 0; i <= lastSelectedIdx; i++) {
-                            if (!displayedChapters[i].locked) next.add(displayedChapters[i].url);
-                          }
-                          return next;
-                        });
-                      }}
-                    >
-                      {t("detail.selectAbove")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        setSelectedUrls((prev) => {
-                          const next = new Set(prev);
-                          for (let i = lastSelectedIdx; i < displayedChapters.length; i++) {
-                            if (!displayedChapters[i].locked) next.add(displayedChapters[i].url);
-                          }
-                          return next;
-                        });
-                      }}
-                    >
-                      {t("detail.selectBelow")}
-                    </Button>
-                  </>
-                )}
-                <div className="ms-auto flex flex-wrap items-center gap-1">
-                  {!isLocal && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!canDownload || selectedDownloadable.length === 0}
-                      onClick={() => {
-                        const urls = selectedDownloadable;
-                        void rpc("downloadChapters", { chapterUrls: urls })
-                          .then(() => {
-                            showToast(t("detail.queuedChapters", { count: urls.length }), "success");
-                            finishSelection();
-                          })
-                          .catch(() => {});
-                      }}
-                    >
-                      {t("detail.downloadCount", { count: selectedDownloadable.length })}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={state.busy || selectedReadable.length === 0}
-                    onClick={() => {
-                      void rpc("markChaptersRead", { chapterUrls: selectedReadable, read: true });
-                      finishSelection();
-                    }}
-                  >
-                    {t("detail.markRead")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={state.busy || selectedReadable.length === 0}
-                    onClick={() => {
-                      void rpc("markChaptersRead", { chapterUrls: selectedReadable, read: false });
-                      finishSelection();
-                    }}
-                  >
-                    {t("detail.markUnread")}
-                  </Button>
-                  {!isLocal && selectedDownloaded.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={state.busy}
-                      onClick={() => {
-                        setConfirmDeleteUrls(selectedDownloaded);
-                        finishSelection();
-                      }}
-                      className="text-destructive hover:bg-destructive-soft hover:text-destructive"
-                    >
-                      {t("detail.deleteCount", { count: selectedDownloaded.length })}
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ) : (
+            {/* Chapters: one toolbar row over the list. Choosing several opens a bar below the page. */}
+            <section aria-labelledby="chapters-title" className="mt-6">
               <div className="flex min-h-11 flex-wrap items-center justify-end gap-2 pb-1">
                 <h2 id="chapters-title" className="me-auto text-title font-semibold text-foreground">
                   {t("detail.chapters")}
                 </h2>
 
-                <ToggleGroup
-                  type="single"
-                  aria-label={t("detail.chapterFilter")}
-                  value={chapterFilter}
-                  onValueChange={(value) => value && setChapterFilter(value as ChapterFilter)}
-                >
-                  {filters.map(([id, label, count]) => (
-                    <ToggleGroupItem key={id} value={id}>
-                      {label}
-                      <span className="text-faint tabular-nums">{count}</span>
-                    </ToggleGroupItem>
-                  ))}
-                </ToggleGroup>
+                {!listEmpty && (
+                  <>
+                    <ToggleGroup
+                      type="single"
+                      aria-label={t("detail.chapterFilter")}
+                      value={chapterFilter}
+                      onValueChange={(value) => value && setChapterFilter(value as ChapterFilter)}
+                    >
+                      {filters.map(([id, label, count]) => (
+                        <ToggleGroupItem key={id} value={id}>
+                          {label}
+                          <span className="text-faint tabular-nums">{formatCount(count)}</span>
+                        </ToggleGroupItem>
+                      ))}
+                    </ToggleGroup>
 
-                <div className="flex items-center gap-2">
-                  <SearchPill
-                    value={chapterQuery}
-                    onChange={setChapterQuery}
-                    placeholder={t("detail.filterChapters")}
-                    className="w-[160px]"
-                  />
-
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <SortTrigger
-                        label={t(CHAPTER_SORT_FIELDS[sortField])}
-                        ascending={sortDirection === "ASC"}
-                        aria-label={`${t("detail.sortChapters")}: ${t(CHAPTER_SORT_FIELDS[sortField])}, ${t(sortDirection === "ASC" ? "library.ascending" : "library.descending")}`}
+                    <div className="flex items-center gap-2">
+                      <SearchPill
+                        value={chapterQuery}
+                        onChange={setChapterQuery}
+                        placeholder={t("detail.filterChapters")}
+                        className="w-[160px]"
                       />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52">
-                      <DropdownMenuLabel>{t("detail.sortChapters")}</DropdownMenuLabel>
-                      <DropdownMenuRadioGroup
-                        value={sortField}
-                        onValueChange={(field) => changeChapterSort({ field: field as ChapterSortField })}
-                      >
-                        {(Object.keys(CHAPTER_SORT_FIELDS) as ChapterSortField[]).map((field) => (
-                          <DropdownMenuRadioItem key={field} value={field}>
-                            {t(CHAPTER_SORT_FIELDS[field])}
-                          </DropdownMenuRadioItem>
-                        ))}
-                      </DropdownMenuRadioGroup>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuRadioGroup
-                        value={sortDirection}
-                        onValueChange={(direction) => changeChapterSort({ direction: direction as SortDirection })}
-                      >
-                        <DropdownMenuRadioItem value="ASC">{t("library.ascending")}</DropdownMenuRadioItem>
-                        <DropdownMenuRadioItem value="DESC">{t("library.descending")}</DropdownMenuRadioItem>
-                      </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
 
-                  <Popover open={showJumpPopover} onOpenChange={setShowJumpPopover}>
-                    <DropdownMenu>
-                      <PopoverAnchor asChild>
+                      <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" aria-label={t("detail.bulkActions")}>
-                            <MoreHorizontal className="size-4" />
-                          </Button>
+                          <SortTrigger
+                            label={t(CHAPTER_SORT_FIELDS[sortField])}
+                            ascending={sortDirection === "ASC"}
+                            aria-label={`${t("detail.sortChapters")}: ${t(CHAPTER_SORT_FIELDS[sortField])}, ${t(sortDirection === "ASC" ? "library.ascending" : "library.descending")}`}
+                          />
                         </DropdownMenuTrigger>
-                      </PopoverAnchor>
-                      <DropdownMenuContent
-                        align="end"
-                        className="w-60"
-                        onCloseAutoFocus={(e) => {
-                          // The jump field takes focus instead of the menu button.
-                          if (jumpFromMenu.current) {
-                            e.preventDefault();
-                            jumpFromMenu.current = false;
-                          }
-                        }}
-                      >
-                        {book.resumeChapterUrl && (
-                          <DropdownMenuItem onSelect={jumpToCurrent}>
-                            {t("detail.jumpToCurrent")}
-                          </DropdownMenuItem>
-                        )}
-                        {book.totalChapters > 10 && (
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              jumpFromMenu.current = true;
-                              setShowJumpPopover(true);
+                        <DropdownMenuContent align="end" className="w-52">
+                          <DropdownMenuLabel>{t("detail.sortChapters")}</DropdownMenuLabel>
+                          <DropdownMenuRadioGroup
+                            value={sortField}
+                            onValueChange={(field) => changeChapterSort({ field: field as ChapterSortField })}
+                          >
+                            {(Object.keys(CHAPTER_SORT_FIELDS) as ChapterSortField[]).map((field) => (
+                              <DropdownMenuRadioItem key={field} value={field}>
+                                {t(CHAPTER_SORT_FIELDS[field])}
+                              </DropdownMenuRadioItem>
+                            ))}
+                          </DropdownMenuRadioGroup>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuRadioGroup
+                            value={sortDirection}
+                            onValueChange={(direction) => changeChapterSort({ direction: direction as SortDirection })}
+                          >
+                            <DropdownMenuRadioItem value="ASC">{t("library.ascending")}</DropdownMenuRadioItem>
+                            <DropdownMenuRadioItem value="DESC">{t("library.descending")}</DropdownMenuRadioItem>
+                          </DropdownMenuRadioGroup>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+
+                      <Popover open={showJumpPopover} onOpenChange={setShowJumpPopover}>
+                        <DropdownMenu>
+                          <PopoverAnchor asChild>
+                            <DropdownMenuTrigger asChild>
+                              <Button ref={bulkMenuRef} variant="ghost" size="icon" aria-label={t("detail.bulkActions")}>
+                                <MoreHorizontal className="size-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                          </PopoverAnchor>
+                          <DropdownMenuContent
+                            align="end"
+                            className="w-60"
+                            onCloseAutoFocus={(e) => {
+                              // The jump field takes focus instead of the menu button.
+                              if (jumpFromMenu.current) {
+                                e.preventDefault();
+                                jumpFromMenu.current = false;
+                              } else if (currentFromMenu.current) {
+                                e.preventDefault();
+                                currentFromMenu.current = false;
+                                focusCurrentChapter();
+                              }
                             }}
                           >
-                            {t("detail.jumpToNumber")}
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuItem disabled={orderedChapters.length === 0} onSelect={() => setSelectMode(true)}>
-                          {t("detail.selectMultiple")}
-                        </DropdownMenuItem>
-                        {!isLocal && (
-                          <>
+                            {book.started && book.resumeChapterUrl && (
+                              <DropdownMenuItem onSelect={jumpToCurrent}>
+                                {t("detail.jumpToCurrent")}
+                              </DropdownMenuItem>
+                            )}
+                            {book.totalChapters > 10 && (
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  jumpFromMenu.current = true;
+                                  setShowJumpPopover(true);
+                                }}
+                              >
+                                {t("detail.jumpToNumber")}
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem disabled={selectMode} onSelect={() => setSelectMode(true)}>
+                              {t("detail.selectMultiple")}
+                            </DropdownMenuItem>
+                            {!isLocal && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  disabled={!canDownload || undownloadedUnreadUrls.length === 0}
+                                  onSelect={() => rpc("downloadChapters", { chapterUrls: undownloadedUnreadUrls.slice(0, 5) })}
+                                >
+                                  {t("detail.downloadNext", { count: 5 })}
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  disabled={!canDownload || undownloadedUnreadUrls.length === 0}
+                                  onSelect={() => rpc("downloadChapters", { chapterUrls: undownloadedUnreadUrls })}
+                                >
+                                  {t("detail.downloadAllUnread", { count: undownloadedUnreadUrls.length })}
+                                </DropdownMenuItem>
+                              </>
+                            )}
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              disabled={!canDownload || undownloadedUnreadUrls.length === 0}
-                              onSelect={() => rpc("downloadChapters", { chapterUrls: undownloadedUnreadUrls.slice(0, 5) })}
+                              disabled={unreadReadableUrls.length === 0}
+                              onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, read: true })}
                             >
-                              {t("detail.downloadNext", { count: 5 })}
+                              {t("detail.markAllRead")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              disabled={!canDownload || undownloadedUnreadUrls.length === 0}
-                              onSelect={() => rpc("downloadChapters", { chapterUrls: undownloadedUnreadUrls })}
+                              disabled={book.readCount === 0}
+                              onSelect={() => rpc("markChaptersRead", { chapterUrls: allReadableUrls, read: false })}
                             >
-                              {t("detail.downloadAllUnread", { count: undownloadedUnreadUrls.length })}
+                              {t("detail.markAllUnread")}
                             </DropdownMenuItem>
-                          </>
-                        )}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          disabled={unreadReadableUrls.length === 0}
-                          onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, read: true })}
-                        >
-                          {t("detail.markAllRead")}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={book.readCount === 0}
-                          onSelect={() => rpc("markChaptersRead", { chapterUrls: allReadableUrls, read: false })}
-                        >
-                          {t("detail.markAllUnread")}
-                        </DropdownMenuItem>
-                        {!isLocal && allDownloadedUrls.length > 0 && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls)}>
-                              {t("detail.deleteAllDownloads")}
-                            </DropdownMenuItem>
-                          </>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                    <PopoverContent align="end" className="w-[220px] p-2">
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          jumpToNumber();
-                        }}
-                        className="flex items-center gap-1.5"
-                      >
-                        <input
-                          type="number"
-                          min={1}
-                          step="any"
-                          autoFocus
-                          aria-label={t("detail.chapterNumber")}
-                          value={jumpInput}
-                          onChange={(e) => setJumpInput(e.target.value)}
-                          placeholder={t("detail.chapterNumberPlaceholder", { max: book.totalChapters })}
-                          className="h-7 min-w-0 flex-1 rounded-control border border-border-strong bg-surface px-2 text-meta text-foreground"
-                        />
-                        <Button type="submit" variant="primary" size="sm">
-                          {t("detail.go")}
-                        </Button>
-                      </form>
-                    </PopoverContent>
-                  </Popover>
-                </div>
+                            {!isLocal && allDownloadedUrls.length > 0 && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls)}>
+                                  {t("detail.deleteAllDownloads")}
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        <PopoverContent align="end" className="w-[220px] p-2">
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              jumpToNumber();
+                            }}
+                            className="flex items-center gap-1.5"
+                          >
+                            <input
+                              type="number"
+                              min={1}
+                              step="any"
+                              autoFocus
+                              aria-label={t("detail.chapterNumber")}
+                              value={jumpInput}
+                              onChange={(e) => setJumpInput(e.target.value)}
+                              placeholder={t("detail.chapterNumberPlaceholder", { max: book.totalChapters })}
+                              className="h-7 min-w-0 flex-1 [appearance:textfield] rounded-control border border-border-strong bg-surface px-2 text-meta text-foreground [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                            />
+                            <Button type="submit" variant="primary" size="sm">
+                              {t("detail.go")}
+                            </Button>
+                          </form>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                  </>
+                )}
               </div>
-            )}
 
-            {listEmpty && (
-              <ChapterListEmptyState
-                empty={listEmpty}
-                onRetry={() => askForChapters(true)}
-                secondary={
-                  failureAction
-                    ? {
-                        label: t(failureAction.kind === "signIn" ? "webMenu.logIn" : "detail.openInBrowserWindow"),
-                        run: openFailureBrowser,
-                      }
-                    : undefined
-                }
-                offline={state.offline}
-                onDownload={lockerAction === "download" ? () => bookFileRequest("bookLockerDownload") : undefined}
-                // A file kept here opens through the same request: the sidecar reads it instead of downloading.
-                onOpenKept={() => bookFileRequest("bookLockerDownload")}
-                onImport={async () => {
-                  const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
-                  if (typeof path !== "string") return;
-                  // The import preview is on the Library screen.
-                  await rpc("showLibrary");
-                  await rpc("prepareBookImport", { path });
-                }}
-              />
-            )}
+              {!listEmpty && displayedChapters.length === 0 && (
+                <EmptyState
+                  icon={SearchX}
+                  title={t("detail.noMatchingChapters")}
+                  actionLabel={chapterQuery.trim() ? t("common.clearSearch") : t("common.clearFilters")}
+                  onAction={() => (chapterQuery.trim() ? setChapterQuery("") : setChapterFilter("ALL"))}
+                />
+              )}
 
-            <div ref={listRef} className="relative mt-1" style={{ height: virtualizer.getTotalSize() }}>
-              {virtualizer.getVirtualItems().map((item) => {
-                const ch = displayedChapters[item.index];
-                const readingIdx = readingIndex.get(ch.url) ?? -1;
-                const number = numbers.values[readingIdx] ?? null;
-                const percent = chapterPercent(ch);
-
-                const toggleSelectRow = (shiftKey: boolean) => {
-                  if (ch.locked) return;
-                  if (shiftKey && lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length) {
-                    const start = Math.max(0, Math.min(lastSelectedIdx, item.index));
-                    const end = Math.min(displayedChapters.length - 1, Math.max(lastSelectedIdx, item.index));
-                    setSelectedUrls((prev) => {
-                      const next = new Set(prev);
-                      for (let i = start; i <= end; i++) {
-                        const row = displayedChapters[i];
-                        if (row && !row.locked) next.add(row.url);
-                      }
-                      return next;
-                    });
-                  } else {
-                    setSelectedUrls((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(ch.url)) next.delete(ch.url);
-                      else next.add(ch.url);
-                      return next;
-                    });
+              {listEmpty && (
+                <ChapterListEmptyState
+                  empty={listEmpty}
+                  onRetry={() => askForChapters(true)}
+                  browser={
+                    failureAction
+                      ? {
+                          label: t(failureAction.kind === "signIn" ? "webMenu.logIn" : "detail.openInBrowserWindow"),
+                          run: openFailureBrowser,
+                          first: failureAction.kind === "signIn" && asksToSignIn(listEmpty),
+                        }
+                      : undefined
                   }
-                  setLastSelectedIdx(item.index);
-                };
+                  offline={state.offline}
+                  onDownload={lockerAction === "download" ? () => bookFileRequest("bookLockerDownload") : undefined}
+                  // A file kept here opens through the same request: the sidecar reads it instead of downloading.
+                  onOpenKept={() => bookFileRequest("bookLockerDownload")}
+                  onImport={async () => {
+                    const path = await openFileDialog({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
+                    if (typeof path !== "string") return;
+                    // The import preview is on the Library screen.
+                    await rpc("showLibrary");
+                    await rpc("prepareBookImport", { path });
+                  }}
+                />
+              )}
 
-                return (
-                  <ChapterRow
-                    key={item.key}
-                    chapter={ch}
-                    number={number}
-                    numberLabel={number == null ? null : chapterNumberFormat.format(number)}
-                    numberChars={numbers.chars}
-                    percent={percent == null ? null : percentFormat.format(percent / 100)}
-                    date={ch.uploadDate > 0 ? chapterDate.format(ch.uploadDate) : null}
-                    dated={dated}
-                    current={ch.url === book.resumeChapterUrl}
-                    readable={!ch.locked && (!state.offline || Boolean(ch.downloaded))}
-                    local={isLocal}
-                    canDownload={canDownload}
-                    selecting={selectMode}
-                    selected={selectMode && selectedUrls.has(ch.url)}
-                    style={{
-                      position: "absolute",
-                      top: 0,
-                      insetInlineStart: 0,
-                      insetInlineEnd: 0,
-                      height: item.size,
-                      transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
-                    }}
-                    onOpen={() => void rpc("read", { chapterUrl: ch.url }).catch(() => {})}
-                    onSelect={toggleSelectRow}
-                    onToggleRead={() => rpc("markChaptersRead", { chapterUrls: [ch.url], read: !ch.read })}
-                    onDownload={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
-                    onDeleteDownload={() => setConfirmDeleteUrls([ch.url])}
-                    onContextMenu={(e) => {
-                      if (ch.locked) return;
-                      e.preventDefault();
-                      setChapterMenu({ x: e.clientX, y: e.clientY, chapter: ch, indexInReadingOrder: readingIdx });
-                    }}
-                  />
-                );
-              })}
-            </div>
-          </section>
+              <div ref={listRef} className="relative mt-1" style={{ height: virtualizer.getTotalSize() }}>
+                {virtualizer.getVirtualItems().map((item) => {
+                  const ch = displayedChapters[item.index];
+                  const readingIdx = readingIndex.get(ch.url) ?? -1;
+                  const number = numbers.values[readingIdx] ?? null;
+                  const percent = chapterPercent(ch);
+
+                  const toggleSelectRow = (shiftKey: boolean) => {
+                    if (ch.locked) return;
+                    if (shiftKey && lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length) {
+                      const start = Math.max(0, Math.min(lastSelectedIdx, item.index));
+                      const end = Math.min(displayedChapters.length - 1, Math.max(lastSelectedIdx, item.index));
+                      alsoSelect(displayedChapters.slice(start, end + 1));
+                    } else {
+                      setSelectedUrls((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(ch.url)) next.delete(ch.url);
+                        else next.add(ch.url);
+                        return next;
+                      });
+                    }
+                    setLastSelectedIdx(item.index);
+                  };
+
+                  return (
+                    <ChapterRow
+                      key={item.key}
+                      chapter={ch}
+                      number={number}
+                      numberLabel={number == null ? null : formatChapterNumber(number, lang)}
+                      numberChars={numbers.chars}
+                      percent={percent == null ? null : percentFormat.format(percent / 100)}
+                      date={ch.uploadDate > 0 ? chapterDate.format(ch.uploadDate) : null}
+                      dated={dated}
+                      current={book.started && ch.url === book.resumeChapterUrl}
+                      readable={!ch.locked && (!state.offline || Boolean(ch.downloaded))}
+                      local={isLocal}
+                      canDownload={canDownload}
+                      selecting={selectMode}
+                      selected={selectMode && selectedUrls.has(ch.url)}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        insetInlineStart: 0,
+                        insetInlineEnd: 0,
+                        height: item.size,
+                        transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
+                      }}
+                      onOpen={() => void rpc("read", { chapterUrl: ch.url }).catch(() => {})}
+                      onSelect={toggleSelectRow}
+                      onToggleRead={() => rpc("markChaptersRead", { chapterUrls: [ch.url], read: !ch.read })}
+                      onDownload={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
+                      onDeleteDownload={() => setConfirmDeleteUrls([ch.url])}
+                      onContextMenu={(e) => {
+                        if (ch.locked) return;
+                        e.preventDefault();
+                        setChapterMenu({ x: e.clientX, y: e.clientY, chapter: ch, indexInReadingOrder: readingIdx });
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </section>
+          </div>
         </div>
+        {showScrollTop && (
+          <IconButton
+            size="lg"
+            side="left"
+            label={t("detail.scrollToTop")}
+            onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+            className="absolute end-6 bottom-5 z-20 bg-popover text-foreground shadow-popover hover:bg-popover animate-modal-enter"
+          >
+            <ArrowUp className="size-4" />
+          </IconButton>
+        )}
       </div>
+
+      {selectMode && (
+        <div role="region" aria-label={t("detail.selectionRegion")} className="shrink-0 border-t border-border bg-popover px-6 py-2">
+          <div className="mx-auto flex max-w-[912px] flex-wrap items-center gap-1">
+            <IconButton side="top" label={t("detail.exitSelection")} onClick={finishSelection}>
+              <X />
+            </IconButton>
+            <span className="px-1 text-meta font-semibold tabular-nums text-foreground" aria-live="polite">
+              {t("common.selectedCount", { count: selectedReadable.length })}
+            </span>
+            <Button variant="ghost" onClick={() => setSelectedUrls(new Set(selectable(displayedChapters)))}>
+              {t("common.selectAll")}
+            </Button>
+            {lastSelectedIdx != null && lastSelectedIdx < displayedChapters.length && (
+              <>
+                <Button variant="ghost" onClick={() => alsoSelect(displayedChapters.slice(0, lastSelectedIdx + 1))}>
+                  {t("detail.selectAbove")}
+                </Button>
+                <Button variant="ghost" onClick={() => alsoSelect(displayedChapters.slice(lastSelectedIdx))}>
+                  {t("detail.selectBelow")}
+                </Button>
+              </>
+            )}
+            <div className="ms-auto flex flex-wrap items-center gap-1">
+              {!isLocal && (
+                <Button
+                  variant="ghost"
+                  disabled={!canDownload || selectedDownloadable.length === 0}
+                  onClick={() => {
+                    const urls = selectedDownloadable;
+                    void rpc("downloadChapters", { chapterUrls: urls })
+                      .then(() => {
+                        showToast(t("detail.queuedChapters", { count: urls.length }), "success");
+                        finishSelection();
+                      })
+                      .catch(() => {});
+                  }}
+                >
+                  {t("detail.downloadCount", { count: selectedDownloadable.length })}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                disabled={state.busy || selectedReadable.length === 0}
+                onClick={() => {
+                  void rpc("markChaptersRead", { chapterUrls: selectedReadable, read: true });
+                  finishSelection();
+                }}
+              >
+                {t("detail.markRead")}
+              </Button>
+              <Button
+                variant="ghost"
+                disabled={state.busy || selectedReadable.length === 0}
+                onClick={() => {
+                  void rpc("markChaptersRead", { chapterUrls: selectedReadable, read: false });
+                  finishSelection();
+                }}
+              >
+                {t("detail.markUnread")}
+              </Button>
+              {!isLocal && selectedDownloaded.length > 0 && (
+                <Button
+                  variant="ghost"
+                  disabled={state.busy}
+                  onClick={() => {
+                    setConfirmDeleteUrls(selectedDownloaded);
+                    finishSelection();
+                  }}
+                  className="text-destructive hover:bg-destructive-soft hover:text-destructive"
+                >
+                  {t("detail.deleteCount", { count: selectedDownloaded.length })}
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <PointerMenu at={chapterMenu} onClose={() => setChapterMenu(null)}>
         {chapterMenu && (
@@ -1429,18 +1439,6 @@ export function BookDetailView({
           onClose={() => setShowCoverLightbox(false)}
         />
       )}
-
-      {showScrollTop && (
-        <IconButton
-          size="lg"
-          side="left"
-          label={t("detail.scrollToTop")}
-          onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed end-6 bottom-5 z-20 bg-popover text-foreground shadow-popover hover:bg-popover animate-modal-enter"
-        >
-          <ArrowUp className="size-4" />
-        </IconButton>
-      )}
     </div>
   );
 }
@@ -1453,12 +1451,15 @@ function ChapterListEmptyState({
   onDownload,
   onOpenKept,
   offline,
-  secondary,
+  browser,
 }: {
   empty: ChapterListEmpty;
   onRetry: () => void;
-  /** Beside Try again on a failed list: sign in, or open the novel's page, in the source browser. */
-  secondary?: { label: string; run: () => void };
+  /**
+   * Beside Try again on a failed list: sign in, or open the novel's page, in the source browser. It comes [first]
+   * when trying again cannot work before it.
+   */
+  browser?: { label: string; run: () => void; first: boolean };
   onImport: () => void;
   /** Download from cloud, when the empty state is a file in the Book Locker that can be fetched now. */
   onDownload?: () => void;
@@ -1537,15 +1538,18 @@ function ChapterListEmptyState({
       break;
     }
   }
+  const actions = [action, empty.kind === "failed" ? browser : null].filter((a) => a != null);
+  if (browser?.first) actions.reverse();
   return (
     <div role="status" aria-live="polite" className="flex flex-col items-center px-6 py-10 text-center">
       {busy && <Loader2 className="mb-3 size-5 animate-spin text-faint" />}
       <h3 className="text-title font-semibold text-foreground">{title}</h3>
-      {body && <p className="mt-1 max-w-[420px] text-body text-muted-foreground">{body}</p>}
-      {action && (
+      {body && <p className="mt-1 max-w-[420px] text-body wrap-anywhere text-muted-foreground">{body}</p>}
+      {actions.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          <Button variant="primary" onClick={action.run}>{action.label}</Button>
-          {empty.kind === "failed" && secondary && <Button variant="secondary" onClick={secondary.run}>{secondary.label}</Button>}
+          {actions.map(({ label, run }, i) => (
+            <Button key={label} variant={i === 0 ? "primary" : "secondary"} onClick={run}>{label}</Button>
+          ))}
         </div>
       )}
     </div>

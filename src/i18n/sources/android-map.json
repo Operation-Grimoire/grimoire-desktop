@@ -25,10 +25,6 @@
   "browse.filters": "source_browse_filters",
   "browse.inLibrary": "content_description_in_library",
   "browse.latest": "source_browse_latest",
-  "browse.logInTo": [
-    "source_login_title",
-    "name"
-  ],
   "browse.manageExtensions": "browse_manage_extensions",
   "browse.noResults": "global_search_no_results",
   "browse.pin": "browse_pin",
@@ -49,8 +45,6 @@
   "browse.title": "nav_browse",
   "browse.unpin": "browse_unpin",
   "cloud.accountUnavailable": "sync_status_account_unavailable",
-  "cloud.bookStorageLimit": "sync_status_book_storage_limit",
-  "cloud.bookStorageLimitBody": "sync_status_book_storage_limit_body",
   "cloud.browser": "account_problem_no_browser",
   "cloud.choice": "account_library_choice_body",
   "cloud.clear": "account_problem_clear",
@@ -100,7 +94,6 @@
   "common.next": "action_next",
   "common.off": "schedule_off",
   "common.openInBrowser": "action_open_in_browser",
-  "common.previous": "action_previous",
   "common.remove": "action_remove",
   "common.retry": "action_retry",
   "common.save": "action_save",
@@ -439,7 +432,6 @@
     "count"
   ],
   "tasks.clearLog": "action_clear_log",
-  "tasks.downloadingChapters": "tasks_downloading_chapters",
   "tasks.downloadingNew": "library_update_downloading_new",
   "tasks.errors": [
     "tasks_error_count",
@@ -514,6 +506,5 @@
   "updates.retry": "action_retry",
   "updates.title": "updates_title",
   "updates.unlocked": "updates_unlocked",
-  "updates.updateLibrary": "library_update",
-  "webMenu.logIn": "novel_log_in"
+  "webMenu.logIn": "account_sign_in"
 }

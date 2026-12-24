@@ -1,7 +1,7 @@
 import { useRef, type ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { overlayClass } from "@/components/ui/dialog";
+import { DialogPanel, overlayClass } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
 
@@ -34,14 +34,14 @@ export function ModalDialog({
     <DialogPrimitive.Root open onOpenChange={(open) => !open && onClose()}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className={overlayClass} />
-        <DialogPrimitive.Content
-          ref={panelRef}
+        <DialogPanel
           {...dataAttributes}
           aria-describedby={undefined}
           // Start on the panel, not its first button, so nothing is triggered by a stray Enter.
           onOpenAutoFocus={(e) => {
             e.preventDefault();
-            panelRef.current?.focus();
+            panelRef.current = e.currentTarget as HTMLDivElement;
+            panelRef.current.focus();
           }}
           // Radix would close on Escape before any field inside sees the key. Leave Escape to the
           // panel's own handler below, so a field can claim the first press (e.g. to drop an edit).
@@ -61,7 +61,7 @@ export function ModalDialog({
           )}
         >
           <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
-            <DialogPrimitive.Title className="text-title font-semibold text-foreground">{title}</DialogPrimitive.Title>
+            <DialogPrimitive.Title className="min-w-0 text-title font-semibold wrap-anywhere text-foreground">{title}</DialogPrimitive.Title>
             <DialogPrimitive.Close
               aria-label={t("common.closeNamed", { name: title })}
               className="flex size-7 shrink-0 items-center justify-center rounded-full text-faint transition-colors hover:bg-highlight hover:text-foreground"
@@ -75,7 +75,7 @@ export function ModalDialog({
           {footer && (
             <div className="flex items-center justify-between px-5 pb-4">{footer}</div>
           )}
-        </DialogPrimitive.Content>
+        </DialogPanel>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>
   );

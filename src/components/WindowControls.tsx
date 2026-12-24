@@ -80,8 +80,8 @@ export function WindowDragBar() {
   return (
     <div
       {...windowDragProps}
-      className="flex h-[52px] shrink-0 items-center justify-end rtl:justify-start"
-      style={{ paddingRight: platform === "linux" ? 12 : 0 }}
+      className="flex h-[52px] shrink-0 items-center justify-end"
+      style={{ paddingInlineEnd: platform === "linux" ? 12 : 0 }}
     >
       <WindowControls />
     </div>
@@ -121,7 +121,8 @@ export function CaptionButtons({ system, maximized, tone }: {
   ] as const;
 
   return (
-    <div dir="ltr" className={`flex shrink-0 [html[dir=rtl]_&]:order-first ${windows ? "self-start" : "gap-2"} ${color}`}>
+    // At the end of the header, so the window's far corner: the right one, or the left one in Arabic, with close outermost.
+    <div className={`flex shrink-0 ${windows ? "self-start" : "gap-2"} ${color}`}>
       {buttons.map(([icon, label, action]) => (
         <button
           key={icon === "restore" ? "maximize" : icon}

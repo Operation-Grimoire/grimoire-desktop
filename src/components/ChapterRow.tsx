@@ -150,11 +150,10 @@ export function ChapterRow({
             aria-pressed={selecting ? selected : undefined}
             aria-label={selecting ? t(selected ? "detail.deselectNamed" : "detail.selectNamed", { name: ch.name }) : undefined}
             onClick={(e) => (selecting ? onSelect(e.shiftKey) : onOpen())}
-            className={cn(
+            className={
               // The click area and the focus ring cover the whole row.
-              "flex min-w-0 flex-1 cursor-default items-baseline gap-4 text-start outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset disabled:cursor-not-allowed",
-              !enabled && !ch.locked && "opacity-45",
-            )}
+              "flex min-w-0 flex-1 cursor-default items-baseline gap-4 text-start outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset disabled:cursor-not-allowed"
+            }
           >
             <span
               style={{ width: `${numberChars}ch` }}
@@ -164,9 +163,10 @@ export function ChapterRow({
             </span>
             <span
               ref={titleRef}
+              dir="auto"
               className={cn(
                 "min-w-0 flex-1 truncate text-body",
-                ch.locked ? "text-faint" : current ? "text-accent" : ch.read ? "text-faint" : "text-foreground",
+                !enabled ? "text-faint" : current ? "text-accent" : ch.read ? "text-faint" : "text-foreground",
               )}
             >
               {chapterTitle(ch.name, number)}

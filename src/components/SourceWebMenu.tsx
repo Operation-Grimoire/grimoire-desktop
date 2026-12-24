@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-/** Log in, open the website or clear its cookies: the same three items in every menu about a source. */
+/** Sign in, open the website or clear its cookies: the same items in every menu about a source. */
 export function SourceWebItems({ source, offline, onClear }: { source: BrowseSource; offline: boolean; onClear: () => void }) {
   const { showToast } = useToast();
   const { t } = useI18n();
@@ -40,13 +40,13 @@ export function SourceWebItems({ source, offline, onClear }: { source: BrowseSou
       <DropdownMenuItem disabled={offline} onSelect={() => launch(false)}>
         {t("webMenu.openWindow")}
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={onClear}>{t("webMenu.clearCookies")}</DropdownMenuItem>
+      {hasSourceSession(source) && <DropdownMenuItem onSelect={onClear}>{t("webMenu.clearCookies")}</DropdownMenuItem>}
     </>
   );
 }
 
 /**
- * Log in, open the source's website in the source browser, or clear its cookies. While the site holds live cookies
+ * Sign in, open the source's website in the source browser, or clear its cookies. While the site holds live cookies
  * (a sign-in or a passed browser check), the button carries a dot and the menu says so.
  */
 export function SourceWebMenu({ source, offline }: { source: BrowseSource; offline: boolean }) {

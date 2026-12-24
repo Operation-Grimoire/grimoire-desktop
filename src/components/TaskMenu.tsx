@@ -2,22 +2,15 @@ import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObjec
 import { Archive, Ban, Check, CircleAlert, Download, ListChecks, RefreshCw, Search, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { rpc } from "../api/client";
 import type { ReaderState } from "../api/types";
-import { currentLang, useI18n, type MessageKey, type Translate } from "../i18n";
+import { useI18n, type MessageKey, type Translate } from "../i18n";
+import { formatCount, formatDateTime, formatProgress } from "../utils/format";
+import { relativeTime } from "../utils/timeLabels";
 import { clearTaskLog, useTaskLog, type TaskKind, type TaskLogEntry, type TaskStatus } from "../utils/taskLog";
 import { DownloadQueuePanel } from "./DownloadQueuePanel";
 import { TaskDetails } from "./TaskDetails";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-
-function finishedAgo(at: number, now: number, t: Translate): string {
-  const minutes = Math.round((now - at) / 60_000);
-  if (minutes < 1) return t("common.justNow");
-  if (minutes < 60) return t("common.minutesAgo", { count: minutes });
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return t("common.hoursAgo", { count: hours });
-  return new Date(at).toLocaleDateString(currentLang(), { month: "short", day: "numeric" });
-}
 
 interface Progress {
   done: number;
@@ -44,7 +37,7 @@ function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
   if (download) {
     tasks.push({
       id: "download",
-      label: t("tasks.downloadingChapters"),
+      label: t("downloads.filterDownloading"),
       icon: Download,
       // The queue under the task names the chapters, with their cancel buttons.
       detail: queueShown(state) ? undefined : [download.bookTitle, download.chapterTitle],
@@ -151,12 +144,12 @@ function ActiveTaskMenu({ open, onOpenChange, tasks, log, state, fallbackFocus, 
           <button
             ref={trigger}
             type="button"
-            title={compact ? `${label}${progress ? ` (${progress.done}/${progress.total})` : ""}` : undefined}
+            title={compact ? `${label}${progress ? ` (${formatProgress(progress.done, progress.total)})` : ""}` : undefined}
             aria-label={
               idle
                 ? t("tasks.recent")
                 : progress
-                  ? t("tasks.showAllProgressAria", { label, done: progress.done, total: progress.total })
+                  ? t("tasks.showAllProgressAria", { label, done: formatCount(progress.done), total: formatCount(progress.total) })
                   : t("tasks.showAllAria", { label })
             }
             className={
@@ -185,7 +178,7 @@ function ActiveTaskMenu({ open, onOpenChange, tasks, log, state, fallbackFocus, 
                   <Icon aria-hidden="true" className={`size-[17px] shrink-0 stroke-[1.75] ${idle ? "" : "text-accent"}`} />
                   <span className="min-w-0 flex-1 truncate text-start">{label}</span>
                   {progress && (
-                    <span className="shrink-0 text-caption tabular-nums">{progress.done}/{progress.total}</span>
+                    <bdi dir="ltr" className="shrink-0 text-caption tabular-nums">{formatProgress(progress.done, progress.total)}</bdi>
                   )}
                 </span>
                 {!idle && <ProgressBar progress={progress} />}
@@ -306,10 +299,10 @@ function TaskLogRow({ entry, now }: { entry: TaskLogEntry; now: number }) {
       <span className="min-w-0 text-meta font-medium text-foreground">{t(KIND_LABEL[entry.kind])}</span>
       <time
         dateTime={finished.toISOString()}
-        title={finished.toLocaleString(currentLang())}
+        title={formatDateTime(entry.completedAt)}
         className="text-caption tabular-nums text-muted-foreground"
       >
-        {finishedAgo(entry.completedAt, now, t)}
+        {relativeTime(entry.completedAt, now)}
       </time>
       <div className="col-span-2 col-start-2 text-meta text-muted-foreground">
         <TaskDetails status={entry.status} counts={entry.counts} />
@@ -329,9 +322,9 @@ function TaskProgress({ task, onCancel, children }: {
       <div className="flex min-h-7 items-center gap-2">
         <span className="me-auto text-meta font-medium text-foreground">{task.label}</span>
         {progress && (
-          <span className="shrink-0 text-caption tabular-nums text-muted-foreground">
-            {progress.done}/{progress.total}
-          </span>
+          <bdi dir="ltr" className="shrink-0 text-caption tabular-nums text-muted-foreground">
+            {formatProgress(progress.done, progress.total)}
+          </bdi>
         )}
         {cancel && (
           <IconButton
@@ -348,7 +341,7 @@ function TaskProgress({ task, onCancel, children }: {
         )}
       </div>
       {task.detail?.map((line) => (
-        <p key={line} title={line} className="truncate text-caption text-muted-foreground">
+        <p key={line} dir="auto" title={line} className="truncate text-caption text-muted-foreground">
           {line}
         </p>
       ))}
