@@ -272,12 +272,83 @@ class BrowseHomeTest {
         val slow = gate("Charlie search story 1")
         model.searchAllSources("story")
         model.await { it.globalSearch.results.size == 2 }
+        val cleared = checkNotNull(model.globalSearchJob)
         model.clearGlobalSearch()
         assertEquals(GlobalSearch(), model.state.value.globalSearch)
+
+        // The cleared search's last answer lands while the next search still waits for a source.
+        val other = gate("Alpha search other 1")
+        model.searchAllSources("other")
+        val waiting = model.await { it.globalSearch.results.size == 2 }.globalSearch
         slow.countDown()
-        model.searchAll("other")
-        assertEquals("other", model.state.value.globalSearch.query)
-        assertEquals(3, model.state.value.globalSearch.results.size)
+        withTimeout(5_000) { cleared.join() }
+        assertEquals(waiting, model.state.value.globalSearch)
+        other.countDown()
+        val finished = model.await { it.globalSearch.pending == 0 }
+        assertEquals(NAMES.toSet(), finished.found.toSet())
+        assertEquals(listOf("/other"), finished.globalSearch.results.flatMap { it.novels }.map { it.url }.distinct())
+    }
+
+    @Test
+    fun sourcesCutOffByGoingOfflineAreTriedAgain() = browsing { model, _ ->
+        val slow = gate("Charlie search story 1")
+        model.searchAllSources("story")
+        val partial = model.await { it.globalSearch.results.size == 2 }.globalSearch
+        model.offline(true)
+        val stopped = model.state.value.globalSearch
+        assertEquals(0, stopped.pending)
+        assertEquals(partial.results, stopped.results.take(2))
+        assertEquals("Charlie", stopped.results.last().source.name)
+        assertNotNull(stopped.results.last().error)
+
+        model.offline(false)
+        slow.countDown()
+        requests.clear()
+        model.retryGlobalSearch()
+        val whole = model.await { it.globalSearch.pending == 0 && it.globalSearch.results.size == 3 }.globalSearch
+        assertEquals(listOf("Charlie search story 1"), requests)
+        assertTrue(whole.results.none { it.error != null })
+    }
+
+    @Test
+    fun anotherListingReplacesASearchStillLoading() = browsing { model, _ ->
+        val slow = gate("Alpha search story 1")
+        model.selectSource(alpha)
+        model.await { !it.busy && it.novels.isNotEmpty() }
+        model.search("story")
+        awaitRequest("Alpha search story 1")
+        // As when the search field is emptied before the source answers. The last request wins.
+        model.search("other")
+        model.setBrowseMode(BrowseMode.POPULAR)
+        val popular = model.await { !it.busy && it.novels.isNotEmpty() }
+        assertEquals(BrowseMode.POPULAR, popular.browseMode)
+        assertEquals("", popular.browseQuery)
+        assertNull(popular.error)
+        slow.countDown()
+        assertEquals("/popular/1", model.state.value.novels.single().url)
+        assertTrue(requests.none { "other" in it })
+    }
+
+    @Test
+    fun clearingFiltersWithoutATypedSearchGoesBackToTheFirstListing() = browsing { model, _ ->
+        model.selectSource(alpha)
+        val panel = checkNotNull(model.await { !it.busy && it.novels.isNotEmpty() }.browseFilters)
+        val ticked = defaultInputs(panel.entries)
+        model.applyFilters(ticked, "")
+        val filtered = model.await { !it.busy && it.browseMode == BrowseMode.SEARCH && it.novels.isNotEmpty() }
+        assertEquals(true, filtered.browseFilters?.applied)
+
+        requests.clear()
+        model.clearFilters()
+        val cleared = model.await { !it.busy && it.browseMode == BrowseMode.POPULAR && it.novels.isNotEmpty() }
+        assertEquals(false, cleared.browseFilters?.applied)
+        assertEquals(listOf("Alpha popular 1"), requests)
+
+        // Opening the open source again starts over without its filters.
+        model.applyFilters(ticked, "")
+        model.await { !it.busy && it.browseMode == BrowseMode.SEARCH && it.novels.isNotEmpty() }
+        model.selectSource(alpha)
+        assertEquals(false, model.await { !it.busy && it.browseMode == BrowseMode.POPULAR }.browseFilters?.applied)
     }
 
     @Test
@@ -332,13 +403,15 @@ class BrowseHomeTest {
             import io.grimoire.api.model.lang.Language;
             import io.grimoire.api.model.novel.*;
             import io.grimoire.api.source.SourceInfo;
+            import io.grimoire.api.source.feature.FilterSource;
             import io.grimoire.api.source.feature.PopularSource;
             import io.grimoire.api.source.feature.SearchSource;
             import io.grimoire.api.source.web.ChapterListSource;
             import kotlin.coroutines.Continuation;
 
             @SourceInfo(name = "$name", lang = Language.EN, baseUrl = "https://${name.lowercase()}.example.test")
-            public final class FixtureSource implements PopularSource, SearchSource, ChapterListSource {
+            public final class FixtureSource implements PopularSource, SearchSource, FilterSource, ChapterListSource {
+                public List<Filter<?>> getFilterList() { return List.of(new Filter.CheckBox("Completed", false)); }
                 public String getName() { return "$name"; }
                 public Language getLang() { return Language.EN; }
                 @SuppressWarnings("unchecked")
@@ -358,7 +431,7 @@ class BrowseHomeTest {
                 }
                 public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
                     answer("$name search " + query + " " + page);
-                    return List.of(novel(page == 1 ? "/story" : "/story/" + page));
+                    return List.of(novel("/" + query + (page == 1 ? "" : "/" + page)));
                 }
                 public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel(novel.getUrl()); }
                 public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
