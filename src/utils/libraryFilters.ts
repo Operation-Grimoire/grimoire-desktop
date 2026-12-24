@@ -34,6 +34,16 @@ export function unreadOf(book: Counts, includeLocked: boolean): number {
   return includeLocked ? book.unreadCount + book.lockedCount : book.unreadCount;
 }
 
+/** Reading progress; null when no chapter counts, as in a book whose file is only in the cloud, so nobody shows "0/0". */
+export function progressOf(
+  book: Counts & Pick<SavedBook, "readCount">,
+  includeLocked: boolean,
+): { read: number; total: number; percent: number } | null {
+  const total = totalOf(book, includeLocked);
+  if (total <= 0) return null;
+  return { read: book.readCount, total, percent: Math.min(100, Math.round((book.readCount / total) * 100)) };
+}
+
 export const LIBRARY_STATUSES = ["ONGOING", "COMPLETED", "ON_HIATUS", "CANCELLED", "UNKNOWN"] as const;
 export type LibraryStatus = (typeof LIBRARY_STATUSES)[number];
 /** A filter chip's state, as Android's tri-state rows: ignored, required, or ruled out. */
