@@ -1051,6 +1051,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             .put("novelTitle", issue.novelTitle)
             .put("severity", issue.severity.name)
             .put("message", issue.message)
+            .put("listKept", issue.message in LIST_KEPT_ISSUES)
             .put("occurredAt", issue.occurredAt)
             .put("retrying", issue.key in retryingIssues)
     }))

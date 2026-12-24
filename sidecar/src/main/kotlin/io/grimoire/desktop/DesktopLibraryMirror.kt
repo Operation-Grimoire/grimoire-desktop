@@ -889,7 +889,11 @@ class DesktopLibraryMirror(
                 if (read || firstReadAt != null) writeReadState(row.key, read, firstReadAt)
                 null
             } else {
-                ReadIntent(row.read, if (changed) ReadCause.EXPLICIT else ReadCause.BULK).takeIf { row.read != read }
+                // A chapter that moved to a URL sync knows as read, from a device that has the new list, is read
+                // here too. That it was unread under its old URL is no news about the new one.
+                val shown = row.read || (NEW in fields && !changed && read)
+                if (shown != row.read) writeReadState(row.key, true, row.firstReadAt)
+                ReadIntent(shown, if (changed) ReadCause.EXPLICIT else ReadCause.BULK).takeIf { shown != read }
             }
             val earliest = firstReadAt
             val sendFirstReadAt = if (!changed && !row.read && row.firstReadAt == null) null else {
@@ -1368,12 +1372,7 @@ class DesktopLibraryMirror(
          * Only while this computer syncs: records left from an account that signed out are not taken.
          */
         fun takeSyncedReadState(sql: SyncSql, key: NovelKey, urls: Collection<String>) {
-            if (!synced(key) || urls.isEmpty()) return
-            if (sql.query("SELECT 1 FROM sync_state WHERE id = 1") { it.long(0) }.isEmpty()) return
-            val inLibrary = sql.query(
-                "SELECT favorite FROM books WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url),
-            ) { it.long(0) == 1L }.firstOrNull() == true
-            if (!inLibrary) return
+            if (urls.isEmpty() || !syncing(sql, key)) return
             val novelId = syncNovelId(key)!!
             val listed = urls.toHashSet()
             // A row that is unread and was never read says no more than no row.
@@ -1429,6 +1428,74 @@ class DesktopLibraryMirror(
                 }
             }
         }
+
+        /**
+         * The source lists chapters of [key] under other URLs now, [moved] old to new, and their rows were
+         * just moved. On the service a chapter is its URL, so each is another record from here on, on every
+         * device: the triggers noted the rows, and the next sync sends them under the new URLs. [before] is
+         * the last note there was before the move. What needs more than that:
+         * - A change noted under an old URL and not sent yet is a change of the chapter under its new one.
+         * - Progress only moved, it was not made now. Noted as made, it would replace what another device
+         *   that already lists the new URL has read since. It fills a gap, as Android's does, and where
+         *   sync holds more under the new URL, this computer takes that.
+         * - Where to resume the novel is held by chapter id, which no list resolves after the move. It is
+         *   said again under the new one, right after its own time, so a later one from elsewhere still wins.
+         */
+        fun chaptersMoved(sql: SyncSql, key: NovelKey, moved: Map<String, String>, before: Long) {
+            val book = listOf(key.sourceId, key.url)
+            sql.execute(
+                "UPDATE sync_changes SET field = '$NEW' WHERE id > ? AND kind = '$CHAPTER' AND field = '$PROGRESS' " +
+                    "AND source_id = ? AND novel_url = ?",
+                listOf(before) + book,
+            )
+            sql.query(
+                "SELECT DISTINCT chapter_url FROM sync_changes WHERE id <= ? AND source_id = ? AND novel_url = ? AND chapter_url IS NOT NULL",
+                listOf(before) + book,
+            ) { it.text(0)!! }.forEach { url ->
+                val now = moved[url] ?: return@forEach
+                sql.execute(
+                    "UPDATE sync_changes SET chapter_url = ? WHERE id <= ? AND source_id = ? AND novel_url = ? AND chapter_url = ?",
+                    listOf(now, before) + book + url,
+                )
+            }
+            if (!syncing(sql, key)) return
+            val novelId = syncNovelId(key)!!
+            val urls = moved.values.toHashSet()
+            sql.query(
+                "SELECT s.chapterUrl, s.progress FROM sync_chapter_states s JOIN chapter_progress p " +
+                    "ON p.source_id = ? AND p.novel_url = ? AND p.chapter_url = s.chapterUrl " +
+                    "WHERE s.novelId = ? AND s.progress > p.fraction AND NOT EXISTS (SELECT 1 FROM sync_changes c " +
+                    "WHERE c.kind = '$CHAPTER' AND c.field = '$PROGRESS' AND c.source_id = p.source_id " +
+                    "AND c.novel_url = p.novel_url AND c.chapter_url = p.chapter_url)",
+                book + novelId,
+            ) { row -> row.text(0)!! to normalizeProgressFraction(row.double(1)) }.forEach { (url, fraction) ->
+                if (url in urls && fraction != null) writeChapterProgress(sql, ChapterKey(key, url), fraction)
+            }
+            val openedSince = sql.query(
+                "SELECT 1 FROM sync_changes WHERE kind = '$RESUME' AND field = '$OPENED' AND source_id = ? AND novel_url = ? LIMIT 1", book,
+            ) { true }.isNotEmpty()
+            if (openedSince) return
+            val held = SyncRecords(sql).resume(novelId)
+            // What waits in the queue comes after what the service has. Its text names the chapter by id.
+            val queued = sql.query(
+                "SELECT edit FROM sync_outbox WHERE kind = ? AND record = ? AND rejection IS NULL ORDER BY position DESC LIMIT 1",
+                listOf(RecordKind.RESUME.name, novelId),
+            ) { it.text(0)!! }.firstOrNull()
+            val resumed = moved.keys.firstOrNull { url ->
+                val id = SyncIds.chapterId(novelId, url)
+                if (queued != null) id in queued else id == held?.chapterId
+            } ?: return
+            sql.execute(
+                "INSERT INTO sync_changes (kind, field, at, source_id, novel_url, chapter_url) VALUES ('$RESUME', '$OPENED', ?, ?, ?, ?)",
+                listOf<Any?>((held?.hlc?.wallMillis ?: 0L) + 1) + book + moved.getValue(resumed),
+            )
+        }
+
+        /** Whether this computer syncs and [key] is one of the library's books that do. */
+        private fun syncing(sql: SyncSql, key: NovelKey): Boolean = synced(key) &&
+            sql.query("SELECT 1 FROM sync_state WHERE id = 1") { true }.isNotEmpty() &&
+            sql.query("SELECT 1 FROM books WHERE source_id = ? AND novel_url = ? AND favorite = 1", listOf(key.sourceId, key.url)) { true }
+                .isNotEmpty()
 
         /**
          * An imported book with an older key stays on this computer, and so does a novel whose address the

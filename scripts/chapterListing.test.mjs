@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterListEmpty, shouldListChapters } from "../src/utils/chapterListing.ts";
+import { chapterListEmpty, keptListIssue, shouldListChapters } from "../src/utils/chapterListing.ts";
 
 const synced = { sourceId: "42", totalChapters: 0, installedSource: "NovelBuddy", offline: false, listing: null };
 const listing = (over) => ({ loading: false, error: null, empty: false, unsupported: false, sourceName: null, ...over });
@@ -91,4 +91,13 @@ test("an imported book with no chapters whose file is here offers to open it, ne
   assert.equal(shouldListChapters(kept), false);
   const keptOnly = { ...imported, bookFile: { status: { kind: "keptLocal" }, inCloud: false, local: true } };
   assert.equal(chapterListEmpty(keptOnly).kind, "keptFile");
+});
+
+test("a novel's page mentions a refused refresh of that novel, and no other issue", () => {
+  const issue = (over) => ({ sourceId: "42", novelUrl: "/a", listKept: true, message: "Kept", ...over });
+  const book = { sourceId: "42", novelUrl: "/a" };
+  const mine = issue({});
+  assert.equal(keptListIssue([issue({ novelUrl: "/b" }), issue({ sourceId: "7" }), mine], book), mine);
+  assert.equal(keptListIssue([issue({ listKept: false })], book), null);
+  assert.equal(keptListIssue([mine], null), null);
 });

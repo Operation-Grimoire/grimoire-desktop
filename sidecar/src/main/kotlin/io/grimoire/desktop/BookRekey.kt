@@ -89,6 +89,37 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
     }
 }
 
+/**
+ * Moves everything kept for a book's chapters to the URLs the source lists them under now: [moved], old to
+ * new. A row left under a new URL by a chapter the book stopped listing gives way, except that saved text is
+ * never dropped for none, and history keeps the latest opening. What sync noted or holds follows
+ * ([DesktopLibraryMirror.chaptersMoved]). Callers hold a transaction, in which [moved] names listed
+ * chapters only and no chapter keeps a URL it moves another to.
+ */
+internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, String>) {
+    if (moved.isEmpty()) return
+    val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
+    for (table in CHAPTER_TABLES) {
+        // How much there is to keep in a row: the one that says more stays, and the chapter's own when both say the same.
+        val worth = when (table) {
+            "contents" -> "has_content"
+            "opened_history" -> "opened_at"
+            else -> "0"
+        }
+        val rows = query("SELECT chapter_url,$worth FROM $table WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+            it.getString(1) to it.getLong(2)
+        }.toMap()
+        for ((old, new) in moved) {
+            val left = rows[new] ?: continue
+            val own = rows[old] ?: continue
+            execute("DELETE FROM $table $where", key.sourceId, key.url, if (left > own) old else new)
+        }
+    }
+    val before = query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.getLong(1) }.single()
+    rekeyBook(key, key) { url -> moved[url] ?: url }
+    DesktopLibraryMirror.chaptersMoved(JdbcSyncSql(this), key, moved, before)
+}
+
 /** A NovelUpdates link of [from] goes to [to], unless [to] has its own. */
 internal fun Connection.moveNuLink(from: NovelKey, to: NovelKey) {
     val stored = query("SELECT value FROM settings WHERE name='nu_links'") { it.getString(1) }.singleOrNull() ?: return

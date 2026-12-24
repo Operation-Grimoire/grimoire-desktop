@@ -221,45 +221,53 @@ internal const val ISSUE_REGRESSION = "Source returned incomplete data — kept 
 internal const val ISSUE_SOURCE_MISSING = "Source not installed — skipped"
 internal const val ISSUE_SOURCE_PAUSED = "Source not available"
 
+/** Issues that say a refresh was refused: the novel still shows the chapters it had. */
+internal val LIST_KEPT_ISSUES = setOf(ISSUE_NO_CHAPTERS, ISSUE_CHAPTER_LIST_CHANGED)
+
 /** Lists at least this long are protected against a fetch that would delete most of them. */
 internal const val SUSPECT_TRUNCATION_MIN_LIST = 20
 
 /** More "new" chapters than this at once is a re-detection after a bad sync, not a release. */
 internal const val MAX_LOGGED_NEW_CHAPTERS = 150
 
-/** How a fetched chapter list applies to the stored one. Chapters keep their identity by URL. */
+/** How a fetched chapter list applies to the stored one; [matchChapters] says which chapter is which. */
 internal sealed interface ChapterRefreshPlan {
     /** The fetched list is not trusted; the stored list stays and the reason is reported. */
     data class Keep(val reason: String) : ChapterRefreshPlan
 
-    /** [found] are new or newly unlocked chapters; empty for a novel that had no list yet. */
-    data class Apply(val found: List<FoundChapter>) : ChapterRefreshPlan
+    /**
+     * [found] are new or newly unlocked chapters; empty for a novel that had no list yet. [moved] are the
+     * stored chapters the source now lists under another URL, old to new: what is kept for each moves along.
+     */
+    data class Apply(val found: List<FoundChapter>, val moved: Map<String, String> = emptyMap()) : ChapterRefreshPlan
 }
 
 internal data class FoundChapter(val chapter: Chapter, val unlocked: Boolean)
 
-internal fun planChapterRefresh(existing: List<Chapter>, fetched: List<Chapter>): ChapterRefreshPlan {
-    if (fetched.isEmpty()) {
-        return if (existing.isEmpty()) ChapterRefreshPlan.Apply(emptyList()) else ChapterRefreshPlan.Keep(ISSUE_NO_CHAPTERS)
-    }
-    val fetchedUrls = fetched.mapTo(HashSet(fetched.size)) { it.url }
-    val deleted = existing.count { it.url !in fetchedUrls }
-    // A throttled site can serve a partial list; deleting would drop read state and downloads.
-    if (existing.size >= SUSPECT_TRUNCATION_MIN_LIST && deleted * 2 > existing.size) {
-        return ChapterRefreshPlan.Keep(ISSUE_CHAPTER_LIST_CHANGED)
-    }
-    // The first list of a novel is not news.
-    if (existing.isEmpty()) return ChapterRefreshPlan.Apply(emptyList())
-    val before = existing.associateBy { it.url }
-    val found = fetched.mapNotNull { chapter ->
-        val prior = before[chapter.url]
-        when {
-            prior == null -> FoundChapter(chapter, unlocked = false)
-            prior.locked && !chapter.locked -> FoundChapter(chapter, unlocked = true)
-            else -> null
+/**
+ * Decides what [fetched], which lists each URL once, changes for a novel that lists [existing]. The fetched list
+ * is refused when it is empty, and for an established novel in two more cases, as on Android:
+ * - It is shorter and would delete more than half of the chapters: a throttled site can serve a partial list.
+ *   One that is not shorter was not cut off, however little of it is recognized.
+ * - Fewer than one in ten chapters were found in it, and it would take something of the reader's along. That is
+ *   another novel, or this one in another language, and what is kept here belongs to none of its chapters.
+ *
+ * [readerHas] gives the URLs of the chapters the reader read, began, downloaded or queued. It is asked only if
+ * it matters.
+ */
+internal fun planChapterRefresh(
+    existing: List<Chapter>, fetched: List<Chapter>, readerHas: () -> Set<String> = { emptySet() },
+): ChapterRefreshPlan {
+    if (fetched.isEmpty() && existing.isNotEmpty()) return ChapterRefreshPlan.Keep(ISSUE_NO_CHAPTERS)
+    val priors = matchChapters(existing, fetched)
+    val stayed = priors.mapNotNullTo(HashSet()) { it?.url }
+    if (existing.size >= SUSPECT_TRUNCATION_MIN_LIST) {
+        val cutOff = fetched.size < existing.size && (existing.size - stayed.size) * 2 > existing.size
+        if (cutOff || stayed.size * 10 < existing.size && readerHas().let { has -> existing.any { it.url in has && it.url !in stayed } }) {
+            return ChapterRefreshPlan.Keep(ISSUE_CHAPTER_LIST_CHANGED)
         }
     }
-    return ChapterRefreshPlan.Apply(found)
+    return ChapterRefreshPlan.Apply(newChapters(existing, fetched, priors), movedChapters(fetched, priors))
 }
 
 /** Keeps good metadata when a source returns blank fields. */
@@ -294,6 +302,8 @@ internal sealed interface RefreshOutcome {
         val warning: String? = null,
         /** The chapters behind [newChapters], for alerts and automatic downloads; empty when not logged. */
         val found: List<Chapter> = emptyList(),
+        /** Chapters the source now lists under another URL, old to new: a reader open on one has to follow it. */
+        val moved: Map<String, String> = emptyMap(),
     ) : RefreshOutcome {
         val warned: Boolean get() = warning != null
     }
@@ -325,6 +335,10 @@ internal class SourceSyncGate(private val failureLimit: Int = 3) {
  */
 internal class LibraryUpdater(
     private val library: LocalLibrary,
+    /** Stores what a source answered. The model puts a reader that is open on the novel aside meanwhile. */
+    private val store: suspend (NovelKey, Novel, List<Chapter>, Boolean) -> RefreshOutcome = { key, fetched, chapters, requireFavorite ->
+        library.applyRefresh(key, fetched, chapters, requireFavorite, System.currentTimeMillis())
+    },
     private val sourceFor: (Long) -> Source?,
 ) {
     private val runLock = Mutex()
@@ -430,7 +444,7 @@ internal class LibraryUpdater(
             library.setUpdateIssue(book.key, title, UpdateIssueSeverity.ERROR, describe(failure))
             return RefreshOutcome.Failed
         }
-        return library.applyRefresh(book.key, fetched, chapters, requireFavorite, System.currentTimeMillis())
+        return store(book.key, fetched, chapters, requireFavorite)
     }
 }
 

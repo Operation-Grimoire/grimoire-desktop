@@ -196,8 +196,7 @@ internal class DesktopDownloadWorker(
         try {
             if (!online()) return
             attempt = downloads.claim(entry.key) ?: run {
-                library.failQueuedDownload(entry.id, "Chapter is unavailable or locked")
-                runFailed.incrementAndGet()
+                if (library.failQueuedDownload(entry.id, "Chapter is unavailable or locked", entry.key.url)) runFailed.incrementAndGet()
                 return
             }
             val pages = fetch(entry) ?: return
@@ -220,8 +219,7 @@ internal class DesktopDownloadWorker(
                     failure is IOException -> "Could not reach the source"
                     else -> "The source could not load this chapter"
                 }
-                library.failQueuedDownload(entry.id, reason)
-                runFailed.incrementAndGet()
+                if (library.failQueuedDownload(entry.id, reason, entry.key.url)) runFailed.incrementAndGet()
             }
         } finally {
             if (!saved && attempt != null) withContext(NonCancellable) {

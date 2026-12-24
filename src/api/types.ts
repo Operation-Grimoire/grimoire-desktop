@@ -348,6 +348,8 @@ export interface UpdateIssue {
   novelTitle: string;
   severity: UpdateIssueSeverity;
   message: string;
+  /** The last refresh was refused, so the novel still shows the chapters it had. */
+  listKept: boolean;
   occurredAt: number;
   retrying: boolean;
 }
