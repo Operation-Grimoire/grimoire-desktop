@@ -1071,8 +1071,16 @@ class ReaderModel(
         }
     }
 
-    /** The first page of [query] on one source; a source that fails or takes too long says so in the result. */
-    private suspend fun searchSource(source: BrowseSource, extension: SearchSource, query: String): SourceSearchResult = try {
+    /**
+     * The first page of [query] on one source; a source that fails or takes too long says so in the result. Only a caller
+     * that offers a browser check itself passes [takeOver], as that drops the app-wide notice.
+     */
+    private suspend fun searchSource(
+        source: BrowseSource,
+        extension: SearchSource,
+        query: String,
+        takeOver: BrowserChallenges? = null,
+    ): SourceSearchResult = try {
         val novels = withTimeoutOrNull(15_000) { extension.searchNovels(query, 1, emptyList()) }
         if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out", SourceFailure(SourceFailureKind.TIMEOUT))
         else SourceSearchResult(source, novels.distinctBy { it.url })
@@ -1082,7 +1090,7 @@ class ReaderModel(
         throw fatal
     } catch (failure: Throwable) {
         System.getLogger("SourceSearch").log(System.Logger.Level.WARNING, "Source ${source.sourceId} search failed", failure)
-        SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.", sourceFailure(failure, challenges))
+        SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.", sourceFailure(failure, takeOver))
     }
 
     fun openSearchResult(sourceId: Long, url: String) = navigate {
@@ -1515,7 +1523,7 @@ class ReaderModel(
         val requests = Semaphore(4)
         targets.forEach { (source, extension) ->
             updaterScope.launch(parent) {
-                val result = requests.withPermit { searchSource(source, extension, migration.query) }
+                val result = requests.withPermit { searchSource(source, extension, migration.query, takeOver = challenges) }
                 synchronized(operationLock) {
                     if (migrationJob === parent && parent.isActive) {
                         mutable.update { it.copy(migration = it.migration?.answered(result)) }

@@ -1154,16 +1154,16 @@ private fun ReaderState.updatesJson(): JSONArray {
     })
 }
 
-/**
- * Source ids are 64-bit and exceed JavaScript's exact integer range, so they cross the
- * bridge as strings. A plain number is still accepted for small ids.
- */
 private fun JSONObject.languages(): List<String> =
     optJSONArray("languages")?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty()
 
 /** Source ids arrive as strings: some do not fit a JavaScript number. */
 private fun JSONArray.longs(): List<Long> = (0 until length()).map { getString(it).toLong() }
 
+/**
+ * Source ids are 64-bit and exceed JavaScript's exact integer range, so they cross the
+ * bridge as strings. A plain number is still accepted for small ids.
+ */
 private fun JSONObject.sourceId(): Long = when (val value = get("sourceId")) {
     is Number -> value.toLong()
     else -> value.toString().toLong()

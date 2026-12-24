@@ -577,7 +577,7 @@ class FoundationHardeningTest {
                         targetSourceName = "Third Source",
                         targetNovel = sampleNovel("/dst/third"),
                         targetChapters = dstChapters,
-                        chapterMatches = mapOf("/s/1" to "/d/1", "/s/2" to "/d/2"),
+                        chapterMatches = mapOf("/d/1" to "/d/1", "/d/2" to "/d/2"),
                         sourceReadCount = 1,
                         matchedReadCount = 1,
                     ),

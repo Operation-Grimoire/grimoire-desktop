@@ -86,6 +86,25 @@ class MigrationTest {
         assertTrue(chapterNamesDiffer(one, other, matchMigratedChapters(one, other)))
         assertFalse(chapterNamesDiffer(one, retold, matchMigratedChapters(one, retold)))
         assertFalse("bare numbers say nothing", chapterNamesDiffer(oldChapters, newChapters, matchMigratedChapters(oldChapters, newChapters)))
+
+        // A translation's names never look alike, so they are only compared within one language.
+        val book = SavedBook(old, novel(old), one)
+        fun preview(language: Language) =
+            migrationPreview(book, BrowseSource(1L, "New", "en"), Novel(target.url, "Found", language), other)
+        assertTrue(preview(Language.EN).namesDiffer)
+        assertFalse(preview(Language.FR).namesDiffer)
+    }
+
+    @Test
+    fun lockedChaptersAreNeitherCountedNorNextToRead() {
+        val chapters = oldChapters.map { if (it.url == "/o/2") it.copy(locked = true) else it }
+        val book = SavedBook(old, novel(old), chapters, readChapters = setOf("/o/1", "/o/2"))
+        val locked = newChapters.map { if (it.url == "/n/1" || it.url == "/n/3") it.copy(locked = true) else it }
+        val preview = migrationPreview(book, BrowseSource(1L, "New", "en"), novel(target), locked)
+        assertEquals(1, preview.sourceReadCount)
+        assertEquals(1, preview.matchedReadCount)
+        assertEquals("Ch. 2", preview.targetFirstChapter)
+        assertEquals("Ch. 4", preview.targetNextChapter)
     }
 
     // ---- What a failure needs ----
@@ -178,6 +197,19 @@ class MigrationTest {
             model.searchMigrationSources(listOf(target.sourceId))
             val again = checkNotNull(model.await { it.migration?.results?.singleOrNull()?.failure == null }.migration)
             assertEquals(listOf("/found"), again.results.single().novels.map { it.url })
+        }
+    }
+
+    @Test
+    fun aSearchInBrowseLeavesTheBrowserCheckNotice() {
+        val challenges = BrowserChallenges()
+        migrating(challenges = challenges) { model, _ ->
+            challenges.detected("https://example.test/check")
+            model.showBrowse()
+            model.await { it.view == View.BROWSE && !it.busy }
+            model.searchAllSources("blocked")
+            model.await { it.globalSearch.pending == 0 && it.globalSearch.results.isNotEmpty() }
+            assertEquals("Browse only shows that the source failed", "example.test", challenges.state.value?.site)
         }
     }
 
