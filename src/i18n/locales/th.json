@@ -325,9 +325,9 @@
   "browse.searchInstalled": "ค้นหาในทุกแหล่งที่มา…",
   "browse.seeAll": "ดูทั้งหมด",
   "browse.searchFailed": "ค้นหาใน {sources} ไม่ได้",
-  "browse.searchFailedAll": "ค้นหาในแหล่งข้อมูลของคุณไม่ได้",
+  "browse.searchFailedAll": "ค้นหาในแหล่งที่มาของคุณไม่ได้",
   "browse.searchFailedCount": {
-    "other": "ล้มเหลว {count} แหล่งข้อมูล"
+    "other": "ล้มเหลว {count} แหล่งที่มา"
   },
   "browse.noResults": "ไม่มีผลลัพธ์",
   "extensions.all": "ทั้งหมด",

@@ -98,9 +98,10 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
   // Checking or trusting a repository can fail only in its own form, so the reason belongs there.
   const [repoError, setRepoError] = useState<string | null>(null);
   const awaitingRepo = useRef(false);
+  // Every message from the engine carries a new copy of the repository; only its address tells that the step changed.
   useEffect(() => {
     awaitingRepo.current = false;
-  }, [pending]);
+  }, [pending?.indexUrl]);
   useLayoutEffect(() => {
     if (!awaitingRepo.current || !state.error) return;
     awaitingRepo.current = false;

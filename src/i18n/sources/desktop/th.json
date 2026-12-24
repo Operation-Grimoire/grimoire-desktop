@@ -73,9 +73,9 @@
   "browse.listing": "รายการ",
   "browse.loadFailed": "โหลด {source} ไม่ได้",
   "browse.searchFailed": "ค้นหาใน {sources} ไม่ได้",
-  "browse.searchFailedAll": "ค้นหาในแหล่งข้อมูลของคุณไม่ได้",
+  "browse.searchFailedAll": "ค้นหาในแหล่งที่มาของคุณไม่ได้",
   "browse.searchFailedCount": {
-    "other": "ล้มเหลว {count} แหล่งข้อมูล"
+    "other": "ล้มเหลว {count} แหล่งที่มา"
   },
   "extensions.moreActions": "การทำงานอื่นของส่วนขยาย",
   "extensions.updateAll": "อัปเดตทั้งหมด",

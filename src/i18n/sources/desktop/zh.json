@@ -73,9 +73,9 @@
   "browse.listing": "列表",
   "browse.loadFailed": "无法加载 {source}",
   "browse.searchFailed": "无法搜索 {sources}。",
-  "browse.searchFailedAll": "无法搜索你的来源",
+  "browse.searchFailedAll": "无法搜索你的书源",
   "browse.searchFailedCount": {
-    "other": "{count} 个来源失败。"
+    "other": "{count} 个书源失败。"
   },
   "extensions.moreActions": "更多扩展操作",
   "extensions.updateAll": "全部更新",

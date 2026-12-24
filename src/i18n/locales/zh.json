@@ -325,9 +325,9 @@
   "browse.searchInstalled": "搜索全部书源…",
   "browse.seeAll": "查看全部",
   "browse.searchFailed": "无法搜索 {sources}。",
-  "browse.searchFailedAll": "无法搜索你的来源",
+  "browse.searchFailedAll": "无法搜索你的书源",
   "browse.searchFailedCount": {
-    "other": "{count} 个来源失败。"
+    "other": "{count} 个书源失败。"
   },
   "browse.noResults": "无结果",
   "extensions.all": "全部",
