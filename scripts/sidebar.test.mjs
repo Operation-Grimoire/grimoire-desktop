@@ -14,6 +14,7 @@ test("Extensions only badges available updates in both sidebar layouts", async (
   function row(updates, compact = false) {
     const state = {
       updates: [], updateIssues: [], library: [], history: [],
+      globalSearch: { query: "", pending: 0, skipped: 0, languages: [], results: [] },
       extensionRows: Array.from({ length: 11 }, (_, i) => ({ status: i < updates ? "UPDATE" : "INSTALLED" })),
     };
     const html = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,

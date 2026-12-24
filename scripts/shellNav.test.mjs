@@ -52,6 +52,7 @@ test("the sidebar and the shortcuts list show that same order", async (t) => {
   const { en } = await module("/src/i18n/en.ts");
   const state = {
     updates: [], updateIssues: [], library: [], extensionRows: [], historyRecording: true,
+    globalSearch: { query: "", pending: 0, skipped: 0, languages: [], results: [] },
     history: [{ id: 1 }], downloadQueue: { queued: 0, failed: 0 },
   };
   for (const [showNovelUpdates, views] of [[false, DEFAULT], [true, WITH_NU]]) {

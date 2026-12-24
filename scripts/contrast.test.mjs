@@ -100,7 +100,7 @@ test("closed drop-downs have a quiet edge: above the card hairline, below a hard
 
 test("closed drop-downs share the control surface and one chevron", () => {
   const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
-  for (const path of ["src/components/ui/select.tsx", "src/components/SourcePicker.tsx", "src/components/SortTrigger.tsx"]) {
+  for (const path of ["src/components/ui/select.tsx", "src/components/SortTrigger.tsx"]) {
     const source = read(path);
     assert.match(source, /controlSurface|variant="control"/, `${path} must use the shared control surface`);
     assert.match(source, /<ChevronDown className=\{controlIndicator\}/, `${path} must use the shared indicator`);

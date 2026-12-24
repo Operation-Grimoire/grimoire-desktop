@@ -60,12 +60,12 @@ export const GUIDED_TOURS: GuidedTour[] = [
   {
     id: "browse",
     title: "tours.browse.title",
-    version: 1,
+    version: 2,
     view: "BROWSE",
     steps: [
+      { target: "browse-search", title: "tours.browse.search.title", body: "tours.browse.search.body" },
       { target: "browse-sources", title: "tours.browse.sources.title", body: "tours.browse.sources.body" },
       { target: "browse-pin", title: "tours.browse.pin.title", body: "tours.browse.pin.body" },
-      { target: "browse-search", title: "tours.browse.search.title", body: "tours.browse.search.body" },
       { target: "nav-extensions", title: "tours.browse.extensions.title", body: "tours.browse.extensions.body" },
     ],
   },

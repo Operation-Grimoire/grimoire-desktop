@@ -528,6 +528,7 @@ export interface ReaderState {
   lockedNovels?: string[];
   hiddenShelvesUnlocked: boolean;
   hiddenShelfPinConfigured: boolean;
+  /** The source whose catalog Browse shows; null on its start page. */
   browseSource: string | null;
   browseMode: BrowseMode | null;
   browseModes: BrowseMode[];
@@ -535,6 +536,7 @@ export interface ReaderState {
   browsePage: number;
   browseHasMore: boolean;
   browseFilters: BrowseFilters | null;
+  /** The last search across every source; `query` is empty when there is none. */
   globalSearch: {
     query: string;
     pending: number;
@@ -543,7 +545,7 @@ export interface ReaderState {
     /** The content languages the search ran with. */
     languages?: string[];
     results: { sourceId: string; name: string; error: string | null; novels: Novel[] }[];
-  } | null;
+  };
   extensionNotice: string | null;
   localExtension: string | null;
   /** Progress or result of the last backup or restore. */

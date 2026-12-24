@@ -64,6 +64,7 @@ data class ReaderState(
     val history: List<DesktopHistoryEntry> = emptyList(),
     val bookOrigin: View = View.LIBRARY,
     val sources: List<BrowseSource> = emptyList(),
+    /** The source whose catalog Browse shows; null on its start page, which searches every source. */
     val browseSource: Long? = null,
     val browseModes: List<BrowseMode> = emptyList(),
     val browseMode: BrowseMode? = null,
@@ -74,7 +75,8 @@ data class ReaderState(
     val browseHasMore: Boolean = false,
     /** The current source's filters; null when it has none. */
     val browseFilters: BrowseFilterPanel? = null,
-    val globalSearch: GlobalSearch? = null,
+    /** The last all-source search. Opening a source or a novel from it keeps it for the way back. */
+    val globalSearch: GlobalSearch = GlobalSearch(),
     val extensionRows: List<ExtensionRow> = emptyList(),
     /** Installs and updates in flight or failed, one per repository and package, for per-row progress and Retry. */
     val extensionInstalls: List<ExtensionInstallProgress> = emptyList(),
@@ -305,7 +307,12 @@ class ReaderModel(
     private val storageClosed = AtomicBoolean(false)
     private val closeWrites = Mutex()
     private val operationLock = Any()
-    private var globalSearchJob: Job? = null
+    internal var globalSearchJob: Job? = null
+        private set
+    /** The operation loading a catalog page, so leaving the source can stop it. Guarded by [operationLock]. */
+    private var catalogJob: Job? = null
+    /** What Browse does once the load in [catalogJob] has stopped; the last request wins. Guarded by [operationLock]. */
+    private var afterCatalogJob: (suspend () -> Unit)? = null
     private var migrationJob: Job? = null
     private val migrationGeneration = AtomicLong(0)
     private val migrationPreviewGeneration = AtomicLong(0)
@@ -659,26 +666,28 @@ class ReaderModel(
         loadCatalog(reset = true)
     }
 
-    /** Back to an unfiltered listing: a typed search runs again without filters, a blank one waits for input. */
+    /** Back to an unfiltered listing: a typed search runs again without filters, a blank one gives way to the first listing. */
     fun clearFilters() = navigate {
         clearBrowseFilters()
-        publishView { it.leaveBook(View.BROWSE).copy(browsePage = 0, browseHasMore = false, novels = emptyList()) }
+        publishView {
+            val mode = if (it.browseMode == BrowseMode.SEARCH && it.browseQuery.isBlank()) it.browseModes.firstOrNull() else it.browseMode
+            it.leaveBook(View.BROWSE).copy(browseMode = mode, browsePage = 0, browseHasMore = false, novels = emptyList())
+        }
         val st = state.value
         if (!st.offline && (st.listsWithoutQuery || (st.browseMode == BrowseMode.SEARCH && st.browseQuery.isNotBlank()))) {
             loadCatalog(reset = true)
         }
     }
 
-    /** Publishes the source list and keeps the Browse selection only while its source is still loaded. */
-    private fun publishSources(select: Long? = null) {
+    /** Publishes the source list. Browse shows [open] while that source is loaded, and its start page otherwise. */
+    private fun publishSources(open: (ReaderState) -> Long? = { it.browseSource }) {
         val sources = browseSources()
         mutable.update { current ->
-            val keep = select ?: current.browseSource?.takeIf { id -> sources.any { it.sourceId == id } }
-            val chosen = keep ?: sources.firstOrNull()?.sourceId
+            val chosen = open(current)?.takeIf { id -> sources.any { it.sourceId == id } }
             val modes = extensionFor(chosen)?.source?.let(::browseModes).orEmpty()
             val named = current.copy(sources = sources, browseSource = chosen, sourceName = sources.firstOrNull { it.sourceId == chosen }?.name)
-            // A different source starts on its first listing with nothing loaded.
-            if (chosen == current.browseSource && current.browseMode in modes) named.copy(browseModes = modes)
+            // A different source starts on its first listing with nothing loaded; the start page has none.
+            if (chosen != null && chosen == current.browseSource && current.browseMode in modes) named.copy(browseModes = modes)
             else named.copy(browseModes = modes, browseMode = modes.firstOrNull(), browseQuery = "", browsePage = 0,
                 browseHasMore = false, novels = emptyList())
         }
@@ -709,7 +718,7 @@ class ReaderModel(
         catch (failure: Exception) { loaded.close(); throw failure }
         sourceSettings.locked { sessionExtension = configure(loaded) }
         val saved = library.saved()
-        publishSources(select = loaded.sourceId)
+        publishSources { null }
         publishView { it.copy(localExtension = loaded.source.name, view = if (it.view == View.EXTENSIONS) View.EXTENSIONS else View.LIBRARY,
             novels = emptyList(), browsePage = 0, browseHasMore = false, book = null, chapter = null, pages = emptyList(), library = saved,
             projection = null, observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null) }
@@ -985,15 +994,25 @@ class ReaderModel(
         mutable.update { current -> if (current.sourceSettings?.sourceId == open.sourceId) current.copy(sourceSettings = panel) else current }
     }
 
-    fun selectSource(sourceId: Long) = navigate {
+    /**
+     * Opens one source's catalog: its first listing, or its results for [query]. The last all-source search is kept,
+     * and its results for the same words are shown at once instead of being asked for again.
+     */
+    fun selectSource(sourceId: Long, query: String = "") = browseInstead {
         check(extensionFor(sourceId) != null) { "This source is no longer installed" }
-        synchronized(operationLock) {
-            globalSearchJob?.cancel()
-            mutable.update { it.copy(globalSearch = null) }
+        val text = query.trim()
+        // Opening the source that is already open starts over too.
+        if (state.value.browseFilters?.applied == true) clearBrowseFilters()
+        publishSources { sourceId }
+        val searching = text.isNotEmpty() && BrowseMode.SEARCH in state.value.browseModes
+        val found = state.value.globalSearch.takeIf { searching && it.query == text }?.results
+            ?.firstOrNull { it.source.sourceId == sourceId && it.error == null }?.novels.orEmpty()
+        publishView {
+            it.leaveBook(View.BROWSE).copy(browseMode = if (searching) BrowseMode.SEARCH else it.browseModes.firstOrNull(),
+                browseQuery = if (searching) text else "", novels = found, browsePage = if (found.isEmpty()) 0 else 1,
+                browseHasMore = found.isNotEmpty())
         }
-        publishSources(select = sourceId)
-        publishView { it.leaveBook(View.BROWSE) }
-        if (state.value.listsWithoutQuery) loadCatalog(reset = true)
+        if (state.value.listsWithoutQuery || (searching && found.isEmpty() && !state.value.offline)) loadCatalog(reset = true)
     }
 
     /** Reloads the first page of the current listing. */
@@ -1001,13 +1020,27 @@ class ReaderModel(
         loadCatalog(reset = true)
     }
 
-    fun showBrowse() = navigate {
-        showSection(View.BROWSE)
-        if (state.value.globalSearch == null && state.value.browsePage == 0 && state.value.listsWithoutQuery) loadCatalog(reset = true)
+    /**
+     * Browse as it was left, without asking any source for anything. From Browse itself, or with [home],
+     * its start page.
+     */
+    fun showBrowse(home: Boolean = false) {
+        if (state.value.view == View.BROWSE) showGlobalSearch()
+        else navigate {
+            if (home) publishSources { null }
+            showSection(View.BROWSE)
+        }
     }
 
-    fun showGlobalSearch() = navigate {
-        publishView { it.leaveBook(View.BROWSE).copy(globalSearch = it.globalSearch ?: GlobalSearch()) }
+    /** Closes the open source, also while its catalog still loads. The last search is still there. */
+    fun showGlobalSearch() {
+        synchronized(operationLock) {
+            if (closing.get() || state.value.view != View.BROWSE || state.value.browseSource == null) return
+            catalogJob?.cancel()
+            afterCatalogJob = null
+            mutable.update { it.copy(error = null) }
+            publishSources { null }
+        }
     }
 
     /** Searches every source that can search and is in [languages] (empty means every language). */
@@ -1015,47 +1048,83 @@ class ReaderModel(
         val term = query.trim()
         require(term.isNotEmpty()) { "Enter a title to search for" }
         synchronized(operationLock) {
-            val current = state.value
-            check(current.view == View.BROWSE && current.globalSearch != null && !current.offline) { "All-source search is unavailable" }
-            if (closing.get()) return
-            globalSearchJob?.cancel()
-            val searchable = browseSources().mapNotNull { source ->
-                val extension = extensionFor(source.sourceId)?.source as? SearchSource ?: return@mapNotNull null
-                source to extension
-            }
+            checkCanSearch()
+            val searchable = searchableSources()
             val targets = searchable.filter { (source, _) -> matchesContentLanguage(source.lang, languages) }
-            val search = GlobalSearch(query = term, pending = targets.size, skipped = searchable.size - targets.size, languages = languages)
-            mutable.update { it.copy(globalSearch = search) }
-            globalSearchJob = updaterScope.launch {
-                val requests = Semaphore(4)
-                coroutineScope {
-                    targets.forEach { (source, extension) ->
-                        launch {
-                            val result = requests.withPermit {
-                                try {
-                                    val novels = withTimeoutOrNull(15_000) { extension.searchNovels(term, 1, emptyList()) }
-                                    if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out")
-                                    else SourceSearchResult(source, novels.distinctBy { it.url })
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (fatal: VirtualMachineError) {
-                                    throw fatal
-                                } catch (failure: Throwable) {
-                                    System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
-                                        "Source ${source.sourceId} search failed", failure)
-                                    SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.")
-                                }
+            startGlobalSearch(GlobalSearch(query = term, skipped = searchable.size - targets.size, languages = languages), targets)
+        }
+    }
+
+    /** Asks the sources that failed in the last search, or were cut off by going offline, again; the other results stay. */
+    fun retryGlobalSearch() {
+        synchronized(operationLock) {
+            checkCanSearch()
+            val last = state.value.globalSearch
+            val failed = last.results.filter { it.error != null }.mapTo(HashSet()) { it.source.sourceId }
+            if (last.pending > 0 || failed.isEmpty()) return
+            startGlobalSearch(last.copy(results = last.results.filter { it.error == null }),
+                searchableSources().filter { (source, _) -> source.sourceId in failed })
+        }
+    }
+
+    /** Stops the all-source search and forgets its results. */
+    fun clearGlobalSearch() {
+        synchronized(operationLock) {
+            globalSearchJob?.cancel()
+            mutable.update { it.copy(globalSearch = GlobalSearch()) }
+        }
+    }
+
+    private fun checkCanSearch() = check(!closing.get() && state.value.view == View.BROWSE && !state.value.offline) {
+        "All-source search is unavailable"
+    }
+
+    private fun searchableSources(): List<Pair<BrowseSource, SearchSource>> = browseSources().mapNotNull { source ->
+        (extensionFor(source.sourceId)?.source as? SearchSource)?.let { source to it }
+    }
+
+    /** This search stopped early: the sources that had not answered count as failed, so they can be tried again. */
+    private fun GlobalSearch.interrupted(): GlobalSearch {
+        if (pending == 0) return this
+        val answered = results.mapTo(HashSet()) { it.source.sourceId }
+        val cutOff = searchableSources().map { it.first }
+            .filter { it.sourceId !in answered && matchesContentLanguage(it.lang, languages) }
+        return copy(pending = 0, results = results + cutOff.map { SourceSearchResult(it, emptyList(), "The search was interrupted") })
+    }
+
+    /** Runs [search] on [targets], adding each source's results below the ones already shown. Callers hold [operationLock]. */
+    private fun startGlobalSearch(search: GlobalSearch, targets: List<Pair<BrowseSource, SearchSource>>) {
+        globalSearchJob?.cancel()
+        mutable.update { it.copy(globalSearch = search.copy(pending = targets.size)) }
+        globalSearchJob = updaterScope.launch {
+            val requests = Semaphore(4)
+            coroutineScope {
+                targets.forEach { (source, extension) ->
+                    launch {
+                        val result = requests.withPermit {
+                            try {
+                                val novels = withTimeoutOrNull(15_000) { extension.searchNovels(search.query, 1, emptyList()) }
+                                if (novels == null) SourceSearchResult(source, emptyList(), "The source timed out")
+                                else SourceSearchResult(source, novels.distinctBy { it.url })
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (fatal: VirtualMachineError) {
+                                throw fatal
+                            } catch (failure: Throwable) {
+                                System.getLogger("SourceSearch").log(System.Logger.Level.WARNING,
+                                    "Source ${source.sourceId} search failed", failure)
+                                SourceSearchResult(source, emptyList(), "Search failed for this source. Try again.")
                             }
-                            ensureActive()
-                            synchronized(operationLock) publishResults@{
-                                if (!isActive) return@publishResults
-                                mutable.update { st ->
-                                    val active = st.globalSearch ?: return@update st
-                                    st.copy(globalSearch = active.copy(
-                                        results = (active.results + result).sortedBy { it.source.name.lowercase() },
-                                        pending = active.pending - 1,
-                                    ))
-                                }
+                        }
+                        ensureActive()
+                        synchronized(operationLock) publishResults@{
+                            if (!isActive) return@publishResults
+                            // Kept in the order they arrive, so nothing on screen moves while others still load.
+                            mutable.update { st ->
+                                st.copy(globalSearch = st.globalSearch.copy(
+                                    results = st.globalSearch.results + result,
+                                    pending = st.globalSearch.pending - 1,
+                                ))
                             }
                         }
                     }
@@ -1067,7 +1136,7 @@ class ReaderModel(
     fun openSearchResult(sourceId: Long, url: String) = navigate {
         val current = state.value
         check(current.view == View.BROWSE && !current.offline) { "This search is no longer current" }
-        val novel = current.globalSearch?.results?.firstOrNull { it.source.sourceId == sourceId }
+        val novel = current.globalSearch.results.firstOrNull { it.source.sourceId == sourceId }
             ?.novels?.firstOrNull { it.url == url } ?: error("This search result is no longer available")
         openCatalogNovel(sourceId, novel)
     }
@@ -1075,28 +1144,30 @@ class ReaderModel(
     /**
      * Android's browsing history: reopens a novel seen in Browse. The copy stored when it was opened
      * is shown, so this works offline; only a novel no longer stored is fetched from its source again.
+     * Back returns to where it was opened from: Browse's recently viewed row, or History.
      */
     fun openBrowsedNovel(key: NovelKey, title: String) = navigate {
         requireVisible(key)
+        val origin = if (state.value.view == View.BROWSE) View.BROWSE else View.HISTORY
         val stored = library.book(key)
         if (stored != null) {
-            publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.HISTORY) }
+            publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = origin) }
         } else {
             check(!state.value.offline) { "Go online to open this novel again" }
-            // Back returns to History, where the novel was opened from.
-            openCatalogNovel(key.sourceId, Novel(key.url, title, Language.UNKNOWN), origin = View.HISTORY)
+            openCatalogNovel(key.sourceId, Novel(key.url, title, Language.UNKNOWN), origin)
         }
     }
 
-    fun setBrowseMode(mode: BrowseMode) = navigate {
+    fun setBrowseMode(mode: BrowseMode) = browseInstead {
         check(mode in state.value.browseModes) { "This source does not offer ${mode.label.lowercase()} titles" }
-        // Popular and Latest are unfiltered; Search starts from a plain query again.
+        // Popular and Latest are unfiltered; Search starts blank.
         if (state.value.browseFilters?.applied == true) clearBrowseFilters()
-        publishView { it.leaveBook(View.BROWSE).copy(browseMode = mode, browsePage = 0, browseHasMore = false, novels = emptyList()) }
+        publishView { it.leaveBook(View.BROWSE).copy(browseMode = mode, browseQuery = "", browsePage = 0, browseHasMore = false,
+            novels = emptyList()) }
         if (state.value.listsWithoutQuery) loadCatalog(reset = true)
     }
 
-    fun search(query: String) = navigate {
+    fun search(query: String) = browseInstead {
         val text = query.trim()
         require(text.isNotEmpty()) { "Enter a title to search for" }
         check(BrowseMode.SEARCH in state.value.browseModes) { "This source cannot search" }
@@ -1116,6 +1187,20 @@ class ReaderModel(
     private val ReaderState.listsWithoutQuery: Boolean
         get() = !offline && browseSource != null && browseMode != null && browseMode != BrowseMode.SEARCH
 
+    /** [navigate], which also replaces a catalog page still loading instead of being ignored until it lands. */
+    private fun browseInstead(action: suspend () -> Unit) {
+        synchronized(operationLock) {
+            val loading = catalogJob ?: return navigate(action)
+            val waiting = afterCatalogJob != null
+            afterCatalogJob = action
+            if (waiting) return
+            loading.invokeOnCompletion {
+                synchronized(operationLock) { afterCatalogJob.also { afterCatalogJob = null } }?.let(::navigate)
+            }
+            loading.cancel()
+        }
+    }
+
     private suspend fun loadCatalog(reset: Boolean) {
         check(!state.value.offline) { "Browsing is unavailable offline" }
         val request = state.value
@@ -1125,7 +1210,20 @@ class ReaderModel(
         val filtered = mode == BrowseMode.SEARCH && request.browseFilters?.applied == true
         val filters = if (filtered) synchronized(filterLock) { filterList.takeIf { filterSource === source } }
             ?: error("The filters changed; apply them again") else emptyList()
-        val result = catalogPage(source, mode, request.browseQuery, page, filters)
+        val job = currentCoroutineContext().job
+        synchronized(operationLock) {
+            // Left before the request went out.
+            if (state.value.browseSource != request.browseSource) return
+            catalogJob = job
+        }
+        // Asked for beside this operation: a source that ignores cancellation must not keep the app busy once it was left.
+        val answer = updaterScope.async { catalogPage(source, mode, request.browseQuery, page, filters) }
+        val result = try {
+            answer.await()
+        } finally {
+            answer.cancel()
+            synchronized(operationLock) { catalogJob = null }
+        }
         publishView { current ->
             // A result for another source, listing, query or filter set is dropped.
             if (current.browseSource != request.browseSource || current.browseMode != mode || current.browseQuery != request.browseQuery ||
@@ -1195,10 +1293,9 @@ class ReaderModel(
         if (closing.get()) return@synchronized
         val current = state.value
         check(current.view == View.BROWSE) { "This title is no longer listed" }
-        val search = current.globalSearch
-        val listed = when {
-            search != null -> search.results.firstOrNull { it.source.sourceId == sourceId }?.novels.orEmpty()
-            current.browseSource == sourceId -> current.novels
+        val listed = when (current.browseSource) {
+            null -> current.globalSearch.results.firstOrNull { it.source.sourceId == sourceId }?.novels.orEmpty()
+            sourceId -> current.novels
             else -> emptyList()
         }
         startQuickView(sourceId, listed.firstOrNull { it.url == url } ?: error("This title is no longer listed"))
@@ -3110,7 +3207,7 @@ class ReaderModel(
             if (value) globalSearchJob?.cancel()
             networkEnabled.set(!value)
             mutable.update { it.copy(offline = value, error = null,
-                globalSearch = if (value) it.globalSearch?.copy(pending = 0) else it.globalSearch) }
+                globalSearch = if (value) it.globalSearch.interrupted() else it.globalSearch) }
             if (value) downloadWorker.interrupt()
             downloadWorker.wake()
         }

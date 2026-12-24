@@ -1,5 +1,5 @@
 /**
- * The closed state of every drop-down trigger (Select, source picker, sort and filter menus): a
+ * The closed state of every drop-down trigger (Select, sort and filter menus): a
  * softly lifted 8px surface with a quiet hairline edge and normal-weight text, so it sits calmly
  * beside segmented filters and the search field. Colors come from the --control-* tokens, themed
  * for all palettes x light / dark / AMOLED in index.css. Pair it with `h-8`.

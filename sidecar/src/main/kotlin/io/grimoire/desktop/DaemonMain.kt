@@ -524,7 +524,7 @@ private fun dispatchMethod(
             )
         }
         "backUpNow" -> model.backUpNow()
-        "showBrowse" -> model.showBrowse()
+        "showBrowse" -> model.showBrowse(params.optBoolean("home"))
         "showHistory" -> model.showHistory()
         "showExtensions" -> model.showExtensions()
         "showSettings" -> model.showSettings()
@@ -642,12 +642,14 @@ private fun dispatchMethod(
             Paths.get(params.getString("path")),
         )
 
-        "selectSource" -> model.selectSource(params.sourceId())
+        "selectSource" -> model.selectSource(params.sourceId(), params.optString("query", ""))
         "showGlobalSearch" -> model.showGlobalSearch()
         "searchAllSources" -> model.searchAllSources(
             params.getString("query"),
             params.optJSONArray("languages")?.let { list -> (0 until list.length()).map(list::getString) }.orEmpty(),
         )
+        "retryGlobalSearch" -> model.retryGlobalSearch()
+        "clearGlobalSearch" -> model.clearGlobalSearch()
         "openSearchResult" -> model.openSearchResult(params.sourceId(), params.getString("novelUrl"))
         "openBrowsedNovel" -> model.openBrowsedNovel(
             NovelKey(params.sourceId(), params.getString("novelUrl")),
@@ -868,14 +870,14 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("browseQuery", browseQuery)
     .put("browsePage", browsePage)
     .put("browseHasMore", browseHasMore)
-    .put("globalSearch", globalSearch?.let { search ->
+    .put("globalSearch", globalSearch.let { search ->
         JSONObject().put("query", search.query).put("pending", search.pending).put("skipped", search.skipped)
             .put("languages", JSONArray(search.languages))
             .put("results", JSONArray(search.results.map { result ->
                 JSONObject().put("sourceId", result.source.sourceId.toString()).put("name", result.source.name)
                     .put("error", result.error ?: JSONObject.NULL).put("novels", JSONArray(result.novels.map { it.toJson() }))
             }))
-    } ?: JSONObject.NULL)
+    })
     .put("browseFilters", browseFilters?.let { panel ->
         JSONObject()
             .put("status", panel.status.name)

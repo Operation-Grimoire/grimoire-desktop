@@ -31,16 +31,23 @@
   ],
   "browse.manageExtensions": "browse_manage_extensions",
   "browse.noResults": "global_search_no_results",
+  "browse.pin": "browse_pin",
   "browse.pinned": "browse_pinned",
   "browse.popular": "source_browse_popular",
-  "browse.search": "browse_search",
+  "browse.searchInstalled": "global_search_all_placeholder",
   "browse.searchPlaceholder": [
     "source_browse_search_placeholder",
     "source"
   ],
+  "browse.seeAll": "global_search_see_all",
+  "browse.showAll": [
+    "nu_show_all",
+    "count"
+  ],
+  "browse.showLess": "nu_show_less",
   "browse.sourceSettings": "source_browse_source_settings",
   "browse.title": "nav_browse",
-  "browse.titleSources": "library_browse_sources",
+  "browse.unpin": "browse_unpin",
   "cloud.accountUnavailable": "sync_status_account_unavailable",
   "cloud.bookStorageLimit": "sync_status_book_storage_limit",
   "cloud.bookStorageLimitBody": "sync_status_book_storage_limit_body",
@@ -459,6 +466,7 @@
   ],
   "tours.browse.extensions.body": "tour_step_browse_extensions_body",
   "tours.browse.extensions.title": "tour_step_browse_extensions_title",
+  "tours.browse.search.body": "tour_step_browse_search_body",
   "tours.browse.search.title": "tour_step_browse_search_title",
   "tours.browse.sources.title": "tour_step_browse_sources_title",
   "tours.browse.title": "tour_browse_title",

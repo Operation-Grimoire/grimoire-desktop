@@ -63,7 +63,7 @@ function runningTasks(state: ReaderState, t: Translate): RunningTask[] {
     });
   }
   const search = state.globalSearch;
-  if (search && search.pending > 0) {
+  if (search.pending > 0) {
     tasks.push({
       id: "search",
       label: t("tasks.searchingSources"),

@@ -20,11 +20,11 @@ An installed app can open links such as `grimoire://add-repo?name=Books&url=http
 
 ## Reading and moving your library
 
-- Choose **All sources** in Browse to search the installed extensions that support search.
-- To preview a title in Browse or All sources, use the eye button on it, or right-click it. You can add it to the library from there.
+- Browse opens on a search across the installed extensions that support search. Results come in one row per source; open a source to see all of its results. Below the search are the novels you viewed last and every installed source, with pinned sources first. Opening Browse does not contact any source.
+- To preview a title in a source or in search results, use the eye button on it, or right-click it. You can add it to the library from there.
 - **Share card** in book details draws an image of the novel to copy or save as a PNG. You choose whether it shows the synopsis, your rating and your progress.
 - **Incognito** in the sidebar pauses reading and browsing history. It is the same setting as **Record history** in History. A banner stays at the top of the window while it is on, and it stays on after a restart. A new install starts with it on.
-- A source with its own settings (a mirror domain, a login, a content switch) has a settings button on its Extensions row and in the Browse header. Settings are kept per source in the local library and take effect at once. **Test configuration** checks the saved settings. Passwords and tokens are stored in the local library, not shown again, and are not included in backups.
+- A source with its own settings (a mirror domain, a login, a content switch) has a settings button on its Extensions row and on its page in Browse. Settings are kept per source in the local library and take effect at once. **Test configuration** checks the saved settings. Passwords and tokens are stored in the local library, not shown again, and are not included in backups.
 - The top running task appears above Extensions with its progress. Click it to see all running tasks.
 - Library updates can run on a schedule, at a preferred time of day. One that was missed while Grimoire was closed runs shortly after the next launch, or once offline mode ends. Turn on **Keep running in system tray when closed** in Settings → Library updates to keep them and new-chapter notifications going with the window closed. The tray menu opens the window, checks for new chapters, or quits. On GNOME the tray needs the AppIndicator extension; without a tray, closing the window quits as usual.
 - The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. The active task menu shows them while they run. Downloads in the sidebar lists every saved, running, queued and failed chapter by novel, where you can filter by state, select several at once, use **Move to top** to make a chapter or a whole novel download next, retry, cancel, or delete saved chapters.
