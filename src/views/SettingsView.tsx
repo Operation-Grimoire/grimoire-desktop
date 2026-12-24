@@ -48,7 +48,9 @@ import { TaskDetails } from "../components/TaskDetails";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
 import { GuidedToursSection } from "../components/GuidedToursSection";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { scrollY } from "../components/page";
 import { useToast } from "../components/Toast";
+import { formatCount, formatDateTime, isolateLtr } from "../utils/format";
 import { libraryUpdateResult, updateScopeSuffix } from "../utils/taskLog";
 import { UPDATE_CHANNEL_INFO, UPDATE_CHANNELS, type UpdateChannel } from "../utils/appUpdateChannel";
 import { READER_WIDTH_PX, useDesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
@@ -205,12 +207,12 @@ export function SettingsView({
           setActiveSection(lastSection);
           paneRef.current?.scrollTo({ top: 0 });
         }}
-        className="min-h-0 flex-1 gap-0"
+        className="@container/panes min-h-0 flex-1 gap-0"
       >
         <TabsList
           variant="line"
           aria-label={t("settings.sections")}
-          className="w-[224px] shrink-0 overflow-y-auto p-3"
+          className={`w-[224px] shrink-0 @max-[620px]/panes:w-[192px] ${scrollY} p-3`}
         >
           {sections.map(({ id, label, icon: Icon }) => (
             <TabsTrigger key={id} value={id} variant="line" className="group gap-2.5 text-body">
@@ -220,11 +222,11 @@ export function SettingsView({
           ))}
         </TabsList>
 
-        <div ref={paneRef} className="min-w-0 flex-1 overflow-y-auto">
+        <div ref={paneRef} className={`min-w-0 flex-1 ${scrollY}`}>
           <TabsContent
             value={current}
             aria-label={t(currentSection.label)}
-            className="mx-auto max-w-[680px] px-8 pt-6 pb-10 animate-view-enter"
+            className="mx-auto max-w-[680px] px-8 pt-6 pb-10 animate-view-enter @max-[620px]/panes:px-6"
           >
             {current === "account" && state.cloud && (
               <CloudAccountSection account={state.cloud} offline={state.offline} />
@@ -320,7 +322,7 @@ export function SettingsView({
                     subtitle={
                       <span className="select-text tabular-nums">
                         {appUpdate.version
-                          ? t("settings.versionNamed", { version: appUpdate.version })
+                          ? t("settings.versionNamed", { version: isolateLtr(appUpdate.version) })
                           : t("settings.versionUnavailable")}
                       </span>
                     }
@@ -382,8 +384,8 @@ function AppUpdateRows({
     if (!update.version) return t("settings.versionUnreadable");
     if (!update.canUpdate) return t("settings.cannotUpdate");
     if (update.error) return update.error;
-    if (next && skipped) return t("settings.skippedAvailable", { version: next });
-    if (next) return t("settings.readyToInstall", { version: next });
+    if (next && skipped) return t("settings.skippedAvailable", { version: isolateLtr(next) });
+    if (next) return t("settings.readyToInstall", { version: isolateLtr(next) });
     if (update.phase === "checking") return t("settings.checkingUpdates");
     if (offline) return t("settings.offlineUpdates");
     if (update.phase === "current" && !update.channelPublished) {
@@ -422,7 +424,7 @@ function AppUpdateRows({
         </div>
       </SettingRow>
       {skippedVersion && (
-        <SettingRow title={t("settings.skippedVersion")} subtitle={skippedVersion}>
+        <SettingRow title={t("settings.skippedVersion")} subtitle={<bdi dir="ltr">{skippedVersion}</bdi>}>
           <Button onClick={() => onSkippedVersionChange("")}>{t("settings.offerAgain")}</Button>
         </SettingRow>
       )}
@@ -463,7 +465,7 @@ function formatBytes(bytes: number): string {
     value /= 1024;
     idx++;
   }
-  return `${value >= 10 || idx === 0 ? Math.round(value) : value.toFixed(1)} ${units[idx]}`;
+  return `${formatCount(Number(value.toFixed(value >= 10 || idx === 0 ? 0 : 1)))} ${units[idx]}`;
 }
 
 function DataStorageSection() {
@@ -509,7 +511,7 @@ function DataStorageSection() {
 
   const size = (bytes: number | undefined) => (
     <span className="text-body text-muted-foreground tabular-nums">
-      {bytes == null ? (loadError ? t("settings.unavailable") : "…") : formatBytes(bytes)}
+      {bytes == null ? (loadError ? t("settings.unavailable") : "…") : <bdi dir="ltr">{formatBytes(bytes)}</bdi>}
     </span>
   );
 
@@ -537,7 +539,7 @@ function DataStorageSection() {
         <SettingRow title={t("settings.storageUsed")}>{size(info?.totalBytes)}</SettingRow>
         <SettingRow
           title={t("settings.dataFolder")}
-          subtitle={info && <span className="block font-mono break-all select-text">{info.dataDir}</span>}
+          subtitle={info && <bdi dir="ltr" className="font-mono break-all select-text">{info.dataDir}</bdi>}
         >
           <Button disabled={!info} onClick={() => void openDataFolder().catch(() => {})}>
             {t("settings.openFolder")}
@@ -576,7 +578,7 @@ const ALIGNMENTS: { value: ReaderTextAlign; label: MessageKey; icon?: typeof Ali
 ];
 
 const swatchClass =
-  "h-8 cursor-default rounded-control border border-border-strong px-3 text-meta font-medium aria-pressed:ring-2 aria-pressed:ring-accent";
+  "h-8 cursor-default rounded-control border border-border-strong px-2.5 text-meta font-medium aria-pressed:ring-2 aria-pressed:ring-accent";
 
 function ReaderDefaultsSection({ state }: { state: ReaderState }) {
   const { t } = useI18n();
@@ -833,7 +835,7 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
           subtitle={
             settings.nextAt != null &&
             settings.nextAt > Date.now() &&
-            t("settings.next", { time: new Date(settings.nextAt).toLocaleString(lang) })
+            t("settings.next", { time: formatDateTime(settings.nextAt) })
           }
           checked={settings.autoUpdate}
           onChange={(v) => save({ autoUpdate: v })}
@@ -909,7 +911,7 @@ function LibraryUpdatesSection({ state }: { state: ReaderState }) {
             subtitle={<TaskDetails {...libraryUpdateResult(lastRun)} />}
           >
             <span className="text-meta text-muted-foreground tabular-nums">
-              {new Date(lastRun.finishedAt).toLocaleString(lang)}
+              {formatDateTime(lastRun.finishedAt)}
             </span>
           </SettingRow>
         </SettingGroup>

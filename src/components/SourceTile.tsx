@@ -10,6 +10,7 @@ import { ClearSourceCookiesDialog } from "./SourceSession";
 import { SourceWebItems } from "./SourceWebMenu";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
+import { cn } from "@/lib/utils";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -63,7 +64,7 @@ export function SourceTile({
           e.preventDefault();
           setMenuAt({ x: e.clientX, y: e.clientY });
         }}
-        className="flex h-13 w-full cursor-default items-center gap-2.5 rounded-surface bg-surface ps-2.5 pe-10 text-start transition-colors group-hover:bg-surface-hover"
+        className="flex h-13 w-full cursor-default items-center gap-2.5 rounded-surface bg-surface px-2.5 text-start transition-colors group-hover:bg-surface-hover"
       >
         <span className="relative shrink-0">
           <SourceIcon name={source.name} src={iconSrc} size="md" />
@@ -77,7 +78,13 @@ export function SourceTile({
           )}
         </span>
         <span className="min-w-0">
-          <span className="block truncate text-body font-medium text-foreground">{source.name}</span>
+          <span
+            dir="auto"
+            title={source.name}
+            className={cn("text-body font-medium text-foreground", language ? "block truncate" : "line-clamp-2 leading-[18px] wrap-anywhere")}
+          >
+            {source.name}
+          </span>
           {language && <span className="block truncate text-meta text-muted-foreground">{language}</span>}
         </span>
         {source.adult && <Badge variant="destructive">18+</Badge>}
@@ -87,7 +94,7 @@ export function SourceTile({
           <IconButton
             size="sm"
             label={t("common.actionsFor", { name: source.name })}
-            className="absolute end-1.5 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+            className="absolute end-1.5 top-1/2 -translate-y-1/2 bg-surface-hover opacity-0 group-hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
           >
             <MoreHorizontal />
           </IconButton>

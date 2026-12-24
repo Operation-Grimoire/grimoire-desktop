@@ -219,7 +219,10 @@ export interface SavedBook {
   readCount: number;
   unreadCount: number;
   lockedCount: number;
+  /** Where reading goes on, or the first unread chapter of a novel not started yet. */
   resumeChapterUrl: string | null;
+  /** The reader has opened, read or synced a chapter of it. */
+  started: boolean;
   position: ReadPosition | null;
   chapters?: Chapter[];
   /** Per-novel new-chapter settings. */
@@ -266,6 +269,8 @@ export interface HistoryEntry {
   chapterUrl: string;
   novelTitle: string;
   chapterTitle: string;
+  /** The source's number; null when it gives none or no longer lists the chapter. */
+  chapterNumber: number | null;
   openedAtMillis: number;
 }
 

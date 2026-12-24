@@ -76,8 +76,7 @@ test("the novel page renders the action beside Try again and asks again when the
   assert.match(view, /onSourceBrowserClosed\(/);
   assert.match(view, /shouldRetryAfterBrowser\(event, pending, latestRetry\.current\.identity\)/);
   // The shared primary and secondary Button controls, side by side.
-  assert.match(view, /<Button variant="primary" onClick=\{action\.run\}>/);
-  assert.match(view, /<Button variant="secondary" onClick=\{secondary\.run\}>/);
+  assert.match(view, /variant=\{i === 0 \? "primary" : "secondary"\} onClick=\{run\}/);
 });
 
 test("login and browse visits tell the source browser their purpose, so it saves the page they end on", () => {

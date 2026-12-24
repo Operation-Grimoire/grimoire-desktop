@@ -6,7 +6,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class DesktopOpenedChapter(val key: ChapterKey, val novelTitle: String, val chapterTitle: String)
-data class DesktopHistoryEntry(val id: Long, val chapter: DesktopOpenedChapter, val openedAtMillis: Long)
+data class DesktopHistoryEntry(
+    val id: Long,
+    val chapter: DesktopOpenedChapter,
+    val openedAtMillis: Long,
+    /** The source's number; null when it gives none or no longer lists the chapter. */
+    val chapterNumber: Float? = null,
+)
 
 internal class DesktopOpenedHistoryDao(private val library: LocalLibrary) : OpenedHistoryDao<DesktopOpenedChapter, Long> {
     override suspend fun record(snapshot: DesktopOpenedChapter, openedAtMillis: Long) = withContext(Dispatchers.IO) {

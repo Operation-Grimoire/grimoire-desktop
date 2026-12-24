@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { keepOpenForToast, useReturnFocus } from "@/components/ui/return-focus";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/utils";
 
@@ -34,17 +35,30 @@ export function DialogOverlay({ className, ...props }: ComponentProps<typeof Dia
   return <DialogPrimitive.Overlay data-slot="dialog-overlay" className={cn(overlayClass, className)} {...props} />;
 }
 
+/** The dialog element of every modal. It mounts with the dialog, so it knows what to give the focus back to. */
+export function DialogPanel(props: Omit<ComponentProps<typeof DialogPrimitive.Content>, "ref">) {
+  const { layerRef, onCloseAutoFocus } = useReturnFocus();
+  return (
+    <DialogPrimitive.Content
+      ref={layerRef}
+      onCloseAutoFocus={onCloseAutoFocus}
+      onInteractOutside={keepOpenForToast}
+      {...props}
+    />
+  );
+}
+
 export function DialogContent({
   className,
   children,
   showCloseButton = true,
   ...props
-}: ComponentProps<typeof DialogPrimitive.Content> & { showCloseButton?: boolean }) {
+}: Omit<ComponentProps<typeof DialogPrimitive.Content>, "ref"> & { showCloseButton?: boolean }) {
   const { t } = useI18n();
   return (
     <DialogPortal>
       <DialogOverlay />
-      <DialogPrimitive.Content data-slot="dialog-content" className={cn(dialogSurfaceClass, className)} {...props}>
+      <DialogPanel data-slot="dialog-content" className={cn(dialogSurfaceClass, className)} {...props}>
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -55,7 +69,7 @@ export function DialogContent({
             <X className="size-4" />
           </DialogPrimitive.Close>
         )}
-      </DialogPrimitive.Content>
+      </DialogPanel>
     </DialogPortal>
   );
 }

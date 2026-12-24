@@ -103,6 +103,10 @@ internal fun SavedBook.resumeChapter(): Chapter? =
         ?: chapters.find { it.url == position?.chapterUrl && !it.locked }
         ?: readingOrder(chapters).firstOrNull { !it.locked && it.url !in readChapters }
 
+/** Whether any chapter was ever opened or read, here or on a synced device: [resumeChapter] also names one before that. */
+internal fun SavedBook.isStarted(): Boolean =
+    readChapters.isNotEmpty() || position != null || resumeChapterUrl != null || portableProgress.isNotEmpty()
+
 /** Desktop facade; SQL owns committed state, pending positions stay off the UI's disk path. */
 class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageCheckpoint) -> Unit) : Closeable {
     constructor(directory: Path) : this(directory, {})
@@ -1040,12 +1044,21 @@ class LocalLibrary internal constructor(directory: Path, checkpoint: (StorageChe
 
     @Synchronized internal fun openedHistory(): List<DesktopHistoryEntry> {
         database.verifyMarker()
-        return db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at
+        val entries = db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at
             FROM opened_history ORDER BY opened_at DESC,id DESC""") { row ->
             DesktopHistoryEntry(row.getLong(1),
                 DesktopOpenedChapter(ChapterKey(NovelKey(row.getLong(2), row.getString(3)), row.getString(4)),
                     row.getString(5), row.getString(6)), row.getLong(7))
         }
+        if (entries.isEmpty()) return entries
+        // The numbers come from the books already in memory; writing clears that copy, so it is read again when empty.
+        val books = positionBooks.ifEmpty { refresh(); positionBooks }
+        val numbers = entries.groupBy({ it.chapter.key.novel }, { it.chapter.key.url }).flatMap { (novel, urls) ->
+            val wanted = urls.toHashSet()
+            books[novel]?.chapters.orEmpty().filter { it.url in wanted && it.chapterNumber >= 0f }
+                .map { ChapterKey(novel, it.url) to it.chapterNumber }
+        }.toMap()
+        return entries.map { it.copy(chapterNumber = numbers[it.chapter.key]) }
     }
 
     @Synchronized internal fun recordOpenedChapter(snapshot: DesktopOpenedChapter, openedAtMillis: Long) {

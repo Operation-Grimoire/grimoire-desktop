@@ -103,9 +103,9 @@ test("the novel page runs on the Radix primitives with a desktop action hierarch
   assert.match(view, /<DropdownMenuRadioGroup[\s\S]+?setBookCategory[\s\S]+?library\.removeFromLibrary/);
 });
 
-test("selection replaces the chapter toolbar instead of floating a second bar", () => {
+test("selection actions stay below the scrolling page, as in Downloads", () => {
   const view = read("src/views/BookDetailView.tsx");
-  assert.match(view, /\{selectMode \? \(\s+<div\s+role="region"\s+aria-label=\{t\("detail\.selectionRegion"\)\}/);
+  assert.match(view, /\{selectMode && \(\s+<div role="region" aria-label=\{t\("detail\.selectionRegion"\)\} className="shrink-0 border-t/);
   assert.doesNotMatch(view, /fixed bottom-5/);
 });
 
@@ -142,7 +142,7 @@ test("an imported book's cover data never shows as the custom cover's placeholde
 
 test("importing a file that is in the library already says so and offers to open the book", () => {
   const library = read("src/views/LibraryView.tsx");
-  assert.match(library, /preview\.inLibrary \? "library\.alreadyAdded" : "library\.importBook"/);
+  assert.match(library, /preview\.inLibrary \? "library\.alreadyAdded" : "chapterList\.importBook"/);
   assert.match(library, /preview\.inLibrary \? "bookLocker\.openFile" : "library\.addToLibrary"/);
   for (const file of readdirSync(new URL("../src/i18n/locales", import.meta.url))) {
     const catalog = JSON.parse(read(`src/i18n/locales/${file}`));

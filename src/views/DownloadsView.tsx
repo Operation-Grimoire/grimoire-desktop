@@ -25,7 +25,7 @@ import { CoverThumb } from "../components/CoverThumb";
 import { EmptyState } from "../components/EmptyState";
 import { HeaderBar } from "../components/HeaderBar";
 import { PageToolbar } from "../components/PageToolbar";
-import { pageScroll } from "../components/page";
+import { pageColumn, pageScroll } from "../components/page";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
 import {
@@ -54,6 +54,7 @@ import {
   type ShownNovel,
 } from "../utils/downloads";
 import { useScrollMemory } from "../utils/scrollMemory";
+import { formatCount } from "../utils/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -278,10 +279,13 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
       )}
 
       <div ref={scrollRef} className={pageScroll}>
-        <div className="mx-auto h-full max-w-[960px] px-6">
-          {novels.length === 0 ? (
+        {novels.length === 0 ? (
+          <div className={pageColumn}>
             <EmptyState icon={Download} title={t("downloads.empty")} subtitle={t("queue.emptySubtitle")} />
-          ) : shown.length === 0 ? (
+          </div>
+        ) : (
+        <div className="mx-auto h-full max-w-[960px] px-6">
+          {shown.length === 0 ? (
             <p className="py-16 text-center text-body text-muted-foreground">{t("downloads.noFilterMatches")}</p>
           ) : (
             <div role="list" aria-label={t("nav.downloads")} className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -322,6 +326,7 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
             </div>
           )}
         </div>
+        )}
       </div>
 
       {selecting && (
@@ -390,7 +395,8 @@ export function DownloadsView({ state, coverBaseUrl }: { state: ReaderState; cov
         <ConfirmDialog
           title={t("queue.cancelAllTitle")}
           message={t("queue.cancelAllMessage", { count: pending })}
-          confirmLabel={t("queue.cancelAll")}
+          confirmLabel={t("queue.removeCount", { count: pending })}
+          cancelLabel={t("queue.keepDownloads")}
           onCancel={() => setConfirmCancelAll(false)}
           onConfirm={() => {
             setConfirmCancelAll(false);
@@ -443,7 +449,7 @@ function NovelRow({
         >
           <CoverThumb src={coverUrl(coverBaseUrl, novel.thumbnailUrl)} />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-body font-semibold text-foreground">{novel.title}</span>
+            <span dir="auto" title={novel.title} className="block truncate text-body font-semibold text-foreground">{novel.title}</span>
             {/* The whole novel's tallies, whatever the filter shows. */}
             <span className="flex flex-wrap gap-x-4 text-meta tabular-nums text-muted-foreground">
               {TALLIES.filter(([s]) => novel.counts[s] > 0).map(([s, label]) => (
@@ -516,9 +522,9 @@ function ChapterRow({
         : null;
   const body = (
     <>
-      <span className="block truncate text-body text-foreground">{title}</span>
+      <span dir="auto" title={title} className="block truncate text-body text-foreground">{title}</span>
       {detail && (
-        <span className={cn("block truncate text-meta", chapter.state === "FAILED" ? "text-destructive" : "text-muted-foreground")}>{detail}</span>
+        <span title={detail} className={cn("block truncate text-meta", chapter.state === "FAILED" ? "text-destructive" : "text-muted-foreground")}>{detail}</span>
       )}
     </>
   );
@@ -606,9 +612,9 @@ function ParallelDownloads({ value, onChange }: { value: number; onChange: (coun
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="control" aria-label={`${t("queue.parallel")}: ${value}`}>
+        <Button variant="control" aria-label={`${t("queue.parallel")}: ${formatCount(value)}`}>
           <Gauge className="text-muted-foreground" />
-          <span className="tabular-nums">{value}</span>
+          <span className="tabular-nums">{formatCount(value)}</span>
           <ChevronDown className={controlIndicator} />
         </Button>
       </PopoverTrigger>
@@ -627,7 +633,7 @@ function ParallelDownloads({ value, onChange }: { value: number; onChange: (coun
             <IconButton size="sm" variant="secondary" label={t("queue.fewerParallel")} disabled={value <= MIN_CONCURRENCY} onClick={() => onChange(value - 1)}>
               <Minus />
             </IconButton>
-            <span className="w-5 text-center text-body font-medium tabular-nums" aria-live="polite">{value}</span>
+            <span className="w-5 text-center text-body font-medium tabular-nums" aria-live="polite">{formatCount(value)}</span>
             <IconButton size="sm" variant="secondary" label={t("queue.moreParallel")} disabled={value >= MAX_CONCURRENCY} onClick={() => onChange(value + 1)}>
               <Plus />
             </IconButton>

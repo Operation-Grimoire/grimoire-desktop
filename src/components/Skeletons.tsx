@@ -39,6 +39,23 @@ export function CoverGridSkeleton({ count = 12 }: { count?: number }) {
   );
 }
 
+/** The loading shape of a list of novels: `CoverThumb` rows. */
+export function CoverListSkeleton({ count = 12 }: { count?: number }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={t("controls.loadingTitles")} className="flex flex-col">
+      {Array.from({ length: count }).map((_, i) => (
+        <div key={i} className="flex items-center gap-3 py-1.5">
+          <div className="h-12 w-9 shrink-0 rounded-control bg-surface animate-shimmer" />
+          <div className="flex-1">
+            <div className="h-3.5 w-2/5 rounded bg-surface animate-shimmer" />
+            <div className="mt-2 h-3 w-1/4 rounded bg-surface animate-shimmer" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function ReaderSkeleton({ maxWidth }: { maxWidth: number }) {
   const widths = ["92%", "98%", "86%", "95%", "74%", "96%", "90%", "65%", "94%", "88%"];
   return (

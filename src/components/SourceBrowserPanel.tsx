@@ -9,14 +9,13 @@ import {
   openSourceBrowser,
   subscribeSourceBrowser,
 } from "../api/sourceBrowser";
-import { useToast } from "./Toast";
+import { toastCard, useToast } from "./Toast";
 import { verifyBrowserOptions, verifyOutcome } from "../utils/browserCheck";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { t as translate, useI18n } from "../i18n";
 
-const CARD =
-  "fixed end-4 bottom-4 z-40 flex w-[380px] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-surface border border-border-strong bg-popover p-4 text-body text-foreground shadow-popover animate-modal-enter";
+const CARD = `${toastCard} flex w-[380px] flex-col gap-3 p-4`;
 
 /** Display name for a challenged site: the installed source that uses it, else the site. */
 export function challengeLabel(state: ReaderState, site: string): string {

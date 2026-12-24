@@ -72,11 +72,11 @@ export function interpolate(text: string, params: MessageParams | undefined): st
   );
 }
 
-/** A named `count` is a quantity, so it is shown with the language's digit grouping (1,234 / 1 234). */
+/** A named `count` is a quantity, so it is shown in the language's own digits and grouping (1,234 / 1 234 / ١٬٢٣٤). */
 function withGroupedCount(params: MessageParams | undefined, lang: string): MessageParams | undefined {
   if (!params || Array.isArray(params)) return params;
   const named = params as Readonly<Record<string, string | number>>;
-  if (typeof named.count !== "number" || Math.abs(named.count) < 1000) return params;
+  if (typeof named.count !== "number") return params;
   let grouped: string;
   try {
     grouped = named.count.toLocaleString(lang);

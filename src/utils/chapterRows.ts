@@ -31,6 +31,22 @@ export function chapterTitle(name: string, number: number | null): string {
   return Math.abs(Number(written) - number!) < 1e-3 ? rest : name;
 }
 
+/** The number to show beside a chapter named on its own, such as "Fury": null when its name already has it. */
+export function missingNumber(name: string, number: number | null | undefined): number | null {
+  if (number == null || number <= 0) return null;
+  const written = name.match(/\d+(?:\.\d+)?/g) ?? [];
+  return written.some((n) => Math.abs(Number(n) - number) < 1e-3) ? null : number;
+}
+
+/** Whether a chapter answers a search: by a part of its name, or by the start of the number beside it. */
+export function matchesChapter(name: string, number: number | null, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (name.toLowerCase().includes(q)) return true;
+  // Typed on an Arabic keyboard, the same number has its own digits.
+  const digits = q.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
+  return number != null && /^\d/.test(digits) && String(Number(number.toFixed(2))).startsWith(digits);
+}
+
 /** How far into an unfinished chapter the reader is, as a whole percentage, or null when there is nothing to show. */
 export function chapterPercent(chapter: Pick<Chapter, "read" | "locked" | "progress">): number | null {
   if (chapter.read || chapter.locked || chapter.progress == null) return null;

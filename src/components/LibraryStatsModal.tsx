@@ -1,6 +1,7 @@
 import { useMemo, type ReactNode } from "react";
 import type { ReaderState } from "../api/types";
 import { ModalDialog } from "./ModalDialog";
+import { percentRead } from "../utils/format";
 import { totalOf } from "../utils/libraryFilters";
 import { useI18n, type MessageKey } from "../i18n";
 
@@ -72,7 +73,7 @@ export function LibraryStatsModal({
     }
 
     const completionPct =
-      readableChapters > 0 ? Math.min(100, Math.round((readChapters / readableChapters) * 100)) : 0;
+      readableChapters > 0 ? percentRead(readChapters, readableChapters) : 0;
     const avgRating = ratedCount > 0 ? (ratingSum / ratedCount).toFixed(1) : null;
 
     const topGenres = Array.from(genreCounts.values())

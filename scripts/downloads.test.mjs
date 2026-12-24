@@ -44,7 +44,8 @@ test("a filter keeps the union of its states and drops novels left with nothing"
 
   const shown = filterDownloads(novels, new Set(["QUEUED", "FAILED"]));
   assert.deepEqual(shown.map((n) => n.novel.title), ["a", "c"]);
-  assert.deepEqual(shown[0].chapters.map((c) => c.url), ["a/2", "a/3", "a/5"]);
+  // Failed chapters lead, so they are not lost below a long queue; the rest keep their order.
+  assert.deepEqual(shown[0].chapters.map((c) => c.url), ["a/5", "a/2", "a/3"]);
   assert.equal(shown[0].total, 3);
   // The header still shows the whole novel's tallies.
   assert.equal(shown[0].novel.counts.DOWNLOADED, 1);

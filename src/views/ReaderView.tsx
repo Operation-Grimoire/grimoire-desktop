@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Check,
+  Eye,
   Headphones,
   Type,
   List,
@@ -19,6 +20,7 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  SearchX,
 } from "lucide-react";
 import type {
   Chapter,
@@ -37,6 +39,9 @@ import { WindowControls } from "../components/WindowControls";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { useToast } from "../components/Toast";
 import { renderSafeHtml } from "../utils/safeHtml";
+import { isImportedBook } from "../utils/chapterListing";
+import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterTitle, matchesChapter } from "../utils/chapterRows";
+import { formatChapterNumber, formatCount, formatProgress } from "../utils/format";
 import { sourcePage } from "../utils/sourcePage";
 import { saveImage } from "../utils/saveImage";
 import { registerReaderFlush } from "../utils/readerFlush";
@@ -50,7 +55,9 @@ import {
   type ReadingView,
 } from "../utils/readerProgress";
 import { READER_WIDTH_PX, useDesktopPrefs, type DesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
-import { textField } from "../components/page";
+import { EmptyState } from "../components/EmptyState";
+import { SearchPill } from "../components/SearchPill";
+import { scrollY } from "../components/page";
 import { SwitchRow } from "../components/SettingRow";
 import { Button } from "@/components/ui/button";
 import {
@@ -208,7 +215,7 @@ export const READER_THEMES: Record<
   SEPIA: {
     bg: "#fbf0d9",
     fg: "#4a3728",
-    muted: "#876e56",
+    muted: "#7d654e",
     border: "rgba(74,55,40,0.13)",
     barBg: "rgba(251,240,217,0.92)",
     controlTone: "dark",
@@ -224,7 +231,7 @@ export const READER_THEMES: Record<
   BLACK: {
     bg: "#000000",
     fg: "#cccccc",
-    muted: "#707070",
+    muted: "#7a7a7a",
     border: "rgba(255,255,255,0.1)",
     barBg: "rgba(0,0,0,0.92)",
     controlTone: "light",
@@ -741,8 +748,8 @@ export function ReaderView({
       : null;
 
   const progress = [
-    settings.showChapterPercent ? t("reader.chapterProgress", { percent: chapterPercent }) : null,
-    settings.showBookPercent && bookPercent != null ? t("reader.bookProgress", { percent: bookPercent }) : null,
+    settings.showChapterPercent ? t("reader.chapterProgress", { percent: formatCount(chapterPercent) }) : null,
+    settings.showBookPercent && bookPercent != null ? t("reader.bookProgress", { percent: formatCount(bookPercent) }) : null,
   ].filter((part) => part != null);
 
   const updateSettings = (patch: Record<string, unknown>) => {
@@ -821,7 +828,7 @@ export function ReaderView({
           chromeVisible ? "translate-y-0 opacity-100" : "-translate-y-full opacity-0 pointer-events-none"
         }`}
         style={{
-          paddingRight: platform === "windows" ? 0 : undefined,
+          paddingInlineEnd: platform === "windows" ? 0 : undefined,
           backgroundColor: palette.barBg,
           borderBottom: `1px solid ${palette.border}`,
         }}
@@ -835,12 +842,12 @@ export function ReaderView({
           }}
           className={barButton}
         >
-          <ArrowLeft />
+          <ArrowLeft className="rtl:-scale-x-100" />
         </IconButton>
 
         <div className="flex min-w-0 flex-1 items-baseline gap-4">
           {/* The chapter's heading scrolls out of view first, so its name shows once. */}
-          <div aria-hidden={!titleScrolledOut} className={cn("truncate text-title font-semibold transition-opacity", !titleScrolledOut && "opacity-0")}>
+          <div dir="auto" aria-hidden={!titleScrolledOut} className={cn("truncate text-title font-semibold transition-opacity", !titleScrolledOut && "opacity-0")}>
             {chapter.name}
           </div>
         </div>
@@ -1011,6 +1018,7 @@ export function ReaderView({
           chapters={ordered}
           currentUrl={chapter.url}
           readCount={book.readCount}
+          local={isImportedBook(book.sourceId)}
           offline={state.offline}
           onSelect={openChapter}
           onClose={() => setShowToc(false)}
@@ -1044,11 +1052,15 @@ export function ReaderView({
             placeholder={t("reader.findPlaceholder")}
             className="ms-1 h-7 w-[180px] bg-transparent text-body text-foreground placeholder:text-faint focus:outline-none"
           />
-          {findQuery.trim() && (
-            <span className="shrink-0 px-1 text-meta tabular-nums text-muted-foreground">
-              {findMatchCount > 0 ? `${findActiveIdx + 1}/${findMatchCount}` : "0"}
-            </span>
-          )}
+          {/* As wide as its longest text, so the bar never changes size. */}
+          <span role="status" className="grid shrink-0 justify-items-end px-1 text-meta tabular-nums text-muted-foreground *:col-start-1 *:row-start-1">
+            <span aria-hidden className="invisible">{t("reader.noMatches")}</span>
+            {findQuery.trim() && (
+              <bdi dir={findMatchCount > 0 ? "ltr" : undefined}>
+                {findMatchCount > 0 ? formatProgress(findActiveIdx + 1, findMatchCount) : t("reader.noMatches")}
+              </bdi>
+            )}
+          </span>
           <IconButton
             size="sm"
             label={t("reader.previousMatch")}
@@ -1095,7 +1107,8 @@ export function ReaderView({
           if ((e.target as HTMLElement).closest("a, button, img, .grimoire-word")) return;
           setChromeVisible((v) => !v);
         }}
-        className="flex-1 overflow-y-auto px-6 pb-12 pt-[88px] outline-none"
+        // The article sets its own direction.
+        className="flex-1 overflow-y-auto px-6 pt-[88px] pb-12 outline-none rtl:[direction:ltr]"
       >
         <article
             dir={textDir}
@@ -1209,7 +1222,7 @@ export function ReaderView({
                 onClick={() => navigateChapter("readPrevious")}
                 className={cn(barButton, "-ms-4")}
               >
-                {t("common.previous")}
+                {t("reader.previousChapter")}
               </Button>
               {!nextChapter && (
                 <span className="text-meta" style={{ color: palette.muted }}>
@@ -1248,6 +1261,7 @@ function TocDrawer({
   chapters,
   currentUrl,
   readCount,
+  local,
   offline,
   onSelect,
   onClose,
@@ -1255,11 +1269,13 @@ function TocDrawer({
   chapters: Chapter[];
   currentUrl: string;
   readCount: number;
+  /** An imported book: its chapters are always on this computer. */
+  local: boolean;
   offline: boolean;
   onSelect: (chapterUrl: string) => void;
   onClose: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [filter, setFilter] = useState("");
   const drawerRef = useRef<HTMLElement>(null);
   const scrollParentRef = useRef<HTMLDivElement>(null);
@@ -1272,23 +1288,32 @@ function TocDrawer({
     };
   }, []);
 
-  const visibleChapters = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    return q ? chapters.filter((c) => c.name.toLowerCase().includes(q)) : chapters;
-  }, [chapters, filter]);
+  // Numbered as on the novel page.
+  const { rows, numberChars } = useMemo(() => {
+    const numbers = chapterNumbers(chapters);
+    const rows = chapters.map((chapter, i) => {
+      const number = numbers[i];
+      return { chapter, number, label: number == null ? null : formatChapterNumber(number, lang) };
+    });
+    return { rows, numberChars: rows.reduce((max, { label }) => Math.max(max, label?.length ?? 0), 2) };
+  }, [chapters, lang]);
+  const visible = useMemo(
+    () => (filter.trim() ? rows.filter(({ chapter, number }) => matchesChapter(chapter.name, number, filter)) : rows),
+    [rows, filter],
+  );
 
   const virtualizer = useVirtualizer({
-    count: visibleChapters.length,
+    count: visible.length,
     getScrollElement: () => scrollParentRef.current,
-    estimateSize: () => 36,
+    estimateSize: () => CHAPTER_ROW_HEIGHT,
     overscan: 14,
-    getItemKey: (index) => visibleChapters[index]?.url ?? index,
+    getItemKey: (index) => visible[index]?.chapter.url ?? index,
   });
 
   // Auto-scroll directly to the currently open chapter when opening TOC or clearing the filter.
   useEffect(() => {
     if (filter.trim()) return;
-    const idx = visibleChapters.findIndex((c) => c.url === currentUrl);
+    const idx = visible.findIndex(({ chapter }) => chapter.url === currentUrl);
     if (idx >= 0) {
       requestAnimationFrame(() => {
         virtualizer.scrollToIndex(idx, { align: "center" });
@@ -1308,7 +1333,7 @@ function TocDrawer({
         <div className="flex items-baseline gap-4">
           <h2 className="text-title font-semibold">{t("reader.chapters")}</h2>
           <span className="text-meta tabular-nums text-muted-foreground">
-            {t("detail.readOf", { read: readCount, total: chapters.length })}
+            {t("detail.readOf", { read: formatCount(readCount), total: formatCount(chapters.length) })}
           </span>
         </div>
         <IconButton
@@ -1321,62 +1346,64 @@ function TocDrawer({
       </div>
 
       {chapters.length > 20 && (
-        <div className="px-3 pb-2">
-          <input
-            type="search"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder={t("reader.filterChapters")}
-            aria-label={t("reader.filterChapters")}
-            className={cn(textField, "w-full placeholder:text-faint")}
-          />
+        <div className="px-4 pb-2">
+          <SearchPill value={filter} onChange={setFilter} placeholder={t("reader.filterChapters")} />
         </div>
       )}
 
-      <div ref={scrollParentRef} className="mx-1 flex-1 overflow-y-auto pb-2">
-        <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-          {virtualizer.getVirtualItems().map((item) => {
-            const ch = visibleChapters[item.index];
-            const active = ch.url === currentUrl;
-            const readable = !ch.locked && (!offline || Boolean(ch.downloaded));
-            return (
-              <button
-                key={item.key}
-                type="button"
-                disabled={!readable}
-                onClick={() => onSelect(ch.url)}
-                style={{
-                  height: `${item.size}px`,
-                  transform: `translateY(${item.start}px)`,
-                }}
-                className={`absolute inset-x-0 top-0 flex cursor-default items-center gap-2.5 rounded-control px-3 text-start text-body transition-colors ${
-                  active
-                    ? "bg-accent-soft text-accent"
-                    : readable
-                      ? "hover:bg-highlight"
-                      : "cursor-not-allowed opacity-40"
-                }`}
-              >
-                <span
-                  className={`flex-1 truncate ${
-                    ch.locked
-                      ? "text-gold"
-                      : ch.read && !active
-                        ? "text-faint"
-                        : ""
-                  }`}
+      <div ref={scrollParentRef} className={cn("mx-1 min-h-0 flex-1 pb-2", scrollY)}>
+        {visible.length === 0 ? (
+          <EmptyState
+            icon={SearchX}
+            title={t("detail.noMatchingChapters")}
+            actionLabel={t("common.clearSearch")}
+            onAction={() => setFilter("")}
+          />
+        ) : (
+          <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualizer.getVirtualItems().map((item) => {
+              const { chapter: ch, number, label } = visible[item.index];
+              const active = ch.url === currentUrl;
+              const readable = !ch.locked && (!offline || Boolean(ch.downloaded));
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  disabled={!readable}
+                  aria-current={active ? "true" : undefined}
+                  onClick={() => onSelect(ch.url)}
+                  style={{
+                    height: `${item.size}px`,
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                  className={cn(
+                    "absolute inset-x-0 top-0 flex cursor-default items-center gap-3 rounded-control px-3 text-start text-body transition-colors disabled:cursor-not-allowed [&_svg]:size-3.5 [&_svg]:shrink-0",
+                    active ? "bg-accent-soft" : readable && "hover:bg-highlight",
+                  )}
                 >
-                  {ch.name}
-                </span>
-                {ch.locked ? (
-                  <Lock className="size-3.5 shrink-0 text-gold" />
-                ) : ch.downloaded ? (
-                  <Check className="size-3.5 shrink-0 text-faint" />
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
+                  <span style={{ width: `${numberChars}ch` }} className={cn("shrink-0 text-end text-meta whitespace-nowrap tabular-nums", active ? "text-accent" : "text-faint")}>
+                    {label ?? <span aria-hidden>—</span>}
+                  </span>
+                  <span
+                    dir="auto"
+                    className={cn("min-w-0 flex-1 truncate", active ? "text-accent" : !readable || ch.read ? "text-faint" : "text-foreground")}
+                  >
+                    {chapterTitle(ch.name, number)}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2 text-faint">
+                    {ch.read && <Eye role="img" aria-label={t("detail.chapterRead")} />}
+                    {ch.locked ? (
+                      <Lock role="img" aria-label={t("detail.filterLocked")} />
+                    ) : (
+                      // Every chapter of an imported book is saved, so there is nothing to tell apart.
+                      !local && (ch.downloaded ? <Check role="img" aria-label={t("detail.savedOffline")} /> : <span className="size-3.5" />)
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </aside>
   );
@@ -1567,7 +1594,7 @@ function TypographyPanel({
             onValueChange={(value) => value && updateSettings({ markAsReadStrategy: value as MarkAsReadStrategy })}
             className="mt-2 grid w-full grid-cols-3"
           >
-            <ToggleGroupItem value="PERCENT">{`${settings.markAsReadThreshold}%`}</ToggleGroupItem>
+            <ToggleGroupItem value="PERCENT">{t("settings.markPercent")}</ToggleGroupItem>
             <ToggleGroupItem value="PARAGRAPHS_FROM_END">{t("settings.markNearEnd")}</ToggleGroupItem>
             <ToggleGroupItem value="AT_END">{t("settings.markAtEnd")}</ToggleGroupItem>
           </ToggleGroup>

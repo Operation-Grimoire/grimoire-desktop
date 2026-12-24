@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useI18n } from "../i18n";
+import { formatProgress } from "../utils/format";
 
 /** Starts a library refresh, or shows its progress with a cancel control while it runs. */
 export function LibraryUpdateButton({
@@ -33,7 +34,7 @@ export function LibraryUpdateButton({
           <TooltipTrigger asChild>
             <span role="status" className="flex items-center gap-1.5 tabular-nums">
               <RefreshCw className="size-3.5 animate-spin" />
-              {progress.total > 0 ? `${progress.done}/${progress.total}` : t("libraryUpdate.starting")}
+              {progress.total > 0 ? <bdi dir="ltr">{formatProgress(progress.done, progress.total)}</bdi> : t("libraryUpdate.starting")}
             </span>
           </TooltipTrigger>
           <TooltipContent side="bottom">{detail}</TooltipContent>
@@ -45,14 +46,15 @@ export function LibraryUpdateButton({
     );
   }
 
+  const disabled = state.offline || state.library.length === 0;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <Button
           aria-label={label ?? t("libraryUpdate.update")}
-          aria-disabled={state.offline}
+          aria-disabled={disabled}
           onClick={() => {
-            if (!state.offline) void rpc("updateLibrary", { categoryId });
+            if (!disabled) void rpc("updateLibrary", { categoryId });
           }}
           className="aria-disabled:opacity-50"
         >
@@ -61,7 +63,7 @@ export function LibraryUpdateButton({
         </Button>
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        {state.offline ? t("libraryUpdate.goOnline") : t("libraryUpdate.checkSources")}
+        {t(state.library.length === 0 ? "library.emptyTitle" : state.offline ? "libraryUpdate.goOnline" : "libraryUpdate.checkSources")}
       </TooltipContent>
     </Tooltip>
   );

@@ -7,11 +7,13 @@ import { HeaderBar } from "../components/HeaderBar";
 import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ChapterName } from "../components/ChapterName";
 import { CoverThumb } from "../components/CoverThumb";
 import { FilterChip } from "../components/FilterChip";
 import { PageToolbar } from "../components/PageToolbar";
 import { pageColumn, pageScroll, textAction } from "../components/page";
 import { useScrollMemory } from "../utils/scrollMemory";
+import { formatCount } from "../utils/format";
 import { dayLabel, relativeTime } from "../utils/timeLabels";
 import { useI18n } from "../i18n";
 import { Badge } from "@/components/ui/badge";
@@ -160,7 +162,7 @@ export function UpdatesView({
                 <TabsTrigger value="UPDATES">{t("updates.title")}</TabsTrigger>
                 <TabsTrigger value="ISSUES">
                   {t("updates.issues")}
-                  <span className="tabular-nums text-faint">{state.updateIssues.length}</span>
+                  <span className="tabular-nums text-faint">{formatCount(state.updateIssues.length)}</span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
@@ -189,10 +191,6 @@ export function UpdatesView({
                     ? t("updates.emptyNoLibrary")
                     : undefined
                 }
-                actionLabel={
-                  state.library.length > 0 && !state.libraryUpdate && !state.offline ? t("updates.updateLibrary") : undefined
-                }
-                onAction={() => rpc("updateLibrary", { categoryId: null })}
               />
             ) : (
               <div className="flex flex-col gap-6">
@@ -281,7 +279,7 @@ function NovelBlock({
             onClick={open}
             className="flex h-8 min-w-0 flex-1 cursor-default items-center text-start text-body font-semibold text-foreground hover:underline"
           >
-            <span className="truncate">{group.novelTitle}</span>
+            <span dir="auto" className="truncate">{group.novelTitle}</span>
           </button>
           <div className="flex shrink-0 items-center gap-0.5">
             {downloadable.length > 1 && (
@@ -341,12 +339,15 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
         type="button"
         disabled={!canOpen}
         onClick={() => rpc("readUpdate", { id: entry.id })}
-        className="flex min-w-0 flex-1 cursor-default items-center gap-2 py-1.5 text-start disabled:cursor-not-allowed"
+        className="relative flex min-w-0 flex-1 cursor-default items-center gap-2 py-1.5 text-start disabled:cursor-not-allowed"
       >
-        <span className={cn("truncate text-body", entry.read || !canOpen ? "text-faint" : "text-foreground")}>
-          {entry.chapterName}
-          {!entry.read && !entry.locked && <span className="sr-only">, {t("library.filterUnread")}</span>}
-        </span>
+        <ChapterName
+          name={entry.chapterName}
+          number={entry.chapterNumber}
+          className={cn("text-body", entry.read || !canOpen ? "text-faint" : "text-foreground")}
+        />
+        {/* Outside the cut-off name: positioned text inside it made the page scroll sideways. */}
+        {!entry.read && !entry.locked && <span className="sr-only">, {t("library.filterUnread")}</span>}
         {entry.locked && <Badge variant="gold">{t("updates.locked")}</Badge>}
         {entry.unlocked && !entry.locked && <Badge variant="gold">{t("updates.unlocked")}</Badge>}
       </button>
@@ -391,8 +392,8 @@ function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boole
               onClick={() => rpc("openSaved", { sourceId: issue.sourceId, novelUrl: issue.novelUrl, origin: "UPDATES" })}
               className="min-w-0 flex-1 cursor-default text-start"
             >
-              <span className="block truncate text-body font-medium text-foreground">{issue.novelTitle}</span>
-              <span className="block break-words text-meta text-muted-foreground">{issue.message}</span>
+              <span dir="auto" className="block truncate text-body font-medium text-foreground">{issue.novelTitle}</span>
+              <span className="block text-meta wrap-anywhere text-muted-foreground">{issue.message}</span>
             </button>
             <Button
               disabled={issue.retrying || offline}

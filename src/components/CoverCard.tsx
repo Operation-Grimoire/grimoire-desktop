@@ -2,6 +2,7 @@ import type { MouseEvent } from "react";
 import { Check, Download, Eye, Lock, Play, Star } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "../i18n";
+import { formatCount, percentRead } from "../utils/format";
 import { CoverImage } from "./CoverImage";
 
 /** Every fact over a cover: readable on any artwork, in one shape. */
@@ -62,7 +63,7 @@ export function CoverCard({
       : 0;
   const readPct =
     typeof readCount === "number" && readableTotal > 0 && readCount > 0
-      ? Math.min(100, Math.round((readCount / readableTotal) * 100))
+      ? percentRead(readCount, readableTotal)
       : 0;
 
   return (
@@ -115,12 +116,12 @@ export function CoverCard({
             >
               {inLibrary && <span className={overlay}>{t("cover.inLibrary")}</span>}
               {typeof unreadCount === "number" && unreadCount > 0 && (
-                <span className={cn(overlay, "bg-accent text-accent-foreground")}>{unreadCount}</span>
+                <span className={cn(overlay, "bg-accent text-accent-foreground")}>{formatCount(unreadCount)}</span>
               )}
               {downloadedCount > 0 && (
                 <span className={overlay}>
                   <Download className="size-2.5" />
-                  {downloadedCount}
+                  {formatCount(downloadedCount)}
                 </span>
               )}
               {format && <span className={overlay}>{format}</span>}
@@ -132,13 +133,13 @@ export function CoverCard({
             {typeof userRating === "number" && (
               <span className={overlay}>
                 <Star className="size-2.5 fill-[#f1c75b] text-[#f1c75b]" />
-                {userRating}
+                {formatCount(userRating)}
               </span>
             )}
             {showLockedBadge && lockedCount > 0 && (
               <span className={overlay}>
                 <Lock className="size-2.5 text-[#f1c75b]" />
-                {lockedCount}
+                {formatCount(lockedCount)}
               </span>
             )}
           </div>
@@ -150,7 +151,7 @@ export function CoverCard({
           )}
         </div>
 
-        <span className="mt-2 line-clamp-2 text-meta font-medium text-foreground">{title}</span>
+        <span dir="auto" title={title} className="mt-2 line-clamp-2 w-full text-meta font-medium wrap-anywhere text-foreground">{title}</span>
       </button>
 
       {/* Siblings of the card button, laid over its cover, so buttons never nest. */}

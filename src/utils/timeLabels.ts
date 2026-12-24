@@ -9,7 +9,7 @@ export function dayLabel(millis: number, today: number, yesterday: number): stri
   return d.toLocaleDateString(currentLang(), { month: "short", day: "numeric", year: "numeric" });
 }
 
-/** "Just now", "5 min ago", "3 h ago", else a short date, in the UI language. */
+/** "just now", "5 min ago", "3 h ago", else a short date, in the UI language. */
 export function relativeTime(millis: number, now = Date.now()): string {
   const minutes = Math.round((now - millis) / 60_000);
   if (minutes < 1) return t("common.justNow");

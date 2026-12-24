@@ -12,7 +12,7 @@ const wrapSegments =
 /** One Settings page: its title, then its rows or groups. */
 export function SettingsPage({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
-    <section>
+    <section className="@container/settings">
       <h2 className="flex items-center gap-1.5 text-display font-semibold tracking-[-0.02em] text-foreground">
         {title}
         {hint && <InfoTip text={hint} />}
@@ -69,8 +69,8 @@ function RowText({
 }
 
 /**
- * A settings row: title on the start side, its control on the end side. In a pane too narrow to keep
- * 128px for the title, the control moves to its own line rather than cover it.
+ * A settings row: title on the start side, its control on the end side. On a page too narrow for both,
+ * every row puts its control below the title, so they still line up with each other.
  */
 export function SettingRow({
   title,
@@ -86,8 +86,8 @@ export function SettingRow({
   children: ReactNode;
 }) {
   return (
-    <div className={cn(row, "flex-wrap gap-y-1.5")}>
-      <RowText title={title} subtitle={subtitle} hint={hint} className="grow basis-32" />
+    <div className={cn(row, "@max-[400px]/settings:flex-col @max-[400px]/settings:items-start @max-[400px]/settings:gap-1.5")}>
+      <RowText title={title} subtitle={subtitle} hint={hint} className="min-w-32 grow basis-32 @max-[400px]/settings:basis-auto" />
       <div className={cn("flex max-w-full min-w-0 items-center", wrapSegments)}>{children}</div>
     </div>
   );

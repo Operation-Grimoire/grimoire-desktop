@@ -122,3 +122,20 @@ test("every list's sort menu uses the shared trigger, with the direction as an i
     if (/sort/i.test(key)) assert.doesNotMatch(JSON.stringify(value), /[↑↓]/, key);
   }
 });
+
+test("the Locked and rating gold meets WCAG AA on its own soft fill", () => {
+  for (const { mode, palette, tokens } of combos) {
+    for (const bg of ["--bg-canvas", "--bg-elevated"]) {
+      const fill = `rgb(${over(tokens["--premium-gold-soft"], tokens[bg]).join(", ")})`;
+      const ratio = contrast(tokens["--premium-gold"], fill);
+      assert.ok(ratio >= 4.5, `${palette} ${mode.name}: gold on its fill over ${bg} is ${ratio.toFixed(2)}:1`);
+    }
+  }
+});
+
+test("quiet text on every reading page meets WCAG AA", () => {
+  const source = readFileSync(new URL("../src/views/ReaderView.tsx", import.meta.url), "utf8");
+  const pages = [...source.matchAll(/^ {2}([A-Z]+): \{\s+bg: "(#\w{6})",\s+fg: "#\w{6}",\s+muted: "(#\w{6})"/gm)];
+  assert.equal(pages.length, 4);
+  for (const [, name, bg, muted] of pages) assert.ok(contrast(muted, bg) >= 4.5, `${name}: ${contrast(muted, bg).toFixed(2)}:1`);
+});

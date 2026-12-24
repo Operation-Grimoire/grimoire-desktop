@@ -946,6 +946,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             .put("chapterUrl", h.chapter.key.url)
             .put("novelTitle", h.chapter.novelTitle)
             .put("chapterTitle", h.chapter.chapterTitle)
+            .put("chapterNumber", h.chapterNumber?.toDouble() ?: JSONObject.NULL)
             .put("openedAtMillis", h.openedAtMillis)
     }))
     .put("extensionRows", JSONArray(extensionRows.map { r ->
@@ -1278,6 +1279,7 @@ private fun SavedBook.toJson(
         .put("unreadCount", unreadCount)
         .put("lockedCount", lockedCount)
         .put("resumeChapterUrl", resumeChapter()?.url ?: JSONObject.NULL)
+        .put("started", isStarted())
         .put("position", position?.let {
             JSONObject().put("chapterUrl", it.chapterUrl).put("paragraph", it.paragraph).put("offset", it.offset)
         } ?: JSONObject.NULL)

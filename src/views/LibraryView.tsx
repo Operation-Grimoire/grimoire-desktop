@@ -11,7 +11,6 @@ import {
   Lock,
   MoreHorizontal,
   SearchX,
-  SlidersHorizontal,
   Square,
   Star,
   X,
@@ -24,12 +23,14 @@ import { SortTrigger } from "../components/SortTrigger";
 import { CoverCard } from "../components/CoverCard";
 import { EmptyState } from "../components/EmptyState";
 import { FilterChip } from "../components/FilterChip";
+import { FiltersButton } from "../components/FiltersButton";
 import { InfoTip } from "../components/InfoTip";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { useHiddenShelves } from "../components/HiddenShelves";
 import { ANY_PIN, NEW_PIN } from "../utils/system";
 import { OptionSelect } from "../components/OptionSelect";
 import { PointerMenu } from "../components/PointerMenu";
+import { ScrollStrip } from "../components/ScrollStrip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -51,11 +52,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { LibraryStatsModal } from "../components/LibraryStatsModal";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { pageScroll, textField } from "../components/page";
+import { pageScroll, textField, wideToolbar } from "../components/page";
 import { cn } from "@/lib/utils";
 import { ModalDialog } from "../components/ModalDialog";
 import { CoverImage } from "../components/CoverImage";
 import { useToast } from "../components/Toast";
+import { formatCount } from "../utils/format";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { CARD_SIZE_MIN_PX, useDesktopPrefs, type CardSizePreset, type DesktopPrefs } from "../utils/desktopPrefs";
 import {
@@ -471,7 +473,7 @@ export function LibraryView({
     });
   };
 
-  const resetAllFilters = () => {
+  const clearFilters = () => {
     setUnreadOnly(false);
     setDownloadedOnly(false);
     setNotify("ANY");
@@ -487,7 +489,7 @@ export function LibraryView({
 
   async function chooseBook() {
     const path = await open({ multiple: false, directory: false, filters: [{ name: t("library.books"), extensions: ["epub", "txt"] }] });
-    if (typeof path === "string") await rpc("prepareBookImport", { path });
+    if (typeof path === "string") await rpc("prepareBookImport", { path }).catch(() => {});
   }
 
   // Selection outlives filter changes, so act on every selected book, not only the ones still shown.
@@ -683,21 +685,13 @@ export function LibraryView({
 
                 <Popover open={showFilters} onOpenChange={setShowFilters}>
                   <PopoverTrigger asChild>
-                    <Button
-                      variant="control"
-                      aria-label={t("library.filters")}
-                      className={activeFilterCount > 0 ? "text-accent hover:text-accent" : undefined}
-                    >
-                      <SlidersHorizontal />
-                      <span className="max-[1120px]:hidden">{t("library.filters")}</span>
-                      {activeFilterCount > 0 && <Badge variant="accent">{activeFilterCount}</Badge>}
-                    </Button>
+                    <FiltersButton label={t("library.filters")} count={activeFilterCount} labelClassName="max-[1120px]:hidden" />
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-[340px] p-4">
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-body font-semibold">{t("library.filters")}</span>
-                      <Button variant="ghost" size="sm" disabled={activeFilterCount === 0} onClick={resetAllFilters}>
-                        {t("library.resetFilters")}
+                      <Button variant="ghost" size="sm" disabled={activeFilterCount === 0} onClick={clearFilters}>
+                        {t("common.clearFilters")}
                       </Button>
                     </div>
                     <div className="flex flex-col gap-4">
@@ -924,25 +918,26 @@ export function LibraryView({
 
       {/* Category tabs strip */}
       {state.library.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1 overflow-x-auto px-6 pt-3">
-          {tabs.map((tab) => (
-            <CategoryTab
-              key={tab}
-              label={
-                tab === "ALL"
-                  ? t("library.all")
-                  : tab === "NONE"
-                    ? t("library.uncategorized")
-                    : (state.categories.find((c) => c.id === tab)?.name ?? "")
-              }
-              count={tabCount(tab)}
-              active={activeCategory === tab}
-              onClick={() => setActiveCategory(tab)}
-            />
-          ))}
+        <div className={wideToolbar}>
+          <ScrollStrip active={activeCategory}>
+            {tabs.map((tab) => (
+              <CategoryTab
+                key={tab}
+                label={
+                  tab === "ALL"
+                    ? t("library.all")
+                    : tab === "NONE"
+                      ? t("library.uncategorized")
+                      : (state.categories.find((c) => c.id === tab)?.name ?? "")
+                }
+                count={tabCount(tab)}
+                active={activeCategory === tab}
+                onClick={() => setActiveCategory(tab)}
+              />
+            ))}
+          </ScrollStrip>
           <Button
             variant="ghost"
-            className="ms-auto"
             data-tour="library-categories"
             onClick={() => setShowCategoriesModal(true)}
           >
@@ -952,7 +947,7 @@ export function LibraryView({
       )}
 
       {preview && (
-        <ConfirmDialog title={t(preview.inLibrary ? "library.alreadyAdded" : "library.importBook")}
+        <ConfirmDialog title={t(preview.inLibrary ? "library.alreadyAdded" : "chapterList.importBook")}
           message={`${preview.title}${preview.author ? ` ${t("library.byAuthor", { author: preview.author })}` : ""} (${t("common.chapterCount", { count: preview.chapterCount })})${preview.inLibrary ? `\n${t("library.progressKept")}` : ""}`}
           confirmLabel={t(preview.inLibrary ? "bookLocker.openFile" : "library.addToLibrary")} tone="accent"
           onCancel={() => void rpc("cancelBookImport")}
@@ -962,7 +957,7 @@ export function LibraryView({
       {/* Main Content */}
       <div
         ref={scrollRef}
-        className={cn(pageScroll, "px-6 pt-4 pb-10")}
+        className={cn(pageScroll, "px-6 pb-10", state.library.length > 0 ? "pt-2" : "pt-4")}
       >
         {state.library.length === 0 ? (
           <EmptyState
@@ -971,6 +966,7 @@ export function LibraryView({
             subtitle={t("library.emptyHint")}
             actionLabel={t("library.browseSources")}
             onAction={() => rpc("showBrowse")}
+            secondary={{ label: t("chapterList.importBook"), onAction: () => void chooseBook() }}
           />
         ) : filtered.length === 0 ? (
           <EmptyState
@@ -980,7 +976,7 @@ export function LibraryView({
             onAction={() => {
               setQuery("");
               setActiveCategory("ALL");
-              resetAllFilters();
+              clearFilters();
             }}
           />
         ) : viewMode === "GRID" ? (
@@ -1140,7 +1136,7 @@ export function LibraryView({
                     value={shelfPinInput}
                     onChange={(e) => setShelfPinInput(e.target.value.replace(/\D/g, "").slice(0, shelfPinPrompt.create ? 8 : 12))}
                     placeholder={shelfPinPrompt.create ? t("library.pinPlaceholder") : t("hidden.pin")}
-                    className={cn(textField, "w-full min-w-0 flex-1")}
+                    className={cn(textField, "w-full")}
                   />
                   {shelfPinPrompt.create && (
                     <input
@@ -1150,7 +1146,7 @@ export function LibraryView({
                       value={shelfPinConfirm}
                       onChange={(e) => setShelfPinConfirm(e.target.value.replace(/\D/g, "").slice(0, 8))}
                       placeholder={t("library.confirmPin")}
-                      className={cn(textField, "w-full min-w-0 flex-1")}
+                      className={cn(textField, "w-full")}
                     />
                   )}
                   <div className="mt-2 flex items-center justify-end gap-2">
@@ -1228,7 +1224,7 @@ export function LibraryView({
                     <div key={cat.id} className="flex min-h-9 items-center gap-2 rounded-control ps-2 hover:bg-highlight">
                       {editingCatId === cat.id ? (
                         <form
-                          className="flex flex-1 gap-2"
+                          className="flex flex-1 gap-2 pe-2"
                           onSubmit={(e) => {
                             e.preventDefault();
                             const n = editingCatName.trim();
@@ -1245,13 +1241,19 @@ export function LibraryView({
                             aria-label={t("library.renameNamed", { name: cat.name })}
                             value={editingCatName}
                             onChange={(e) => setEditingCatName(e.target.value)}
+                            onKeyDown={(e) => {
+                              // The first Escape gives up the new name, not the whole dialog.
+                              if (e.key !== "Escape") return;
+                              e.stopPropagation();
+                              setEditingCatId(null);
+                            }}
                             className={cn(textField, "w-full min-w-0 flex-1")}
                           />
                           <Button type="submit">{t("common.save")}</Button>
                         </form>
                       ) : (
                         <>
-                          <span className="min-w-0 truncate text-body">{cat.name}</span>
+                          <span dir="auto" title={cat.name} className="min-w-0 truncate text-body">{cat.name}</span>
                           {cat.isDefault && <Badge>{t("library.default")}</Badge>}
                           {cat.isHidden && <Badge>{t("library.hidden")}</Badge>}
                           <DropdownMenu>
@@ -1273,7 +1275,7 @@ export function LibraryView({
                                   setEditingCatName(cat.name);
                                 }}
                               >
-                                <span className="truncate">{t("library.renameNamed", { name: cat.name })}</span>
+                                {t("library.rename")}
                               </DropdownMenuItem>
                               <DropdownMenuItem inset disabled={idx === 0} onSelect={() => moveCat(-1)}>
                                 {t("library.moveUp")}
@@ -1321,7 +1323,7 @@ export function LibraryView({
                                 variant="destructive"
                                 onSelect={() => setConfirmDeleteCat({ id: cat.id, name: cat.name })}
                               >
-                                <span className="truncate">{t("library.deleteNamed", { name: cat.name })}</span>
+                                {t("common.delete")}
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
@@ -1457,11 +1459,11 @@ function LibraryListRow({
         <CoverImage src={imageUrl} alt="" iconClassName="h-4 w-4 opacity-40" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-body font-medium text-foreground" title={book.novel.title}>
+        <span dir="auto" className="block truncate text-body font-medium text-foreground" title={book.novel.title}>
           {book.novel.title}
         </span>
         <span className="flex items-center gap-3 text-meta text-muted-foreground tabular-nums">
-          {book.novel.author && <span className="truncate">{book.novel.author}</span>}
+          {book.novel.author && <span dir="auto" className="truncate">{book.novel.author}</span>}
           {format && <span className="shrink-0 text-faint">{format}</span>}
           {cloudOnly && <Badge>{t("bookLocker.badge")}</Badge>}
           {prefs.showLockedBadge && book.lockedCount > 0 && (
@@ -1474,7 +1476,7 @@ function LibraryListRow({
         {prefs.showRatingBadge && (
           <span className="flex w-10 justify-end @max-[560px]/list:hidden">
             {book.userRating ? (
-              <ListFact icon={Star} label={t("library.yourRating")} value={number(book.userRating)} className="text-gold" />
+              <ListFact icon={Star} label={t("library.yourRating")} value={number(book.userRating)} className="fill-current text-gold" />
             ) : null}
           </span>
         )}
@@ -1504,7 +1506,7 @@ function LibraryListRow({
           </span>
         </span>
         {prefs.showUnreadBadge && (
-          <span className="w-12 text-end font-medium text-accent">
+          <span title={unread > 0 ? t("library.filterUnread") : undefined} className="w-12 text-end font-medium text-accent">
             {unread > 0 && (
               <>
                 <span className="sr-only">{t("library.filterUnread")} </span>
@@ -1554,8 +1556,8 @@ function CategoryTab({
       onClick={onClick}
       className="inline-flex h-8 shrink-0 cursor-default items-center gap-1.5 rounded-control px-3 text-meta font-medium text-muted-foreground transition-colors hover:bg-highlight hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
     >
-      {label}
-      <span className="text-faint tabular-nums">{count}</span>
+      <span dir="auto">{label}</span>
+      <span className="text-faint tabular-nums">{formatCount(count)}</span>
     </button>
   );
 }

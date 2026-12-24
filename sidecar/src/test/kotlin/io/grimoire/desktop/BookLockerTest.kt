@@ -41,6 +41,7 @@ import java.io.InputStream
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.LocalDateTime
 import java.util.Random
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -142,7 +143,8 @@ class BookLockerTest {
                 "OEBPS/text/one.xhtml" to "<p>First page.</p>",
                 "OEBPS/text/two words.xhtml" to "<p id=\"start\">Second page.</p>",
             ).forEach { (entry, body) ->
-                zip.putNextEntry(ZipEntry(entry))
+                // Without a fixed time, two copies written across a clock tick would not be the same file.
+                zip.putNextEntry(ZipEntry(entry).apply { setTimeLocal(LocalDateTime.of(2000, 1, 1, 0, 0)) })
                 zip.write(body.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
             }
@@ -166,9 +168,10 @@ class BookLockerTest {
     @Test fun anEpubAndATxtImportedOnBothAreOneNovelEachWithOneReadState() {
         val desktop = Desktop()
         val android = android()
-        val tale = desktop.import(epub())
+        val epub = epub()
+        val tale = desktop.import(epub)
         val notes = desktop.import(txt())
-        assertEquals("epub:sha256:${sha256(epub())}", tale.key.url)
+        assertEquals("epub:sha256:${sha256(epub)}", tale.key.url)
         assertEquals("txt:sha256:${sha256(txt())}", notes.key.url)
         // The same chapter URLs Android gives the same files.
         assertEquals(androidEpubChapters(tale.key.url), tale.chapters.map { it.url })
@@ -194,7 +197,7 @@ class BookLockerTest {
         // One record each, under the service's local source, with the shared ids; no stray rows on either side.
         val novels = service.live().values.filterIsInstance<SyncRecord.Novel>()
         assertEquals(
-            setOf(LocalBooks.novelId(LocalBookFormat.EPUB, sha256(epub())), LocalBooks.novelId(LocalBookFormat.TXT, sha256(txt()))),
+            setOf(LocalBooks.novelId(LocalBookFormat.EPUB, sha256(epub)), LocalBooks.novelId(LocalBookFormat.TXT, sha256(txt()))),
             novels.map { it.novelId }.toSet(),
         )
         assertTrue(novels.all { it.sourceId == LocalBooks.SOURCE_ID && it.inLibrary && it.snapshot?.coverUrl == null })

@@ -1,4 +1,4 @@
-import { isMultiLanguage, normalizeLanguage } from "./extensionFilters.ts";
+import { languageChoices } from "./extensionFilters.ts";
 import type { MessageKey } from "../i18n/en.ts";
 
 /** First-run steps, in order. */
@@ -40,22 +40,8 @@ export function previousOnboardingIndex(index: number): number {
 
 /**
  * Languages to offer: those of the known extensions plus the common ones and anything already saved,
- * without multi-language codes, sorted so the list does not jump as repositories load.
+ * without multi-language codes, in the order of their names.
  */
 export function onboardingLanguages(extensionLanguages: readonly string[], saved: readonly string[]): string[] {
-  const codes = new Set<string>();
-  for (const code of [...COMMON_CONTENT_LANGUAGES, ...extensionLanguages, ...saved]) {
-    const lang = normalizeLanguage(code);
-    if (lang && !isMultiLanguage(lang)) codes.add(lang);
-  }
-  return Array.from(codes).sort();
-}
-
-/** Toggles a language in an explicit selection; an empty selection means every language. */
-export function toggleOnboardingLanguage(selected: readonly string[], code: string): string[] {
-  const lang = normalizeLanguage(code);
-  const next = new Set(selected.map(normalizeLanguage));
-  if (next.has(lang)) next.delete(lang);
-  else next.add(lang);
-  return Array.from(next).sort();
+  return languageChoices([...COMMON_CONTENT_LANGUAGES, ...extensionLanguages], saved);
 }

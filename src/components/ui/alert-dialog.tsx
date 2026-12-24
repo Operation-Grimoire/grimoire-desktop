@@ -2,6 +2,7 @@ import type { ComponentProps } from "react";
 import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
 import { dialogSurfaceClass, overlayClass } from "@/components/ui/dialog";
+import { useReturnFocus } from "@/components/ui/return-focus";
 import { cn } from "@/lib/utils";
 
 /** A confirmation that must be answered: no outside-click dismiss, focus starts on Cancel. */
@@ -27,11 +28,19 @@ export function AlertDialogOverlay({ className, ...props }: ComponentProps<typeo
   );
 }
 
-export function AlertDialogContent({ className, ...props }: ComponentProps<typeof AlertDialogPrimitive.Content>) {
+type AlertDialogContentProps = Omit<ComponentProps<typeof AlertDialogPrimitive.Content>, "ref">;
+
+/** Mounts with the dialog, so it knows what to give the focus back to. */
+function AlertDialogPanel(props: AlertDialogContentProps) {
+  const { layerRef, onCloseAutoFocus } = useReturnFocus();
+  return <AlertDialogPrimitive.Content ref={layerRef} onCloseAutoFocus={onCloseAutoFocus} {...props} />;
+}
+
+export function AlertDialogContent({ className, ...props }: AlertDialogContentProps) {
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
+      <AlertDialogPanel
         data-slot="alert-dialog-content"
         className={cn(dialogSurfaceClass, "w-[400px]", className)}
         {...props}
@@ -58,7 +67,7 @@ export function AlertDialogTitle({ className, ...props }: ComponentProps<typeof 
   return (
     <AlertDialogPrimitive.Title
       data-slot="alert-dialog-title"
-      className={cn("text-title font-semibold text-foreground", className)}
+      className={cn("text-title font-semibold wrap-anywhere text-foreground", className)}
       {...props}
     />
   );
@@ -71,7 +80,7 @@ export function AlertDialogDescription({
   return (
     <AlertDialogPrimitive.Description
       data-slot="alert-dialog-description"
-      className={cn("text-meta text-muted-foreground", className)}
+      className={cn("text-meta wrap-anywhere text-muted-foreground", className)}
       {...props}
     />
   );

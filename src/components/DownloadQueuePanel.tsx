@@ -20,10 +20,6 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
   };
 
   const loadedSources = new Set(state.sources.map((source) => source.sourceId));
-  const counts = [
-    queue.queued ? t("queue.queuedCount", { count: queue.queued }) : "",
-    queue.failed ? t("queue.failedCount", { count: queue.failed }) : "",
-  ].filter(Boolean);
   const activeIds = queue.paused || state.offline ? [] : queue.activeIds ?? [queue.activeId];
   const items = queue.items.slice(0, 3);
 
@@ -31,9 +27,9 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="flex flex-wrap gap-x-3 text-meta text-muted-foreground" aria-live="polite">
-          {[queue.paused ? t("queue.paused") : state.offline ? t("queue.offline") : "", ...counts]
-            .filter(Boolean)
-            .map((part) => <span key={part}>{part}</span>)}
+          {queue.paused ? <span>{t("queue.paused")}</span> : state.offline && <span>{t("queue.offline")}</span>}
+          {queue.queued > 0 && <span>{t("queue.queuedCount", { count: queue.queued })}</span>}
+          {queue.failed > 0 && <span className="text-destructive">{t("queue.failedCount", { count: queue.failed })}</span>}
         </p>
         {(queue.queued > 0 || queue.paused) && (
           <Button size="sm" onClick={() => send("pauseDownloads", { paused: !queue.paused })}>
@@ -51,8 +47,8 @@ export function DownloadQueuePanel({ state }: { state: ReaderState }) {
             return (
               <li key={item.id} className="-me-2 flex items-center gap-1">
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-meta font-medium">{item.chapterTitle}</div>
-                  <div className="truncate text-caption text-muted-foreground">{item.bookTitle}</div>
+                  <div dir="auto" title={item.chapterTitle} className="truncate text-meta font-medium">{item.chapterTitle}</div>
+                  <div dir="auto" className="truncate text-caption text-muted-foreground">{item.bookTitle}</div>
                   <div className={cn("truncate text-caption", failed ? "text-destructive" : active ? "text-accent" : "text-faint")}>
                     {failed ? item.error ?? t("queue.downloadFailed") : active ? t("queue.downloading") : loadedSources.has(item.sourceId) ? t("queue.queued") : t("queue.waitingForSource")}
                   </div>

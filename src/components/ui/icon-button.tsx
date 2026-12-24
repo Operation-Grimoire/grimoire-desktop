@@ -33,10 +33,13 @@ export function IconButton({
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent side={side}>
-        {tooltip ?? label}
-        {shortcut && <kbd className="ms-2 font-sans text-faint">{shortcut}</kbd>}
-      </TooltipContent>
+      {/* An open menu already explains its button; the tooltip would cover it. */}
+      {!props["aria-expanded"] && (
+        <TooltipContent side={side}>
+          {tooltip ?? label}
+          {shortcut && <kbd className="ms-2 font-sans text-faint">{shortcut}</kbd>}
+        </TooltipContent>
+      )}
     </Tooltip>
   );
 }

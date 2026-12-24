@@ -53,22 +53,18 @@ export function matchesContentLanguage(code: string, contentLanguages: readonly 
   return contentLanguages.includes(normalizeLanguage(code));
 }
 
-/**
- * Toggles [code] in the saved selection. An empty selection ("every language") is first expanded to
- * [offered], so unticking one language keeps the rest. Like Android, ticking every offered language keeps
- * the explicit list: the saved set outlives the languages on offer today, so "everything listed" is not
- * "no filter". Unticking the last language leaves the empty set, which shows every language.
- */
-export function toggleContentLanguage(
-  code: string,
-  contentLanguages: readonly string[],
-  offered: readonly string[],
-): string[] {
+/** Adds or removes [code] in the saved selection. Removing the last one leaves none, which shows every language. */
+export function toggleContentLanguage(selected: readonly string[], code: string): string[] {
   const lang = normalizeLanguage(code);
-  const current = new Set(contentLanguages.length > 0 ? contentLanguages : offered.map(normalizeLanguage));
-  if (current.has(lang)) current.delete(lang);
-  else current.add(lang);
-  return Array.from(current).sort();
+  const next = new Set(selected.map(normalizeLanguage));
+  if (!next.delete(lang)) next.add(lang);
+  return Array.from(next).sort();
+}
+
+/** The languages a picker offers: those on offer and those already chosen, in the order of their names. */
+export function languageChoices(offered: readonly string[], selected: readonly string[]): string[] {
+  const codes = new Set([...offered, ...selected].map(normalizeLanguage).filter((code) => !isMultiLanguage(code)));
+  return Array.from(codes).sort(byLabel);
 }
 
 export function matchesExtensionQuery(row: ExtensionRow, query: string): boolean {
@@ -133,7 +129,10 @@ export function normalizeContentLanguages(value: unknown): string[] {
 export interface SourceDirectory<S> {
   /** Pinned sources that pass the language filter, in source order. */
   pinned: S[];
-  /** Unpinned sources by language: groups sorted by label, sources by name. All multi-language codes share one group. */
+  /**
+   * Unpinned sources by language, sources by name. The app's own language comes first, then the content languages,
+   * then the rest by label. All multi-language codes share one group.
+   */
   groups: { lang: string; label: string; sources: S[] }[];
   /** Sources left out by the content-language filter. */
   hiddenCount: number;
@@ -165,9 +164,19 @@ export function groupSourcesByLanguage<S extends Pick<BrowseSource, "sourceId" |
       lang,
       label: languageLabel(lang),
       sources: list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" })),
-    })).sort((a, b) => a.label.localeCompare(b.label)),
+    })).sort((a, b) => rank(a.lang, contentLanguages) - rank(b.lang, contentLanguages) || a.label.localeCompare(b.label)),
     hiddenCount: sources.length - shown.length,
   };
+}
+
+const byLabel = (a: string, b: string) => languageLabel(a).localeCompare(languageLabel(b));
+
+const baseLanguage = (code: string) => normalizeLanguage(code).split("-")[0];
+
+/** Where a language group stands: the app's language, a chosen content language, any other. */
+function rank(lang: string, contentLanguages: readonly string[]): number {
+  if (baseLanguage(lang) === baseLanguage(currentLang())) return 0;
+  return contentLanguages.includes(lang) ? 1 : 2;
 }
 
 const displayNamesByUi = new Map<string, Intl.DisplayNames | null>();
@@ -188,7 +197,7 @@ function uiDisplayNames(): Intl.DisplayNames | null {
 
 /**
  * "Japanese (日本語)" style label for a language code, named in the UI language with the
- * language's own name after it; the code itself when unknown.
+ * language's own name after it, always in one pair of brackets; the code itself when unknown.
  */
 export function languageLabel(code: string): string {
   const lang = normalizeLanguage(code);
@@ -203,5 +212,8 @@ export function languageLabel(code: string): string {
     return lang.toUpperCase();
   }
   if (!english || english.toLowerCase() === lang) return lang.toUpperCase();
-  return native && native !== english ? `${english} (${native})` : english;
+  // The region is named once, in the UI language: "Chinese (Taiwan, 中文)", never "(中文 (台灣))".
+  const own = native?.replace(/\s*[(（].*$/, "");
+  if (!own || own.toLowerCase() === english.replace(/\s*[(（].*$/, "").toLowerCase()) return english;
+  return /[)）]$/.test(english) ? `${english.slice(0, -1)}, ${own})` : `${english} (${own})`;
 }

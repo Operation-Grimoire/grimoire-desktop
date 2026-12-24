@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   groupExtensions,
   groupSourcesByLanguage,
+  languageChoices,
+  languageLabel,
   matchesContentLanguage,
   normalizeContentLanguages,
   toggleContentLanguage,
@@ -63,12 +65,22 @@ test("search matches name, package and exact language code", () => {
   assert.deepEqual(names(groupExtensions(rows, { ...none, query: "ja" }).installed), ["Kaze"]);
 });
 
-test("toggling a language expands 'all' first and keeps an explicit full list", () => {
-  const offered = ["en", "es", "ja"];
-  assert.deepEqual(toggleContentLanguage("es", [], offered), ["en", "ja"]);
-  assert.deepEqual(toggleContentLanguage("ES", ["en"], offered), ["en", "es"]);
-  assert.deepEqual(toggleContentLanguage("en", ["en"], offered), []);
-  assert.deepEqual(toggleContentLanguage("ja", ["en", "es"], offered), ["en", "es", "ja"]);
+test("choosing a language selects it, and removing the last one shows every language again", () => {
+  assert.deepEqual(toggleContentLanguage([], "JA"), ["ja"]);
+  assert.deepEqual(toggleContentLanguage(["ja"], "en"), ["en", "ja"]);
+  assert.deepEqual(toggleContentLanguage(["en", "ja"], "ja"), ["en"]);
+  assert.deepEqual(toggleContentLanguage(["en"], "EN"), []);
+});
+
+test("a language picker offers what is on offer and what is chosen, by name, without repeats", () => {
+  assert.deepEqual(languageChoices(["ja", "EN", "multi", "de"], ["ko", "en"]), ["en", "de", "ja", "ko"]);
+});
+
+test("a language is named once, with at most one pair of brackets", () => {
+  for (const code of ["pt-br", "pt-BR", "zh-tw", "ja", "en"]) {
+    const label = languageLabel(code);
+    assert.ok((label.match(/\(/g) ?? []).length <= 1, label);
+  }
 });
 
 test("a conflict warns on the installed row instead of listing the package again", () => {

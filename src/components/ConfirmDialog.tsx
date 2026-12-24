@@ -18,6 +18,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel,
+  cancelLabel,
   onConfirm,
   onCancel,
   tone = "danger",
@@ -26,6 +27,8 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirmLabel: string;
+  /** For an action that is itself a cancellation, where "Cancel" would name both choices. */
+  cancelLabel?: string;
   onConfirm: () => void;
   onCancel: () => void;
   /** Destructive actions use the danger colour; safe confirmations use the accent. */
@@ -46,7 +49,7 @@ export function ConfirmDialog({
             </Button>
           )}
           {/* AlertDialog closes itself on Cancel; onOpenChange reports it as a cancel. */}
-          <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+          <AlertDialogCancel>{cancelLabel ?? t("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction
             destructive={tone === "danger"}
             onClick={(e) => {

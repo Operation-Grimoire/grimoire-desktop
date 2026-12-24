@@ -21,16 +21,22 @@ export function CoverRow<T>({ items, children }: { items: readonly T[]; children
   );
 }
 
-/** The loading shape of a [CoverRow]. */
+/** The loading shape of one source's results: its name, then a [CoverRow]. */
 export function CoverRowSkeleton() {
   return (
-    <CoverRow items={Array.from({ length: 12 }, (_, i) => i)}>
-      {(i) => (
-        <div key={i}>
-          <div className="aspect-[2/3] w-full rounded-surface bg-surface animate-shimmer" />
-          <div className="mt-2 h-3.5 w-4/5 rounded bg-surface animate-shimmer" />
-        </div>
-      )}
-    </CoverRow>
+    <div>
+      <div className="mb-1.5 flex h-9 items-center gap-2.5">
+        <div className="size-5 rounded-[5px] bg-surface animate-shimmer" />
+        <div className="h-4 w-36 rounded bg-surface animate-shimmer" />
+      </div>
+      <CoverRow items={Array.from({ length: 12 }, (_, i) => i)}>
+        {(i) => (
+          <div key={i}>
+            <div className="aspect-[2/3] w-full rounded-surface bg-surface animate-shimmer" />
+            <div className="mt-2 h-3.5 w-4/5 rounded bg-surface animate-shimmer" />
+          </div>
+        )}
+      </CoverRow>
+    </div>
   );
 }

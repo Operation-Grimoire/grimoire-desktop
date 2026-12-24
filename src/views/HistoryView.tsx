@@ -6,6 +6,7 @@ import { HeaderBar } from "../components/HeaderBar";
 import { SearchPill } from "../components/SearchPill";
 import { EmptyState } from "../components/EmptyState";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ChapterName } from "../components/ChapterName";
 import { CoverThumb } from "../components/CoverThumb";
 import { PageToolbar } from "../components/PageToolbar";
 import { pageColumn, pageScroll } from "../components/page";
@@ -224,7 +225,7 @@ export function HistoryView({
                     key={entry.id}
                     cover={coverUrl(coverBaseUrl, coverByNovel.get(`${entry.sourceId}:${entry.novelUrl}`) ?? null)}
                     title={entry.novelTitle}
-                    detail={entry.chapterTitle}
+                    detail={<ChapterName name={entry.chapterTitle} number={entry.chapterNumber} />}
                     at={entry.openedAtMillis}
                     onOpen={() => void rpc("readHistory", { id: entry.id })}
                   >
@@ -380,7 +381,7 @@ function HistoryRow({
 }: {
   cover: string | null;
   title: string;
-  detail: string;
+  detail: ReactNode;
   at: number;
   onOpen: () => void;
   children: ReactNode;
@@ -391,7 +392,7 @@ function HistoryRow({
       <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 cursor-default items-center gap-3 py-1.5 text-start">
         <CoverThumb src={cover} />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-body font-medium text-foreground">{title}</span>
+          <span dir="auto" className="block truncate text-body font-medium text-foreground">{title}</span>
           <span className="block truncate text-meta text-muted-foreground">{detail}</span>
         </span>
         <span className="shrink-0 text-meta tabular-nums text-muted-foreground">

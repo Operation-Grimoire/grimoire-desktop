@@ -125,6 +125,7 @@ test("plurals follow each language's categories", () => {
   assert.equal(formatMessage(enMsg, { count: 1 }, "en"), "1 chapter");
   assert.equal(formatMessage(enMsg, { count: 0 }, "en"), "0 chapters");
   assert.equal(formatMessage(enMsg, { count: 1234 }, "en"), "1,234 chapters");
+  assert.equal(formatMessage(enMsg, { count: 3 }, "ar-EG"), "٣ chapters", "small counts use the language's digits too");
   assert.equal(selectPlural({ zero: "none", one: "one", other: "many" }, 0, "en"), "none");
   assert.equal(selectPlural({ other: "其他" }, 1, "ja"), "其他");
 });

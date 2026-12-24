@@ -25,6 +25,7 @@ import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desk
 import { platform } from "./utils/platform";
 import { windowDragProps } from "./utils/windowDrag";
 import { NAV_VIEWS, navViewForDigit } from "./utils/navOrder";
+import { applyTheme, isDark, readStartupTheme, saveStartupTheme } from "./utils/startupTheme";
 import { resolveVisibleView } from "./utils/novelUpdates";
 import { useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
@@ -32,6 +33,9 @@ import { AppUpdateButton } from "./components/AppUpdateButton";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
+import { Disclosure } from "./components/Disclosure";
+import { ToastSlot, toastCard } from "./components/Toast";
+import { useUntakenError } from "./utils/inlineError";
 import { MacTitleBar, WindowDragBar, WindowFrame } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
 import { SourceSettingsDialog } from "./components/SourceSettingsDialog";
@@ -105,6 +109,7 @@ function AppShell() {
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
   const [rpcError, setRpcError] = useState<string | null>(null);
+  const untakenError = useUntakenError(state?.error ?? null);
   const [showBusyBar, setShowBusyBar] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [switchingChapter, setSwitchingChapter] = useState(false);
@@ -469,24 +474,18 @@ function AppShell() {
     };
   }, []);
 
-  const resolvedDark =
-    state?.appearance.themeMode === "DARK"
-      ? true
-      : state?.appearance.themeMode === "LIGHT"
-        ? false
-        : systemDark;
+  // Until the engine answers, the window keeps the theme it had last time.
+  const [startupTheme] = useState(readStartupTheme);
+  const { themeMode, colorTheme } = state?.appearance ?? startupTheme;
+  const resolvedDark = isDark(themeMode, systemDark);
 
   // Apply theme, palette & optional AMOLED black CSS variables immediately.
   useEffect(() => {
-    const root = document.documentElement;
-    root.dataset.theme = resolvedDark ? "dark" : "light";
-    root.dataset.palette = state?.appearance.colorTheme ?? "DEFAULT";
-    if (resolvedDark && desktopPrefs.amoledBlack) {
-      root.dataset.amoled = "true";
-    } else {
-      delete root.dataset.amoled;
-    }
-  }, [resolvedDark, state?.appearance.colorTheme, desktopPrefs.amoledBlack]);
+    applyTheme(resolvedDark, colorTheme, desktopPrefs.amoledBlack);
+  }, [resolvedDark, colorTheme, desktopPrefs.amoledBlack]);
+  useEffect(() => {
+    if (ready) saveStartupTheme({ themeMode, colorTheme });
+  }, [ready, themeMode, colorTheme]);
 
   // Debounce top loading bar so sub-180ms actions never flicker.
   useEffect(() => {
@@ -747,7 +746,7 @@ function AppShell() {
 
   // The browser check card already explains the failure it came from.
   const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
-  const activeError = (challengeError ? null : state.error) || rpcError;
+  const activeError = (challengeError ? null : untakenError) || rpcError;
 
   const inReaderSurface = state.view === "READER" || showChapterSwitchShell;
   const readerPalette = inReaderSurface
@@ -887,50 +886,47 @@ function AppShell() {
         onNavigate={(view) => (view === "BROWSE" ? void rpc("showBrowse", { home: true }).catch(() => {}) : navigate(view))}
       />
 
-      {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
-      {(engineExited || restarting) && (
-        <div
-          role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex w-max max-w-[560px] -translate-x-1/2 flex-col gap-2 rounded-surface border border-border-strong bg-popover px-4 py-3 text-body text-foreground shadow-popover animate-modal-enter"
-        >
-          <div className="flex items-center gap-4">
-            <div className="min-w-0 flex-1">
-              <div className="font-medium text-destructive">
-                {restarting ? t("engine.restarting") : t("engine.stopped")}
+      {/* Every message that stays up shares one corner with the passing ones. */}
+      <ToastSlot>
+        {/* Engine unexpectedly exited mid-session recovery banner (stays visible while restarting) */}
+        {(engineExited || restarting) && (
+          <div role="alert" className={`${toastCard} flex w-full flex-col gap-2 px-4 py-3`}>
+            <div className="flex items-center gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="font-medium text-destructive">
+                  {restarting ? t("engine.restarting") : t("engine.stopped")}
+                </div>
+                {engineExited && <div className="text-meta wrap-anywhere text-muted-foreground select-text">{engineExited}</div>}
               </div>
-              {engineExited && <div className="truncate text-meta text-muted-foreground select-text">{engineExited}</div>}
+              <Button variant="primary" disabled={restarting} onClick={handleRestartEngine}>
+                {t("engine.restart")}
+              </Button>
             </div>
-            <Button variant="primary" disabled={restarting} onClick={handleRestartEngine}>
-              {t("engine.restart")}
+            {errorDetails && !restarting && <TechnicalDetails text={errorDetails} />}
+          </div>
+        )}
+
+        {!engineExited && !restarting && <SourceBrowserPanel state={state} />}
+
+        {/* Floating dismissible error toast */}
+        {!engineExited && !restarting && activeError && (
+          <div role="alert" className={`${toastCard} flex items-center gap-2.5 py-2 ps-3 pe-1.5`}>
+            <AlertCircle className="size-4 shrink-0 text-destructive" />
+            <span className="min-w-0 flex-1 wrap-anywhere select-text">{activeError}</span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("engine.dismissError")}
+              onClick={() => {
+                setRpcError(null);
+                if (state.error) void rpc("clearError").catch(() => {});
+              }}
+            >
+              <X />
             </Button>
           </div>
-          {errorDetails && !restarting && <TechnicalDetails text={errorDetails} />}
-        </div>
-      )}
-
-      {!engineExited && !restarting && <SourceBrowserPanel state={state} />}
-
-      {/* Floating dismissible error toast */}
-      {!engineExited && !restarting && activeError && (
-        <div
-          role="alert"
-          className="fixed bottom-4 left-1/2 z-50 flex w-max max-w-[520px] -translate-x-1/2 items-center gap-2.5 rounded-surface border border-border-strong bg-popover py-2 ps-3 pe-1.5 text-body text-foreground shadow-popover animate-modal-enter"
-        >
-          <AlertCircle className="size-4 shrink-0 text-destructive" />
-          <span className="min-w-0 flex-1 select-text">{activeError}</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("engine.dismissError")}
-            onClick={() => {
-              setRpcError(null);
-              if (state.error) void rpc("clearError").catch(() => {});
-            }}
-          >
-            <X />
-          </Button>
-        </div>
-      )}
+        )}
+      </ToastSlot>
     </div>
   );
 }
@@ -938,11 +934,10 @@ function AppShell() {
 function TechnicalDetails({ text }: { text: string }) {
   const { t } = useI18n();
   return (
-    <details className="mt-3 w-full max-w-[520px] text-start text-meta text-muted-foreground">
-      <summary className="font-medium">{t("engine.technicalDetails")}</summary>
-      <pre className="mt-2 max-h-40 overflow-auto rounded-control bg-surface p-3 font-mono text-caption break-all whitespace-pre-wrap select-text">
+    <Disclosure summary={t("engine.technicalDetails")} className="mt-3 w-full max-w-[520px] text-start text-meta text-muted-foreground">
+      <pre dir="ltr" className="mt-2 max-h-40 overflow-auto rounded-control bg-surface p-3 text-left font-mono text-caption break-all whitespace-pre-wrap select-text">
         {text}
       </pre>
-    </details>
+    </Disclosure>
   );
 }
