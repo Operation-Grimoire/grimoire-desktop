@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
+import { findTour, shownSteps } from "../src/utils/guidedTours.ts";
 import { NAV_VIEWS, navOrder, navViewForDigit } from "../src/utils/navOrder.ts";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -94,4 +95,23 @@ test("a book card's name holds its title once, and a missing cover is not a name
 
   const detail = read("src/views/BookDetailView.tsx");
   assert.match(detail, /\{cover \? \(\s+<button\s+type="button"\s+onClick=\{\(\) => setShowCoverLightbox\(true\)\}\s+aria-label=/);
+});
+
+test("the Library tour only shows steps the Library page has a control for", async (t) => {
+  const { module, render } = await load(t);
+  const { LibraryView } = await module("/src/views/LibraryView.tsx");
+  const tour = findTour("library");
+  const novel = { url: "/n", title: "A", lang: "en", thumbnailUrl: null, author: null, description: null, status: "ONGOING", genres: [] };
+  const book = {
+    sourceId: "77", novelUrl: "/n", novel, sourceNovel: novel, overrides: {}, favorite: true, categoryId: null,
+    lastReadAt: 0, lastUpdated: 0, addedAt: 0, userRating: null, totalChapters: 1, downloadedCount: 0, readCount: 0,
+    unreadCount: 1, lockedCount: 0, alerts: { notify: false, notifyLocked: false, autoDownload: false },
+  };
+  const targets = (library) => {
+    const state = { library, categories: [], sources: [], history: [], extensionRows: [], libraryUpdate: null, busy: false, offline: false };
+    const html = render(h(LibraryView, { state, coverBaseUrl: null }));
+    return shownSteps(tour, (target) => html.includes(`data-tour="${target}"`)).map((i) => tour.steps[i].target);
+  };
+  assert.deepEqual(targets([]), ["library-import"]);
+  assert.deepEqual(targets([book]), tour.steps.map((step) => step.target));
 });
