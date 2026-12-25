@@ -143,6 +143,7 @@ class TxtLineBreaksTest {
         val close = "It was just in time to see the White Rabbit hurry by, in his best waist-"
         assertEquals("$open $dashes $dashes for a while", joined(open, dashes, dashes, "for a while"))
         assertEquals("$close$dashes${dashes}coat", joined(close, dashes, dashes, "coat"))
+        assertEquals("a rule above the text", "$dashes $open for a while", joined(dashes, open, "for a while"))
     }
 
     /** One blank line in the file is enough to make the rest of it one paragraph. */
@@ -310,7 +311,8 @@ class TxtLineBreaksTest {
             library.extensionWrite { it.execute("DELETE FROM settings WHERE name='txt_split'") }
             assertEquals(0, library.resplitTxtBooks(log::add) { _, _ -> throw IllegalArgumentException("a title") })
             assertEquals(listOf("IOException", "IllegalArgumentException"), log)
-            assertEquals(0, library.resplitTxtBooks(log::add) { _, _ -> error("not asked again") })
+            assertEquals(0, library.resplitTxtBooks(log::add) { _, _ -> error("asked again") })
+            assertEquals("not asked again", 2, log.size)
         }
     }
 

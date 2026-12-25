@@ -698,7 +698,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     /** The pages kept for the chapter at [key], or null when it has none or they are damaged: the book's file has them whole. */
     private fun storedPages(key: ChapterKey): List<NovelPage>? {
         val stored = content(key)?.takeIf { it.hasContent } ?: return null
-        return runCatching { decodeChapterContent(stored.validBody()) }.getOrNull()
+        return runCatching { decodeChapterContent(stored.validBody()) }
+            .onFailure { System.err.println("A stored chapter of an imported book is damaged (${it.javaClass.simpleName})") }.getOrNull()
     }
 
     /**

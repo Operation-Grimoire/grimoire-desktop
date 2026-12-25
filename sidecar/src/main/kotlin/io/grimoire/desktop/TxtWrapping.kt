@@ -12,13 +12,13 @@ internal class TxtWrapping private constructor(private val width: Int?) {
         val text = StringBuilder(lines.sumOf { it.length + 1 })
         // Whether the text so far ends in a hyphen that breaks a word, or in a dash set close: neither has a space
         // after it. Told from the last line alone, as a paragraph can be as long as the file.
-        var close = true
+        var close = false
         for (line in lines) {
             val own = line.trim()
-            if (!close) text.append(' ')
+            if (text.isNotEmpty() && !close) text.append(' ')
             text.append(own)
             val before = own.indexOfLast { it != '-' && it != '\u2014' }
-            // A line of dashes only is set as the space before it says.
+            // A line of dashes only is set as the space before it says, and a rule above the text stands apart.
             if (before >= 0) close = before < own.lastIndex && !own[before].isWhitespace()
         }
         return text.toString()
