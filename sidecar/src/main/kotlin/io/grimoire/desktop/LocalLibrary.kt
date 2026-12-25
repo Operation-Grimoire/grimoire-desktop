@@ -37,7 +37,7 @@ private const val DOWNLOADS_FIRST = "download_queue_first"
 
 /** The TXT split rules imported books follow; see [LocalLibrary.resplitTxtBooks]. */
 private const val TXT_SPLIT = "txt_split"
-private const val TXT_SPLIT_VERSION = "android-1"
+private const val TXT_SPLIT_VERSION = "android-1, unwrapped-1"
 
 /** How the text of imported EPUBs treats white space; see [LocalLibrary.rewrapEpubBooks]. */
 private const val EPUB_TEXT = "epub_text"
@@ -91,6 +91,8 @@ data class SavedBook(
     val chapterSortOrder: ChapterSort = ChapterSort.NUMBER_ASC,
     val overrides: NovelOverrides = NovelOverrides(),
     val readChapters: Set<String> = emptySet(),
+    /** Those of [readChapters] that were finished in incognito only: sync does not know ([CREATE_INCOGNITO_READ_MARKS]). */
+    val incognitoRead: Set<String> = emptySet(),
     /** When each chapter that was ever read was read first, in epoch milliseconds. */
     val firstReadAt: Map<String, Long> = emptyMap(),
     /** Restored from a backup that lists only chapters with reading state; the next refresh completes it. */
@@ -154,6 +156,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private val pendingPositions = linkedMapOf<NovelKey, ReadPosition>()
     private val pendingPositionOwners = mutableMapOf<NovelKey, Any?>()
     private val pendingPortableProgress = mutableMapOf<NovelKey, PortableChapterProgress>()
+    /** How far a chapter was read outside incognito, which is what sync may know. */
+    private val pendingRecordedProgress = mutableMapOf<NovelKey, Pair<ChapterKey, Double>>()
     private var positionBooks = emptyMap<NovelKey, SavedBook>()
     private var closed = false
 
@@ -179,7 +183,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val readChapters = states.filter { it.second?.status == ReadStatus.READ }.mapTo(LinkedHashSet()) { it.first }
         val firstReadAt = states.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
         return readBookRow(row, downloaded).let {
-            it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters, firstReadAt = firstReadAt)
+            it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters,
+                incognitoRead = db.incognitoReadMarks(key).keys.filterTo(HashSet()) { url -> url in readChapters }, firstReadAt = firstReadAt)
         }
     }
     private fun refresh(): List<SavedBook> = readBooks().also { positionBooks = it.associateBy { b -> b.key } }
@@ -217,6 +222,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         pendingPositions.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
+        pendingRecordedProgress.clear()
         positionBooks = emptyMap()
     }
 
@@ -628,27 +634,48 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     /**
      * TXT books imported before Android's split rules (its headings and charsets) may be split differently
-     * from what Android makes of the same file, and their chapters sync by number. Once, before sync starts,
-     * each TXT book whose original is here and whose chapters are not what the parser makes of it now takes
-     * the new split. A chapter keeps its rows (read state, reading checkpoint, the book's place) when a new
-     * chapter has its title, in order; the others lose theirs. The content is the new parse's. Returns how
-     * many books changed.
+     * from what Android makes of the same file, and their chapters sync by number. Those imported before the
+     * parser joined wrapped lines ([TxtWrapping]) hold every line break of their file. Once, before sync starts,
+     * each TXT book whose original is here takes the split and the text the parser makes of it now. A chapter
+     * keeps its rows (read state, reading checkpoint, the book's place) when a new chapter has its title, in
+     * order; the others lose theirs. Returns how many books changed. A file that could not be read just now is
+     * tried again at the next start.
      */
-    @Synchronized internal fun resplitTxtBooks(): Int {
+    @Synchronized internal fun resplitTxtBooks(
+        /** Takes the kind of a failure, never a title or a path. */
+        log: (String) -> Unit = { System.err.println("Reading a TXT book again failed ($it)") },
+        parse: (Path, String) -> ImportedBook = { file, name -> parseLocalBook(file, name) },
+    ): Int {
         if (setting(TXT_SPLIT) == TXT_SPLIT_VERSION) return 0
         if (pendingPositions.isNotEmpty()) flush()
         val urls = db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'txt:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
             it.getString(1)
         }
+        // Then the split is the parser's, and only the name of the text before the first heading may be another:
+        // a download from the Book Locker takes it from the cloud's file name.
+        val splitBefore = setting(TXT_SPLIT) != null
         var changed = 0
+        var left = false
         for (url in urls) {
             val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
             val stored = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: continue
             val original = importedOriginal(key) ?: continue
             // The file is stored by its hash; a TXT book's title is its file's name, which names the text before the first heading.
-            val imported = runCatching { parseLocalBook(original, "${stored.novel.title}.txt") }.getOrNull()?.takeIf { it.novel.url == url } ?: continue
+            val imported = try {
+                parse(original, "${stored.novel.title}.txt").also { require(it.novel.url == url) { "The kept file is not the one that was imported" } }
+            } catch (failure: Exception) {
+                log(failure.javaClass.simpleName)
+                // It may be readable the next time. Anything else is wrong with the file itself.
+                if (failure is IOException) left = true
+                continue
+            }
             val chapters = imported.chapterList()
-            if (stored.chapters.map { it.url to it.name } == chapters.map { it.url to it.name }) continue
+            val named = if (splitBefore) 1 else 0
+            if (stored.chapters.map { it.url } == chapters.map { it.url } &&
+                stored.chapters.drop(named).map { it.name } == chapters.drop(named).map { it.name }) {
+                if (write { putChangedContent(key, imported) }) changed++
+                continue
+            }
             // In order: each old chapter takes the next new chapter with its title.
             val moved = HashMap<String, String>()
             var next = 0
@@ -659,13 +686,35 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
             write(invalidatesPositionEligibility = true) {
                 db.rekeyBook(key, key) { moved[it] }
-                db.execute("DELETE FROM contents WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
-                chapters.zip(imported.chapters).forEach { (chapter, parsed) -> insertImportedContent(key, chapter, parsed) }
+                putChangedContent(key, imported)
                 book(key)?.let { db.putBook(it.copy(chapters = chapters)) }
             }
             changed++
         }
-        write { setSetting(TXT_SPLIT, TXT_SPLIT_VERSION) }
+        if (!left) write { setSetting(TXT_SPLIT, TXT_SPLIT_VERSION) }
+        return changed
+    }
+
+    /** The pages kept for the chapter at [key], or null when it has none or they are damaged: the book's file has them whole. */
+    private fun storedPages(key: ChapterKey): List<NovelPage>? {
+        val stored = content(key)?.takeIf { it.hasContent } ?: return null
+        return runCatching { decodeChapterContent(stored.validBody()) }
+            .onFailure { System.err.println("A stored chapter of an imported book is damaged (${it.javaClass.simpleName})") }.getOrNull()
+    }
+
+    /**
+     * Gives each chapter of the TXT book at [key] the text its file has now, in the row it has, so that its
+     * reading checkpoint stays and moves along ([moveCheckpoint]). Returns whether any was another. Callers
+     * hold a transaction.
+     */
+    private fun putChangedContent(key: NovelKey, imported: ImportedBook): Boolean {
+        var changed = false
+        imported.chapterList().zip(imported.chapters).forEach { (chapter, parsed) ->
+            val stored = storedPages(ChapterKey(key, chapter.url))
+            if (stored?.map { it.content } == parsed.content) return@forEach
+            putImportedContent(key, chapter, parsed)
+            changed = true
+        }
         return changed
     }
 
@@ -720,10 +769,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         if (book(key)?.chapters?.map { it.url } != chapters.map { it.url }) return false
         var changed = false
         chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
-            val stored = content(ChapterKey(key, chapter.url))?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent) ?: return@forEach
+            val stored = storedPages(ChapterKey(key, chapter.url)) ?: return@forEach
             val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
             if (stored.map { it.content } == parsed.content || !sameWords(stored, pages)) return@forEach
-            putSourceEpubContent(key, chapter, parsed)
+            putImportedContent(key, chapter, parsed)
             changed = true
         }
         return changed
@@ -736,7 +785,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private fun moveCheckpoint(key: ChapterKey, pages: List<NovelPage>) {
         val state = checkpointState(key) ?: return
         val anchor = state.anchor ?: return
-        val stored = content(key)?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent) ?: return
+        val stored = storedPages(key) ?: return
         if (stored == pages || !sameWords(stored, pages)) return
         if (resolveReadingAnchor(anchor, CanonicalDocument.fromPages(key, stored)) !is AnchorResolution.Exact) return
         val document = CanonicalDocument.fromPages(key, pages)
@@ -843,7 +892,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val stored = book(key)
             if (stored != null) {
                 upgradeNumberedChapters(stored, imported)
-                if (imported.format == "epub") rewrap(key, imported)
+                rewrap(key, imported)
                 val old = checkNotNull(book(key))
                 // A book imported before the description was read takes it now.
                 val novel = if (old.novel.description.isNullOrBlank()) old.novel.copy(description = imported.novel.description) else old.novel
@@ -880,7 +929,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val novel = imported.novel.copy(title = title ?: imported.novel.title,
                 author = imported.novel.author ?: stored?.novel?.author)
             storeBook(key, stored, novel, chapters, now)
-            chapters.zip(imported.chapters).forEach { (chapter, parsed) -> putSourceEpubContent(key, chapter, parsed) }
+            chapters.zip(imported.chapters).forEach { (chapter, parsed) -> putImportedContent(key, chapter, parsed) }
             val book = checkNotNull(book(key))
             val resume = book.resumeChapterUrl ?: book.position?.chapterUrl ?: syncedResume(key, chapters)
             db.putBook(book.copy(resumeChapterUrl = resume, chaptersIncomplete = false))
@@ -945,10 +994,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val stored = checkNotNull(book(key))
         // A novel from another device that had no chapters yet takes what was read there.
         storeBook(key, stored, withEpubDetails(stored.novel, epub), listed, now)
-        listed.zip(chapters).forEach { (chapter, parsed) -> putSourceEpubContent(key, chapter, parsed) }
+        listed.zip(chapters).forEach { (chapter, parsed) -> putImportedContent(key, chapter, parsed) }
     }
 
-    private fun putSourceEpubContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
+    private fun putImportedContent(key: NovelKey, chapter: Chapter, parsed: ImportedChapter) {
         val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
         moveCheckpoint(ChapterKey(key, chapter.url), pages)
         val payload = encodeChapterContent(pages)
@@ -1015,14 +1064,20 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
-                for (url in entry.readChapters - stored.readChapters) {
+                for (url in entry.readChapters - (stored.readChapters - stored.incognitoRead) + (entry.incognitoRead - stored.readChapters)) {
                     val key = ChapterKey(entry.key, url)
-                    val record = stateRecord(key)
+                    val incognito = url !in entry.readChapters
+                    val mark = db.incognitoReadMark(key)
+                    val record = stateRecord(key)?.behind(mark)
                         ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, ReadingCompletionState(key, ReadStatus.UNKNOWN, null))
                     val binding = ReadingStateBinding(key, owner, record.incarnation, record.intentRevision)
                     val input = ReadingCompletionInput.MarkRead(key, entry.lastReadAt.takeIf { it > 0 } ?: now)
                     val command = ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0)
                     val transition = decideReadingState(command, record, null, true, false)
+                    if (mark != null) {
+                        putStateRecord(record)
+                        db.dropIncognitoReadMark(key)
+                    } else if (incognito) db.putIncognitoReadMark(key, IncognitoReadMark(record.value.firstReadAt))
                     putStateRecord(checkNotNull(transition.record) { "Could not restore chapter read state" })
                     marked++
                 }
@@ -1083,7 +1138,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val incomingResume = entry.resumeChapterUrl?.takeIf { url ->
             chapters.any { it.url == url && !it.locked }
         } ?: readingOrder(chapters).lastOrNull {
-            !it.locked && it.url in entry.progress && it.url !in entry.readChapters
+            !it.locked && it.url in entry.progress && it.url !in entry.readChapters && it.url !in entry.incognitoRead
         }?.url
         val localResume = (old?.resumeChapterUrl ?: old?.position?.chapterUrl)?.takeIf { url ->
             chapters.any { it.url == url && !it.locked }
@@ -1145,7 +1200,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         )
         db.putBook(merged)
         progress.forEach { (url, entryProgress) ->
-            if (url !in entry.readChapters) {
+            if (url !in entry.readChapters && url !in entry.incognitoRead) {
                 normalizeProgressFraction(entryProgress.fraction)?.takeIf { it > 0.0 }?.let { fraction ->
                     writeSyncedChapterProgress(ChapterKey(key, url), fraction)
                 }
@@ -1573,7 +1628,9 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                         novel.sourceId, novel.url, key.url, if (read) 1 else 0, now)
                 }
             }
-            chapters.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
+            // One that is read since incognito only is not as asked to sync, though it looks so here.
+            val hidden = if (read) asked.filter { db.incognitoReadMark(it) != null } else emptyList()
+            (chapters + hidden).distinct().groupBy { it.novel }.forEach { (novel, keys) ->
                 val listed = book(novel)?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
                 keys.filter { it.url in listed }.forEach { key ->
                     storeCompletion(if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key))
@@ -1583,9 +1640,9 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     }
 
     /** One explicit read or unread mark. Callers hold a transaction and know that the chapter exists. */
-    private fun storeCompletion(input: ReadingCompletionInput) {
+    private fun storeCompletion(input: ReadingCompletionInput, incognito: Boolean = false) {
         val binding = prepareStateRecord(input.key).binding
-        applyReadingState(ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0), stateRecord(input.key))
+        applyReadingState(ReadingStateCommand(UUID.randomUUID().toString(), binding, input, null, 0), stateRecord(input.key), incognito)
     }
 
     /**
@@ -1641,9 +1698,11 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 chapterProgress(ChapterKey(move.from, old))?.let { fraction ->
                     if (fraction > (chapterProgress(key) ?: 0.0)) writeSyncedChapterProgress(key, fraction)
                 }
-                if (old in from.readChapters && new !in stored.readChapters) {
+                // Read in incognito only, it is so in the new copy too, unless that one is read already.
+                val incognito = old in from.incognitoRead
+                if (old in from.readChapters && (new !in stored.readChapters || new in stored.incognitoRead && !incognito)) {
                     val readAt = stateRecord(ChapterKey(move.from, old))?.value?.firstReadAt ?: now
-                    storeCompletion(ReadingCompletionInput.MarkRead(key, readAt))
+                    storeCompletion(ReadingCompletionInput.MarkRead(key, readAt), incognito)
                 }
             }
             val links = nuLinks()
@@ -1674,23 +1733,38 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             putStateRecord(next); true
         }
     }
-    @Synchronized internal fun commitReadingState(command: ReadingStateCommand, beforeCommit: () -> Unit): ReadingStateCommit {
+    /** With [incognito], a chapter that [command] finishes is read on this computer only. */
+    @Synchronized internal fun commitReadingState(command: ReadingStateCommand, incognito: Boolean = false, beforeCommit: () -> Unit): ReadingStateCommit {
         if (closed) return ReadingStateCommit.NotApplied(ReadingStateRejection.STALE)
         return write(beforeCommit) {
             val key = command.binding.key
-            applyReadingState(command, if (hasReadingStateChapter(key)) stateRecord(key) else null)
+            applyReadingState(command, if (hasReadingStateChapter(key)) stateRecord(key) else null, incognito)
         }
     }
 
-    /** Decides [command] against the stored record [r] and writes the result with its receipt. Callers hold a transaction. */
-    private fun applyReadingState(command: ReadingStateCommand, r: ReadingStateRecord?): ReadingStateCommit {
+    /**
+     * Decides [command] against the stored record [r] and writes the result with its receipt. Callers hold a transaction.
+     *
+     * A chapter that becomes read by an [incognito] command gets a mark that keeps it from sync
+     * ([CREATE_INCOGNITO_READ_MARKS]). Any other command on a chapter with a mark finds it as sync knows it, and
+     * its result is an ordinary change.
+     */
+    private fun applyReadingState(command: ReadingStateCommand, r: ReadingStateRecord?, incognito: Boolean): ReadingStateCommit {
         val key = command.binding.key
+        val mark = if (incognito) null else db.incognitoReadMark(key)
+        val known = r?.behind(mark)
         val receipt = if (r?.incarnation == command.binding.incarnation) db.query(
             "SELECT receipt FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=? AND command_id=?",
             key.novel.sourceId, key.novel.url, key.url, command.id) { decodeReadingStateReceipt(it.getString(1)) }.singleOrNull() else null
-        val transition = decideReadingState(command, r, receipt, command.binding.scope == owner,
+        val transition = decideReadingState(command, known, receipt, command.binding.scope == owner,
             command.session?.let { observationCurrent(it.content) } ?: false)
         transition.record?.let {
+            if (mark != null) {
+                putStateRecord(checkNotNull(known))
+                db.dropIncognitoReadMark(key)
+            } else if (incognito && it.value.status == ReadStatus.READ && r?.value?.status != ReadStatus.READ) {
+                db.putIncognitoReadMark(key, IncognitoReadMark(r?.value?.firstReadAt))
+            }
             putStateRecord(it)
             db.execute("INSERT INTO reading_state_receipts VALUES(?,?,?,?,?)", key.novel.sourceId, key.novel.url, key.url,
                 command.id, encodeReadingStateReceipt(requireNotNull(transition.receipt)))
@@ -2029,8 +2103,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return if (chapter.locked) DownloadRejection.LOCKED else null
     }
 
-    /** No SQL or filesystem I/O on the scroll callback. */
-    @Synchronized fun position(key: ChapterKey, paragraph: Int, offset: Int, owner: Any? = null, portable: PortableChapterProgress? = null) {
+    /**
+     * No SQL or filesystem I/O on the scroll callback, which says itself whether it is [recording]: incognito may
+     * have been turned on or off by the time [flush] saves the place.
+     */
+    @Synchronized fun position(key: ChapterKey, paragraph: Int, offset: Int, owner: Any? = null, portable: PortableChapterProgress? = null,
+        recording: Boolean = historyRecording()) {
         check(!closed) { "Desktop library is closed" }
         require(paragraph >= 0 && offset >= 0)
         val book = positionBooks[key.novel] ?: return
@@ -2038,6 +2116,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         pendingPositions[key.novel] = ReadPosition(key.url, paragraph, offset)
         pendingPositionOwners[key.novel] = owner
         if (portable != null) pendingPortableProgress[key.novel] = portable else pendingPortableProgress.remove(key.novel)
+        // Reading on in incognito leaves what was recorded before it to be saved.
+        if (recording) {
+            if (portable != null) pendingRecordedProgress[key.novel] = key to portable.fraction else pendingRecordedProgress.remove(key.novel)
+        }
     }
 
     /** A retired flush cannot discard a newer view's legacy resume selection, even for the same chapter. */
@@ -2045,6 +2127,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         if (pendingPositionOwners[key.novel] === owner && pendingPositions[key.novel]?.chapterUrl == key.url) {
             pendingPositions.remove(key.novel); pendingPositionOwners.remove(key.novel)
             pendingPortableProgress.remove(key.novel)
+            pendingRecordedProgress.remove(key.novel)
         }
     }
 
@@ -2074,22 +2157,20 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         if (pendingPositions.isEmpty()) return
         val pending = pendingPositions.entries.toList()
         write {
-            val recording = historyRecording()
             pending.forEach { (key, position) ->
                 val book = book(key) ?: return@forEach
                 val progress = pendingPortableProgress[key]
                 val updated = if (progress == null) book else book.copy(
                     portableProgress = book.portableProgress + (position.chapterUrl to progress))
                 db.putBook(updated)
-                if (recording && progress != null) {
-                    writeSyncedChapterProgress(ChapterKey(key, position.chapterUrl), progress.fraction)
-                }
+                pendingRecordedProgress[key]?.let { (chapter, fraction) -> writeSyncedChapterProgress(chapter, fraction) }
                 positionBooks = positionBooks + (key to updated)
             }
         }
         pendingPositions.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
+        pendingRecordedProgress.clear()
     }
 
     @Synchronized override fun close() {

@@ -68,6 +68,8 @@ internal class DesktopDatabase(
             require(connection.scalar("PRAGMA foreign_keys") == 1L && connection.scalar("PRAGMA synchronous") == 2L)
             val oldVersion = connection.scalar("PRAGMA user_version")
             if (oldVersion < DESKTOP_SCHEMA_VERSION) transaction {
+                // SQL20: what was read in incognito. First, because some steps below move a book's chapters, marks included.
+                connection.execute(CREATE_INCOGNITO_READ_MARKS)
                 if (oldVersion == 1L) connection.execute(CREATE_READING_CHECKPOINTS)
                 if (oldVersion < 3L) createReadingStateTables(connection)
                 if (oldVersion < 4L) connection.execute(CREATE_OPENED_HISTORY)
@@ -199,6 +201,7 @@ internal class DesktopDatabase(
                     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)""")
                 db.execute(CREATE_READING_CHECKPOINTS)
                 createReadingStateTables(db)
+                db.execute(CREATE_INCOGNITO_READ_MARKS)
                 db.execute(CREATE_CHAPTER_PROGRESS)
                 db.execute(CREATE_OPENED_HISTORY)
                 createExtensionTables(db)
@@ -367,7 +370,7 @@ private fun migrateToChapterProgress(db: Connection) {
     }
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 19L
+private const val DESKTOP_SCHEMA_VERSION = 20L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

@@ -92,7 +92,8 @@ class DesktopReadingCheckpointDao(private val library: LocalLibrary) : ReadingCh
     }
 }
 
-class DesktopReadingStateDao(private val library: LocalLibrary) : ReadingStateDao {
+/** With [incognito], a chapter that a command finishes is read on this computer only ([CREATE_INCOGNITO_READ_MARKS]). */
+class DesktopReadingStateDao(private val library: LocalLibrary, private val incognito: Boolean = false) : ReadingStateDao {
     override suspend fun retire(session: ReadingStateSession): Boolean = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()
         library.retireStateWriter(session) { context.ensureActive() }
@@ -108,7 +109,7 @@ class DesktopReadingStateDao(private val library: LocalLibrary) : ReadingStateDa
     }
     override suspend fun commit(command: ReadingStateCommand): ReadingStateCommit = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()
-        library.commitReadingState(command) { context.ensureActive() }
+        library.commitReadingState(command, incognito) { context.ensureActive() }
     }
     override suspend fun read(key: ChapterKey): io.grimoire.reading.state.ReadingCompletionState? = withContext(Dispatchers.IO) { library.readReadingState(key) }
 }

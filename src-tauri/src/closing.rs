@@ -37,6 +37,11 @@ impl Closing {
         !self.quitting.swap(true, Ordering::SeqCst)
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn quitting(&self) -> bool {
+        self.quitting.load(Ordering::SeqCst)
+    }
+
     /// The app was opened again. Returns whether it is quitting, and then starts again once it has.
     #[cfg(any(target_os = "macos", test))]
     pub fn reopen(&self) -> bool {

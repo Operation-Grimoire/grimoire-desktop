@@ -259,7 +259,7 @@ for (const markAsReadStrategy of ["PERCENT", "PARAGRAPHS_FROM_END", "AT_END"]) {
     assert.equal(reader.percent(), "100%");
     const chapter = { sourceId: "1", novelUrl: "/story", chapterUrl: "/c/1" };
     assert.deepEqual(reader.sent("markCurrentChapterRead"), [chapter]);
-    assert.deepEqual(reader.sent("position"), [{ ...chapter, paragraph: 0, offset: 0, progress: 1, userInitiated: true }]);
+    assert.deepEqual(reader.sent("position"), [{ ...chapter, paragraph: 0, offset: 0, progress: 1, recording: true, userInitiated: true }]);
 
     reader.resize();
     await reader.settle();
@@ -269,6 +269,29 @@ for (const markAsReadStrategy of ["PERCENT", "PARAGRAPHS_FROM_END", "AT_END"]) {
     assert.equal(reader.sent("position").length, 1);
   });
 }
+
+test("a chapter read in incognito only is reported again when it is finished again", async (t) => {
+  for (const [patch, reported] of [[{ read: true }, 0], [{ read: true, incognitoRead: true }, 1]]) {
+    const state = readerState();
+    const book = { ...state.book, chapters: state.book.chapters.map((c, i) => (i === 0 ? { ...c, ...patch } : c)) };
+    const reader = openReader(t, { ...state, book });
+    await reader.settle();
+    assert.equal(reader.sent("markCurrentChapterRead").length, reported);
+    t.mock.timers.reset();
+  }
+});
+
+test("a reading place says whether history was recorded when the reader scrolled there", async (t) => {
+  const state = { ...readerState(), historyRecording: false };
+  const reader = openReader(t, state, { scrollHeight: 5800 });
+  await reader.settle();
+  reader.page.scrollTop = 2500;
+  reader.find((el) => el.props?.onScroll).props.onScroll();
+  // Incognito ends before the place is saved.
+  reader.show({ ...state, historyRecording: true });
+  await reader.settle();
+  assert.deepEqual(reader.sent("position").map((p) => p.recording), [false]);
+});
 
 test("a chapter of several screens stays at 0% and unread until it is scrolled", async (t) => {
   const reader = openReader(t, readerState(), { scrollHeight: 5800 });

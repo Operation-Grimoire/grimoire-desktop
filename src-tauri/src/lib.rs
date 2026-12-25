@@ -8,6 +8,8 @@ mod save_png;
 mod sidecar;
 mod source_browser;
 mod tray;
+#[cfg(target_os = "linux")]
+mod web_recovery;
 mod window_state;
 
 use serde::Serialize;
@@ -306,6 +308,8 @@ pub fn run() {
             }
             if let Some(window) = app.get_webview_window("main") {
                 window_state::restore(app.handle(), &window);
+                #[cfg(target_os = "linux")]
+                web_recovery::watch(&window);
             }
             #[cfg(target_os = "linux")]
             if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {

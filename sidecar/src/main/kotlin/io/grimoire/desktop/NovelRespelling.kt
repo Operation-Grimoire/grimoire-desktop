@@ -3,6 +3,7 @@ package io.grimoire.desktop
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.state.ReadStatus
+import io.grimoire.reading.state.ReadingCompletionState
 import io.grimoire.reading.storage.decodeReadingStateRecord
 import io.grimoire.reading.storage.encodeReadingStateRecord
 import java.sql.Connection
@@ -60,7 +61,8 @@ internal fun foldRespelledBooks(db: Connection): Map<NovelKey, NovelKey> {
  * and everything kept for it: chapter list, read states, downloads, positions, history, update feed
  * and issues, queued downloads and its NovelUpdates link. When [into] is stored as well the two become
  * one, and nothing either has is lost where the other has none:
- * - a chapter is read, and was first read, as either says (read wins, the earliest first read wins);
+ * - a chapter is read, and was first read, as either says (read wins, the earliest first read wins), and
+ *   sync hears of it unless it was read in incognito only;
  * - a chapter's download and reading checkpoint come together from the side that downloaded it;
  * - history keeps the latest opening; the update feed, queue and issues keep [into]'s where both have one;
  * - the book is in the library if either was. Its category, rating and title and author come from
@@ -96,18 +98,36 @@ internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
     for (url in urls("reading_states", from) intersect urls("reading_states", into)) {
         val a = query("SELECT state FROM reading_states $where", from.sourceId, from.url, url) { decodeReadingStateRecord(it.getString(1)) }.single()
         val b = query("SELECT state FROM reading_states $where", into.sourceId, into.url, url) { decodeReadingStateRecord(it.getString(1)) }.single()
-        val status = when {
-            a.value.status == ReadStatus.READ || b.value.status == ReadStatus.READ -> ReadStatus.READ
-            b.value.status != ReadStatus.UNREAD -> b.value.status
-            else -> a.value.status
-        }
-        val firstRead = listOfNotNull(a.value.firstReadAt, b.value.firstReadAt).minOrNull()
-        val value = b.value.copy(key = ChapterKey(into, url), status = status, firstReadAt = firstRead)
-        if (value != b.value) {
-            // A new intent revision, as sync writes one: a reader bound to the old one prepares again.
-            execute("UPDATE reading_states SET state=? $where",
-                encodeReadingStateRecord(b.copy(intentRevision = b.intentRevision + 1, value = value, visual = null, audio = null)),
-                into.sourceId, into.url, url)
+        val key = ChapterKey(into, url)
+        fun merged(a: ReadingCompletionState, b: ReadingCompletionState) = b.copy(
+            key = key,
+            status = when {
+                a.status == ReadStatus.READ || b.status == ReadStatus.READ -> ReadStatus.READ
+                b.status != ReadStatus.UNREAD -> b.status
+                else -> a.status
+            },
+            firstReadAt = listOfNotNull(a.firstReadAt, b.firstReadAt).minOrNull(),
+        )
+        // A new intent revision, as sync writes one: a reader bound to the old one prepares again.
+        fun put(value: ReadingCompletionState) = execute("UPDATE reading_states SET state=? $where",
+            encodeReadingStateRecord(b.copy(intentRevision = b.intentRevision + 1, value = value, visual = null, audio = null)),
+            into.sourceId, into.url, url)
+        val aMark = incognitoReadMark(ChapterKey(from, url))
+        val bMark = incognitoReadMark(key)
+        if (aMark == null && bMark == null) {
+            val value = merged(a.value, b.value)
+            if (value != b.value) put(value)
+        } else {
+            // Read in incognito in one of them, at least. Sync hears only what it may know of the two.
+            val known = merged(a.behind(aMark).value, b.behind(bMark).value)
+            if (known.status == ReadStatus.READ) {
+                if (bMark != null) put(b.behind(bMark).value)
+                dropIncognitoReadMark(key)
+                if (bMark != null || known != b.value) put(known)
+            } else {
+                putIncognitoReadMark(key, IncognitoReadMark(known.firstReadAt))
+                put(merged(a.value, b.value))
+            }
         }
         drop("reading_states", from, url)
     }

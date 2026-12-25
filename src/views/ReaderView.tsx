@@ -623,7 +623,10 @@ export function ReaderView({
 
   const autoMarkRead = (el: HTMLElement, marksRead: typeof scrollMarksRead) => {
     if (!chapterKey || !book || !chapter) return;
-    if (autoMarkedFor.current === chapterKey || state.pages.length === 0 || ordered[currentIdx]?.read) return;
+    if (autoMarkedFor.current === chapterKey || state.pages.length === 0) return;
+    const open = ordered[currentIdx];
+    // The engine is told of one read in incognito only too: whether this makes it read for good is up to it.
+    if (open?.read && !open.incognitoRead) return;
     if (!marksRead(readingView(el), settings)) return;
     autoMarkedFor.current = chapterKey;
     rpc("markCurrentChapterRead", {
@@ -657,6 +660,7 @@ export function ReaderView({
         paragraph: visibleOrdinal,
         offset,
         progress: savedFraction,
+        recording,
         userInitiated: true,
       })
         .then(() => idleSync.current?.saved(`${chapter.url}#${visibleOrdinal}:${offset}`, recording))

@@ -253,6 +253,18 @@ private class TxtSection(val heading: String) {
     /** Whether a blank line stands between two lines of text, and not only next to the heading. */
     val hasBlankLines get() = lines.dropWhile(String::isBlank).dropLastWhile(String::isBlank).any(String::isBlank)
     val hasManyLines get() = lines.count(String::isNotBlank) > 1
+
+    /** The lines of each paragraph. With [lineParagraphs] each line is one. */
+    fun paragraphs(lineParagraphs: Boolean): List<List<String>> {
+        val paragraphs = mutableListOf<MutableList<String>>()
+        var open = false
+        for (line in lines) {
+            if (line.isBlank()) { open = false; continue }
+            if (open && !lineParagraphs) paragraphs.last() += line else paragraphs += mutableListOf(line)
+            open = true
+        }
+        return paragraphs
+    }
 }
 
 /**
@@ -260,7 +272,8 @@ private class TxtSection(val heading: String) {
  * after the file, as there, so its title and the numbers of the chapters after it agree on both platforms.
  *
  * A blank line ends a paragraph. Where most chapters have none between their lines, each line is a paragraph
- * of its own; otherwise the single line breaks are kept inside the paragraph, as in hard-wrapped text or verse.
+ * of its own; otherwise a paragraph that the file wrapped at its width becomes one line again, and the breaks of
+ * any other, such as verse, are kept ([TxtWrapping]).
  */
 private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, List<ImportedChapter>> {
     // As Android's TxtParser: the charset from a sample, a byte-order mark taken off the first line only.
@@ -273,22 +286,11 @@ private fun readTxt(bytes: ByteArray, url: String, title: String): Pair<Novel, L
     // A title page before the first heading says nothing about how the chapters are written.
     val chaptersOnly = sections.drop(1).ifEmpty { sections }
     val lineParagraphs = chaptersOnly.count { it.hasManyLines && !it.hasBlankLines } > chaptersOnly.count { it.hasBlankLines }
+    val paragraphs = sections.map { it.paragraphs(lineParagraphs) }
+    val wrapping = TxtWrapping.of(paragraphs.flatten())
     val chapters = mutableListOf<ImportedChapter>()
-    for (section in sections) {
-        val pages = mutableListOf<PageContent>()
-        val paragraph = StringBuilder()
-        fun flushParagraph() {
-            if (paragraph.isNotEmpty()) pages += PageContent.Text(paragraph.toString())
-            paragraph.clear()
-        }
-        for (line in section.lines) {
-            if (line.isBlank() || lineParagraphs) flushParagraph()
-            if (line.isBlank()) continue
-            if (paragraph.isNotEmpty()) paragraph.append('\n')
-            paragraph.append(line)
-        }
-        flushParagraph()
-        if (pages.isNotEmpty()) chapters += ImportedChapter(section.heading, pages, "${chapters.size + 1}")
+    sections.zip(paragraphs).forEach { (section, own) ->
+        if (own.isNotEmpty()) chapters += ImportedChapter(section.heading, own.map { PageContent.Text(wrapping.text(it)) }, "${chapters.size + 1}")
     }
     return localNovel(url, title) to chapters
 }
