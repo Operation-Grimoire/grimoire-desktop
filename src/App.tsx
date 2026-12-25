@@ -32,6 +32,7 @@ import { readAloud, useReadAloudSync } from "./utils/readAloudRuntime";
 import { useI18n } from "./i18n";
 import { AppLogo } from "./components/AppLogo";
 import { AppUpdateButton } from "./components/AppUpdateButton";
+import { CoverRetryProvider } from "./components/CoverImage";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
@@ -758,6 +759,10 @@ function AppShell() {
     state.view === "BOOK" || state.view === "READER" ? state.bookOrigin : state.view,
     desktopPrefs.showNovelUpdates,
   );
+  const inSubView =
+    state.view === "BOOK" ||
+    (state.view === "BROWSE" && Boolean(state.browseSource)) ||
+    (state.view === "NOVEL_UPDATES" && Boolean(state.novelUpdates?.series));
 
   // The browser check card already explains the failure it came from.
   const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
@@ -775,6 +780,7 @@ function AppShell() {
     : null;
 
   return (
+    <CoverRetryProvider offline={state.offline}>
     <div className={`relative flex h-full w-full flex-col overflow-hidden bg-background ${windowBorderClass}`}>
       {/* Smooth indeterminate debounced loading hairline */}
       {showBusyBar && (
@@ -821,6 +827,7 @@ function AppShell() {
               state={state}
               appUpdate={appUpdate}
               activeSection={activeSection}
+              inSubView={inSubView}
               compact={desktopPrefs.sidebarCompact}
               showNovelUpdates={desktopPrefs.showNovelUpdates}
               onToggleCompact={() => updateDesktopPrefs({ sidebarCompact: !desktopPrefs.sidebarCompact })}
@@ -943,6 +950,7 @@ function AppShell() {
         )}
       </ToastSlot>
     </div>
+    </CoverRetryProvider>
   );
 }
 

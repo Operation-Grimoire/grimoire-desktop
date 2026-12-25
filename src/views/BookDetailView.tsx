@@ -278,10 +278,12 @@ export function BookDetailView({
     if (!book) return;
     rpc(method, { novelUrl: book.novelUrl }).catch((err) => showToast(String(err), "error"));
   };
+  const knownSource = book ? (book.sourceName ?? state.knownSourceNames?.[book.sourceId] ?? null) : null;
   const listInput = book && {
     sourceId: book.sourceId,
     totalChapters: book.totalChapters,
     installedSource: state.sources.find((s) => s.sourceId === book.sourceId)?.name ?? null,
+    knownSource,
     offline: state.offline,
     listing: book.chapterListing,
     askFailed: listAskFailed === bookIdentity,
@@ -322,7 +324,7 @@ export function BookDetailView({
   const status = novelStatusLabel(book.novel.status);
   const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
-  const syncedSourceName = book.chapterListing?.sourceName;
+  const syncedSourceName = book.chapterListing?.sourceName ?? knownSource;
   const sourceName = isLocal
     ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB")
     : sourceInfo?.name ?? (syncedSourceName ? t("detail.sourceNotInstalled", { source: syncedSourceName }) : t("detail.sourceUninstalled"));
@@ -559,7 +561,9 @@ export function BookDetailView({
                   state.offline
                     ? t("detail.goOnlineToRefresh")
                     : !sourceInfo
-                      ? t("detail.sourceUninstalled")
+                      ? syncedSourceName
+                        ? t("detail.sourceNotInstalled", { source: syncedSourceName })
+                        : t("detail.sourceUninstalled")
                       : t("detail.refreshFromSource")
                 }
                 disabled={state.offline || !sourceInfo || refreshing}

@@ -41,7 +41,7 @@ internal class CloudAccountRpc(
             // The service asked for a wait: when what changed here goes, or with syncHeldAll the whole sync is tried again.
             .also { json -> heldUntil(status)?.let { json.put("syncHeldUntil", it.until).put("syncHeldAll", it.all) } }
             .put("liveUpdatesOff", signedIn && liveOff)
-            .put("lastSyncedAt", (status as? SyncStatus.Synced)?.at)
+            .put("lastSyncedAt", (status as? SyncStatus.Synced)?.syncedAt)
             .put("rejected", (status as? SyncStatus.Synced)?.report?.rejected)
             .put("accountMismatch", choice?.let {
                 JSONObject().put("id", it.id).put("novels", it.switch.novels).put("importedBooks", it.switch.importedBooks)

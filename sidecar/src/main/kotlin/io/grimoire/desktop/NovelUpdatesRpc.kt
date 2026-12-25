@@ -11,7 +11,9 @@ internal fun dispatchNovelUpdates(method: String, params: JSONObject, model: Rea
     fun novel(): NovelKey = NovelKey(params.getString("sourceId").toLong(), params.getString("novelUrl"))
     when (method) {
         "showNovelUpdates" -> {
-            params.optString("tab").takeIf { it.isNotEmpty() }?.let { nu.showTab(NuTab.valueOf(it)) }
+            val tab = params.optString("tab").takeIf { it.isNotEmpty() }
+            if (tab != null) nu.showTab(NuTab.valueOf(tab))
+            else nu.closeSeries()
             model.showNovelUpdates()
         }
         "nuSearch" -> nu.search(params.getString("query"))

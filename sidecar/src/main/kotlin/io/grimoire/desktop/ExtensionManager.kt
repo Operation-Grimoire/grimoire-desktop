@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.supportsExtensionApi
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -194,6 +195,27 @@ class ExtensionManager(
     internal fun repositories(): List<RepositoryRecord> = library.extensionRead(::readRepositories)
 
     internal fun installed(): List<InstalledRecord> = library.extensionRead(::readInstalled)
+
+    /** Display names of known sources by 64-bit source id: installed/disabled artifacts first, then enabled catalogs. */
+    fun knownSourceNames(): Map<Long, String> {
+        val names = LinkedHashMap<Long, String>()
+        for (record in runCatching { installed() }.getOrDefault(emptyList())) {
+            val name = record.current.name.trim()
+            if (name.isNotEmpty()) names.putIfAbsent(sourceIdFor(record.pkg), name)
+        }
+        for (repository in runCatching { repositories() }.getOrDefault(emptyList())) {
+            if (!repository.enabled) continue
+            val catalog = repository.catalog ?: continue
+            for (entry in catalog.extensions) {
+                val name = entry.name.trim()
+                if (name.isNotEmpty()) names.putIfAbsent(sourceIdFor(entry.pkg), name)
+            }
+        }
+        return names
+    }
+
+    /** Display name for [sourceId] from installed artifacts or enabled repository catalogs, or null. */
+    fun sourceName(sourceId: Long): String? = knownSourceNames()[sourceId]
 
     fun repositoryViews(): List<RepositoryView> = repositories().map { record ->
         RepositoryView(record.trust.repository, record.trust.indexUrl, record.trust.fingerprint,

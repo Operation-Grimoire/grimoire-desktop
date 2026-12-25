@@ -39,6 +39,14 @@ test("without its source it asks once, to learn the source's name from sync, and
   assert.equal(shouldListChapters({ ...missing, installedSource: "NovelBuddy" }), true);
   // Missing and offline: installing the source is still the first thing to do.
   assert.equal(chapterListEmpty({ ...missing, offline: true }).kind, "sourceMissing");
+  // With knownSource from state (sync snapshot or catalog), the source is named immediately on open before listing runs.
+  const immediate = { ...opened, knownSource: "Royal Road" };
+  assert.deepEqual(chapterListEmpty(immediate), { kind: "sourceMissing", source: "Royal Road" });
+  // Explicit listing.sourceName still takes precedence over knownSource if present.
+  assert.deepEqual(
+    chapterListEmpty({ ...immediate, listing: listing({ sourceName: "Synced Name" }) }),
+    { kind: "sourceMissing", source: "Synced Name" },
+  );
 });
 
 test("offline it waits, and asks once back online", () => {

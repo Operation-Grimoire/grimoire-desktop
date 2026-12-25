@@ -37,10 +37,15 @@ export function LibraryStatsModal({
     const sourceCounts = new Map<string, number>();
 
     const sourceNames = new Map<string, string>();
-    sourceNames.set("0", t("stats.localBooks"));
+    if (state.knownSourceNames) {
+      for (const [id, name] of Object.entries(state.knownSourceNames)) {
+        sourceNames.set(id, name);
+      }
+    }
     for (const s of state.sources) {
       sourceNames.set(s.sourceId, s.name);
     }
+    sourceNames.set("0", t("stats.localBooks"));
 
     for (const b of books) {
       const readable = totalOf(b, includeLockedInTotals);
@@ -99,7 +104,7 @@ export function LibraryStatsModal({
       extraSourceCount,
       byStatus,
     };
-  }, [state.library, state.sources, includeLockedInTotals, t]);
+  }, [state.library, state.sources, state.knownSourceNames, includeLockedInTotals, t]);
 
   const number = (value: number) => value.toLocaleString(lang);
   return (

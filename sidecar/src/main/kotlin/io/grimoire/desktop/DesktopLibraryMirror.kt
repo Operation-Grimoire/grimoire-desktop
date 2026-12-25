@@ -120,6 +120,8 @@ class DesktopLibraryMirror(
     private val anchor: () -> MonotonicAnchor? = { null },
     /** The chapter open in the reader, or null. */
     private val open: () -> ChapterKey? = { null },
+    /** Display name of a non-local source by 64-bit source id, for [NovelSnapshot.sourceName]. */
+    private val sourceName: (Long) -> String? = { null },
 ) : SyncMirror {
     /** The newest note that was there when the transaction began. Later ones are this mirror's own writes. */
     private var before = 0L
@@ -765,11 +767,14 @@ class DesktopLibraryMirror(
             var edit = nothing
             // In the library here and not on the service: said with whatever else there is to say.
             if (!known.inLibrary) {
+                val resolvedSource = if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) null else {
+                    SyncLimits.text(sourceName(key.sourceId)?.trim()) ?: known.sourceName
+                }
                 edit = edit.copy(
                     membership = Membership(true, known.revision),
                     // An imported book's cover is kept in the book here: another device has its own from the file.
                     snapshot = NovelSnapshot(row.title, row.author, row.cover.takeUnless { key.sourceId == ANDROID_LOCAL_SOURCE_ID },
-                        known.sourceName),
+                        resolvedSource),
                 )
             }
             val where = listOf(key.sourceId, key.url)

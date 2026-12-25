@@ -29,3 +29,32 @@ test("Extensions only badges available updates in both sidebar layouts", async (
   assert.match(row(2, true), /aria-label="Extensions, 2"/);
   assert.match(row(2, true), /bg-accent/);
 });
+
+test("active section omits aria-current and keeps hover styling when in a sub-view", async (t) => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+  t.after(() => server.close());
+  const { Sidebar } = await server.ssrLoadModule("/src/components/Sidebar.tsx");
+  const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
+  const { I18nProvider } = await server.ssrLoadModule("/src/i18n");
+
+  const state = {
+    updates: [], updateIssues: [], library: [], history: [], extensionRows: [],
+    globalSearch: { query: "", pending: 0, skipped: 0, languages: [], results: [] },
+  };
+  const renderLibraryBtn = (inSubView) => {
+    const html = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
+      h(Sidebar, { state, compact: false, appUpdate: {}, activeSection: "LIBRARY", inSubView }))));
+    return html.match(/<button[^>]*data-tour="nav-library".*?<\/button>/s)[0];
+  };
+
+  const topLevel = renderLibraryBtn(false);
+  assert.match(topLevel, /aria-current="page"/);
+  assert.match(topLevel, /\bbg-selected\b/);
+  assert.doesNotMatch(topLevel, /\bhover:bg-selected\b/);
+
+  const subView = renderLibraryBtn(true);
+  assert.doesNotMatch(subView, /aria-current="page"/);
+  assert.match(subView, /aria-current="true"/);
+  assert.match(subView, /\bbg-highlight\b/);
+  assert.match(subView, /\bhover:bg-selected\b/);
+});

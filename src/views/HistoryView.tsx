@@ -200,6 +200,7 @@ export function HistoryView({
                 groups={browsingGroups}
                 coverBaseUrl={coverBaseUrl}
                 sourceNames={sourceNames}
+                knownSourceNames={state.knownSourceNames}
                 collapsedDays={collapsedDays}
                 onToggleDay={toggleDay}
                 onClearQuery={() => setQuery("")}
@@ -277,6 +278,7 @@ function BrowsingHistoryList({
   groups,
   coverBaseUrl,
   sourceNames,
+  knownSourceNames,
   collapsedDays,
   onToggleDay,
   onClearQuery,
@@ -286,6 +288,7 @@ function BrowsingHistoryList({
   groups: [string, BrowsingEntry[]][];
   coverBaseUrl: string | null;
   sourceNames: Map<string, string>;
+  knownSourceNames?: Record<string, string>;
   collapsedDays: Set<string>;
   onToggleDay: (day: string) => void;
   onClearQuery: () => void;
@@ -317,7 +320,12 @@ function BrowsingHistoryList({
           key={browsingKey(entry)}
           cover={coverUrl(coverBaseUrl, entry.thumbnailUrl)}
           title={entry.title}
-          detail={sourceNames.get(entry.sourceId) ?? t("history.sourceNotInstalled")}
+          detail={
+            sourceNames.get(entry.sourceId) ??
+            (knownSourceNames?.[entry.sourceId]
+              ? t("detail.sourceNotInstalled", { source: knownSourceNames[entry.sourceId] })
+              : t("history.sourceNotInstalled"))
+          }
           at={entry.openedAt}
           onOpen={() =>
             void rpc("openBrowsedNovel", {

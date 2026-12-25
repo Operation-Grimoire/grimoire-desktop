@@ -116,10 +116,17 @@ internal sealed interface SyncStatus {
     /**
      * With [sendsInMillis], the service asked this computer to wait before it sends again: this sync only
      * took what changed elsewhere, and what changed here goes that long after it.
+     *
+     * [syncedAt] is when all local edits were last fully synced (zero unsent edits remaining), or null if
+     * no full sync without pending local edits has completed in this session yet. [at] is when this sync or
+     * fetch finished, used for [sendsInMillis] countdowns.
      */
-    data class Synced(val report: SyncReport, val sendsInMillis: Long? = null) : SyncStatus {
-        val at = System.currentTimeMillis()
-    }
+    data class Synced(
+        val report: SyncReport,
+        val sendsInMillis: Long? = null,
+        val syncedAt: Long? = System.currentTimeMillis(),
+        val at: Long = syncedAt ?: System.currentTimeMillis(),
+    ) : SyncStatus
 
     /**
      * The last sync failed and lost nothing. The next one is [retryInMillis] after it, or sooner if
@@ -166,6 +173,8 @@ internal class SyncScheduler(
     private val unlinked: Flow<Boolean> = flowOf(false),
     /** Milliseconds from any fixed point, never going back. */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Wall-clock epoch milliseconds, for [SyncStatus.Synced.syncedAt] and [SyncStatus.Synced.at]. */
+    private val wallClock: () -> Long = System::currentTimeMillis,
     /** Takes the name of a failure, and nothing the service or the library said with it. */
     private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.WARNING, "Sync failed ($it)") },
 ) {
@@ -431,6 +440,12 @@ internal class SyncScheduler(
         /** Whether the next immediate wake only asks to pull (nudge or open-chapter fetch). */
         private var fetchOnly = false
 
+        /** True when the wake came from an explicit time-bounded open-chapter peek ([latest]). */
+        private var explicitFetch = false
+
+        /** Wall-clock timestamp of the last sync that left zero unsent local edits behind, or null. */
+        private var lastSyncedAt: Long? = null
+
         /** What waits, as the last look found it. */
         private var waitingKind: LocalChange? = null
 
@@ -470,15 +485,29 @@ internal class SyncScheduler(
                     if (change != null) {
                         var wantsSend = false
                         var wantsPull = false
+                        var wantsExplicitFetch = false
                         if (change.online && !seen.online && !refused) { due = soonest(); wantsSend = true }
                         if (change.manual != seen.manual) { due = soonest(); wantsSend = true }
-                        if (change.nudge != seen.nudge && !refused) { due = soonest(); wantsPull = true }
-                        if (change.fetch != seen.fetch && !refused) { due = soonest(); wantsPull = true }
-                        if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) {
+                        if (change.nudge != seen.nudge && !refused) {
+                            due = soonest()
+                            // A nudge/reconnect after a failure or while edits wait promotes to a full push+pull.
+                            if (failed || waitingKind != null) wantsSend = true else wantsPull = true
+                        }
+                        if (change.fetch != seen.fetch && !refused) {
+                            due = soonest()
+                            wantsPull = true
+                            wantsExplicitFetch = true
+                        }
+                        if (change.focus != seen.focus && !refused && (failed || ended.let { it == null || clock() - it >= times.focusGap })) {
                             due = soonest(); wantsSend = true
                         }
-                        if (wantsSend) fetchOnly = false
-                        else if (wantsPull) fetchOnly = true
+                        if (wantsSend) {
+                            fetchOnly = false
+                            explicitFetch = false
+                        } else if (wantsPull) {
+                            fetchOnly = true
+                            if (wantsExplicitFetch) explicitFetch = true
+                        }
                         if (change.reader.left != seen.reader.left) when (waitingKind) {
                             LocalChange.CHAPTERS -> changesDue = sendable(clock())
                             LocalChange.EDIT -> {}
@@ -497,8 +526,12 @@ internal class SyncScheduler(
                     // Focus from before this sync has been answered by it. A write during it is looked at after it.
                     seen = signals.value
                     if (!seen.online) continue
-                    val pullOnly = fetchOnly || clock() < sendingHeldUntil
+                    val sendingAllowed = clock() >= sendingHeldUntil
+                    // Only stay pull-only for server send-holds, explicit open-chapter peeks, or nudges with nothing waiting.
+                    val mustSend = !explicitFetch && sendingAllowed && (failed || waitingKind != null || hasUnsent())
+                    val pullOnly = (fetchOnly && !mustSend) || !sendingAllowed
                     fetchOnly = false
+                    explicitFetch = false
                     began++
                     val goesOn = try {
                         sync(pullOnly)
@@ -525,6 +558,26 @@ internal class SyncScheduler(
 
         /** While the last sync failed, [changesDue] waits for [due] anyway, so the service's Retry-After needs no check here. */
         private fun readingDue() = sendable(maxOf(clock(), (ended ?: Long.MIN_VALUE / 2) + times.reading))
+
+        private suspend fun hasUnsent(): Boolean {
+            val noted = try {
+                waiting() != null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                looking.report(failure)
+                return true
+            }
+            if (noted) return true
+            return try {
+                client.unsent()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                looking.report(failure)
+                true
+            }
+        }
 
         private suspend fun look() {
             val change = try {
@@ -632,8 +685,19 @@ internal class SyncScheduler(
                 return false
             }
             settle(failure, throttled, pushed)
-            shown.value = if (failure == null) SyncStatus.Synced(report, sendingHeldUntil.takeIf { it > clock() }?.let { it - clock() })
-                else SyncStatus.Failed(SyncFailure(failure), if (due == Long.MAX_VALUE) null else due - clock())
+            shown.value = if (failure == null) {
+                val nowWall = wallClock()
+                // Only advance "Last synced" when zero pending local edits remain in sync_changes or outbox.
+                if (!hasUnsent()) lastSyncedAt = nowWall
+                SyncStatus.Synced(
+                    report = report,
+                    sendsInMillis = sendingHeldUntil.takeIf { it > clock() }?.let { it - clock() },
+                    syncedAt = lastSyncedAt,
+                    at = nowWall,
+                )
+            } else {
+                SyncStatus.Failed(SyncFailure(failure), if (due == Long.MAX_VALUE) null else due - clock())
+            }
             return true
         }
 

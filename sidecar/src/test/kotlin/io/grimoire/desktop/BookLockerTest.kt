@@ -65,7 +65,7 @@ class BookLockerTest {
     private val hourAgo = System.currentTimeMillis() - 3_600_000L
 
     /** One desktop install: its library, its sync, and its Book Locker files over [locker]. */
-    private inner class Desktop {
+    private inner class Desktop(private val clock: () -> Long = System::currentTimeMillis) {
         val dir: Path = temp.newFolder().toPath()
         val library = LocalLibrary(dir).also { opened += it }
         val rows = LibraryRows(library)
@@ -79,6 +79,7 @@ class BookLockerTest {
                 override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T = block(locker)
             },
             session = { Session },
+            now = clock,
         )
 
         fun sync(): SyncReport = runBlocking {
@@ -87,6 +88,16 @@ class BookLockerTest {
                 prepared = true
             }
             syncWithBookFiles(engine, ACCOUNT, books, locker)
+        }
+
+        fun fetch(): SyncReport = runBlocking {
+            if (!prepared) {
+                database.transaction { LibraryAccount(it).claim(ACCOUNT); mirror.install(it) }
+                prepared = true
+            }
+            val report = checkNotNull(engine.fetch())
+            applyPulledBookFiles(books, report, ACCOUNT, locker)
+            report
         }
 
         /** The mirror's triggers as this version installs them, after an older version's. */
@@ -641,6 +652,62 @@ class BookLockerTest {
         assertNull(DesktopBookLocker.uploadName("x", "/n/1"))
     }
 
+    @Test fun lockerUsageRefreshesImmediatelyOnPulledFilesManualSyncAndDownloadWhileIdleSyncsStayThrottled() {
+        locker.enabled = true
+        var now = 1_000_000L
+        val desktop = Desktop(clock = { now })
+
+        // First sync warms locker status.
+        val first = epub("First.epub")
+        inCloud(first)
+        desktop.sync()
+        assertEquals(Files.size(first), desktop.books.status.value?.status?.bookBytes)
+        val afterFirst = locker.statusCalls
+        assertEquals(1, afterFirst)
+
+        // Idle sync within < 15 min with no Book Locker file changes respects STATUS_EVERY throttle.
+        now += 60_000L
+        desktop.sync()
+        assertEquals(afterFirst, locker.statusCalls)
+
+        // Another device uploads a second book: pull-only fetch refreshes usage immediately (< 15 min).
+        now += 60_000L
+        val second = txt("Second.txt")
+        inCloud(second, "txt")
+        desktop.fetch()
+        assertEquals(Files.size(first) + Files.size(second), desktop.books.status.value?.status?.bookBytes)
+        assertEquals(afterFirst + 1, locker.statusCalls)
+
+        // Manual "Sync now" invalidates status and refreshes immediately (< 15 min) even if locker changed out-of-band.
+        now += 60_000L
+        val third = txt("Third.txt").also { Files.writeString(it, "Chapter 1\nThird book.\n") }
+        val thirdUrl = "txt:sha256:${sha256(third)}"
+        val thirdFile = LocalBooks.file(thirdUrl, Files.size(third), "Third.txt")!!
+        locker.hold(LocalBooks.parse(thirdUrl)!!.novelId, thirdFile, Files.readAllBytes(third))
+        desktop.books.invalidateStatus()
+        desktop.sync()
+        assertEquals(Files.size(first) + Files.size(second) + Files.size(third), desktop.books.status.value?.status?.bookBytes)
+        assertEquals(afterFirst + 2, locker.statusCalls)
+
+        // Downloading a cloud book when status is invalidated refreshes usage immediately (< 15 min).
+        now += 60_000L
+        val fourth = txt("Fourth.txt").also { Files.writeString(it, "Chapter 1\nFourth book.\n") }
+        val fourthUrl = inCloud(fourth, "txt")
+        // Simulate a stale status where locker holds fourth, then invalidate and download.
+        desktop.books.invalidateStatus()
+        assertTrue(runBlocking { desktop.books.download(fourthUrl) })
+        assertEquals(
+            Files.size(first) + Files.size(second) + Files.size(third) + Files.size(fourth),
+            desktop.books.status.value?.status?.bookBytes,
+        )
+        assertEquals(afterFirst + 3, locker.statusCalls)
+
+        // After >= 15 min with no changes, an idle sync refreshes once again.
+        now += 15 * 60_000L
+        desktop.sync()
+        assertEquals(afterFirst + 4, locker.statusCalls)
+    }
+
     /**
      * The account's Book Locker in memory: it holds files by hash, as the store does, and tells the sync
      * service when one is deleted. What the service checks of a request, it checks.
@@ -655,6 +722,7 @@ class BookLockerTest {
         val held = HashMap<String, ByteArray>()
         private val files = HashMap<String, NovelFile>()
         var uploads = 0
+        var statusCalls = 0
         /** The service changes the novel's record after the deletion's answer, not with it. */
         var lateRecord = false
         private val bytes get() = files.values.distinctBy { it.sha256 }.sumOf { it.size }
@@ -671,6 +739,7 @@ class BookLockerTest {
         }
 
         override suspend fun status(): BookLockerStatus {
+            statusCalls++
             if (statusFails) throw java.io.IOException("No answer")
             return BookLockerStatus(enabled, bytes, limit)
         }
