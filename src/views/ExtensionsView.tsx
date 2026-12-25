@@ -67,14 +67,23 @@ const EMPTY_SECTION: Record<ExtensionSection, { title: MessageKey; subtitle?: Me
   UPDATES: { title: "extensions.emptyUpdates" },
 };
 
-export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
+export function ExtensionsView({
+  state,
+  coverBaseUrl,
+  repoLink,
+  setRepoLink,
+  initialSearch,
+  onConsumeInitialSearch,
+}: {
   state: ReaderState;
   coverBaseUrl: string | null;
   repoLink: RepositoryDraft | null;
   setRepoLink: (draft: RepositoryDraft | null) => void;
+  initialSearch?: { query: string; seq: number } | null;
+  onConsumeInitialSearch?: () => void;
 }) {
   const { t } = useI18n();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => initialSearch?.query ?? "");
   const [section, setSection] = useState<ExtensionSection>("ALL");
   const [adultFilter, setAdultFilter] = useState<AdultFilter>("ALL");
   const [prefs, updatePrefs] = useDesktopPrefs();
@@ -85,6 +94,15 @@ export function ExtensionsView({ state, coverBaseUrl, repoLink, setRepoLink }: {
   const [repoKey, setRepoKey] = useState("");
   const pending = state.pendingRepository;
   const review = pending && repositoryReview(pending);
+  const consumedSearchSeq = useRef(0);
+  useEffect(() => {
+    if (!initialSearch || initialSearch.seq <= consumedSearchSeq.current) return;
+    consumedSearchSeq.current = initialSearch.seq;
+    setQuery(initialSearch.query);
+    setSection("ALL");
+    setAdultFilter("ALL");
+    onConsumeInitialSearch?.();
+  }, [initialSearch, onConsumeInitialSearch]);
   useEffect(() => {
     if (!repoLink) return;
     setRepoName(repoLink.name);

@@ -149,28 +149,30 @@ export function Sidebar({
         onOpenDownloads={() => onNavigate("DOWNLOADS")}
       />
 
-      {/* Pinned footer: Settings plus the session switches */}
-      <div className={cn("flex pt-3", compact ? "flex-col items-stretch gap-0.5" : "items-center gap-1")}>
-        <div className={compact ? undefined : "min-w-0 flex-1"}>{item("SETTINGS")}</div>
+      {/* Pinned footer: session switches and Settings on the same 34px rhythm */}
+      <div className="mt-2 flex flex-col gap-0.5 border-t border-border/60 pt-2">
         <StatusToggle
           icon={VenetianMask}
           tourId="incognito"
           label={t("nav.incognito")}
           tooltip={state.historyRecording ? t("nav.incognitoOffTooltip") : t("nav.incognitoOnTooltip")}
           on={!state.historyRecording}
+          compact={compact}
           side={tipSide}
           onClick={onToggleIncognito}
         />
         <StatusToggle
           icon={state.offline ? WifiOff : Wifi}
           tourId="offline"
-          label={t("nav.offline")}
+          label={t("settings.offlineMode")}
           tooltip={state.offline ? t("nav.offlineTitle") : t("nav.onlineTitle")}
           on={state.offline}
           tone="warn"
+          compact={compact}
           side={tipSide}
           onClick={() => onSetOffline(!state.offline)}
         />
+        {item("SETTINGS")}
       </div>
     </aside>
   );
@@ -212,7 +214,7 @@ function SidebarIconButton({
   );
 }
 
-/** A session switch (incognito, offline) shown as an icon that lights up while on. */
+/** A session switch (incognito, offline): full labeled row when expanded, icon button when collapsed. */
 function StatusToggle({
   icon: Icon,
   tourId,
@@ -220,6 +222,7 @@ function StatusToggle({
   tooltip,
   on,
   tone = "accent",
+  compact,
   side,
   onClick,
 }: {
@@ -229,6 +232,7 @@ function StatusToggle({
   tooltip: string;
   on: boolean;
   tone?: "accent" | "warn";
+  compact: boolean;
   side: "left" | "right";
   onClick: () => void;
 }) {
@@ -239,22 +243,55 @@ function StatusToggle({
           type="button"
           role="switch"
           aria-checked={on}
-          aria-label={label}
+          aria-label={compact ? label : undefined}
           data-tour={`nav-${tourId}`}
           onClick={onClick}
           className={cn(
-            "flex h-8 min-w-8 items-center justify-center rounded-lg transition-colors",
+            "group flex h-8 w-full shrink-0 items-center rounded-lg text-body transition-colors duration-75",
+            compact ? "justify-center px-0" : "gap-2.5 px-2.5",
             on
               ? tone === "warn"
                 ? "bg-warn-soft text-warn hover:brightness-110"
                 : "bg-accent-soft text-accent hover:brightness-110"
-              : "text-faint hover:bg-highlight hover:text-foreground",
+              : "text-muted-foreground hover:bg-highlight hover:text-foreground",
           )}
         >
-          <Icon className="size-4 stroke-[1.75]" />
+          <Icon
+            className={cn(
+              "size-[17px] shrink-0 stroke-[1.75] transition-colors",
+              on
+                ? tone === "warn"
+                  ? "text-warn"
+                  : "text-accent"
+                : "text-muted-foreground group-hover:text-foreground",
+            )}
+          />
+          {!compact && (
+            <>
+              <span className="flex-1 truncate text-start">{label}</span>
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "inline-flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                  on
+                    ? tone === "warn"
+                      ? "bg-warn"
+                      : "bg-accent"
+                    : "bg-control-border-hover",
+                )}
+              >
+                <span
+                  className={cn(
+                    "block size-3 rounded-full bg-white shadow-sm transition-transform",
+                    on ? "translate-x-3 rtl:-translate-x-3" : "translate-x-0",
+                  )}
+                />
+              </span>
+            </>
+          )}
         </button>
       </TooltipTrigger>
-      <TooltipContent side={side}>{tooltip}</TooltipContent>
+      <TooltipContent side={side}>{compact ? `${label}: ${tooltip}` : tooltip}</TooltipContent>
     </Tooltip>
   );
 }

@@ -32,6 +32,8 @@ export interface BookLocker {
   enabled?: boolean;
   bookBytes?: number;
   limitBytes?: number;
+  /** True while the account is on a trial plan (e.g. trial storage tier). */
+  trial?: boolean;
   maxFileBytes: number;
   /** Every imported book, by novel URL (`epub:sha256:…` or `txt:sha256:…`). */
   files: Record<string, BookLockerFile>;

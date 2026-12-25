@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  EyeOff,
   LayoutGrid,
   Library,
   List,
@@ -314,11 +315,17 @@ export function LibraryView({
   // Close the inline shelf PIN prompt once hidden shelves successfully unlock.
   useEffect(() => {
     if (shelfPinPrompt && state.hiddenShelvesUnlocked) {
+      if (shelfPinPrompt.targetHidden) {
+        showToast(t("library.categoryHiddenUnlocked", { name: shelfPinPrompt.catName }), "info", 5000, {
+          label: t("hidden.lockAction"),
+          onClick: () => void rpc("lockHiddenShelves").catch(() => {}),
+        });
+      }
       setShelfPinPrompt(null);
       setShelfPinInput("");
       setShelfPinConfirm("");
     }
-  }, [shelfPinPrompt, state.hiddenShelvesUnlocked]);
+  }, [shelfPinPrompt, state.hiddenShelvesUnlocked, showToast, t]);
 
   useEffect(() => {
     try {
@@ -663,8 +670,10 @@ export function LibraryView({
             )
           }
           actions={
-            state.library.length > 0 && (
+            (state.library.length > 0 || hiddenShelves.available) && (
               <>
+                {state.library.length > 0 && (
+                  <>
                 {/* The tour's "Filter & sort" step covers both controls. */}
                 <span data-tour="library-filter" className="inline-flex items-center gap-1.5">
                 <DropdownMenu>
@@ -820,6 +829,23 @@ export function LibraryView({
                     }
                   />
                 </span>
+                  </>
+                )}
+                {hiddenShelves.available && (
+                  <IconButton
+                    label={hiddenShelves.label}
+                    disabled={state.busy}
+                    data-hidden-lock={state.hiddenShelvesUnlocked ? "unlocked" : "locked"}
+                    onClick={hiddenShelves.toggle}
+                    className={
+                      state.hiddenShelvesUnlocked
+                        ? "bg-accent-soft text-accent hover:bg-accent-soft hover:brightness-110"
+                        : undefined
+                    }
+                  >
+                    <hiddenShelves.Icon />
+                  </IconButton>
+                )}
               </>
             )
           }
@@ -853,12 +879,6 @@ export function LibraryView({
                       {t("library.statistics")}
                     </DropdownMenuItem>
                   </>
-                )}
-                {hiddenShelves.available && (
-                  <DropdownMenuItem disabled={state.busy} onSelect={hiddenShelves.toggle}>
-                    <hiddenShelves.Icon />
-                    {hiddenShelves.label}
-                  </DropdownMenuItem>
                 )}
                 {state.library.length > 0 && (
                   <>
@@ -940,6 +960,7 @@ export function LibraryView({
                       : (state.categories.find((c) => c.id === tab)?.name ?? "")
                 }
                 count={tabCount(tab)}
+                hidden={typeof tab === "number" && hiddenCategories.has(tab)}
                 active={activeCategory === tab}
                 onClick={() => setActiveCategory(tab)}
               />
@@ -1525,11 +1546,13 @@ function ListFact({ icon: Icon, label, value, className }: { icon: typeof Star; 
 function CategoryTab({
   label,
   count,
+  hidden = false,
   active,
   onClick,
 }: {
   label: string;
   count: number;
+  hidden?: boolean;
   active: boolean;
   onClick: () => void;
 }) {
@@ -1540,6 +1563,7 @@ function CategoryTab({
       onClick={onClick}
       className="inline-flex h-8 shrink-0 cursor-default items-center gap-1.5 rounded-control px-3 text-meta font-medium text-muted-foreground transition-colors hover:bg-highlight hover:text-foreground aria-pressed:bg-selected aria-pressed:text-foreground"
     >
+      {hidden && <EyeOff aria-hidden className="size-3 shrink-0 text-faint" />}
       <span dir="auto">{label}</span>
       <span className="text-faint tabular-nums">{formatCount(count)}</span>
     </button>

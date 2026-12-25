@@ -58,3 +58,41 @@ test("active section omits aria-current and keeps hover styling when in a sub-vi
   assert.match(subView, /\bbg-highlight\b/);
   assert.match(subView, /\bhover:bg-selected\b/);
 });
+
+test("Sidebar renders labeled Incognito and Offline switches when expanded, icon switches when collapsed, and Privacy has Incognito", async (t) => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+  t.after(() => server.close());
+  const { Sidebar } = await server.ssrLoadModule("/src/components/Sidebar.tsx");
+  const { PrivacySection } = await server.ssrLoadModule("/src/components/SystemSettings.tsx");
+  const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
+  const { I18nProvider } = await server.ssrLoadModule("/src/i18n");
+
+  const state = {
+    incognito: true,
+    offline: false,
+    updates: [], updateIssues: [], library: [], history: [], extensionRows: [],
+    globalSearch: { query: "", pending: 0, skipped: 0, languages: [], results: [] },
+  };
+
+  const expandedHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
+    h(Sidebar, { state, compact: false, appUpdate: {}, activeSection: "LIBRARY" }))));
+  const expandedIncog = expandedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
+  assert.match(expandedIncog, /role="switch"/);
+  assert.match(expandedIncog, /aria-checked="true"/);
+  assert.ok(expandedIncog.includes(">Incognito<"), "expanded sidebar should display visible Incognito label");
+  const expandedOffline = expandedHtml.match(/<button[^>]*data-tour="nav-offline".*?<\/button>/s)[0];
+  assert.match(expandedOffline, /role="switch"/);
+  assert.match(expandedOffline, /aria-checked="false"/);
+  assert.ok(expandedOffline.includes(">Offline mode<"), "expanded sidebar should display visible Offline mode label");
+
+  const collapsedHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
+    h(Sidebar, { state, compact: true, appUpdate: {}, activeSection: "LIBRARY" }))));
+  const collapsedIncog = collapsedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
+  assert.match(collapsedIncog, /role="switch"/);
+  assert.match(collapsedIncog, /aria-label="Incognito"/);
+
+  const privacyHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
+    h(PrivacySection, { state }))));
+  assert.ok(privacyHtml.includes("Incognito"));
+  assert.ok(privacyHtml.includes("Pause reading and browsing history for this session."));
+});

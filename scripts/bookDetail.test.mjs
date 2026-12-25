@@ -168,3 +168,108 @@ test("importing a file that is in the library already says so and offers to open
     for (const key of ["library.alreadyAdded", "library.progressKept", "bookLocker.openFile"]) assert.ok(catalog[key]?.trim(), `${file}: ${key}`);
   }
 });
+
+test("missing source offers direct Install when available in catalog, and pre-filters Extensions search", async (t) => {
+  const { createElement: h } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createServer } = await import("vite");
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { BookDetailView } = await server.ssrLoadModule("/src/views/BookDetailView.tsx");
+  const { ExtensionsView } = await server.ssrLoadModule("/src/views/ExtensionsView.tsx");
+  const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
+  const { I18nProvider } = await server.ssrLoadModule("/src/i18n");
+
+  const baseState = {
+    view: "BOOK",
+    busy: false,
+    offline: false,
+    sources: [],
+    knownSourceNames: { "42": "Royal Road" },
+    bookSourceName: "Royal Road",
+    library: [],
+    categories: [],
+    updates: [],
+    updateIssues: [],
+    history: [],
+    extensionRows: [
+      {
+        pkg: "io.grimoire.ext.royalroad",
+        sourceId: "42",
+        name: "Royal Road",
+        lang: "en",
+        repository: "official",
+        availableVersion: "1.2.0",
+        status: "AVAILABLE",
+        adult: false,
+      },
+      {
+        pkg: "io.grimoire.ext.scribble",
+        sourceId: "43",
+        name: "Scribble Hub",
+        lang: "en",
+        repository: "official",
+        availableVersion: "1.0.0",
+        status: "AVAILABLE",
+        adult: false,
+      },
+    ],
+    extensionInstalls: [],
+    repositories: [{ repository: "official", enabled: true, refreshed: true, builtin: true, trusted: true, indexUrl: "https://example.invalid" }],
+    contentLanguages: [],
+    globalSearch: { query: "", pending: 0, skipped: 0, languages: [], results: [] },
+    chapterListing: { "42:/fiction/1": { loading: false, empty: false, unsupported: false, sourceName: "Royal Road" } },
+    book: {
+      sourceId: "42",
+      novelUrl: "/fiction/1",
+      title: "Synced Fiction",
+      genres: [],
+      novel: { title: "Synced Fiction", genres: [] },
+      sourceNovel: { title: "Synced Fiction", genres: [] },
+      overrides: {},
+      inLibrary: true,
+      started: false,
+      chapterSortOrder: "NUMBER_ASC",
+      readChapters: [],
+      totalChapters: 0,
+      readCount: 0,
+      unreadCount: 0,
+      downloadedCount: 0,
+      lockedCount: 0,
+      chapters: [],
+    },
+  };
+
+  const plain = (html) => html.replace(/[\u2066\u2069]/g, "");
+  const withCatalog = plain(renderToStaticMarkup(
+    h(I18nProvider, null, h(UiProviders, null, h(BookDetailView, { state: baseState, onOpenExtensions: () => {} }))),
+  ));
+  assert.ok(withCatalog.includes("Royal Road isn&#x27;t installed"));
+  assert.ok(withCatalog.includes("Install Royal Road"));
+  assert.ok(withCatalog.includes("Open Extensions"));
+
+  const withoutCatalog = plain(renderToStaticMarkup(
+    h(I18nProvider, null, h(UiProviders, null, h(BookDetailView, { state: { ...baseState, extensionRows: [] }, onOpenExtensions: () => {} }))),
+  ));
+  assert.ok(withoutCatalog.includes("Royal Road isn&#x27;t installed"));
+  assert.ok(!withoutCatalog.includes("Install Royal Road"));
+  assert.ok(withoutCatalog.includes("Open Extensions"));
+
+  const prefilteredExt = renderToStaticMarkup(
+    h(I18nProvider, null, h(UiProviders, null,
+      h(ExtensionsView, { state: { ...baseState, view: "EXTENSIONS" }, initialSearch: { query: "Royal Road", seq: 1 } }))),
+  );
+  assert.match(prefilteredExt, /value="Royal Road"/);
+  assert.ok(prefilteredExt.includes("Royal Road"));
+  assert.ok(!prefilteredExt.includes("Scribble Hub"));
+
+  const normalExt = renderToStaticMarkup(
+    h(I18nProvider, null, h(UiProviders, null,
+      h(ExtensionsView, { state: { ...baseState, view: "EXTENSIONS" }, initialSearch: null }))),
+  );
+  assert.ok(normalExt.includes("Royal Road"));
+  assert.ok(normalExt.includes("Scribble Hub"));
+});

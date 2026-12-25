@@ -390,5 +390,12 @@
   "library.confirmPinAria": "确认隐藏分类 PIN",
   "library.pinAria": "隐藏分类 PIN",
   "library.setPinToHide": "设置隐藏分类 PIN 以隐藏“{name}”",
-  "library.noneUncategorized": "未分类"
+  "library.noneUncategorized": "未分类",
+  "privacy.incognitoHint": "在本次会话期间暂停记录阅读与浏览历史。",
+  "hidden.lockAction": "锁定",
+  "bookLocker.usageTrial": "已用 {used}，共 {limit}（试用）",
+  "library.categoryHiddenUnlocked": "“{name}”已隐藏。完成后请使用锁定按钮。",
+  "chapterList.sourceInstallBody": "安装它以加载章节。在其他设备上读过的章节加载后会显示为已读。",
+  "chapterList.installSource": "安装 {source}",
+  "chapterList.installingSource": "正在安装 {source}…"
 }

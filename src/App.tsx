@@ -22,6 +22,7 @@ import { useTaskLogRecorder } from "./utils/taskLog";
 import { answerFlush, FLUSH_EVENT, type FlushRequest } from "./utils/closing";
 import { flushReaderBeforeNavigate } from "./utils/readerFlush";
 import { createUserActivity, watchUserActivity } from "./utils/userActivity";
+import { handleGlobalContextMenu } from "./utils/contextMenu";
 import { READER_WIDTH_PX, readDesktopPrefs, useDesktopPrefs } from "./utils/desktopPrefs";
 import { platform } from "./utils/platform";
 import { windowDragProps } from "./utils/windowDrag";
@@ -76,6 +77,7 @@ function AppShell() {
   const { t } = useI18n();
   const [state, setState] = useState<ReaderState | null>(null);
   const [repoLink, setRepoLink] = useState<RepositoryDraft | null>(null);
+  const [extensionsSearch, setExtensionsSearch] = useState<{ query: string; seq: number } | null>(null);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
     section: SettingsSectionId;
     seq: number;
@@ -84,6 +86,7 @@ function AppShell() {
   const [pendingImport, setPendingImport] = useState<PendingBookImport | null>(null);
   const [overlayOpen, setOverlayOpen] = useState(false);
   const settingsSectionSeqRef = useRef(0);
+  const extensionsSearchSeqRef = useRef(0);
   const ready = state !== null;
   // The window closes or hides: what was read last is saved first.
   useEffect(() => {
@@ -105,6 +108,7 @@ function AppShell() {
       if (!draft || !active) return;
       await flushReaderBeforeNavigate();
       await rpc("cancelRepository");
+      setExtensionsSearch(null);
       setRepoLink(draft);
       await rpc("showExtensions");
     };
@@ -345,6 +349,7 @@ function AppShell() {
         };
         const method = methodMap[navTarget];
         if (method) {
+          setExtensionsSearch(null);
           void (async () => {
             await flushIfReading();
             await rpc(method);
@@ -406,6 +411,14 @@ function AppShell() {
   useEffect(() => {
     const activity = createUserActivity({ send: () => void rpc("userActive").catch(() => {}) });
     return watchUserActivity(window, activity);
+  }, []);
+
+  // Suppress WebKit's native Back/Reload menu on non-editable UI chrome and dialog backdrops while
+  // preserving custom app menus, text inputs, and active text selections.
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => handleGlobalContextMenu(e);
+    document.addEventListener("contextmenu", onContextMenu);
+    return () => document.removeEventListener("contextmenu", onContextMenu);
   }, []);
 
   // Track OS dark mode changes.
@@ -594,6 +607,7 @@ function AppShell() {
       const numbered = navViewForDigit(e.key, navOptionsRef.current);
       if (numbered && (e.ctrlKey || e.metaKey) && !e.altKey && !hasOpenOverlay) {
         e.preventDefault();
+        setExtensionsSearch(null);
         if (view === "READER") flushReaderBeforeNavigate();
         void rpc(NAV_VIEWS[numbered].method).catch(() => {});
         return;
@@ -749,7 +763,14 @@ function AppShell() {
   const navigate = (view: ViewName) => {
     const target = resolveVisibleView(view, desktopPrefs.showNovelUpdates);
     if (target === "BOOK" || target === "READER") return;
+    setExtensionsSearch(null);
     void rpc(NAV_VIEWS[target].method).catch(() => {});
+  };
+
+  const openExtensions = (query?: string) => {
+    const trimmed = query?.trim() ?? "";
+    setExtensionsSearch(trimmed ? { query: trimmed, seq: ++extensionsSearchSeqRef.current } : null);
+    void rpc("showExtensions").catch(() => {});
   };
 
   const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
@@ -849,12 +870,21 @@ function AppShell() {
                 <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
               )}
               {state.view === "BOOK" && (
-                <BookDetailView state={state} coverBaseUrl={coverBaseUrl} />
+                <BookDetailView state={state} coverBaseUrl={coverBaseUrl} onOpenExtensions={openExtensions} />
               )}
               {state.view === "HISTORY" && (
                 <HistoryView state={state} coverBaseUrl={coverBaseUrl} />
               )}
-              {state.view === "EXTENSIONS" && <ExtensionsView state={state} coverBaseUrl={coverBaseUrl} repoLink={repoLink} setRepoLink={setRepoLink} />}
+              {state.view === "EXTENSIONS" && (
+                <ExtensionsView
+                  state={state}
+                  coverBaseUrl={coverBaseUrl}
+                  repoLink={repoLink}
+                  setRepoLink={setRepoLink}
+                  initialSearch={extensionsSearch}
+                  onConsumeInitialSearch={() => setExtensionsSearch(null)}
+                />
+              )}
               {state.view === "NOVEL_UPDATES" && desktopPrefs.showNovelUpdates && (
                 <NovelUpdatesView state={state} coverBaseUrl={coverBaseUrl} />
               )}

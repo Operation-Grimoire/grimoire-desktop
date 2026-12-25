@@ -403,5 +403,12 @@
   "library.confirmPinAria": "Gizli kategoriler PIN’ini onayla",
   "library.pinAria": "Gizli kategoriler PIN’i",
   "library.setPinToHide": "“{name}” kategorisini gizlemek için gizli kategoriler PIN’i belirleyin",
-  "library.noneUncategorized": "Kategorisiz"
+  "library.noneUncategorized": "Kategorisiz",
+  "privacy.incognitoHint": "Bu oturum için okuma ve göz atma geçmişini duraklatır.",
+  "hidden.lockAction": "Kilitle",
+  "bookLocker.usageTrial": "{used} / {limit} (Deneme)",
+  "library.categoryHiddenUnlocked": "“{name}” gizlendi. İşiniz bittiğinde kilitle düğmesini kullanın.",
+  "chapterList.sourceInstallBody": "Bölümleri yüklemek için kaynağı yükleyin. Diğer cihazlarda okuduğunuz bölümler yüklendiğinde okundu olarak görünür.",
+  "chapterList.installSource": "{source} yükle",
+  "chapterList.installingSource": "{source} yükleniyor…"
 }

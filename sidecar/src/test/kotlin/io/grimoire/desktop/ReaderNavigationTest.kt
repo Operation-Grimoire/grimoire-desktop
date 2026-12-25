@@ -152,6 +152,100 @@ class ReaderNavigationTest {
     }
 
     @Test
+    fun hasReadableContentAcceptsTextOrImageAndRejectsBlankOrSeparatorOnly() {
+        assertTrue(hasReadableContent(listOf(NovelPage(0, PageContent.Text("Hello")))))
+        assertTrue(hasReadableContent(listOf(NovelPage(0, PageContent.Image("https://example.test/plate.png")))))
+        assertTrue(hasReadableContent(listOf(NovelPage(0, PageContent.Separator()), NovelPage(1, PageContent.Image("https://example.test/plate.png")))))
+        assertFalse(hasReadableContent(emptyList()))
+        assertFalse(hasReadableContent(listOf(NovelPage(0, PageContent.Text("   \n\t  ")))))
+        assertFalse(hasReadableContent(listOf(NovelPage(0, PageContent.Separator()))))
+        assertFalse(hasReadableContent(listOf(NovelPage(0, PageContent.Image("   ")))))
+    }
+
+    @Test
+    fun failedAndEmptyChapterLoadsNeverUpdateContinueHistoryOrSyncOutbox() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val database = DesktopSyncDatabase(library)
+            val mirror = DesktopLibraryMirror(java.util.Random(1))
+            database.transaction {
+                LibraryAccount(it).claim("owner")
+                mirror.install(it)
+            }
+            val chapters = (1..6).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+            library.remember(key, Novel(key.url, "Story", Language.EN, initialized = true), chapters)
+            library.favorite(key, true)
+            library.setHistoryRecording(true)
+            val ch1Key = ChapterKey(key, "/c/1")
+            val payload = encodeChapterContent((0..2).map { NovelPage(it, PageContent.Text("Paragraph $it of chapter 1")) })
+            library.commit(checkNotNull(library.claim(ch1Key) {}), PreparedDownload(payload, downloadDigest(payload), 15)) {}
+
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
+            try {
+                model.load(fixture(temp.newFolder().toPath()))
+                model.await { !it.busy && it.sources.isNotEmpty() }
+                model.openSaved(checkNotNull(library.book(key)))
+                model.await { it.view == View.BOOK && !it.busy }
+
+                // Establish chapter 1 as the valid Continue / resume / history place.
+                model.settle { read(chapters[0]) }
+                model.position(ch1Key, paragraph = 1, offset = 12, observed = model.state.value.projection!!, progress = 0.4)
+                model.flushPosition()
+                model.back()
+                model.await { it.view == View.BOOK && !it.busy }
+
+                val baselineBook = checkNotNull(library.book(key))
+                assertEquals("/c/1", baselineBook.resumeChapterUrl)
+                assertEquals("/c/1", baselineBook.continueChapter()?.url)
+                val baselineLastReadAt = baselineBook.lastReadAt
+                assertTrue(baselineLastReadAt > 0L)
+                assertEquals(listOf("/c/1"), library.openedHistory().map { it.chapter.key.url })
+                // Clear already-queued sync_changes from opening ch1 so any stray write on failure stands out cleanly.
+                LibraryRows(library).exec("DELETE FROM sync_changes")
+
+                // Try failing loads via BOTH direct open (fromContinue = false) and Continue open (fromContinue = true):
+                // - /c/3: HTTP 503 network/server error
+                // - /c/4: Cloudflare challenge exception
+                // - /c/5: blank text + separator only ("The chapter has no readable content")
+                for (chapterIndex in listOf(2, 3, 4)) {
+                    for (fromContinue in listOf(false, true)) {
+                        val after = model.settle { read(chapters[chapterIndex], fromContinue = fromContinue) }
+                        assertEquals("failed load must stay on BookDetail", View.BOOK, after.view)
+                        assertTrue("failed load should surface an error", !after.error.isNullOrBlank())
+
+                        val bookAfter = checkNotNull(library.book(key))
+                        assertEquals("resumeChapterUrl untouched on failure", "/c/1", bookAfter.resumeChapterUrl)
+                        assertEquals("continueChapter untouched on failure", "/c/1", bookAfter.continueChapter()?.url)
+                        assertEquals("lastReadAt untouched on failure", baselineLastReadAt, bookAfter.lastReadAt)
+                        assertEquals("reading history untouched on failure", listOf("/c/1"), library.openedHistory().map { it.chapter.key.url })
+                        assertNull("no checkpoint written for failed chapter", library.chapterProgress(ChapterKey(key, chapters[chapterIndex].url)))
+                        assertEquals(
+                            "sync_changes must receive no resume/chapter write for failed chapter",
+                            0L,
+                            LibraryRows(library).long("SELECT COUNT(*) FROM sync_changes"),
+                        )
+                    }
+                }
+
+                // An illustration-only chapter (/c/6, image with no prose) STILL loads and records history, Continue, and sync!
+                val imageChapter = model.settle { read(chapters[5]) }
+                assertNull(imageChapter.error)
+                assertEquals(View.READER, imageChapter.view)
+                assertEquals("/c/6", imageChapter.chapter?.url)
+                val bookAfterImage = checkNotNull(library.book(key))
+                assertEquals("/c/6", bookAfterImage.resumeChapterUrl)
+                assertEquals("/c/6", bookAfterImage.continueChapter()?.url)
+                assertEquals("/c/6", library.openedHistory().first().chapter.key.url)
+                assertTrue(
+                    "sync_changes should record resume after readable illustration chapter loads",
+                    (LibraryRows(library).long("SELECT COUNT(*) FROM sync_changes") ?: 0L) > 0L,
+                )
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun sidebarNavigationFromBookDetailQueuesWhileBusyAndLatestClickWins() = runBlocking {
         val gate = arrayOf(java.util.concurrent.CountDownLatch(1), java.util.concurrent.CountDownLatch(1))
         System.getProperties()[NAV_GATE] = gate
@@ -258,12 +352,20 @@ private fun gatedFixture(directory: Path): Path = sourceFixtureManifest(director
 
 private const val PKG = "io.grimoire.extension.navigationfixture"
 
-/** Serves every chapter but the third, which fails as a server error does. */
+/**
+ * Serves chapters with distinct outcomes:
+ * - /c/3 throws HTTP 503
+ * - /c/4 throws CloudflareException
+ * - /c/5 returns only blank text and a separator (no readable content)
+ * - /c/6 returns an illustration-only page (image with no text)
+ * - all others return normal text
+ */
 private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "NavigationSource", """
     package $PKG;
     import java.util.List;
     import io.grimoire.api.model.lang.Language;
     import io.grimoire.api.model.novel.*;
+    import io.grimoire.api.network.CloudflareException;
     import io.grimoire.api.source.SourceInfo;
     import io.grimoire.api.source.web.PageListSource;
     import kotlin.coroutines.Continuation;
@@ -275,6 +377,9 @@ private fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PK
         public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
         public Object getPageList(Chapter chapter, Continuation<? super List<NovelPage>> completion) {
             if (chapter.getUrl().equals("/c/3")) throw new IllegalStateException("HTTP 503");
+            if (chapter.getUrl().equals("/c/4")) throw new RuntimeException("Blocked", new CloudflareException("https://example.test/c/4"));
+            if (chapter.getUrl().equals("/c/5")) return List.of(new NovelPage(0, new PageContent.Text("   ")), new NovelPage(1, new PageContent.Separator()));
+            if (chapter.getUrl().equals("/c/6")) return List.of(new NovelPage(0, new PageContent.Image("https://example.test/plate.png")));
             return List.of(new NovelPage(0, new PageContent.Text("Text of " + chapter.getName())));
         }
     }

@@ -300,6 +300,8 @@ export interface HistoryEntry {
 
 export interface ExtensionRow {
   pkg: string;
+  /** 64-bit source id matching [SavedBook.sourceId]; string because it exceeds JS safe integers. */
+  sourceId?: string;
   name: string;
   lang: string;
   installedVersion: string | null;

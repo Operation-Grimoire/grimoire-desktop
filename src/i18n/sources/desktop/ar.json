@@ -472,5 +472,12 @@
   "library.confirmPinAria": "تأكيد رمز PIN للفئات المخفية",
   "library.pinAria": "رمز PIN للفئات المخفية",
   "library.setPinToHide": "عيّن رمز PIN للفئات المخفية لإخفاء “{name}”",
-  "library.noneUncategorized": "غير مصنف"
+  "library.noneUncategorized": "غير مصنف",
+  "privacy.incognitoHint": "إيقاف تسجيل سجل القراءة والتصفّح مؤقتًا لهذه الجلسة.",
+  "hidden.lockAction": "قفل",
+  "bookLocker.usageTrial": "{used} من {limit} (تجريبي)",
+  "library.categoryHiddenUnlocked": "تم إخفاء «{name}». استخدم زر القفل عندما تنتهي.",
+  "chapterList.sourceInstallBody": "ثبّته لتحميل الفصول. ستظهر الفصول التي قرأتها على أجهزة أخرى كمقروءة بعد تحميلها.",
+  "chapterList.installSource": "تثبيت {source}",
+  "chapterList.installingSource": "جارٍ تثبيت {source}…"
 }

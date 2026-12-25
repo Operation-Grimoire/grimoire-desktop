@@ -390,5 +390,12 @@
   "library.confirmPinAria": "ยืนยัน PIN ของหมวดหมู่ที่ซ่อน",
   "library.pinAria": "PIN ของหมวดหมู่ที่ซ่อน",
   "library.setPinToHide": "ตั้ง PIN สำหรับหมวดหมู่ที่ซ่อนเพื่อซ่อน “{name}”",
-  "library.noneUncategorized": "ไม่มีหมวดหมู่"
+  "library.noneUncategorized": "ไม่มีหมวดหมู่",
+  "privacy.incognitoHint": "หยุดบันทึกประวัติการอ่านและการเรียกดูชั่วคราวสำหรับเซสชันนี้",
+  "hidden.lockAction": "ล็อก",
+  "bookLocker.usageTrial": "{used} จาก {limit} (ทดลองใช้)",
+  "library.categoryHiddenUnlocked": "ซ่อน “{name}” แล้ว ใช้ปุ่มล็อกเมื่อคุณทำเสร็จ",
+  "chapterList.sourceInstallBody": "ติดตั้งเพื่อโหลดตอน ตอนที่คุณอ่านบนอุปกรณ์อื่นจะแสดงว่าอ่านแล้วเมื่อโหลดเสร็จ",
+  "chapterList.installSource": "ติดตั้ง {source}",
+  "chapterList.installingSource": "กำลังติดตั้ง {source}…"
 }

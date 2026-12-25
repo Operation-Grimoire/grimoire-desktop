@@ -1,4 +1,4 @@
-import type { BrowseSource, ChapterListing, UpdateIssue } from "../api/types";
+import type { BrowseSource, ChapterListing, ExtensionRow, UpdateIssue } from "../api/types";
 import type { BookFileStatus } from "./bookLocker";
 import type { MessageKey } from "../i18n/en.ts";
 
@@ -121,4 +121,22 @@ export function shouldRetryAfterBrowser(event: { closed: boolean; error?: string
 export function keptListIssue(issues: UpdateIssue[], book: { sourceId: string; novelUrl: string } | null | undefined): UpdateIssue | null {
   if (!book) return null;
   return issues.find((i) => i.listKept && i.sourceId === book.sourceId && i.novelUrl === book.novelUrl) ?? null;
+}
+
+/**
+ * Returns the catalog extension that can be installed right away for an uninstalled [sourceId],
+ * preferring an `AVAILABLE` row over an `UPDATE` row when multiple match.
+ */
+export function installableExtensionForSource(
+  rows: readonly ExtensionRow[] | null | undefined,
+  sourceId: string,
+): ExtensionRow | null {
+  if (!rows || !sourceId || isImportedBook(sourceId)) return null;
+  let fallback: ExtensionRow | null = null;
+  for (const row of rows) {
+    if (row.sourceId !== sourceId) continue;
+    if (row.status === "AVAILABLE") return row;
+    if (row.status === "UPDATE" && fallback == null) fallback = row;
+  }
+  return fallback;
 }

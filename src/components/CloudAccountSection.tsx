@@ -92,7 +92,10 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           {usage && (
             <SettingRow title={t("bookLocker.title")}>
               <span className="text-body text-muted-foreground tabular-nums">
-                {t("bookLocker.usage", { used: size(usage.used), limit: size(usage.limit) })}
+                {t(account.bookLocker?.trial ? "bookLocker.usageTrial" : "bookLocker.usage", {
+                  used: size(usage.used),
+                  limit: size(usage.limit),
+                })}
               </span>
             </SettingRow>
           )}
