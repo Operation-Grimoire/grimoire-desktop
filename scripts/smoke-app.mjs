@@ -231,12 +231,13 @@ async function runSmoke(targetArg) {
     }
   }
 
+  let app = null;
   let java = null;
   let ready = false;
   let failure = null;
 
   try {
-    const app = spawn(target, [], {
+    app = spawn(target, [], {
       env: childEnv,
       detached: process.platform !== "win32",
       stdio: ["ignore", "inherit", "pipe"],
@@ -286,6 +287,7 @@ async function runSmoke(targetArg) {
     for (let i = 0; i < 6 && !failure; i++) await sleep(500);
 
     await stopProcessTree(app);
+    app = null;
 
     if (!failure) {
       let runtimeRoot;
@@ -329,6 +331,9 @@ async function runSmoke(targetArg) {
       }
     }
   } finally {
+    if (app) {
+      await stopProcessTree(app);
+    }
     try {
       rmSync(smokeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
     } catch (err) {

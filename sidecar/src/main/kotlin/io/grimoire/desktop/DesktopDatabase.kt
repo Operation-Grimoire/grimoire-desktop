@@ -108,6 +108,12 @@ internal class DesktopDatabase(
                 if (oldVersion < 18L) migrateToChapterProgress(connection)
                 // SQL19: what the user marked read or unread by a command, and places held back from an open chapter.
                 if (oldVersion < 19L) DesktopSyncSchema.create(connection)
+                // SQL22: new libraries start with Incognito off (history recording on). Existing libraries
+                // without a record_opened_history row ran under the previous default (Incognito on);
+                // preserve that choice on upgrade instead of silently turning recording and sync on.
+                if (oldVersion < 22L) {
+                    connection.execute("INSERT OR IGNORE INTO settings VALUES('record_opened_history','0')")
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -213,6 +219,9 @@ internal class DesktopDatabase(
                 createSyncTables(db)
                 db.execute(CREATE_SOURCE_PREFERENCES)
                 db.execute("INSERT INTO settings VALUES('id',?),('phase','imported')", UUID.randomUUID().toString())
+                if (manifest != null) {
+                    db.execute("INSERT OR IGNORE INTO settings VALUES('record_opened_history','0')")
+                }
                 books.forEach { book -> db.putBook(book) }
                 // Keep only one chapter payload alive, even for libraries larger than the JVM heap.
                 books.forEach { book -> book.downloaded.forEach { url ->
@@ -379,7 +388,7 @@ internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_place
     PRIMARY KEY(source_id,novel_url,chapter_url),
     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
 
-private const val DESKTOP_SCHEMA_VERSION = 21L
+private const val DESKTOP_SCHEMA_VERSION = 22L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

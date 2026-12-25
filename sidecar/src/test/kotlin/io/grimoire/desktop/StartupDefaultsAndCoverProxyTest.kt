@@ -18,6 +18,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Paths
+import java.sql.DriverManager
 import java.util.Random
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,6 +45,7 @@ class StartupDefaultsAndCoverProxyTest {
         val exe = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
         val javaBin = javaHome.resolve("bin").resolve(exe).toString()
         val cacheDir = temp.newFolder("ipv6-probe-cache").toPath().toAbsolutePath().toString()
+        val outputFile = temp.newFile("ipv6-probe.log")
         val process = ProcessBuilder(
             javaBin,
             "-Djava.awt.headless=true",
@@ -52,9 +54,14 @@ class StartupDefaultsAndCoverProxyTest {
             System.getProperty("java.class.path"),
             CoverProxyIpv6Probe::class.java.name,
             cacheDir,
-        ).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertTrue("Probe did not finish in time:\n$output", process.waitFor(30, TimeUnit.SECONDS))
+        ).redirectErrorStream(true).redirectOutput(outputFile).start()
+        val finished = process.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+        val output = outputFile.readText()
+        assertTrue("Probe did not finish in time:\n$output", finished)
         assertEquals("CoverProxyServer probe failed with preferIPv6Addresses=system:\n$output", 0, process.exitValue())
     }
 
@@ -85,6 +92,34 @@ class StartupDefaultsAndCoverProxyTest {
         // Reopen: explicit Incognito OFF ("1") must persist.
         LocalLibrary(dir).use { library ->
             assertTrue(library.historyRecording())
+        }
+    }
+
+    @Test
+    fun upgradingPreV22LibraryPreservesExistingIncognitoDefault() {
+        // Upgraded pre-v22 library that never wrote record_opened_history ran with Incognito ON.
+        val untouchedDir = temp.newFolder("upgraded-default-incognito").toPath()
+        LocalLibrary(untouchedDir).use { }
+        DriverManager.getConnection("jdbc:sqlite:${untouchedDir.resolve("library.sqlite")}").use { db ->
+            db.execute("DELETE FROM settings WHERE name='record_opened_history'")
+            db.execute("PRAGMA user_version=21")
+        }
+        LocalLibrary(untouchedDir).use { library ->
+            assertFalse("Upgraded pre-v22 library without a row must keep Incognito ON", library.historyRecording())
+            assertEquals(22L, library.extensionRead { it.query("PRAGMA user_version") { r -> r.getLong(1) }.single() })
+        }
+
+        // Upgraded pre-v22 library that explicitly enabled recording ("1") keeps recording ON.
+        val optedInDir = temp.newFolder("upgraded-opted-in").toPath()
+        LocalLibrary(optedInDir).use { library ->
+            library.setHistoryRecording(true)
+        }
+        DriverManager.getConnection("jdbc:sqlite:${optedInDir.resolve("library.sqlite")}").use { db ->
+            db.execute("PRAGMA user_version=21")
+        }
+        LocalLibrary(optedInDir).use { library ->
+            assertTrue("Upgraded pre-v22 library with '1' must keep recording ON", library.historyRecording())
+            assertEquals(22L, library.extensionRead { it.query("PRAGMA user_version") { r -> r.getLong(1) }.single() })
         }
     }
 
