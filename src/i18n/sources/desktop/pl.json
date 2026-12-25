@@ -187,6 +187,7 @@
   "cloud.denied": "Odmowa dostępu.",
   "cloud.limited": "Zbyt wiele prób. Spróbuj później.",
   "cloud.unavailable": "Usługa logowania jest niedostępna. Spróbuj później.",
+  "cloud.introFindLater": "Znajdziesz to zawsze w: {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "W Twoim Book Locker",
   "bookLocker.download": "Pobierz z chmury",

@@ -180,6 +180,7 @@
   "cloud.denied": "Accès refusé.",
   "cloud.limited": "Trop de tentatives. Réessayez plus tard.",
   "cloud.unavailable": "Service de connexion indisponible. Réessayez plus tard.",
+  "cloud.introFindLater": "Retrouvez ceci à tout moment dans {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Dans votre Book Locker",
   "bookLocker.download": "Télécharger depuis le cloud",

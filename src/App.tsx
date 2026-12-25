@@ -29,16 +29,25 @@ import { windowDragProps } from "./utils/windowDrag";
 import { NAV_VIEWS, navViewForDigit } from "./utils/navOrder";
 import { applyTheme, isDark, readStartupTheme, saveStartupTheme } from "./utils/startupTheme";
 import { resolveVisibleView } from "./utils/novelUpdates";
-import { readAloud, useReadAloudSync } from "./utils/readAloudRuntime";
+import { readAloud, useReadAloud, useReadAloudSync } from "./utils/readAloudRuntime";
+import { cloudError } from "./utils/cloudAccount";
+import {
+  CLOUD_INTRO_SETTLE_MS,
+  cloudAccountGate,
+  hasBlockingOverlay,
+  isReadAloudBlocking,
+  shouldShowCloudIntro,
+} from "./utils/cloudIntroPolicy";
 import { useI18n } from "./i18n";
 import { AppLogo } from "./components/AppLogo";
 import { AppUpdateButton } from "./components/AppUpdateButton";
+import { CloudIntroDialog } from "./components/CloudIntroDialog";
 import { CoverRetryProvider } from "./components/CoverImage";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
 import { Sidebar } from "./components/Sidebar";
 import { Disclosure } from "./components/Disclosure";
-import { ToastSlot, toastCard } from "./components/Toast";
+import { ToastSlot, toastCard, useToast } from "./components/Toast";
 import { useUntakenError } from "./utils/inlineError";
 import { MacTitleBar, WindowDragBar, WindowFrame } from "./components/WindowControls";
 import { ShortcutsModal } from "./components/ShortcutsModal";
@@ -75,8 +84,23 @@ export default function App() {
 
 function AppShell() {
   const { t } = useI18n();
+  const { showToast } = useToast();
   const [state, setState] = useState<ReaderState | null>(null);
   const [repoLink, setRepoLink] = useState<RepositoryDraft | null>(null);
+  const [quietLaunch, setQuietLaunch] = useState<boolean | null>(null);
+  const [navigatorOnline, setNavigatorOnline] = useState(() =>
+    typeof navigator === "undefined" ? true : navigator.onLine,
+  );
+  const [tourActive, setTourActive] = useState(false);
+  const [welcomeShownThisSession, setWelcomeShownThisSession] = useState(false);
+  const [leftLandingBeforeShow, setLeftLandingBeforeShow] = useState(false);
+  const [blockingOverlayOpen, setBlockingOverlayOpen] = useState(false);
+  const [cloudIntroVisible, setCloudIntroVisible] = useState(false);
+  const [cloudIntroSignIn, setCloudIntroSignIn] = useState<
+    { phase: "starting"; priorError: string | undefined } | { phase: "signingIn" } | null
+  >(null);
+  const cloudIntroDecidedRef = useRef(false);
+  const readAloudSnap = useReadAloud();
   const [extensionsSearch, setExtensionsSearch] = useState<{ query: string; seq: number } | null>(null);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
     section: SettingsSectionId;
@@ -715,9 +739,207 @@ function AppShell() {
     }
   };
 
-  const windowBorderClass = platform === "macos" ? "" : "border border-border";
+  // Track browser online/offline changes for one-time Cloud intro gating.
+  useEffect(() => {
+    const onOnline = () => setNavigatorOnline(true);
+    const onOffline = () => setNavigatorOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  // Determine whether this session started quietly (no deep link or file argument).
+  useEffect(() => {
+    if (!ready) return;
+    let active = true;
+    const interrupt = () => {
+      if (active) setQuietLaunch(false);
+    };
+    const subInterrupted = listen("launch-interrupted", interrupt);
+    const subRepoLink = listen("repo-link-ready", interrupt);
+    void Promise.all([subInterrupted, subRepoLink])
+      .then(() => invoke<boolean>("is_quiet_launch"))
+      .then((quiet) => {
+        if (active) setQuietLaunch((prev) => (prev === false ? false : Boolean(quiet)));
+      })
+      .catch(() => {
+        if (active) setQuietLaunch(false);
+      });
+    return () => {
+      active = false;
+      void subInterrupted.then((stop) => stop()).catch(() => {});
+      void subRepoLink.then((stop) => stop()).catch(() => {});
+    };
+  }, [ready]);
 
   const fatalError = startupError || (!state ? engineExited : null);
+  // The browser check card already explains the failure it came from.
+  const challengeError = Boolean(state?.error && state.error === state.browserChallenge?.error);
+  const activeError = (challengeError ? null : untakenError) || rpcError;
+
+  const welcomeModalOpen = Boolean(
+    state &&
+      !desktopPrefs.onboardingDismissed &&
+      !showShortcuts &&
+      state.view === "LIBRARY" &&
+      !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked) &&
+      state.library.length === 0 &&
+      state.history.length === 0 &&
+      !state.backupPreview &&
+      !state.bookImportPreview,
+  );
+
+  // Never stack the Cloud intro popup on top of or immediately after first-run Welcome setup.
+  useEffect(() => {
+    if (welcomeModalOpen && !welcomeShownThisSession) {
+      setWelcomeShownThisSession(true);
+    }
+  }, [welcomeModalOpen, welcomeShownThisSession]);
+
+  // Only show during a quiet start on Library; leaving Library defers to the next quiet start.
+  useEffect(() => {
+    if (!state || cloudIntroVisible || cloudIntroDecidedRef.current) return;
+    if (state.view !== "LIBRARY") {
+      setLeftLandingBeforeShow(true);
+    }
+  }, [state?.view, cloudIntroVisible]);
+
+  // Watch DOM overlays across all platforms while the one-time Cloud intro is still pending.
+  const watchCloudIntroOverlays =
+    ready && !cloudIntroVisible && !desktopPrefs.cloudIntroSeen && !cloudIntroDecidedRef.current;
+  useEffect(() => {
+    if (!watchCloudIntroOverlays || typeof MutationObserver === "undefined") {
+      setBlockingOverlayOpen(false);
+      return;
+    }
+    const sync = () => setBlockingOverlayOpen(hasBlockingOverlay(document));
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open", "role", "data-slot", "data-guided-tour"],
+    });
+    return () => observer.disconnect();
+  }, [watchCloudIntroOverlays]);
+
+  const otherModalOpen = Boolean(
+    blockingOverlayOpen ||
+      showShortcuts ||
+      state?.sourceSettings ||
+      state?.backupPreview ||
+      state?.bookImportPreview ||
+      state?.pendingRepository ||
+      state?.migration ||
+      state?.quickView ||
+      state?.cloud?.accountMismatch ||
+      repoLink ||
+      pendingImport,
+  );
+  const cloudIntroErrorVisible = Boolean(
+    fatalError || engineExited || restarting || activeError || state?.browserChallenge,
+  );
+  const cloudIntroEligible = Boolean(
+    state &&
+      shouldShowCloudIntro({
+        ...cloudAccountGate(state.cloud),
+        alreadySeen: desktopPrefs.cloudIntroSeen,
+        welcomeActiveOrShown: welcomeModalOpen || welcomeShownThisSession,
+        isOnLandingScreen: state.view === "LIBRARY",
+        leftLandingBeforeShow,
+        launchedQuietly: quietLaunch === true && settingsSectionRequest === null,
+        online: !state.offline && navigatorOnline,
+        tourActive,
+        otherModalOpen,
+        errorVisible: cloudIntroErrorVisible,
+        readAloudActive: isReadAloudBlocking(readAloudSnap?.phase),
+      }),
+  );
+
+  // Settle quietly on Library before presenting the one-time Cloud intro dialog.
+  useEffect(() => {
+    if (cloudIntroVisible || cloudIntroDecidedRef.current || !cloudIntroEligible) return;
+    const timer = window.setTimeout(() => {
+      if (cloudIntroDecidedRef.current) return;
+      if (hasBlockingOverlay(document)) return;
+      cloudIntroDecidedRef.current = true;
+      setCloudIntroVisible(true);
+    }, CLOUD_INTRO_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [cloudIntroEligible, cloudIntroVisible]);
+
+  // If the account becomes signed in while the dialog is still open, close it immediately.
+  useEffect(() => {
+    if (cloudIntroVisible && state?.cloud?.email) {
+      setCloudIntroVisible(false);
+    }
+  }, [cloudIntroVisible, state?.cloud?.email]);
+
+  // Surface one feedback toast if a sign-in launched from the intro popup fails or is cancelled,
+  // without ever reopening the one-time dialog.
+  useEffect(() => {
+    if (!cloudIntroSignIn) return;
+    const cloud = state?.cloud;
+    if (!cloud || cloud.loading) return;
+    if (cloud.email) {
+      setCloudIntroSignIn(null);
+      return;
+    }
+    if (cloud.signingIn) {
+      if (cloudIntroSignIn.phase === "starting") setCloudIntroSignIn({ phase: "signingIn" });
+      return;
+    }
+    if (cloudIntroSignIn.phase === "signingIn") {
+      setCloudIntroSignIn(null);
+      if (cloud.error && state?.view !== "SETTINGS") {
+        showToast(tRef.current(cloudError(cloud.error)), "error", 5000);
+      }
+      return;
+    }
+    if (cloud.error && cloud.error !== cloudIntroSignIn.priorError) {
+      setCloudIntroSignIn(null);
+      if (state?.view !== "SETTINGS") {
+        showToast(tRef.current(cloudError(cloud.error)), "error", 5000);
+      }
+    }
+  }, [
+    cloudIntroSignIn,
+    state?.cloud?.loading,
+    state?.cloud?.signingIn,
+    state?.cloud?.email,
+    state?.cloud?.error,
+    state?.view,
+    showToast,
+  ]);
+
+  const handleCloudIntroShown = useCallback(() => {
+    updateDesktopPrefs({ cloudIntroSeen: true });
+  }, [updateDesktopPrefs]);
+
+  const handleCloudIntroDismiss = useCallback(() => {
+    cloudIntroDecidedRef.current = true;
+    setCloudIntroVisible(false);
+  }, []);
+
+  const handleCloudIntroSignIn = useCallback(() => {
+    cloudIntroDecidedRef.current = true;
+    setCloudIntroVisible(false);
+    if (stateRef.current?.offline || (typeof navigator !== "undefined" && !navigator.onLine)) {
+      showToast(tRef.current("nav.offline"), "error");
+      return;
+    }
+    setCloudIntroSignIn({ phase: "starting", priorError: stateRef.current?.cloud?.error });
+    void rpc("startCloudSignIn").catch(() => {
+      setCloudIntroSignIn(null);
+    });
+  }, [showToast]);
+
+  const windowBorderClass = platform === "macos" ? "" : "border border-border";
+
   if (fatalError) {
     return (
       <div className={`flex h-full flex-col bg-background ${windowBorderClass}`}>
@@ -784,10 +1006,6 @@ function AppShell() {
     state.view === "BOOK" ||
     (state.view === "BROWSE" && Boolean(state.browseSource)) ||
     (state.view === "NOVEL_UPDATES" && Boolean(state.novelUpdates?.series));
-
-  // The browser check card already explains the failure it came from.
-  const challengeError = Boolean(state.error && state.error === state.browserChallenge?.error);
-  const activeError = (challengeError ? null : untakenError) || rpcError;
 
   const inReaderSurface = state.view === "READER" || showChapterSwitchShell;
   const readerPalette = inReaderSurface
@@ -917,23 +1135,26 @@ function AppShell() {
       )}
 
       {/* First-run welcome / onboarding modal for brand-new empty libraries */}
-      {!desktopPrefs.onboardingDismissed &&
-        !showShortcuts &&
-        state.view === "LIBRARY" &&
-        !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked) &&
-        state.library.length === 0 &&
-        state.history.length === 0 &&
-        !state.backupPreview &&
-        !state.bookImportPreview && (
-          <WelcomeModal
-            state={state}
-            resolvedDark={resolvedDark}
-            onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
-          />
-        )}
+      {welcomeModalOpen && (
+        <WelcomeModal
+          state={state}
+          resolvedDark={resolvedDark}
+          onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
+        />
+      )}
+
+      {/* One-time Grimoire Cloud sign-in intro dialog on a quiet Library start */}
+      {cloudIntroVisible && (
+        <CloudIntroDialog
+          onSignIn={handleCloudIntroSignIn}
+          onDismiss={handleCloudIntroDismiss}
+          onShown={handleCloudIntroShown}
+        />
+      )}
 
       <GuidedTourHost
         view={visibleView}
+        onActiveChange={setTourActive}
         // The Browse tour points at its start page, not at a source left open there.
         onNavigate={(view) => (view === "BROWSE" ? void rpc("showBrowse", { home: true }).catch(() => {}) : navigate(view))}
       />

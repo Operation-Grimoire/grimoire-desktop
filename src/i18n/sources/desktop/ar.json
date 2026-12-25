@@ -227,6 +227,7 @@
   "cloud.denied": "رُفض الوصول.",
   "cloud.limited": "محاولات كثيرة جدًا. حاول لاحقًا.",
   "cloud.unavailable": "خدمة تسجيل الدخول غير متاحة. حاول لاحقًا.",
+  "cloud.introFindLater": "يمكنك إيجاد ذلك في أي وقت ضمن {settings} ‹ {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "في Book Locker الخاص بك",
   "bookLocker.download": "تنزيل من السحابة",

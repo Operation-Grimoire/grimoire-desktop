@@ -1,0 +1,252 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { createElement as h } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { createServer } from "vite";
+import { en } from "../src/i18n/en.ts";
+import { placeholdersOf, formatMessage } from "../src/i18n/format.ts";
+import { LOCALES } from "../src/i18n/locales.ts";
+import {
+  BLOCKING_OVERLAY_SELECTOR,
+  CLOUD_INTRO_SETTLE_MS,
+  cloudAccountGate,
+  hasBlockingOverlay,
+  isReadAloudBlocking,
+  shouldShowCloudIntro,
+} from "../src/utils/cloudIntroPolicy.ts";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const readJson = (path) => JSON.parse(read(path));
+
+const ELIGIBLE = {
+  cloudAvailable: true,
+  cloudLoading: false,
+  signedIn: false,
+  signingIn: false,
+  restoreFailed: false,
+  alreadySeen: false,
+  welcomeActiveOrShown: false,
+  isOnLandingScreen: true,
+  leftLandingBeforeShow: false,
+  launchedQuietly: true,
+  online: true,
+  tourActive: false,
+  otherModalOpen: false,
+  errorVisible: false,
+  readAloudActive: false,
+};
+
+test("shouldShowCloudIntro allows a quiet, online, settled signed-out start on Library", () => {
+  assert.equal(CLOUD_INTRO_SETTLE_MS, 1200);
+  assert.equal(shouldShowCloudIntro(ELIGIBLE), true);
+});
+
+test("shouldShowCloudIntro blocks every gating exclusion without exception", () => {
+  const blockedCases = [
+    ["cloud feature unavailable", { cloudAvailable: false }],
+    ["pending cloud auth load", { cloudLoading: true }],
+    ["already signed in", { signedIn: true }],
+    ["sign-in already in flight", { signingIn: true }],
+    ["session restore failed", { restoreFailed: true }],
+    ["already shown on this device", { alreadySeen: true }],
+    ["welcome setup open or shown this session", { welcomeActiveOrShown: true }],
+    ["not on landing screen (e.g. Reader, Book, Settings)", { isOnLandingScreen: false }],
+    ["navigated away from landing before settle", { leftLandingBeforeShow: true }],
+    ["launched via deep link or file argument", { launchedQuietly: false }],
+    ["offline mode or browser offline", { online: false }],
+    ["guided tour active or queued", { tourActive: true }],
+    ["another dialog, PIN prompt, migration, or overlay open", { otherModalOpen: true }],
+    ["error banner, crash screen, or browser challenge visible", { errorVisible: true }],
+    ["read-aloud playback active", { readAloudActive: true }],
+  ];
+  for (const [label, patch] of blockedCases) {
+    assert.equal(shouldShowCloudIntro({ ...ELIGIBLE, ...patch }), false, `expected blocked: ${label}`);
+  }
+});
+
+test("cloudAccountGate distinguishes unavailable, loading, signed-in, signing-in, restore failure, and settled signed-out", () => {
+  assert.deepEqual(cloudAccountGate(undefined), {
+    cloudAvailable: false,
+    cloudLoading: false,
+    signedIn: false,
+    signingIn: false,
+    restoreFailed: false,
+  });
+  assert.equal(cloudAccountGate({ loading: true, signingIn: false, syncStatus: "off" }).cloudLoading, true);
+  assert.equal(cloudAccountGate({ email: "reader@example.org", loading: false, signingIn: false, syncStatus: "synced" }).signedIn, true);
+  assert.equal(cloudAccountGate({ loading: false, signingIn: true, syncStatus: "off" }).signingIn, true);
+  assert.equal(cloudAccountGate({ loading: false, signingIn: false, error: "restore", syncStatus: "off" }).restoreFailed, true);
+  assert.equal(cloudAccountGate({ loading: false, signingIn: false, error: "clear", syncStatus: "off" }).restoreFailed, true);
+
+  const settled = cloudAccountGate({ loading: false, signingIn: false, syncStatus: "off" });
+  assert.deepEqual(settled, {
+    cloudAvailable: true,
+    cloudLoading: false,
+    signedIn: false,
+    signingIn: false,
+    restoreFailed: false,
+  });
+  assert.equal(shouldShowCloudIntro({ ...ELIGIBLE, ...settled }), true);
+});
+
+test("isReadAloudBlocking only blocks active playback or loading", () => {
+  assert.equal(isReadAloudBlocking("playing"), true);
+  assert.equal(isReadAloudBlocking("loading"), true);
+  assert.equal(isReadAloudBlocking("paused"), false);
+  assert.equal(isReadAloudBlocking("idle"), false);
+  assert.equal(isReadAloudBlocking(undefined), false);
+});
+
+test("hasBlockingOverlay catches dialogs, menus, popovers, and tours while ignoring CloudIntroDialog itself", () => {
+  const selfNode = { closest: (sel) => (sel === "[data-cloud-intro]" ? {} : null) };
+  const otherNode = { closest: () => null };
+  assert.equal(hasBlockingOverlay(null), false);
+  assert.equal(hasBlockingOverlay({ querySelectorAll: () => [] }), false);
+  assert.equal(hasBlockingOverlay({ querySelectorAll: () => [selfNode] }), false);
+  assert.equal(hasBlockingOverlay({ querySelectorAll: () => [selfNode, otherNode] }), true);
+  for (const selector of ['[role="dialog"]', '[role="alertdialog"]', '[data-slot="popover-content"]', "[data-guided-tour]"]) {
+    assert.ok(BLOCKING_OVERLAY_SELECTOR.includes(selector), `missing ${selector}`);
+  }
+});
+
+test("cloudIntroSeen is strictly device-local and excluded from backups and cloud sync", () => {
+  const prefsSrc = read("src/utils/desktopPrefs.ts");
+  assert.match(prefsSrc, /\bcloudIntroSeen:\s*boolean;/);
+  assert.match(prefsSrc, /\bcloudIntroSeen:\s*false,/);
+  assert.match(prefsSrc, /\bcloudIntroSeen:\s*rec\.cloudIntroSeen === true,/);
+  assert.doesNotMatch(read("sidecar/src/main/kotlin/io/grimoire/desktop/DesktopBackup.kt"), /cloudIntroSeen|cloud_intro/i);
+  assert.doesNotMatch(read("sidecar/src/main/kotlin/io/grimoire/desktop/DesktopSync.kt"), /cloudIntroSeen|cloud_intro/i);
+});
+
+test("AppShell wires quiet-launch gating, shown-on-mount persistence, Escape/backdrop dismiss, and cancelled sign-in never re-shows", () => {
+  const app = read("src/App.tsx");
+  const dialog = read("src/components/CloudIntroDialog.tsx");
+  // Marks shown only when CloudIntroDialog mounts/renders, never before gating passes.
+  assert.match(dialog, /onShown\?\.\(\)/);
+  assert.match(app, /onShown=\{handleCloudIntroShown\}/);
+  assert.match(app, /const handleCloudIntroShown = useCallback\(\(\) => \{\s*updateDesktopPrefs\(\{ cloudIntroSeen: true \}\);/);
+  // Dismiss via Not now, Escape, or backdrop click all route through onOpenChange -> onDismiss and lock session.
+  assert.match(dialog, /<DialogPrimitive\.Root open onOpenChange=\{\(open\) => !open && onDismiss\(\)\}>/);
+  assert.match(app, /const handleCloudIntroDismiss = useCallback\(\(\) => \{\s*cloudIntroDecidedRef\.current = true;\s*setCloudIntroVisible\(false\);/);
+  // Clicking Sign in starts real Grimoire Cloud sign-in, closes dialog, locks session, and never reopens on cancel/failure.
+  assert.match(app, /const handleCloudIntroSignIn = useCallback\(\(\) => \{\s*cloudIntroDecidedRef\.current = true;\s*setCloudIntroVisible\(false\);/);
+  assert.match(app, /rpc\("startCloudSignIn"\)/);
+  assert.match(app, /!state\.offline && navigatorOnline/);
+  assert.match(app, /invoke<boolean>\("is_quiet_launch"\)/);
+  assert.match(app, /listen\("launch-interrupted"/);
+  assert.match(app, /setWelcomeShownThisSession\(true\)/);
+  assert.match(app, /state\.view === "LIBRARY"/);
+});
+
+test("CloudIntroIllustration renders theme-tokenized SVG with zero hardcoded hex colors and reduced-motion support", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { CloudIntroIllustration } = await server.ssrLoadModule("/src/components/CloudIntroIllustration.tsx");
+  const { CloudIntroContent, CloudIntroDialog } = await server.ssrLoadModule("/src/components/CloudIntroDialog.tsx");
+  const { Dialog } = await server.ssrLoadModule("/src/components/ui/dialog.tsx");
+  const { I18nProvider } = await server.ssrLoadModule("/src/i18n/index.tsx");
+  const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
+
+  const svgHtml = renderToStaticMarkup(h(CloudIntroIllustration));
+  assert.match(svgHtml, /<svg\b/);
+  assert.match(svgHtml, /class="cloud-intro-ghost"/);
+  assert.match(svgHtml, /stroke-dasharray="4\.5 5"/);
+  assert.match(svgHtml, /var\(--accent\)/);
+  assert.match(svgHtml, /var\(--ci-ghost-fill\)/);
+  assert.doesNotMatch(svgHtml, /#[0-9a-fA-F]{3,8}\b|rgb\(/, "SVG must use theme CSS variables, not hardcoded colors");
+
+  const staticHtml = renderToStaticMarkup(h(CloudIntroIllustration, { reducedMotion: true }));
+  assert.match(staticHtml, /cloud-intro-static/);
+  assert.match(staticHtml, /data-reduced-motion="true"/);
+
+  // Check CSS disables all continuous animations cleanly under prefers-reduced-motion.
+  const css = read("src/index.css");
+  const reduceBlock = css.slice(css.lastIndexOf("@media (prefers-reduced-motion: reduce)"));
+  for (const cls of [".cloud-intro-ghost", ".cloud-intro-star", ".cloud-intro-star-delayed"]) {
+    assert.ok(reduceBlock.includes(cls), `${cls} must be stopped in @media (prefers-reduced-motion: reduce)`);
+  }
+
+  // Check CloudIntroDialog uses logical sides (RTL-safe) and no hardcoded colors.
+  const dialogSrc = read("src/components/CloudIntroDialog.tsx");
+  const physical = [...dialogSrc.matchAll(/(?<![\w-])-?(?:ml|mr|pl|pr|left|right|border-l|border-r)-(?!1\/2)[\w[]/g)];
+  assert.deepEqual(physical.map((m) => m[0]), [], "CloudIntroDialog must use RTL-safe logical utilities");
+  assert.doesNotMatch(dialogSrc, /#[0-9a-fA-F]{3,8}\b/);
+
+  // Render full dialog inner content and verify approved copy, buttons, and Desktop menu path.
+  const contentHtml = renderToStaticMarkup(
+    h(
+      I18nProvider,
+      null,
+      h(UiProviders, null, h(Dialog, { open: true }, h(CloudIntroContent, { onSignIn: () => {}, onDismiss: () => {} }))),
+    ),
+  );
+  assert.ok(contentHtml.includes("Pick up where you left off"));
+  assert.ok(contentHtml.includes("Grimoire Cloud keeps your reading in sync on all your devices."));
+  assert.ok(contentHtml.includes("Your reading place and read chapters follow you"));
+  assert.ok(contentHtml.includes("Your library, categories, and ratings stay in sync"));
+  assert.ok(contentHtml.includes("Keep imported EPUB and TXT books in Book Locker"));
+  assert.ok(contentHtml.includes(">Sign in<"));
+  assert.ok(contentHtml.includes(">Not now<"));
+  assert.ok(contentHtml.includes("Find this anytime in Settings › Account &amp; sync"));
+
+  // Verify dialog wrapper renders cleanly in SSR.
+  const mounted = renderToStaticMarkup(
+    h(I18nProvider, null, h(UiProviders, null, h(CloudIntroDialog, { onSignIn: () => {}, onDismiss: () => {} }))),
+  );
+  assert.equal(typeof mounted, "string");
+});
+
+test("all 7 CloudIntro strings are translated across all 19 locales with Desktop menu paths", () => {
+  const keys = [
+    "cloud.introTitle",
+    "cloud.introSubtitle",
+    "cloud.introBenefitPlace",
+    "cloud.introBenefitLibrary",
+    "cloud.introBenefitLocker",
+    "cloud.introNotNow",
+    "cloud.introFindLater",
+  ];
+  assert.equal(en["cloud.introTitle"], "Pick up where you left off");
+  assert.equal(en["cloud.introSubtitle"], "Grimoire Cloud keeps your reading in sync on all your devices.");
+  assert.equal(en["cloud.introBenefitPlace"], "Your reading place and read chapters follow you");
+  assert.equal(en["cloud.introBenefitLibrary"], "Your library, categories, and ratings stay in sync");
+  assert.equal(en["cloud.introBenefitLocker"], "Keep imported EPUB and TXT books in Book Locker");
+  assert.equal(en["cloud.introNotNow"], "Not now");
+  assert.equal(
+    formatMessage(en["cloud.introFindLater"], { settings: en["settings.title"], account: en["cloud.title"] }, "en"),
+    "Find this anytime in Settings › Account & sync",
+  );
+
+  const androidMap = readJson("src/i18n/sources/android-map.json");
+  for (const shared of keys.slice(0, 6)) {
+    assert.ok(shared in androidMap, `${shared} should be mapped in android-map.json`);
+  }
+  assert.ok(!("cloud.introFindLater" in androidMap), "cloud.introFindLater is Desktop-specific (2 segments)");
+
+  for (const { code, htmlLang } of LOCALES) {
+    const catalog = code === "en" ? en : readJson(`src/i18n/locales/${code}.json`);
+    for (const key of keys) {
+      assert.equal(typeof catalog[key], "string", `${code} missing ${key}`);
+      assert.ok(catalog[key].trim().length > 0, `${code} empty ${key}`);
+      assert.deepEqual(placeholdersOf(catalog[key]), placeholdersOf(en[key]), `${code} ${key} placeholders`);
+    }
+    const renderedPath = formatMessage(
+      catalog["cloud.introFindLater"],
+      { settings: catalog["settings.title"], account: catalog["cloud.title"] },
+      htmlLang,
+    );
+    const sep = code === "ar" ? " ‹ " : " › ";
+    assert.ok(
+      renderedPath.includes(`${catalog["settings.title"]}${sep}${catalog["cloud.title"]}`),
+      `${code} find-later path should include localized Settings and Account & sync: ${renderedPath}`,
+    );
+    if (code !== "en") {
+      const desktopOnly = readJson(`src/i18n/sources/desktop/${code}.json`);
+      assert.equal(desktopOnly["cloud.introFindLater"], catalog["cloud.introFindLater"], `${code} sources/desktop mismatch`);
+    }
+  }
+});

@@ -166,6 +166,7 @@
   "cloud.denied": "访问被拒绝。",
   "cloud.limited": "尝试次数过多，请稍后重试。",
   "cloud.unavailable": "登录服务不可用，请稍后重试。",
+  "cloud.introFindLater": "随时可在「{settings} › {account}」中找到",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "在你的 Book Locker 中",
   "bookLocker.download": "从云端下载",

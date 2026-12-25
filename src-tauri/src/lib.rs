@@ -2,6 +2,7 @@ mod app_menu;
 mod app_update;
 mod biometric;
 mod closing;
+mod launch;
 mod power;
 mod repo_link;
 mod save_png;
@@ -273,6 +274,9 @@ pub fn run() {
     if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
             tray::show_main_window(app);
+            if !launch::is_quiet_launch_args(&args) {
+                launch::mark_non_quiet(app);
+            }
             if let [_, link] = args.as_slice() {
                 repo_link::receive(app, link);
             }
@@ -292,6 +296,7 @@ pub fn run() {
         builder = builder.on_menu_event(app_menu::handle_menu_event);
     }
     let app = builder
+        .manage(launch::LaunchState::default())
         .manage(repo_link::PendingLink::default())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_dialog::init())
@@ -318,7 +323,11 @@ pub fn run() {
                     eprintln!("Could not register grimoire links: {error}");
                 }
             }
-            if let [_, link] = std::env::args_os().collect::<Vec<_>>().as_slice() {
+            let launch_args: Vec<_> = std::env::args_os().collect();
+            if !launch::is_quiet_launch_args(&launch_args) {
+                app.state::<launch::LaunchState>().mark_non_quiet();
+            }
+            if let [_, link] = launch_args.as_slice() {
                 if let Some(link) = link.to_str() {
                     repo_link::receive(app.handle(), link);
                 }
@@ -336,6 +345,7 @@ pub fn run() {
             main_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
+            launch::is_quiet_launch,
             repo_link::take_repo_link,
             get_initial_state,
             rpc_call,
@@ -366,6 +376,9 @@ pub fn run() {
         RunEvent::Exit => closing::stop_engine(app_handle),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
+            if !urls.is_empty() {
+                launch::mark_non_quiet(app_handle);
+            }
             for url in urls {
                 repo_link::receive(app_handle, url.as_str());
             }

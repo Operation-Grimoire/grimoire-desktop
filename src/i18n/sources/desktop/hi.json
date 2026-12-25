@@ -173,6 +173,7 @@
   "cloud.denied": "पहुँच अस्वीकृत।",
   "cloud.limited": "बहुत ज़्यादा प्रयास। बाद में फिर कोशिश करें।",
   "cloud.unavailable": "साइन इन सेवा उपलब्ध नहीं है। बाद में फिर कोशिश करें।",
+  "cloud.introFindLater": "इसे कभी भी {settings} › {account} में पाएँ",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "आपके Book Locker में",
   "bookLocker.download": "क्लाउड से डाउनलोड करें",

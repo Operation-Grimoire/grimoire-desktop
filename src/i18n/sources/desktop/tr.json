@@ -173,6 +173,7 @@
   "cloud.denied": "Erişim reddedildi.",
   "cloud.limited": "Çok fazla deneme. Daha sonra tekrar deneyin.",
   "cloud.unavailable": "Giriş hizmeti kullanılamıyor. Daha sonra tekrar deneyin.",
+  "cloud.introFindLater": "İstediğin zaman {settings} › {account} bölümünde bulabilirsin",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Book Locker'ınızda",
   "bookLocker.download": "Buluttan indir",

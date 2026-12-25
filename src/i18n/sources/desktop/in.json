@@ -166,6 +166,7 @@
   "cloud.denied": "Akses ditolak.",
   "cloud.limited": "Terlalu banyak percobaan. Coba lagi nanti.",
   "cloud.unavailable": "Layanan masuk tidak tersedia. Coba lagi nanti.",
+  "cloud.introFindLater": "Temukan kapan saja di {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Di Book Locker Anda",
   "bookLocker.download": "Unduh dari cloud",
