@@ -380,7 +380,8 @@ class ReaderModel(
     private var pendingNavigation: (() -> Unit)? = null
     /** Failure message from an operation whose queued navigation is draining now; kept across the switch. Guarded by [operationLock]. */
     private var drainingQueuedError: String? = null
-    @Volatile private var catalogSourceNames: Map<Long, String> = extensions?.knownSourceNames().orEmpty()
+    @Volatile private var catalogSourceNames: Map<Long, String> =
+        runCatching { extensions?.knownSourceNames() }.getOrNull().orEmpty()
     @Volatile private var syncedSourceNamesCache: Map<Long, String> = library.syncedSourceNames()
     internal var migrationJob: Job? = null
         private set
@@ -669,15 +670,10 @@ class ReaderModel(
         installed.values.firstOrNull { it.sourceId == id } ?: sessionExtension?.takeIf { it.sourceId == id }
     }
 
-    /**
-     * Best display name for [sourceId]: installed/session source, then synced novel records, then
-     * installed/disabled extension artifacts and enabled repository catalogs.
-     */
+    /** Best display name for [sourceId]: installed/session source, then cached extension artifacts and enabled catalogs. */
     internal fun resolveSourceName(sourceId: Long): String? {
         if (sourceId == ANDROID_LOCAL_SOURCE_ID) return null
-        return extensionFor(sourceId)?.source?.name
-            ?: syncedSourceNamesCache[sourceId]
-            ?: catalogSourceNames[sourceId]
+        return extensionFor(sourceId)?.source?.name ?: catalogSourceNames[sourceId]
     }
 
     /**

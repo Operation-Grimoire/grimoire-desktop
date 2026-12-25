@@ -199,11 +199,11 @@ class ExtensionManager(
     /** Display names of known sources by 64-bit source id: installed/disabled artifacts first, then enabled catalogs. */
     fun knownSourceNames(): Map<Long, String> {
         val names = LinkedHashMap<Long, String>()
-        for (record in installed()) {
+        for (record in runCatching { installed() }.getOrDefault(emptyList())) {
             val name = record.current.name.trim()
             if (name.isNotEmpty()) names.putIfAbsent(sourceIdFor(record.pkg), name)
         }
-        for (repository in repositories()) {
+        for (repository in runCatching { repositories() }.getOrDefault(emptyList())) {
             if (!repository.enabled) continue
             val catalog = repository.catalog ?: continue
             for (entry in catalog.extensions) {
