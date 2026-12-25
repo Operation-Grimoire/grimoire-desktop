@@ -30,6 +30,7 @@ import type {
   ReaderState,
   ReaderTextAlign,
   DesktopReaderSettings,
+  TopOfPage,
 } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { openSourceBrowser } from "../api/sourceBrowser";
@@ -48,10 +49,15 @@ import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
 import {
   contentFitsViewport,
+  measureTopOfPage,
+  ONE_SCREEN_READ_MS,
   openingMarksRead,
-  progressFractionForScroll,
+  READER_TOP_EDGE_PX,
   scrollMarksRead,
   scrollTopForFraction,
+  scrollTopForTopOfPage,
+  shownPercent,
+  TextPlaces,
   type ReadingView,
 } from "../utils/readerProgress";
 import { READER_WIDTH_PX, useDesktopPrefs, type DesktopPrefs, type ReaderWidthPreset } from "../utils/desktopPrefs";
@@ -73,7 +79,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { readAloud, useReadAloud } from "../utils/readAloudRuntime";
+import { readAloud, setReadAloudStartPlace, useReadAloud } from "../utils/readAloudRuntime";
 import { readAloudShortcut } from "../utils/readAloudVoices";
 import { t as translate, useI18n, type MessageKey } from "../i18n";
 
@@ -328,11 +334,22 @@ export function ReaderView({
   const findInputRef = useRef<HTMLInputElement>(null);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
-  const savedUnscrolledFor = useRef<string | null>(null);
+  const userMovedRef = useRef(false);
+  const manualMarkRef = useRef(false);
+  const currentPlaceRef = useRef(0);
+  const lastMeasuredTopRef = useRef<TopOfPage | null>(null);
+  const lastFinalSentRef = useRef<string | null>(null);
+  const lastStableTopRef = useRef<TopOfPage | null>(null);
+  const oneScreenTimerRef = useRef<number | null>(null);
+  const oneScreenReadyRef = useRef(false);
+  const oneScreenSavedRef = useRef(false);
+  const suppressVoiceScrollUntilRef = useRef(0);
   const saveTimer = useRef<number | null>(null);
   const idleSync = useRef<ReadingIdleSync | null>(null);
   idleSync.current ??= createReadingIdleSync({ send: () => void rpc("readingPaused").catch(() => {}) });
   const restoring = useRef(false);
+  const restoreTargetRef = useRef<ReaderState["restoreViewport"]>(null);
+  restoreTargetRef.current = state.restoreViewport;
 
   const [showSettings, setShowSettings] = useState(false);
   const [showToc, setShowToc] = useState(false);
@@ -376,14 +393,18 @@ export function ReaderView({
 
   const saved = Boolean(chapter && ordered[currentIdx]?.downloaded);
   const chapterKey = book && chapter ? JSON.stringify([book.sourceId, book.novelUrl, chapter.url]) : null;
+  const textPlaces = useMemo(() => new TextPlaces(state.pages), [state.pages]);
+  const restoreSeq = state.restoreViewport?.seq ?? 0;
+  const restoreKey = chapterKey ? `${chapterKey}#${restoreSeq}` : null;
 
   const imageOrdinals = useMemo(
     () => state.pages.filter((p) => p.kind === "image").map((p) => p.ordinal),
     [state.pages],
   );
   const speaking = speech?.phase === "playing";
-  const spokenOrdinal =
-    ttsOpen && speech?.chapter?.url === chapter?.url ? (speech?.chapter?.utterances[speech.index]?.ordinal ?? null) : null;
+  const spokenUtterance =
+    ttsOpen && speech?.chapter?.url === chapter?.url ? (speech?.chapter?.utterances[speech.index] ?? null) : null;
+  const spokenOrdinal = spokenUtterance?.ordinal ?? null;
   const findRegex = useMemo(() => {
     const q = findQuery.trim();
     return q ? new RegExp(`(${escapeRegex(q)})`, "gi") : null;
@@ -419,13 +440,35 @@ export function ReaderView({
     setFindActiveIdx(0);
   }, [chapterKey]);
 
-  // Keep the spoken paragraph in view.
+  // Keep the spoken paragraph in view without triggering user-scroll writes, and show spoken place %.
   useEffect(() => {
-    if (!speaking || spokenOrdinal === null) return;
+    if (!speaking || !spokenUtterance) return;
+    const place = textPlaces.placeAt({
+      kind: "text",
+      ordinal: spokenUtterance.ordinal,
+      letter: spokenUtterance.letter ?? 0,
+    });
+    currentPlaceRef.current = place;
+    setChapterPercent(shownPercent(place));
+    suppressVoiceScrollUntilRef.current = Date.now() + 800;
     scrollRef.current
-      ?.querySelector<HTMLElement>(`[data-ordinal="${spokenOrdinal}"]`)
+      ?.querySelector<HTMLElement>(`[data-ordinal="${spokenUtterance.ordinal}"]`)
       ?.scrollIntoView({ behavior: "smooth", block: "center" });
-  }, [speaking, spokenOrdinal]);
+  }, [speaking, spokenUtterance, textPlaces]);
+
+  // Supply the current page place so Read-aloud starts at the sentence holding letter k.
+  useEffect(() => {
+    if (!chapterKey) {
+      setReadAloudStartPlace(null);
+      return;
+    }
+    setReadAloudStartPlace({
+      key: chapterKey,
+      pages: state.pages,
+      place: () => currentPlaceRef.current,
+    });
+    return () => setReadAloudStartPlace(null);
+  }, [chapterKey, state.pages]);
 
   const toggleReadAloud = useCallback(() => {
     if (!readAloud) showToast(t("reader.readAloudUnavailable"), "info");
@@ -503,9 +546,13 @@ export function ReaderView({
         setChromeVisible((v) => !v);
       } else if (key === "j" && scrollRef.current) {
         e.preventDefault();
+        userMovedRef.current = true;
+        suppressVoiceScrollUntilRef.current = 0;
         scrollRef.current.scrollBy({ top: 180, behavior: "smooth" });
       } else if (key === "k" && scrollRef.current) {
         e.preventDefault();
+        userMovedRef.current = true;
+        suppressVoiceScrollUntilRef.current = 0;
         scrollRef.current.scrollBy({ top: -180, behavior: "smooth" });
       } else {
         const command = readAloudShortcut(key, ttsOpen);
@@ -519,7 +566,43 @@ export function ReaderView({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [showFind, showSettings, showToc, lightboxImage, ttsOpen, toggleReadAloud]);
 
-  const pendingPositionRef = useRef<(() => Promise<void> | void) | null>(null);
+  const pendingPositionRef = useRef<((final: boolean) => Promise<void> | void) | null>(null);
+  const latestStateRef = useRef({ book, chapter, historyRecording: state.historyRecording, pages: state.pages, textPlaces });
+  latestStateRef.current = { book, chapter, historyRecording: state.historyRecording, pages: state.pages, textPlaces };
+
+  const sendPositionNow = (
+    top: TopOfPage,
+    place: number,
+    recording: boolean,
+    userInitiated: boolean,
+    final: boolean,
+  ): Promise<void> | void => {
+    const { book: curBook, chapter: curChapter, pages } = latestStateRef.current;
+    if (!curBook || !curChapter) return;
+    const lastOrdinal = pages.at(-1)?.ordinal ?? 0;
+    const paragraph =
+      top.kind === "text" || top.kind === "image"
+        ? top.ordinal
+        : top.kind === "end"
+          ? lastOrdinal
+          : 0;
+    const tag = JSON.stringify([curChapter.url, top]);
+    if (final) lastFinalSentRef.current = tag;
+    return rpc("position", {
+      sourceId: curBook.sourceId,
+      novelUrl: curBook.novelUrl,
+      chapterUrl: curChapter.url,
+      paragraph,
+      offset: 0,
+      progress: place,
+      top,
+      recording,
+      userInitiated,
+      final,
+    })
+      .then(() => idleSync.current?.saved(tag, recording))
+      .catch(() => {});
+  };
 
   const flushPendingPosition = (): Promise<void> | void => {
     if (saveTimer.current != null) {
@@ -527,27 +610,54 @@ export function ReaderView({
       saveTimer.current = null;
       const run = pendingPositionRef.current;
       pendingPositionRef.current = null;
-      const result = run?.();
+      const result = run?.(true);
       if (result) {
         return Promise.resolve(result).finally(() => idleSync.current?.flush());
       }
       idleSync.current?.flush();
       return;
     }
+    const { chapter: curChapter, historyRecording } = latestStateRef.current;
+    if (curChapter && userMovedRef.current && lastMeasuredTopRef.current) {
+      const top = lastMeasuredTopRef.current;
+      const tag = JSON.stringify([curChapter.url, top]);
+      if (lastFinalSentRef.current !== tag) {
+        const result = sendPositionNow(top, currentPlaceRef.current, historyRecording, true, true);
+        if (result) return Promise.resolve(result).finally(() => idleSync.current?.flush());
+      }
+    } else if (
+      curChapter &&
+      oneScreenReadyRef.current &&
+      !oneScreenSavedRef.current &&
+      !userMovedRef.current &&
+      !manualMarkRef.current
+    ) {
+      oneScreenSavedRef.current = true;
+      const result = sendPositionNow({ kind: "end" }, 1, historyRecording, false, true);
+      if (result) return Promise.resolve(result).finally(() => idleSync.current?.flush());
+    }
   };
+  const flushPendingRef = useRef(flushPendingPosition);
+  flushPendingRef.current = flushPendingPosition;
 
   useEffect(() => {
-    registerReaderFlush(flushPendingPosition);
+    registerReaderFlush(() => flushPendingRef.current());
     return () => registerReaderFlush(null);
   }, []);
 
   // Flush pending position and nudge sync when the reader window loses focus, hides, or closes.
   useEffect(() => {
     const flushAndPause = () => {
-      if (!flushPendingPosition()) idleSync.current?.flush();
+      if (!flushPendingRef.current()) idleSync.current?.flush();
     };
     const onVisibilityChange = () => {
-      if (document.hidden) flushAndPause();
+      if (document.hidden) {
+        if (oneScreenTimerRef.current != null) {
+          window.clearTimeout(oneScreenTimerRef.current);
+          oneScreenTimerRef.current = null;
+        }
+        flushAndPause();
+      }
     };
     window.addEventListener("blur", flushAndPause);
     window.addEventListener("pagehide", flushAndPause);
@@ -574,40 +684,94 @@ export function ReaderView({
     });
   };
 
-  // Restore saved viewport and focus reading container once per chapter load.
+  const applyRestoreViewport = (container: HTMLElement, vp: ReaderState["restoreViewport"]) => {
+    const spoken = speech ?? readAloud?.getSnapshot();
+    if (spoken?.phase === "playing" && spoken.chapter && spoken.chapter.url === chapter?.url) {
+      const target = spoken.chapter.utterances[spoken.index];
+      if (spoken.index === 0 || !target) container.scrollTop = 0;
+      else container.querySelector(`[data-ordinal="${target.ordinal}"]`)?.scrollIntoView({ block: "center" });
+      if (target) {
+        const place = textPlaces.placeAt({ kind: "text", ordinal: target.ordinal, letter: target.letter ?? 0 });
+        currentPlaceRef.current = place;
+        setChapterPercent(shownPercent(place));
+      }
+      return;
+    }
+    if (vp?.top) {
+      const y = scrollTopForTopOfPage(container, vp.top, READER_TOP_EDGE_PX);
+      if (y != null) container.scrollTop = y;
+      const place = typeof vp.place === "number" && Number.isFinite(vp.place) ? vp.place : textPlaces.placeAt(vp.top);
+      currentPlaceRef.current = place;
+      lastStableTopRef.current = vp.top;
+      setChapterPercent(shownPercent(place));
+      return;
+    }
+    if (vp?.end) {
+      container.scrollTop = container.scrollHeight;
+      currentPlaceRef.current = 1;
+      lastStableTopRef.current = { kind: "end" };
+      setChapterPercent(100);
+      return;
+    }
+    if (typeof vp?.fraction === "number" && Number.isFinite(vp.fraction)) {
+      const top = textPlaces.topFor(vp.fraction);
+      const y = top
+        ? scrollTopForTopOfPage(container, top, READER_TOP_EDGE_PX)
+        : scrollTopForFraction(vp.fraction, container.scrollHeight, container.clientHeight);
+      container.scrollTop = y ?? scrollTopForFraction(vp.fraction, container.scrollHeight, container.clientHeight);
+      currentPlaceRef.current = vp.fraction;
+      lastStableTopRef.current = top;
+      setChapterPercent(shownPercent(vp.fraction));
+      return;
+    }
+    if (vp && (vp.index > 0 || vp.offset > 0)) {
+      const el = container.querySelector<HTMLElement>(`[data-ordinal="${vp.index}"]`);
+      if (el) container.scrollTop = Math.max(0, el.offsetTop - READER_TOP_EDGE_PX + vp.offset);
+      const top = measureTopOfPage(container, { topEdgePx: READER_TOP_EDGE_PX, hasMoved: false });
+      const place = textPlaces.placeAt(top);
+      currentPlaceRef.current = place;
+      lastStableTopRef.current = top;
+      setChapterPercent(shownPercent(place));
+      return;
+    }
+    container.scrollTop = 0;
+    currentPlaceRef.current = 0;
+    lastStableTopRef.current = { kind: "start" };
+    setChapterPercent(0);
+  };
+  const applyRestoreRef = useRef(applyRestoreViewport);
+  applyRestoreRef.current = applyRestoreViewport;
+
+  // Reset per-chapter transient flags when switching chapters.
   useEffect(() => {
-    if (!chapterKey || restoredFor.current === chapterKey) return;
-    restoredFor.current = chapterKey;
+    userMovedRef.current = false;
+    manualMarkRef.current = false;
+    lastMeasuredTopRef.current = null;
+    lastFinalSentRef.current = null;
+    lastStableTopRef.current = null;
+    oneScreenReadyRef.current = false;
+    oneScreenSavedRef.current = false;
+    if (oneScreenTimerRef.current != null) {
+      window.clearTimeout(oneScreenTimerRef.current);
+      oneScreenTimerRef.current = null;
+    }
+    setRevealedImages(new Set());
+  }, [chapterKey]);
+
+  // Restore saved viewport on chapter open and whenever a live jump (`restoreSeq`) arrives.
+  useEffect(() => {
+    if (!restoreKey || restoredFor.current === restoreKey) return;
+    restoredFor.current = restoreKey;
     const container = scrollRef.current;
     if (!container) return;
     const vp = state.restoreViewport;
     restoring.current = true;
-    setRevealedImages(new Set());
+    // Live jump (accepted offer or late open fetch) pins the target against lazy-image shifts until the user moves again.
+    userMovedRef.current = false;
     if (saveTimer.current != null) window.clearTimeout(saveTimer.current);
     let unlockFrame = 0;
     const frame = requestAnimationFrame(() => {
-      const spoken = readAloud?.getSnapshot();
-      if (spoken?.phase === "playing" && spoken.chapter?.url === chapter?.url) {
-        // Read-aloud opened this chapter and starts it over, whatever position was saved before.
-        const { ordinal } = spoken.chapter!.utterances[spoken.index];
-        if (spoken.index === 0) container.scrollTop = 0;
-        else container.querySelector(`[data-ordinal="${ordinal}"]`)?.scrollIntoView({ block: "center" });
-      } else if (vp?.end) {
-        container.scrollTop = container.scrollHeight;
-      } else if (typeof vp?.fraction === "number" && Number.isFinite(vp.fraction)) {
-        container.scrollTop = scrollTopForFraction(vp.fraction, container.scrollHeight, container.clientHeight);
-      } else if (vp && (vp.index > 0 || vp.offset > 0)) {
-        const el = container.querySelector<HTMLElement>(`[data-ordinal="${vp.index}"]`);
-        if (el) container.scrollTop = Math.max(0, el.offsetTop - 88 + vp.offset);
-      } else {
-        container.scrollTop = 0;
-      }
-      const loading = contentFitsViewport(container.scrollHeight, container.clientHeight) && !illustrationsLoaded(container);
-      setChapterPercent(
-        loading
-          ? 0
-          : Math.round(progressFractionForScroll(container.scrollTop, container.scrollHeight, container.clientHeight) * 100),
-      );
+      applyRestoreRef.current(container, vp);
       container.focus({ preventScroll: true });
       unlockFrame = requestAnimationFrame(() => {
         restoring.current = false;
@@ -619,7 +783,28 @@ export function ReaderView({
       cancelAnimationFrame(unlockFrame);
       restoring.current = false;
     };
-  }, [chapterKey]);
+  }, [restoreKey]);
+
+  // Keep the same text at the top edge when typography, line spacing, or column width changes.
+  useEffect(() => {
+    const container = scrollRef.current;
+    const pinTop = userMovedRef.current ? lastStableTopRef.current : restoreTargetRef.current?.top ?? lastStableTopRef.current;
+    if (!chapterKey || !container || !pinTop) return;
+    restoring.current = true;
+    let unlockFrame = 0;
+    const frame = requestAnimationFrame(() => {
+      const y = scrollTopForTopOfPage(container, pinTop, READER_TOP_EDGE_PX);
+      if (y != null) container.scrollTop = y;
+      unlockFrame = requestAnimationFrame(() => {
+        restoring.current = false;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(unlockFrame);
+      restoring.current = false;
+    };
+  }, [settings.fontSize, settings.lineHeightTimes10, settings.paragraphSpacing, settings.font, desktopPrefs.readerWidth]);
 
   const autoMarkRead = (el: HTMLElement, marksRead: typeof scrollMarksRead) => {
     if (!chapterKey || !book || !chapter) return;
@@ -636,75 +821,107 @@ export function ReaderView({
     }).catch(() => {});
   };
 
-  const savePositionSoon = (el: HTMLElement) => {
+  const savePositionSoon = (top: TopOfPage, place: number) => {
     if (!book || !chapter) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     const recording = state.historyRecording;
-    const persistPosition = () => {
-      const blocks = el.querySelectorAll<HTMLElement>("[data-ordinal]");
-      const top = el.scrollTop + 88;
-      let visibleOrdinal = 0;
-      let offset = 0;
-      for (const block of blocks) {
-        if (block.offsetTop + block.offsetHeight >= top) {
-          visibleOrdinal = Number(block.dataset.ordinal ?? 0);
-          offset = Math.max(0, Math.round(top - block.offsetTop));
-          break;
-        }
-      }
-      const savedFraction = progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight);
-      return rpc("position", {
-        sourceId: book.sourceId,
-        novelUrl: book.novelUrl,
-        chapterUrl: chapter.url,
-        paragraph: visibleOrdinal,
-        offset,
-        progress: savedFraction,
-        recording,
-        userInitiated: true,
-      })
-        .then(() => idleSync.current?.saved(`${chapter.url}#${visibleOrdinal}:${offset}`, recording))
-        .catch(() => {});
-    };
+    const persistPosition = (final: boolean) => sendPositionNow(top, place, recording, true, final);
     pendingPositionRef.current = persistPosition;
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null;
       pendingPositionRef.current = null;
-      persistPosition();
+      persistPosition(false);
     }, 160);
+  };
+
+  const markUserInteraction = () => {
+    suppressVoiceScrollUntilRef.current = 0;
   };
 
   const handleScroll = () => {
     const el = scrollRef.current;
     if (el) setTitleScrolledOut(el.scrollTop > 100);
     if (!el || !chapterKey || !book || !chapter || restoring.current) return;
-    setChapterPercent(Math.round(progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight) * 100));
+    if (speaking && Date.now() < suppressVoiceScrollUntilRef.current) return;
+    userMovedRef.current = true;
+    if (oneScreenTimerRef.current != null) {
+      window.clearTimeout(oneScreenTimerRef.current);
+      oneScreenTimerRef.current = null;
+    }
+    const top = measureTopOfPage(el, { topEdgePx: READER_TOP_EDGE_PX, hasMoved: true });
+    const place = textPlaces.placeAt(top);
+    lastMeasuredTopRef.current = top;
+    lastStableTopRef.current = top;
+    currentPlaceRef.current = place;
+    setChapterPercent(shownPercent(place));
     idleSync.current?.touch();
     autoMarkRead(el, scrollMarksRead);
-    savePositionSoon(el);
+    savePositionSoon(top, place);
   };
 
-  /** Reports a chapter that is read as far as it goes without scrolling. */
+  /**
+   * Re-pins the restored place while lazy images/fonts settle before the user moves, runs unchanged
+   * bottom-of-screen auto-mark-as-read, and arms the 3-second dwell rule for one-screen chapters.
+   */
   const handleLayoutSettled = (el: HTMLElement) => {
+    if (!userMovedRef.current && restoreTargetRef.current && spokenOrdinal === null) {
+      restoring.current = true;
+      applyRestoreRef.current(el, restoreTargetRef.current);
+      requestAnimationFrame(() => {
+        restoring.current = false;
+      });
+    }
     if (!illustrationsLoaded(el)) return;
-    setChapterPercent(Math.round(progressFractionForScroll(el.scrollTop, el.scrollHeight, el.clientHeight) * 100));
     autoMarkRead(el, openingMarksRead);
-    // Read-aloud saves its own place, and a saved position that could not be restored is kept until the reader scrolls.
-    if (!contentFitsViewport(el.scrollHeight, el.clientHeight) || spokenOrdinal !== null || state.positionNotice) return;
-    if (savedUnscrolledFor.current === chapterKey) return;
-    savedUnscrolledFor.current = chapterKey;
-    savePositionSoon(el);
+    // Opening writes nothing; only a chapter that fits on one screen and stays wholly visible in front for 3s counts.
+    if (
+      !contentFitsViewport(el.scrollHeight, el.clientHeight) ||
+      document.hidden ||
+      userMovedRef.current ||
+      manualMarkRef.current ||
+      spokenOrdinal !== null ||
+      state.positionNotice
+    ) {
+      if (oneScreenTimerRef.current != null) {
+        window.clearTimeout(oneScreenTimerRef.current);
+        oneScreenTimerRef.current = null;
+      }
+      return;
+    }
+    if (!oneScreenReadyRef.current && oneScreenTimerRef.current == null) {
+      oneScreenTimerRef.current = window.setTimeout(() => {
+        oneScreenTimerRef.current = null;
+        if (
+          !document.hidden &&
+          !userMovedRef.current &&
+          !manualMarkRef.current &&
+          contentFitsViewport(el.scrollHeight, el.clientHeight) &&
+          illustrationsLoaded(el)
+        ) {
+          oneScreenReadyRef.current = true;
+          currentPlaceRef.current = 1;
+          setChapterPercent(100);
+        }
+      }, ONE_SCREEN_READ_MS);
+    }
   };
   const layoutSettled = useRef(handleLayoutSettled);
   layoutSettled.current = handleLayoutSettled;
 
-  // A chapter that fits on screen never scrolls, so it is measured whenever its layout settles.
+  // Keep restored place steady as images/fonts/resize settle, and watch one-screen chapters.
   useEffect(() => {
     const container = scrollRef.current;
     if (!chapterKey || !container) return;
     let active = true;
     let timer = 0;
     const settle = () => {
+      if (!userMovedRef.current && restoreTargetRef.current && spokenOrdinal === null) {
+        restoring.current = true;
+        applyRestoreRef.current(container, restoreTargetRef.current);
+        requestAnimationFrame(() => {
+          restoring.current = false;
+        });
+      }
       window.clearTimeout(timer);
       timer = window.setTimeout(async () => {
         await document.fonts.ready;
@@ -728,9 +945,14 @@ export function ReaderView({
     };
   }, [chapterKey]);
 
-  // Cancel any un-flushed timer once the chapter changes (navigation callers flush before RPC).
+  // Flush final position / one-screen dwell and cancel timers when leaving the chapter.
   useEffect(() => {
     return () => {
+      if (oneScreenTimerRef.current != null) {
+        window.clearTimeout(oneScreenTimerRef.current);
+        oneScreenTimerRef.current = null;
+      }
+      flushPendingRef.current();
       if (saveTimer.current != null) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;
@@ -960,6 +1182,11 @@ export function ReaderView({
                 disabled={state.busy}
                 onSelect={() => {
                   const nextRead = !ordered[currentIdx]?.read;
+                  manualMarkRef.current = true;
+                  if (oneScreenTimerRef.current != null) {
+                    window.clearTimeout(oneScreenTimerRef.current);
+                    oneScreenTimerRef.current = null;
+                  }
                   autoMarkedFor.current = chapterKey;
                   void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: nextRead })
                     .then(() => showToast(nextRead ? t("reader.markedRead") : t("reader.markedUnread"), "success"))
@@ -1094,11 +1321,89 @@ export function ReaderView({
         </div>
       )}
 
+      {/* Quiet non-blocking cross-device reading place offer (floats at bottom with zero layout shift) */}
+      {state.placeOffer && (
+        <div className="pointer-events-none absolute inset-x-4 bottom-5 z-20 flex justify-center">
+          <div
+            role="status"
+            aria-live="polite"
+            data-place-offer={state.placeOffer.kind}
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex max-w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-surface border px-4 py-2 text-body shadow-popover backdrop-blur-xl animate-fade-in"
+            style={{
+              backgroundColor: palette.barBg,
+              borderColor: palette.border,
+              color: palette.fg,
+            }}
+          >
+            <span className="min-w-0 flex-1 wrap-anywhere">
+              {state.placeOffer.kind === "further"
+                ? t("reader.offerFurther", { percent: formatCount(state.placeOffer.percent) })
+                : state.placeOffer.kind === "finished"
+                  ? t("reader.offerFinished")
+                  : state.placeOffer.kind === "otherChapter"
+                    ? t("reader.offerChapter", { name: state.placeOffer.name })
+                    : t("reader.offerOpened")}
+            </span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {state.placeOffer.kind === "further" && (
+                <button
+                  type="button"
+                  onClick={() => void rpc("acceptPlaceOffer").catch(() => {})}
+                  className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  {t("reader.offerGoThere")}
+                </button>
+              )}
+              {state.placeOffer.kind === "finished" && state.placeOffer.hasNext && nextChapter && (
+                <button
+                  type="button"
+                  disabled={state.busy}
+                  onClick={() => {
+                    flushPendingPosition();
+                    onChapterSwitchStart();
+                    void rpc("acceptPlaceOffer").catch(onChapterSwitchFail);
+                  }}
+                  className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  {t("reader.nextChapter")}
+                </button>
+              )}
+              {state.placeOffer.kind === "otherChapter" && (
+                <button
+                  type="button"
+                  disabled={state.busy}
+                  onClick={() => {
+                    flushPendingPosition();
+                    onChapterSwitchStart();
+                    void rpc("acceptPlaceOffer").catch(onChapterSwitchFail);
+                  }}
+                  className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  {t("reader.offerGoThere")}
+                </button>
+              )}
+              <IconButton
+                size="sm"
+                label={t("updates.dismiss")}
+                onClick={() => void rpc("dismissPlaceOffer").catch(() => {})}
+                className={barButton}
+              >
+                <X />
+              </IconButton>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Reading surface */}
       <div
         ref={scrollRef}
         tabIndex={-1}
         onScroll={handleScroll}
+        onWheel={markUserInteraction}
+        onTouchStart={markUserInteraction}
+        onPointerDown={markUserInteraction}
         onClick={(e) => {
           if (showSettings || showToc) {
             setShowSettings(false);
@@ -1145,6 +1450,7 @@ export function ReaderView({
                       <hr
                         key={page.ordinal}
                         data-ordinal={page.ordinal}
+                        data-block-kind="separator"
                         className="my-4 border-0 border-t"
                         style={{ borderColor: palette.border }}
                       />
@@ -1154,7 +1460,7 @@ export function ReaderView({
                     const src = coverUrl(coverBaseUrl, page.url);
                     const hidden = settings.hideInlineImages && !revealedImages.has(page.ordinal);
                     return (
-                      <div key={page.ordinal} data-ordinal={page.ordinal} className="my-2 flex justify-center">
+                      <div key={page.ordinal} data-ordinal={page.ordinal} data-block-kind="image" className="my-2 flex justify-center">
                         {hidden ? (
                           <button
                             type="button"
@@ -1202,6 +1508,7 @@ export function ReaderView({
                     <p
                       key={page.ordinal}
                       data-ordinal={page.ordinal}
+                      data-block-kind="text"
                       className={`whitespace-pre-line transition-colors duration-150 ${
                         isTtsActive
                           ? "-mx-3 rounded-control bg-accent-soft px-3"

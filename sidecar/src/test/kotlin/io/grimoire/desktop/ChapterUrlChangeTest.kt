@@ -133,7 +133,7 @@ class ChapterUrlChangeTest {
             library.remember(key, novel, before(40))
             library.use()
             val rows = library.rows() - "books"
-            assertEquals(RefreshOutcome.Updated(0, ISSUE_CHAPTER_LIST_CHANGED),
+            assertEquals(RefreshOutcome.Updated(0, ISSUE_CHAPTERS_UNRECOGNISED),
                 library.applyRefresh(key, novel, other, requireFavorite = false, now = 2L))
             assertEquals(before(40), library.book(key)!!.chapters)
             assertEquals(rows, library.rows() - "books")

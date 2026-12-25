@@ -148,13 +148,13 @@ internal class HiddenShelfLock(
     /** Sets the first PIN, 4 to 8 digits. Throws when there already is one. */
     suspend fun create(pin: String) {
         val hash = derive { HiddenPin.create(pin, random) }
-        change(HiddenLock.enabled(hash)) { check(it is LocalPin.None) { "A hidden shelf PIN already exists" } }
+        change(HiddenLock.enabled(hash)) { check(it is LocalPin.None) { "A hidden category PIN already exists" } }
     }
 
     /** Replaces the PIN with a new one of 4 to 8 digits, here and on the account's other devices. */
     suspend fun change(pin: String) {
         val hash = derive { HiddenPin.create(pin, random) }
-        change(HiddenLock.enabled(hash)) { check(it !is LocalPin.None) { "Set a PIN for hidden shelves first" } }
+        change(HiddenLock.enabled(hash)) { check(it !is LocalPin.None) { "Set a PIN for hidden categories first" } }
     }
 
     /**

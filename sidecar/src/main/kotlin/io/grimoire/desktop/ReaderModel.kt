@@ -21,6 +21,11 @@ import io.grimoire.reading.ChapterLoadFailure
 import io.grimoire.reading.ChapterLoadException
 import io.grimoire.reading.storage.*
 import io.grimoire.reading.anchor.*
+import io.grimoire.reading.place.PlaceOffer
+import io.grimoire.reading.place.PlaceRule
+import io.grimoire.reading.place.TextPlaces
+import io.grimoire.reading.place.TopOfPage
+import io.grimoire.reading.place.shownPercent
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
 import io.grimoire.reading.encodeChapterContent
@@ -44,7 +49,84 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** A place in the chapter opened as [opening], and in no other. */
-data class SeenPlace(val opening: ReaderCheckpointLoad, val paragraph: Int, val offset: Int)
+data class SeenPlace(val opening: ReaderCheckpointLoad, val paragraph: Int, val offset: Int, val top: TopOfPage? = null)
+
+/** Screen-size-independent restore target for the open chapter, with [seq] bumped on live jumps. */
+data class RestoreTarget(val top: TopOfPage, val place: Double, val seq: Long)
+
+/** Quiet non-blocking offer shown in the reader for another device's reading place. */
+sealed interface PlaceOfferView {
+    /** The chapter opened at a newer place fetched from another device. */
+    data object Opened : PlaceOfferView
+
+    /** Another device was clearly further in this chapter. */
+    data class Further(val fraction: Double, val percent: Int) : PlaceOfferView
+
+    /** Another device finished this chapter. */
+    data class Finished(val hasNext: Boolean) : PlaceOfferView
+
+    /** Opened via Continue, while another device opened a different chapter more recently. */
+    data class OtherChapter(val chapterUrl: String, val name: String) : PlaceOfferView
+}
+
+/** Sync hooks used when opening a chapter online ([PlaceRule.openWait]). */
+internal interface ReaderSyncHook {
+    val canFetch: Boolean get() = false
+    val sinceFetch: Long? get() = null
+    suspend fun latest(): Boolean = false
+    suspend fun openedElsewhere(key: NovelKey): Pair<String, Long>? = null
+
+    companion object {
+        val NONE = object : ReaderSyncHook {}
+    }
+}
+
+/**
+ * Delays recording a "Continue" opening until the open fetch settles, so opening on a device that is
+ * behind does not overwrite another device's newer resume chapter. Records as private if Incognito was
+ * on when opened or by the time it settles.
+ */
+internal class ContinuedOpening(
+    private val incognito: () -> Boolean,
+    private val record: (private: Boolean) -> Unit,
+) {
+    private val openedInIncognito = incognito()
+
+    private enum class State { LOOKING, MOVED_WHILE_LOOKING, OFFERED, SETTLED }
+
+    private var state = State.LOOKING
+
+    @Synchronized fun looked(offered: Boolean) {
+        if (state == State.SETTLED) return
+        if (offered) state = State.OFFERED else chosen()
+    }
+
+    @Synchronized fun moved() {
+        when (state) {
+            State.LOOKING -> state = State.MOVED_WHILE_LOOKING
+            State.OFFERED -> chosen()
+            else -> Unit
+        }
+    }
+
+    @Synchronized fun readWhole() {
+        if (state == State.LOOKING) moved()
+    }
+
+    @Synchronized fun chosen() {
+        if (state == State.SETTLED) return
+        state = State.SETTLED
+        record(openedInIncognito || incognito())
+    }
+
+    @Synchronized fun leftForOther() {
+        state = State.SETTLED
+    }
+
+    @Synchronized fun closed() {
+        if (state == State.MOVED_WHILE_LOOKING) chosen()
+    }
+}
 
 enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS, NOVEL_UPDATES }
 data class ReaderState(
@@ -62,6 +144,8 @@ data class ReaderState(
     val seenAt: SeenPlace? = null,
     /** Where the page opens the chapter that was open when it was lost, instead of where it opened it before. */
     val reopenedAt: SeenPlace? = null,
+    val restoreTarget: RestoreTarget? = null,
+    val placeOffer: PlaceOfferView? = null,
     val positionNotice: String? = null,
     val sourceName: String? = null,
     val busy: Boolean = false,
@@ -235,6 +319,8 @@ internal fun ReaderState.hideShelves(hidden: Set<NovelKey>, hiddenIds: Set<Long>
         chapter = chapter.takeUnless { hideBook },
         projection = projection.takeUnless { hideBook },
         checkpointLoad = checkpointLoad.takeUnless { hideBook },
+        restoreTarget = restoreTarget.takeUnless { hideBook },
+        placeOffer = placeOffer.takeUnless { hideBook },
         positionNotice = positionNotice.takeUnless { hideBook },
         exportNotice = exportNotice.takeUnless { hideBook },
         migration = migration?.takeUnless { hideBook || it.sourceKey in hidden },
@@ -270,6 +356,11 @@ class ReaderModel(
      * off at its end, and going on to the next one, does not make it known.
      */
     @Volatile private var finishedInIncognito = false
+    @Volatile internal var syncHook: ReaderSyncHook = ReaderSyncHook.NONE
+    private val restoreSeq = AtomicLong(0)
+    @Volatile private var readerHasMoved = false
+    @Volatile private var activeContinued: ContinuedOpening? = null
+    private var openFetchJob: Job? = null
     private val closing = AtomicBoolean(false)
     private val storageClosed = AtomicBoolean(false)
     private val closeWrites = Mutex()
@@ -419,7 +510,7 @@ class ReaderModel(
     }
 
     private fun requireVisible(key: NovelKey) {
-        check(state.value.hiddenShelvesUnlocked || !library.isHiddenBook(key)) { "Unlock hidden shelves to open this book" }
+        check(state.value.hiddenShelvesUnlocked || !library.isHiddenBook(key)) { "Unlock hidden categories to open this book" }
     }
 
     /**
@@ -445,15 +536,15 @@ class ReaderModel(
 
     private suspend fun unlockHiddenShelves(pin: String, create: Boolean, categoryId: Long?, categoryHidden: Boolean?, relocked: Long) {
         val existing = hiddenLock.configured()
-        check(existing || create) { "Set a PIN for hidden shelves first" }
-        check(!existing || !create) { "A hidden shelf PIN already exists" }
+        check(existing || create) { "Set a PIN for hidden categories first" }
+        check(!existing || !create) { "A hidden category PIN already exists" }
         if (categoryId != null && categoryHidden != null) {
             check(library.categories().any { it.id == categoryId }) { "Category not found" }
         }
         if (create) hiddenLock.create(pin)
-        else check(hiddenLock.verify(pin)) { "Incorrect hidden shelves PIN" }
+        else check(hiddenLock.verify(pin)) { "Incorrect hidden categories PIN" }
         synchronized(publishLock) {
-            check(relocks == relocked) { "The hidden shelves PIN changed on another device. Enter the new PIN" }
+            check(relocks == relocked) { "The hidden categories PIN changed on another device. Enter the new PIN" }
             if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
             publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
         }
@@ -462,7 +553,7 @@ class ReaderModel(
 
     /** A new PIN of 4 to 8 digits, for this computer and the account's other devices. The shelves stay unlocked. */
     fun changeHiddenShelfPin(pin: String) = operate {
-        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
+        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden categories with your PIN first" }
         hiddenLock.change(pin)
         publishCategories { it.copy(hiddenShelfPinConfigured = true) }
     }
@@ -472,7 +563,7 @@ class ReaderModel(
      * a new PIN shows them again.
      */
     fun removeHiddenShelfPin() = operate {
-        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
+        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden categories with your PIN first" }
         hiddenLock.remove()
         hiddenPinSynced(relock = true)
     }
@@ -499,7 +590,7 @@ class ReaderModel(
     // acknowledge the RPC only after publishing, so callers can reliably offer the PIN.
     internal fun verifiedShelfUnlock(verification: ShelfVerification, challenge: String) {
         synchronized(operationLock) {
-            check(verification.consume(challenge)) { "Invalid shelf challenge" }
+            check(verification.consume(challenge)) { "Invalid category challenge" }
             check(!closing.get()) { "Grimoire is closing" }
             check(!replacingLibrary) { "Library replacement in progress" }
             check(!state.value.busy) { "Reader operation in progress" }
@@ -1489,12 +1580,17 @@ class ReaderModel(
 
     private fun ReaderState.leaveBook(view: View): ReaderState {
         stopMigration()
+        openFetchJob?.cancel()
+        openFetchJob = null
+        activeContinued?.closed()
+        activeContinued = null
         // Another page of the same listing may land while the sheet is open over it.
         if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
             quickView = quickView.takeIf { view == View.BROWSE },
             view = view, book = null, chapter = null, pages = emptyList(), projection = null,
-            observedAnchor = null, storageObservation = null, checkpointLoad = null, positionNotice = null,
+            observedAnchor = null, storageObservation = null, checkpointLoad = null,
+            restoreTarget = null, placeOffer = null, positionNotice = null,
             exportNotice = null, migration = null,
         )
     }
@@ -1738,7 +1834,17 @@ class ReaderModel(
         synchronized(operationLock) {
             if (closing.get()) return
             val gen = historyRecordingGeneration.incrementAndGet()
-            mutable.update { it.copy(historyRecording = enabled, error = null) }
+            if (!enabled) {
+                openFetchJob?.cancel()
+                openFetchJob = null
+            }
+            mutable.update {
+                it.copy(
+                    historyRecording = enabled,
+                    placeOffer = if (!enabled) null else it.placeOffer,
+                    error = null,
+                )
+            }
             settingsScope.launch {
                 try {
                     library.setHistoryRecording(enabled)
@@ -2428,7 +2534,7 @@ class ReaderModel(
         }
     }
 
-    /** Shows what a sync wrote: novels, shelves and read state, also of the open book. */
+    /** Shows what a sync wrote: novels, categories and read state, also of the open book and any kept offer. */
     internal fun publishSyncedLibrary() {
         if (closing.get()) return
         foldRespelledBooks()
@@ -2438,12 +2544,21 @@ class ReaderModel(
             val feed = library.libraryUpdates()
             val issues = library.updateIssues()
             val open = state.value.book?.let { library.book(it.key) }
+            val currentChapter = state.value.chapter
+            val kept = if (state.value.view == View.READER && state.value.historyRecording && open != null && currentChapter != null) {
+                library.keptPlace(ChapterKey(open.key, currentChapter.url))
+            } else null
+            val now = clock()
             mutable.update { st ->
+                val updatedBook = if (open != null && st.book?.key == open.key) open else st.book
+                val updatedOffer = if (st.view == View.READER && updatedBook != null && st.chapter != null && st.historyRecording) {
+                    resolvePlaceOffer(updatedBook, st.chapter, kept, st.placeOffer, now)
+                } else st.placeOffer
                 st.copy(library = saved, categories = categories, updates = feed, updateIssues = issues,
-                    book = if (open != null && st.book?.key == open.key) open else st.book)
+                    book = updatedBook, placeOffer = updatedOffer)
             }
         }
-        // Another device may have hidden a shelf that is updating or downloading here. Locking it here stops both too.
+        // Another device may have hidden a category that is updating or downloading here. Locking it here stops both too.
         if (!state.value.hiddenShelvesUnlocked) {
             if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
             interruptHiddenDownload()
@@ -2698,12 +2813,11 @@ class ReaderModel(
 
     /** Writes a backup to [path] and returns how many novels it holds. */
     private fun writeLibraryBackup(path: Path): Int {
-        library.flush()
-        val books = library.allBooks()
-        writeBackup(path, books, library.categories(), extensions?.repositoryViews().orEmpty(),
-            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), library.readerSettings(), library.nuBookmarks(),
-            encodeAndroidNuLinks(library.nuLinks()) { extensionFor(it)?.packageName }, readPages = library::downloaded)
-        return books.count(SavedBook::hasBackupData)
+        val snapshot = library.backupSnapshot()
+        writeBackup(path, snapshot.books, snapshot.categories, extensions?.repositoryViews().orEmpty(),
+            System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), snapshot.readerSettings, snapshot.nuBookmarks,
+            encodeAndroidNuLinks(snapshot.nuLinks) { extensionFor(it)?.packageName }, readPages = library::downloaded)
+        return snapshot.books.count(SavedBook::hasBackupData)
     }
 
     /** Backs up into the chosen folder now, whether or not one is due. */
@@ -2917,7 +3031,7 @@ class ReaderModel(
             add("Restored ${plural(restored.keys.size, "novel")} (${restored.added} new), ${plural(restored.marked, "read chapter")}")
             if (missingSources.isNotEmpty()) add("${plural(missingSources.size, "source")} not installed — install them in Extensions to read and update those novels")
             if (restored.localBooks > 0) add("${plural(restored.localBooks, "imported book")} skipped (book files are not in backups)")
-            if (restored.keys.any { it in hidden }) add("Hidden books stay locked. Unlock hidden shelves from Library")
+            if (restored.keys.any { it in hidden }) add("Hidden books stay locked. Unlock hidden categories from Library")
             val repos = contents.repositories.map { it.indexUrl }.toSet() -
                 extensions?.repositoryViews().orEmpty().map { it.indexUrl }.toSet()
             if (repos.isNotEmpty()) add("${plural(repos.size, "repository")} not added — review each repository before adding it: ${repos.joinToString()}")
@@ -3009,8 +3123,8 @@ class ReaderModel(
 
     fun setCategoryHidden(id: Long, hidden: Boolean) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
-        check(hiddenLock.configured()) { "Set a hidden shelf PIN before hiding a shelf" }
-        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden shelves with your PIN first" }
+        check(hiddenLock.configured()) { "Set a hidden category PIN before hiding a category" }
+        check(state.value.hiddenShelvesUnlocked) { "Unlock hidden categories with your PIN first" }
         library.setCategoryHidden(id, hidden)
         publishCategories()
     }
@@ -3019,7 +3133,7 @@ class ReaderModel(
         if (id != null) {
             val target = clientState().categories.firstOrNull { it.id == id }
                 ?: error("Category not found")
-            check(!target.isHidden) { "A hidden shelf cannot be the default category" }
+            check(!target.isHidden) { "A hidden category cannot be the default category" }
         }
         library.setDefaultCategory(id)
         publishCategories()
@@ -3168,7 +3282,7 @@ class ReaderModel(
         val stored = library.book(key) ?: error("Book not found in library")
         val target = stored.continueChapter()
         if (target != null && !target.locked) {
-            readChapter(stored, target, View.LIBRARY)
+            readChapter(stored, target, View.LIBRARY, fromContinue = true)
         } else {
             publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.LIBRARY) }
         }
@@ -3180,10 +3294,10 @@ class ReaderModel(
         mutable.update { it.copy(book = book, library = library.saved()) }
     }
 
-    fun read(chapter: Chapter) = navigate {
+    fun read(chapter: Chapter, fromContinue: Boolean = false) = navigate {
         val book = state.value.book ?: error("Open a novel first")
         require(!chapter.locked && book.chapters.any { it == chapter }) { "This chapter is locked or unavailable" }
-        readChapter(book, chapter, state.value.bookOrigin)
+        readChapter(book, chapter, state.value.bookOrigin, fromContinue = fromContinue)
     }
 
     fun readHistory(entry: DesktopHistoryEntry) = navigate {
@@ -3195,8 +3309,100 @@ class ReaderModel(
         readChapter(book, chapter, View.HISTORY)
     }
 
+    /** Dismisses any active cross-device reading offer and forgets the chapter's kept place. */
+    fun dismissPlaceOffer() {
+        val current = state.value
+        val book = current.book ?: return
+        val chapter = current.chapter ?: return
+        if (current.view != View.READER) return
+        val key = ChapterKey(book.key, chapter.url)
+        val offer = current.placeOffer
+        if (offer is PlaceOfferView.OtherChapter) activeContinued?.chosen()
+        mutable.update { it.copy(placeOffer = null) }
+        background("Could not dismiss offer") { library.dismissKeptPlace(key) }
+    }
+
+    /** Acts on the active cross-device offer: jumps to the further place, opens the next chapter, or opens the other chapter. */
+    fun acceptPlaceOffer() {
+        val current = state.value
+        val book = current.book ?: return
+        val chapter = current.chapter ?: return
+        val offer = current.placeOffer ?: return
+        if (current.view != View.READER) return
+        val key = ChapterKey(book.key, chapter.url)
+        when (offer) {
+            is PlaceOfferView.Opened -> dismissPlaceOffer()
+            is PlaceOfferView.Further -> {
+                val pages = current.pages
+                val places = TextPlaces.of(pages)
+                val targetTop = places.topFor(offer.fraction) ?: TopOfPage.Start
+                val targetOrdinal = when (targetTop) {
+                    is TopOfPage.Text -> targetTop.ordinal
+                    is TopOfPage.Image -> targetTop.ordinal
+                    TopOfPage.End -> (pages.size - 1).coerceAtLeast(0)
+                    TopOfPage.Start -> 0
+                }
+                val recording = current.historyRecording
+                val projection = current.projection
+                val checkpoint = current.checkpointLoad
+                val androidIndex = pages.androidItemIndex(targetOrdinal)
+                val portable = PortableChapterProgress(offer.fraction, androidIndex, 0, privatePlace = !recording)
+                synchronized(operationLock) {
+                    readerHasMoved = true
+                    if (checkpoint != null && checkpoints.canObserve(checkpoint)) {
+                        checkpoints.userPosition(checkpoint)
+                        if (checkpoints.canRecordPosition(checkpoint)) {
+                            library.position(key, targetOrdinal, 0, checkpoint, portable, recording, forceSync = true)
+                            checkpoints.capture(checkpoint, targetOrdinal)
+                        }
+                    }
+                    mutable.update { st ->
+                        st.copy(
+                            placeOffer = null,
+                            restoreTarget = RestoreTarget(targetTop, offer.fraction, restoreSeq.incrementAndGet()),
+                            observedAnchor = projection?.capture(targetOrdinal) ?: st.observedAnchor,
+                            seenAt = checkpoint?.let { SeenPlace(it, targetOrdinal, 0, targetTop) } ?: st.seenAt,
+                        )
+                    }
+                }
+                background("Could not save reading position") {
+                    library.dismissKeptPlace(key)
+                    library.flush()
+                }
+            }
+            is PlaceOfferView.Finished -> {
+                mutable.update { it.copy(placeOffer = null) }
+                val target = adjacentChapter(book.chapters, chapter, 1)
+                if (target != null) {
+                    navigate {
+                        library.dismissKeptPlace(key)
+                        val refreshed = library.book(book.key) ?: book
+                        readChapter(refreshed, target, current.bookOrigin)
+                    }
+                } else {
+                    background("Could not dismiss offer") { library.dismissKeptPlace(key) }
+                }
+            }
+            is PlaceOfferView.OtherChapter -> {
+                val target = book.chapters.firstOrNull { it.url == offer.chapterUrl && !it.locked } ?: return dismissPlaceOffer()
+                activeContinued?.leftForOther()
+                mutable.update { it.copy(placeOffer = null) }
+                navigate {
+                    val refreshed = library.book(book.key) ?: book
+                    readChapter(refreshed, target, current.bookOrigin)
+                }
+            }
+        }
+    }
+
     /** Opens [chapter]. [finished] is the chapter that going on to this one completes, once this one has loaded. */
-    private suspend fun readChapter(book: SavedBook, chapter: Chapter, origin: View, finished: FinishedChapter? = null) {
+    private suspend fun readChapter(
+        book: SavedBook,
+        chapter: Chapter,
+        origin: View,
+        finished: FinishedChapter? = null,
+        fromContinue: Boolean = false,
+    ) {
         requireVisible(book.key)
         val key = ChapterKey(book.key, chapter.url)
         // The open chapter stays open when it is already known that this one cannot load.
@@ -3204,18 +3410,207 @@ class ReaderModel(
             val access = pageAccess(book, chapter)
             if (access is ChapterPageAccess.Unavailable) error(unavailableMessage(book, access.reason))
         }
-        historyWrites.open(incognito = !state.value.historyRecording, openedAtMillis = System.currentTimeMillis()) {
-            DesktopOpenedChapter(key, book.novel.title, chapter.name)
-        }?.let { lastHistoryOpen = it }
+        val incognitoAtOpen = !state.value.historyRecording
+        val chosenAt = clock()
+        val beforeBook = library.book(book.key) ?: book
+        val beforeRead = chapter.url in beforeBook.readChapters
+        val beforePlace = beforeBook.portableProgress[chapter.url]?.fraction
+        val beforeLastReadAt = beforeBook.lastReadAt
+        val wait = if (incognitoAtOpen) 0L else PlaceRule.openWait(syncHook.canFetch, syncHook.sinceFetch)
+        val fetchStartedNanos = System.nanoTime()
+        val fetchJob = if (wait > 0L) scope.launch { runCatching { syncHook.latest() } } else null
+        val continued = if (fromContinue) {
+            ContinuedOpening(incognito = { !state.value.historyRecording }) { privateOpen ->
+                if (!privateOpen) {
+                    historyWrites.open(incognito = false, openedAtMillis = chosenAt) {
+                        DesktopOpenedChapter(key, book.novel.title, chapter.name)
+                    }?.let { lastHistoryOpen = it }
+                    background("Could not update resume chapter") { library.selectResumeChapter(key) }
+                }
+            }
+        } else null
+        if (!fromContinue) {
+            historyWrites.open(incognito = incognitoAtOpen, openedAtMillis = chosenAt) {
+                DesktopOpenedChapter(key, book.novel.title, chapter.name)
+            }?.let { lastHistoryOpen = it }
+        }
         // Retire the old view before storage/source suspension can admit stale callbacks.
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
         finishedInIncognito = false
+        readerHasMoved = false
         val loadedChapter = try {
             chapterLoader.load(key) { pageAccess(book, chapter) }
         } catch (failure: ChapterLoadException) {
+            fetchJob?.cancel()
             error(unavailableMessage(book, failure.reason))
         }
-        publishChapter(book, chapter, loadedChapter, finished)
+        if (fetchJob != null) {
+            val remaining = wait - (System.nanoTime() - fetchStartedNanos) / 1_000_000L
+            if (remaining > 0L) withTimeoutOrNull(remaining) { fetchJob.join() }
+        }
+        val fetchSettled = fetchJob == null || !fetchJob.isActive
+        val afterBook = library.book(book.key) ?: beforeBook
+        val now = clock()
+        val asked = fetchJob != null && fetchSettled
+        val finishedMeanwhile = asked && !incognitoAtOpen && (chapter.url in afterBook.readChapters) && !beforeRead
+        val afterPlace = afterBook.portableProgress[chapter.url]?.fraction
+        val remoteJump = if (asked && !incognitoAtOpen) {
+            PlaceRule.opensAt(beforePlace, afterPlace, hasMoved = false, finishedMeanwhile = finishedMeanwhile)
+        } else null
+        val otherChapter = if (fromContinue && asked && !incognitoAtOpen) {
+            findOtherChapterOffer(afterBook, chapter, beforeLastReadAt)
+        } else null
+        if (finishedMeanwhile) {
+            library.putKeptPlace(key, PlaceOffer.Finished(now))
+        }
+        val kept = if (incognitoAtOpen) null else library.keptPlace(key)
+        val hasNext = adjacentChapter(afterBook.chapters, chapter, 1) != null
+        val initialOffer = when {
+            incognitoAtOpen -> null
+            finishedMeanwhile -> PlaceOfferView.Finished(hasNext = hasNext)
+            remoteJump != null -> PlaceOfferView.Opened
+            else -> resolvePlaceOffer(afterBook, chapter, kept, otherChapter, now)
+        }
+        activeContinued = continued
+        if (continued != null && fetchSettled) {
+            continued.looked(otherChapter != null)
+        }
+        val recordResumeNow = !fromContinue
+        val checkpoint = publishChapter(
+            book = afterBook,
+            chapter = chapter,
+            loaded = loadedChapter,
+            finished = finished,
+            recordResumeNow = recordResumeNow,
+            forcedPlace = if (finishedMeanwhile) (beforePlace ?: 0.0) else remoteJump,
+            initialOffer = initialOffer,
+        )
+        if (fetchJob != null && !fetchSettled) {
+            openFetchJob = scope.launch {
+                fetchJob.join()
+                onLateOpenFetch(checkpoint, key, beforeRead, beforePlace, beforeLastReadAt, fromContinue, incognitoAtOpen)
+            }
+        }
+    }
+
+    private suspend fun findOtherChapterOffer(book: SavedBook, chapter: Chapter, beforeLastReadAt: Long): PlaceOfferView.OtherChapter? {
+        val (otherUrl, openedAt) = syncHook.openedElsewhere(book.key) ?: return null
+        if (otherUrl == chapter.url || openedAt <= beforeLastReadAt) return null
+        val target = book.chapters.firstOrNull { it.url == otherUrl && !it.locked } ?: return null
+        return PlaceOfferView.OtherChapter(target.url, target.name)
+    }
+
+    private suspend fun onLateOpenFetch(
+        checkpoint: ReaderCheckpointLoad,
+        key: ChapterKey,
+        beforeRead: Boolean,
+        beforePlace: Double?,
+        beforeLastReadAt: Long,
+        fromContinue: Boolean,
+        incognitoAtOpen: Boolean,
+    ) {
+        if (closing.get() || incognitoAtOpen || !state.value.historyRecording) return
+        val current = state.value
+        if (current.view != View.READER || current.checkpointLoad !== checkpoint) return
+        val afterBook = library.book(key.novel) ?: return
+        val chapter = current.chapter?.takeIf { it.url == key.url } ?: return
+        val now = clock()
+        val finishedMeanwhile = (chapter.url in afterBook.readChapters) && !beforeRead
+        val afterPlace = afterBook.portableProgress[chapter.url]?.fraction
+        val otherChapter = if (fromContinue) findOtherChapterOffer(afterBook, chapter, beforeLastReadAt) else null
+        activeContinued?.looked(otherChapter != null)
+        if (finishedMeanwhile) {
+            val hasNext = adjacentChapter(afterBook.chapters, chapter, 1) != null
+            library.putKeptPlace(key, PlaceOffer.Finished(now))
+            synchronized(operationLock) {
+                if (state.value.checkpointLoad !== checkpoint) return
+                mutable.update { st ->
+                    st.copy(
+                        book = afterBook,
+                        placeOffer = PlaceOfferView.Finished(hasNext = hasNext),
+                    )
+                }
+            }
+            return
+        }
+        val moved = readerHasMoved
+        val jump = PlaceRule.opensAt(beforePlace, afterPlace, hasMoved = moved, finishedMeanwhile = false)
+        val kept = library.keptPlace(key)
+        synchronized(operationLock) {
+            val st = state.value
+            if (st.checkpointLoad !== checkpoint) return
+            if (jump != null && !readerHasMoved) {
+                val top = TextPlaces.of(st.pages).topFor(jump) ?: TopOfPage.Start
+                mutable.update { cur ->
+                    cur.copy(
+                        book = afterBook,
+                        restoreTarget = RestoreTarget(top, jump, restoreSeq.incrementAndGet()),
+                        placeOffer = otherChapter ?: PlaceOfferView.Opened,
+                    )
+                }
+            } else {
+                val nextOffer = resolvePlaceOffer(afterBook, chapter, kept, otherChapter ?: st.placeOffer, now)
+                mutable.update { cur -> cur.copy(book = afterBook, placeOffer = nextOffer) }
+            }
+        }
+    }
+
+    private fun resolvePlaceOffer(
+        book: SavedBook,
+        chapter: Chapter,
+        kept: PlaceOffer?,
+        currentOffer: PlaceOfferView?,
+        now: Long,
+    ): PlaceOfferView? {
+        val currentPlace = book.portableProgress[chapter.url]?.fraction
+        val read = chapter.url in book.readChapters
+        val standing = PlaceRule.moved(kept, currentPlace, read, now)
+        val hasNext = adjacentChapter(book.chapters, chapter, 1) != null
+        return when {
+            standing is PlaceOffer.Finished -> PlaceOfferView.Finished(hasNext = hasNext)
+            standing is PlaceOffer.Further -> PlaceOfferView.Further(standing.fraction, shownPercent(standing.fraction))
+            currentOffer is PlaceOfferView.OtherChapter && currentOffer.chapterUrl != chapter.url -> currentOffer
+            currentOffer is PlaceOfferView.Opened -> currentOffer
+            else -> null
+        }
+    }
+
+    private fun computeRestoreTarget(
+        book: SavedBook?,
+        chapter: Chapter,
+        pages: List<NovelPage>,
+        checkpoint: ReaderCheckpointLoad,
+        forcedPlace: Double?,
+    ): RestoreTarget {
+        val places = TextPlaces.of(pages)
+        val seq = restoreSeq.incrementAndGet()
+        if (forcedPlace != null) {
+            val top = places.topFor(forcedPlace) ?: TopOfPage.Start
+            return RestoreTarget(top, forcedPlace.coerceIn(0.0, 1.0), seq)
+        }
+        val storedPlace = book?.portableProgress?.get(chapter.url)?.fraction
+        val vp = checkpoint.restore.viewport
+        if (checkpoint.restore.logical is AnchorResolution.Exact) {
+            val fromPlace = storedPlace?.let { places.topFor(it) }
+            val top = when {
+                fromPlace is TopOfPage.Text && fromPlace.ordinal == vp.index -> fromPlace
+                fromPlace is TopOfPage.Image && fromPlace.ordinal == vp.index -> fromPlace
+                fromPlace is TopOfPage.End && vp.end -> TopOfPage.End
+                fromPlace is TopOfPage.Start && vp.index == 0 -> TopOfPage.Start
+                vp.end -> TopOfPage.End
+                vp.index <= 0 -> TopOfPage.Start
+                vp.index in pages.indices && pages[vp.index].content is PageContent.Image -> TopOfPage.Image(vp.index, 0.0)
+                vp.index in pages.indices -> TopOfPage.Text(vp.index, 0)
+                else -> TopOfPage.Start
+            }
+            return RestoreTarget(top, storedPlace ?: places.placeAt(top), seq)
+        }
+        if (storedPlace != null) {
+            val top = places.topFor(storedPlace) ?: TopOfPage.Start
+            return RestoreTarget(top, storedPlace.coerceIn(0.0, 1.0), seq)
+        }
+        val top = if (vp.end) TopOfPage.End else TopOfPage.Start
+        return RestoreTarget(top, if (vp.end) 1.0 else 0.0, seq)
     }
 
     /** How [chapter] can be fetched now, when it is not saved. */
@@ -3241,8 +3636,15 @@ class ReaderModel(
         }
     }
 
-    private suspend fun publishChapter(book: SavedBook, chapter: Chapter, loaded: io.grimoire.reading.LoadedChapter,
-        finished: FinishedChapter? = null) {
+    private suspend fun publishChapter(
+        book: SavedBook,
+        chapter: Chapter,
+        loaded: io.grimoire.reading.LoadedChapter,
+        finished: FinishedChapter? = null,
+        recordResumeNow: Boolean = true,
+        forcedPlace: Double? = null,
+        initialOffer: PlaceOfferView? = null,
+    ): ReaderCheckpointLoad {
         val key = ChapterKey(book.key, chapter.url)
         val pages = loaded.pages
         check(pages.any {
@@ -3256,24 +3658,27 @@ class ReaderModel(
         val legacyBook = library.book(book.key)
         val legacy = legacyBook?.resumeViewport(chapter.url, pages)
         val checkpoint = checkpoints.open(projection, loaded.storageObservation, legacy)
-        val restoredFromSyncedFraction = checkpoint.restore.logical == null &&
+        val restoreTarget = computeRestoreTarget(legacyBook, chapter, pages, checkpoint, forcedPlace)
+        val restoredFromSyncedFraction = forcedPlace != null || (checkpoint.restore.logical == null &&
             legacyBook?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback } == null &&
-            legacyBook?.portableProgress?.get(chapter.url)?.let { it.index == null } == true
+            legacyBook?.portableProgress?.get(chapter.url)?.let { it.index == null } == true)
         val notice = checkpoint.restore.notice?.takeUnless { restoredFromSyncedFraction && it == CheckpointNotice.LEGACY }?.message
         if (finished != null) {
             val input = ReadingCompletionInput.Next(
                 key = finished.key,
                 loadedChapter = finished.key,
                 hasSuccessor = true,
-                atMillis = System.currentTimeMillis(),
+                atMillis = clock(),
             )
             val states = if (finished.incognito) incognitoReadingStates else readingStates
             states.prepareExplicit(input)?.let { states.submit(it) }
+            library.finishChapter(finished.key, recording = !finished.incognito)
         }
-        val stored = library.selectResumeChapter(key)
+        val stored = if (recordResumeNow) library.selectResumeChapter(key) else (library.book(book.key) ?: book)
         publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
             projection = projection, observedAnchor = null, storageObservation = loaded.storageObservation,
-            checkpointLoad = checkpoint, positionNotice = notice) }
+            checkpointLoad = checkpoint, restoreTarget = restoreTarget, placeOffer = initialOffer, positionNotice = notice) }
+        return checkpoint
     }
 
     fun download() = operate {
@@ -3305,8 +3710,17 @@ class ReaderModel(
         mutable.update(change)
     }
 
-    fun position(key: ChapterKey, paragraph: Int, offset: Int, observed: ReadingProjection, userInitiated: Boolean = true,
-        progress: Double? = null, recording: Boolean = true) {
+    fun position(
+        key: ChapterKey,
+        paragraph: Int,
+        offset: Int,
+        observed: ReadingProjection,
+        userInitiated: Boolean = true,
+        progress: Double? = null,
+        recording: Boolean = true,
+        top: TopOfPage? = null,
+        final: Boolean = false,
+    ) {
         synchronized(operationLock) {
             if (closing.get() || offset < 0) return
             val current = state.value
@@ -3316,16 +3730,45 @@ class ReaderModel(
                 key != ChapterKey(book.key, chapter.url) || paragraph !in 0 until observed.itemCount) return
             val checkpoint = current.checkpointLoad ?: return
             if (!checkpoints.canObserve(checkpoint)) return
-            if (userInitiated) checkpoints.userPosition(checkpoint)
-            if (!checkpoints.canRecordPosition(checkpoint)) return
-            val portable = normalizeProgressFraction(progress)?.let {
-                val androidIndex = observed.originalPages.androidItemIndex(paragraph)
-                PortableChapterProgress(it, androidIndex, 0)
+            if (userInitiated) {
+                readerHasMoved = true
+                activeContinued?.moved()
+                checkpoints.userPosition(checkpoint)
+            } else if (top == TopOfPage.End) {
+                activeContinued?.readWhole()
             }
-            library.position(key, paragraph, offset, checkpoint, portable, recording && current.historyRecording)
+            if (!checkpoints.canRecordPosition(checkpoint)) return
+            val computedPlace = top?.let { TextPlaces.of(observed.originalPages).placeAt(it) } ?: progress
+            val normalizedPlace = normalizeProgressFraction(computedPlace)
+            val effectiveRecording = recording && current.historyRecording
+            val portable = normalizedPlace?.let {
+                val androidIndex = observed.originalPages.androidItemIndex(paragraph)
+                PortableChapterProgress(it, androidIndex, 0, privatePlace = !effectiveRecording)
+            }
+            library.position(key, paragraph, offset, checkpoint, portable, effectiveRecording, forceSync = final)
             val captured = checkpoints.capture(checkpoint, paragraph)
-            mutable.update { it.copy(observedAnchor = observed.capture(paragraph), seenAt = SeenPlace(checkpoint, paragraph, offset),
-                positionNotice = if (captured != null) null else it.positionNotice) }
+            val nextOffer = updateOfferAfterMove(current.placeOffer, normalizedPlace, chapter.url in book.readChapters, userInitiated, effectiveRecording)
+            mutable.update { it.copy(observedAnchor = observed.capture(paragraph), seenAt = SeenPlace(checkpoint, paragraph, offset, top),
+                placeOffer = nextOffer, positionNotice = if (captured != null) null else it.positionNotice) }
+        }
+    }
+
+    private fun updateOfferAfterMove(
+        current: PlaceOfferView?,
+        place: Double?,
+        read: Boolean,
+        userInitiated: Boolean,
+        recording: Boolean,
+    ): PlaceOfferView? {
+        if (current == null) return null
+        if (userInitiated && current is PlaceOfferView.Opened) return null
+        if (userInitiated && current is PlaceOfferView.OtherChapter) return null
+        if (!recording || place == null) return current
+        val now = clock()
+        return when (current) {
+            is PlaceOfferView.Further -> if (PlaceRule.moved(PlaceOffer.Further(current.fraction, now), place, read, now) != null) current else null
+            is PlaceOfferView.Finished -> if (PlaceRule.moved(PlaceOffer.Finished(now), place, read = true, now) != null) current else null
+            else -> current
         }
     }
 

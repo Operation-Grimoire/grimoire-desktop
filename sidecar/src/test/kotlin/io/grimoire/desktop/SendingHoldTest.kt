@@ -14,7 +14,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -22,13 +21,17 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.Random
 
-/** A service that will not take edits for a while still gives what other devices changed, and gets the edits later. */
+/**
+ * reading-core 0.7.0's native throttling & pull-only fetch behavior:
+ * when the service throttles pushes (`throttled = true`), SyncEngine retries smaller batches,
+ * pulls incoming changes from other devices (`failure.report` and `engine.fetch()`), and keeps
+ * unsent edits intact across restarts until the hold passes.
+ */
 class SendingHoldTest {
     @get:Rule val temp = TemporaryFolder()
 
     private val opened = ArrayList<AutoCloseable>()
     private val service = FakeSyncService()
-    private var now = 0L
     private var seed = 0L
 
     @After fun closeAll() = opened.asReversed().forEach { it.close() }
@@ -37,17 +40,23 @@ class SendingHoldTest {
         private val dir = temp.newFolder().toPath()
 
         /** What the service answers a push with instead of taking it, or null. */
-        var refusal: SyncRemoteException? = null
+        var refusal: ((List<StampedEdit>) -> SyncRemoteException?)? = null
 
-        /** Whether the refused push was in fact taken: only its answer was. */
+        /** Whether a refused push was in fact taken on the service before the error returned. */
         var takenAnyway = false
         val pushes = ArrayList<Pair<String, List<SyncEdit>>>()
-        val logged = ArrayList<String>()
         private val remote = object : SyncRemote by service.remote {
-            override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse = push(deviceId, clientToken, edits, null)
-            override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>, hiddenLock: StampedHiddenLock?): PushResponse {
+            override suspend fun push(deviceId: String, clientToken: String, edits: List<StampedEdit>): PushResponse =
+                push(deviceId, clientToken, edits, null)
+
+            override suspend fun push(
+                deviceId: String,
+                clientToken: String,
+                edits: List<StampedEdit>,
+                hiddenLock: StampedHiddenLock?,
+            ): PushResponse {
                 pushes += clientToken to edits.map { it.edit }
-                refusal?.let {
+                refusal?.invoke(edits)?.let {
                     if (takenAnyway) service.remote.push(deviceId, clientToken, edits, hiddenLock)
                     throw it
                 }
@@ -56,7 +65,6 @@ class SendingHoldTest {
         }
         lateinit var library: LocalLibrary
         val rows get() = LibraryRows(library)
-        lateinit var hold: SendingHold
         private lateinit var engine: SyncEngine
 
         init { start() }
@@ -65,8 +73,7 @@ class SendingHoldTest {
             library = LocalLibrary(dir).also { opened += it }
             val database = DesktopSyncDatabase(library)
             val mirror = DesktopLibraryMirror(Random(++seed))
-            hold = SendingHold(SqlSyncStore(database, mirror), remote, clock = { now }, log = logged::add)
-            engine = SyncEngine("owner", syncDevice("1.0"), hold.store, hold.remote, random = Random(++seed))
+            engine = SyncEngine("owner", syncDevice("1.0"), SqlSyncStore(database, mirror), remote, random = Random(++seed))
             runBlocking { database.transaction { mirror.install(it) } }
         }
 
@@ -76,12 +83,14 @@ class SendingHoldTest {
             start()
         }
 
-        fun sync() = runBlocking { hold.sync(engine) }
+        fun sync() = runBlocking { engine.sync() }
+        fun fetch() = runBlocking { engine.fetch() }
         fun queued() = rows.long("SELECT COUNT(*) FROM sync_outbox")!!
         fun titles() = library.saved().map { it.key.url }.sorted()
     }
 
-    private fun wait(seconds: Long?) = SyncRemoteException(RemoteFailure.UNAVAILABLE, "HTTP 429", retryAfterSeconds = seconds)
+    private fun throttled(seconds: Long?) =
+        SyncRemoteException(RemoteFailure.UNAVAILABLE, "Throttled", retryAfterSeconds = seconds, throttled = true)
 
     @Test fun whatOthersChangedStillComesWhileEditsWait() {
         val a = Computer()
@@ -90,24 +99,23 @@ class SendingHoldTest {
         a.rows.save(Book(1))
         a.sync()
         b.rows.save(Book(2))
-        b.refusal = wait(600)
-        b.sync()
+        b.refusal = { throttled(600) }
+        val failure = assertThrows(SyncRemoteException::class.java) { b.sync() }
+        assertTrue(failure.throttled)
+        assertNotNull("throttled sync still pulls what others changed", failure.report)
         assertEquals(listOf("/n/1", "/n/2"), b.titles())
         assertEquals(1L, b.queued())
-        assertEquals(600_000L, b.hold.heldFor())
-        // Meanwhile a sync sends nothing and takes everything, and a new edit joins the queue.
+
+        // Pull-only fetch while sending is held pulls new remote edits without pushing.
         val sent = b.pushes.size
         a.rows.save(Book(3))
         a.sync()
         b.rows.save(Book(4))
-        now += 599_000
-        b.sync()
+        b.fetch()
         assertEquals(listOf("/n/1", "/n/2", "/n/3", "/n/4"), b.titles())
         assertEquals(sent, b.pushes.size)
-        assertEquals(2L, b.queued())
-        // The wait is over: everything goes, once.
-        now += 1_000
-        assertNull(b.hold.heldFor())
+
+        // When throttling ends, everything goes cleanly.
         b.refusal = null
         b.sync()
         assertEquals(0L, b.queued())
@@ -115,76 +123,58 @@ class SendingHoldTest {
         assertEquals(b.titles(), a.titles())
     }
 
+    @Test fun throttledBatchRetriesSmallerBatchesBeforeGivingUp() {
+        val b = Computer()
+        b.sync()
+        for (i in 1..6) b.rows.save(Book(i))
+        // Reject batches larger than 2 edits with throttled = true, accept batches of <= 2.
+        b.refusal = { edits -> if (edits.size > 2) throttled(60) else null }
+        b.sync()
+        assertEquals(0L, b.queued())
+        assertTrue("larger batch was tried first then split", b.pushes.any { it.second.size > 2 } && b.pushes.any { it.second.size <= 2 })
+    }
+
     @Test fun theQueueOutlivesARestart() {
         val a = Computer()
         val b = Computer()
         listOf(a, b).forEach { it.sync() }
         b.rows.save(Book(2, rating = 4))
-        b.refusal = wait(3_600 * 20)
-        b.sync()
-        // However long the service asks for, it is asked again within half an hour.
-        assertEquals(1_800_000L, b.hold.heldFor())
+        b.refusal = { throttled(3_600 * 20) }
+        val failure = assertThrows(SyncRemoteException::class.java) { b.sync() }
+        assertTrue(failure.throttled)
         b.restart()
         assertEquals(1L, b.queued())
-        // The service still refuses, and the edit still waits.
-        b.sync()
-        assertEquals(1L, b.queued())
         b.refusal = null
-        now += 1_800_000
         b.sync()
         assertEquals(0L, b.queued())
         a.sync()
         assertEquals(4, a.library.saved().single().userRating)
     }
 
-    @Test fun aRefusedPushThatWasTakenAfterAllIsSentAgainWithoutHarm() {
+    @Test fun aThrottledPushThatWasTakenAfterAllIsSentAgainWithoutHarm() {
         val a = Computer()
         val b = Computer()
         listOf(a, b).forEach { it.sync() }
         b.rows.save(Book(2, rating = 4))
         b.takenAnyway = true
-        b.refusal = wait(1)
-        b.sync()
-        // At least 15 seconds, so that a service in trouble is not asked over and over.
-        assertEquals(15_000L, b.hold.heldFor())
+        b.refusal = { throttled(1) }
+        assertThrows(SyncRemoteException::class.java) { b.sync() }
         b.rows.save(Book(2, rating = 5))
-        now += 15_000
         b.refusal = null
         b.sync()
         a.sync()
         assertEquals(5, a.library.saved().single().userRating)
         assertEquals(5, b.library.saved().single().userRating)
-        assertEquals("each push has its own token", b.pushes.size, b.pushes.map { it.first }.distinct().size)
+        assertEquals("each push has its own token after throttle", b.pushes.size, b.pushes.map { it.first }.distinct().size)
     }
 
-    @Test fun aRunOfRefusalsIsLoggedOnceByKindAndWait() {
+    @Test fun aNonThrottledFailureKeepsItsPushToken() {
         val b = Computer()
         b.sync()
         b.rows.save(Book(2))
-        b.refusal = wait(600)
-        b.sync()
-        now += 600_000
-        b.sync()
-        assertEquals(listOf("UNAVAILABLE, 600 s"), b.logged)
-        // One that comes after a push went through is news again.
-        now += 600_000
-        b.refusal = null
-        b.sync()
-        b.rows.save(Book(3))
-        b.refusal = wait(20)
-        b.sync()
-        assertEquals(listOf("UNAVAILABLE, 600 s", "UNAVAILABLE, 20 s"), b.logged)
-    }
-
-    @Test fun anyOtherFailureIsTheEnginesOwn() {
-        val b = Computer()
-        b.sync()
-        b.rows.save(Book(2))
-        b.refusal = wait(null)
+        b.refusal = { SyncRemoteException(RemoteFailure.UNAVAILABLE, "HTTP 503", retryAfterSeconds = null, throttled = false) }
         assertThrows(SyncRemoteException::class.java) { b.sync() }
-        assertNull(b.hold.heldFor())
         assertEquals(1L, b.queued())
-        // It keeps its token: the same push goes again.
         b.refusal = null
         b.sync()
         val (first, second) = b.pushes.takeLast(2)
@@ -197,17 +187,15 @@ class SendingHoldTest {
         b.library.setHistoryRecording(true)
         b.library.saved()
         b.sync()
-        b.refusal = wait(600)
+        b.refusal = { throttled(600) }
         val key = ChapterKey(b.rows.key(1), "/c/1")
         for (fraction in listOf(0.3, 0.6)) {
             b.library.position(key, 0, 0, portable = PortableChapterProgress(fraction, 1, 0))
             b.library.flush()
-            b.sync()
+            assertThrows(SyncRemoteException::class.java) { b.sync() }
         }
-        now += 600_000
         b.refusal = null
         b.sync()
-        assertNotNull(b.hold)
         val last = b.pushes.last().second.filterIsInstance<SyncEdit.PutChapterState>()
         assertTrue(last.toString(), last.any { it.progress?.fraction == 0.6 })
         assertEquals(0L, b.queued())

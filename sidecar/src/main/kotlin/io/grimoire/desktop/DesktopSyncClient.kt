@@ -12,6 +12,7 @@ import io.grimoire.reading.sync.SyncDevice
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
+import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.SyncTransport
@@ -54,8 +55,7 @@ internal class DesktopSyncClient(
     private val database = DesktopSyncDatabase(library)
     private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(clock = clock, anchor = { engine.monotonicAnchor }, open = open)
     private val store = SqlSyncStore(database, mirror)
-    private val hold = SendingHold(store, HttpSyncRemote(connection.session, connection))
-    private val engine: SyncEngine = SyncEngine(accountId, device, hold.store, hold.remote, clock)
+    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
     private val locker = HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
@@ -63,16 +63,7 @@ internal class DesktopSyncClient(
     /** The account behind this sync, over the same connection. */
     val account = DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(accountId) } }
 
-    /**
-     * Sends what changed here, then takes what changed elsewhere, as [SyncEngine.sync] does, with its
-     * failures. The first call starts noting changes to the library, queues the whole library if it
-     * never synced, and asks again about the edits the service refused in an earlier run: an update
-     * of the app or of the service may have settled them.
-     *
-     * Throws [AccountChoiceRequiredException], and changes nothing, when the library was last synced
-     * with another account.
-     */
-    override suspend fun sync(): SyncReport {
+    private suspend fun ensurePrepared() {
         preparing.withLock {
             if (!prepared) {
                 database.transaction { sql ->
@@ -91,7 +82,31 @@ internal class DesktopSyncClient(
                 store.seedInChunks(step = mirror::seed)
             }
         }
-        return syncWithBookFiles(engine, accountId, books, locker, hold)
+    }
+
+    /**
+     * Sends what changed here, then takes what changed elsewhere, as [SyncEngine.sync] does, with its
+     * failures. The first call starts noting changes to the library, queues the whole library if it
+     * never synced, and asks again about the edits the service refused in an earlier run: an update
+     * of the app or of the service may have settled them.
+     *
+     * Throws [AccountChoiceRequiredException], and changes nothing, when the library was last synced
+     * with another account.
+     */
+    override suspend fun sync(): SyncReport {
+        ensurePrepared()
+        return syncWithBookFiles(engine, accountId, books, locker)
+    }
+
+    /**
+     * Pulls what changed elsewhere and sends nothing. Null before the first sync has prepared this
+     * session, or while a push waits for its answer (which only [sync] settles).
+     */
+    override suspend fun fetch(): SyncReport? {
+        if (!prepared) return null
+        val report = engine.fetch() ?: return null
+        books?.let { applyPulledBookFiles(it, report) }
+        return report
     }
 
     override suspend fun deviceId(): String? = database.transaction { LibraryAccount(it).deviceId(accountId) }
@@ -101,8 +116,6 @@ internal class DesktopSyncClient(
     )
 
     override fun takeLibraryWritten(): Boolean = mirror.takeWritten()
-
-    override fun sendingHeldFor(): Long? = hold.heldFor()
 
     override suspend fun unsent(): Boolean = store.transaction {
         sendable(1).isNotEmpty() || pendingHiddenLock()?.let { it.rejection == null } == true
@@ -118,11 +131,7 @@ internal class DesktopSyncClient(
  */
 private val bookFilesLog: System.Logger = System.getLogger("Sync")
 
-internal suspend fun syncWithBookFiles(
-    engine: SyncEngine, account: String, books: DesktopBookLocker?, locker: BookLockerRemote, hold: SendingHold? = null,
-): SyncReport {
-    val report = hold?.sync(engine) ?: engine.sync()
-    books ?: return report
+private suspend fun applyPulledBookFiles(books: DesktopBookLocker, report: SyncReport) {
     books.synced(report)
     // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
     try {
@@ -132,8 +141,20 @@ internal suspend fun syncWithBookFiles(
     } catch (failure: Exception) {
         bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
     }
-    // A file that went up now could not be kept with its book until edits may go again.
-    if (hold?.heldFor() != null) return report
+}
+
+internal suspend fun syncWithBookFiles(
+    engine: SyncEngine, account: String, books: DesktopBookLocker?, locker: BookLockerRemote,
+): SyncReport {
+    val report = try {
+        engine.sync()
+    } catch (failure: SyncRemoteException) {
+        // At a rate limit or invalid push, reading-core already ran the pull: apply what it brought.
+        failure.report?.let { pulled -> books?.let { applyPulledBookFiles(it, pulled) } }
+        throw failure
+    }
+    books ?: return report
+    applyPulledBookFiles(books, report)
     val queued = try {
         books.upload(account, locker) { engine.queue(it) }
     } catch (cancelled: CancellationException) {
@@ -145,14 +166,15 @@ internal suspend fun syncWithBookFiles(
     if (!queued) return report
     // The service keeps the uploaded files now, not at the next sync. What fails here waits in the queue for it.
     val kept = try {
-        hold?.sync(engine) ?: engine.sync()
+        engine.sync()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        if (failure is SyncRemoteException) failure.report?.let { applyPulledBookFiles(books, it) }
         bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
         return report
     }
-    books.synced(kept)
+    applyPulledBookFiles(books, kept)
     return SyncReport(
         pushed = report.pushed + kept.pushed,
         pulled = report.pulled + kept.pulled,

@@ -64,18 +64,55 @@ internal class DesktopSync(
         unlinked = link.down,
     )
 
-    private val nudges = connector?.let {
+    private val nudgeHolder = connector?.let {
+        DesktopSyncNudges.Holder(
+            connector = it,
+            online = networkEnabled::get,
+            pull = scheduler::nudged,
+            timing = nudgeTiming,
+            link = link,
+            fetch = scheduler::nudged,
+        )
+    }
+
+    private val nudges = nudgeHolder?.let { holder ->
         DesktopSyncNudges(
             live = scheduler.live,
             online = model.state.map { !it.offline }.distinctUntilChanged(),
             present = presence.present,
             woken = presence.woken,
             link = link,
-            hold = DesktopSyncNudges.holder(it, networkEnabled::get, scheduler::nudged, nudgeTiming, link = link),
+            onRetry = holder::retry,
+            hold = holder::hold,
         )
     }
 
     val status: StateFlow<SyncStatus> get() = scheduler.status
+
+    /** Whether fetching the latest place on chapter open can reach the service now. */
+    val canFetch: Boolean get() = scheduler.canFetch && networkEnabled.get() && accounts.session.value != null
+
+    /** Milliseconds since the last sync or fetch ended, or null before the first. */
+    val sinceFetch: Long? get() = scheduler.sinceFetch
+
+    /** Pulls what other devices changed until now and returns once published. */
+    suspend fun latest(): Boolean = canFetch && scheduler.latest()
+
+    /**
+     * The chapter URL and timestamp another device opened last in [key], or null when none is known,
+     * when this computer opened the last one, or while signed out.
+     */
+    suspend fun openedElsewhere(key: io.grimoire.reading.NovelKey): Pair<String, Long>? {
+        if (accounts.session.value == null) return null
+        val novelId = DesktopLibraryMirror.syncNovelId(key) ?: return null
+        return database.transaction { sql ->
+            val here = sql.query("SELECT deviceId FROM sync_state WHERE id = 1") { it.text(0) }.firstOrNull()
+            val resume = io.grimoire.reading.sync.SyncRecords(sql).resume(novelId) ?: return@transaction null
+            if (resume.hlc.deviceId == here) return@transaction null
+            val url = DesktopLibraryMirror.resolveResumeUrl(sql, key, resume) ?: return@transaction null
+            url to resume.hlc.wallMillis
+        }
+    }
 
     /** Another device's changes are not announced for now, and come with the next look a minute apart. */
     val liveUpdatesOff: Flow<Boolean> = link.off()
@@ -83,6 +120,13 @@ internal class DesktopSync(
     init {
         // A PIN set or removed here goes at once.
         model.hiddenLock.requestSync = scheduler::syncNow
+        model.syncHook = object : ReaderSyncHook {
+            override val canFetch: Boolean get() = this@DesktopSync.canFetch
+            override val sinceFetch: Long? get() = this@DesktopSync.sinceFetch
+            override suspend fun latest(): Boolean = this@DesktopSync.latest()
+            override suspend fun openedElsewhere(key: io.grimoire.reading.NovelKey): Pair<String, Long>? =
+                this@DesktopSync.openedElsewhere(key)
+        }
     }
 
     /** Runs until it is cancelled. With nobody signed in it only waits. The nudge socket follows the session. */

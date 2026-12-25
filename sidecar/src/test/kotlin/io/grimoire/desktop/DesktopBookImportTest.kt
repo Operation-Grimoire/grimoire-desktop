@@ -229,12 +229,12 @@ class DesktopBookImportTest {
             entry("book.opf", """<package><manifest><item id="c" href="c.xhtml"/></manifest><spine><itemref idref="c"/></spine></package>""")
             zip.putNextEntry(ZipEntry("c.xhtml"))
             val chunk = ByteArray(1024 * 1024) { 'x'.code.toByte() }
-            repeat(33) { zip.write(chunk) }
+            repeat(17) { zip.write(chunk) }
             zip.closeEntry()
         }
         assertTrue(Files.size(file) < 1024 * 1024)
         val failure = assertThrows(IllegalArgumentException::class.java) { parseLocalBook(file) }
-        assertEquals("Unpacked book content exceeds 32 MB", failure.message)
+        assertEquals("EPUB document exceeds 16 MB", failure.message)
     }
 
     private fun txtParagraphs(text: String): List<Pair<String, List<String>>> {

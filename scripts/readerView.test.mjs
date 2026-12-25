@@ -176,16 +176,24 @@ function openReader(t, state, { scrollHeight = 800, images = [], speaking = null
       disconnect() { resized = () => {}; }
     },
   });
-  const blocks = state.pages.map((page, i) => ({ offsetTop: 100 + i * 40, offsetHeight: 24, dataset: { ordinal: String(page.ordinal) } }));
+  const blocks = state.pages.map((page, i) => ({
+    offsetTop: 100 + i * 40,
+    offsetHeight: 24,
+    dataset: { ordinal: String(page.ordinal), blockKind: page.kind },
+    scrollIntoView() {},
+  }));
   const listeners = {};
   const page = {
     scrollTop: 0, scrollHeight, clientHeight: 800, children: [{}],
     focus() {},
-    getBoundingClientRect: () => ({ top: 0, bottom: 800 }),
+    getBoundingClientRect: () => ({ top: 0, bottom: 800, height: 800 }),
     addEventListener: (type, run) => { listeners[type] = run; },
     removeEventListener: (type) => { delete listeners[type]; },
     querySelectorAll: (selector) => (selector.endsWith("img") ? images : blocks),
-    querySelector: () => null,
+    querySelector: (selector) => {
+      const m = /^\[data-ordinal="(\d+)"\]$/.exec(selector);
+      return m ? (blocks.find((b) => b.dataset.ordinal === m[1]) ?? null) : null;
+    },
   };
   let tree;
   const props = { state, coverBaseUrl: null, appDark: false, onChapterSwitchStart() {}, onChapterSwitchFail() {} };
@@ -204,13 +212,15 @@ function openReader(t, state, { scrollHeight = 800, images = [], speaking = null
     loaded: () => listeners.load?.(),
     show(next) { view.render({ ...props, state: next }); },
     /** Lets every pending timer and promise run, then draws the result. */
-    async settle() {
-      for (let i = 0; i < 12; i++) {
+    async settle(ms = 600) {
+      const steps = Math.max(1, Math.ceil(ms / 50));
+      for (let i = 0; i < steps; i++) {
         t.mock.timers.tick(50);
         for (let j = 0; j < 5; j++) await Promise.resolve();
       }
       view.render();
     },
+    unmount: () => view.unmount(),
     find: (matches) => find(tree, matches),
     percent: () => textOf(find(tree, (el) => el.type === "span" && /%$/.test(textOf(el)))),
     sent: (method) => rpcs.filter(([name]) => name === method).map(([, params]) => params),
@@ -252,23 +262,35 @@ test("the → key asks the engine for the next chapter as the button does, and t
 });
 
 for (const markAsReadStrategy of ["PERCENT", "PARAGRAPHS_FROM_END", "AT_END"]) {
-  test(`a chapter that fits on screen is at 100% and marked read once (${markAsReadStrategy})`, async (t) => {
+  test(`a chapter that fits on screen writes nothing on open, marks read once, and finishes after 3s on leave (${markAsReadStrategy})`, async (t) => {
     const state = readerState();
     const reader = openReader(t, { ...state, readerSettings: { ...state.readerSettings, markAsReadStrategy } });
     await reader.settle();
-    assert.equal(reader.percent(), "100%");
+    // Opening writes nothing and starts at 0%, while bottom-of-screen auto-mark-as-read still runs.
+    assert.equal(reader.percent(), "0%");
     const chapter = { sourceId: "1", novelUrl: "/story", chapterUrl: "/c/1" };
     assert.deepEqual(reader.sent("markCurrentChapterRead"), [chapter]);
-    assert.deepEqual(reader.sent("position"), [{ ...chapter, paragraph: 0, offset: 0, progress: 1, recording: true, userInitiated: true }]);
+    assert.deepEqual(reader.sent("position"), []);
 
-    reader.resize();
-    await reader.settle();
-    reader.resize();
-    await reader.settle();
+    // After 3 seconds wholly visible in front, it reaches 100% and writes End when leaving.
+    await reader.settle(3100);
+    assert.equal(reader.percent(), "100%");
+    assert.deepEqual(reader.sent("position"), []);
+    reader.unmount();
+    assert.deepEqual(reader.sent("position"), [
+      { ...chapter, paragraph: 2, offset: 0, progress: 1, top: { kind: "end" }, recording: true, userInitiated: false, final: true },
+    ]);
     assert.equal(reader.sent("markCurrentChapterRead").length, 1);
-    assert.equal(reader.sent("position").length, 1);
   });
 }
+
+test("leaving a one-screen chapter before 3 seconds writes no reading place", async (t) => {
+  const reader = openReader(t, readerState());
+  await reader.settle(1500);
+  assert.equal(reader.percent(), "0%");
+  reader.unmount();
+  assert.deepEqual(reader.sent("position"), []);
+});
 
 test("a chapter read in incognito only is reported again when it is finished again", async (t) => {
   for (const [patch, reported] of [[{ read: true }, 0], [{ read: true, incognitoRead: true }, 1]]) {
@@ -326,16 +348,20 @@ test("a chapter whose illustration is still loading is not taken for a short one
   illustration.naturalWidth = 300;
   reader.loaded();
   await reader.settle();
-  assert.equal(reader.percent(), "100%");
+  assert.equal(reader.percent(), "0%");
   assert.equal(reader.sent("markCurrentChapterRead").length, 1);
+  await reader.settle(3100);
+  assert.equal(reader.percent(), "100%");
 });
 
 test("a broken illustration does not hold back a short chapter with text", async (t) => {
   const pages = [paragraph("A note.", 0), { ordinal: 1, kind: "image", url: "https://img.test/1.png" }];
   const reader = openReader(t, readerState({ pages }), { images: [image({ complete: true })] });
   await reader.settle();
-  assert.equal(reader.percent(), "100%");
+  assert.equal(reader.percent(), "0%");
   assert.equal(reader.sent("markCurrentChapterRead").length, 1);
+  await reader.settle(3100);
+  assert.equal(reader.percent(), "100%");
 });
 
 test("an illustration further down, which loads when scrolled to, does not hold back the chapter", async (t) => {
@@ -350,19 +376,62 @@ test("an illustration further down, which loads when scrolled to, does not hold 
   }
 });
 
-test("read-aloud saves its own place in a chapter that fits on screen", async (t) => {
-  const speaking = { open: true, phase: "playing", index: 1, chapter: { url: "/c/1", utterances: [{ ordinal: 0 }, { ordinal: 1 }] } };
+test("read-aloud shows its spoken place and writes no scroll position in a chapter that fits on screen", async (t) => {
+  const speaking = { open: true, phase: "playing", index: 1, chapter: { url: "/c/1", utterances: [{ ordinal: 0, letter: 0 }, { ordinal: 1, letter: 0 }] } };
   const reader = openReader(t, readerState(), { speaking });
-  await reader.settle();
-  assert.equal(reader.percent(), "100%");
+  await reader.settle(3500);
+  // "First." (6) / ("First." 6 + "Second." 7 + "Third." 6 = 19) = 31%
+  assert.equal(reader.percent(), "31%");
   assert.deepEqual(reader.sent("position"), []);
 });
 
 test("a saved position that could not be restored is kept when the chapter fits on screen", async (t) => {
   const reader = openReader(t, readerState({ positionNotice: "Saved reading position is invalid. It has been retained." }));
-  await reader.settle();
-  assert.equal(reader.percent(), "100%");
+  await reader.settle(3500);
+  assert.equal(reader.percent(), "0%");
+  reader.unmount();
   assert.deepEqual(reader.sent("position"), []);
+});
+
+test("quiet reading-place offers render without a modal and invoke accept or dismiss RPCs", async (t) => {
+  const further = openReader(t, readerState({ placeOffer: { kind: "further", fraction: 0.8, percent: 80 } }), { scrollHeight: 5800 });
+  const banner = further.find((el) => el.props?.["data-place-offer"] === "further");
+  assert.ok(banner);
+  assert.match(textOf(banner), /You were further on another device \(80%\)/);
+  const goThere = find(banner, (el) => el.type === "button" && textOf(el) === "Go there");
+  assert.ok(goThere);
+  goThere.props.onClick();
+  assert.equal(further.sent("acceptPlaceOffer").length, 1);
+  const dismiss = find(banner, (el) => el.props?.label === "Dismiss");
+  assert.ok(dismiss);
+  dismiss.props.onClick();
+  assert.equal(further.sent("dismissPlaceOffer").length, 1);
+  further.unmount();
+  t.mock.timers.reset();
+
+  const finished = openReader(t, readerState({ placeOffer: { kind: "finished", hasNext: true } }), { scrollHeight: 5800 });
+  const finBanner = finished.find((el) => el.props?.["data-place-offer"] === "finished");
+  assert.ok(finBanner);
+  assert.match(textOf(finBanner), /You finished this chapter on another device/);
+  const nextBtn = find(finBanner, (el) => el.type === "button" && textOf(el) === "Next chapter");
+  assert.ok(nextBtn);
+  nextBtn.props.onClick();
+  assert.equal(finished.sent("acceptPlaceOffer").length, 1);
+  finished.unmount();
+  t.mock.timers.reset();
+
+  // Last chapter finished elsewhere hides the Next chapter button cleanly.
+  const lastFinished = openReader(t, readerState({ placeOffer: { kind: "finished", hasNext: false } }), { scrollHeight: 5800 });
+  const lastBanner = lastFinished.find((el) => el.props?.["data-place-offer"] === "finished");
+  assert.ok(lastBanner);
+  assert.equal(find(lastBanner, (el) => el.type === "button" && textOf(el) === "Next chapter"), null);
+  lastFinished.unmount();
+  t.mock.timers.reset();
+
+  const opened = openReader(t, readerState({ placeOffer: { kind: "opened" } }), { scrollHeight: 5800 });
+  const openBanner = opened.find((el) => el.props?.["data-place-offer"] === "opened");
+  assert.ok(openBanner);
+  assert.match(textOf(openBanner), /Opened at your place from another device/);
 });
 
 test("the shimmer keeps the spaces around the word and never asks for focus", (t) => {

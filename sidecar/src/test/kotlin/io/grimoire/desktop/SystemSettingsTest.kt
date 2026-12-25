@@ -56,7 +56,7 @@ class SystemSettingsTest {
         val release = CompletableDeferred<Unit>()
         try {
             gate.configure(true, true)
-            fun refused(id: String, reason: String = "Invalid shelf challenge") {
+            fun refused(id: String, reason: String = "Invalid category challenge") {
                 val error = assertThrows(IllegalStateException::class.java) { model.verifiedShelfUnlock(gate, id) }
                 assertEquals(reason, error.message)
                 assertFalse(model.state.value.hiddenShelvesUnlocked)

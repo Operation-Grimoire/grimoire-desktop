@@ -93,9 +93,11 @@ internal class LibraryAccount(private val sql: SyncSql) {
             override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(sql)
         }).clear()
         if (last != null) sql.execute("INSERT OR IGNORE INTO settings (name, value) VALUES (?, ?)", listOf(LAST_SYNCED, last))
-        // The hidden shelf PIN stays, and the lock sync held goes with the tables: the next account's first
+        // The hidden category PIN stays, and the lock sync held goes with the tables: the next account's first
         // sync takes its own lock, or sends this PIN when it has none.
         sql.execute("DELETE FROM settings WHERE name = ?", listOf(HiddenShelfLock.BINDING))
+        // Kept offers belong to the account that signed out and are never carried to another.
+        sql.execute("DELETE FROM kept_places")
     }
 
     /**

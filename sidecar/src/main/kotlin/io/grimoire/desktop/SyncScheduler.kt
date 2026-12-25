@@ -31,6 +31,9 @@ internal interface SyncClient : AutoCloseable {
     /** One whole sync: it sends what changed here, then takes what changed elsewhere. */
     suspend fun sync(): SyncReport
 
+    /** Pulls what changed elsewhere and sends nothing. Null when a full sync is needed first. */
+    suspend fun fetch(): SyncReport? = null
+
     /** This computer's id with the account, once a sync registered it, or null. */
     suspend fun deviceId(): String? = null
 
@@ -171,6 +174,7 @@ internal class SyncScheduler(
     private val leaving = MutableStateFlow(0L)
     private val manual = MutableStateFlow(0L)
     private val nudges = MutableStateFlow(0L)
+    private val fetches = MutableStateFlow(0L)
     private val idle = MutableStateFlow(0L)
     private val passes = MutableStateFlow(0L)
 
@@ -257,6 +261,24 @@ internal class SyncScheduler(
      * service asked for, and does nothing while the last sync was refused in a way only time settles.
      */
     fun nudged() = nudges.update { it + 1 }
+
+    /** Whether [latest] would get an answer: signed in, online, and not waiting out a failure or service hold. */
+    val canFetch: Boolean get() = turns?.canFetch() == true
+
+    /** Milliseconds since the last sync or fetch ended, or null before the first. */
+    val sinceFetch: Long? get() = turns?.sinceEnded()
+
+    /**
+     * Pulls what other devices changed until now and returns once it is published. False when sync is
+     * off, offline, or waiting out a failure. Callers bound how long they wait.
+     */
+    suspend fun latest(): Boolean {
+        val active = turns?.takeIf { it.canFetch() } ?: return false
+        val next = active.began + 1
+        fetches.update { it + 1 }
+        active.done.first { it >= next }
+        return turns === active && active.canFetch()
+    }
 
     /** The syncs of a session are under way, and a [syncNow] reaches them. */
     @Volatile private var turning = false
@@ -356,13 +378,24 @@ internal class SyncScheduler(
     /** What the reader did. */
     private data class Reader(val paused: Long, val left: Long)
 
-    private data class Signals(val online: Boolean, val focus: Long, val reader: Reader, val writes: Long, val manual: Long, val nudge: Long,
-        val unlinked: Boolean)
+    private data class Pulls(val manual: Long, val nudge: Long, val fetch: Long, val unlinked: Boolean)
+
+    private data class Signals(val online: Boolean, val focus: Long, val reader: Reader, val writes: Long, val pulls: Pulls) {
+        val manual get() = pulls.manual
+        val nudge get() = pulls.nudge
+        val fetch get() = pulls.fetch
+        val unlinked get() = pulls.unlinked
+    }
 
     private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> =
-        combine(online, focus, combine(reading, leaving, ::Reader), writes, combine(manual, nudges, unlinked, ::Triple)) {
-                online, focus, reader, writes, (manual, nudge, unlinked) ->
-            Signals(online, focus, reader, writes, manual, nudge, unlinked)
+        combine(
+            online,
+            focus,
+            combine(reading, leaving, ::Reader),
+            writes,
+            combine(manual, nudges, fetches, unlinked, ::Pulls),
+        ) { online, focus, reader, writes, pulls ->
+            Signals(online, focus, reader, writes, pulls)
         }.stateIn(scope)
 
     /** The syncs of one session, one after another. */
@@ -371,13 +404,13 @@ internal class SyncScheduler(
         private var due = clock()
 
         /** When the last one ended, or null before the first. */
-        private var ended: Long? = null
+        @Volatile private var ended: Long? = null
 
         /** When the changes that wait here are due, or null when none do. */
         private var changesDue: Long? = null
 
         /** The last sync failed. Until [due], a change here does not start another. */
-        private var failed = false
+        @Volatile private var failed = false
 
         /** It failed in a way that coming back to the window, or online, does not settle either. */
         private var refused = false
@@ -387,6 +420,16 @@ internal class SyncScheduler(
 
         /** The service asked for no more edits until then. Syncs go on, and only take. */
         @Volatile private var sendingHeldUntil = Long.MIN_VALUE
+
+        /** True once a sync or fetch went through without failing or halting. */
+        @Volatile private var ready = false
+
+        /** How many syncs/fetches began and ended in this session. */
+        @Volatile var began = 0L
+        val done = MutableStateFlow(0L)
+
+        /** Whether the next immediate wake only asks to pull (nudge or open-chapter fetch). */
+        private var fetchOnly = false
 
         /** What waits, as the last look found it. */
         private var waitingKind: LocalChange? = null
@@ -401,49 +444,74 @@ internal class SyncScheduler(
         private val syncing = Failures()
         private val looking = Failures()
         private val registering = Failures()
+        private var loggedThrottle = false
+
+        fun canFetch(): Boolean = ready && signals.value.online && !failed && clock() >= heldUntil
+
+        fun sinceEnded(): Long? = ended?.let { (clock() - it).coerceAtLeast(0L) }
 
         /** Returns when no later sync of this session can work. */
         suspend fun run() {
             var seen = signals.value
-            while (true) {
-                val now = clock()
-                val next = minOf(
-                    due,
-                    changesDue?.takeUnless { failed } ?: Long.MAX_VALUE,
-                    // After a failure the wait for the service goes on as it is.
-                    ended?.takeIf { seen.unlinked && !failed }?.let { it + times.unlinked } ?: Long.MAX_VALUE,
-                )
-                val change = when {
-                    !seen.online || next == Long.MAX_VALUE -> signals.first { it != seen }
-                    next > now -> withTimeoutOrNull(next - now) { signals.first { it != seen } }
-                    else -> null
-                }
-                if (change != null) {
-                    if (change.online && !seen.online && !refused) due = soonest()
-                    if (change.manual != seen.manual) due = soonest()
-                    if (change.nudge != seen.nudge && !refused) due = soonest()
-                    if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) due = soonest()
-                    if (change.reader.left != seen.reader.left) when (waitingKind) {
-                        LocalChange.CHAPTERS -> changesDue = sendable(clock())
-                        LocalChange.EDIT -> {}
-                        null -> leftAt = clock()
+            try {
+                while (true) {
+                    val now = clock()
+                    val next = minOf(
+                        due,
+                        changesDue?.takeUnless { failed } ?: Long.MAX_VALUE,
+                        // After a failure the wait for the service goes on as it is.
+                        ended?.takeIf { seen.unlinked && !failed }?.let { it + times.unlinked } ?: Long.MAX_VALUE,
+                    )
+                    val change = when {
+                        !seen.online || next == Long.MAX_VALUE -> signals.first { it != seen }
+                        next > now -> withTimeoutOrNull(next - now) { signals.first { it != seen } }
+                        else -> null
                     }
-                    if (change.reader.paused != seen.reader.paused) when (waitingKind) {
-                        LocalChange.CHAPTERS -> changesDue = changesDue?.let { minOf(it, readingDue()) }
-                        // Edits go in a few seconds anyway.
-                        LocalChange.EDIT -> {}
-                        null -> pausedAt = clock()
+                    if (change != null) {
+                        var wantsSend = false
+                        var wantsPull = false
+                        if (change.online && !seen.online && !refused) { due = soonest(); wantsSend = true }
+                        if (change.manual != seen.manual) { due = soonest(); wantsSend = true }
+                        if (change.nudge != seen.nudge && !refused) { due = soonest(); wantsPull = true }
+                        if (change.fetch != seen.fetch && !refused) { due = soonest(); wantsPull = true }
+                        if (change.focus != seen.focus && !refused && ended.let { it == null || clock() - it >= times.focusGap }) {
+                            due = soonest(); wantsSend = true
+                        }
+                        if (wantsSend) fetchOnly = false
+                        else if (wantsPull) fetchOnly = true
+                        if (change.reader.left != seen.reader.left) when (waitingKind) {
+                            LocalChange.CHAPTERS -> changesDue = sendable(clock())
+                            LocalChange.EDIT -> {}
+                            null -> leftAt = clock()
+                        }
+                        if (change.reader.paused != seen.reader.paused) when (waitingKind) {
+                            LocalChange.CHAPTERS -> changesDue = changesDue?.let { minOf(it, readingDue()) }
+                            // Edits go in a few seconds anyway.
+                            LocalChange.EDIT -> {}
+                            null -> pausedAt = clock()
+                        }
+                        if (change.writes != seen.writes) look()
+                        seen = change
+                        continue
                     }
-                    if (change.writes != seen.writes) look()
-                    seen = change
-                    continue
+                    // Focus from before this sync has been answered by it. A write during it is looked at after it.
+                    seen = signals.value
+                    if (!seen.online) continue
+                    val pullOnly = fetchOnly || clock() < sendingHeldUntil
+                    fetchOnly = false
+                    began++
+                    val goesOn = try {
+                        sync(pullOnly)
+                    } finally {
+                        attempts.update { it + 1 }
+                        done.value = began
+                    }
+                    if (!goesOn) return
+                    look()
                 }
-                // Focus from before this sync has been answered by it. A write during it is looked at after it.
-                seen = signals.value
-                if (!seen.online) continue
-                val goesOn = try { sync() } finally { attempts.update { it + 1 } }
-                if (!goesOn) return
-                look()
+            } finally {
+                ready = false
+                done.value = Long.MAX_VALUE
             }
         }
 
@@ -489,22 +557,47 @@ internal class SyncScheduler(
             changesDue = sendable(minOf(changesDue ?: at, at))
         }
 
-        private suspend fun sync(): Boolean {
+        private suspend fun sync(pullOnly: Boolean): Boolean {
             val owed = unpublished
             unpublished = true
-            changesDue = null
-            waitingKind = null
-            pausedAt = null
-            leftAt = null
-            shown.value = SyncStatus.Syncing
+            var pushed = false
+            if (!pullOnly) {
+                changesDue = null
+                waitingKind = null
+                pausedAt = null
+                leftAt = null
+                shown.value = SyncStatus.Syncing
+            }
             var report = SyncReport()
+            var throttled: SyncRemoteException? = null
             val failure = try {
-                report = client.sync()
+                val fetched = if (pullOnly) client.fetch() else null
+                report = fetched ?: run {
+                    pushed = true
+                    if (pullOnly) {
+                        // Fallback when a fetch cannot run (before first sync or unanswered push).
+                        changesDue = null
+                        waitingKind = null
+                        pausedAt = null
+                        leftAt = null
+                        shown.value = SyncStatus.Syncing
+                    }
+                    client.sync()
+                }
                 // Nothing moved, so this one left nothing to show.
                 if (!client.takeLibraryWritten() && report == SyncReport()) unpublished = owed
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (limit: SyncRemoteException) {
+                if (limit.throttled) {
+                    throttled = limit
+                    report = limit.report ?: SyncReport()
+                    if (!client.takeLibraryWritten() && report == SyncReport()) unpublished = owed
+                    null
+                } else {
+                    limit
+                }
             } catch (failure: Exception) {
                 failure
             }
@@ -521,6 +614,7 @@ internal class SyncScheduler(
                 // No more syncs of this session: a Sync now from here on starts sync over (requestSync), even
                 // one that comes as soon as the window shows the question, before these turns have wound down.
                 turning = false
+                ready = false
                 shown.value = if (failure is AccountChoiceRequiredException) SyncStatus.ChoiceRequired(failure.switch)
                     else SyncStatus.Failed(SyncFailure(failure), null)
                 return false
@@ -529,6 +623,7 @@ internal class SyncScheduler(
             if (unpublished) show()
             if ((failure as? SyncRemoteException)?.failure == RemoteFailure.ACCOUNT_DELETING) {
                 syncing.report(failure)
+                ready = false
                 shown.value = SyncStatus.Failed(SyncFailure(failure), null)
                 // Ending the session cancels this very call, which must not stop half way.
                 withContext(NonCancellable) {
@@ -536,7 +631,7 @@ internal class SyncScheduler(
                 }
                 return false
             }
-            settle(failure)
+            settle(failure, throttled, pushed)
             shown.value = if (failure == null) SyncStatus.Synced(report, sendingHeldUntil.takeIf { it > clock() }?.let { it - clock() })
                 else SyncStatus.Failed(SyncFailure(failure), if (due == Long.MAX_VALUE) null else due - clock())
             return true
@@ -556,21 +651,45 @@ internal class SyncScheduler(
             alive.value = deviceId?.let { id -> alive.value?.takeIf { it.session === session && it.deviceId == id } ?: LiveSync(session, id, client) }
         }
 
-        private fun settle(failure: Exception?) {
+        private fun settle(failure: Exception?, throttled: SyncRemoteException?, pushed: Boolean) {
             val now = clock()
             ended = now
             failed = failure != null
             refused = false
             heldUntil = Long.MIN_VALUE
-            sendingHeldUntil = client.sendingHeldFor()?.let { now + it } ?: Long.MIN_VALUE
+            when {
+                throttled != null -> {
+                    val seconds = (throttled.retryAfterSeconds ?: 0L).coerceIn(MIN_THROTTLE_SECONDS, times.refused / 1000)
+                    sendingHeldUntil = now + seconds * 1000
+                    if (!loggedThrottle) {
+                        log("${throttled.failure.name}, $seconds s")
+                        loggedThrottle = true
+                    }
+                }
+                else -> {
+                    val clientHeld = client.sendingHeldFor()?.let { now + it }
+                    sendingHeldUntil = when {
+                        clientHeld != null -> clientHeld
+                        pushed && failure == null -> {
+                            loggedThrottle = false
+                            Long.MIN_VALUE
+                        }
+                        // A pull-only fetch while sending is held keeps the existing hold window.
+                        sendingHeldUntil > now -> sendingHeldUntil
+                        else -> Long.MIN_VALUE
+                    }
+                }
+            }
             syncing.report(failure)
             if (failure == null) {
+                ready = true
                 retryAfter = times.retry
                 due = now + times.ordinary
                 // What the service would not take yet goes as soon as it may.
                 if (sendingHeldUntil > now) due = minOf(due, sendingHeldUntil)
                 return
             }
+            ready = false
             due = when ((failure as? SyncRemoteException)?.failure) {
                 // Sign-in may yet renew the session, or end it.
                 RemoteFailure.SIGNED_OUT -> now + times.ordinary
@@ -599,6 +718,9 @@ internal class SyncScheduler(
     private fun name(failure: Exception): String = (failure as? SyncRemoteException)?.failure?.name ?: failure.javaClass.simpleName
 
     private companion object {
+        /** Seconds. Never hammer a throttled service immediately. */
+        const val MIN_THROTTLE_SECONDS = 15L
+
         /** Refusals of the account or its plan limits: no nudge socket for it until a sync goes through again. */
         val HALTING = setOf(
             RemoteFailure.SIGNED_OUT,

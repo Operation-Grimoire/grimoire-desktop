@@ -12,7 +12,7 @@ import java.sql.Connection
 private const val MOVING = "\u0000moving:"
 
 /** Tables with one row per chapter of a book, keyed (source_id, novel_url, chapter_url). */
-private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "opened_history", "library_updates", "download_queue")
+private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "kept_places", "opened_history", "library_updates", "download_queue")
 
 /**
  * Moves a stored book, and every row keyed by it, from [from] to [to], and renames each chapter
@@ -115,6 +115,7 @@ internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, Str
         val worth = when (table) {
             "contents" -> "has_content"
             "opened_history" -> "opened_at"
+            "kept_places" -> "kept_at"
             else -> "0"
         }
         val rows = query("SELECT chapter_url,$worth FROM $table WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {

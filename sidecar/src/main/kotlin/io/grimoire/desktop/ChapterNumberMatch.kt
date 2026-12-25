@@ -4,6 +4,7 @@ import java.text.Normalizer
 import java.util.Locale
 import java.util.TreeMap
 import java.util.TreeSet
+import kotlin.math.abs
 
 /**
  * What a chapter's title says once the punctuation is gone: its [volume] and [number], if it states
@@ -85,7 +86,8 @@ internal fun matchByNumber(saved: List<NumberedChapter>, fetched: List<NumberedC
         taken[at] = true
     }
 
-    // The same words, once in each list.
+    // The same words, once in each list. Under another number, they wait for their neighbours.
+    val shifted = TreeMap<Float, Pair<Int, Int>>()
     for ((text, at) in savedText) {
         val i = fetchedText[text] ?: continue
         val old = saved[at]
@@ -93,14 +95,32 @@ internal fun matchByNumber(saved: List<NumberedChapter>, fetched: List<NumberedC
         if (taken[at] || matched[i] >= 0 || otherVolume(old, new)) continue
         learn(old, new)
         if (old.number == null || new.number == null || old.number == new.number) match(i, at)
+        else shifted[old.number] = i to at
     }
 
-    // The number alone.
+    // The number alone, and shifted runs of unique words.
     if (numbersRestart(saved) || numbersRestart(fetched)) return
     val savedNumber = onlyIndexBy(saved) { it.number }
     val fetchedNumber = onlyIndexBy(fetched) { it.number }
     val savedNumbers = saved.mapNotNullTo(TreeSet()) { it.number }
     val fetchedNumbers = fetched.mapNotNullTo(TreeSet()) { it.number }
+
+    // Numbered again: chapters in a row, each with words of its own, that all moved by as much.
+    val run = ArrayList<Map.Entry<Float, Pair<Int, Int>>>()
+    fun shiftOf(entry: Map.Entry<Float, Pair<Int, Int>>) = fetched[entry.value.first].number!! - entry.key
+    fun endRun() {
+        if (run.size >= SHIFTED_RUN) run.forEach { (_, pair) -> match(pair.first, pair.second) }
+        run.clear()
+    }
+    for (entry in shifted.entries) {
+        val last = run.lastOrNull()
+        val follows = last != null && abs(shiftOf(last) - shiftOf(entry)) < 0.01f &&
+            savedNumbers.higher(last.key) == entry.key &&
+            fetchedNumbers.higher(fetched[last.value.first].number!!) == fetched[entry.value.first].number
+        if (!follows) endRun()
+        run += entry
+    }
+    endRun()
     val pairs = TreeMap<Float, Pair<Int, Int>>()
     for ((number, at) in savedNumber) {
         val i = fetchedNumber[number] ?: continue
@@ -129,6 +149,9 @@ internal fun matchByNumber(saved: List<NumberedChapter>, fetched: List<NumberedC
         if (trusted) match(i, at)
     }
 }
+
+/** So many chapters in a row that moved alike are the same ones under other numbers, and no coincidence. */
+private const val SHIFTED_RUN = 3
 
 /** Index of each key that occurs once. */
 private fun <K : Any> onlyIndexBy(chapters: List<NumberedChapter>, key: (NumberedChapter) -> K?): Map<K, Int> {
@@ -169,8 +192,8 @@ internal fun alike(a: String, b: String): Boolean {
     if (DIGITS.findAll(a).map { it.value }.toList() != DIGITS.findAll(b).map { it.value }.toList()) return false
     val left = a.zipWithNext().groupingBy { it }.eachCount()
     val right = b.zipWithNext().groupingBy { it }.eachCount()
-    // Two titles of one letter have no pairs to compare, and are not equal.
-    if (left.isEmpty() && right.isEmpty()) return false
     val shared = left.entries.sumOf { (pair, count) -> minOf(count, right[pair] ?: 0) }
-    return shared * 10 >= (a.length + b.length - 2) * 3
+    // Titles without a letter pair are alike only when equal.
+    val pairs = a.length + b.length - 2
+    return pairs > 0 && shared * 10 >= pairs * 3
 }

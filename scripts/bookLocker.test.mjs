@@ -46,6 +46,14 @@ test("a local book waits for the next sync, unless the locker is off, the file i
   const kept = file({ keptLocal: true });
   assert.deepEqual(bookFileStatus(locker(), kept), { kind: "keptLocal" });
   assert.equal(bookFileAction(bookFileStatus(locker(), kept), kept), "uploadAgain");
+  assert.equal(en["bookLocker.keptLocal"], "Kept on this device only");
+  assert.equal(en["bookLocker.upload"], "Upload to Book Locker");
+  // Disabled locker and oversized file take precedence over keptLocal so Upload is not offered when it cannot work.
+  assert.deepEqual(bookFileStatus(locker({ enabled: false }), kept), { kind: "notUploaded" });
+  assert.equal(bookFileAction(bookFileStatus(locker({ enabled: false }), kept), kept), null);
+  const largeKept = bookFileStatus(locker(), file({ keptLocal: true, size: 100_000_001 }));
+  assert.deepEqual(largeKept, { kind: "failed", problem: "tooLarge", upload: true });
+  assert.equal(bookFileAction(largeKept, file({ keptLocal: true, size: 100_000_001 })), null);
 });
 
 test("failures say why and offer only what can help", () => {

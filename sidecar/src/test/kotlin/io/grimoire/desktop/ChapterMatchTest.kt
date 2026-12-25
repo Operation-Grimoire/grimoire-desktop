@@ -164,10 +164,33 @@ class ChapterMatchTest {
         assertTrue(alike("return of the king", "the return of the king"))
         assertFalse(alike("the trial 1", "the trial 2"))
         assertFalse(alike("broken lighthouse", "silent harbor"))
-        // One letter each: no pairs to compare.
+        // One letter each: no pairs to compare; empty string vs non-empty also has no pairs.
         assertFalse(alike("剑", "梦"))
         assertTrue(alike("剑", "剑"))
+        assertFalse(alike("", "a"))
+        assertFalse(alike("a", ""))
+        assertTrue(alike("", ""))
         assertNull(follow(listOf(5f to "第5章 剑"), listOf(5f to "第5章: 梦"))["第5章 剑"])
+    }
+
+    @Test
+    fun shiftedUniqueWordsMatchWhenThreeOrMoreNeighboursMoveBySameOffset() {
+        // 3 consecutive unique-titled chapters shifted by +1 all match.
+        val old = plain(1..10)
+        val shiftedByOne = listOf(1f to "C.1 Prologue") + numbered(2..11) { "C.$it ${title(it - 1)}" }
+        val f = follow(old, shiftedByOne)
+        for (n in 1..10) assertEquals("C.${n + 1} ${title(n)}", f["Chapter $n: ${title(n)}"])
+
+        // Only 2 shifted neighbours do NOT match (threshold is 3).
+        val twoOnly = listOf(11f to "C.11 ${title(1)}", 12f to "C.12 ${title(2)}") + older(3..10)
+        val f2 = follow(old, twoOnly)
+        assertNull(f2["Chapter 1: ${title(1)}"])
+        assertNull(f2["Chapter 2: ${title(2)}"])
+
+        // Lists whose numbers restart (volumes) do NOT apply shifted-run matching.
+        val restartingOld = (1..2).flatMap { v -> (1..4).map { it.toFloat() to "C.$it ${title(v * 10 + it)}" } }
+        val restartingNew = (1..2).flatMap { v -> (2..5).map { it.toFloat() to "Chapter $it ${title(v * 10 + it - 1)}" } }
+        assertTrue(follow(restartingOld, restartingNew).values.all { it == null })
     }
 
     @Test
@@ -195,15 +218,27 @@ class ChapterMatchTest {
         val other = list("other", numbered(1..700) { "Chapter $it: ${it * 7919 % 1009} tales of ${title(it + 900)}" })
         for (fetched in listOf(other, spanish)) {
             assertTrue(matchChapters(saved, fetched).all { it == null })
-            assertEquals(ChapterRefreshPlan.Keep(ISSUE_CHAPTER_LIST_CHANGED), planChapterRefresh(saved, fetched) { setOf("/old/3") })
+            assertEquals(ChapterRefreshPlan.Keep(ISSUE_CHAPTERS_UNRECOGNISED), planChapterRefresh(saved, fetched) { setOf("/old/3") })
             // With nothing read, begun or downloaded there is nothing to protect.
             assertTrue(planChapterRefresh(saved, fetched) is ChapterRefreshPlan.Apply)
         }
-        // One chapter in ten is enough to know the novel by, and a short list may change completely.
-        val tenth = plain(1..60) + numbered(61..600) { "Chapter $it: ${it * 7919 % 1009} tales" }
-        assertTrue(planChapterRefresh(saved, list("new", tenth)) { setOf("/old/300") } is ChapterRefreshPlan.Apply)
-        assertEquals(ChapterRefreshPlan.Keep(ISSUE_CHAPTER_LIST_CHANGED),
-            planChapterRefresh(saved, list("new", tenth.map { if (it.first == 60f) 60f to "Chapter 60: 9 tales" else it })) { setOf("/old/300") })
+        // >50% of 20+ saved chapters would go, AND >10% of chapters with reader state would be lost -> refused with distinct message.
+        val halfUnmatched = plain(1..200) + numbered(201..600) { "Chapter $it: ${it * 7919 % 1009} tales" }
+        val readerSet10 = (0..9).map { "/old/$it" }.toSet() // all 10 stayed -> 0 lost -> applied
+        assertTrue(planChapterRefresh(saved, list("new", halfUnmatched)) { readerSet10 } is ChapterRefreshPlan.Apply)
+        // 1 of 10 reader chapters lost (exactly 10%, not >10%) -> applied; 2 of 10 (>10%) -> refused.
+        val loseOneOfTen = (0..8).map { "/old/$it" }.toSet() + "/old/300"
+        assertTrue(planChapterRefresh(saved, list("new", halfUnmatched)) { loseOneOfTen } is ChapterRefreshPlan.Apply)
+        val loseTwoOfTen = (0..7).map { "/old/$it" }.toSet() + setOf("/old/300", "/old/301")
+        assertEquals(
+            ChapterRefreshPlan.Keep(ISSUE_CHAPTERS_UNRECOGNISED),
+            planChapterRefresh(saved, list("new", halfUnmatched)) { loseTwoOfTen },
+        )
+        // Shorter list still triggers truncation refusal with ISSUE_CHAPTER_LIST_CHANGED.
+        assertEquals(
+            ChapterRefreshPlan.Keep(ISSUE_CHAPTER_LIST_CHANGED),
+            planChapterRefresh(saved, list("short", plain(1..100))),
+        )
         assertTrue(planChapterRefresh(saved.take(19), other) { setOf("/old/3") } is ChapterRefreshPlan.Apply)
     }
 

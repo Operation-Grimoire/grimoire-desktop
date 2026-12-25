@@ -1,5 +1,15 @@
 import type { BrowseSource, ChapterListing, UpdateIssue } from "../api/types";
 import type { BookFileStatus } from "./bookLocker";
+import type { MessageKey } from "../i18n/en.ts";
+
+/** Sidecar sentinel message for a refresh refused because too many saved chapters with reader state would be lost. */
+export const ISSUE_CHAPTERS_UNRECOGNISED = "Source's chapters could not be matched — kept the existing list";
+
+/** Translates known sidecar update-issue messages while passing through source-specific messages verbatim. */
+export function updateIssueMessage(message: string, t: (key: MessageKey) => string): string {
+  if (message === ISSUE_CHAPTERS_UNRECOGNISED) return t("updates.issueChaptersUnrecognised");
+  return message;
+}
 
 /** What the Chapters section of a novel with no chapters says, and what it offers. */
 export type ChapterListEmpty =

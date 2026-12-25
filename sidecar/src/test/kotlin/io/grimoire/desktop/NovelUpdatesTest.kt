@@ -477,7 +477,7 @@ class NovelUpdatesTest {
                 withTimeout(5_000) { model.state.first { !it.busy } }
                 for ((method, extra) in listOf("nuLink" to arrayOf("slug" to "abc"), "nuUnlink" to arrayOf(), "nuLoadBook" to arrayOf("title" to "Secret"))) {
                     val refused = assertThrows(method, IllegalStateException::class.java) { call(method, *extra) }
-                    assertEquals("Unlock hidden shelves to open this book", refused.message)
+                    assertEquals("Unlock hidden categories to open this book", refused.message)
                 }
                 assertTrue(lib.nuLinks().isEmpty())
                 assertTrue("nothing about the novel left this computer", site.requested.isEmpty())

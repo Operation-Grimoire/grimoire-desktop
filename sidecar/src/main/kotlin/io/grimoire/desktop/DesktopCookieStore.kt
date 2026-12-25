@@ -105,6 +105,8 @@ class DesktopCookieStore internal constructor(
     @Volatile private var plaintextOnDisk = false
     /** A save that outlasted its caller's wait. Until it ends, no other call waits for the saver thread. */
     @Volatile private var slowSave: Future<*>? = null
+    /** Set when [close] begins so a racing saver thread never writes after cleanup. */
+    @Volatile private var closed = false
 
     /**
      * Domains that hold at least one cookie, for the window's per-source "signed in" marks. Only domains:
@@ -214,7 +216,7 @@ class DesktopCookieStore internal constructor(
             pendingSave = null
             if (!dirty) return
         }
-        if (memoryOnly) return
+        if (memoryOnly || closed) return
         val key = try {
             encryptionKey()
         } catch (failure: CloudSessionStoreException) {
@@ -222,12 +224,14 @@ class DesktopCookieStore internal constructor(
             return
         }
         val payload = synchronized(lock) {
+            if (closed) return
             dirty = false
             encode()
         }
         try {
             val sealed = SourceCookieCipher.seal(key, payload).toString()
             synchronized(fileLock) {
+                if (closed) return
                 replaceFile(sealed)
                 plaintextOnDisk = false
             }
@@ -326,9 +330,10 @@ class DesktopCookieStore internal constructor(
             // Nothing can have changed before the saved cookies are read.
             if (loaded.count == 0L) flushBriefly()
         } finally {
+            closed = true
             saver.shutdownNow()
-            // The key never came: as without secret storage, the plaintext does not outlive this run.
-            if (slowSave?.isDone == false) removePlaintext()
+            // If sealing never completed before shutdown, the old plaintext file must not outlive this run.
+            removePlaintext()
         }
     }
 

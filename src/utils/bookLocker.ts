@@ -63,9 +63,9 @@ export function bookFileStatus(locker: BookLocker, file: BookLockerFile): BookFi
   }
   if (file.inCloud) return file.local ? { kind: "saved" } : { kind: "cloudOnly" };
   if (!file.local) return { kind: "missing" };
-  if (file.keptLocal) return { kind: "keptLocal" };
   if (locker.enabled === false) return { kind: "notUploaded" };
   if (file.size != null && file.size > locker.maxFileBytes) return { kind: "failed", problem: "tooLarge", upload: true };
+  if (file.keptLocal) return { kind: "keptLocal" };
   return { kind: "waiting" };
 }
 

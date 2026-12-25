@@ -217,12 +217,13 @@ data class LibraryUpdateProgress(
 
 internal const val ISSUE_NO_CHAPTERS = "Source returned no chapters — kept the existing list"
 internal const val ISSUE_CHAPTER_LIST_CHANGED = "Source's chapter list changed too much — kept the existing list"
+internal const val ISSUE_CHAPTERS_UNRECOGNISED = "Source's chapters could not be matched — kept the existing list"
 internal const val ISSUE_REGRESSION = "Source returned incomplete data — kept the previous title/cover"
 internal const val ISSUE_SOURCE_MISSING = "Source not installed — skipped"
 internal const val ISSUE_SOURCE_PAUSED = "Source not available"
 
 /** Issues that say a refresh was refused: the novel still shows the chapters it had. */
-internal val LIST_KEPT_ISSUES = setOf(ISSUE_NO_CHAPTERS, ISSUE_CHAPTER_LIST_CHANGED)
+internal val LIST_KEPT_ISSUES = setOf(ISSUE_NO_CHAPTERS, ISSUE_CHAPTER_LIST_CHANGED, ISSUE_CHAPTERS_UNRECOGNISED)
 
 /** Lists at least this long are protected against a fetch that would delete most of them. */
 internal const val SUSPECT_TRUNCATION_MIN_LIST = 20
@@ -248,9 +249,8 @@ internal data class FoundChapter(val chapter: Chapter, val unlocked: Boolean)
  * Decides what [fetched], which lists each URL once, changes for a novel that lists [existing]. The fetched list
  * is refused when it is empty, and for an established novel in two more cases, as on Android:
  * - It is shorter and would delete more than half of the chapters: a throttled site can serve a partial list.
- *   One that is not shorter was not cut off, however little of it is recognized.
- * - Fewer than one in ten chapters were found in it, and it would take something of the reader's along. That is
- *   another novel, or this one in another language, and what is kept here belongs to none of its chapters.
+ * - Of any length, more than half of 20+ saved chapters would go and more than a tenth of those the reader has
+ *   something on would be lost: another novel, another language, or an unrecognised rewrite.
  *
  * [readerHas] gives the URLs of the chapters the reader read, began, downloaded or queued. It is asked only if
  * it matters.
@@ -262,9 +262,17 @@ internal fun planChapterRefresh(
     val priors = matchChapters(existing, fetched)
     val stayed = priors.mapNotNullTo(HashSet()) { it?.url }
     if (existing.size >= SUSPECT_TRUNCATION_MIN_LIST) {
-        val cutOff = fetched.size < existing.size && (existing.size - stayed.size) * 2 > existing.size
-        if (cutOff || stayed.size * 10 < existing.size && readerHas().let { has -> existing.any { it.url in has && it.url !in stayed } }) {
+        val deleteCount = existing.size - stayed.size
+        if (fetched.size < existing.size && deleteCount * 2 > existing.size) {
             return ChapterRefreshPlan.Keep(ISSUE_CHAPTER_LIST_CHANGED)
+        }
+        if (deleteCount * 2 > existing.size) {
+            val has = readerHas()
+            val ofReader = existing.count { it.url in has }
+            val readerLoses = existing.count { it.url in has && it.url !in stayed }
+            if (readerLoses * 10 > ofReader) {
+                return ChapterRefreshPlan.Keep(ISSUE_CHAPTERS_UNRECOGNISED)
+            }
         }
     }
     return ChapterRefreshPlan.Apply(newChapters(existing, fetched, priors), movedChapters(fetched, priors))

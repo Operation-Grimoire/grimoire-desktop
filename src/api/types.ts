@@ -257,12 +257,30 @@ export type ReaderPage =
   | { ordinal: number; kind: "image"; url: string }
   | { ordinal: number; kind: "separator" };
 
+export type TopOfPage =
+  | { kind: "start" }
+  | { kind: "end" }
+  | { kind: "text"; ordinal: number; letter: number }
+  | { kind: "image"; ordinal: number; scrolledPast: number };
+
+export type PlaceOffer =
+  | { kind: "opened" }
+  | { kind: "further"; fraction: number; percent: number }
+  | { kind: "finished"; hasNext: boolean }
+  | { kind: "otherChapter"; chapterUrl: string; name: string };
+
 export interface RestoreViewport {
   index: number;
   offset: number;
   end: boolean;
   /** Synced cross-device reading fraction in [0, 1] when no local paragraph anchor exists. */
   fraction?: number | null;
+  /** Screen-size-independent top-of-page target resolved by TextPlaces. */
+  top?: TopOfPage | null;
+  /** Normalized reading place in [0, 1] for [top]. */
+  place?: number | null;
+  /** Monotonic sequence bumped on live cross-device or accepted-offer jumps in the open chapter. */
+  seq?: number | null;
 }
 
 export interface HistoryEntry {
@@ -612,6 +630,7 @@ export interface ReaderState {
   book: SavedBook | null;
   chapter: Chapter | null;
   pages: ReaderPage[];
+  placeOffer?: PlaceOffer | null;
   restoreViewport: RestoreViewport | null;
   history: HistoryEntry[];
   extensionRows: ExtensionRow[];
