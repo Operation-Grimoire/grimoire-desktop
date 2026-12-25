@@ -128,6 +128,14 @@ class TxtLineBreaksTest {
             among(broken))
     }
 
+    @Test fun aDashSetOpenKeepsTheSpaceAfterIt() {
+        for (dash in listOf("-", "--", "\u2014")) {
+            val broken = "It was just in time to see the White Rabbit hurry by, and she waited $dash\n" +
+                "for a while, and nobody came to tell her what all of this was about, so\nshe went home."
+            assertEquals(broken.replace('\n', ' '), among(broken))
+        }
+    }
+
     @Test fun aScriptWithoutWordSpacesIsLeftAlone() {
         val line = "\u543e\u8f29\u306f\u732b\u3067\u3042\u308b\u3002\u540d\u524d\u306f\u307e\u3060\u7121\u3044\u3002\u3069\u3053\u3067\u751f\u308c\u305f\u304b\u3068\u3093\u3068\u898b\u5f53\u304c\u3064\u304b\u306c\u3002"
         val paragraph = List(4) { line }.joinToString("\n")
@@ -155,8 +163,8 @@ class TxtLineBreaksTest {
     private val book = "Chapter 1\n\n" + prose.joinToString("\n\n") { wrap(it) } + "\n\nChapter 2\n\n" + prose.reversed().joinToString("\n\n") { wrap(it) } + "\n"
 
     /** A library with the book as earlier versions stored it: with the line breaks of the file. */
-    private fun earlier(library: LocalLibrary): SavedBook {
-        val imported = parseLocalBook(file(book))
+    private fun earlier(library: LocalLibrary, text: String = book): SavedBook {
+        val imported = parseLocalBook(file(text))
         val old = imported.chapters.map { chapter ->
             chapter.copy(content = chapter.content.map { PageContent.Text(wrap((it as PageContent.Text).text)) })
         }
@@ -232,6 +240,42 @@ class TxtLineBreaksTest {
             assertEquals(prose.reversed(), library.text(two))
             assertEquals(library.projection(one).capture(1), library.readReadingCheckpoint(one))
             assertEquals(library.projection(two).capture(1), library.readReadingCheckpoint(two))
+        }
+    }
+
+    /** A book from the Book Locker names the text before its first heading after the cloud's file, not after its title. */
+    @Test fun aBookWhoseTextWasNamedAfterAnotherFileKeepsItsPlaces() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val book = earlier(library, prose.joinToString("\n\n") { wrap(it) } + "\n\n" + this.book)
+            library.extensionWrite { db ->
+                db.putBook(book.copy(chapters = listOf(book.chapters[0].copy(name = "Another file")) + book.chapters.drop(1)))
+            }
+            val before = ChapterKey(book.key, book.chapters[0].url)
+            library.checkpoint(before, 2)
+            library.markChapters(listOf(before), true, 50L)
+            assertEquals(1, library.resplitTxtBooks())
+            assertEquals(prose, library.text(before))
+            assertEquals(library.projection(before).capture(2), library.readReadingCheckpoint(before))
+            assertEquals(setOf(before.url), library.book(book.key)!!.readChapters)
+            assertEquals("Another file", library.book(book.key)!!.chapters[0].name)
+        }
+    }
+
+    @Test fun aFileThatCannotBeReadIsLoggedAndTriedAgainAndADamagedOneIsNot() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val book = earlier(library)
+            val one = ChapterKey(book.key, book.chapters[0].url)
+            val log = mutableListOf<String>()
+            assertEquals(0, library.resplitTxtBooks(log::add) { _, _ -> throw java.io.IOException("a path") })
+            assertEquals(listOf("IOException"), log)
+            assertEquals(1, library.resplitTxtBooks(log::add))
+            assertEquals(prose, library.text(one))
+            assertEquals(1, log.size)
+
+            library.extensionWrite { it.execute("DELETE FROM settings WHERE name='txt_split'") }
+            assertEquals(0, library.resplitTxtBooks(log::add) { _, _ -> throw IllegalArgumentException("a title") })
+            assertEquals(listOf("IOException", "IllegalArgumentException"), log)
+            assertEquals(0, library.resplitTxtBooks(log::add) { _, _ -> error("not asked again") })
         }
     }
 

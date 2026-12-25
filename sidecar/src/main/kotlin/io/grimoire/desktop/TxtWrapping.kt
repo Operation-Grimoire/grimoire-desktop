@@ -11,8 +11,7 @@ internal class TxtWrapping private constructor(private val width: Int?) {
         if (!isWrapped(lines)) return lines.joinToString("\n")
         val text = StringBuilder(lines.sumOf { it.length + 1 })
         for (line in lines) {
-            // A word broken at its hyphen, and a dash set close, have no space in them.
-            if (text.isNotEmpty() && text.last() != '-' && text.last() != '\u2014') text.append(' ')
+            if (text.isNotEmpty() && !endsInCloseDash(text)) text.append(' ')
             text.append(line.trim())
         }
         return text.toString()
@@ -52,6 +51,12 @@ internal class TxtWrapping private constructor(private val width: Int?) {
             val lengths = paragraphs.flatMap { lines -> lines.dropLast(1).map { it.trimEnd().length } }.sorted()
             val capitals = paragraphs.sumOf { lines -> lines.drop(1).count(::startsWithCapital) }
             return TxtWrapping(if (lengths.size < ENOUGH_LINES || capitals * 2 > lengths.size) null else lengths[lengths.size * 9 / 10])
+        }
+
+        /** A word broken at its hyphen, and a dash set close, have no space after them. A dash with a space before it has. */
+        private fun endsInCloseDash(text: CharSequence): Boolean {
+            val before = text.trimEnd('-', '\u2014')
+            return before.length < text.length && before.lastOrNull()?.isWhitespace() != true
         }
 
         private fun startsWithCapital(line: String) = line.firstOrNull(Char::isLetter)?.isUpperCase() == true

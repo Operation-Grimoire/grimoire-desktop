@@ -352,6 +352,21 @@ class IncognitoReadMarksTest {
         assertEquals(emptySet<String>(), a.marks())
     }
 
+    @Test fun aChapterKeepsItsMarkAtTheUrlOfOneThatGoes() = runBlocking {
+        val a = Computer()
+        a.mark(1, read = true)
+        a.finishInIncognito(2)
+        a.sync()
+        service.pushed.clear()
+        // As when a book comes again without its first chapter, and the others move up a number.
+        a.library.extensionWrite { db -> db.rekeyBook(key, key) { mapOf("/c/2" to "/c/1", "/c/3" to "/c/2", "/c/4" to "/c/3")[it] } }
+        assertEquals(setOf("/c/1"), a.read())
+        assertEquals(setOf("/c/1"), a.marks())
+        assertEquals(emptyList<String>(), a.notes().filter { it.startsWith("chapter") })
+        a.sync()
+        assertEquals(emptyList<String>(), sent())
+    }
+
     @Test fun itGoesToANewCopyOfTheNovelAsItIs() = runBlocking {
         val a = Computer()
         a.finishInIncognito(1)

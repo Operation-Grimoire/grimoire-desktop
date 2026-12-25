@@ -641,12 +641,19 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * order; the others lose theirs. Returns how many books changed. A file that could not be read just now is
      * tried again at the next start.
      */
-    @Synchronized internal fun resplitTxtBooks(): Int {
+    @Synchronized internal fun resplitTxtBooks(
+        /** Takes the kind of a failure, never a title or a path. */
+        log: (String) -> Unit = { System.err.println("Reading a TXT book again failed ($it)") },
+        parse: (Path, String) -> ImportedBook = { file, name -> parseLocalBook(file, name) },
+    ): Int {
         if (setting(TXT_SPLIT) == TXT_SPLIT_VERSION) return 0
         if (pendingPositions.isNotEmpty()) flush()
         val urls = db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'txt:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
             it.getString(1)
         }
+        // Then the split is the parser's, and only the name of the text before the first heading may be another:
+        // a download from the Book Locker takes it from the cloud's file name.
+        val splitBefore = setting(TXT_SPLIT) != null
         var changed = 0
         var left = false
         for (url in urls) {
@@ -655,16 +662,17 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val original = importedOriginal(key) ?: continue
             // The file is stored by its hash; a TXT book's title is its file's name, which names the text before the first heading.
             val imported = try {
-                parseLocalBook(original, "${stored.novel.title}.txt").takeIf { it.novel.url == url } ?: continue
-            } catch (_: IOException) {
-                // It may be readable the next time.
-                left = true
-                continue
-            } catch (_: Exception) {
+                parse(original, "${stored.novel.title}.txt").also { require(it.novel.url == url) { "The kept file is not the one that was imported" } }
+            } catch (failure: Exception) {
+                log(failure.javaClass.simpleName)
+                // It may be readable the next time. Anything else is wrong with the file itself.
+                if (failure is IOException) left = true
                 continue
             }
             val chapters = imported.chapterList()
-            if (stored.chapters.map { it.url to it.name } == chapters.map { it.url to it.name }) {
+            val named = if (splitBefore) 1 else 0
+            if (stored.chapters.map { it.url } == chapters.map { it.url } &&
+                stored.chapters.drop(named).map { it.name } == chapters.drop(named).map { it.name }) {
                 if (write { putChangedContent(key, imported) }) changed++
                 continue
             }

@@ -55,6 +55,11 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
         execute("DELETE FROM reading_state_receipts WHERE source_id=? AND novel_url=? AND chapter_url=?", from.sourceId, from.url, url)
     }
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
+    // Those that go do so first: a read state takes the mark at its URL along, which may be meant for the chapter that comes there.
+    for (table in CHAPTER_TABLES) {
+        val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
+        for (url in urls) if (chapter(url) == null) execute("DELETE FROM $table $where", from.sourceId, from.url, url)
+    }
     // What was read in incognito keeps its mark at every URL its read state passes, or the move would be noted for sync.
     val marks = incognitoReadMarks(from).mapNotNull { (url, mark) -> chapter(url)?.let { it to mark } }
     execute("DELETE FROM incognito_read_marks WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
@@ -64,9 +69,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
     }
     for (table in CHAPTER_TABLES) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
-        val targets = urls.associateWith(chapter)
-        for ((url, target) in targets) if (target == null) execute("DELETE FROM $table $where", from.sourceId, from.url, url)
-        val kept = targets.mapNotNull { (url, target) -> target?.let { url to it } }
+        val kept = urls.mapNotNull { url -> chapter(url)?.let { url to it } }
         require(kept.map { it.second }.toSet().size == kept.size) { "Two chapters of a book would share one URL" }
         val moving = kept.filter { (url, target) -> from != to || target != url }
         // Through a URL no chapter has, so one chapter can take the URL another is leaving.
