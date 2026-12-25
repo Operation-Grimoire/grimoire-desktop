@@ -426,5 +426,6 @@
   "hidden.setPinTitle": "Ustaw PIN dla ukrytych kategorii",
   "library.confirmPinAria": "Potwierdź PIN ukrytych kategorii",
   "library.pinAria": "PIN ukrytych kategorii",
-  "library.setPinToHide": "Ustaw PIN ukrytych kategorii, aby ukryć „{name}”"
+  "library.setPinToHide": "Ustaw PIN ukrytych kategorii, aby ukryć „{name}”",
+  "library.noneUncategorized": "Bez kategorii"
 }

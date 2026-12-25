@@ -400,5 +400,6 @@
   "hidden.setPinTitle": "PIN für versteckte Kategorien festlegen",
   "library.confirmPinAria": "PIN für versteckte Kategorien bestätigen",
   "library.pinAria": "PIN für versteckte Kategorien",
-  "library.setPinToHide": "Lege eine PIN für versteckte Kategorien fest, um „{name}“ auszublenden"
+  "library.setPinToHide": "Lege eine PIN für versteckte Kategorien fest, um „{name}“ auszublenden",
+  "library.noneUncategorized": "Ohne Kategorie"
 }

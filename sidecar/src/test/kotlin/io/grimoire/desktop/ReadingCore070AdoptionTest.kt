@@ -770,4 +770,105 @@ class ReadingCore070AdoptionTest {
         assertTrue(after.inCloud)
         assertFalse(after.keptLocal)
     }
+
+    // ---- 8. Review hardening regressions ----
+
+    @Test fun percentDecodePathPreservesSupplementaryUnicodeCharactersAlongsidePercentEscapes() {
+        assertEquals("𠮷 a.xhtml", DesktopEpubZip.percentDecodePath("𠮷%20a.xhtml"))
+        assertEquals("c++ 1/📖 ch.xhtml", DesktopEpubZip.percentDecodePath("c++%201/%F0%9F%93%96%20ch.xhtml"))
+    }
+
+    @Test fun backupPrivateMarkLevelOnePreservesPublicFirstReadAtAcrossRestoreAndReexport() = runBlocking {
+        val service = FakeSyncService()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/pm1")
+        val chapters = listOf(Chapter("/c/1", "Chapter 1", 0L, 1f))
+        val priorFirstRead = 1_700_000_123_000L
+
+        // Device A: chapter 1 was previously read publicly (giving priorFirstRead), marked unread, then finished in Incognito -> privateMark = 1.
+        val libA = newLibrary()
+        libA.remember(key, Novel(key.url, "Story", Language.EN, initialized = true), chapters)
+        val payload = encodeChapterContent(listOf(NovelPage(0, PageContent.Text("Body text"))))
+        libA.commit(checkNotNull(libA.claim(ChapterKey(key, "/c/1")) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(listOf(NovelPage(0, PageContent.Text("Body text")))))) {}
+        libA.favorite(key, true)
+        libA.setHistoryRecording(true)
+        libA.markChapters(listOf(ChapterKey(key, "/c/1")), read = true, now = priorFirstRead)
+        libA.markChapters(listOf(ChapterKey(key, "/c/1")), read = false, now = priorFirstRead + 10)
+        val modelA = desktopReaderModel(libA, "1.0", AtomicBoolean(false)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        modelA.setHistoryRecording(false)
+        modelA.openSaved(libA.book(key)!!)
+        withTimeout(5_000) { modelA.state.first { it.view == View.BOOK && !it.busy } }
+        modelA.read(chapters[0])
+        withTimeout(5_000) { modelA.state.first { it.view == View.READER && !it.busy } }
+        modelA.markCurrentChapterRead()
+        withTimeout(5_000) { modelA.state.first { "/c/1" in it.book!!.readChapters } }
+
+        val snapA = libA.backupSnapshot()
+        val backup1 = temp.newFolder().toPath().resolve("pm1.json.gz")
+        writeBackup(backup1, snapA.books, snapA.categories, emptyList(), "1.0", priorFirstRead + 100)
+        val json1 = JSONObject(GZIPInputStream(Files.newInputStream(backup1)).use { it.readBytes().toString(Charsets.UTF_8) })
+        val ch1Json = json1.getJSONArray("novels").getJSONObject(0).getJSONArray("chapters").getJSONObject(0)
+        assertEquals(1, ch1Json.getInt("privateMark"))
+        assertEquals(priorFirstRead, ch1Json.getLong("firstReadAt"))
+
+        // Restore onto fresh Device B: incognito mark keeps privateMark = 1, sync receives public firstReadAt WITHOUT read = true!
+        val libB = newLibrary()
+        val dbB = DesktopSyncDatabase(libB)
+        val mirrorB = DesktopLibraryMirror(Random(++seed))
+        val engB = SyncEngine("owner", syncDevice("1.0"), SqlSyncStore(dbB, mirrorB), service.remote, random = Random(++seed))
+        dbB.transaction { mirrorB.install(it) }
+        libB.setHistoryRecording(true)
+        libB.restoreBackup(readBackup(backup1), priorFirstRead + 200)
+        engB.sync()
+        val pushed = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().filter { it.chapterUrl == "/c/1" }
+        assertTrue("Public firstReadAt from privateMark=1 must sync", pushed.any { it.firstReadAt == priorFirstRead })
+        assertTrue("Private read mark must NOT leak to sync", pushed.none { it.read?.read == true })
+
+        // Re-exporting from Device B preserves privateMark = 1 (not degraded to 2).
+        val snapB = libB.backupSnapshot()
+        val backup2 = temp.newFolder().toPath().resolve("pm1-reexport.json.gz")
+        writeBackup(backup2, snapB.books, snapB.categories, emptyList(), "1.0", priorFirstRead + 300)
+        val json2 = JSONObject(GZIPInputStream(Files.newInputStream(backup2)).use { it.readBytes().toString(Charsets.UTF_8) })
+        val ch1Json2 = json2.getJSONArray("novels").getJSONObject(0).getJSONArray("chapters").getJSONObject(0)
+        assertEquals(1, ch1Json2.getInt("privateMark"))
+        assertEquals(priorFirstRead, ch1Json2.getLong("firstReadAt"))
+    }
+
+    @Test fun localMarkReadDuringSlowOpenFetchDoesNotShowFinishedOnAnotherDeviceOffer() = runBlocking {
+        val lib = newLibrary()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/slowfetch")
+        val chapters = (1..2).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        lib.remember(key, Novel(key.url, "Story", Language.EN, initialized = true), chapters)
+        for (ch in chapters) {
+            val pages = listOf(NovelPage(0, PageContent.Text("Short chapter ${ch.name}")))
+            val payload = encodeChapterContent(pages)
+            lib.commit(checkNotNull(lib.claim(ChapterKey(key, ch.url)) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
+        }
+        lib.favorite(key, true)
+        lib.setHistoryRecording(true)
+
+        val finishFetch = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val model = desktopReaderModel(lib, "1.0", AtomicBoolean(true)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        model.syncHook = object : ReaderSyncHook {
+            override val canFetch = true
+            override val sinceFetch: Long? = null
+            override suspend fun latest(): Boolean = finishFetch.await()
+        }
+        model.openSaved(lib.book(key)!!)
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+        model.read(chapters[0])
+        // Open cap (~1.5s) expires and chapter opens while fetch is still in flight.
+        withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/1" } }
+        // Reader finishes the short chapter locally before the slow fetch completes!
+        model.markCurrentChapterRead()
+        withTimeout(5_000) { model.state.first { "/c/1" in it.book!!.readChapters } }
+        // Slow fetch now completes with nothing new from remote.
+        finishFetch.complete(true)
+        kotlinx.coroutines.delay(150)
+        assertNull("Local finish must not show 'finished on another device'", model.state.value.placeOffer)
+        assertNull(lib.keptPlace(ChapterKey(key, "/c/1")))
+    }
 }

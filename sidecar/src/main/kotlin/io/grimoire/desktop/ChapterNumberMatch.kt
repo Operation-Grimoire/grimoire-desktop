@@ -52,8 +52,9 @@ internal class NumberedChapter(name: String, sourceNumber: Float) {
  * would carry its read mark to every device.
  *
  * Two chapters are the same when they have the same words in their title, no other chapter has those
- * words, and their numbers do not differ. Without the words, the number has to occur once in each
- * list, and nothing may say that the numbers moved:
+ * words, and either their numbers do not differ or at least three neighbouring chapters with unique
+ * words all shifted by the same offset (and neither list restarts its numbering). Without the words,
+ * the number has to occur once in each list, and nothing may say that the numbers moved:
  *
  * - **Renumbered.** Chapters that are known to be the same show whether a number still names what
  *   it named. A number is trusted only while the nearest known chapters on both sides kept theirs

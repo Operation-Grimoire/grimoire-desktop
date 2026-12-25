@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "Tetapkan PIN untuk kategori tersembunyi",
   "library.confirmPinAria": "Konfirmasi PIN kategori tersembunyi",
   "library.pinAria": "PIN kategori tersembunyi",
-  "library.setPinToHide": "Tetapkan PIN kategori tersembunyi untuk menyembunyikan “{name}”"
+  "library.setPinToHide": "Tetapkan PIN kategori tersembunyi untuk menyembunyikan “{name}”",
+  "library.noneUncategorized": "Tanpa kategori"
 }

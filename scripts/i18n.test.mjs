@@ -373,6 +373,11 @@ test("reader place offers, chapter-match refusal, and category naming are transl
       assert.ok(catalog[key], `${code} is missing ${key}`);
       assert.deepEqual(placeholdersOf(catalog[key]), placeholdersOf(en[key]), `${code} ${key}`);
     }
+    assert.equal(
+      catalog["library.noneUncategorized"],
+      catalog["library.uncategorized"],
+      `${code}: library.noneUncategorized must match library.uncategorized`,
+    );
     const present = Object.keys(catalog);
     const expectedOrder = enKeys.filter((k) => k in catalog);
     assert.deepEqual(present, expectedOrder, `${code} keys must follow en.ts order`);

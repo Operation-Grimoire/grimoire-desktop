@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "为隐藏分类设置 PIN",
   "library.confirmPinAria": "确认隐藏分类 PIN",
   "library.pinAria": "隐藏分类 PIN",
-  "library.setPinToHide": "设置隐藏分类 PIN 以隐藏“{name}”"
+  "library.setPinToHide": "设置隐藏分类 PIN 以隐藏“{name}”",
+  "library.noneUncategorized": "未分类"
 }

@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "숨긴 카테고리 PIN 설정",
   "library.confirmPinAria": "숨긴 카테고리 PIN 확인",
   "library.pinAria": "숨긴 카테고리 PIN",
-  "library.setPinToHide": "“{name}”을(를) 숨기려면 숨긴 카테고리 PIN을 설정하세요"
+  "library.setPinToHide": "“{name}”을(를) 숨기려면 숨긴 카테고리 PIN을 설정하세요",
+  "library.noneUncategorized": "미분류"
 }

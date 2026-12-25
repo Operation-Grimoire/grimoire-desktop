@@ -399,6 +399,8 @@ private fun encodeBackupNovel(
         .put("chapters", JSONArray(kept.map { c ->
             val incognito = c.url in book.incognitoRead
             val priorFirstReadAt = if (incognito) book.incognitoMarks[c.url] else null
+            // Matches Android's BackupChapter v2 wire format: read = true paired with privateMark (1: mark private,
+            // 2: mark and firstReadAt private) and privatePlace. Older builds ignore privateMark/privatePlace.
             val privateMark = if (!incognito) 0 else if (priorFirstReadAt == null) 2 else 1
             val read = c.url in book.readChapters
             var progress = book.portableProgress[c.url]

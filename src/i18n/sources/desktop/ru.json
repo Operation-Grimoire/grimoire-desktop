@@ -426,5 +426,6 @@
   "hidden.setPinTitle": "Задать PIN-код для скрытых категорий",
   "library.confirmPinAria": "Подтвердите PIN-код скрытых категорий",
   "library.pinAria": "PIN-код скрытых категорий",
-  "library.setPinToHide": "Задайте PIN-код скрытых категорий, чтобы скрыть «{name}»"
+  "library.setPinToHide": "Задайте PIN-код скрытых категорий, чтобы скрыть «{name}»",
+  "library.noneUncategorized": "Без категории"
 }

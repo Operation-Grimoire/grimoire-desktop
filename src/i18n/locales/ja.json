@@ -650,7 +650,7 @@
   "library.removedBooks": {
     "other": "小説{count}作品を削除しました"
   },
-  "library.noneUncategorized": "カテゴリなし",
+  "library.noneUncategorized": "未分類",
   "library.markedRead": {
     "other": "{count} 冊を既読にしました"
   },

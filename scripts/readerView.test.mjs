@@ -50,7 +50,7 @@ function mount(Component, props, attach) {
       const s = slot(() => ({}));
       if (same(s.deps, deps)) return;
       s.deps = deps;
-      effects.push(() => { s.cleanup?.(); s.cleanup = fn(); });
+      effects.push({ cleanup: () => s.cleanup?.(), setup: () => { s.cleanup = fn(); } });
     },
     useContext: (context) => context._currentValue,
     useSyncExternalStore: (_subscribe, snapshot) => snapshot() ?? speech,
@@ -63,7 +63,9 @@ function mount(Component, props, attach) {
     attach(tree);
     const run = effects;
     effects = [];
-    run.forEach((effect) => effect());
+    // Mirror React's two-phase effect order: all cleanups run before any new effect setup.
+    run.forEach((effect) => effect.cleanup());
+    run.forEach((effect) => effect.setup());
     return tree;
   };
   render();
@@ -444,6 +446,52 @@ test("the shimmer keeps the spaces around the word and never asks for focus", (t
   assert.equal(word.props.autoFocus, undefined);
   // The page keeps its white space, so none is dropped beside the word.
   assert.match(prose.props.className, /whitespace-pre-line/);
+});
+
+test("switching chapters without unmounting never flushes chapter A's place under chapter B", async (t) => {
+  const chA = { url: "/c/1", name: "Chapter 1", chapterNumber: 1, uploadDate: 0, locked: false, downloaded: true, read: false };
+  const chB = { url: "/c/2", name: "Chapter 2", chapterNumber: 2, uploadDate: 0, locked: false, downloaded: true, read: false };
+  const pagesA = [paragraph("Alpha one", 0), paragraph("Alpha two", 1)];
+  const pagesB = [paragraph("Beta one", 0), paragraph("Beta two", 1)];
+  const stateA = readerState({
+    book: { ...readerState().book, chapters: [chA, chB] },
+    chapter: chA,
+    pages: pagesA,
+  });
+  const reader = openReader(t, stateA, { scrollHeight: 5800 });
+  await reader.settle(200);
+  // Scroll chapter A to the very bottom (100% / end), then let debounce fire.
+  reader.page.scrollTop = 5000;
+  reader.find((el) => el.props?.onScroll).props.onScroll();
+  await reader.settle(250);
+  assert.ok(reader.sent("position").some((p) => p.chapterUrl === chA.url));
+
+  // Switch ReaderView directly to chapter B without unmounting (simulating a conflated fast transition).
+  const stateB = readerState({
+    book: { ...readerState().book, chapters: [chA, chB] },
+    chapter: chB,
+    pages: pagesB,
+  });
+  reader.show(stateB);
+
+  const sentForB = reader.sent("position").filter((p) => p.chapterUrl === chB.url);
+  assert.equal(sentForB.length, 0, "chapter A's position must never be sent under chapter B's URL");
+  const sentForA = reader.sent("position").filter((p) => p.chapterUrl === chA.url && p.final);
+  assert.equal(sentForA.length, 1, "chapter A flushes its final place under chapter A's URL");
+  reader.unmount();
+  t.mock.timers.reset();
+
+  // One-screen chapter A -> B transition without unmounting also flushes A under A, never B.
+  const shortA = openReader(t, readerState({
+    book: { ...readerState().book, chapters: [chA, chB] },
+    chapter: chA,
+    pages: [paragraph("Short A", 0)],
+  }), { scrollHeight: 400 });
+  await shortA.settle(3500);
+  shortA.show(stateB);
+  assert.equal(shortA.sent("position").filter((p) => p.chapterUrl === chB.url).length, 0);
+  assert.equal(shortA.sent("position").filter((p) => p.chapterUrl === chA.url && p.final && p.progress === 1).length, 1);
+  shortA.unmount();
 });
 
 test("unbroken strings wrap inside the reading column", (t) => {

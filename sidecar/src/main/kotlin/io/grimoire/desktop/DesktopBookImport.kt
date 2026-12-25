@@ -375,7 +375,7 @@ internal fun txtCharset(bytes: ByteArray): java.nio.charset.Charset {
  * `%XX` decoding (leaving `+` literal), `?`/`#` stripping, root-leading `/` and `\` handling,
  * and actual-bytes unpack caps (16 MB doc / 64 MB image / 1 GB book).
  */
-private class DesktopEpubZip(private val zip: ZipFile, val limits: EpubUnpackLimits) {
+internal class DesktopEpubZip(private val zip: ZipFile, val limits: EpubUnpackLimits) {
     private var unpacked = 0L
     private val ignoringCase: Map<String, ZipEntry> by lazy {
         HashMap<String, ZipEntry>().also { map ->
@@ -494,9 +494,10 @@ private class DesktopEpubZip(private val zip: ZipFile, val limits: EpubUnpackLim
                         continue
                     }
                 }
-                val bytes = value.substring(i, i + 1).toByteArray(Charsets.UTF_8)
-                out.write(bytes)
-                i++
+                val cp = value.codePointAt(i)
+                val charCount = Character.charCount(cp)
+                out.write(value.substring(i, i + charCount).toByteArray(Charsets.UTF_8))
+                i += charCount
             }
             return out.toString(Charsets.UTF_8)
         }

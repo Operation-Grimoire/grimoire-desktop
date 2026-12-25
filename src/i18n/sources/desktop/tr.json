@@ -400,5 +400,6 @@
   "hidden.setPinTitle": "Gizli kategoriler için PIN belirle",
   "library.confirmPinAria": "Gizli kategoriler PIN’ini onayla",
   "library.pinAria": "Gizli kategoriler PIN’i",
-  "library.setPinToHide": "“{name}” kategorisini gizlemek için gizli kategoriler PIN’i belirleyin"
+  "library.setPinToHide": "“{name}” kategorisini gizlemek için gizli kategoriler PIN’i belirleyin",
+  "library.noneUncategorized": "Kategorisiz"
 }

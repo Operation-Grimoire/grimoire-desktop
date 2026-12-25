@@ -2545,13 +2545,22 @@ class ReaderModel(
             val issues = library.updateIssues()
             val open = state.value.book?.let { library.book(it.key) }
             val currentChapter = state.value.chapter
-            val kept = if (state.value.view == View.READER && state.value.historyRecording && open != null && currentChapter != null) {
-                library.keptPlace(ChapterKey(open.key, currentChapter.url))
+            val keptFor = if (state.value.view == View.READER && state.value.historyRecording && open != null && currentChapter != null) {
+                ChapterKey(open.key, currentChapter.url)
             } else null
+            val kept = keptFor?.let { library.keptPlace(it) }
             val now = clock()
             mutable.update { st ->
                 val updatedBook = if (open != null && st.book?.key == open.key) open else st.book
-                val updatedOffer = if (st.view == View.READER && updatedBook != null && st.chapter != null && st.historyRecording) {
+                val updatedOffer = if (
+                    st.view == View.READER &&
+                    updatedBook != null &&
+                    st.chapter != null &&
+                    st.historyRecording &&
+                    keptFor != null &&
+                    updatedBook.key == keptFor.novel &&
+                    st.chapter.url == keptFor.url
+                ) {
                     resolvePlaceOffer(updatedBook, st.chapter, kept, st.placeOffer, now)
                 } else st.placeOffer
                 st.copy(library = saved, categories = categories, updates = feed, updateIssues = issues,
@@ -3515,13 +3524,15 @@ class ReaderModel(
         val afterBook = library.book(key.novel) ?: return
         val chapter = current.chapter?.takeIf { it.url == key.url } ?: return
         val now = clock()
-        val finishedMeanwhile = (chapter.url in afterBook.readChapters) && !beforeRead
+        // While open on screen, the local reader may have marked this chapter read before the fetch settled.
+        // Only a remote finish written by sync while the chapter was open populates PlaceOffer.Finished in kept_places.
+        val kept = library.keptPlace(key)
+        val finishedElsewhere = kept is PlaceOffer.Finished && !beforeRead
         val afterPlace = afterBook.portableProgress[chapter.url]?.fraction
         val otherChapter = if (fromContinue) findOtherChapterOffer(afterBook, chapter, beforeLastReadAt) else null
         activeContinued?.looked(otherChapter != null)
-        if (finishedMeanwhile) {
+        if (finishedElsewhere) {
             val hasNext = adjacentChapter(afterBook.chapters, chapter, 1) != null
-            library.putKeptPlace(key, PlaceOffer.Finished(now))
             synchronized(operationLock) {
                 if (state.value.checkpointLoad !== checkpoint) return
                 mutable.update { st ->
@@ -3535,7 +3546,6 @@ class ReaderModel(
         }
         val moved = readerHasMoved
         val jump = PlaceRule.opensAt(beforePlace, afterPlace, hasMoved = moved, finishedMeanwhile = false)
-        val kept = library.keptPlace(key)
         synchronized(operationLock) {
             val st = state.value
             if (st.checkpointLoad !== checkpoint) return

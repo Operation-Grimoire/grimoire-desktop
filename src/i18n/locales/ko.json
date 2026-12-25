@@ -650,7 +650,7 @@
   "library.removedBooks": {
     "other": "소설 {count}개 삭제됨"
   },
-  "library.noneUncategorized": "카테고리 없음",
+  "library.noneUncategorized": "미분류",
   "library.markedRead": {
     "other": "책 {count}권을 읽음으로 표시했습니다"
   },

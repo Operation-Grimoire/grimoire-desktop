@@ -407,5 +407,6 @@
   "hidden.setPinTitle": "Définir un code PIN pour les catégories masquées",
   "library.confirmPinAria": "Confirmer le code PIN des catégories masquées",
   "library.pinAria": "Code PIN des catégories masquées",
-  "library.setPinToHide": "Définissez un code PIN pour les catégories masquées afin de masquer « {name} »"
+  "library.setPinToHide": "Définissez un code PIN pour les catégories masquées afin de masquer « {name} »",
+  "library.noneUncategorized": "Sans catégorie"
 }

@@ -400,5 +400,6 @@
   "hidden.setPinTitle": "छिपी श्रेणियों के लिए PIN सेट करें",
   "library.confirmPinAria": "छिपी श्रेणियों के PIN की पुष्टि करें",
   "library.pinAria": "छिपी श्रेणियों का PIN",
-  "library.setPinToHide": "“{name}” को छिपाने के लिए छिपी श्रेणियों का PIN सेट करें"
+  "library.setPinToHide": "“{name}” को छिपाने के लिए छिपी श्रेणियों का PIN सेट करें",
+  "library.noneUncategorized": "अवर्गीकृत"
 }

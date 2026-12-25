@@ -335,6 +335,8 @@ export function ReaderView({
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
   const userMovedRef = useRef(false);
+  const measuredChapterKeyRef = useRef<string | null>(null);
+  const measuredRecordingRef = useRef(false);
   const manualMarkRef = useRef(false);
   const currentPlaceRef = useRef(0);
   const lastMeasuredTopRef = useRef<TopOfPage | null>(null);
@@ -342,6 +344,8 @@ export function ReaderView({
   const lastStableTopRef = useRef<TopOfPage | null>(null);
   const oneScreenTimerRef = useRef<number | null>(null);
   const oneScreenReadyRef = useRef(false);
+  const oneScreenChapterKeyRef = useRef<string | null>(null);
+  const oneScreenRecordingRef = useRef(false);
   const oneScreenSavedRef = useRef(false);
   const suppressVoiceScrollUntilRef = useRef(0);
   const saveTimer = useRef<number | null>(null);
@@ -566,9 +570,17 @@ export function ReaderView({
     return () => window.removeEventListener("keydown", onKey, true);
   }, [showFind, showSettings, showToc, lightboxImage, ttsOpen, toggleReadAloud]);
 
+  type FlushTarget = {
+    book: NonNullable<ReaderState["book"]>;
+    chapter: NonNullable<ReaderState["chapter"]>;
+    historyRecording: boolean;
+    pages: ReaderState["pages"];
+    chapterKey: string;
+  };
+
   const pendingPositionRef = useRef<((final: boolean) => Promise<void> | void) | null>(null);
-  const latestStateRef = useRef({ book, chapter, historyRecording: state.historyRecording, pages: state.pages, textPlaces });
-  latestStateRef.current = { book, chapter, historyRecording: state.historyRecording, pages: state.pages, textPlaces };
+  const latestStateRef = useRef({ book, chapter, chapterKey, historyRecording: state.historyRecording, pages: state.pages, textPlaces });
+  latestStateRef.current = { book, chapter, chapterKey, historyRecording: state.historyRecording, pages: state.pages, textPlaces };
 
   const sendPositionNow = (
     top: TopOfPage,
@@ -576,8 +588,11 @@ export function ReaderView({
     recording: boolean,
     userInitiated: boolean,
     final: boolean,
+    target?: Pick<FlushTarget, "book" | "chapter" | "pages">,
   ): Promise<void> | void => {
-    const { book: curBook, chapter: curChapter, pages } = latestStateRef.current;
+    const curBook = target?.book ?? latestStateRef.current.book;
+    const curChapter = target?.chapter ?? latestStateRef.current.chapter;
+    const pages = target?.pages ?? latestStateRef.current.pages;
     if (!curBook || !curChapter) return;
     const lastOrdinal = pages.at(-1)?.ordinal ?? 0;
     const paragraph =
@@ -604,7 +619,7 @@ export function ReaderView({
       .catch(() => {});
   };
 
-  const flushPendingPosition = (): Promise<void> | void => {
+  const flushPendingPosition = (leaving?: FlushTarget): Promise<void> | void => {
     if (saveTimer.current != null) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = null;
@@ -617,23 +632,31 @@ export function ReaderView({
       idleSync.current?.flush();
       return;
     }
-    const { chapter: curChapter, historyRecording } = latestStateRef.current;
-    if (curChapter && userMovedRef.current && lastMeasuredTopRef.current) {
+    const targetBook = leaving?.book ?? latestStateRef.current.book;
+    const targetChapter = leaving?.chapter ?? latestStateRef.current.chapter;
+    const targetKey = leaving?.chapterKey ?? latestStateRef.current.chapterKey;
+    const targetPages = leaving?.pages ?? latestStateRef.current.pages;
+    const historyRecording = leaving?.historyRecording ?? latestStateRef.current.historyRecording;
+    if (!targetBook || !targetChapter || !targetKey) return;
+    const target = { book: targetBook, chapter: targetChapter, pages: targetPages };
+    if (userMovedRef.current && measuredChapterKeyRef.current === targetKey && lastMeasuredTopRef.current) {
       const top = lastMeasuredTopRef.current;
-      const tag = JSON.stringify([curChapter.url, top]);
+      const tag = JSON.stringify([targetChapter.url, top]);
       if (lastFinalSentRef.current !== tag) {
-        const result = sendPositionNow(top, currentPlaceRef.current, historyRecording, true, true);
+        const recording = historyRecording && measuredRecordingRef.current;
+        const result = sendPositionNow(top, currentPlaceRef.current, recording, true, true, target);
         if (result) return Promise.resolve(result).finally(() => idleSync.current?.flush());
       }
     } else if (
-      curChapter &&
       oneScreenReadyRef.current &&
+      oneScreenChapterKeyRef.current === targetKey &&
       !oneScreenSavedRef.current &&
       !userMovedRef.current &&
       !manualMarkRef.current
     ) {
       oneScreenSavedRef.current = true;
-      const result = sendPositionNow({ kind: "end" }, 1, historyRecording, false, true);
+      const recording = historyRecording && oneScreenRecordingRef.current;
+      const result = sendPositionNow({ kind: "end" }, 1, recording, false, true, target);
       if (result) return Promise.resolve(result).finally(() => idleSync.current?.flush());
     }
   };
@@ -745,11 +768,13 @@ export function ReaderView({
   // Reset per-chapter transient flags when switching chapters.
   useEffect(() => {
     userMovedRef.current = false;
+    measuredChapterKeyRef.current = null;
     manualMarkRef.current = false;
     lastMeasuredTopRef.current = null;
     lastFinalSentRef.current = null;
     lastStableTopRef.current = null;
     oneScreenReadyRef.current = false;
+    oneScreenChapterKeyRef.current = null;
     oneScreenSavedRef.current = false;
     if (oneScreenTimerRef.current != null) {
       window.clearTimeout(oneScreenTimerRef.current);
@@ -825,7 +850,8 @@ export function ReaderView({
     if (!book || !chapter) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     const recording = state.historyRecording;
-    const persistPosition = (final: boolean) => sendPositionNow(top, place, recording, true, final);
+    const target = { book, chapter, pages: state.pages };
+    const persistPosition = (final: boolean) => sendPositionNow(top, place, recording, true, final, target);
     pendingPositionRef.current = persistPosition;
     saveTimer.current = window.setTimeout(() => {
       saveTimer.current = null;
@@ -850,6 +876,8 @@ export function ReaderView({
     }
     const top = measureTopOfPage(el, { topEdgePx: READER_TOP_EDGE_PX, hasMoved: true });
     const place = textPlaces.placeAt(top);
+    measuredChapterKeyRef.current = chapterKey;
+    measuredRecordingRef.current = state.historyRecording;
     lastMeasuredTopRef.current = top;
     lastStableTopRef.current = top;
     currentPlaceRef.current = place;
@@ -888,16 +916,20 @@ export function ReaderView({
       }
       return;
     }
-    if (!oneScreenReadyRef.current && oneScreenTimerRef.current == null) {
+    if (!oneScreenReadyRef.current && oneScreenTimerRef.current == null && chapterKey) {
+      const armedKey = chapterKey;
       oneScreenTimerRef.current = window.setTimeout(() => {
         oneScreenTimerRef.current = null;
         if (
+          latestStateRef.current.chapterKey === armedKey &&
           !document.hidden &&
           !userMovedRef.current &&
           !manualMarkRef.current &&
           contentFitsViewport(el.scrollHeight, el.clientHeight) &&
           illustrationsLoaded(el)
         ) {
+          oneScreenChapterKeyRef.current = armedKey;
+          oneScreenRecordingRef.current = latestStateRef.current.historyRecording;
           oneScreenReadyRef.current = true;
           currentPlaceRef.current = 1;
           setChapterPercent(100);
@@ -946,13 +978,24 @@ export function ReaderView({
   }, [chapterKey]);
 
   // Flush final position / one-screen dwell and cancel timers when leaving the chapter.
+  // Capture the leaving chapter snapshot so a direct chapter A -> B render never flushes A's state under B.
   useEffect(() => {
+    const leaving: FlushTarget | undefined =
+      book && chapter && chapterKey
+        ? { book, chapter, chapterKey, historyRecording: state.historyRecording, pages: state.pages }
+        : undefined;
     return () => {
       if (oneScreenTimerRef.current != null) {
         window.clearTimeout(oneScreenTimerRef.current);
         oneScreenTimerRef.current = null;
       }
-      flushPendingRef.current();
+      if (leaving) {
+        flushPendingRef.current({
+          ...leaving,
+          // Pick up any Incognito toggle that occurred before leaving.
+          historyRecording: latestStateRef.current.historyRecording,
+        });
+      }
       if (saveTimer.current != null) {
         window.clearTimeout(saveTimer.current);
         saveTimer.current = null;

@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "ตั้ง PIN สำหรับหมวดหมู่ที่ซ่อน",
   "library.confirmPinAria": "ยืนยัน PIN ของหมวดหมู่ที่ซ่อน",
   "library.pinAria": "PIN ของหมวดหมู่ที่ซ่อน",
-  "library.setPinToHide": "ตั้ง PIN สำหรับหมวดหมู่ที่ซ่อนเพื่อซ่อน “{name}”"
+  "library.setPinToHide": "ตั้ง PIN สำหรับหมวดหมู่ที่ซ่อนเพื่อซ่อน “{name}”",
+  "library.noneUncategorized": "ไม่มีหมวดหมู่"
 }

@@ -781,7 +781,7 @@
   "library.removedBooks": {
     "other": "الروايات التي أُزيلت: {count}"
   },
-  "library.noneUncategorized": "بدون فئة",
+  "library.noneUncategorized": "غير مصنف",
   "library.markedRead": {
     "zero": "تم تعليم {count} كتاب كمقروء",
     "one": "تم تعليم {count} كتاب كمقروء",

@@ -1262,7 +1262,16 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     if (mark != null) {
                         putStateRecord(record)
                         db.dropIncognitoReadMark(key)
-                    } else if (incognito) db.putIncognitoReadMark(key, IncognitoReadMark(record.value.firstReadAt))
+                    } else if (incognito) {
+                        // privateMark == 1: only the read mark is private; a pre-existing firstReadAt stays public.
+                        // privateMark == 2 (or legacy): both the read mark and firstReadAt are private.
+                        val priorFirstReadAt = if (entry.privateMarks[url] == 1) {
+                            record.value.firstReadAt ?: entry.firstReadAt[url]
+                        } else {
+                            record.value.firstReadAt
+                        }
+                        db.putIncognitoReadMark(key, IncognitoReadMark(priorFirstReadAt))
+                    }
                     putStateRecord(checkNotNull(transition.record) { "Could not restore chapter read state" })
                     marked++
                 }

@@ -673,7 +673,7 @@
     "one": "{count} उपन्यास हटाया गया",
     "other": "{count} उपन्यास हटाए गए"
   },
-  "library.noneUncategorized": "बिना श्रेणी",
+  "library.noneUncategorized": "अवर्गीकृत",
   "library.markedRead": {
     "one": "{count} किताब पढ़ी हुई मार्क की गई",
     "other": "{count} किताबें पढ़ी हुई मार्क की गईं"

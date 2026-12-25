@@ -469,5 +469,6 @@
   "hidden.setPinTitle": "تعيين رمز PIN للفئات المخفية",
   "library.confirmPinAria": "تأكيد رمز PIN للفئات المخفية",
   "library.pinAria": "رمز PIN للفئات المخفية",
-  "library.setPinToHide": "عيّن رمز PIN للفئات المخفية لإخفاء “{name}”"
+  "library.setPinToHide": "عيّن رمز PIN للفئات المخفية لإخفاء “{name}”",
+  "library.noneUncategorized": "غير مصنف"
 }

@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "Đặt mã PIN cho danh mục ẩn",
   "library.confirmPinAria": "Xác nhận mã PIN danh mục ẩn",
   "library.pinAria": "Mã PIN danh mục ẩn",
-  "library.setPinToHide": "Đặt mã PIN danh mục ẩn để ẩn “{name}”"
+  "library.setPinToHide": "Đặt mã PIN danh mục ẩn để ẩn “{name}”",
+  "library.noneUncategorized": "Chưa phân loại"
 }

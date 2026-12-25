@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "非表示カテゴリの PIN を設定",
   "library.confirmPinAria": "非表示カテゴリの PIN を確認",
   "library.pinAria": "非表示カテゴリの PIN",
-  "library.setPinToHide": "「{name}」を非表示にするには非表示カテゴリの PIN を設定してください"
+  "library.setPinToHide": "「{name}」を非表示にするには非表示カテゴリの PIN を設定してください",
+  "library.noneUncategorized": "未分類"
 }

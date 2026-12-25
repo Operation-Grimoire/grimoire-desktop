@@ -387,5 +387,6 @@
   "hidden.setPinTitle": "為隱藏分類設定 PIN 碼",
   "library.confirmPinAria": "確認隱藏分類 PIN 碼",
   "library.pinAria": "隱藏分類 PIN 碼",
-  "library.setPinToHide": "設定隱藏分類 PIN 碼以隱藏「{name}」"
+  "library.setPinToHide": "設定隱藏分類 PIN 碼以隱藏「{name}」",
+  "library.noneUncategorized": "未分類"
 }

@@ -233,7 +233,6 @@
   "library.manageCategories": "library_manage_categories",
   "library.markRead": "library_mark_read",
   "library.markUnread": "library_mark_unread",
-  "library.noneUncategorized": "category_uncategorized",
   "library.queuedDownloads": "library_downloads_queued",
   "library.ratingBadge": "library_settings_rating_badge",
   "library.removeFromLibrary": "library_remove_from_library",
