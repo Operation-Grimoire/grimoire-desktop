@@ -166,6 +166,7 @@
   "cloud.denied": "การเข้าถึงถูกปฏิเสธ",
   "cloud.limited": "พยายามหลายครั้งเกินไป โปรดลองใหม่ภายหลัง",
   "cloud.unavailable": "บริการลงชื่อเข้าใช้ไม่พร้อมใช้งาน โปรดลองใหม่ภายหลัง",
+  "cloud.introFindLater": "เปิดได้ตลอดเวลาที่ {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "ใน Book Locker ของคุณ",
   "bookLocker.download": "ดาวน์โหลดจากคลาวด์",

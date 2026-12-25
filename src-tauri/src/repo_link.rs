@@ -77,6 +77,7 @@ pub struct PendingLink(Mutex<Option<RepoLink>>);
 
 pub fn receive(app: &AppHandle, link: &str) {
     if let Some(request) = parse(link) {
+        crate::launch::mark_non_quiet(app);
         *app.state::<PendingLink>().0.lock().unwrap() = Some(request);
         let _ = app.emit_to("main", "repo-link-ready", ());
         crate::tray::show_main_window(app);

@@ -166,6 +166,7 @@
   "cloud.denied": "Truy cập bị từ chối.",
   "cloud.limited": "Quá nhiều lần thử. Hãy thử lại sau.",
   "cloud.unavailable": "Dịch vụ đăng nhập không khả dụng. Hãy thử lại sau.",
+  "cloud.introFindLater": "Tìm lại bất cứ lúc nào tại {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Trong Book Locker của bạn",
   "bookLocker.download": "Tải xuống từ đám mây",

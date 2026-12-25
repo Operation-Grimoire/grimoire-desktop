@@ -53,6 +53,8 @@ export interface DesktopPrefs extends EnginePrefs {
   /** Read-aloud continues into the next chapter. */
   ttsAutoAdvance: boolean;
   onboardingDismissed: boolean;
+  /** One-time Grimoire Cloud sign-in intro dialog has appeared on this device (strictly device-local). */
+  cloudIntroSeen: boolean;
   autoCheckAppUpdates: boolean;
   /** The app-update channel the user picked; null follows the running build's channel. */
   updateChannel: UpdateChannel | null;
@@ -104,6 +106,7 @@ const DEFAULT_PREFS: DesktopPrefs = {
   ttsVoiceByLanguage: {},
   ttsAutoAdvance: true,
   onboardingDismissed: false,
+  cloudIntroSeen: false,
   autoCheckAppUpdates: true,
   updateChannel: null,
   skippedUpdateVersion: "",
@@ -167,6 +170,7 @@ export function readDesktopPrefs(): DesktopPrefs {
       ttsVoiceByLanguage: normalizeVoiceMap(rec.ttsVoiceByLanguage),
       ttsAutoAdvance: rec.ttsAutoAdvance !== false,
       onboardingDismissed: rec.onboardingDismissed === true,
+      cloudIntroSeen: rec.cloudIntroSeen === true,
       autoCheckAppUpdates: rec.autoCheckAppUpdates !== false,
       updateChannel: isUpdateChannel(rec.updateChannel) ? rec.updateChannel : null,
       skippedUpdateVersion: typeof rec.skippedUpdateVersion === "string" ? rec.skippedUpdateVersion : "",

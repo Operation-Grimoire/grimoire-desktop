@@ -50,7 +50,15 @@ function sameRect(a: Rect | null, b: Rect | null): boolean {
  * Runs guided tours over the app. Mount once at the root. It never blocks the page: the dim layer
  * ignores the pointer, focus is not trapped, and Escape ends the tour.
  */
-export function GuidedTourHost({ view, onNavigate }: { view: ViewName; onNavigate: (view: ViewName) => void }) {
+export function GuidedTourHost({
+  view,
+  onNavigate,
+  onActiveChange,
+}: {
+  view: ViewName;
+  onNavigate: (view: ViewName) => void;
+  onActiveChange?: (active: boolean) => void;
+}) {
   const [prefs, updatePrefs] = useDesktopPrefs();
   const [run, setRun] = useState<TourRun | null>(null);
   const [pending, setPending] = useState<string | null>(null);
@@ -111,6 +119,11 @@ export function GuidedTourHost({ view, onNavigate }: { view: ViewName; onNavigat
 
   // Hand focus back to where it was when the tour began.
   const running = run !== null;
+  const active = running || pending !== null;
+  useEffect(() => {
+    onActiveChange?.(active);
+  }, [active, onActiveChange]);
+  useEffect(() => () => onActiveChange?.(false), [onActiveChange]);
   useEffect(() => {
     if (!running) return;
     return () => {

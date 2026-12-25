@@ -166,6 +166,7 @@
   "cloud.denied": "存取遭拒。",
   "cloud.limited": "嘗試次數過多，請稍後再試。",
   "cloud.unavailable": "登入服務無法使用，請稍後再試。",
+  "cloud.introFindLater": "隨時可在「{settings} › {account}」中找到",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "在你的 Book Locker 中",
   "bookLocker.download": "從雲端下載",

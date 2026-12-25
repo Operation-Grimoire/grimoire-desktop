@@ -537,6 +537,68 @@
   animation: shimmerPulse 1.4s ease-in-out infinite;
 }
 
+/* One-time Grimoire Cloud intro illustration tokens & calm ghost motion */
+.cloud-intro-stage {
+  --ci-device-fill: var(--bg-canvas);
+  --ci-ghost-fill: var(--accent);
+  --ci-ghost-stroke: transparent;
+  --ci-ghost-eye: var(--accent-fg);
+}
+
+[data-theme="light"] .cloud-intro-stage {
+  --ci-device-fill: var(--bg-elevated);
+  --ci-ghost-fill: var(--bg-elevated);
+  --ci-ghost-stroke: var(--accent);
+  --ci-ghost-eye: var(--accent);
+}
+
+@keyframes cloudGhostGlide {
+  0% {
+    transform: translate(-19.5px, 1.6px) rotate(-2deg);
+  }
+  25% {
+    transform: translate(-9.8px, -2.4px) rotate(-0.25deg);
+  }
+  50% {
+    transform: translate(0px, -4px) rotate(1.5deg);
+  }
+  75% {
+    transform: translate(9.8px, -2.6px) rotate(3.25deg);
+  }
+  100% {
+    transform: translate(19.5px, 1.1px) rotate(5deg);
+  }
+}
+
+@keyframes cloudStarPulse {
+  0%,
+  100% {
+    opacity: 0.48;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.cloud-intro-ghost {
+  transform: rotate(2deg);
+  animation: cloudGhostGlide 3.8s cubic-bezier(0.4, 0, 0.2, 1) infinite alternate;
+}
+
+.cloud-intro-star {
+  animation: cloudStarPulse 3.2s ease-in-out infinite;
+}
+
+.cloud-intro-star-delayed {
+  animation: cloudStarPulse 3.2s ease-in-out 1.4s infinite;
+}
+
+.cloud-intro-static .cloud-intro-ghost,
+.cloud-intro-static .cloud-intro-star,
+.cloud-intro-static .cloud-intro-star-delayed {
+  animation: none;
+}
+
 /* Android Grimoire Easter Egg: animated spectral emerald shimmer across "grimoire" */
 .grimoire-word {
   display: inline;
@@ -571,6 +633,9 @@
   .animate-modal-enter,
   .animate-busy-sweep,
   .animate-shimmer,
+  .cloud-intro-ghost,
+  .cloud-intro-star,
+  .cloud-intro-star-delayed,
   .grimoire-word {
     animation: none !important;
   }

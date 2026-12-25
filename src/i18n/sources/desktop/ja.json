@@ -166,6 +166,7 @@
   "cloud.denied": "アクセスが拒否されました。",
   "cloud.limited": "試行回数が多すぎます。後でもう一度お試しください。",
   "cloud.unavailable": "ログインサービスを利用できません。後でもう一度お試しください。",
+  "cloud.introFindLater": "いつでも「{settings} › {account}」から開けます",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Book Locker 内",
   "bookLocker.download": "クラウドからダウンロード",

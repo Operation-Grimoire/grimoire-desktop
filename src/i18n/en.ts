@@ -812,6 +812,13 @@ export const en = {
   "cloud.denied": "Access denied.",
   "cloud.limited": "Too many attempts. Try again later.",
   "cloud.unavailable": "The sign-in service is unavailable. Try again later.",
+  "cloud.introTitle": "Pick up where you left off",
+  "cloud.introSubtitle": "Grimoire Cloud keeps your reading in sync on all your devices.",
+  "cloud.introBenefitPlace": "Your reading place and read chapters follow you",
+  "cloud.introBenefitLibrary": "Your library, categories, and ratings stay in sync",
+  "cloud.introBenefitLocker": "Keep imported EPUB and TXT books in Book Locker",
+  "cloud.introNotNow": "Not now",
+  "cloud.introFindLater": "Find this anytime in {settings} › {account}",
   "bookLocker.title": "Book Locker",
   // Book Locker: imported books' original files in the cloud (Android's book_locker_* strings)
   "bookLocker.cloudOnlyTitle": "In your Book Locker",

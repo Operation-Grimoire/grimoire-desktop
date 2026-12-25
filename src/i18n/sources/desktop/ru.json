@@ -187,6 +187,7 @@
   "cloud.denied": "Доступ запрещён.",
   "cloud.limited": "Слишком много попыток. Повторите позже.",
   "cloud.unavailable": "Сервис входа недоступен. Повторите позже.",
+  "cloud.introFindLater": "Всегда доступно в разделе «{settings} › {account}»",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "В вашем Book Locker",
   "bookLocker.download": "Скачать из облака",

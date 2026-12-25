@@ -173,6 +173,7 @@
   "cloud.denied": "Zugriff verweigert.",
   "cloud.limited": "Zu viele Versuche. Versuche es später erneut.",
   "cloud.unavailable": "Anmeldedienst nicht verfügbar. Versuche es später erneut.",
+  "cloud.introFindLater": "Jederzeit unter {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "In deinem Book Locker",
   "bookLocker.download": "Aus der Cloud herunterladen",
