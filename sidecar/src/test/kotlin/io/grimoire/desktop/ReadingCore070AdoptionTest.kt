@@ -871,4 +871,56 @@ class ReadingCore070AdoptionTest {
         assertNull("Local finish must not show 'finished on another device'", model.state.value.placeOffer)
         assertNull(lib.keptPlace(ChapterKey(key, "/c/1")))
     }
+
+    @Test fun restoringOlderPublicBackupOverFurtherLocalIncognitoPlaceNeverLeaksIncognitoFraction() = runBlocking {
+        val service = FakeSyncService()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/incog-merge")
+        val chapters = (1..2).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+
+        // Build a backup with an older public 0.20 place on /c/1 (also the resumeChapterUrl) and 0.25 on /c/2.
+        val srcLib = newLibrary()
+        srcLib.remember(key, Novel(key.url, "Story", Language.EN, initialized = true), chapters)
+        srcLib.favorite(key, true)
+        srcLib.setHistoryRecording(true)
+        srcLib.position(ChapterKey(key, "/c/1"), 1, 0, portable = PortableChapterProgress(0.20, 2, 0), recording = true, forceSync = true)
+        srcLib.flush()
+        srcLib.position(ChapterKey(key, "/c/2"), 1, 0, portable = PortableChapterProgress(0.25, 2, 0), recording = true, forceSync = true)
+        srcLib.flush()
+        srcLib.updateBookMetadata(key) { it.copy(resumeChapterUrl = "/c/1", lastReadAt = 2000L) }
+        val backupFile = temp.newFolder().toPath().resolve("older-public.json.gz")
+        val snap = srcLib.backupSnapshot()
+        writeBackup(backupFile, snap.books, snap.categories, emptyList(), "1.0", 2500L)
+
+        // Target device has local Incognito 0.90 on /c/1 and 0.85 on /c/2 (never synced).
+        val lib = newLibrary()
+        val db = DesktopSyncDatabase(lib)
+        val mirror = DesktopLibraryMirror(Random(++seed))
+        val eng = SyncEngine("owner", syncDevice("1.0"), SqlSyncStore(db, mirror), service.remote, random = Random(++seed))
+        db.transaction { mirror.install(it) }
+        lib.remember(key, Novel(key.url, "Story", Language.EN, initialized = true), chapters)
+        lib.favorite(key, true)
+        lib.setHistoryRecording(false)
+        lib.position(ChapterKey(key, "/c/1"), 8, 0, portable = PortableChapterProgress(0.90, 9, 0), recording = false, forceSync = true)
+        lib.flush()
+        lib.position(ChapterKey(key, "/c/2"), 7, 0, portable = PortableChapterProgress(0.85, 8, 0), recording = false, forceSync = true)
+        lib.flush()
+        lib.setHistoryRecording(true)
+        eng.sync()
+        service.pushed.clear()
+
+        // Restore the older public backup on top of the further local Incognito places.
+        lib.restoreBackup(readBackup(backupFile), 3000L)
+        val after = lib.book(key)!!
+        // Locally the further 0.90 / 0.85 stay private so they are never promoted to public!
+        assertEquals(0.90, after.portableProgress.getValue("/c/1").fraction, 1e-6)
+        assertTrue(after.portableProgress.getValue("/c/1").privatePlace)
+        assertEquals(0.85, after.portableProgress.getValue("/c/2").fraction, 1e-6)
+        assertTrue(after.portableProgress.getValue("/c/2").privatePlace)
+        // chapter_progress (and sync) receive ONLY the public backup fractions (0.20 / 0.25), NEVER 0.90 / 0.85!
+        assertEquals(0.20, lib.chapterProgress(ChapterKey(key, "/c/1"))!!, 1e-6)
+        assertEquals(0.25, lib.chapterProgress(ChapterKey(key, "/c/2"))!!, 1e-6)
+        eng.sync()
+        val pushedProgress = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().mapNotNull { it.progress?.fraction }
+        assertTrue("Incognito 0.90/0.85 must NEVER sync: $pushedProgress", pushedProgress.all { it <= 0.25 + 1e-6 })
+    }
 }

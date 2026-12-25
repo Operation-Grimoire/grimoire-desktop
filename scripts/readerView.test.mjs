@@ -494,6 +494,50 @@ test("switching chapters without unmounting never flushes chapter A's place unde
   shortA.unmount();
 });
 
+test("leaving after read-aloud advances never flushes an earlier manual scroll over the voice place", async (t) => {
+  const ch = { url: "/c/1", name: "Chapter 1", chapterNumber: 1, uploadDate: 0, locked: false, downloaded: true, read: false };
+  const pages = [
+    paragraph("First paragraph text.", 0),
+    paragraph("Second paragraph text.", 1),
+    paragraph("Third paragraph text.", 2),
+    paragraph("Fourth paragraph text.", 3),
+  ];
+  const state = readerState({ book: { ...readerState().book, chapters: [ch] }, chapter: ch, pages });
+  const reader = openReader(t, state, { scrollHeight: 5800 });
+  await reader.settle(200);
+
+  // 1) User manually scrolls near the top -> debounced save sends final=false.
+  reader.page.scrollTop = 120;
+  reader.find((el) => el.props?.onScroll).props.onScroll();
+  await reader.settle(250);
+  const manualCount = reader.sent("position").length;
+  assert.equal(manualCount, 1);
+  assert.equal(reader.sent("position")[0].final, false);
+
+  // 2) Read-aloud plays forward to paragraph 3.
+  speech = {
+    open: true,
+    phase: "playing",
+    index: 3,
+    chapter: {
+      url: ch.url,
+      utterances: pages.map((p, i) => ({ ordinal: p.ordinal, letter: 0, text: p.text })),
+    },
+  };
+  reader.show(state);
+  await reader.settle(100);
+
+  // 3) User pauses read-aloud and leaves (unmounts) -> must NOT flush the stale manual scroll!
+  speech = { ...speech, phase: "paused" };
+  reader.show(state);
+  reader.unmount();
+  assert.equal(
+    reader.sent("position").length,
+    manualCount,
+    "stale manual scroll must not overwrite the further read-aloud place on leave",
+  );
+});
+
 test("unbroken strings wrap inside the reading column", (t) => {
   const reader = openReader(t, readerState({ pages: [paragraph("=".repeat(200), 0)] }));
   assert.match(reader.find((el) => el.type === "article").props.className, /\breader-prose\b/);

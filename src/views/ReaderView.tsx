@@ -447,12 +447,24 @@ export function ReaderView({
   // Keep the spoken paragraph in view without triggering user-scroll writes, and show spoken place %.
   useEffect(() => {
     if (!speaking || !spokenUtterance) return;
-    const place = textPlaces.placeAt({
+    // Read-aloud now owns saving the reading place; clear stale manual-scroll flush state so a
+    // subsequent blur/Back flush cannot overwrite the further spoken place with an older scroll.
+    if (saveTimer.current != null) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    pendingPositionRef.current = null;
+    userMovedRef.current = false;
+    measuredChapterKeyRef.current = null;
+    lastMeasuredTopRef.current = null;
+    const spokenTop: TopOfPage = {
       kind: "text",
       ordinal: spokenUtterance.ordinal,
       letter: spokenUtterance.letter ?? 0,
-    });
+    };
+    const place = textPlaces.placeAt(spokenTop);
     currentPlaceRef.current = place;
+    lastStableTopRef.current = spokenTop;
     setChapterPercent(shownPercent(place));
     suppressVoiceScrollUntilRef.current = Date.now() + 800;
     scrollRef.current

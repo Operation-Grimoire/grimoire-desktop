@@ -1343,11 +1343,18 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             else localResume ?: incomingResume
         val progress = old?.portableProgress.orEmpty().toMutableMap()
         var position = old?.position
+        fun mergedPrivatePlace(local: PortableChapterProgress?, incoming: PortableChapterProgress): Boolean = when {
+            local == null -> incoming.privatePlace
+            incoming.fraction > local.fraction -> incoming.privatePlace
+            local.fraction > incoming.fraction -> local.privatePlace
+            else -> local.privatePlace && incoming.privatePlace
+        }
         entry.progress.forEach { (url, incoming) ->
             val local = progress[url]
             val legacy = position?.takeIf { it.chapterUrl == url }
+            val isPrivate = mergedPrivatePlace(local, incoming)
             if (url == incomingResume && incomingIsNewer && !incoming.privatePlace && url !in entry.readChapters) {
-                progress[url] = incoming.withCompletionAtLeast(local?.fraction ?: 0.0).copy(privatePlace = false)
+                progress[url] = incoming.withCompletionAtLeast(local?.fraction ?: 0.0).copy(privatePlace = isPrivate)
                 val cleared = db.execute("DELETE FROM reading_checkpoints WHERE source_id=? AND novel_url=? AND chapter_url=?",
                     key.sourceId, key.url, url) > 0
                 // Keep the legacy position readable by older Desktop versions. When this build
@@ -1361,12 +1368,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 }
             } else {
                 progress[url] = when {
-                    local != null -> {
-                        val combined = local.withCompletionAtLeast(incoming.fraction)
-                        // A private incoming place stays private if it advanced past local; a public incoming place makes it public.
-                        val isPrivate = if (!incoming.privatePlace) false else (local.privatePlace || incoming.fraction > local.fraction)
-                        combined.copy(privatePlace = isPrivate)
-                    }
+                    local != null -> local.withCompletionAtLeast(incoming.fraction).copy(privatePlace = isPrivate)
                     legacy != null -> PortableChapterProgress(incoming.fraction, null, null, privatePlace = incoming.privatePlace)
                     else -> incoming
                 }
@@ -1399,11 +1401,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             portableProgress = progress,
         )
         db.putBook(merged)
-        progress.forEach { (url, entryProgress) ->
-            // Restore follows the backup's privacy flags regardless of the current Incognito toggle.
-            if (!entryProgress.privatePlace && url !in entry.readChapters && url !in entry.incognitoRead) {
-                normalizeProgressFraction(entryProgress.fraction)?.takeIf { it > 0.0 }?.let { fraction ->
-                    writeSyncedChapterProgress(ChapterKey(key, url), fraction, forceSync = true)
+        entry.progress.forEach { (url, incoming) ->
+            // Restore follows the backup's privacy flags regardless of the current Incognito toggle, and never
+            // promotes a further local Incognito place into chapter_progress.
+            if (!incoming.privatePlace && url !in entry.readChapters && url !in entry.incognitoRead) {
+                normalizeProgressFraction(incoming.fraction)?.takeIf { it > 0.0 }?.let { fraction ->
+                    val chKey = ChapterKey(key, url)
+                    val currentSynced = chapterProgressInTransaction(chKey) ?: 0.0
+                    if (fraction > currentSynced) writeSyncedChapterProgress(chKey, fraction, forceSync = true)
                 }
             }
         }
