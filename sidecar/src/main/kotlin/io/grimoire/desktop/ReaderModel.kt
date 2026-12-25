@@ -1157,12 +1157,13 @@ class ReaderModel(
      * its start page.
      */
     fun showBrowse(home: Boolean = false) {
-        if (state.value.view == View.BROWSE) {
-            showGlobalSearch()
-            return
-        }
         synchronized(operationLock) {
             if (closing.get()) return
+            if (state.value.view == View.BROWSE) {
+                pendingNavigation = null
+                showGlobalSearch()
+                return
+            }
             if (state.value.busy) {
                 pendingNavigation = {
                     if (home) showBrowse(home = true)
@@ -1171,10 +1172,10 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-        }
-        navigate {
-            if (home) publishSources { null }
-            showSection(View.BROWSE)
+            navigate {
+                if (home) publishSources { null }
+                showSection(View.BROWSE)
+            }
         }
     }
 
@@ -2158,7 +2159,7 @@ class ReaderModel(
                 }
             } finally {
                 resumeClaimedReader(previous)
-                if (!claimed) mutable.update { it.copy(busy = false) }
+                if (!claimed) releaseBusy()
             }
         }
         if ((outcome as? RefreshOutcome.Updated)?.moved?.isNotEmpty() == true) {
@@ -2433,7 +2434,7 @@ class ReaderModel(
                     mutable.update { it.copy(positionNotice = CheckpointNotice.RELOAD.message) }
                 }
             }
-            mutable.update { it.copy(busy = false) }
+            releaseBusy()
         }
     }
 
@@ -2728,7 +2729,12 @@ class ReaderModel(
                 listAttempts.clear()
                 mutable.update { it.copy(chapterListing = emptyMap()) }
             } finally {
-                try { showReplacedLibrary() } finally { mutable.update { it.copy(busy = false) } }
+                try { showReplacedLibrary() } finally {
+                    synchronized(operationLock) {
+                        pendingNavigation = null
+                        mutable.update { it.copy(busy = false) }
+                    }
+                }
             }
         } finally {
             replacingLibrary = false
@@ -4000,6 +4006,20 @@ class ReaderModel(
         true
     }
 
+    private fun releaseBusy(failedError: String? = null) = synchronized(operationLock) {
+        mutable.update { it.copy(busy = false) }
+        val next = if (closing.get()) {
+            pendingNavigation = null
+            null
+        } else {
+            pendingNavigation.also { pendingNavigation = null }
+        }
+        if (next != null) {
+            drainingQueuedError = failedError
+            try { next.invoke() } finally { drainingQueuedError = null }
+        }
+    }
+
     /** Internal so tests can drive the failure and retry path without a source. */
     internal fun operate(
         retireReader: Boolean = false,
@@ -4008,6 +4028,7 @@ class ReaderModel(
     ) {
         synchronized(operationLock) {
             if (state.value.busy || closing.get()) return
+            pendingNavigation = null
             val previous = if (retireReader) state.value.checkpointLoad else null
             if (retireReader) checkpoints.retire()
             // Claim/retirement/job registration are atomic with callbacks and close.
@@ -4030,19 +4051,7 @@ class ReaderModel(
                     mutable.update { it.copy(error = message) }
                 }
                 finally {
-                    synchronized(operationLock) {
-                        mutable.update { it.copy(busy = false) }
-                        val next = if (closing.get()) {
-                            pendingNavigation = null
-                            null
-                        } else {
-                            pendingNavigation.also { pendingNavigation = null }
-                        }
-                        if (next != null) {
-                            drainingQueuedError = failedError
-                            try { next.invoke() } finally { drainingQueuedError = null }
-                        }
-                    }
+                    releaseBusy(failedError)
                 }
             }
         }
