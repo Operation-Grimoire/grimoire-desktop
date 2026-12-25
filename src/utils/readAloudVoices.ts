@@ -1,4 +1,5 @@
 import type { ReaderPage } from "../api/types";
+import { lettersBefore } from "./readerProgress.ts";
 
 /** Android's pitch stepper: 0.50×–2.00× in 0.05 steps, 1.00× by default. */
 export const TTS_PITCH = { min: 0.5, max: 2, step: 0.05, default: 1 } as const;
@@ -176,6 +177,8 @@ export interface Utterance {
   /** The reader page the text comes from, for highlighting and the saved position. */
   ordinal: number;
   text: string;
+  /** Letters of this paragraph before this utterance starts (for TextPlaces). */
+  letter: number;
 }
 
 /** Android's limit; engines reject or cut off much longer input. */
@@ -186,7 +189,11 @@ export function buildUtterances(pages: readonly ReaderPage[], maxChars = MAX_UTT
   const out: Utterance[] = [];
   for (const page of pages) {
     if (page.kind !== "text") continue;
-    for (const text of splitText(page.text.trim(), maxChars)) out.push({ ordinal: page.ordinal, text });
+    let letter = 0;
+    for (const text of splitText(page.text.trim(), maxChars)) {
+      out.push({ ordinal: page.ordinal, text, letter });
+      letter += lettersBefore(text, text.length);
+    }
   }
   return out;
 }

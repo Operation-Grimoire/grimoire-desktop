@@ -2,6 +2,7 @@ package io.grimoire.desktop
 
 import io.grimoire.reading.sync.HttpCellRemote
 import io.grimoire.reading.sync.NudgeConnector
+import io.grimoire.reading.sync.NudgeRefusedException
 import io.grimoire.reading.sync.NudgeSocket
 import io.grimoire.reading.sync.NudgeTiming
 import io.grimoire.reading.sync.SyncNudgeClient
@@ -223,6 +224,7 @@ internal class NudgeLink(
     }
 
     private fun kind(failure: Exception): String = when (failure) {
+        is NudgeRefusedException -> "HTTP 429"
         is NudgeConnectException -> failure.kind
         is SyncRemoteException -> listOfNotNull(failure.failure.name, failure.message?.let(STATUS::find)?.value).joinToString(", ")
         else -> failure.javaClass.simpleName
@@ -264,13 +266,16 @@ internal class DesktopSyncNudges(
     private val present: Flow<Boolean>,
     private val woken: Flow<Long>,
     private val link: NudgeLink = NudgeLink(),
+    private val onRetry: (() -> Boolean)? = null,
     private val hold: suspend (LiveSync) -> Unit,
 ) {
     private val retries = MutableStateFlow(0L)
 
     /** Someone is here: a socket that is down is opened now instead of after its wait. */
     fun retry() {
-        if (link.mayRetry()) retries.update { it + 1 }
+        if (!link.mayRetry()) return
+        if (onRetry?.invoke() == true) return
+        retries.update { it + 1 }
     }
 
     suspend fun run() {
@@ -283,6 +288,56 @@ internal class DesktopSyncNudges(
                 link.connecting()
                 hold(held.first)
             }
+    }
+
+    /** Holds a [SyncNudgeClient] for the active session so [retry] wakes it in place without losing refusal backoff. */
+    internal class Holder(
+        private val connector: NudgeConnector,
+        private val online: () -> Boolean,
+        private val pull: () -> Unit,
+        private val timing: NudgeTiming = NUDGE_TIMING,
+        private val log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.INFO, it) },
+        private val link: NudgeLink = NudgeLink(),
+        private val fetch: (() -> Unit)? = null,
+    ) {
+        @Volatile private var active: SyncNudgeClient? = null
+        @Volatile private var held: Pair<LiveSync, SyncNudgeClient>? = null
+        @Volatile private var currentCell: HttpCellRemote? = null
+
+        fun retry(): Boolean {
+            val client = active ?: return false
+            client.retry()
+            return true
+        }
+
+        suspend fun hold(live: LiveSync) {
+            CloudConnection(live.session, online).use { connection ->
+                val cell = HttpCellRemote(connection.session, connection)
+                currentCell = cell
+                val client = held?.takeIf { it.first == live }?.second ?: SyncNudgeClient(
+                    ticket = {
+                        link.waitAsAsked()
+                        link.connecting()
+                        link.attempt { checkNotNull(currentCell) { "No active nudge connection" }.wsTicket(live.deviceId) }
+                    },
+                    wsUrl = live.session.wsUrl,
+                    connector = { url -> link.open { connector.connect(url) } },
+                    cursorSeq = live::cursorSeq,
+                    pull = pull,
+                    timing = timing,
+                    fetch = fetch,
+                ).also { held = live to it }
+                active = client
+                try {
+                    val refused = client.run()
+                    link.refused()
+                    log("Sync nudges stopped ($refused)")
+                } finally {
+                    if (active === client) active = null
+                    if (currentCell === cell) currentCell = null
+                }
+            }
+        }
     }
 
     companion object {
@@ -301,25 +356,8 @@ internal class DesktopSyncNudges(
             timing: NudgeTiming = NUDGE_TIMING,
             log: (String) -> Unit = { System.getLogger("Sync").log(System.Logger.Level.INFO, it) },
             link: NudgeLink = NudgeLink(),
-        ): suspend (LiveSync) -> Unit = { live ->
-            CloudConnection(live.session, online).use { connection ->
-                val cell = HttpCellRemote(connection.session, connection)
-                val refused = SyncNudgeClient(
-                    ticket = {
-                        link.waitAsAsked()
-                        link.connecting()
-                        link.attempt { cell.wsTicket(live.deviceId) }
-                    },
-                    wsUrl = live.session.wsUrl,
-                    connector = { url -> link.open { connector.connect(url) } },
-                    cursorSeq = live::cursorSeq,
-                    pull = pull,
-                    timing = timing,
-                ).run()
-                link.refused()
-                log("Sync nudges stopped ($refused)")
-            }
-        }
+            fetch: (() -> Unit)? = null,
+        ): suspend (LiveSync) -> Unit = Holder(connector, online, pull, timing, log, link, fetch)::hold
     }
 }
 
@@ -370,8 +408,9 @@ internal class OkHttpNudgeConnector(client: OkHttpClient = OkHttpClient()) : Nud
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 socket.incoming.close()
                 // OkHttp's own message may name the request: say only what kind of failure it was.
-                val kind = response?.let { "HTTP ${it.code}" } ?: t.javaClass.simpleName
-                if (continuation.isActive) continuation.resumeWithException(NudgeConnectException(kind))
+                val failure = if (response?.code == TOO_MANY) NudgeRefusedException()
+                else NudgeConnectException(response?.let { "HTTP ${it.code}" } ?: t.javaClass.simpleName)
+                if (continuation.isActive) continuation.resumeWithException(failure)
             }
         }
         socket.socket = client.newWebSocket(request, listener)
@@ -401,5 +440,6 @@ internal class OkHttpNudgeConnector(client: OkHttpClient = OkHttpClient()) : Nud
 
     private companion object {
         const val NORMAL = 1000
+        const val TOO_MANY = 429
     }
 }

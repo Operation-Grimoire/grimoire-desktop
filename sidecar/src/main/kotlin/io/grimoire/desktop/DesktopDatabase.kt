@@ -68,8 +68,9 @@ internal class DesktopDatabase(
             require(connection.scalar("PRAGMA foreign_keys") == 1L && connection.scalar("PRAGMA synchronous") == 2L)
             val oldVersion = connection.scalar("PRAGMA user_version")
             if (oldVersion < DESKTOP_SCHEMA_VERSION) transaction {
-                // SQL20: what was read in incognito. First, because some steps below move a book's chapters, marks included.
+                // SQL20 & SQL21: incognito marks and kept offers from other devices. First, because some steps below move a book's chapters.
                 connection.execute(CREATE_INCOGNITO_READ_MARKS)
+                connection.execute(CREATE_KEPT_PLACES)
                 if (oldVersion == 1L) connection.execute(CREATE_READING_CHECKPOINTS)
                 if (oldVersion < 3L) createReadingStateTables(connection)
                 if (oldVersion < 4L) connection.execute(CREATE_OPENED_HISTORY)
@@ -202,6 +203,7 @@ internal class DesktopDatabase(
                 db.execute(CREATE_READING_CHECKPOINTS)
                 createReadingStateTables(db)
                 db.execute(CREATE_INCOGNITO_READ_MARKS)
+                db.execute(CREATE_KEPT_PLACES)
                 db.execute(CREATE_CHAPTER_PROGRESS)
                 db.execute(CREATE_OPENED_HISTORY)
                 createExtensionTables(db)
@@ -370,7 +372,14 @@ private fun migrateToChapterProgress(db: Connection) {
     }
 }
 
-private const val DESKTOP_SCHEMA_VERSION = 20L
+/** SQL21: offers kept on this device only (further place or finished elsewhere). Cleared on sign-out and never synced. */
+internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_places(
+    source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, chapter_url TEXT NOT NULL,
+    fraction REAL, kept_at INTEGER NOT NULL,
+    PRIMARY KEY(source_id,novel_url,chapter_url),
+    FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
+
+private const val DESKTOP_SCHEMA_VERSION = 21L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

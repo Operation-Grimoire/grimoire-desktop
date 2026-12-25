@@ -9,6 +9,7 @@ import io.grimoire.api.model.novel.PageContent
 import io.grimoire.api.network.SourceNetwork
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.place.TopOfPage
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -830,8 +831,11 @@ private fun dispatchMethod(
             val chapterUrl = params.getString("chapterUrl")
             val chapter = model.state.value.book?.chapters?.firstOrNull { it.url == chapterUrl }
                 ?: error("Chapter not found")
-            model.read(chapter)
+            model.read(chapter, fromContinue = params.optBoolean("fromContinue", false))
         }
+
+        "dismissPlaceOffer" -> model.dismissPlaceOffer()
+        "acceptPlaceOffer" -> model.acceptPlaceOffer()
 
         "readHistory" -> {
             val id = params.getLong("id")
@@ -845,12 +849,28 @@ private fun dispatchMethod(
             val book = current.book ?: return
             val chapter = current.chapter ?: return
             val projection = current.projection ?: return
-            val paragraph = params.getInt("paragraph")
+            val top = params.optJSONObject("top")?.let(::decodeTopOfPage)
+            val paragraph = when {
+                params.has("paragraph") && !params.isNull("paragraph") -> params.getInt("paragraph")
+                top is TopOfPage.Text -> top.ordinal
+                top is TopOfPage.Image -> top.ordinal
+                top is TopOfPage.End -> (projection.itemCount - 1).coerceAtLeast(0)
+                else -> 0
+            }.coerceIn(0, (projection.itemCount - 1).coerceAtLeast(0))
             val offset = params.optInt("offset", 0)
             val userInitiated = params.optBoolean("userInitiated", true)
             if (!params.matchesCurrentChapter(current)) return
-            model.position(ChapterKey(book.key, chapter.url), paragraph, offset, projection, userInitiated,
-                params.optDouble("progress").takeIf(Double::isFinite), params.optBoolean("recording", true))
+            model.position(
+                ChapterKey(book.key, chapter.url),
+                paragraph,
+                offset,
+                projection,
+                userInitiated,
+                params.optDouble("progress").takeIf(Double::isFinite),
+                params.optBoolean("recording", true),
+                top = top,
+                final = params.optBoolean("final", false),
+            )
             positionFlushes.trySend(Unit)
         }
 
@@ -1015,8 +1035,10 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             is PageContent.Separator -> obj.put("kind", "separator")
         }
     }))
+    .put("placeOffer", placeOffer?.toJson() ?: JSONObject.NULL)
     .put("restoreViewport", reopenedAt?.takeIf { it.opening === checkpointLoad }?.let {
-        JSONObject().put("index", it.paragraph).put("offset", it.offset).put("end", false)
+        JSONObject().put("index", it.paragraph).put("offset", it.offset).put("end", it.top is TopOfPage.End)
+            .apply { it.top?.let { t -> put("top", t.toJson()) } }
     } ?: checkpointLoad?.restore?.let { restore ->
         val vp = restore.viewport
         val exactOffset = book?.position?.takeIf {
@@ -1032,7 +1054,14 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             } else null
         } else null
         JSONObject().put("index", vp.index).put("offset", exactOffset ?: vp.offset).put("end", vp.end)
-            .apply { if (fraction != null) put("fraction", fraction) }
+            .apply {
+                if (fraction != null) put("fraction", fraction)
+                restoreTarget?.let { target ->
+                    put("top", target.top.toJson())
+                    put("place", target.place)
+                    put("seq", target.seq)
+                }
+            }
     } ?: JSONObject.NULL)
     .put("history", JSONArray(history.map { h ->
         JSONObject()
@@ -1412,6 +1441,36 @@ internal fun ChapterListing.toJson(): JSONObject = JSONObject()
     .put("empty", empty)
     .put("unsupported", unsupported)
     .put("sourceName", sourceName ?: JSONObject.NULL)
+
+private fun decodeTopOfPage(obj: JSONObject): TopOfPage? = when (obj.optString("kind")) {
+    "start" -> TopOfPage.Start
+    "end" -> TopOfPage.End
+    "text" -> {
+        val ordinal = obj.optInt("ordinal", -1)
+        val letter = obj.optInt("letter", 0).coerceAtLeast(0)
+        if (ordinal >= 0) TopOfPage.Text(ordinal, letter) else null
+    }
+    "image" -> {
+        val ordinal = obj.optInt("ordinal", -1)
+        val scrolledPast = obj.optDouble("scrolledPast", 0.0)
+        if (ordinal >= 0 && scrolledPast.isFinite()) TopOfPage.Image(ordinal, scrolledPast.coerceIn(0.0, 1.0)) else null
+    }
+    else -> null
+}
+
+private fun TopOfPage.toJson(): JSONObject = when (this) {
+    TopOfPage.Start -> JSONObject().put("kind", "start")
+    TopOfPage.End -> JSONObject().put("kind", "end")
+    is TopOfPage.Text -> JSONObject().put("kind", "text").put("ordinal", ordinal).put("letter", letter)
+    is TopOfPage.Image -> JSONObject().put("kind", "image").put("ordinal", ordinal).put("scrolledPast", scrolledPast)
+}
+
+private fun PlaceOfferView.toJson(): JSONObject = when (this) {
+    PlaceOfferView.Opened -> JSONObject().put("kind", "opened")
+    is PlaceOfferView.Further -> JSONObject().put("kind", "further").put("fraction", fraction).put("percent", percent)
+    is PlaceOfferView.Finished -> JSONObject().put("kind", "finished").put("hasNext", hasNext)
+    is PlaceOfferView.OtherChapter -> JSONObject().put("kind", "otherChapter").put("chapterUrl", chapterUrl).put("name", name)
+}
 
 /** Lightweight localhost disk-cached cover proxy so covers stay available offline. */
 internal class CoverProxyServer(

@@ -29,7 +29,8 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
         if (book.portableProgress.isNotEmpty()) put("portableProgress", JSONObject().apply {
             book.portableProgress.forEach { (url, progress) ->
                 put(url, JSONObject().put("fraction", progress.fraction).put("index", progress.index)
-                    .put("offset", progress.offset).put("anchorFraction", progress.anchorFraction))
+                    .put("offset", progress.offset).put("anchorFraction", progress.anchorFraction)
+                    .apply { if (progress.privatePlace) put("privatePlace", true) })
             }
         })
     }
@@ -111,7 +112,8 @@ internal fun decodeBook(root: JSONObject): SavedBook {
                 PortableChapterProgress(progress.getDouble("fraction"),
                     progress.optInt("index", -1).takeIf { it >= 0 },
                     progress.optInt("offset", -1).takeIf { it >= 0 },
-                    progress.optDouble("anchorFraction").takeIf { it.isFinite() && it in 0.0..1.0 })
+                    progress.optDouble("anchorFraction").takeIf { it.isFinite() && it in 0.0..1.0 },
+                    progress.optBoolean("privatePlace", false))
             }
         }.orEmpty(),
     )

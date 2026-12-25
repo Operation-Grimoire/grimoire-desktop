@@ -34,8 +34,12 @@ internal data class BackupNovel(
     /** Only chapters with reading state; the source supplies the rest on the next refresh. */
     val chapters: List<Chapter>,
     val readChapters: Set<String>,
-    /** Read in incognito only. Android skips the field, and here such a chapter stays out of sync after a restore too. */
+    /** Read in incognito only (`privateMark > 0` or legacy `incognitoRead`). Restored as private regardless of toggle. */
     val incognitoRead: Set<String> = emptySet(),
+    /** Private mark level per chapter URL: 1 = mark private, 2 = mark and firstReadAt private. */
+    val privateMarks: Map<String, Int> = emptyMap(),
+    /** First-read timestamp per chapter URL when recorded in the backup. */
+    val firstReadAt: Map<String, Long> = emptyMap(),
     val favorite: Boolean,
     val categoryName: String?,
     val lastReadAt: Long,
@@ -55,6 +59,8 @@ data class PortableChapterProgress(
     val index: Int?,
     val offset: Int?,
     val anchorFraction: Double? = null,
+    /** Written in Incognito: stays on this device and is never synced. */
+    val privatePlace: Boolean = false,
 ) {
     internal fun withCompletionAtLeast(otherFraction: Double): PortableChapterProgress =
         if (otherFraction <= fraction) this
@@ -165,11 +171,30 @@ internal fun readBackup(path: Path): BackupContents {
 private fun decodeBackupNovel(original: JSONObject): BackupNovel {
     val n = canonicalImportedNovel(original)
     val key = NovelKey(n.getLong("sourceId"), n.getString("url"))
-    val chapters = n.objects("chapters").map { c ->
+    val rawChapters = n.objects("chapters")
+    val chapters = rawChapters.map { c ->
         Chapter(c.getString("url"), c.optString("name"), c.optLong("uploadDate", 0L),
             c.optDouble("chapterNumber", -1.0).toFloat(), locked = c.optNullableBoolean("locked") ?: false)
     }.distinctBy { it.url }
-    val read = n.objects("chapters").filter { it.optBoolean("read") }.mapTo(LinkedHashSet()) { it.getString("url") }
+    val read = LinkedHashSet<String>()
+    val incognito = LinkedHashSet<String>()
+    val privateMarks = LinkedHashMap<String, Int>()
+    val firstReadAt = LinkedHashMap<String, Long>()
+    for (c in rawChapters) {
+        val url = c.getString("url")
+        val pm = c.optInt("privateMark", 0)
+        val legacyIncog = c.optBoolean("incognitoRead")
+        val isRead = c.optBoolean("read")
+        if (legacyIncog || (pm > 0 && isRead)) {
+            incognito += url
+            privateMarks[url] = if (pm > 0) pm else 2
+        } else if (isRead && pm == 0) {
+            read += url
+        }
+        val first = c.optLong("firstReadAt", 0L)
+        if (first > 0L) firstReadAt[url] = first
+    }
+    incognito -= read
     val novel = Novel(
         url = key.url,
         title = n.optString("title"),
@@ -186,13 +211,16 @@ private fun decodeBackupNovel(original: JSONObject): BackupNovel {
         novel = novel,
         chapters = chapters,
         readChapters = read,
-        incognitoRead = n.objects("chapters").filter { it.optBoolean("incognitoRead") }.mapTo(LinkedHashSet()) { it.getString("url") } - read,
-        progress = n.objects("chapters").mapNotNull { c ->
+        incognitoRead = incognito,
+        privateMarks = privateMarks,
+        firstReadAt = firstReadAt,
+        progress = rawChapters.mapNotNull { c ->
             val fraction = c.optDouble("readProgress", 0.0).takeIf(Double::isFinite)?.coerceIn(0.0, 1.0) ?: 0.0
             val index = c.optInt("readAnchorItemIndex", -1).takeIf { it >= 0 }
             val offset = c.optInt("readAnchorItemOffset", -1).takeIf { it >= 0 }
+            val privatePlace = c.optBoolean("privatePlace", false)
             if (fraction > 0 || (index != null && offset != null && (index != 0 || offset != 0))) {
-                c.getString("url") to PortableChapterProgress(fraction, index, offset)
+                c.getString("url") to PortableChapterProgress(fraction, index, offset, privatePlace = privatePlace)
             } else null
         }.toMap(),
         resumeChapterUrl = n.optNullableString("resumeChapterUrl"),
@@ -271,6 +299,8 @@ internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
         readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),
         incognitoRead = incognitoRead.mapNotNullTo(LinkedHashSet(), ::chapter),
+        privateMarks = privateMarks.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
+        firstReadAt = firstReadAt.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         progress = progress.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         resumeChapterUrl = resumeChapterUrl?.let(::chapter),
     )
@@ -367,10 +397,14 @@ private fun encodeBackupNovel(
         .put("overrideStatus", o.status?.ordinal ?: JSONObject.NULL)
         .put("overrideGenres", o.genres?.joinToString(",") ?: JSONObject.NULL)
         .put("chapters", JSONArray(kept.map { c ->
-            // Unread to whatever restores this and does not know what incognito was: it would send the mark to other devices.
             val incognito = c.url in book.incognitoRead
-            val read = c.url in book.readChapters && !incognito
+            val priorFirstReadAt = if (incognito) book.incognitoMarks[c.url] else null
+            // Matches Android's BackupChapter v2 wire format: read = true paired with privateMark (1: mark private,
+            // 2: mark and firstReadAt private) and privatePlace. Older builds ignore privateMark/privatePlace.
+            val privateMark = if (!incognito) 0 else if (priorFirstReadAt == null) 2 else 1
+            val read = c.url in book.readChapters
             var progress = book.portableProgress[c.url]
+            val privatePlace = progress?.privatePlace == true
             if (progress?.index == null) {
                 val legacy = book.position?.takeIf { it.chapterUrl == c.url && !it.portableFallback }
                 if (legacy != null || progress?.anchorFraction != null) {
@@ -378,7 +412,7 @@ private fun encodeBackupNovel(
                     val ordinal = legacy?.paragraph ?: pages?.let { progress?.toDesktopViewport(it)?.index }
                     if (ordinal != null) {
                         val index = pages?.androidItemIndex(ordinal) ?: (ordinal.coerceAtMost(Int.MAX_VALUE - 1) + 1)
-                        progress = PortableChapterProgress(progress?.fraction ?: 0.0, index, 0)
+                        progress = PortableChapterProgress(progress?.fraction ?: 0.0, index, 0, privatePlace = privatePlace)
                     }
                 }
             }
@@ -388,8 +422,13 @@ private fun encodeBackupNovel(
                 .put("uploadDate", c.uploadDate)
                 .put("chapterNumber", c.chapterNumber.toDouble())
                 .put("read", read)
-                .apply { if (incognito) put("incognitoRead", true) }
-                .put("readProgress", if (read) 1.0 else progress?.fraction ?: 0.0)
+                .apply {
+                    if (incognito) put("incognitoRead", true)
+                    if (privateMark > 0) put("privateMark", privateMark)
+                    if (privatePlace) put("privatePlace", true)
+                    book.firstReadAt[c.url]?.let { put("firstReadAt", it) }
+                }
+                .put("readProgress", if (read && !incognito) 1.0 else progress?.fraction ?: 0.0)
                 .put("readAnchorItemIndex", progress?.index)
                 .put("readAnchorItemOffset", progress?.offset)
                 .put("locked", c.locked)

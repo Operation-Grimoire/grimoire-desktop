@@ -115,7 +115,7 @@ class FoundationHardeningTest {
         LocalLibrary(dir).use { reloaded ->
             val book1 = reloaded.book(key1)!!
             assertEquals(ReadPosition("/ch/1", 4, 12), book1.position)
-            assertEquals(PortableChapterProgress(0.5, 5, 0), book1.portableProgress["/ch/1"])
+            assertEquals(PortableChapterProgress(0.5, 5, 0, privatePlace = true), book1.portableProgress["/ch/1"])
             assertNull(reloaded.book(key2)!!.position)
         }
     }

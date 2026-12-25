@@ -19,6 +19,7 @@ import {
 import { getActiveLocale, setActiveLocale, t, tEnglish } from "../src/i18n/runtime.ts";
 import { GUIDED_TOURS } from "../src/utils/guidedTours.ts";
 import { ONBOARDING_STEP_TITLES } from "../src/utils/onboarding.ts";
+import { ISSUE_CHAPTERS_UNRECOGNISED, updateIssueMessage } from "../src/utils/chapterListing.ts";
 import { androidFolder, androidText, convertPlaceholders, desktopTranslationProblem, parseAndroidStrings } from "./i18n-sync.mjs";
 
 const i18nDir = join(dirname(fileURLToPath(import.meta.url)), "../src/i18n");
@@ -340,5 +341,45 @@ test("every Book Locker string is translated in every language, with its placeho
       assert.ok(typeof text === "string" && text.trim(), `${code} ${key}`);
       assert.deepEqual(placeholdersOf(text).sort(), placeholdersOf(en[key]).sort(), `${code} ${key}`);
     }
+  }
+});
+
+test("reader place offers, chapter-match refusal, and category naming are translated in every language in en.ts order", () => {
+  const keys = [
+    "reader.offerChapter",
+    "reader.offerFinished",
+    "reader.offerFurther",
+    "reader.offerGoThere",
+    "reader.offerOpened",
+    "updates.issueChaptersUnrecognised",
+    "hidden.lock",
+    "hidden.unlock",
+    "hidden.pinTitle",
+    "hidden.removePinMessage",
+    "library.noneUncategorized",
+    "cloud.warning",
+  ];
+  assert.equal(en["library.noneUncategorized"], "Uncategorized");
+  assert.equal(updateIssueMessage(ISSUE_CHAPTERS_UNRECOGNISED, (k) => String(en[k])), "The source’s chapters do not match the saved ones. Your list was kept.");
+  // User-facing English uses "category"/"categories", never "shelf"/"shelves".
+  for (const [key, value] of Object.entries(en)) {
+    const text = typeof value === "string" ? value : Object.values(value).join(" ");
+    assert.doesNotMatch(text, /\bshel(f|ves)\b/i, `${key} should use category/categories`);
+  }
+  const enKeys = Object.keys(en);
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, "locales", `${code}.json`));
+    for (const key of keys) {
+      assert.ok(catalog[key], `${code} is missing ${key}`);
+      assert.deepEqual(placeholdersOf(catalog[key]), placeholdersOf(en[key]), `${code} ${key}`);
+    }
+    assert.equal(
+      catalog["library.noneUncategorized"],
+      catalog["library.uncategorized"],
+      `${code}: library.noneUncategorized must match library.uncategorized`,
+    );
+    const present = Object.keys(catalog);
+    const expectedOrder = enKeys.filter((k) => k in catalog);
+    assert.deepEqual(present, expectedOrder, `${code} keys must follow en.ts order`);
   }
 });

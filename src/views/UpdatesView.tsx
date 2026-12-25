@@ -8,6 +8,7 @@ import { EmptyState } from "../components/EmptyState";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ChapterName } from "../components/ChapterName";
+import { updateIssueMessage } from "../utils/chapterListing";
 import { CoverThumb } from "../components/CoverThumb";
 import { FilterChip } from "../components/FilterChip";
 import { PageToolbar } from "../components/PageToolbar";
@@ -393,7 +394,7 @@ function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boole
               className="min-w-0 flex-1 cursor-default text-start"
             >
               <span dir="auto" className="block truncate text-body font-medium text-foreground">{issue.novelTitle}</span>
-              <span className="block text-meta wrap-anywhere text-muted-foreground">{issue.message}</span>
+              <span className="block text-meta wrap-anywhere text-muted-foreground">{updateIssueMessage(issue.message, t)}</span>
             </button>
             <Button
               disabled={issue.retrying || offline}

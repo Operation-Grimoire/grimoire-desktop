@@ -73,6 +73,7 @@ class DesktopSyncTest {
 
     private fun serve() {
         var seq = 0
+        val stored = java.util.concurrent.ConcurrentHashMap<String, MutableMap<String, String>>()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val account = request.getHeader("authorization")!!.removePrefix("Bearer ")
@@ -82,22 +83,33 @@ class DesktopSyncTest {
                     "PUT" -> MockResponse().setBody("{}")
                     "DELETE" -> MockResponse().setResponseCode(204)
                     "GET" -> {
-                        val changes = if (account == "acct_b" && "cursor=" !in request.path!!) novel("/theirs", ++seq) else ""
-                        MockResponse().setBody("""{"changes":[$changes],"cursor":"c1","upToDate":true,"serverTime":"2026-12-15T00:00:00Z"}""")
+                        val items = ArrayList<String>()
+                        if ("cursor=" !in request.path!!) {
+                            if (account == "acct_b") items += novel("/theirs", ++seq)
+                            stored[account]?.let { map -> synchronized(map) { items.addAll(map.values) } }
+                        }
+                        MockResponse().setBody("""{"changes":[${items.joinToString(",")}],"cursor":"c1","upToDate":true,"serverTime":"2026-12-15T00:00:00Z"}""")
                     }
                     else -> {
                         val results = JSONArray()
+                        val accountStore = stored.computeIfAbsent(account) { LinkedHashMap() }
                         for (mutation in JSONObject(request.body.readUtf8()).getJSONArray("mutations")) {
                             val (kind, edit) = (mutation as JSONObject).let { it.keys().next().let { name -> name to it.getJSONObject(name) } }
                             val record = when (kind) {
                                 "putNovel" -> "novel".also { edit.put("membershipRevision", 1) }
                                 "putCategory" -> "category"
                                 "putChapterState" -> "chapterState"
+                                "putResume" -> "resume"
                                 else -> error("No test sends $kind")
                             }
                             pushed += "$account ${edit.optString("novelUrl").ifEmpty { record }}"
                             edit.put("seq", ++seq)
-                            results.put(JSONObject().put("applied", JSONObject().put("record", JSONObject().put(record, edit))))
+                            val wrapped = JSONObject().put(record, edit)
+                            val key = "$record:" + (edit.optString("chapterId").ifEmpty {
+                                edit.optString("categoryId").ifEmpty { edit.optString("novelId") }
+                            })
+                            synchronized(accountStore) { accountStore[key] = wrapped.toString() }
+                            results.put(JSONObject().put("applied", JSONObject().put("record", wrapped)))
                         }
                         MockResponse().setBody(JSONObject().put("results", results).put("serverTime", "2026-12-15T00:00:00Z").toString())
                     }
@@ -268,7 +280,8 @@ class DesktopSyncTest {
             install.synced("acct_a")
             instead = { request ->
                 if (request.method != "POST") null
-                else MockResponse().setResponseCode(429).setHeader("Retry-After", "36000").setBody("{}")
+                else MockResponse().setResponseCode(429).setHeader("Retry-After", "36000")
+                    .setBody("""{"__type":"ThrottlingException","retryAfterSeconds":36000}""")
             }
             install.rows.save(Book(1))
             val held = install.status<SyncStatus.Synced> { it.sendsInMillis != null }

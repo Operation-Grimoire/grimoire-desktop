@@ -284,7 +284,7 @@ class EpubSourceTest {
         // A small file that unpacks past the limit (a zip bomb) is refused while it is read.
         val bomb = book(chapters = listOf("Big" to "<p>${"a".repeat(33 * 1024 * 1024)}</p>"))
         assertTrue(bomb.size < 1024 * 1024)
-        assertEquals("Unpacked book content exceeds 32 MB", rejected(bomb))
+        assertEquals("EPUB document exceeds 16 MB", rejected(bomb))
     }
 
     @Test

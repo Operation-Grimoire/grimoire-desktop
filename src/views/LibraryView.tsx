@@ -1073,7 +1073,7 @@ export function LibraryView({
                       })
                     }
                   >
-                    <DropdownMenuRadioItem value="">{t("common.none")}</DropdownMenuRadioItem>
+                    <DropdownMenuRadioItem value="">{t("library.uncategorized")}</DropdownMenuRadioItem>
                     {state.categories.map((c) => (
                       <DropdownMenuRadioItem key={c.id} value={String(c.id)}>
                         <span className="truncate">{c.name}</span>

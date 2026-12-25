@@ -67,9 +67,11 @@ export interface ReadAloudDeps {
    */
   openChapter: (target: ChapterTarget, finished: boolean) => Promise<void>;
   /** Saves the reading position as an utterance starts. */
-  savePosition: (chapter: ReadAloudChapter, ordinal: number, progress: number) => void;
+  savePosition: (chapter: ReadAloudChapter, ordinal: number, progress: number, letter?: number) => void;
   /** Marks a chapter read when it was heard to the end and no other chapter follows. */
   markRead: (chapter: ReadAloudChapter) => void;
+  /** Picks the utterance index to begin at when starting from idle (e.g. from the reader's current place). */
+  startIndex?: (chapter: ReadAloudChapter) => number;
 }
 
 /** A chapter change that read-aloud asked for and continues after. */
@@ -167,7 +169,9 @@ export class ReadAloudController {
       this.set({ phase: "playing" });
       return;
     }
-    this.speakAt(index);
+    const startAt = phase === "idle" && this.deps.startIndex ? this.deps.startIndex(chapter) : index;
+    const bounded = Math.max(0, Math.min(chapter.utterances.length - 1, startAt));
+    this.speakAt(bounded);
   }
 
   pause(): void {
@@ -303,7 +307,7 @@ export class ReadAloudController {
     this.stale = false;
     this.endedWhilePaused = false;
     this.set({ index, phase: "playing", previewKey: null });
-    this.deps.savePosition(chapter, utterance.ordinal, index / chapter.utterances.length);
+    this.deps.savePosition(chapter, utterance.ordinal, index / chapter.utterances.length, utterance.letter);
     const ended = () => {
       if (this.snapshot.phase === "paused") this.endedWhilePaused = true;
       else this.advance();

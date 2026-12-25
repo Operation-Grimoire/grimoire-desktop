@@ -146,15 +146,17 @@ class EpubLineBreaksTest {
         }
     }
 
-    @Test fun textThatDiffersInMoreThanItsSpacesIsLeftAlone() {
+    @Test fun bookUpgradeUpdatesChaptersInPlaceAndCapsAtThreeAttempts() {
         val path = epub(*chapters)
         LocalLibrary(temp.newFolder().toPath()).use { library ->
-            val other = parseLocalBook(path).with { at, it -> if (at == 0) listOf(PageContent.Text("Edited\nby hand")) else it.oldContent!! }
-            val saved = library.importLocalBook(other, 1L)
-            library.extensionWrite { it.execute("DELETE FROM settings WHERE name='epub_text'") }
-            assertEquals(1, library.rewrapEpubBooks())
-            assertEquals(listOf("Edited\nby hand"), library.text(ChapterKey(saved.key, saved.chapters[0].url)))
-            assertEquals(listOf("Another chapter."), library.text(ChapterKey(saved.key, saved.chapters[1].url)))
+            earlier(library, path)
+            val logged = ArrayList<String>()
+            // Three consecutive transient failures stop retrying on the 4th start (3-attempt cap).
+            repeat(3) {
+                assertEquals(0, library.rewrapEpubBooks(logged::add, parse = { throw IOException("transient") }))
+            }
+            assertEquals(3, logged.size)
+            assertEquals("4th start does not retry a book that failed 3 times", 0, library.rewrapEpubBooks())
         }
     }
 

@@ -30,7 +30,7 @@ import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "..
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
 import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, matchesChapter } from "../utils/chapterRows";
-import { asksToSignIn, chapterFailureAction, chapterListEmpty, keptListIssue, shouldListChapters, shouldRetryAfterBrowser, type ChapterListEmpty } from "../utils/chapterListing";
+import { asksToSignIn, chapterFailureAction, chapterListEmpty, keptListIssue, shouldListChapters, shouldRetryAfterBrowser, updateIssueMessage, type ChapterListEmpty } from "../utils/chapterListing";
 import { formatChapterNumber, formatCount, formatProgress } from "../utils/format";
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
@@ -643,7 +643,7 @@ export function BookDetailView({
             {keptIssue && (
               <div role="status" className="mb-4 flex items-center gap-3 rounded-control bg-warn-soft px-3 py-2 text-meta text-warn">
                 <TriangleAlert aria-hidden className="size-4 shrink-0" />
-                <span className="min-w-0 flex-1 wrap-anywhere">{keptIssue.message}</span>
+                <span className="min-w-0 flex-1 wrap-anywhere">{updateIssueMessage(keptIssue.message, t)}</span>
                 <Button
                   size="sm"
                   disabled={keptIssue.retrying || state.offline}
@@ -727,7 +727,7 @@ export function BookDetailView({
                       size="lg"
                       className="max-w-full"
                       disabled={!canReadTarget}
-                      onClick={() => rpc("read", { chapterUrl: startChapter.url })}
+                      onClick={() => rpc("read", { chapterUrl: startChapter.url, fromContinue: true })}
                     >
                       <span className="truncate">{readLabel}</span>
                     </Button>

@@ -9,6 +9,8 @@ import { ReadAloudController, type ChapterTarget, type ReadAloudChapter, type Sp
 import { ReadAloudMediaSession, silentWav, type MediaAnchor } from "./readAloudMediaSession";
 import { buildUtterances, previewSample, speechOptions } from "./readAloudVoices";
 import { flushReaderBeforeNavigate } from "./readerFlush";
+import { utteranceIndexForPlace } from "./readerProgress";
+import type { ReaderPage } from "../api/types";
 
 export const readAloudSupported = typeof window !== "undefined" && ("speechSynthesis" in window || "Audio" in window);
 
@@ -44,6 +46,14 @@ function optionsFor(lang: string) {
 
 /** Chapters are opened through App's switch handling, which covers the gap while one loads. */
 let chapterSwitch: { start: () => void; fail: () => void } | null = null;
+/** Supplies the reader's current reading place in [0, 1] so Read-aloud starts at the page place. */
+let currentPagePlace: { key: string; pages: readonly ReaderPage[]; place: () => number } | null = null;
+
+export function setReadAloudStartPlace(
+  binding: { key: string; pages: readonly ReaderPage[]; place: () => number } | null,
+): void {
+  currentPagePlace = binding;
+}
 
 function webSpeechEngine(synth: SpeechSynthesis): SpeechEngine {
   // Chromium collects an utterance nobody references, and its end event with it.
@@ -124,16 +134,32 @@ function createReadAloud(): ReadAloudController {
         throw err;
       }
     },
-    savePosition(chapter, ordinal, progress) {
+    startIndex(chapter) {
+      if (!currentPagePlace || currentPagePlace.key !== chapter.key) return 0;
+      return utteranceIndexForPlace(currentPagePlace.pages, chapter.utterances, currentPagePlace.place());
+    },
+    savePosition(chapter, ordinal, progress, letter = 0) {
       void rpc("position", {
         ...chapterIdentity(chapter),
         paragraph: ordinal,
         offset: 0,
         progress,
+        top: { kind: "text", ordinal, letter },
         userInitiated: true,
+        final: true,
       }).catch(() => {});
     },
     markRead(chapter) {
+      const lastOrdinal = chapter.utterances.at(-1)?.ordinal ?? 0;
+      void rpc("position", {
+        ...chapterIdentity(chapter),
+        paragraph: lastOrdinal,
+        offset: 0,
+        progress: 1,
+        top: { kind: "end" },
+        userInitiated: true,
+        final: true,
+      }).catch(() => {});
       void rpc("markCurrentChapterRead", chapterIdentity(chapter)).catch(() => {});
     },
   });

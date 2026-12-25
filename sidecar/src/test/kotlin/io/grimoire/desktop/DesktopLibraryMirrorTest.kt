@@ -1900,10 +1900,8 @@ class DesktopLibraryMirrorTest {
             entered(1).copy(category = Choice.Set(kept.categoryId), rating = Choice.Set(7), overrides = SyncOverrides("Mine")),
             restored.filterIsInstance<SyncEdit.PutNovel>().single(),
         )
-        // A backup holds which chapters are read, not when each was first read: a restore marks them
-        // read at the book's last read (the restore's time when it has none), and that is the first
-        // read this computer holds and sends. The service keeps the earliest it hears.
-        assertEquals(listOf(state(1, 3).copy(read = read(ReadCause.BULK), firstReadAt = T + 7)), restored.filterIsInstance<SyncEdit.PutChapterState>())
+        // A backup carries each read chapter's firstReadAt; restoring preserves it and sync sends it.
+        assertEquals(listOf(state(1, 3).copy(read = read(ReadCause.BULK), firstReadAt = T)), restored.filterIsInstance<SyncEdit.PutChapterState>())
 
         a.library.favorite(key, false)
         assertEquals(listOf(put(1).copy(membership = Membership(false, 1))), a.sent())
