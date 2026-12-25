@@ -120,9 +120,12 @@ jobs:
       - name: Build installers
         shell: bash
         run: |
-          # linuxdeploy resolves every bundled library, and libjvm.so is not on its search path.
+          # linuxdeploy scans bundled ELFs under usr/lib/ and needs jre/lib* on LD_LIBRARY_PATH
+          # to resolve libjvm.so, but must exclude the JRE's own .so files so it does not copy
+          # stripped duplicates into AppDir/usr/lib/ where AppRun's LD_LIBRARY_PATH would shadow them.
           if [ "$RUNNER_OS" = Linux ]; then
             export LD_LIBRARY_PATH="$PWD/src-tauri/resources/jre/lib/server:$PWD/src-tauri/resources/jre/lib"
+            export LINUXDEPLOY_EXCLUDED_LIBRARIES="$(find "$PWD/src-tauri/resources/jre" \( -type f -o -type l \) -name '*.so*' -printf '%f\n' | sort -u | paste -sd ';' -)"
           fi
           # Test builds get a throwaway key, so installed apps would reject them as updates.
           if [ "$PUBLISH" != true ]; then

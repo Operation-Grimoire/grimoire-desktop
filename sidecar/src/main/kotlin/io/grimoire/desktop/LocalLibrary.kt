@@ -1419,7 +1419,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     @Synchronized internal fun historyRecording(): Boolean {
         database.verifyMarker()
-        return db.query("SELECT value FROM settings WHERE name='record_opened_history'") { it.getString(1) }.singleOrNull() == "1"
+        // Fresh installs start with history recording on (Incognito off) unless explicitly turned off ("0").
+        return db.query("SELECT value FROM settings WHERE name='record_opened_history'") { it.getString(1) }.singleOrNull() != "0"
     }
 
     @Synchronized internal fun setHistoryRecording(enabled: Boolean) {

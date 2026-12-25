@@ -1621,7 +1621,8 @@ internal class CoverProxyServer(
 
     fun start(): String {
         Files.createDirectories(cacheDir)
-        val http = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        // Bind IPv4 loopback explicitly to match the returned 127.0.0.1 URL even when preferIPv6Addresses=system.
+        val http = HttpServer.create(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), 0), 0)
         http.executor = Executors.newCachedThreadPool { r ->
             Thread(r, "cover-proxy").apply { isDaemon = true }
         }

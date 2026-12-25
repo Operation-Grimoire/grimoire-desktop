@@ -1439,7 +1439,7 @@ class DesktopLibraryMirror(
                 it.text(0)
             }.firstOrNull() ?: return
             val root = JSONObject(raw)
-            val incognitoOn = sql.query("SELECT value FROM settings WHERE name = 'record_opened_history'") { it.text(0) }.firstOrNull() != "1"
+            val incognitoOn = sql.query("SELECT value FROM settings WHERE name = 'record_opened_history'") { it.text(0) }.firstOrNull() == "0"
             val portable = root.optJSONObject("portableProgress") ?: JSONObject().also { root.put("portableProgress", it) }
             val existingPortable = portable.optJSONObject(key.url)
             // Keep an active incognito session's private place untouched on disk.
