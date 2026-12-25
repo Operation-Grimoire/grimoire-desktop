@@ -429,5 +429,12 @@
   "library.confirmPinAria": "Підтвердити PIN-код прихованих категорій",
   "library.pinAria": "PIN-код прихованих категорій",
   "library.setPinToHide": "Установіть PIN-код прихованих категорій, щоб приховати «{name}»",
-  "library.noneUncategorized": "Без категорії"
+  "library.noneUncategorized": "Без категорії",
+  "privacy.incognitoHint": "Призупинити запис історії читання й перегляду на час цього сеансу.",
+  "hidden.lockAction": "Заблокувати",
+  "bookLocker.usageTrial": "{used} з {limit} (Пробний період)",
+  "library.categoryHiddenUnlocked": "Категорію «{name}» приховано. Натисніть кнопку блокування, коли закінчите.",
+  "chapterList.sourceInstallBody": "Встановіть його, щоб завантажити розділи. Розділи, прочитані на інших пристроях, буде позначено прочитаними після завантаження.",
+  "chapterList.installSource": "Установити {source}",
+  "chapterList.installingSource": "Установлення {source}…"
 }

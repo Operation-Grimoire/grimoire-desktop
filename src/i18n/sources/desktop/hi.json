@@ -403,5 +403,12 @@
   "library.confirmPinAria": "छिपी श्रेणियों के PIN की पुष्टि करें",
   "library.pinAria": "छिपी श्रेणियों का PIN",
   "library.setPinToHide": "“{name}” को छिपाने के लिए छिपी श्रेणियों का PIN सेट करें",
-  "library.noneUncategorized": "अवर्गीकृत"
+  "library.noneUncategorized": "अवर्गीकृत",
+  "privacy.incognitoHint": "इस सत्र के लिए पढ़ने और ब्राउज़िंग का इतिहास रोकें।",
+  "hidden.lockAction": "लॉक करें",
+  "bookLocker.usageTrial": "{limit} में से {used} (ट्रायल)",
+  "library.categoryHiddenUnlocked": "“{name}” छिपी हुई है। काम पूरा होने पर लॉक बटन का उपयोग करें।",
+  "chapterList.sourceInstallBody": "अध्याय लोड करने के लिए इसे इंस्टॉल करें। अन्य डिवाइस पर पढ़े गए अध्याय लोड होने पर पढ़े हुए दिखेंगे।",
+  "chapterList.installSource": "{source} इंस्टॉल करें",
+  "chapterList.installingSource": "{source} इंस्टॉल हो रहा है…"
 }

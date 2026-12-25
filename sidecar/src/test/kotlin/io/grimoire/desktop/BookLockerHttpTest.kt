@@ -322,4 +322,63 @@ class BookLockerHttpTest {
         assertTrue(view.local && !view.inCloud && view.keptLocal)
         assertTrue(requests.none { it.method == "PUT" })
     }
+
+    @Test fun observingBookLockerTracksTrialBillingStatusWithoutExtraRequests() {
+        assertTrue(parseAccountTrial("""{"account":{"billingStatus":"trialing"}}"""))
+        assertTrue(parseAccountTrial("""{"account":{"billingStatus":"TRIALING"}}"""))
+        assertFalse(parseAccountTrial("""{"account":{"billingStatus":"active"}}"""))
+        assertFalse(parseAccountTrial("""{"account":{"status":"active"}}"""))
+        assertFalse(parseAccountTrial("not-json"))
+
+        var billingStatus: String? = "trialing"
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                requests += request
+                val path = request.path.orEmpty()
+                return when {
+                    request.method == "GET" && path == "/v1/account" -> {
+                        val account = JSONObject()
+                            .put("status", "active")
+                            .put("createdAt", "2026-12-01T00:00:00Z")
+                            .put("usage", JSONObject().put("novels", 0).put("chapterStates", 0).put("categories", 0).put("sources", 0).put("devices", 1))
+                            .put("bookLockerEnabled", true)
+                            .put("bookBytes", 0)
+                            .put("bookStorageLimitBytes", 500_000_000)
+                        billingStatus?.let { account.put("billingStatus", it) }
+                        MockResponse().setBody(JSONObject().put("account", account).toString())
+                    }
+                    else -> MockResponse().setResponseCode(500)
+                }
+            }
+        }
+
+        val observingLocker = ObservingBookLocker(session, OkHttpSyncTransport(http), OnlineBookFileTransport({ true }, JdkBookFileTransport()))
+        val observingBooks = DesktopBookLocker(database, library, object : BookLockers {
+            override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T = block(observingLocker)
+        }, session = { session })
+
+        runBlocking {
+            database.transaction { LibraryAccount(it).claim("owner"); mirror.install(it) }
+            syncWithBookFiles(engine, "owner", observingBooks, observingLocker)
+        }
+        assertEquals(1, requests.count { it.path == "/v1/account" })
+        val trialStatus = observingBooks.status.value!!
+        assertTrue(trialStatus.trial)
+        assertEquals(500_000_000L, trialStatus.status.bookStorageLimitBytes)
+        assertTrue(bookLockerJson(trialStatus.status, emptyMap(), trial = trialStatus.trial).getBoolean("trial"))
+
+        // Switching to a paid plan clears trial cleanly on the next status refresh.
+        billingStatus = "active"
+        observingBooks.invalidateStatus()
+        runBlocking { syncWithBookFiles(engine, "owner", observingBooks, observingLocker) }
+        val activeStatus = observingBooks.status.value!!
+        assertFalse(activeStatus.trial)
+        assertFalse(bookLockerJson(activeStatus.status, emptyMap(), trial = activeStatus.trial).getBoolean("trial"))
+
+        // Omitted billingStatus (e.g. local dev server) defaults to trial = false.
+        billingStatus = null
+        observingBooks.invalidateStatus()
+        runBlocking { syncWithBookFiles(engine, "owner", observingBooks, observingLocker) }
+        assertFalse(observingBooks.status.value!!.trial)
+    }
 }

@@ -410,5 +410,12 @@
   "library.confirmPinAria": "Confirmar PIN de las categorías ocultas",
   "library.pinAria": "PIN de las categorías ocultas",
   "library.setPinToHide": "Establece un PIN para categorías ocultas para ocultar “{name}”",
-  "library.noneUncategorized": "Sin categoría"
+  "library.noneUncategorized": "Sin categoría",
+  "privacy.incognitoHint": "Pausa el historial de lectura y exploración durante esta sesión.",
+  "hidden.lockAction": "Bloquear",
+  "bookLocker.usageTrial": "{used} de {limit} (Prueba)",
+  "library.categoryHiddenUnlocked": "«{name}» está oculta. Usa el botón de bloqueo cuando termines.",
+  "chapterList.sourceInstallBody": "Instálala para cargar los capítulos. Los capítulos que leíste en otros dispositivos aparecerán como leídos cuando se carguen.",
+  "chapterList.installSource": "Instalar {source}",
+  "chapterList.installingSource": "Instalando {source}…"
 }

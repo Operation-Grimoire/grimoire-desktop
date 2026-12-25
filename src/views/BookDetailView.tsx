@@ -30,8 +30,8 @@ import { onSourceBrowserClosed, openSourceBrowser, sourceLoginOptions } from "..
 import { nextChapterSort, splitChapterSort, type ChapterSortField, type SortDirection } from "../utils/chapterSort";
 import { sourcePage, sourceSites } from "../utils/sourcePage";
 import { CHAPTER_ROW_HEIGHT, chapterNumbers, chapterPercent, matchesChapter } from "../utils/chapterRows";
-import { asksToSignIn, chapterFailureAction, chapterListEmpty, keptListIssue, shouldListChapters, shouldRetryAfterBrowser, updateIssueMessage, type ChapterListEmpty } from "../utils/chapterListing";
-import { formatChapterNumber, formatCount, formatProgress } from "../utils/format";
+import { asksToSignIn, chapterFailureAction, chapterListEmpty, installableExtensionForSource, keptListIssue, shouldListChapters, shouldRetryAfterBrowser, updateIssueMessage, type ChapterListEmpty } from "../utils/chapterListing";
+import { formatChapterNumber, formatCount, formatPercent, formatProgress } from "../utils/format";
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
@@ -77,9 +77,11 @@ type ChapterFilter = "ALL" | "UNREAD" | "DOWNLOADED" | "LOCKED";
 export function BookDetailView({
   state,
   coverBaseUrl,
+  onOpenExtensions,
 }: {
   state: ReaderState;
   coverBaseUrl: string | null;
+  onOpenExtensions?: (query?: string) => void;
 }) {
   const book = state.book;
   const { t, lang } = useI18n();
@@ -356,6 +358,20 @@ export function BookDetailView({
   };
   const canMigrate = !isLocal && state.sources.length > 0;
   const refreshing = state.busy || Boolean(book.chapterListing?.loading);
+  const openExtensions = (query?: string) => {
+    if (onOpenExtensions) onOpenExtensions(query);
+    else void rpc("showExtensions").catch(() => {});
+  };
+  const installableRow =
+    listEmpty?.kind === "sourceMissing"
+      ? installableExtensionForSource(state.extensionRows, book.sourceId)
+      : null;
+  const installProgress =
+    installableRow
+      ? (state.extensionInstalls?.find(
+          (i) => i.repository === installableRow.repository && i.pkg === installableRow.pkg,
+        ) ?? null)
+      : null;
 
   const openEditModal = () => {
     setEditTitle(book.overrides.title ?? "");
@@ -1046,6 +1062,26 @@ export function BookDetailView({
                 <ChapterListEmptyState
                   empty={listEmpty}
                   onRetry={() => askForChapters(true)}
+                  installSource={
+                    installableRow
+                      ? {
+                          name: syncedSourceName ?? installableRow.name,
+                          downloading: installProgress != null && installProgress.error == null,
+                          percent:
+                            installProgress && installProgress.totalBytes > 0
+                              ? Math.min(100, Math.floor((installProgress.bytesRead * 100) / installProgress.totalBytes))
+                              : null,
+                          error: installProgress?.error ?? null,
+                          disabled: state.offline || state.busy,
+                          run: () =>
+                            void rpc("installExtension", {
+                              repository: installableRow.repository,
+                              pkg: installableRow.pkg,
+                            }).catch(() => {}),
+                        }
+                      : undefined
+                  }
+                  onOpenExtensions={openExtensions}
                   browser={
                     failureAction
                       ? {
@@ -1462,6 +1498,8 @@ export function BookDetailView({
 function ChapterListEmptyState({
   empty,
   onRetry,
+  installSource,
+  onOpenExtensions,
   onImport,
   onDownload,
   onOpenKept,
@@ -1470,6 +1508,16 @@ function ChapterListEmptyState({
 }: {
   empty: ChapterListEmpty;
   onRetry: () => void;
+  /** Direct inline install when the missing source matches an installable catalog extension. */
+  installSource?: {
+    name: string;
+    downloading: boolean;
+    percent: number | null;
+    error: string | null;
+    disabled: boolean;
+    run: () => void;
+  };
+  onOpenExtensions?: (query?: string) => void;
   /**
    * Beside Try again on a failed list: sign in, or open the novel's page, in the source browser. It comes [first]
    * when trying again cannot work before it.
@@ -1486,7 +1534,12 @@ function ChapterListEmptyState({
   let busy = false;
   let title: string;
   let body: string | null;
-  let action: { label: string; run: () => void } | null = null;
+  let alertMessage: string | null = null;
+  let actions: { label: string; run: () => void; disabled?: boolean; loading?: boolean }[] = [];
+  const openExt = (query?: string) => {
+    if (onOpenExtensions) onOpenExtensions(query);
+    else void rpc("showExtensions").catch(() => {});
+  };
   switch (empty.kind) {
     case "loading":
     case "idle": {
@@ -1496,11 +1549,31 @@ function ChapterListEmptyState({
       busy = true;
       break;
     }
-    case "sourceMissing":
-      title = empty.source ? t("chapterList.sourceMissing", { source: empty.source }) : t("chapterList.sourceMissingUnnamed");
-      body = t("chapterList.sourceMissingBody");
-      action = { label: t("chapterList.openExtensions"), run: () => void rpc("showExtensions").catch(() => {}) };
+    case "sourceMissing": {
+      const sourceLabel = empty.source ?? installSource?.name ?? null;
+      title = sourceLabel ? t("chapterList.sourceMissing", { source: sourceLabel }) : t("chapterList.sourceMissingUnnamed");
+      body = t(installSource ? "chapterList.sourceInstallBody" : "chapterList.sourceMissingBody");
+      if (installSource) {
+        if (installSource.error) alertMessage = installSource.error;
+        const installLabel = installSource.downloading
+          ? installSource.percent != null
+            ? `${t("chapterList.installingSource", { source: installSource.name })} ${formatPercent(installSource.percent)}`
+            : t("chapterList.installingSource", { source: installSource.name })
+          : t("chapterList.installSource", { source: installSource.name });
+        actions = [
+          {
+            label: installLabel,
+            run: installSource.run,
+            disabled: installSource.disabled || installSource.downloading,
+            loading: installSource.downloading,
+          },
+          { label: t("chapterList.openExtensions"), run: () => openExt(sourceLabel ?? undefined) },
+        ];
+      } else {
+        actions = [{ label: t("chapterList.openExtensions"), run: () => openExt(sourceLabel ?? undefined) }];
+      }
       break;
+    }
     case "offline":
       title = t("chapterList.offline");
       body = t("chapterList.offlineBody");
@@ -1512,22 +1585,26 @@ function ChapterListEmptyState({
     case "failed":
       title = t("chapterList.failed");
       body = empty.message;
-      action = { label: t("chapterList.retry"), run: onRetry };
+      actions = [
+        { label: t("chapterList.retry"), run: onRetry },
+        ...(browser ? [{ label: browser.label, run: browser.run }] : []),
+      ];
+      if (browser?.first) actions.reverse();
       break;
     case "notFetched":
       title = t("chapterList.notFetched");
       body = t("chapterList.notFetchedBody");
-      action = { label: t("chapterList.load"), run: onRetry };
+      actions = [{ label: t("chapterList.load"), run: onRetry }];
       break;
     case "empty":
       title = t("chapterList.empty");
       body = t("chapterList.emptyBody");
-      action = { label: t("chapterList.retry"), run: onRetry };
+      actions = [{ label: t("chapterList.retry"), run: onRetry }];
       break;
     case "localFile":
       title = t("chapterList.localFile");
       body = t("chapterList.localFileBody");
-      action = { label: t("chapterList.importBook"), run: onImport };
+      actions = [{ label: t("chapterList.importBook"), run: onImport }];
       break;
     case "keptFile":
       title = t("bookLocker.keptFileTitle");
@@ -1537,7 +1614,7 @@ function ChapterListEmptyState({
         break;
       }
       body = empty.status.kind === "failed" ? t(bookFileStatusKey(empty.status)!) : t("bookLocker.keptFile");
-      action = { label: t("bookLocker.openFile"), run: onOpenKept };
+      actions = [{ label: t("bookLocker.openFile"), run: onOpenKept }];
       break;
     case "cloudFile": {
       const { status } = empty;
@@ -1549,21 +1626,25 @@ function ChapterListEmptyState({
       }
       body = status.kind === "failed" ? t(bookFileStatusKey(status)!) : t("bookLocker.cloudOnly");
       if (offline) body += " " + t("chapterList.offlineBody");
-      else if (onDownload) action = { label: status.kind === "failed" ? t("bookLocker.retry") : t("bookLocker.download"), run: onDownload };
+      else if (onDownload) actions = [{ label: status.kind === "failed" ? t("bookLocker.retry") : t("bookLocker.download"), run: onDownload }];
       break;
     }
   }
-  const actions = [action, empty.kind === "failed" ? browser : null].filter((a) => a != null);
-  if (browser?.first) actions.reverse();
   return (
     <div role="status" aria-live="polite" className="flex flex-col items-center px-6 py-10 text-center">
       {busy && <Loader2 className="mb-3 size-5 animate-spin text-faint" />}
       <h3 className="text-title font-semibold text-foreground">{title}</h3>
       {body && <p className="mt-1 max-w-[420px] text-body wrap-anywhere text-muted-foreground">{body}</p>}
+      {alertMessage && (
+        <p role="alert" className="mt-2 max-w-[420px] text-meta wrap-anywhere text-destructive">{alertMessage}</p>
+      )}
       {actions.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {actions.map(({ label, run }, i) => (
-            <Button key={label} variant={i === 0 ? "primary" : "secondary"} onClick={run}>{label}</Button>
+          {actions.map(({ label, run, disabled, loading }, i) => (
+            <Button key={label} variant={i === 0 ? "primary" : "secondary"} onClick={run} disabled={disabled}>
+              {loading && <Loader2 className="size-4 animate-spin" />}
+              {label}
+            </Button>
           ))}
         </div>
       )}

@@ -390,5 +390,12 @@
   "library.confirmPinAria": "Xác nhận mã PIN danh mục ẩn",
   "library.pinAria": "Mã PIN danh mục ẩn",
   "library.setPinToHide": "Đặt mã PIN danh mục ẩn để ẩn “{name}”",
-  "library.noneUncategorized": "Chưa phân loại"
+  "library.noneUncategorized": "Chưa phân loại",
+  "privacy.incognitoHint": "Tạm dừng lịch sử đọc và duyệt trong phiên này.",
+  "hidden.lockAction": "Khóa",
+  "bookLocker.usageTrial": "{used} / {limit} (Dùng thử)",
+  "library.categoryHiddenUnlocked": "“{name}” đã được ẩn. Nhấn nút khóa khi bạn xong việc.",
+  "chapterList.sourceInstallBody": "Cài đặt nguồn để tải chương. Các chương bạn đã đọc trên thiết bị khác sẽ hiện là đã đọc khi tải xong.",
+  "chapterList.installSource": "Cài đặt {source}",
+  "chapterList.installingSource": "Đang cài đặt {source}…"
 }

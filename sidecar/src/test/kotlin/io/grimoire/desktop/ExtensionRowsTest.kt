@@ -330,5 +330,14 @@ class ExtensionRowsTest {
         assertEquals("sample", names[installedId])
         assertEquals("Royal Road", names[royalId])
         assertEquals(null, names[disabledId])
+
+        // Serialized extensionRows include sourceId matching sourceIdFor(pkg) so BookDetailView can offer direct Install.
+        val jsonRows = ReaderState(extensionRows = manager.rows(emptyMap())).toJson { false }.getJSONArray("extensionRows")
+        val byPkg = (0 until jsonRows.length()).associate { i ->
+            val obj = jsonRows.getJSONObject(i)
+            obj.getString("pkg") to obj.getString("sourceId")
+        }
+        assertEquals(installedId.toString(), byPkg[pkg])
+        assertEquals(royalId.toString(), byPkg[royalPkg])
     }
 }

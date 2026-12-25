@@ -429,5 +429,12 @@
   "library.confirmPinAria": "Подтвердите PIN-код скрытых категорий",
   "library.pinAria": "PIN-код скрытых категорий",
   "library.setPinToHide": "Задайте PIN-код скрытых категорий, чтобы скрыть «{name}»",
-  "library.noneUncategorized": "Без категории"
+  "library.noneUncategorized": "Без категории",
+  "privacy.incognitoHint": "Приостановить запись истории чтения и обзора на время этого сеанса.",
+  "hidden.lockAction": "Заблокировать",
+  "bookLocker.usageTrial": "{used} из {limit} (Пробный период)",
+  "library.categoryHiddenUnlocked": "Категория «{name}» скрыта. Нажмите кнопку блокировки, когда закончите.",
+  "chapterList.sourceInstallBody": "Установите его, чтобы загрузить главы. Главы, прочитанные на других устройствах, будут отмечены прочитанными после загрузки.",
+  "chapterList.installSource": "Установить {source}",
+  "chapterList.installingSource": "Установка {source}…"
 }

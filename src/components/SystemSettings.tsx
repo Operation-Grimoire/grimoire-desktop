@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { openExternalUrl } from "../api/client";
+import { openExternalUrl, rpc } from "../api/client";
 import { biometricName, query } from "../api/system";
 import type { ReaderState } from "../api/types";
 import { useI18n } from "../i18n";
@@ -49,6 +49,12 @@ export function PrivacySection({ state }: { state: ReaderState }) {
   return (
     <SettingsPage title={t("privacy.title")}>
       <SettingGroup>
+        <SwitchRow
+          title={t("nav.incognito")}
+          hint={t("privacy.incognitoHint")}
+          checked={!state.historyRecording}
+          onChange={(on) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {})}
+        />
         <HiddenPinSettings state={state} onUnlock={shelves.toggle} />
         {available && state.hiddenShelfPinConfigured && (
           <SwitchRow

@@ -390,5 +390,12 @@
   "library.confirmPinAria": "非表示カテゴリの PIN を確認",
   "library.pinAria": "非表示カテゴリの PIN",
   "library.setPinToHide": "「{name}」を非表示にするには非表示カテゴリの PIN を設定してください",
-  "library.noneUncategorized": "未分類"
+  "library.noneUncategorized": "未分類",
+  "privacy.incognitoHint": "このセッションの読書と閲覧の履歴を一時停止します。",
+  "hidden.lockAction": "ロック",
+  "bookLocker.usageTrial": "{used} / {limit}（トライアル）",
+  "library.categoryHiddenUnlocked": "「{name}」を非表示にしました。終わったらロックボタンを使ってください。",
+  "chapterList.sourceInstallBody": "インストールすると章を読み込めます。他のデバイスで読んだ章は、読み込み後に既読として表示されます。",
+  "chapterList.installSource": "{source}をインストール",
+  "chapterList.installingSource": "{source}をインストール中…"
 }

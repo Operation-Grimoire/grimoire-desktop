@@ -181,6 +181,43 @@ test("CloudAccountSection renders dedicated alerts and Manage account CTA for de
   });
   assert.equal([...combinedBookStorageHtml.matchAll(/role="alert"/g)].length, 1);
   assert.ok(combinedBookStorageHtml.includes(en["bookLocker.full"]));
+
+  // Book Locker storage shows a Trial qualifier only when trial is true.
+  const plain = (html) => html.replace(/[\u2066\u2069]/g, "");
+  const trialLockerHtml = plain(render({
+    email: "reader@example.org",
+    loading: false,
+    signingIn: false,
+    syncStatus: "synced",
+    lastSyncedAt: Date.UTC(2026, 5, 10),
+    bookLocker: {
+      enabled: true,
+      bookBytes: 0,
+      limitBytes: 500_000_000,
+      maxFileBytes: 100_000_000,
+      trial: true,
+      files: {},
+    },
+  }));
+  assert.ok(trialLockerHtml.includes("0 B of 500 MB (Trial)"), trialLockerHtml);
+
+  const paidLockerHtml = plain(render({
+    email: "reader@example.org",
+    loading: false,
+    signingIn: false,
+    syncStatus: "synced",
+    lastSyncedAt: Date.UTC(2026, 5, 10),
+    bookLocker: {
+      enabled: true,
+      bookBytes: 0,
+      limitBytes: 500_000_000,
+      maxFileBytes: 100_000_000,
+      trial: false,
+      files: {},
+    },
+  }));
+  assert.ok(paidLockerHtml.includes("0 B of 500 MB"), paidLockerHtml);
+  assert.ok(!paidLockerHtml.includes("(Trial)"), paidLockerHtml);
 });
 
 test("the sync button names the choice while one is open", () => {

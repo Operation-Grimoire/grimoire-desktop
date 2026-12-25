@@ -4,7 +4,6 @@ import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.BookFileTransport
 import io.grimoire.reading.sync.BookLockerRemote
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
-import io.grimoire.reading.sync.HttpBookLocker
 import io.grimoire.reading.sync.HttpSyncRemote
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncClock
@@ -60,7 +59,7 @@ internal class DesktopSyncClient(
     )
     private val store = SqlSyncStore(database, mirror)
     private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
-    private val locker = HttpBookLocker(connection.session, connection, files)
+    private val locker = ObservingBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
 

@@ -410,5 +410,12 @@
   "library.confirmPinAria": "Confirmer le code PIN des catégories masquées",
   "library.pinAria": "Code PIN des catégories masquées",
   "library.setPinToHide": "Définissez un code PIN pour les catégories masquées afin de masquer « {name} »",
-  "library.noneUncategorized": "Sans catégorie"
+  "library.noneUncategorized": "Sans catégorie",
+  "privacy.incognitoHint": "Met en pause l’historique de lecture et de navigation pour cette session.",
+  "hidden.lockAction": "Verrouiller",
+  "bookLocker.usageTrial": "{used} sur {limit} (Essai)",
+  "library.categoryHiddenUnlocked": "« {name} » est masquée. Utilisez le bouton de verrouillage lorsque vous avez terminé.",
+  "chapterList.sourceInstallBody": "Installez-la pour charger les chapitres. Les chapitres lus sur vos autres appareils apparaîtront comme lus une fois chargés.",
+  "chapterList.installSource": "Installer {source}",
+  "chapterList.installingSource": "Installation de {source}…"
 }

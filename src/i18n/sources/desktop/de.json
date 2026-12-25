@@ -403,5 +403,12 @@
   "library.confirmPinAria": "PIN für versteckte Kategorien bestätigen",
   "library.pinAria": "PIN für versteckte Kategorien",
   "library.setPinToHide": "Lege eine PIN für versteckte Kategorien fest, um „{name}“ auszublenden",
-  "library.noneUncategorized": "Ohne Kategorie"
+  "library.noneUncategorized": "Ohne Kategorie",
+  "privacy.incognitoHint": "Lese- und Entdecken-Verlauf für diese Sitzung pausieren.",
+  "hidden.lockAction": "Sperren",
+  "bookLocker.usageTrial": "{used} von {limit} (Testphase)",
+  "library.categoryHiddenUnlocked": "„{name}“ ist versteckt. Nutze die Sperren-Schaltfläche, wenn du fertig bist.",
+  "chapterList.sourceInstallBody": "Installiere sie, um die Kapitel zu laden. Auf anderen Geräten gelesene Kapitel werden nach dem Laden als gelesen angezeigt.",
+  "chapterList.installSource": "{source} installieren",
+  "chapterList.installingSource": "{source} wird installiert…"
 }

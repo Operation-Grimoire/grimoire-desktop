@@ -3555,30 +3555,20 @@ class ReaderModel(
         val wait = if (incognitoAtOpen) 0L else PlaceRule.openWait(syncHook.canFetch, syncHook.sinceFetch)
         val fetchStartedNanos = System.nanoTime()
         val fetchJob = if (wait > 0L) scope.launch { runCatching { syncHook.latest() } } else null
-        val continued = if (fromContinue) {
-            ContinuedOpening(incognito = { !state.value.historyRecording }) { privateOpen ->
-                if (!privateOpen) {
-                    historyWrites.open(incognito = false, openedAtMillis = chosenAt) {
-                        DesktopOpenedChapter(key, book.novel.title, chapter.name)
-                    }?.let { lastHistoryOpen = it }
-                    background("Could not update resume chapter") { library.selectResumeChapter(key) }
-                }
-            }
-        } else null
-        if (!fromContinue) {
-            historyWrites.open(incognito = incognitoAtOpen, openedAtMillis = chosenAt) {
-                DesktopOpenedChapter(key, book.novel.title, chapter.name)
-            }?.let { lastHistoryOpen = it }
-        }
         // Retire the old view before storage/source suspension can admit stale callbacks.
         publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
         finishedInIncognito = false
         readerHasMoved = false
         val loadedChapter = try {
-            chapterLoader.load(key) { pageAccess(book, chapter) }
+            chapterLoader.load(key) { pageAccess(book, chapter) }.also { loaded ->
+                check(hasReadableContent(loaded.pages)) { "The chapter has no readable content" }
+            }
         } catch (failure: ChapterLoadException) {
             fetchJob?.cancel()
             error(unavailableMessage(book, failure.reason))
+        } catch (failure: Throwable) {
+            fetchJob?.cancel()
+            throw failure
         }
         if (fetchJob != null) {
             val remaining = wait - (System.nanoTime() - fetchStartedNanos) / 1_000_000L
@@ -3607,20 +3597,41 @@ class ReaderModel(
             remoteJump != null -> PlaceOfferView.Opened
             else -> resolvePlaceOffer(afterBook, chapter, kept, otherChapter, now)
         }
-        activeContinued = continued
-        if (continued != null && fetchSettled) {
-            continued.looked(otherChapter != null)
+        val deferRecord = fromContinue && (!fetchSettled || otherChapter != null)
+        val recordResumeNow = !deferRecord && (!fromContinue || !incognitoAtOpen)
+        val checkpoint = try {
+            publishChapter(
+                book = afterBook,
+                chapter = chapter,
+                loaded = loadedChapter,
+                finished = finished,
+                recordResumeNow = recordResumeNow,
+                forcedPlace = if (finishedMeanwhile) (beforePlace ?: 0.0) else remoteJump,
+                initialOffer = initialOffer,
+            )
+        } catch (failure: Throwable) {
+            fetchJob?.cancel()
+            throw failure
         }
-        val recordResumeNow = !fromContinue
-        val checkpoint = publishChapter(
-            book = afterBook,
-            chapter = chapter,
-            loaded = loadedChapter,
-            finished = finished,
-            recordResumeNow = recordResumeNow,
-            forcedPlace = if (finishedMeanwhile) (beforePlace ?: 0.0) else remoteJump,
-            initialOffer = initialOffer,
-        )
+        // Only record opened history and Continue once the chapter's text or image is loaded and shown.
+        if (deferRecord) {
+            val continued = ContinuedOpening(incognito = { incognitoAtOpen || !state.value.historyRecording }) { privateOpen ->
+                if (!privateOpen) {
+                    historyWrites.open(incognito = false, openedAtMillis = chosenAt) {
+                        DesktopOpenedChapter(key, book.novel.title, chapter.name)
+                    }?.let { lastHistoryOpen = it }
+                    background("Could not update resume chapter") { library.selectResumeChapter(key) }
+                }
+            }
+            activeContinued = continued
+            if (fetchSettled) {
+                continued.looked(otherChapter != null)
+            }
+        } else {
+            historyWrites.open(incognito = incognitoAtOpen, openedAtMillis = chosenAt) {
+                DesktopOpenedChapter(key, book.novel.title, chapter.name)
+            }?.also { lastHistoryOpen = it }?.await()
+        }
         if (fetchJob != null && !fetchSettled) {
             openFetchJob = scope.launch {
                 fetchJob.join()
@@ -3784,13 +3795,7 @@ class ReaderModel(
     ): ReaderCheckpointLoad {
         val key = ChapterKey(book.key, chapter.url)
         val pages = loaded.pages
-        check(pages.any {
-            when (val content = it.content) {
-                is PageContent.Text -> content.text.isNotBlank()
-                is PageContent.Image -> content.url.isNotBlank()
-                is PageContent.Separator -> false
-            }
-        }) { "The chapter has no readable content" }
+        check(hasReadableContent(pages)) { "The chapter has no readable content" }
         val projection = ReadingProjection.create(key, pages, pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
         val legacyBook = library.book(book.key)
         val legacy = legacyBook?.resumeViewport(chapter.url, pages)
@@ -4053,6 +4058,15 @@ class ReaderModel(
         }
     }
 
+}
+
+/** True when [pages] contains at least one non-blank text block or non-blank image URL to display. */
+internal fun hasReadableContent(pages: List<NovelPage>): Boolean = pages.any {
+    when (val content = it.content) {
+        is PageContent.Text -> content.text.isNotBlank()
+        is PageContent.Image -> content.url.isNotBlank()
+        is PageContent.Separator -> false
+    }
 }
 
 private const val LAUNCH_UPDATE_DELAY_MS = 8_000L

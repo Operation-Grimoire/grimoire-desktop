@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chapterListEmpty, keptListIssue, shouldListChapters } from "../src/utils/chapterListing.ts";
+import { chapterListEmpty, installableExtensionForSource, keptListIssue, shouldListChapters } from "../src/utils/chapterListing.ts";
 
 const synced = { sourceId: "42", totalChapters: 0, installedSource: "NovelBuddy", offline: false, listing: null };
 const listing = (over) => ({ loading: false, error: null, empty: false, unsupported: false, sourceName: null, ...over });
@@ -108,4 +108,28 @@ test("a novel's page mentions a refused refresh of that novel, and no other issu
   assert.equal(keptListIssue([issue({ novelUrl: "/b" }), issue({ sourceId: "7" }), mine], book), mine);
   assert.equal(keptListIssue([issue({ listKept: false })], book), null);
   assert.equal(keptListIssue([mine], null), null);
+});
+
+test("installableExtensionForSource matches AVAILABLE or UPDATE catalog rows by sourceId", () => {
+  const row = (over) => ({
+    pkg: "io.grimoire.ext.rr",
+    sourceId: "42",
+    name: "Royal Road",
+    lang: "en",
+    repository: "official",
+    status: "AVAILABLE",
+    adult: false,
+    ...over,
+  });
+  const available = row({});
+  const update = row({ status: "UPDATE", pkg: "io.grimoire.ext.rr2" });
+  const installed = row({ status: "INSTALLED" });
+  const incompatible = row({ status: "INCOMPATIBLE" });
+
+  assert.equal(installableExtensionForSource([incompatible, available], "42"), available);
+  assert.equal(installableExtensionForSource([update, available], "42"), available);
+  assert.equal(installableExtensionForSource([installed, update], "42"), update);
+  assert.equal(installableExtensionForSource([installed, incompatible], "42"), null);
+  assert.equal(installableExtensionForSource([available], "99"), null);
+  assert.equal(installableExtensionForSource([row({ sourceId: "0" })], "0"), null);
 });

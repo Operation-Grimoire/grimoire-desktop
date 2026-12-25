@@ -67,7 +67,8 @@ internal class CloudAccountRpc(
         if (!signedIn) return null
         val account = sync.currentAccount() ?: return null
         val views = runCatching { sync.books.views(account) }.getOrElse { return null }
-        return bookLockerJson(sync.books.status.value?.takeIf { it.account == account }?.status, views)
+        val lockerStatus = sync.books.status.value?.takeIf { it.account == account }
+        return bookLockerJson(lockerStatus?.status, views, lockerStatus?.trial == true)
     }
 
     /** Runs a Book Locker request for one book: a download can take minutes, so these never wait behind each other. */

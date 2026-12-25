@@ -390,5 +390,12 @@
   "library.confirmPinAria": "確認隱藏分類 PIN 碼",
   "library.pinAria": "隱藏分類 PIN 碼",
   "library.setPinToHide": "設定隱藏分類 PIN 碼以隱藏「{name}」",
-  "library.noneUncategorized": "未分類"
+  "library.noneUncategorized": "未分類",
+  "privacy.incognitoHint": "在本次工作階段期間暫停記錄閱讀與瀏覽紀錄。",
+  "hidden.lockAction": "鎖定",
+  "bookLocker.usageTrial": "已用 {used}，共 {limit}（試用）",
+  "library.categoryHiddenUnlocked": "「{name}」已隱藏。完成後請使用鎖定按鈕。",
+  "chapterList.sourceInstallBody": "安裝它以載入章節。在其他裝置上讀過的章節載入後會顯示為已讀。",
+  "chapterList.installSource": "安裝 {source}",
+  "chapterList.installingSource": "正在安裝 {source}…"
 }

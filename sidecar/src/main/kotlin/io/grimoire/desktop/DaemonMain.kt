@@ -7,6 +7,7 @@ import io.grimoire.api.model.novel.NovelStatus
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.api.network.SourceNetwork
+import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.place.TopOfPage
@@ -1080,6 +1081,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("extensionRows", JSONArray(extensionRows.map { r ->
         JSONObject()
             .put("pkg", r.pkg)
+            .put("sourceId", sourceIdFor(r.pkg).toString())
             .put("name", r.name)
             .put("lang", r.lang)
             .put("installedVersion", r.installedVersion ?: JSONObject.NULL)
