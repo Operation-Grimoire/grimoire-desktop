@@ -217,12 +217,109 @@ class ChapterListingTest {
     @Test
     fun withoutItsSourceItSaysWhichSourceItNeeds() = opened { model, library ->
         val key = pulled(model, library, "/story", source = sourceId + 1, sourceName = "Elsewhere Novels")
+        // Available immediately on state JSON even before listChapters() runs (zero-flash).
+        val client = model.clientState()
+        assertEquals("Elsewhere Novels", client.bookSourceName)
+        assertEquals("Elsewhere Novels", client.knownSourceNames[key.sourceId])
+        val json = client.toJson { false }
+        assertEquals("Elsewhere Novels", json.getJSONObject("book").getString("sourceName"))
+        assertEquals("Elsewhere Novels", json.getJSONObject("knownSourceNames").getString(key.sourceId.toString()))
+
         model.listChapters(key)
         val listing = checkNotNull(model.state.value.chapterListing[key])
         assertEquals(ChapterListing(sourceName = "Elsewhere Novels"), listing)
         delay(200)
         assertEquals(0, calls())
         assertNotNull(library.book(key))
+    }
+
+    @Test
+    fun missingSourceFallsBackToCatalogLookupAndNullWhenUnknown() = runBlocking {
+        val royalPkg = "io.grimoire.extension.en.royalroad"
+        val royalId = sourceIdFor(royalPkg)
+        val unknownId = sourceIdFor("io.grimoire.extension.en.nonexistent")
+        val api = HostRuntime.apiVersion.split('.').take(2).joinToString(".")
+        val trust = RepositoryTrust("official", "https://example.invalid/official/index.json", "official-key")
+        val catalogBytes = org.json.JSONObject()
+            .put("format", 1).put("repository", trust.repository).put("sequence", 1)
+            .put("libraries", org.json.JSONArray())
+            .put("extensions", org.json.JSONArray().put(
+                org.json.JSONObject()
+                    .put("pkg", royalPkg).put("name", "Royal Road").put("lang", "en")
+                    .put("sourceClass", "$royalPkg.Source").put("versionCode", 1).put("versionName", "1.0")
+                    .put("sourceVersionCode", 1).put("coreApi", api).put("hostLibraries", org.json.JSONArray())
+                    .put("file", "royalroad.jar").put("sha256", "a".repeat(64)).put("size", 10)
+                    .put("adultContent", "NONE"),
+            )).toString().toByteArray()
+
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val manager = ExtensionManager(library, HostRuntime.apiVersion, { _, _ -> error("offline") }, listOf(trust))
+            library.extensionWrite { db ->
+                db.execute(
+                    "UPDATE extension_repositories SET catalog=?, sequence=1, index_sha256=? WHERE repository=?",
+                    catalogBytes, "a".repeat(64), trust.repository,
+                )
+            }
+            val model = ReaderModel(
+                library, HostRuntime.apiVersion, AtomicBoolean(true),
+                io.grimoire.reading.ChapterLoader(io.grimoire.reading.storage.SavedChapterRepository(DesktopSavedChapterDao(library))),
+                io.grimoire.reading.storage.LibraryRepository(DesktopLibraryDao(library)),
+                extensions = manager,
+            )
+            try {
+                // Royal Road novel synced WITHOUT snapshot.sourceName resolves via catalog lookup.
+                val royalKey = pulled(model, library, "/fiction/21220", source = royalId, sourceName = null)
+                assertEquals("Royal Road", model.clientState().bookSourceName)
+                assertEquals("Royal Road", model.clientState().knownSourceNames[royalId])
+                model.listChapters(royalKey)
+                assertEquals(ChapterListing(sourceName = "Royal Road"), model.state.value.chapterListing[royalKey])
+
+                // Unknown source without catalog entry or synced name falls back cleanly to null.
+                val unknownKey = pulled(model, library, "/mystery", source = unknownId, sourceName = null)
+                assertNull(model.clientState().bookSourceName)
+                model.listChapters(unknownKey)
+                assertEquals(ChapterListing(sourceName = null), model.state.value.chapterListing[unknownKey])
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
+    fun mirrorPopulatesNovelSnapshotSourceNameOnPushAndPreservesKnownFallback() = runBlocking {
+        val royalId = sourceIdFor("io.grimoire.extension.en.royalroad")
+        val unknownId = sourceIdFor("io.grimoire.extension.en.unknown")
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val database = DesktopSyncDatabase(library)
+            val mirror = DesktopLibraryMirror(sourceName = { id -> if (id == royalId) "Royal Road" else null })
+            database.transaction { mirror.install(it) }
+            val store = SqlSyncStore(database, mirror)
+            val service = FakeSyncService()
+            val engine = io.grimoire.reading.sync.SyncEngine("owner", syncDevice("1.0"), store, service.remote)
+
+            // Novel with resolvable sourceName emits snapshot.sourceName = "Royal Road".
+            val royalKey = NovelKey(royalId, "/fiction/21220")
+            library.remember(royalKey, Novel(royalKey.url, "Mother of Learning", Language.EN), emptyList())
+            library.favorite(royalKey, true)
+            // Novel whose sourceName was synced from elsewhere but not installed locally preserves known.sourceName.
+            val otherKey = NovelKey(unknownId, "/novel/9")
+            val otherId = SyncIds.novelId(otherKey.sourceId, otherKey.url)
+            service.insert(SyncRecord.Novel(
+                otherId, otherKey.sourceId, otherKey.url, true, 1,
+                NovelSnapshot("From Android", "Author", null, "Android Source"),
+                seq = 0, hlc = stamp,
+            ))
+
+            engine.sync()
+            val royalRecord = service.live().values.filterIsInstance<SyncRecord.Novel>().single { it.sourceId == royalId }
+            assertEquals("Royal Road", royalRecord.snapshot?.sourceName)
+
+            // Updating rating on the unknown-source novel preserves its known synced sourceName.
+            library.updateBookMetadata(otherKey) { it.copy(userRating = 9) }
+            engine.sync()
+            val otherRecord = service.live().values.filterIsInstance<SyncRecord.Novel>().single { it.sourceId == unknownId }
+            assertEquals("Android Source", otherRecord.snapshot?.sourceName)
+        }
     }
 }
 

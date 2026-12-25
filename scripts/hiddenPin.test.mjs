@@ -22,27 +22,38 @@ test("removing the PIN says hidden shelves stay hidden, in every language", () =
   assert.match(en["hidden.removePinMessage"], /stay hidden/);
   assert.match(en["hidden.pinRemoved"], /stay hidden/);
   assert.doesNotMatch(en["hidden.removePin"], /unhide/i);
-  const keys = ["hidden.pinRange", "hidden.pinTitle", "hidden.pinSyncedHint", "hidden.biometricLockedHint", "hidden.noPinHint",
+  const keys = ["hidden.pinRange", "hidden.pinTitle", "hidden.pinSyncedHint", "hidden.pinForgotSynced", "hidden.biometricLockedHint", "hidden.noPinHint",
     "hidden.changePin", "hidden.savePin", "hidden.removePin", "hidden.removePinTitle", "hidden.removePinMessage",
-    "hidden.pinChanged", "hidden.pinRemoved", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"];
+    "hidden.pinChanged", "hidden.pinRemoved", "library.pinDigits", "library.pinCreateHint", "library.pinCreateHintSynced", "library.pinPlaceholder"];
   for (const { code } of LOCALES.filter((l) => l.code !== "en")) {
     const strings = catalog(code);
     for (const key of keys) assert.ok(strings[key]?.trim(), `${code} ${key}`);
-    for (const key of ["hidden.pinRange", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"]) {
+    for (const key of ["hidden.pinRange", "library.pinDigits", "library.pinCreateHint", "library.pinCreateHintSynced", "library.pinPlaceholder"]) {
       assert.match(strings[key], /4/, `${code} ${key}`);
       assert.doesNotMatch(strings[key], /12/, `${code} ${key}`);
     }
+    for (const key of ["library.pinCreateHintSynced", "hidden.pinForgotSynced"]) {
+      assert.ok(strings[key].includes("{site}"), `${code} ${key}`);
+    }
   }
-  for (const key of ["hidden.pinRange", "library.pinDigits", "library.pinCreateHint", "library.pinPlaceholder"]) {
+  for (const key of ["hidden.pinRange", "library.pinDigits", "library.pinCreateHint", "library.pinCreateHintSynced", "library.pinPlaceholder"]) {
     assert.doesNotMatch(en[key], /6|12/, key);
   }
+  assert.equal(en["library.pinCreateHint"], "Choose 4–8 digits and confirm it. If you forget it, it can't be recovered.");
+  assert.equal(en["library.pinCreateHintSynced"], "Choose 4–8 digits and confirm it. If you forget it, you can remove it on {site}.");
+  assert.equal(en["hidden.pinForgotSynced"], "If you forget it, you can remove it on {site}.");
 });
 
-test("the PIN forms take 4 to 8 digits for a new PIN and offer change and removal", () => {
+test("the PIN forms take 4 to 8 digits for a new PIN, offer change and removal, and show cloud recovery when signed in", () => {
   const shelves = source("components/HiddenShelves.tsx");
   const library = source("views/LibraryView.tsx");
   assert.doesNotMatch(shelves + library, /\{6,12\}|length < 6/);
   assert.match(shelves, /"changeHiddenShelfPin"/);
   assert.match(shelves, /"removeHiddenShelfPin"/);
+  assert.match(shelves, /PinRecoveryHint/);
+  assert.match(shelves, /cloud\.grimoireapp\.org/);
+  assert.match(shelves, /openExternalUrl\(CLOUD_URL\)/);
+  assert.match(library, /<PinRecoveryHint signedIn=\{Boolean\(state\.cloud\?\.email\)\} mode="create"/);
+  assert.match(library, /<PinRecoveryHint signedIn=\{Boolean\(state\.cloud\?\.email\)\} mode="unlock"/);
   assert.match(source("components/SystemSettings.tsx"), /<HiddenPinSettings state=\{state\} onUnlock=\{shelves\.toggle\} \/>/);
 });

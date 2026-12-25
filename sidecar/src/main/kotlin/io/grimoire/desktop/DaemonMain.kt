@@ -1016,6 +1016,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     .put("exportNotice", exportNotice ?: JSONObject.NULL)
     .put("positionNotice", positionNotice ?: JSONObject.NULL)
     .put("sources", sourcesJson(sources, hasSessionCookies))
+    .put("knownSourceNames", JSONObject(knownSourceNames.mapKeys { it.key.toString() }))
     .put("sourceSettings", sourceSettings?.toJson() ?: JSONObject.NULL)
     .put("quickView", quickView?.toJson() ?: JSONObject.NULL)
     .put("library", JSONArray(library.map { it.toJson(includeChapters = false) }))
@@ -1025,6 +1026,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
         downloadStatuses = bookDownloadStatuses,
         activeChapterKeys = if (downloadQueue.paused || offline) emptySet() else downloadQueue.actives.mapTo(HashSet()) { it.key },
     )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL)
+        ?.put("sourceName", bookSourceName ?: knownSourceNames[book.key.sourceId] ?: JSONObject.NULL)
         ?.put("webUrl", bookWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("chapter", chapter?.toJson()?.put("webUrl", chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->

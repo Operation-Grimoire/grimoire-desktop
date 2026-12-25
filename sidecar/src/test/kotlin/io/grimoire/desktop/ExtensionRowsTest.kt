@@ -306,4 +306,29 @@ class ExtensionRowsTest {
             manager.adultByStatus(),
         )
     }
+
+    @Test
+    fun sourceNameResolvesFromInstalledArtifactsAndEnabledRepositoryCatalogs() = withManager { library, manager ->
+        val royalPkg = "io.grimoire.extension.en.royalroad"
+        val disabledPkg = "io.grimoire.extension.en.disabledsource"
+        val royalEntry = entry(royalPkg, 1, "NONE").put("name", "Royal Road")
+        val disabledEntry = entry(disabledPkg, 1, "NONE").put("name", "Disabled Source")
+        library.storeCatalog(owner.repository, catalog(owner.repository, royalEntry))
+        library.storeCatalog(other.repository, catalog(other.repository, disabledEntry))
+        library.disable(other.repository)
+        manager.storeInstalled(library, rating = "NONE")
+
+        val installedId = io.grimoire.api.source.sourceIdFor(pkg)
+        val royalId = io.grimoire.api.source.sourceIdFor(royalPkg)
+        val disabledId = io.grimoire.api.source.sourceIdFor(disabledPkg)
+
+        assertEquals("sample", manager.sourceName(installedId))
+        assertEquals("Royal Road", manager.sourceName(royalId))
+        assertEquals(null, manager.sourceName(disabledId))
+        assertEquals(null, manager.sourceName(999_999L))
+        val names = manager.knownSourceNames()
+        assertEquals("sample", names[installedId])
+        assertEquals("Royal Road", names[royalId])
+        assertEquals(null, names[disabledId])
+    }
 }

@@ -39,6 +39,8 @@ export interface ChapterListInput {
   totalChapters: number;
   /** The installed source's name, or null when it is not installed. */
   installedSource: string | null;
+  /** Resolved source name from sync or extension catalog, available immediately before listing runs. */
+  knownSource?: string | null;
   offline: boolean;
   listing: ChapterListing | null | undefined;
   /** The window's last ask failed before the engine answered. */
@@ -59,7 +61,7 @@ export function chapterListEmpty(input: ChapterListInput): ChapterListEmpty | nu
     if (file?.local) return { kind: "keptFile", status: file.status };
     return file?.inCloud ? { kind: "cloudFile", status: file.status } : { kind: "localFile" };
   }
-  const source = input.installedSource ?? listing?.sourceName ?? null;
+  const source = input.installedSource ?? listing?.sourceName ?? input.knownSource ?? null;
   if (listing?.loading) return { kind: "loading", source };
   if (input.installedSource == null) return { kind: "sourceMissing", source };
   if (listing?.unsupported) return { kind: "unsupported", source };

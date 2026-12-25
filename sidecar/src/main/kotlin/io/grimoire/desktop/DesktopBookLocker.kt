@@ -175,7 +175,18 @@ internal class DesktopBookLocker(
     /** The account this in-memory state belongs to. */
     @Volatile private var lastAccount: String? = null
 
+    /** Set when an explicit sync or remote change invalidates the cached locker usage figure. */
+    @Volatile private var statusDirty = false
+
+    /** Fingerprint of `sync_novels` Book Locker files at the last status refresh, to detect remote changes. */
+    @Volatile private var lastFilesFingerprint: String? = null
+
     private fun touched() = _version.update { it + 1 }
+
+    /** Marks cached locker usage stale so the next sync or download refreshes it immediately. */
+    fun invalidateStatus() {
+        statusDirty = true
+    }
 
     private fun set(novelUrl: String, transfer: BookTransfer?) {
         _transfers.update { if (transfer == null) it - novelUrl else it + (novelUrl to transfer) }
@@ -194,6 +205,8 @@ internal class DesktopBookLocker(
         deletedHere.clear()
         storageFull = false
         lastAccount = null
+        statusDirty = false
+        lastFilesFingerprint = null
         touched()
     }
 
@@ -254,6 +267,23 @@ internal class DesktopBookLocker(
     private class Waiting(val novelUrl: String, val title: String?)
 
     /**
+     * Refreshes locker usage right away when a pulled sync (including pull-only nudges) added, changed,
+     * or removed any Book Locker file, or when cached status is missing or invalidated.
+     */
+    suspend fun refreshStatusIfNeeded(account: String, locker: BookLockerRemote) {
+        if (lastAccount != null && lastAccount != account) reset()
+        lastAccount = account
+        val fingerprint = cloudFilesFingerprint()
+        val known = _status.value?.takeIf { it.account == account }
+        val filesChanged = lastFilesFingerprint != null && fingerprint != lastFilesFingerprint
+        if (known == null || statusDirty || filesChanged) {
+            refreshStatus(account, locker, fingerprint)
+        } else if (lastFilesFingerprint == null) {
+            lastFilesFingerprint = fingerprint
+        }
+    }
+
+    /**
      * Uploads the files that wait with [locker], the Book Locker of the running sync of [account], and
      * queues each with [queue]. True when any was queued: then the caller syncs once more, so that the
      * service keeps the files at once. Never throws for a file or the locker: the library's sync went
@@ -268,12 +298,18 @@ internal class DesktopBookLocker(
             (transfer !is BookTransfer.Failed || !transfer.upload) && original(book.novelUrl) != null
         }
         val known = _status.value?.takeIf { it.account == account }
+        val fingerprint = cloudFilesFingerprint()
+        val filesChanged = lastFilesFingerprint != null && fingerprint != lastFilesFingerprint
         if (waiting.isEmpty()) {
-            // Only to show the account's usage: at most every so often.
-            if (known == null || now() - known.at > STATUS_EVERY) refreshStatus(account, locker)
+            // Idle background syncs throttle status checks; remote file changes or explicit Sync now refresh at once.
+            if (known == null || statusDirty || filesChanged || now() - known.at > STATUS_EVERY) {
+                refreshStatus(account, locker, fingerprint)
+            } else if (lastFilesFingerprint == null) {
+                lastFilesFingerprint = fingerprint
+            }
             return false
         }
-        val status = refreshStatus(account, locker) ?: return false
+        val status = refreshStatus(account, locker, fingerprint) ?: return false
         // The account's locker is off: nothing goes, and nothing is wrong with the books.
         if (!status.enabled) return false
         if (storageFull) {
@@ -324,8 +360,24 @@ internal class DesktopBookLocker(
         return queued
     }
 
-    private suspend fun refreshStatus(account: String, locker: BookLockerRemote): BookLockerStatus? = try {
-        locker.status().also { remember(account, it) }
+    private suspend fun cloudFilesFingerprint(): String = database.transaction { sql ->
+        sql.query(
+            "SELECT id, fileSha256, fileSize FROM sync_novels WHERE sourceId = ? AND fileSha256 IS NOT NULL ORDER BY id",
+            listOf(LocalBooks.SOURCE_ID),
+        ) { "${it.text(0)}:${it.text(1)}:${it.long(2)}" }.joinToString("|")
+    }
+
+    private suspend fun refreshStatus(
+        account: String,
+        locker: BookLockerRemote,
+        fingerprint: String? = null,
+    ): BookLockerStatus? = try {
+        val currentFingerprint = fingerprint ?: cloudFilesFingerprint()
+        locker.status().also {
+            lastFilesFingerprint = currentFingerprint
+            statusDirty = false
+            remember(account, it)
+        }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
@@ -421,6 +473,23 @@ internal class DesktopBookLocker(
         // A book whose file could not be opened stays cloud-only, so the user can try again.
         if (outcome != null && !hadFile) withContext(Dispatchers.IO) { runCatching { Files.deleteIfExists(target) } }
         set(novelUrl, outcome)
+        if (outcome == null) {
+            // Refresh usage if the locker status hasn't caught up with the downloaded file yet.
+            val known = _status.value?.takeIf { it.account == running.accountId }
+            val fingerprint = runCatching { cloudFilesFingerprint() }.getOrNull()
+            val needsRefresh = known == null || statusDirty ||
+                (fingerprint != null && lastFilesFingerprint != fingerprint) ||
+                now() - known.at > STATUS_EVERY
+            if (needsRefresh) {
+                try {
+                    lockers.use(running) { refreshStatus(running.accountId, it, fingerprint) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Best effort: the book downloaded cleanly even if the usage check failed.
+                }
+            }
+        }
         return outcome == null
     }
 
@@ -470,6 +539,7 @@ internal class DesktopBookLocker(
                     listOf(key.novelId, key.sha256),
                 )
             }
+            lastFilesFingerprint = runCatching { cloudFilesFingerprint() }.getOrNull() ?: lastFilesFingerprint
             deletedHere += novelUrl
             changed()
         }

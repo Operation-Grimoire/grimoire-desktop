@@ -53,7 +53,12 @@ internal class DesktopSync(
     private val scheduler: SyncScheduler = SyncScheduler(
         accounts,
         connect = { session ->
-            DesktopSyncClient(library, session, device, networkEnabled::get, books = books, open = { openChapter(model.state.value) })
+            DesktopSyncClient(
+                library, session, device, networkEnabled::get,
+                books = books,
+                open = { openChapter(model.state.value) },
+                sourceName = model::resolveSourceName,
+            )
         },
         online = model.state.map { !it.offline }.distinctUntilChanged(),
         writes = library.writes,
@@ -206,7 +211,10 @@ internal class DesktopSync(
      * The user asked for a sync. While a choice is open, it asks again instead, with what the library
      * holds now: the counts the question shows may be out of date.
      */
-    suspend fun syncNow() = scheduler.requestSync()
+    suspend fun syncNow() {
+        books.invalidateStatus()
+        scheduler.requestSync()
+    }
 
     /** The account signed in now, or null. */
     suspend fun currentAccount(): String? = accounts.current()?.accountId

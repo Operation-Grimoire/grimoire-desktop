@@ -65,8 +65,12 @@ class SyncSchedulerTest {
         var waiting: LocalChange? = null
         var look: () -> Unit = {}
 
-        /** The seconds at which a sync began. */
+        /** The seconds at which a sync or fetch began. */
         val syncs = ArrayList<Long>()
+        /** The seconds at which a full push+pull sync began. */
+        val fullSyncs = ArrayList<Long>()
+        /** The seconds at which a pull-only fetch began. */
+        val fetchCalls = ArrayList<Long>()
         val events = ArrayList<String>()
         val logged = ArrayList<String>()
         var published = 0
@@ -74,6 +78,9 @@ class SyncSchedulerTest {
 
         /** What a sync does, after its notes were taken. */
         var sync: suspend () -> SyncReport = { SyncReport() }
+
+        /** What a pull-only fetch does; defaults to [sync] so failures behave alike unless overridden. */
+        var fetch: suspend () -> SyncReport = { this@Run.sync() }
 
         /** Whether the next sync wrote to the library by itself, beyond what its report counts. */
         var wrote = false
@@ -102,9 +109,17 @@ class SyncSchedulerTest {
                 events += "open ${on.accountId}"
                 object : SyncClient {
                     override suspend fun sync(): SyncReport {
-                        syncs += scope.currentTime / 1000
+                        val second = scope.currentTime / 1000
+                        syncs += second
+                        fullSyncs += second
                         waiting = null
                         return this@Run.sync()
+                    }
+                    override suspend fun fetch(): SyncReport {
+                        val second = scope.currentTime / 1000
+                        syncs += second
+                        fetchCalls += second
+                        return this@Run.fetch()
                     }
                     override suspend fun deviceId() = deviceFailure?.let { throw it } ?: this@Run.deviceId
                     override fun takeLibraryWritten() = wrote.also { wrote = false }
@@ -115,7 +130,8 @@ class SyncSchedulerTest {
             },
             deleting = { deleting(it) },
             online = online, writes = writes, waiting = { look(); waiting }, publish = { show(); published++ },
-            unlinked = unlinked, clock = { scope.currentTime }, log = { logged += it },
+            unlinked = unlinked, clock = { scope.currentTime },
+            wallClock = { 1_700_000_000_000L + scope.currentTime }, log = { logged += it },
         )
         val job: Job = scope.backgroundScope.launch { scheduler.run() }
 
@@ -1082,7 +1098,7 @@ class SyncSchedulerTest {
         run.session.value = Session("b")
         runCurrent()
         assertEquals(listOf(0L, 100L, 7200L), run.syncs)
-        assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+        assertSynced(SyncReport(), run.scheduler.status.value)
         run.session.value = null
         runCurrent()
         assertEquals(SyncStatus.Off, run.scheduler.status.value)
@@ -1109,7 +1125,7 @@ class SyncSchedulerTest {
         assertEquals(listOf("open a"), run.events)
         run.sync = { SyncReport() }
         run.until(225)
-        assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+        assertSynced(SyncReport(), run.scheduler.status.value)
     }
 
     @Test fun theServiceSaysHowLongToStayAwayAndNothingHereBeatsIt() = runTest {
@@ -1174,7 +1190,7 @@ class SyncSchedulerTest {
         run.scheduler.paused {}
         runCurrent()
         assertEquals(listOf(0L, 7200L), run.syncs)
-        assertEquals(SyncStatus.Synced(SyncReport()), run.scheduler.status.value)
+        assertSynced(SyncReport(), run.scheduler.status.value)
     }
 
     @Test fun syncNowAsSoonAsTheQuestionShowsAsksAgain() = runTest {
@@ -1216,7 +1232,7 @@ class SyncSchedulerTest {
         run.sync = { SyncReport(pulled = 1) }
         run.online.value = true
         runCurrent()
-        assertEquals(SyncStatus.Synced(SyncReport(pulled = 1)), run.scheduler.status.value)
+        assertSynced(SyncReport(pulled = 1), run.scheduler.status.value)
         run.online.value = false
         run.session.value = Session("d")
         runCurrent()
@@ -1445,6 +1461,256 @@ class SyncSchedulerTest {
             assertNotNull(shown.libraryUpdate)
             assertNull(shown.libraryUpdate?.current)
             assertEquals(emptyList<SavedBook>(), shown.library)
+        }
+    }
+
+    private fun assertSynced(expected: SyncReport, actual: SyncStatus, sendsInMillis: Long? = null) {
+        val synced = actual as? SyncStatus.Synced ?: throw AssertionError("Expected SyncStatus.Synced, got $actual")
+        assertEquals(expected, synced.report)
+        assertEquals(sendsInMillis, synced.sendsInMillis)
+    }
+
+    @Test fun offlineEditThenUnavailableThenReconnectNudgePushesWithoutManualSyncNow() = runTest {
+        val run = Run(this)
+        val initialSyncedAt = (run.scheduler.status.value as SyncStatus.Synced).syncedAt
+        assertNotNull(initialSyncedAt)
+
+        // Local edit goes to outbox and fails with UNAVAILABLE (network blip while online flag stays true).
+        run.until(10)
+        run.fail(RemoteFailure.UNAVAILABLE)
+        run.unsent = true
+        run.write(LocalChange.EDIT)
+        run.until(15)
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+        assertEquals(listOf(0L, 15L), run.fullSyncs)
+        assertEquals(emptyList<Long>(), run.fetchCalls)
+
+        // Network recovers and WebSocket reconnect fires nudged(): must promote to full sync(), not pull-only fetch().
+        run.until(20)
+        run.sync = { run.unsent = false; SyncReport(pushed = 1) }
+        run.nudge()
+        assertEquals(listOf(0L, 15L, 20L), run.fullSyncs)
+        assertEquals(emptyList<Long>(), run.fetchCalls)
+        val after = run.scheduler.status.value as SyncStatus.Synced
+        assertEquals(SyncReport(pushed = 1), after.report)
+        assertEquals(initialSyncedAt!! + 20_000L, after.syncedAt)
+    }
+
+    @Test fun focusRetriesImmediatelyWhileFailedIgnoringFocusGap() = runTest {
+        val run = Run(this)
+        run.until(10)
+        run.fail(RemoteFailure.UNAVAILABLE)
+        run.unsent = true
+        run.write(LocalChange.EDIT)
+        run.until(15)
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+
+        // Focus arrives only 5s after the failure (well inside the 30s focusGap) and must retry immediately.
+        run.until(20)
+        run.sync = { run.unsent = false; SyncReport(pushed = 1) }
+        run.focus()
+        assertEquals(listOf(0L, 15L, 20L), run.fullSyncs)
+        assertEquals(emptyList<Long>(), run.fetchCalls)
+        assertSynced(SyncReport(pushed = 1), run.scheduler.status.value)
+    }
+
+    @Test fun lastSyncedAtStaysPutWhileUnsentEditsRemainDuringPeekOrSendHold() = runTest {
+        val run = Run(this)
+        val t0 = (run.scheduler.status.value as SyncStatus.Synced).syncedAt!!
+
+        // Edit waits for its 5s debounce; an open-chapter latest() peek pulls without advancing lastSyncedAt
+        // and leaves changesDue armed so the edit still pushes at t=15.
+        run.until(10)
+        run.unsent = true
+        run.write(LocalChange.EDIT)
+        run.until(12)
+        run.fetch = { SyncReport(pulled = 1) }
+        val peeked = backgroundScope.launch { assertTrue(run.scheduler.latest()) }
+        runCurrent()
+        assertTrue(peeked.isCompleted)
+        assertEquals(listOf(12L), run.fetchCalls)
+        assertEquals(listOf(0L), run.fullSyncs)
+        assertEquals(t0, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+
+        run.sync = { run.unsent = false; SyncReport(pushed = 1) }
+        run.until(15)
+        assertEquals(listOf(0L, 15L), run.fullSyncs)
+        assertEquals(t0 + 15_000L, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+
+        // During a server send-hold, pull-only fetches keep lastSyncedAt put once edits wait.
+        // At t=20 no local edits wait yet, so that clean nudge advances lastSyncedAt to t0 + 20s;
+        // at t=40 an edit is waiting, so the pull-only nudge must NOT advance lastSyncedAt past t0 + 20s.
+        run.until(20)
+        run.sendingHeldFor = 120_000L
+        run.nudge()
+        assertEquals(t0 + 20_000L, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+        run.until(30)
+        run.unsent = true
+        run.write(LocalChange.EDIT)
+        run.until(40)
+        run.sendingHeldFor = 100_000L
+        run.nudge()
+        assertEquals(listOf(12L, 20L, 40L), run.fetchCalls)
+        assertEquals(t0 + 20_000L, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+
+        run.sendingHeldFor = null
+        run.until(140)
+        assertEquals(listOf(0L, 15L, 140L), run.fullSyncs)
+        assertEquals(t0 + 140_000L, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+    }
+
+    @Test fun localChangeSeesUnsentOutboxAndHiddenLockRows() = runTest {
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        rows.library.use { library ->
+            val database = DesktopSyncDatabase(library)
+            database.transaction { DesktopLibraryMirror().install(it) }
+            database.transaction { it.execute("DELETE FROM sync_changes") }
+            assertNull(library.localChange())
+
+            // Non-rejected NOVEL row in sync_outbox reports EDIT; rejected row is ignored.
+            database.transaction {
+                it.execute(
+                    "INSERT INTO sync_outbox(kind, record, edit, hlc) VALUES('NOVEL', 'n1', '{}', '0-0-d')",
+                )
+            }
+            assertEquals(LocalChange.EDIT, library.localChange())
+            database.transaction { it.execute("UPDATE sync_outbox SET rejection = 'invalid'") }
+            assertNull(library.localChange())
+            database.transaction { it.execute("DELETE FROM sync_outbox") }
+
+            // CHAPTER_STATE progress-only row reports CHAPTERS; explicit read mark reports EDIT.
+            database.transaction {
+                it.execute(
+                    "INSERT INTO sync_outbox(kind, record, edit, hlc) VALUES('CHAPTER_STATE', 'c1', '{\"progress\":{\"fraction\":0.5}}', '0-0-d')",
+                )
+            }
+            assertEquals(LocalChange.CHAPTERS, library.localChange())
+            database.transaction {
+                it.execute(
+                    "INSERT INTO sync_outbox(kind, record, edit, hlc) VALUES('CHAPTER_STATE', 'c2', '{\"read\":{\"read\":true,\"cause\":\"EXPLICIT\"}}', '0-0-d')",
+                )
+            }
+            assertEquals(LocalChange.EDIT, library.localChange())
+            database.transaction { it.execute("DELETE FROM sync_outbox") }
+
+            // Non-rejected hidden lock outbox row reports EDIT; rejected row is ignored.
+            database.transaction {
+                it.execute(
+                    "INSERT INTO sync_hidden_lock_outbox(id, enabled, pin, hlc) VALUES(1, 1, '1234', '0-0-d')",
+                )
+            }
+            assertEquals(LocalChange.EDIT, library.localChange())
+            database.transaction { it.execute("UPDATE sync_hidden_lock_outbox SET rejection = 'invalid'") }
+            assertNull(library.localChange())
+        }
+    }
+
+    @Test fun realEngineOfflineEditPushesOnReconnectNudgeAndLastSyncedAtStaysTruthful() = runBlocking {
+        val service = FakeSyncService()
+        val networkDown = AtomicBoolean(false)
+        val remote = object : io.grimoire.reading.sync.SyncRemote by service.remote {
+            override suspend fun register(deviceId: String, device: io.grimoire.reading.sync.SyncDevice) {
+                if (networkDown.get()) throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "offline")
+                service.remote.register(deviceId, device)
+            }
+            override suspend fun push(
+                deviceId: String,
+                clientToken: String,
+                edits: List<io.grimoire.reading.sync.StampedEdit>,
+            ): io.grimoire.reading.sync.PushResponse = push(deviceId, clientToken, edits, null)
+            override suspend fun push(
+                deviceId: String,
+                clientToken: String,
+                edits: List<io.grimoire.reading.sync.StampedEdit>,
+                hiddenLock: io.grimoire.reading.sync.StampedHiddenLock?,
+            ): io.grimoire.reading.sync.PushResponse {
+                if (networkDown.get()) throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "offline")
+                return service.remote.push(deviceId, clientToken, edits, hiddenLock)
+            }
+            override suspend fun pull(deviceId: String, cursor: String?, limit: Int): io.grimoire.reading.sync.PullResponse {
+                if (networkDown.get()) throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "offline")
+                return service.remote.pull(deviceId, cursor, limit)
+            }
+        }
+
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val rows = LibraryRows(library)
+            val key = rows.save(Book(1, rating = 6))
+            val database = DesktopSyncDatabase(library)
+            val mirror = DesktopLibraryMirror()
+            val store = io.grimoire.reading.sync.SqlSyncStore(database, mirror)
+            val engine = io.grimoire.reading.sync.SyncEngine("owner", syncDevice("1.0"), store, remote)
+            database.transaction { LibraryAccount(it).claim("owner"); mirror.install(it) }
+            store.seedInChunks(step = mirror::seed)
+
+            val session = MutableStateFlow<SyncSession?>(Session("owner"))
+            val online = MutableStateFlow(true)
+            val accounts = object : SyncAccounts {
+                override val session = session
+                override suspend fun end(accountId: String) { session.value = null }
+                override suspend fun locate() = Unit
+            }
+            var fullCount = 0
+            var fetchCount = 0
+            val wall = java.util.concurrent.atomic.AtomicLong(1_700_000_000_000L)
+            val scheduler = SyncScheduler(
+                accounts,
+                connect = {
+                    object : SyncClient {
+                        override suspend fun sync(): SyncReport { fullCount++; return engine.sync() }
+                        override suspend fun fetch(): SyncReport? { fetchCount++; return engine.fetch() }
+                        override suspend fun deviceId() = database.transaction { LibraryAccount(it).deviceId("owner") }
+                        override fun takeLibraryWritten() = mirror.takeWritten()
+                        override suspend fun unsent() = store.transaction {
+                            sendable(1).isNotEmpty() || pendingHiddenLock()?.let { it.rejection == null } == true
+                        }
+                        override fun close() = Unit
+                    }
+                },
+                online = online,
+                writes = library.writes,
+                waiting = library::localChange,
+                publish = {},
+                deleting = {},
+                times = SyncTimes(edit = 50L, retry = 60_000L, ordinary = 300_000L),
+                wallClock = { wall.addAndGet(1_000L) },
+                log = {},
+            )
+            val job = launch { scheduler.run() }
+            try {
+                val initial = withTimeout(5_000) { scheduler.status.first { it is SyncStatus.Synced } } as SyncStatus.Synced
+                assertEquals(1, fullCount)
+                assertEquals(0, fetchCount)
+                val initialSyncedAt = checkNotNull(initial.syncedAt)
+                val novelRef = io.grimoire.reading.sync.RecordRef(
+                    io.grimoire.reading.sync.RecordKind.NOVEL,
+                    io.grimoire.reading.sync.SyncIds.novelId(key.sourceId, key.url),
+                )
+                assertEquals(6, (service.record(novelRef) as io.grimoire.reading.sync.SyncRecord.Novel).rating)
+
+                // Network drops while online toggle stays true; user changes rating to 9.
+                networkDown.set(true)
+                library.updateBookMetadata(key) { it.copy(userRating = 9) }
+                withTimeout(5_000) { scheduler.status.first { it is SyncStatus.Failed } }
+                // sync_changes drained into sync_outbox by failed SyncEngine.sync(), yet localChange() still sees it!
+                assertEquals(0L, rows.long("SELECT COUNT(*) FROM sync_changes"))
+                assertEquals(1L, rows.long("SELECT COUNT(*) FROM sync_outbox WHERE rejection IS NULL"))
+                assertEquals(LocalChange.EDIT, library.localChange())
+                assertEquals(6, (service.record(novelRef) as io.grimoire.reading.sync.SyncRecord.Novel).rating)
+
+                // Network returns and nudge socket reconnects (calling nudged()) — NO manual syncNow()!
+                networkDown.set(false)
+                scheduler.nudged()
+                val synced = withTimeout(5_000) { scheduler.status.first { it is SyncStatus.Synced } } as SyncStatus.Synced
+
+                // Rating 9 pushed automatically without syncNow(); outbox drained; syncedAt advanced.
+                assertEquals(0L, rows.long("SELECT COUNT(*) FROM sync_outbox"))
+                assertEquals(9, (service.record(novelRef) as io.grimoire.reading.sync.SyncRecord.Novel).rating)
+                assertTrue(synced.syncedAt!! > initialSyncedAt)
+                assertEquals(0, fetchCount)
+            } finally {
+                job.cancelAndJoin()
+            }
         }
     }
 }

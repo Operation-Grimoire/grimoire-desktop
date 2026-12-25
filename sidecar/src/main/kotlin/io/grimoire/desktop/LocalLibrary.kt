@@ -239,14 +239,25 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         positionBooks = emptyMap()
     }
 
-    /** What the sync triggers noted since the last sync transaction, or null when that is nothing. */
+    /** What waits for the next sync: uncollected trigger notes, queued edits, or a pending hidden lock. */
     @Synchronized internal fun localChange(): LocalChange? {
         database.verifyMarker()
         // A chapter the user marked by a command is an edit. Its note is made as the command is, not later by reading.
         val edits = db.query("""SELECT NOT (kind IN ('chapter', 'resume') OR field IN ('chapters', 'backfill'))
             OR (kind = 'chapter' AND field = 'read' AND EXISTS (SELECT 1 FROM sync_read_requests r WHERE r.source_id = c.source_id
                 AND r.novel_url = c.novel_url AND r.chapter_url = c.chapter_url AND r.at >= c.at - 1000))
-            FROM sync_changes c GROUP BY 1""") { it.getBoolean(1) }
+            FROM sync_changes c GROUP BY 1""") { it.getBoolean(1) }.toMutableList()
+        // Edits already drained into the outbox (e.g. during a pull-only fetch or an interrupted push) still wait to go out.
+        if (true !in edits) {
+            edits += db.query(
+                """SELECT kind NOT IN ('CHAPTER_STATE', 'RESUME')
+                    OR (kind = 'CHAPTER_STATE' AND json_extract(edit, '$.read.cause') = 'EXPLICIT')
+                    FROM sync_outbox WHERE rejection IS NULL GROUP BY 1""",
+            ) { it.getBoolean(1) }
+        }
+        if (true !in edits && db.query("SELECT 1 FROM sync_hidden_lock_outbox WHERE rejection IS NULL LIMIT 1") { true }.isNotEmpty()) {
+            edits += true
+        }
         return when {
             edits.isEmpty() -> null
             true in edits -> LocalChange.EDIT
@@ -443,6 +454,18 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return db.query("SELECT sourceName FROM sync_novels WHERE id=?",
             io.grimoire.reading.sync.SyncIds.novelId(key.sourceId, key.url)) { it.getString(1) }
             .firstOrNull()?.trim()?.takeIf(String::isNotEmpty)
+    }
+
+    /** Non-blank source names known from synced novel records, keyed by local 64-bit source id. */
+    @Synchronized internal fun syncedSourceNames(): Map<Long, String> {
+        database.verifyMarker()
+        val names = LinkedHashMap<Long, String>()
+        db.query("SELECT sourceId, sourceName FROM sync_novels WHERE sourceName IS NOT NULL AND TRIM(sourceName) != ''") { row ->
+            val id = row.getLong(1)
+            val name = row.getString(2)?.trim()?.takeIf(String::isNotEmpty)
+            if (id != ANDROID_LOCAL_SOURCE_ID && name != null) names.putIfAbsent(id, name)
+        }
+        return names
     }
 
     @Synchronized internal fun clearUpdateIssue(key: NovelKey) {

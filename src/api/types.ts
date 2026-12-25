@@ -233,6 +233,8 @@ export interface SavedBook {
   alerts: NewChapterAlerts;
   /** The open novel only: fetching its first chapter list, while it has none. */
   chapterListing?: ChapterListing | null;
+  /** The open novel only: resolved display name of its source (installed, synced snapshot, or catalog). */
+  sourceName?: string | null;
   /**
    * The open novel only: its absolute page on the source's site, for opening and copying. [novelUrl] is often just a
    * path. Null for imported books, and for a path whose source is not installed.
@@ -624,6 +626,8 @@ export interface ReaderState {
   exportNotice: string | null;
   positionNotice: string | null;
   sources: BrowseSource[];
+  /** Known display names by sourceId across installed extensions, synced snapshots, and enabled repository catalogs. */
+  knownSourceNames?: Record<string, string>;
   categories: DesktopCategory[];
   library: SavedBook[];
   novels: Novel[];

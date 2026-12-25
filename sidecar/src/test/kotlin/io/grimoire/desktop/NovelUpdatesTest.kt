@@ -723,4 +723,29 @@ class NovelUpdatesTest {
         assertNull(linksPreference(root))
         assertEquals(0, root.getJSONArray("nuBookmarks").length())
     }
+
+    @Test
+    fun showNovelUpdatesWithoutTabClosesOpenSeriesAndWithTabSelectsTab() = runBlocking {
+        val site = FakeSite()
+        site.pages[seriesUrl] = fixture("series.html")
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(true), novelUpdatesClient = NovelUpdatesClient(site::fetch, minIntervalMs = 0))
+            try {
+                assertTrue(dispatchNovelUpdates("nuOpenSeries", JSONObject().put("slug", "the-death-mage-that-doesnt-want-a-fourth-time"), model))
+                withTimeout(5_000) { model.novelUpdates.state.first { it.series?.loading == false } }
+                assertNotNull(model.novelUpdates.state.value.series)
+
+                // Clicking NovelUpdates in the sidebar (no tab param) closes the open series detail.
+                assertTrue(dispatchNovelUpdates("showNovelUpdates", JSONObject(), model))
+                withTimeout(5_000) { model.state.first { it.view == View.NOVEL_UPDATES && !it.busy } }
+                assertNull(model.novelUpdates.state.value.series)
+
+                // Passing an explicit tab switches tabs cleanly.
+                assertTrue(dispatchNovelUpdates("showNovelUpdates", JSONObject().put("tab", "BOOKMARKS"), model))
+                assertEquals(NuTab.BOOKMARKS, model.novelUpdates.state.value.tab)
+            } finally {
+                model.close()
+            }
+        }
+    }
 }

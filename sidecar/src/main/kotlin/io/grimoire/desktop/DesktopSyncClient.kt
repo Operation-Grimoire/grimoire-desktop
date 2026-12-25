@@ -49,11 +49,15 @@ internal class DesktopSyncClient(
     files: BookFileTransport = OnlineBookFileTransport(online),
     /** The chapter open in the reader. Its place here is not written by sync. */
     open: () -> ChapterKey? = { null },
+    /** Display name of a non-local source by 64-bit source id, for [NovelSnapshot.sourceName]. */
+    sourceName: (Long) -> String? = { null },
 ) : SyncClient {
     private val accountId = session.accountId
     private val connection = CloudConnection(session, online)
     private val database = DesktopSyncDatabase(library)
-    private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(clock = clock, anchor = { engine.monotonicAnchor }, open = open)
+    private val mirror: DesktopLibraryMirror = DesktopLibraryMirror(
+        clock = clock, anchor = { engine.monotonicAnchor }, open = open, sourceName = sourceName,
+    )
     private val store = SqlSyncStore(database, mirror)
     private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
     private val locker = HttpBookLocker(connection.session, connection, files)
@@ -105,7 +109,7 @@ internal class DesktopSyncClient(
     override suspend fun fetch(): SyncReport? {
         if (!prepared) return null
         val report = engine.fetch() ?: return null
-        books?.let { applyPulledBookFiles(it, report) }
+        books?.let { applyPulledBookFiles(it, report, accountId, locker) }
         return report
     }
 
@@ -131,7 +135,12 @@ internal class DesktopSyncClient(
  */
 private val bookFilesLog: System.Logger = System.getLogger("Sync")
 
-private suspend fun applyPulledBookFiles(books: DesktopBookLocker, report: SyncReport) {
+internal suspend fun applyPulledBookFiles(
+    books: DesktopBookLocker,
+    report: SyncReport,
+    account: String? = null,
+    locker: BookLockerRemote? = null,
+) {
     books.synced(report)
     // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
     try {
@@ -140,6 +149,15 @@ private suspend fun applyPulledBookFiles(books: DesktopBookLocker, report: SyncR
         throw cancelled
     } catch (failure: Exception) {
         bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
+    }
+    if (account != null && locker != null) {
+        try {
+            books.refreshStatusIfNeeded(account, locker)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            bookFilesLog.log(System.Logger.Level.WARNING, "Checking Book Locker usage failed (${failure.javaClass.simpleName})")
+        }
     }
 }
 
@@ -150,7 +168,7 @@ internal suspend fun syncWithBookFiles(
         engine.sync()
     } catch (failure: SyncRemoteException) {
         // At a rate limit or invalid push, reading-core already ran the pull: apply what it brought.
-        failure.report?.let { pulled -> books?.let { applyPulledBookFiles(it, pulled) } }
+        failure.report?.let { pulled -> books?.let { applyPulledBookFiles(it, pulled, account, locker) } }
         throw failure
     }
     books ?: return report
@@ -170,11 +188,11 @@ internal suspend fun syncWithBookFiles(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        if (failure is SyncRemoteException) failure.report?.let { applyPulledBookFiles(books, it) }
+        if (failure is SyncRemoteException) failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
         bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
         return report
     }
-    applyPulledBookFiles(books, kept)
+    applyPulledBookFiles(books, kept, account, locker)
     return SyncReport(
         pushed = report.pushed + kept.pushed,
         pulled = report.pulled + kept.pulled,

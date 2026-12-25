@@ -150,7 +150,95 @@ class ReaderNavigationTest {
         assertFalse("/c/2" in library.book(key)!!.readChapters)
         assertTrue("/c/1" in library.book(key)!!.readChapters)
     }
+
+    @Test
+    fun sidebarNavigationFromBookDetailQueuesWhileBusyAndLatestClickWins() = runBlocking {
+        val gate = arrayOf(java.util.concurrent.CountDownLatch(1), java.util.concurrent.CountDownLatch(1))
+        System.getProperties()[NAV_GATE] = gate
+        try {
+            LocalLibrary(temp.newFolder().toPath()).use { library ->
+                val gatedKey = NovelKey(sourceIdFor(GATED_PKG), "/story")
+                library.remember(gatedKey, Novel(gatedKey.url, "Slow Story", Language.EN, initialized = true),
+                    listOf(Chapter("/c/1", "Chapter 1", 0L, 1f)))
+                library.favorite(gatedKey, true)
+                val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
+                try {
+                    model.load(gatedFixture(temp.newFolder().toPath()))
+                    model.await { !it.busy && it.sources.isNotEmpty() }
+                    model.openSaved(checkNotNull(library.book(gatedKey)))
+                    model.await { it.view == View.BOOK && !it.busy }
+
+                    // Start a slow operation on BookDetail so busy == true.
+                    model.refreshBook()
+                    assertTrue(gate[0].await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    assertTrue(model.state.value.busy)
+
+                    // Clicking Library while busy is queued instead of silently dropped.
+                    model.showLibrary()
+                    gate[1].countDown()
+                    val back = model.await { it.view == View.LIBRARY && !it.busy }
+                    assertNull(back.book)
+
+                    // Open BookDetail again, verify latest-wins across rapid clicks while busy.
+                    gate[0] = java.util.concurrent.CountDownLatch(1)
+                    gate[1] = java.util.concurrent.CountDownLatch(1)
+                    model.openSaved(checkNotNull(library.book(gatedKey)))
+                    model.await { it.view == View.BOOK && !it.busy }
+                    model.refreshBook()
+                    assertTrue(gate[0].await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    model.showLibrary()
+                    model.showHistory()
+                    gate[1].countDown()
+                    val hist = model.await { it.view == View.HISTORY && !it.busy }
+                    assertNull(hist.book)
+
+                    // showDownloads() eagerly leaves BookDetail.
+                    model.openSaved(checkNotNull(library.book(gatedKey)))
+                    model.await { it.view == View.BOOK && !it.busy }
+                    model.showDownloads()
+                    val downloads = model.await { it.view == View.DOWNLOADS && !it.busy }
+                    assertNull(downloads.book)
+                } finally {
+                    model.close()
+                }
+            }
+        } finally {
+            gate[1].countDown()
+            System.getProperties().remove(NAV_GATE)
+        }
+    }
 }
+
+private const val NAV_GATE = "navigation.test.gate"
+private const val GATED_PKG = "io.grimoire.extension.gatednavfixture"
+
+private fun gatedFixture(directory: Path): Path = sourceFixtureManifest(directory, GATED_PKG, "GatedNavSource", """
+    package $GATED_PKG;
+    import java.util.List;
+    import java.util.concurrent.CountDownLatch;
+    import io.grimoire.api.model.lang.Language;
+    import io.grimoire.api.model.novel.*;
+    import io.grimoire.api.source.SourceInfo;
+    import io.grimoire.api.source.web.ChapterListSource;
+    import kotlin.coroutines.Continuation;
+
+    @SourceInfo(name = "Gated Nav Fixture", lang = Language.EN, baseUrl = "https://example.test")
+    public final class GatedNavSource implements ChapterListSource {
+        public String getName() { return "Gated Nav Fixture"; }
+        public Language getLang() { return Language.EN; }
+        public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+            CountDownLatch[] gate = (CountDownLatch[]) System.getProperties().get("$NAV_GATE");
+            if (gate != null) {
+                gate[0].countDown();
+                try { gate[1].await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
+            }
+            return novel;
+        }
+        public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {
+            return List.of(new Chapter("/c/1", "Chapter 1", 0L, 1f));
+        }
+    }
+""".trimIndent())
 
 private const val PKG = "io.grimoire.extension.navigationfixture"
 

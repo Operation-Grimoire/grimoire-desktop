@@ -45,6 +45,8 @@ interface SidebarProps {
   state: ReaderState;
   appUpdate: AppUpdate;
   activeSection: ViewName;
+  /** True when the active view is a child view inside [activeSection] (BookDetail, a Browse source, or a NovelUpdates series). */
+  inSubView?: boolean;
   compact: boolean;
   showNovelUpdates?: boolean;
   onToggleCompact: () => void;
@@ -58,6 +60,7 @@ export function Sidebar({
   state,
   appUpdate,
   activeSection,
+  inSubView = false,
   compact,
   showNovelUpdates = false,
   onToggleCompact,
@@ -93,6 +96,7 @@ export function Sidebar({
       side={tipSide}
       compact={compact}
       active={activeSection === view}
+      inSubView={activeSection === view && inSubView}
       onClick={() => onNavigate(view)}
       {...status[view]}
     />
@@ -266,6 +270,7 @@ interface SidebarItemProps {
   count?: number;
   highlightCount?: boolean;
   active: boolean;
+  inSubView?: boolean;
   spinning?: boolean;
   alert?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
@@ -282,6 +287,7 @@ function SidebarItem({
   count,
   highlightCount = false,
   active,
+  inSubView = false,
   onClick,
   spinning = false,
   alert = false,
@@ -304,13 +310,15 @@ function SidebarItem({
           type="button"
           data-tour={`nav-${tourId}`}
           aria-label={compact ? compactAriaLabel : undefined}
-          aria-current={active ? "page" : undefined}
+          aria-current={active && !inSubView ? "page" : undefined}
           onClick={onClick}
           className={cn(
             "group relative flex h-8 w-full shrink-0 items-center rounded-lg text-body transition-colors duration-75",
             compact ? "justify-center px-0" : "gap-2.5 px-2.5",
             active
-              ? "bg-selected text-foreground"
+              ? inSubView
+                ? "bg-highlight text-foreground hover:bg-selected"
+                : "bg-selected text-foreground"
               : "text-muted-foreground hover:bg-highlight hover:text-foreground",
           )}
         >
