@@ -695,6 +695,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return changed
     }
 
+    /** The pages kept for the chapter at [key], or null when it has none or they are damaged: the book's file has them whole. */
+    private fun storedPages(key: ChapterKey): List<NovelPage>? {
+        val stored = content(key)?.takeIf { it.hasContent } ?: return null
+        return runCatching { decodeChapterContent(stored.validBody()) }.getOrNull()
+    }
+
     /**
      * Gives each chapter of the TXT book at [key] the text its file has now, in the row it has, so that its
      * reading checkpoint stays and moves along ([moveCheckpoint]). Returns whether any was another. Callers
@@ -703,7 +709,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private fun putChangedContent(key: NovelKey, imported: ImportedBook): Boolean {
         var changed = false
         imported.chapterList().zip(imported.chapters).forEach { (chapter, parsed) ->
-            val stored = content(ChapterKey(key, chapter.url))?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent)
+            val stored = storedPages(ChapterKey(key, chapter.url))
             if (stored?.map { it.content } == parsed.content) return@forEach
             putImportedContent(key, chapter, parsed)
             changed = true
@@ -762,7 +768,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         if (book(key)?.chapters?.map { it.url } != chapters.map { it.url }) return false
         var changed = false
         chapters.zip(imported.chapters).forEach { (chapter, parsed) ->
-            val stored = content(ChapterKey(key, chapter.url))?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent) ?: return@forEach
+            val stored = storedPages(ChapterKey(key, chapter.url)) ?: return@forEach
             val pages = parsed.content.mapIndexed { index, content -> NovelPage(index, content) }
             if (stored.map { it.content } == parsed.content || !sameWords(stored, pages)) return@forEach
             putImportedContent(key, chapter, parsed)
@@ -778,7 +784,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private fun moveCheckpoint(key: ChapterKey, pages: List<NovelPage>) {
         val state = checkpointState(key) ?: return
         val anchor = state.anchor ?: return
-        val stored = content(key)?.takeIf { it.hasContent }?.validBody()?.let(::decodeChapterContent) ?: return
+        val stored = storedPages(key) ?: return
         if (stored == pages || !sameWords(stored, pages)) return
         if (resolveReadingAnchor(anchor, CanonicalDocument.fromPages(key, stored)) !is AnchorResolution.Exact) return
         val document = CanonicalDocument.fromPages(key, pages)

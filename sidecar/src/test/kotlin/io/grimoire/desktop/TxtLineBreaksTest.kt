@@ -136,6 +136,25 @@ class TxtLineBreaksTest {
         }
     }
 
+    @Test fun aLineOfDashesIsSetAsTheOneBeforeIt() {
+        fun joined(vararg lines: String) = among(lines.joinToString("\n"))
+        val dashes = "-".repeat(72)
+        val open = "It was just in time to see the White Rabbit hurry by, and she had waited"
+        val close = "It was just in time to see the White Rabbit hurry by, in his best waist-"
+        assertEquals("$open $dashes $dashes for a while", joined(open, dashes, dashes, "for a while"))
+        assertEquals("$close$dashes${dashes}coat", joined(close, dashes, dashes, "coat"))
+    }
+
+    /** One blank line in the file is enough to make the rest of it one paragraph. */
+    @Test(timeout = 20_000) fun aParagraphAsLongAsTheFileIsJoinedInOneGo() {
+        for (line in listOf("it was just in time to see the White Rabbit hurry by, and she had waited", "-".repeat(72))) {
+            val lines = List(200_000) { line }
+            val joined = texts("Alice\n\n" + lines.joinToString("\n") + "\n")[1]
+            assertFalse('\n' in joined)
+            assertEquals(200_000 * letters(line).length, letters(joined).length)
+        }
+    }
+
     @Test fun aScriptWithoutWordSpacesIsLeftAlone() {
         val line = "\u543e\u8f29\u306f\u732b\u3067\u3042\u308b\u3002\u540d\u524d\u306f\u307e\u3060\u7121\u3044\u3002\u3069\u3053\u3067\u751f\u308c\u305f\u304b\u3068\u3093\u3068\u898b\u5f53\u304c\u3064\u304b\u306c\u3002"
         val paragraph = List(4) { line }.joinToString("\n")
@@ -258,6 +277,22 @@ class TxtLineBreaksTest {
             assertEquals(library.projection(before).capture(2), library.readReadingCheckpoint(before))
             assertEquals(setOf(before.url), library.book(book.key)!!.readChapters)
             assertEquals("Another file", library.book(book.key)!!.chapters[0].name)
+        }
+    }
+
+    @Test fun aDamagedChapterTakesItsTextFromTheFileAndHoldsUpNoOther() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val damaged = earlier(library)
+            val other = earlier(library, this.book.replace("Chapter 2", "Chapter 3"))
+            val (one, two) = damaged.chapters.map { ChapterKey(damaged.key, it.url) }
+            library.checkpoint(one, 2)
+            library.checkpoint(two, 2)
+            library.extensionWrite { it.execute("UPDATE contents SET digest='bad' WHERE novel_url=? AND chapter_url=?", one.novel.url, one.url) }
+            assertEquals(2, library.resplitTxtBooks())
+            assertEquals(prose, library.text(one))
+            assertEquals(prose.reversed(), library.text(two))
+            assertEquals(library.projection(two).capture(2), library.readReadingCheckpoint(two))
+            assertEquals(prose, library.text(ChapterKey(other.key, other.chapters[0].url)))
         }
     }
 

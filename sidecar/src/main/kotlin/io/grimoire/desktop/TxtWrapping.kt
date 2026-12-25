@@ -10,9 +10,16 @@ internal class TxtWrapping private constructor(private val width: Int?) {
     fun text(lines: List<String>): String {
         if (!isWrapped(lines)) return lines.joinToString("\n")
         val text = StringBuilder(lines.sumOf { it.length + 1 })
+        // Whether the text so far ends in a hyphen that breaks a word, or in a dash set close: neither has a space
+        // after it. Told from the last line alone, as a paragraph can be as long as the file.
+        var close = true
         for (line in lines) {
-            if (text.isNotEmpty() && !endsInCloseDash(text)) text.append(' ')
-            text.append(line.trim())
+            val own = line.trim()
+            if (!close) text.append(' ')
+            text.append(own)
+            val before = own.indexOfLast { it != '-' && it != '\u2014' }
+            // A line of dashes only is set as the space before it says.
+            if (before >= 0) close = before < own.lastIndex && !own[before].isWhitespace()
         }
         return text.toString()
     }
@@ -51,12 +58,6 @@ internal class TxtWrapping private constructor(private val width: Int?) {
             val lengths = paragraphs.flatMap { lines -> lines.dropLast(1).map { it.trimEnd().length } }.sorted()
             val capitals = paragraphs.sumOf { lines -> lines.drop(1).count(::startsWithCapital) }
             return TxtWrapping(if (lengths.size < ENOUGH_LINES || capitals * 2 > lengths.size) null else lengths[lengths.size * 9 / 10])
-        }
-
-        /** A word broken at its hyphen, and a dash set close, have no space after them. A dash with a space before it has. */
-        private fun endsInCloseDash(text: CharSequence): Boolean {
-            val before = text.trimEnd('-', '\u2014')
-            return before.length < text.length && before.lastOrNull()?.isWhitespace() != true
         }
 
         private fun startsWithCapital(line: String) = line.firstOrNull(Char::isLetter)?.isUpperCase() == true

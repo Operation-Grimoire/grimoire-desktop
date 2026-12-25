@@ -492,14 +492,15 @@ class DesktopSyncTest {
                 clear.complete(Unit)
                 replacing.join()
 
-                // The update of `/slow` runs until it is cancelled, so it cannot be missed.
+                // `/slow` keeps the update running until it is cancelled, so its size cannot be missed. The title it is
+                // at can: another novel that starts at the same time may put its own there.
                 val downloaded = add("/after")
                 val slow = add("/slow")
                 model.bulkDownloadBooks(listOf(downloaded))
                 withTimeout(5_000) { while (rows.library.book(downloaded)!!.downloaded.isEmpty()) delay(10) }
                 withTimeout(5_000) { model.state.first { !it.busy } }
                 model.updateLibrary(null)
-                withTimeout(5_000) { model.state.first { it.libraryUpdate?.current == "/slow" } }
+                withTimeout(5_000) { model.state.first { it.libraryUpdate?.total == if (fails) 3 else 2 } }
                 assertEquals(fails, rows.library.book(before) != null)
                 assertNotNull(rows.library.book(slow))
             }
