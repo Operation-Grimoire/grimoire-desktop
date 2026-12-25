@@ -151,7 +151,7 @@ data class ReaderState(
     val busy: Boolean = false,
     val offline: Boolean = false,
     val error: String? = null,
-    val historyRecording: Boolean = false,
+    val historyRecording: Boolean = true,
     val history: List<DesktopHistoryEntry> = emptyList(),
     val bookOrigin: View = View.LIBRARY,
     val sources: List<BrowseSource> = emptyList(),

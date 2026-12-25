@@ -131,6 +131,13 @@ impl SidecarManager {
         // scripts/smoke-app.mjs reads the starting, ready and exited lines.
         eprintln!("[sidecar] starting {}", java_bin.display());
         let mut cmd = java_command(&java_bin, &classpath);
+        #[cfg(target_os = "linux")]
+        apply_env_updates(
+            &mut cmd,
+            sanitize_appimage_env(
+                std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
+            ),
+        );
         cmd.arg("--app-version")
             .arg(self.app.package_info().version.to_string())
             .stdin(Stdio::piped())
@@ -446,6 +453,139 @@ fn java_command(java_bin: &Path, classpath: &str) -> Command {
     cmd
 }
 
+/// Colon-separated environment variables that AppImage's `AppRun` / `linuxdeploy-plugin-gtk.sh`
+/// prepend `$APPDIR` paths to for the GTK/WebKit shell. Inheriting them in the bundled JRE causes
+/// glibc (`LD_LIBRARY_PATH` > `DT_RUNPATH`) and host GLib/GIO (`-Djava.net.useSystemProxies=true`)
+/// to load mismatched or duplicate shared libraries from `$APPDIR/usr/lib`.
+#[cfg(any(target_os = "linux", test))]
+const APPIMAGE_PATH_LIST_ENV: [&str; 10] = [
+    "LD_LIBRARY_PATH",
+    "PATH",
+    "GSETTINGS_SCHEMA_DIR",
+    "GI_TYPELIB_PATH",
+    "XDG_DATA_DIRS",
+    "QT_PLUGIN_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "PERLLIB",
+    "PYTHONPATH",
+];
+
+/// Single-path environment variables that AppImage's `AppRun` hooks point inside `$APPDIR`.
+#[cfg(any(target_os = "linux", test))]
+const APPIMAGE_SINGLE_PATH_ENV: [&str; 7] = [
+    "GIO_MODULE_DIR",
+    "GTK_DATA_PREFIX",
+    "GTK_EXE_PREFIX",
+    "GTK_PATH",
+    "GTK_IM_MODULE_FILE",
+    "GDK_PIXBUF_MODULE_FILE",
+    "PYTHONHOME",
+];
+
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum EnvUpdate {
+    Set(String),
+    Remove,
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn normalize_posix_path(path: &str) -> Option<Vec<&str>> {
+    if !path.starts_with('/') {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    Some(parts)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_under_appdir(candidate: &str, appdir_parts: &[&str]) -> bool {
+    let Some(parts) = normalize_posix_path(candidate) else {
+        return false;
+    };
+    parts.len() >= appdir_parts.len() && parts[..appdir_parts.len()] == *appdir_parts
+}
+
+/// Computes environment updates that strip `$APPDIR`-rooted AppImage overrides before launching
+/// the bundled JRE subprocess, while leaving non-AppImage entries untouched.
+#[cfg(any(target_os = "linux", test))]
+fn sanitize_appimage_env<I, K, V>(env: I) -> Vec<(String, EnvUpdate)>
+where
+    I: IntoIterator<Item = (K, V)>,
+    K: Into<String>,
+    V: Into<String>,
+{
+    let vars: HashMap<String, String> = env
+        .into_iter()
+        .map(|(k, v)| (k.into(), v.into()))
+        .collect();
+    let Some(appdir) = vars.get("APPDIR") else {
+        return Vec::new();
+    };
+    let Some(appdir_parts) = normalize_posix_path(appdir) else {
+        return Vec::new();
+    };
+    // Never treat filesystem root "/" as an AppImage prefix.
+    if appdir_parts.is_empty() {
+        return Vec::new();
+    }
+
+    let mut updates = Vec::new();
+    for &name in &APPIMAGE_PATH_LIST_ENV {
+        let Some(value) = vars.get(name) else {
+            continue;
+        };
+        let has_appdir = value.split(':').any(|entry| is_under_appdir(entry, &appdir_parts));
+        if !has_appdir {
+            continue;
+        }
+        // AppRun appends a trailing ':' when the original variable was empty; drop empty entries
+        // too so glibc ld.so never searches cwd ($APPDIR/usr) via an empty LD_LIBRARY_PATH slot.
+        let kept: Vec<&str> = value
+            .split(':')
+            .filter(|entry| !entry.is_empty() && !is_under_appdir(entry, &appdir_parts))
+            .collect();
+        if kept.is_empty() {
+            updates.push((name.to_string(), EnvUpdate::Remove));
+        } else {
+            updates.push((name.to_string(), EnvUpdate::Set(kept.join(":"))));
+        }
+    }
+    for &name in &APPIMAGE_SINGLE_PATH_ENV {
+        let Some(value) = vars.get(name) else {
+            continue;
+        };
+        if is_under_appdir(value, &appdir_parts) {
+            updates.push((name.to_string(), EnvUpdate::Remove));
+        }
+    }
+    updates
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn apply_env_updates(cmd: &mut Command, updates: Vec<(String, EnvUpdate)>) {
+    for (name, update) in updates {
+        match update {
+            EnvUpdate::Set(value) => {
+                cmd.env(name, value);
+            }
+            EnvUpdate::Remove => {
+                cmd.env_remove(name);
+            }
+        }
+    }
+}
+
 /// Waits for `child` to exit and returns true, or kills it after `limit`.
 fn exits_within(child: &mut Child, limit: Duration) -> bool {
     let until = Instant::now() + limit;
@@ -575,5 +715,91 @@ mod tests {
         let mut child = sleeping("60");
         assert!(!exits_within(&mut child, Duration::from_millis(200)));
         assert!(matches!(child.try_wait(), Ok(Some(_))));
+    }
+
+    #[test]
+    fn appimage_env_sanitization_strips_appdir_and_preserves_host_entries() {
+        let appdir = "/tmp/.mount_Grimoi123456";
+        let env = [
+            ("APPDIR", appdir),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_Grimoi123456/usr/lib/:/tmp/.mount_Grimoi123456/usr/lib/x86_64-linux-gnu/:",
+            ),
+            ("GIO_MODULE_DIR", "/tmp/.mount_Grimoi123456//usr/lib/gio/modules"),
+            (
+                "GSETTINGS_SCHEMA_DIR",
+                "/tmp/.mount_Grimoi123456/usr/share/glib-2.0/schemas/:/tmp/.mount_Grimoi123456//usr/share/glib-2.0/schemas",
+            ),
+            (
+                "XDG_DATA_DIRS",
+                "/tmp/.mount_Grimoi123456/usr/share/:/tmp/.mount_Grimoi123456/usr/share:/usr/share:/usr/local/share/",
+            ),
+            ("PATH", "/tmp/.mount_Grimoi123456/usr/bin/:/usr/local/bin:/usr/bin"),
+            ("GTK_DATA_PREFIX", "/tmp/.mount_Grimoi123456"),
+            ("PYTHONHOME", "/tmp/.mount_Grimoi123456/usr/"),
+            ("UNRELATED", "/tmp/.mount_Grimoi123456/keep-me"),
+        ];
+
+        let updates = sanitize_appimage_env(env);
+        let by_key: HashMap<_, _> = updates.iter().map(|(k, v)| (k.as_str(), v)).collect();
+
+        assert_eq!(by_key.get("LD_LIBRARY_PATH"), Some(&&EnvUpdate::Remove));
+        assert_eq!(by_key.get("GIO_MODULE_DIR"), Some(&&EnvUpdate::Remove));
+        assert_eq!(by_key.get("GSETTINGS_SCHEMA_DIR"), Some(&&EnvUpdate::Remove));
+        assert_eq!(by_key.get("GTK_DATA_PREFIX"), Some(&&EnvUpdate::Remove));
+        assert_eq!(by_key.get("PYTHONHOME"), Some(&&EnvUpdate::Remove));
+        assert_eq!(
+            by_key.get("XDG_DATA_DIRS"),
+            Some(&&EnvUpdate::Set("/usr/share:/usr/local/share/".into()))
+        );
+        assert_eq!(
+            by_key.get("PATH"),
+            Some(&&EnvUpdate::Set("/usr/local/bin:/usr/bin".into()))
+        );
+        assert!(!by_key.contains_key("UNRELATED"));
+
+        let mut cmd = java_command(Path::new("java"), "lib/*");
+        apply_env_updates(&mut cmd, updates);
+        let cmd_envs: HashMap<_, _> = cmd
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap().to_string(), v.map(|val| val.to_str().unwrap().to_string())))
+            .collect();
+        assert_eq!(cmd_envs.get("LD_LIBRARY_PATH"), Some(&None));
+        assert_eq!(cmd_envs.get("GIO_MODULE_DIR"), Some(&None));
+        assert_eq!(
+            cmd_envs.get("XDG_DATA_DIRS"),
+            Some(&Some("/usr/share:/usr/local/share/".to_string()))
+        );
+    }
+
+    #[test]
+    fn appimage_env_sanitization_keeps_custom_ld_library_path_and_sibling_prefixes() {
+        let env = [
+            ("APPDIR", "/tmp/appdir/"),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/appdir/usr/lib/:/tmp/appdir/sub/../lib:/opt/custom/lib:/tmp/appdir-other/lib",
+            ),
+            ("GIO_MODULE_DIR", "/tmp/appdir-other/gio/modules"),
+            ("QT_PLUGIN_PATH", "/usr/lib/qt5/plugins"),
+        ];
+
+        let updates = sanitize_appimage_env(env);
+        assert_eq!(
+            updates,
+            vec![(
+                "LD_LIBRARY_PATH".to_string(),
+                EnvUpdate::Set("/opt/custom/lib:/tmp/appdir-other/lib".to_string())
+            )]
+        );
+    }
+
+    #[test]
+    fn appimage_env_sanitization_is_noop_without_valid_appdir() {
+        assert!(sanitize_appimage_env([("LD_LIBRARY_PATH", "/usr/lib")]).is_empty());
+        assert!(sanitize_appimage_env([("APPDIR", ""), ("LD_LIBRARY_PATH", "/usr/lib")]).is_empty());
+        assert!(sanitize_appimage_env([("APPDIR", "/"), ("LD_LIBRARY_PATH", "/usr/lib")]).is_empty());
+        assert!(sanitize_appimage_env([("APPDIR", "relative/appdir"), ("LD_LIBRARY_PATH", "relative/appdir/lib")]).is_empty());
     }
 }
