@@ -447,14 +447,15 @@ export function ReaderView({
   // Keep the spoken paragraph in view without triggering user-scroll writes, and show spoken place %.
   useEffect(() => {
     if (!speaking || !spokenUtterance) return;
-    // Read-aloud now owns saving the reading place; clear stale manual-scroll flush state so a
-    // subsequent blur/Back flush cannot overwrite the further spoken place with an older scroll.
+    // Read-aloud now owns saving the reading place: clear stale manual-scroll flush refs so a
+    // subsequent blur/Back flush cannot overwrite the spoken place, while marking moved=true so
+    // resize/image-load/typography effects never re-pin back to the stale opening restoreTarget.
     if (saveTimer.current != null) {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = null;
     }
     pendingPositionRef.current = null;
-    userMovedRef.current = false;
+    userMovedRef.current = true;
     measuredChapterKeyRef.current = null;
     lastMeasuredTopRef.current = null;
     const spokenTop: TopOfPage = {

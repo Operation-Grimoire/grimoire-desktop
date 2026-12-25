@@ -527,9 +527,12 @@ test("leaving after read-aloud advances never flushes an earlier manual scroll o
   reader.show(state);
   await reader.settle(100);
 
-  // 3) User pauses read-aloud and leaves (unmounts) -> must NOT flush the stale manual scroll!
+  // 3) User pauses read-aloud, a layout resize fires (must NOT re-pin back to opening 0%), and leaves -> must NOT flush stale scroll!
   speech = { ...speech, phase: "paused" };
   reader.show(state);
+  reader.resize();
+  await reader.settle(150);
+  assert.notEqual(reader.percent(), "0%", "pausing read-aloud and resizing must not re-pin back to opening 0%");
   reader.unmount();
   assert.equal(
     reader.sent("position").length,
