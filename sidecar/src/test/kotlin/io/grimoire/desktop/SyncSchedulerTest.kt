@@ -1713,4 +1713,24 @@ class SyncSchedulerTest {
             }
         }
     }
+
+    @Test fun failingUnsentCheckLogsAndNeverAdvancesLastSyncedAtOrKeepsNudgePullOnly() = runTest {
+        val run = Run(this)
+        val t0 = (run.scheduler.status.value as SyncStatus.Synced).syncedAt!!
+
+        // If waiting() throws when settling a sync or deciding nudge mode, treat as unsent and log the failure name.
+        run.until(10)
+        run.look = { error("db busy") }
+        run.nudge()
+        assertEquals(listOf(0L, 10L), run.fullSyncs)
+        assertEquals(emptyList<Long>(), run.fetchCalls)
+        assertEquals(t0, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+        assertEquals(listOf("IllegalStateException"), run.logged)
+
+        // Once the check recovers with zero unsent edits, lastSyncedAt advances again.
+        run.look = {}
+        run.until(20)
+        run.nudge()
+        assertEquals(t0 + 20_000L, (run.scheduler.status.value as SyncStatus.Synced).syncedAt)
+    }
 }

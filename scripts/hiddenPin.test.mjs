@@ -50,10 +50,33 @@ test("the PIN forms take 4 to 8 digits for a new PIN, offer change and removal, 
   assert.doesNotMatch(shelves + library, /\{6,12\}|length < 6/);
   assert.match(shelves, /"changeHiddenShelfPin"/);
   assert.match(shelves, /"removeHiddenShelfPin"/);
+  assert.match(shelves, /canRecoverPinInCloud/);
   assert.match(shelves, /PinRecoveryHint/);
   assert.match(shelves, /cloud\.grimoireapp\.org/);
   assert.match(shelves, /openExternalUrl\(CLOUD_URL\)/);
-  assert.match(library, /<PinRecoveryHint signedIn=\{Boolean\(state\.cloud\?\.email\)\} mode="create"/);
-  assert.match(library, /<PinRecoveryHint signedIn=\{Boolean\(state\.cloud\?\.email\)\} mode="unlock"/);
+  assert.match(library, /canRecoverPinInCloud\(state\.cloud, state\.hiddenShelfPinSynced, "create"\)/);
+  assert.match(library, /canRecoverPinInCloud\(state\.cloud, state\.hiddenShelfPinSynced, "unlock"\)/);
   assert.match(source("components/SystemSettings.tsx"), /<HiddenPinSettings state=\{state\} onUnlock=\{shelves\.toggle\} \/>/);
+});
+
+test("cloud PIN recovery guidance is shown only when sync is active and (on unlock) the PIN is synced", async (t) => {
+  const { createServer } = await import("vite");
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+  t.after(() => server.close());
+  const { canRecoverPinInCloud } = await server.ssrLoadModule("/src/components/HiddenShelves.tsx");
+
+  const active = { email: "reader@example.org", syncStatus: "synced" };
+  assert.equal(canRecoverPinInCloud(undefined, true, "create"), false);
+  assert.equal(canRecoverPinInCloud(undefined, true, "unlock"), false);
+  assert.equal(canRecoverPinInCloud({ syncStatus: "off" }, true, "create"), false);
+  assert.equal(canRecoverPinInCloud({ ...active, syncStatus: "off" }, true, "create"), false);
+  assert.equal(canRecoverPinInCloud({ ...active, syncStatus: "off" }, true, "unlock"), false);
+  assert.equal(canRecoverPinInCloud({ ...active, accountMismatch: { id: "a", novels: 1, importedBooks: 0 } }, true, "create"), false);
+  assert.equal(canRecoverPinInCloud({ ...active, accountMismatch: { id: "a", novels: 1, importedBooks: 0 } }, true, "unlock"), false);
+  // Creating a new 4–8 digit PIN while signed in with active sync is always synced.
+  assert.equal(canRecoverPinInCloud(active, false, "create"), true);
+  // Unlocking only offers cloud recovery when the configured PIN is in synced format (not a legacy local-only PIN).
+  assert.equal(canRecoverPinInCloud(active, false, "unlock"), false);
+  assert.equal(canRecoverPinInCloud(active, undefined, "unlock"), false);
+  assert.equal(canRecoverPinInCloud(active, true, "unlock"), true);
 });

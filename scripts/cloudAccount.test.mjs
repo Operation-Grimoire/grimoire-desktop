@@ -20,6 +20,8 @@ test("account status distinguishes browser, offline, blocked, failed and success
   assert.equal(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED" }), en["cloud.notSyncing"]);
   assert.match(status({ ...active, syncStatus: "failed", syncError: "QUOTA_EXCEEDED", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
   assert.match(status({ ...active, syncStatus: "synced", lastSyncedAt: Date.UTC(2026, 5, 10) }), /2026/);
+  // Sync succeeded, but local edits still wait and no prior clean sync timestamp exists yet: never "Not syncing".
+  assert.equal(status({ ...active, syncStatus: "synced" }), en["cloud.waitingSync"]);
   assert.equal(status({ ...active, syncStatus: "off", error: "clear" }), en["cloud.notSyncing"]);
   assert.equal(status({ ...active, syncStatus: "waiting" }), en["cloud.waitingSync"]);
 });

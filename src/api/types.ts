@@ -592,6 +592,8 @@ export interface ReaderState {
   lockedNovels?: string[];
   hiddenShelvesUnlocked: boolean;
   hiddenShelfPinConfigured: boolean;
+  /** True when the configured PIN is in the synced format (not a legacy local-only or 9–12 digit PIN). */
+  hiddenShelfPinSynced?: boolean;
   /** The source whose catalog Browse shows; null on its start page. */
   browseSource: string | null;
   browseMode: BrowseMode | null;

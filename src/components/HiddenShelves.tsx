@@ -18,22 +18,38 @@ const CLOUD_URL = `https://${CLOUD_SITE}`;
 const SITE_TOKEN = "{site}";
 
 /**
- * Recovery guidance for hidden categories PIN dialogs. Signed-in users are told they can remove a
- * forgotten PIN on cloud.grimoireapp.org (with a clickable link); signed-out users see local-only
- * guidance on PIN creation and nothing extra on unlock.
+ * Whether removing a forgotten PIN on cloud.grimoireapp.org applies to this dialog:
+ * the user must be signed in with sync active (not off or paused on an account-switch choice),
+ * and on unlock the existing PIN must be in the synced format (legacy local-only or 9–12 digit
+ * PINs are never sent to the account).
+ */
+export function canRecoverPinInCloud(
+  cloud: ReaderState["cloud"],
+  hiddenShelfPinSynced: boolean | undefined,
+  mode: "create" | "unlock",
+): boolean {
+  if (!cloud?.email || cloud.accountMismatch || cloud.syncStatus === "off") return false;
+  return mode === "create" ? true : hiddenShelfPinSynced === true;
+}
+
+/**
+ * Recovery guidance for hidden categories PIN dialogs. Signed-in users whose PIN syncs to their
+ * account are told they can remove a forgotten PIN on cloud.grimoireapp.org (with a clickable
+ * link); signed-out or local-only users see local-only guidance on PIN creation and nothing extra
+ * on unlock.
  */
 export function PinRecoveryHint({
-  signedIn,
+  cloudRecovery,
   mode,
   className,
 }: {
-  signedIn: boolean;
+  cloudRecovery: boolean;
   mode: "create" | "unlock";
   className?: string;
 }) {
   const { t } = useI18n();
-  if (mode === "unlock" && !signedIn) return null;
-  if (!signedIn) {
+  if (mode === "unlock" && !cloudRecovery) return null;
+  if (!cloudRecovery) {
     return <p className={cn("text-meta text-muted-foreground", className)}>{t("library.pinCreateHint")}</p>;
   }
   const template = t(mode === "create" ? "library.pinCreateHintSynced" : "hidden.pinForgotSynced", { site: SITE_TOKEN });
@@ -71,7 +87,7 @@ export function useHiddenShelves(state: ReaderState) {
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
   const create = !state.hiddenShelfPinConfigured;
-  const signedIn = Boolean(state.cloud?.email);
+  const cloudRecovery = canRecoverPinInCloud(state.cloud, state.hiddenShelfPinSynced, create ? "create" : "unlock");
 
   const [offer, setOffer] = useState(false);
   const [prompting, setPrompting] = useState(false);
@@ -122,7 +138,7 @@ export function useHiddenShelves(state: ReaderState) {
             void rpc("unlockHiddenShelves", { pin, create }).catch((failure) => setError(String(failure)));
           }}
         >
-          {create && <PinRecoveryHint signedIn={signedIn} mode="create" className="mb-3" />}
+          {create && <PinRecoveryHint cloudRecovery={cloudRecovery} mode="create" className="mb-3" />}
           <label className="block text-meta text-muted-foreground">
             {create ? t("hidden.pinRange") : t("hidden.pin")}
             <input
@@ -152,7 +168,7 @@ export function useHiddenShelves(state: ReaderState) {
               />
             </label>
           )}
-          {!create && <PinRecoveryHint signedIn={signedIn} mode="unlock" className="mt-2" />}
+          {!create && <PinRecoveryHint cloudRecovery={cloudRecovery} mode="unlock" className="mt-2" />}
           {error && (
             <p role="alert" className="mt-2 text-meta text-destructive">
               {error}

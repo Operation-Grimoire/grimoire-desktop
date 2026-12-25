@@ -978,6 +978,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     } ?: JSONObject.NULL)
     .put("hiddenShelvesUnlocked", hiddenShelvesUnlocked)
     .put("hiddenShelfPinConfigured", hiddenShelfPinConfigured)
+    .put("hiddenShelfPinSynced", hiddenShelfPinSynced)
     .put("browseSource", browseSource?.toString() ?: JSONObject.NULL)
     .put("browseMode", browseMode?.name ?: JSONObject.NULL)
     .put("browseModes", JSONArray(browseModes.map { it.name }))

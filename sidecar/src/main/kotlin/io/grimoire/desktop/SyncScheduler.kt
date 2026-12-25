@@ -564,16 +564,18 @@ internal class SyncScheduler(
                 waiting() != null
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                false
+            } catch (failure: Exception) {
+                looking.report(failure)
+                return true
             }
             if (noted) return true
             return try {
                 client.unsent()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                false
+            } catch (failure: Exception) {
+                looking.report(failure)
+                true
             }
         }
 

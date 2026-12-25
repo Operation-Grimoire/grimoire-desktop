@@ -138,6 +138,8 @@ export function cloudStatus(account: CloudAccount, offline: boolean, lang: strin
   if (account.syncStatus !== "off" && account.lastSyncedAt != null && Number.isFinite(account.lastSyncedAt)) {
     return t("cloud.synced", { time: formatDateTime(account.lastSyncedAt, lang) });
   }
+  // Sync succeeded, but local edits are still waiting to go out and no prior clean sync timestamp exists yet.
+  if (account.syncStatus === "synced") return t("cloud.waitingSync");
   return t("cloud.notSyncing");
 }
 

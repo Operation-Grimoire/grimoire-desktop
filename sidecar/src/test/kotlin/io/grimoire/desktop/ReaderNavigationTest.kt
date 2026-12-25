@@ -198,6 +198,19 @@ class ReaderNavigationTest {
                     model.showDownloads()
                     val downloads = model.await { it.view == View.DOWNLOADS && !it.busy }
                     assertNull(downloads.book)
+
+                    // A queued navigation preserves the error from an operation that just failed.
+                    gate[0] = java.util.concurrent.CountDownLatch(1)
+                    gate[1] = java.util.concurrent.CountDownLatch(1)
+                    System.setProperty(NAV_FAIL, "true")
+                    model.openSaved(checkNotNull(library.book(gatedKey)))
+                    model.await { it.view == View.BOOK && !it.busy }
+                    model.refreshBook()
+                    assertTrue(gate[0].await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    model.showSettings()
+                    gate[1].countDown()
+                    val settingsAfterFailure = model.await { it.view == View.SETTINGS && !it.busy }
+                    assertEquals("HTTP 503", settingsAfterFailure.error)
                 } finally {
                     model.close()
                 }
@@ -205,11 +218,13 @@ class ReaderNavigationTest {
         } finally {
             gate[1].countDown()
             System.getProperties().remove(NAV_GATE)
+            System.getProperties().remove(NAV_FAIL)
         }
     }
 }
 
 private const val NAV_GATE = "navigation.test.gate"
+private const val NAV_FAIL = "navigation.test.fail"
 private const val GATED_PKG = "io.grimoire.extension.gatednavfixture"
 
 private fun gatedFixture(directory: Path): Path = sourceFixtureManifest(directory, GATED_PKG, "GatedNavSource", """
@@ -232,6 +247,7 @@ private fun gatedFixture(directory: Path): Path = sourceFixtureManifest(director
                 gate[0].countDown();
                 try { gate[1].await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
             }
+            if ("true".equals(System.getProperty("$NAV_FAIL"))) throw new IllegalStateException("HTTP 503");
             return novel;
         }
         public Object getChapterList(Novel novel, Continuation<? super List<Chapter>> completion) {

@@ -145,6 +145,9 @@ internal class HiddenShelfLock(
 
     fun configured(): Boolean = library.hiddenShelfPin() != null
 
+    /** True when the configured local PIN is in the synced format (not a legacy local-only or 9–12 digit PIN). */
+    fun isSyncedFormat(): Boolean = LocalPin.decode(library.hiddenShelfPin()) is LocalPin.Synced
+
     /** Sets the first PIN, 4 to 8 digits. Throws when there already is one. */
     suspend fun create(pin: String) {
         val hash = derive { HiddenPin.create(pin, random) }

@@ -53,7 +53,8 @@ test("active section omits aria-current and keeps hover styling when in a sub-vi
   assert.doesNotMatch(topLevel, /\bhover:bg-selected\b/);
 
   const subView = renderLibraryBtn(true);
-  assert.doesNotMatch(subView, /aria-current=/);
+  assert.doesNotMatch(subView, /aria-current="page"/);
+  assert.match(subView, /aria-current="true"/);
   assert.match(subView, /\bbg-highlight\b/);
   assert.match(subView, /\bhover:bg-selected\b/);
 });

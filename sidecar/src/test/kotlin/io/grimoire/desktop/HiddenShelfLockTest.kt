@@ -616,6 +616,28 @@ class HiddenShelfLockTest {
         }
     }
 
+    @Test fun legacyPinReportsNotSyncedUntilUpgradedOrCreatedInSyncedFormat() = runBlocking {
+        val library = LocalLibrary(temp.newFolder().toPath()).also { opened += it }
+        library.storeLegacyHiddenShelfPin("123456789")
+        val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(false))
+        try {
+            assertTrue(model.state.value.hiddenShelfPinConfigured)
+            assertFalse(model.state.value.hiddenShelfPinSynced)
+            // Unlocking a 9-digit legacy PIN keeps it legacy (not synced).
+            model.unlockHiddenShelves("123456789", create = false)
+            val unlocked = withTimeout(10_000) { model.state.first { !it.busy && it.hiddenShelvesUnlocked } }
+            assertFalse(unlocked.hiddenShelfPinSynced)
+            // Changing to a 4–8 digit PIN upgrades it to the synced format.
+            model.changeHiddenShelfPin("2468")
+            val changed = withTimeout(10_000) { model.state.first { !it.busy && it.hiddenShelfPinSynced } }
+            assertTrue(changed.hiddenShelfPinConfigured)
+            assertTrue(changed.hiddenShelfPinSynced)
+            assertTrue(changed.toJson { false }.getBoolean("hiddenShelfPinSynced"))
+        } finally {
+            model.close()
+        }
+    }
+
     private suspend fun view(db: io.grimoire.reading.sync.SyncSql) = SqlSyncStore(object : io.grimoire.reading.sync.SyncSqlDatabase {
         override suspend fun <T> transaction(block: suspend (io.grimoire.reading.sync.SyncSql) -> T): T = block(db)
     }).transaction { hiddenLockView() }

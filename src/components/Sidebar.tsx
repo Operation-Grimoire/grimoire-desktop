@@ -310,7 +310,7 @@ function SidebarItem({
           type="button"
           data-tour={`nav-${tourId}`}
           aria-label={compact ? compactAriaLabel : undefined}
-          aria-current={active && !inSubView ? "page" : undefined}
+          aria-current={active ? (inSubView ? "true" : "page") : undefined}
           onClick={onClick}
           className={cn(
             "group relative flex h-8 w-full shrink-0 items-center rounded-lg text-body transition-colors duration-75",

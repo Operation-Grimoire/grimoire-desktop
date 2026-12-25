@@ -26,7 +26,7 @@ import { FilterChip } from "../components/FilterChip";
 import { FiltersButton } from "../components/FiltersButton";
 import { InfoTip } from "../components/InfoTip";
 import { LibraryUpdateButton } from "../components/LibraryUpdateButton";
-import { PinRecoveryHint, useHiddenShelves } from "../components/HiddenShelves";
+import { canRecoverPinInCloud, PinRecoveryHint, useHiddenShelves } from "../components/HiddenShelves";
 import { ANY_PIN, NEW_PIN } from "../utils/system";
 import { OptionSelect } from "../components/OptionSelect";
 import { PointerMenu } from "../components/PointerMenu";
@@ -1134,7 +1134,10 @@ export function LibraryView({
                       : t("library.enterPinToUnhide", { name: shelfPinPrompt.catName })}
                 </div>
                 {shelfPinPrompt.create && (
-                  <PinRecoveryHint signedIn={Boolean(state.cloud?.email)} mode="create" />
+                  <PinRecoveryHint
+                    cloudRecovery={canRecoverPinInCloud(state.cloud, state.hiddenShelfPinSynced, "create")}
+                    mode="create"
+                  />
                 )}
                 <div className="mt-3 flex flex-col gap-2">
                   <input
@@ -1159,7 +1162,10 @@ export function LibraryView({
                     />
                   )}
                   {!shelfPinPrompt.create && (
-                    <PinRecoveryHint signedIn={Boolean(state.cloud?.email)} mode="unlock" />
+                    <PinRecoveryHint
+                      cloudRecovery={canRecoverPinInCloud(state.cloud, state.hiddenShelfPinSynced, "unlock")}
+                      mode="unlock"
+                    />
                   )}
                   <div className="mt-2 flex items-center justify-end gap-2">
                     <Button

@@ -212,6 +212,7 @@ data class ReaderState(
     val chapterAlerts: List<ChapterAlert> = emptyList(),
     val hiddenShelvesUnlocked: Boolean = false,
     val hiddenShelfPinConfigured: Boolean = false,
+    val hiddenShelfPinSynced: Boolean = false,
     val hasHiddenShelves: Boolean = false,
     /**
      * Novels on locked hidden shelves, for the window to leave out of the browsing history it keeps itself.
@@ -377,6 +378,8 @@ class ReaderModel(
     private var afterCatalogJob: (suspend () -> Unit)? = null
     /** The latest sidebar navigation requested while an operation was busy; runs when it finishes. Guarded by [operationLock]. */
     private var pendingNavigation: (() -> Unit)? = null
+    /** Failure message from an operation whose queued navigation is draining now; kept across the switch. Guarded by [operationLock]. */
+    private var drainingQueuedError: String? = null
     @Volatile private var catalogSourceNames: Map<Long, String> = extensions?.knownSourceNames().orEmpty()
     @Volatile private var syncedSourceNamesCache: Map<Long, String> = library.syncedSourceNames()
     internal var migrationJob: Job? = null
@@ -403,6 +406,7 @@ class ReaderModel(
             readerSettings = library.readerSettings(),
             categories = library.categories(),
             hiddenShelfPinConfigured = library.hiddenShelfPin() != null,
+            hiddenShelfPinSynced = LocalPin.decode(library.hiddenShelfPin()) is LocalPin.Synced,
             updates = library.libraryUpdates(),
             updateIssues = library.updateIssues(),
             lastLibraryUpdate = library.lastLibraryUpdate(),
@@ -560,7 +564,13 @@ class ReaderModel(
         synchronized(publishLock) {
             check(relocks == relocked) { "The hidden categories PIN changed on another device. Enter the new PIN" }
             if (categoryId != null && categoryHidden != null) library.setCategoryHidden(categoryId, categoryHidden)
-            publishCategories { it.copy(hiddenShelvesUnlocked = true, hiddenShelfPinConfigured = true) }
+            publishCategories {
+                it.copy(
+                    hiddenShelvesUnlocked = true,
+                    hiddenShelfPinConfigured = true,
+                    hiddenShelfPinSynced = hiddenLock.isSyncedFormat(),
+                )
+            }
         }
         downloadWorker.wake()
     }
@@ -569,7 +579,7 @@ class ReaderModel(
     fun changeHiddenShelfPin(pin: String) = operate {
         check(state.value.hiddenShelvesUnlocked) { "Unlock hidden categories with your PIN first" }
         hiddenLock.change(pin)
-        publishCategories { it.copy(hiddenShelfPinConfigured = true) }
+        publishCategories { it.copy(hiddenShelfPinConfigured = true, hiddenShelfPinSynced = hiddenLock.isSyncedFormat()) }
     }
 
     /**
@@ -591,12 +601,19 @@ class ReaderModel(
         // Also when nothing is unlocked yet: an unlock checking the replaced PIN must not go through.
         if (relock) synchronized(publishLock) { relocks++ }
         val configured = hiddenLock.configured()
+        val synced = hiddenLock.isSyncedFormat()
         if (relock && state.value.hiddenShelvesUnlocked) {
             if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
-            synchronized(publishLock) { mutable.update { it.copy(hiddenShelvesUnlocked = false, hiddenShelfPinConfigured = configured) } }
+            synchronized(publishLock) {
+                mutable.update {
+                    it.copy(hiddenShelvesUnlocked = false, hiddenShelfPinConfigured = configured, hiddenShelfPinSynced = synced)
+                }
+            }
             interruptHiddenDownload()
-        } else if (state.value.hiddenShelfPinConfigured != configured) {
-            synchronized(publishLock) { mutable.update { it.copy(hiddenShelfPinConfigured = configured) } }
+        } else if (state.value.hiddenShelfPinConfigured != configured || state.value.hiddenShelfPinSynced != synced) {
+            synchronized(publishLock) {
+                mutable.update { it.copy(hiddenShelfPinConfigured = configured, hiddenShelfPinSynced = synced) }
+            }
         }
     }
 
@@ -661,19 +678,17 @@ class ReaderModel(
         return extensionFor(sourceId)?.source?.name
             ?: syncedSourceNamesCache[sourceId]
             ?: catalogSourceNames[sourceId]
-            ?: extensions?.sourceName(sourceId)
     }
 
     /**
      * Best display name for [key]: installed/session source, then the name synced on [key]'s own record,
-     * then extension catalogs/artifacts (or any sibling synced record of that source).
+     * then cached extension catalogs/artifacts (or any sibling synced record of that source).
      */
     internal fun resolveSourceName(key: NovelKey): String? {
         if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) return null
         return extensionFor(key.sourceId)?.source?.name
             ?: library.syncedSourceName(key)
             ?: catalogSourceNames[key.sourceId]
-            ?: extensions?.sourceName(key.sourceId)
             ?: syncedSourceNamesCache[key.sourceId]
     }
 
@@ -1149,7 +1164,10 @@ class ReaderModel(
         synchronized(operationLock) {
             if (closing.get()) return
             if (state.value.busy) {
-                pendingNavigation = { showBrowse(home) }
+                pendingNavigation = {
+                    if (home) showBrowse(home = true)
+                    else if (state.value.view != View.BROWSE) showBrowse(home = false)
+                }
                 return
             }
             pendingNavigation = null
@@ -1558,11 +1576,8 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-            if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.LIBRARY) }
-            }
+            navigate(eager = { it.leaveBook(View.LIBRARY) }) { showSection(View.LIBRARY) }
         }
-        navigate { showSection(View.LIBRARY) }
     }
 
     fun showHistory() {
@@ -1573,11 +1588,8 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-            if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.HISTORY) }
-            }
+            navigate(eager = { it.leaveBook(View.HISTORY) }) { showSection(View.HISTORY) }
         }
-        navigate { showSection(View.HISTORY) }
     }
 
     fun showNovelUpdates() {
@@ -1588,11 +1600,8 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-            if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.NOVEL_UPDATES) }
-            }
+            navigate(eager = { it.leaveBook(View.NOVEL_UPDATES) }) { showSection(View.NOVEL_UPDATES) }
         }
-        navigate { showSection(View.NOVEL_UPDATES) }
     }
 
     /** Opens a NovelUpdates series page, from a novel's page or anywhere else. */
@@ -1610,18 +1619,15 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-            if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.EXTENSIONS) }
-            }
-        }
-        navigate {
-            showSection(View.EXTENSIONS)
-            mutable.update { it.copy(extensionNotice = null) }
-            // A first visit joins an in-flight check so its failures still appear on this screen.
-            if (!state.value.offline && state.value.repositories.any { it.enabled && !it.refreshed }) {
-                try { refreshCatalogs(previous = previous) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { publishExtensions(failure.message) }
+            navigate(eager = { it.leaveBook(View.EXTENSIONS) }) {
+                showSection(View.EXTENSIONS)
+                mutable.update { it.copy(extensionNotice = null) }
+                // A first visit joins an in-flight check so its failures still appear on this screen.
+                if (!state.value.offline && state.value.repositories.any { it.enabled && !it.refreshed }) {
+                    try { refreshCatalogs(previous = previous) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (failure: Exception) { publishExtensions(failure.message) }
+                }
             }
         }
     }
@@ -1635,7 +1641,7 @@ class ReaderModel(
             }
             pendingNavigation = null
             if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.SETTINGS).copy(error = null) }
+                mutable.update { it.leaveBook(View.SETTINGS).copy(error = drainingQueuedError) }
                 return
             }
         }
@@ -2216,11 +2222,8 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-            if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.DOWNLOADS) }
-            }
+            navigate(eager = { it.leaveBook(View.DOWNLOADS) }) { publishView { it.leaveBook(View.DOWNLOADS) } }
         }
-        navigate { publishView { it.leaveBook(View.DOWNLOADS) } }
     }
 
     /** The Downloads screen's open novels; only their chapters are published. */
@@ -2442,11 +2445,8 @@ class ReaderModel(
                 return
             }
             pendingNavigation = null
-            if (state.value.view != View.READER) {
-                mutable.update { it.leaveBook(View.UPDATES) }
-            }
+            navigate(eager = { it.leaveBook(View.UPDATES) }) { showSection(View.UPDATES) }
         }
-        navigate { showSection(View.UPDATES) }
     }
 
     /** Refreshes the whole library, one category, or the [UNCATEGORIZED_ID] novels. Runs beside reading and browsing. */
@@ -2842,7 +2842,7 @@ class ReaderModel(
             val source = extensionFor(key.sourceId)?.source
             val sourceName = current?.sourceName
                 ?: library.syncedSourceName(key)
-                ?: if (source == null) extensions?.sourceName(key.sourceId) else null
+                ?: if (source == null) catalogSourceNames[key.sourceId] else null
             val wholeBook = source is EpubSource
             val supported = hasChapterList(source) || wholeBook
             // Every answer leaves an entry, so the window never waits on one that does not come. A whole
@@ -3982,9 +3982,12 @@ class ReaderModel(
         library.flush()
     }
 
-    private fun navigate(action: suspend () -> Unit) = operate(retireReader = true) {
-        flushStoredPositions(); action()
-    }
+    private fun navigate(action: suspend () -> Unit) = navigate(eager = null, action = action)
+
+    private fun navigate(eager: ((ReaderState) -> ReaderState)?, action: suspend () -> Unit) =
+        operate(retireReader = true, eager = eager) {
+            flushStoredPositions(); action()
+        }
 
     private fun resumeClaimedReader(previous: ReaderCheckpointLoad?) = synchronized(operationLock) {
         if (!closing.get() && previous != null && state.value.checkpointLoad === previous) checkpoints.resume(previous)
@@ -3993,19 +3996,27 @@ class ReaderModel(
     /** Starts [action] again unless another operation (or this one's cleanup) still runs. */
     private fun retryOperation(retireReader: Boolean, action: suspend () -> Unit): Boolean = synchronized(operationLock) {
         if (state.value.busy || closing.get()) return false
-        operate(retireReader, action)
+        operate(retireReader = retireReader, action = action)
         true
     }
 
     /** Internal so tests can drive the failure and retry path without a source. */
-    internal fun operate(retireReader: Boolean = false, action: suspend () -> Unit) {
+    internal fun operate(
+        retireReader: Boolean = false,
+        eager: ((ReaderState) -> ReaderState)? = null,
+        action: suspend () -> Unit,
+    ) {
         synchronized(operationLock) {
             if (state.value.busy || closing.get()) return
             val previous = if (retireReader) state.value.checkpointLoad else null
             if (retireReader) checkpoints.retire()
             // Claim/retirement/job registration are atomic with callbacks and close.
-            mutable.update { it.copy(busy = true, error = null) }
+            mutable.update { current ->
+                val base = if (eager != null && current.view != View.READER) eager(current) else current
+                base.copy(busy = true, error = drainingQueuedError)
+            }
             scope.launch {
+                var failedError: String? = null
                 try { action() }
                 catch (cancelled: CancellationException) { resumeClaimedReader(previous); throw cancelled }
                 catch (fatal: VirtualMachineError) { resumeClaimedReader(previous); throw fatal }
@@ -4014,19 +4025,24 @@ class ReaderModel(
                     resumeClaimedReader(previous)
                     // After Verify in browser, the same action runs again with the new cookies.
                     challenges?.failed(failure) { retryOperation(retireReader, action) }
-                    mutable.update { it.copy(error = failure.message ?: failure.javaClass.simpleName) }
+                    val message = failure.message ?: failure.javaClass.simpleName
+                    failedError = message
+                    mutable.update { it.copy(error = message) }
                 }
                 finally {
-                    val next = synchronized(operationLock) {
+                    synchronized(operationLock) {
                         mutable.update { it.copy(busy = false) }
-                        if (closing.get()) {
+                        val next = if (closing.get()) {
                             pendingNavigation = null
                             null
                         } else {
                             pendingNavigation.also { pendingNavigation = null }
                         }
+                        if (next != null) {
+                            drainingQueuedError = failedError
+                            try { next.invoke() } finally { drainingQueuedError = null }
+                        }
                     }
-                    next?.invoke()
                 }
             }
         }
