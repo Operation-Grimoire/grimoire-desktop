@@ -31,6 +31,8 @@ export interface CloudIntroEligibility {
   isOnLandingScreen: boolean;
   /** User already navigated away from Library during this startup before the dialog appeared. */
   leftLandingBeforeShow: boolean;
+  /** An exclusion already fired after startup settled, deferring this prompt to a future quiet start. */
+  deferredThisSession?: boolean;
   /** App launched quietly without deep links, file arguments, or pending import/repo actions. */
   launchedQuietly: boolean;
   /** Neither Desktop offline mode nor browser navigator.onLine reports offline. */
@@ -60,6 +62,7 @@ export function shouldShowCloudIntro(input: CloudIntroEligibility): boolean {
     !input.welcomeActiveOrShown &&
     input.isOnLandingScreen &&
     !input.leftLandingBeforeShow &&
+    !input.deferredThisSession &&
     input.launchedQuietly &&
     input.online &&
     !input.tourActive &&
@@ -67,6 +70,19 @@ export function shouldShowCloudIntro(input: CloudIntroEligibility): boolean {
     !input.errorVisible &&
     !input.readAloudActive
   );
+}
+
+/**
+ * True once initial startup auth and launch-quietness checks have settled and any exclusion blocks
+ * showing the dialog now. Latching this for the session ensures offline starts, signed-in sessions
+ * that later expire, modals, tours, errors, and read-aloud all wait for a future quiet start
+ * instead of popping up mid-session once a blocker clears.
+ */
+export function shouldDeferCloudIntroSession(
+  input: CloudIntroEligibility,
+  settled: boolean,
+): boolean {
+  return settled && !shouldShowCloudIntro(input);
 }
 
 /** Extracts settled cloud account gating flags from `ReaderState.cloud`. */

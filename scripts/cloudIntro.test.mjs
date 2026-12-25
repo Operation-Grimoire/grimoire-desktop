@@ -13,6 +13,7 @@ import {
   cloudAccountGate,
   hasBlockingOverlay,
   isReadAloudBlocking,
+  shouldDeferCloudIntroSession,
   shouldShowCloudIntro,
 } from "../src/utils/cloudIntroPolicy.ts";
 
@@ -29,6 +30,7 @@ const ELIGIBLE = {
   welcomeActiveOrShown: false,
   isOnLandingScreen: true,
   leftLandingBeforeShow: false,
+  deferredThisSession: false,
   launchedQuietly: true,
   online: true,
   tourActive: false,
@@ -53,6 +55,7 @@ test("shouldShowCloudIntro blocks every gating exclusion without exception", () 
     ["welcome setup open or shown this session", { welcomeActiveOrShown: true }],
     ["not on landing screen (e.g. Reader, Book, Settings)", { isOnLandingScreen: false }],
     ["navigated away from landing before settle", { leftLandingBeforeShow: true }],
+    ["deferred for this session after an earlier blocker", { deferredThisSession: true }],
     ["launched via deep link or file argument", { launchedQuietly: false }],
     ["offline mode or browser offline", { online: false }],
     ["guided tour active or queued", { tourActive: true }],
@@ -62,6 +65,26 @@ test("shouldShowCloudIntro blocks every gating exclusion without exception", () 
   ];
   for (const [label, patch] of blockedCases) {
     assert.equal(shouldShowCloudIntro({ ...ELIGIBLE, ...patch }), false, `expected blocked: ${label}`);
+  }
+});
+
+test("shouldDeferCloudIntroSession latches every blocker once settled without deferring during initial load", () => {
+  // Never defer before startup auth and launch quietness have settled.
+  assert.equal(shouldDeferCloudIntroSession({ ...ELIGIBLE, cloudLoading: true }, false), false);
+  assert.equal(shouldDeferCloudIntroSession({ ...ELIGIBLE, launchedQuietly: false }, false), false);
+  assert.equal(shouldDeferCloudIntroSession(ELIGIBLE, true), false);
+
+  // Once settled, any blocker defers the popup for the rest of this session so clearing it mid-session never pops it up.
+  for (const [label, patch] of [
+    ["started offline", { online: false }],
+    ["started signed in (later expires)", { signedIn: true }],
+    ["started with open modal / shortcuts / preview", { otherModalOpen: true }],
+    ["started with guided tour", { tourActive: true }],
+    ["started with error banner", { errorVisible: true }],
+    ["started with read-aloud active", { readAloudActive: true }],
+    ["session restore failed", { restoreFailed: true }],
+  ]) {
+    assert.equal(shouldDeferCloudIntroSession({ ...ELIGIBLE, ...patch }, true), true, `expected defer: ${label}`);
   }
 });
 
@@ -136,6 +159,8 @@ test("AppShell wires quiet-launch gating, shown-on-mount persistence, Escape/bac
   assert.match(app, /invoke<boolean>\("is_quiet_launch"\)/);
   assert.match(app, /listen\("launch-interrupted"/);
   assert.match(app, /setWelcomeShownThisSession\(true\)/);
+  assert.match(app, /shouldDeferCloudIntroSession\(/);
+  assert.match(app, /setCloudIntroDeferred\(true\)/);
   assert.match(app, /state\.view === "LIBRARY"/);
 });
 

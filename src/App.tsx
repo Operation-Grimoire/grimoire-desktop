@@ -36,6 +36,7 @@ import {
   cloudAccountGate,
   hasBlockingOverlay,
   isReadAloudBlocking,
+  shouldDeferCloudIntroSession,
   shouldShowCloudIntro,
 } from "./utils/cloudIntroPolicy";
 import { useI18n } from "./i18n";
@@ -94,6 +95,7 @@ function AppShell() {
   const [tourActive, setTourActive] = useState(false);
   const [welcomeShownThisSession, setWelcomeShownThisSession] = useState(false);
   const [leftLandingBeforeShow, setLeftLandingBeforeShow] = useState(false);
+  const [cloudIntroDeferred, setCloudIntroDeferred] = useState(false);
   const [blockingOverlayOpen, setBlockingOverlayOpen] = useState(false);
   const [cloudIntroVisible, setCloudIntroVisible] = useState(false);
   const [cloudIntroSignIn, setCloudIntroSignIn] = useState<
@@ -809,7 +811,11 @@ function AppShell() {
 
   // Watch DOM overlays across all platforms while the one-time Cloud intro is still pending.
   const watchCloudIntroOverlays =
-    ready && !cloudIntroVisible && !desktopPrefs.cloudIntroSeen && !cloudIntroDecidedRef.current;
+    ready &&
+    !cloudIntroVisible &&
+    !cloudIntroDeferred &&
+    !desktopPrefs.cloudIntroSeen &&
+    !cloudIntroDecidedRef.current;
   useEffect(() => {
     if (!watchCloudIntroOverlays || typeof MutationObserver === "undefined") {
       setBlockingOverlayOpen(false);
@@ -843,34 +849,55 @@ function AppShell() {
   const cloudIntroErrorVisible = Boolean(
     fatalError || engineExited || restarting || activeError || state?.browserChallenge,
   );
-  const cloudIntroEligible = Boolean(
-    state &&
-      shouldShowCloudIntro({
+  const cloudIntroInput = state
+    ? {
         ...cloudAccountGate(state.cloud),
         alreadySeen: desktopPrefs.cloudIntroSeen,
         welcomeActiveOrShown: welcomeModalOpen || welcomeShownThisSession,
         isOnLandingScreen: state.view === "LIBRARY",
         leftLandingBeforeShow,
+        deferredThisSession: cloudIntroDeferred,
         launchedQuietly: quietLaunch === true && settingsSectionRequest === null,
         online: !state.offline && navigatorOnline,
         tourActive,
         otherModalOpen,
         errorVisible: cloudIntroErrorVisible,
         readAloudActive: isReadAloudBlocking(readAloudSnap?.phase),
-      }),
+      }
+    : null;
+  const cloudIntroSettled = Boolean(
+    state && quietLaunch !== null && state.cloud !== undefined && !state.cloud.loading,
   );
+  const cloudIntroEligible = Boolean(cloudIntroInput && shouldShowCloudIntro(cloudIntroInput));
+  const cloudIntroShouldDefer = Boolean(
+    cloudIntroInput && shouldDeferCloudIntroSession(cloudIntroInput, cloudIntroSettled),
+  );
+
+  // Once startup launch/auth has settled, any exclusion latches deferral for the rest of this
+  // session (without consuming `cloudIntroSeen`) so the dialog waits for a future quiet start.
+  useEffect(() => {
+    if (cloudIntroVisible || cloudIntroDeferred || cloudIntroDecidedRef.current) return;
+    if (cloudIntroShouldDefer) {
+      cloudIntroDecidedRef.current = true;
+      setCloudIntroDeferred(true);
+    }
+  }, [cloudIntroShouldDefer, cloudIntroDeferred, cloudIntroVisible]);
 
   // Settle quietly on Library before presenting the one-time Cloud intro dialog.
   useEffect(() => {
-    if (cloudIntroVisible || cloudIntroDecidedRef.current || !cloudIntroEligible) return;
+    if (cloudIntroVisible || cloudIntroDeferred || cloudIntroDecidedRef.current || !cloudIntroEligible) return;
     const timer = window.setTimeout(() => {
       if (cloudIntroDecidedRef.current) return;
-      if (hasBlockingOverlay(document)) return;
+      if (hasBlockingOverlay(document)) {
+        cloudIntroDecidedRef.current = true;
+        setCloudIntroDeferred(true);
+        return;
+      }
       cloudIntroDecidedRef.current = true;
       setCloudIntroVisible(true);
     }, CLOUD_INTRO_SETTLE_MS);
     return () => window.clearTimeout(timer);
-  }, [cloudIntroEligible, cloudIntroVisible]);
+  }, [cloudIntroEligible, cloudIntroDeferred, cloudIntroVisible]);
 
   // If the account becomes signed in while the dialog is still open, close it immediately.
   useEffect(() => {

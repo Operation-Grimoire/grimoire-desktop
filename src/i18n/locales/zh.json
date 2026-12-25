@@ -478,7 +478,7 @@
   "cloud.introTitle": "从上次读到的地方继续",
   "cloud.introSubtitle": "Grimoire Cloud 让你的阅读进度在所有设备上保持同步。",
   "cloud.introBenefitPlace": "阅读位置和已读章节随你跨设备同步",
-  "cloud.introBenefitLibrary": "书架、分类与评分保持一致",
+  "cloud.introBenefitLibrary": "书库、分类与评分保持一致",
   "cloud.introBenefitLocker": "将导入的 EPUB 和 TXT 书籍存放在 Book Locker 中",
   "cloud.introNotNow": "暂不",
   "cloud.introFindLater": "随时可在「{settings} › {account}」中找到",
