@@ -5,8 +5,22 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type { RepositoryDraft } from "./utils/repository";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AlertCircle, X } from "lucide-react";
-import type { ReaderState, ViewName } from "./api/types";
-import { getInitialState, onRpcError, restartSidecar, rpc, setCloseToTray, subscribeDaemon } from "./api/client";
+import type { ReaderState, StartupPhase, ViewName } from "./api/types";
+import {
+  getInitialState,
+  onRpcError,
+  openDataFolder,
+  restartSidecar,
+  rpc,
+  setCloseToTray,
+  subscribeDaemon,
+} from "./api/client";
+import {
+  connectDaemonStartup,
+  formatStartupTechnicalDetails,
+  STARTUP_SLOW_MS,
+  STARTUP_TIMEOUT_MS,
+} from "./utils/daemonStartup";
 import { useAppUpdate } from "./api/appUpdate";
 import { useChapterAlerts } from "./api/chapterAlerts";
 import {
@@ -151,6 +165,11 @@ function AppShell() {
   const [startupError, setStartupError] = useState<string | null>(null);
   const [engineExited, setEngineExited] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<string | null>(null);
+  const [startupPhase, setStartupPhase] = useState<StartupPhase>("spawning");
+  const [stderrTail, setStderrTail] = useState<string[]>([]);
+  const [startupSlow, setStartupSlow] = useState(false);
+  const [startupTimedOut, setStartupTimedOut] = useState(false);
+  const [startupAttempt, setStartupAttempt] = useState(0);
   const [restarting, setRestarting] = useState(false);
   const [rpcError, setRpcError] = useState<string | null>(null);
   const untakenError = useUntakenError(state?.error ?? null);
@@ -473,28 +492,36 @@ function AppShell() {
   }, [currentView, engineBusy, desktopPrefs.showNovelUpdates]);
 
   // Connect to the JVM sidecar through Tauri IPC.
+  // Listener registration completes before `getInitialState()` so early state/exit events cannot be dropped.
   useEffect(() => {
-    let active = true;
-    const unsubPromise = subscribeDaemon(
-      (info) => {
-        if (!active) return;
+    return connectDaemonStartup({
+      subscribeDaemon,
+      getInitialState,
+      onReady: (info) => {
         const gen = info.generation ?? 0;
         if (gen > 0 && gen < generationRef.current) return;
         if (gen > generationRef.current) generationRef.current = gen;
         setCoverBaseUrl(info.coverBaseUrl);
+        setStartupPhase("waiting_initial_state");
         setStartupError(null);
         setEngineExited(null);
         setErrorDetails(null);
+        setStartupTimedOut(false);
         setRestarting(false);
       },
-      (nextState) => {
-        if (active) setState(nextState);
+      onState: (nextState) => {
+        setState(nextState);
+        setStartupPhase("running");
+        setStartupSlow(false);
+        setStartupTimedOut(false);
+        setRestarting(false);
       },
-      (info) => {
-        if (!active) return;
+      onExited: (info) => {
         const gen = info.generation ?? 0;
         if (gen > 0 && gen < generationRef.current) return;
         if (gen > generationRef.current) generationRef.current = gen;
+        setStartupPhase("exited");
+        setStartupTimedOut(false);
         setRestarting(false);
         setErrorDetails(info.details ?? null);
         if (!info.wasReady) {
@@ -503,29 +530,83 @@ function AppShell() {
           setEngineExited(info.message);
         }
       },
-    );
-
-    getInitialState()
-      .then((snap) => {
-        if (!active) return;
+      onTimeout: (info) => {
+        const gen = info.generation ?? 0;
+        if (gen > 0 && gen < generationRef.current) return;
+        if (gen > generationRef.current) generationRef.current = gen;
+        if (stateRef.current) return;
+        setStartupPhase(info.phase ?? "timed_out");
+        if (info.stderrTail) setStderrTail(info.stderrTail);
+        if (info.details) setErrorDetails(info.details);
+        setStartupSlow(true);
+        setStartupTimedOut(true);
+        setRestarting(false);
+      },
+      onSnapshot: (snap) => {
         const snapGen = typeof snap.generation === "number" ? snap.generation : 0;
         if (snapGen > 0 && snapGen < generationRef.current) return;
         if (snapGen > generationRef.current) generationRef.current = snapGen;
         if (snap.coverBaseUrl) setCoverBaseUrl(snap.coverBaseUrl);
-        if (snap.state) setState(snap.state);
+        if (snap.startupPhase) setStartupPhase(snap.startupPhase);
+        if (snap.stderrTail) setStderrTail(snap.stderrTail);
+        if (snap.state) {
+          setState(snap.state);
+          setStartupSlow(false);
+          setStartupTimedOut(false);
+          setRestarting(false);
+        }
         if (snap.startupError) setStartupError(snap.startupError);
         if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
         if (snap.errorDetails) setErrorDetails(snap.errorDetails);
-      })
-      .catch((err) => {
-        if (active) setStartupError(String(err));
-      });
+        if (snap.startupPhase === "timed_out" && !snap.state && !snap.startupError) {
+          setStartupSlow(true);
+          setStartupTimedOut(true);
+          setRestarting(false);
+        }
+      },
+      onError: (err) => {
+        setStartupError(String(err));
+      },
+    });
+  }, []);
 
+  // Watchdog while waiting for the first engine state:
+  // 0-10s stays on the clean splash, 10s reveals recovery actions, 30s moves to the timeout screen.
+  useEffect(() => {
+    if (state || startupError || engineExited || startupTimedOut) return;
+    let active = true;
+    const slowTimer = window.setTimeout(() => {
+      if (active) setStartupSlow(true);
+    }, STARTUP_SLOW_MS);
+    const timeoutTimer = window.setTimeout(() => {
+      if (!active) return;
+      setStartupSlow(true);
+      setStartupTimedOut(true);
+      setRestarting(false);
+      void getInitialState()
+        .then((snap) => {
+          if (!active) return;
+          if (snap.state) {
+            setState(snap.state);
+            setStartupPhase("running");
+            setStartupSlow(false);
+            setStartupTimedOut(false);
+            return;
+          }
+          if (snap.startupPhase) setStartupPhase(snap.startupPhase);
+          if (snap.stderrTail) setStderrTail(snap.stderrTail);
+          if (snap.errorDetails) setErrorDetails(snap.errorDetails);
+          if (snap.startupError) setStartupError(snap.startupError);
+          if (snap.exited && snap.exitError) setEngineExited(snap.exitError);
+        })
+        .catch(() => {});
+    }, STARTUP_TIMEOUT_MS);
     return () => {
       active = false;
-      unsubPromise.then((fn) => fn()).catch(() => {});
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(timeoutTimer);
     };
-  }, []);
+  }, [state, startupError, engineExited, startupTimedOut, startupAttempt]);
 
   // Until the engine answers, the window keeps the theme it had last time.
   const [startupTheme] = useState(readStartupTheme);
@@ -727,18 +808,33 @@ function AppShell() {
     if (restarting) return;
     setRestarting(true);
     setRpcError(null);
-    // Keep the recovery banner/screen visible until daemon://ready arrives.
+    // Keep the mid-session recovery banner visible until daemon://ready arrives.
     try {
       await restartSidecar();
+      if (!stateRef.current) {
+        setRestarting(false);
+        setStartupError(null);
+        setEngineExited(null);
+        setErrorDetails(null);
+        setStderrTail([]);
+        setStartupPhase("spawning");
+        setStartupSlow(false);
+        setStartupTimedOut(false);
+        setStartupAttempt((n) => n + 1);
+      }
     } catch (err) {
       setRestarting(false);
       const message = err instanceof Error ? err.message : String(err);
-      if (state) {
+      if (stateRef.current) {
         setEngineExited(message);
       } else {
         setStartupError(message);
       }
     }
+  };
+
+  const handleOpenDataFolder = () => {
+    void openDataFolder().catch(() => {});
   };
 
   // Track browser online/offline changes for one-time Cloud intro gating and sync reconnect wakeup.
@@ -970,18 +1066,29 @@ function AppShell() {
 
   const windowBorderClass = platform === "macos" ? "" : "border border-border";
 
-  if (fatalError) {
+  const startupFailureMessage = fatalError || (!state && startupTimedOut ? t("engine.startTimedOut") : null);
+  const startupFailureDetails =
+    !fatalError && startupTimedOut
+      ? formatStartupTechnicalDetails(startupPhase, errorDetails, stderrTail)
+      : errorDetails;
+
+  if (startupFailureMessage) {
     return (
       <div className={`flex h-full flex-col bg-background ${windowBorderClass}`}>
         <WindowDragBar />
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <AppLogo size="lg" className="mb-4" />
           <h1 className="text-title font-semibold text-foreground">{t("engine.couldNotStart")}</h1>
-          <p className="mt-1 max-w-[480px] text-body text-muted-foreground select-text">{fatalError}</p>
-          {errorDetails && <TechnicalDetails text={errorDetails} />}
-          <Button variant="primary" className="mt-4" disabled={restarting} onClick={handleRestartEngine}>
-            {restarting ? t("engine.restarting") : t("common.tryAgain")}
-          </Button>
+          <p className="mt-1 max-w-[480px] text-body text-muted-foreground select-text">{startupFailureMessage}</p>
+          {startupFailureDetails && <TechnicalDetails text={startupFailureDetails} />}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <Button variant="primary" disabled={restarting} onClick={handleRestartEngine}>
+              {restarting ? t("engine.restarting") : t("common.tryAgain")}
+            </Button>
+            <Button variant="secondary" onClick={handleOpenDataFolder}>
+              {t("engine.openDataFolder")}
+            </Button>
+          </div>
           {appUpdate.availableVersion && (
             <div className="mt-3 flex flex-col items-center gap-2">
               <AppUpdateButton update={appUpdate} variant="pill" />
@@ -1003,10 +1110,20 @@ function AppShell() {
         <WindowDragBar />
         <div
           {...windowDragProps}
-          className="flex flex-1 flex-col items-center justify-center text-muted-foreground"
+          className="flex flex-1 flex-col items-center justify-center p-8 text-center text-muted-foreground"
         >
           <AppLogo size="lg" className="mb-4" />
-          <div className="text-body">{t("engine.starting")}</div>
+          <div className="text-body">{startupSlow ? t("engine.startingSlow") : t("engine.starting")}</div>
+          {startupSlow && (
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <Button variant="primary" disabled={restarting} onClick={handleRestartEngine}>
+                {restarting ? t("engine.restarting") : t("common.tryAgain")}
+              </Button>
+              <Button variant="secondary" onClick={handleOpenDataFolder}>
+                {t("engine.openDataFolder")}
+              </Button>
+            </div>
+          )}
         </div>
       </div>
     );

@@ -744,28 +744,34 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * order; the others lose theirs. Returns how many books changed. A file that could not be read just now is
      * tried again at the next start.
      */
-    @Synchronized internal fun resplitTxtBooks(
+    internal fun resplitTxtBooks(
         /** Takes the kind of a failure, never a title or a path. */
         log: (String) -> Unit = { System.err.println("Reading a TXT book again failed ($it)") },
         parse: (Path, String) -> ImportedBook = { file, name -> parseLocalBook(file, name) },
     ): Int {
-        if (setting(TXT_SPLIT) == TXT_SPLIT_VERSION) return 0
-        if (pendingPositions.isNotEmpty()) flush()
-        val urls = db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'txt:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
-            it.getString(1)
+        val (urls, splitBefore) = synchronized(this) {
+            if (closed || setting(TXT_SPLIT) == TXT_SPLIT_VERSION) return 0
+            if (pendingPositions.isNotEmpty()) flush()
+            val list = db.query("SELECT novel_url FROM books WHERE source_id=? AND novel_url GLOB 'txt:sha256:*'", ANDROID_LOCAL_SOURCE_ID) {
+                it.getString(1)
+            }
+            // Then the split is the parser's, and only the name of the text before the first heading may be another:
+            // a download from the Book Locker takes it from the cloud's file name.
+            list to (setting(TXT_SPLIT) != null)
         }
-        // Then the split is the parser's, and only the name of the text before the first heading may be another:
-        // a download from the Book Locker takes it from the cloud's file name.
-        val splitBefore = setting(TXT_SPLIT) != null
         var changed = 0
         var left = false
         for (url in urls) {
             val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
-            val stored = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: continue
-            val original = importedOriginal(key) ?: continue
-            // The file is stored by its hash; a TXT book's title is its file's name, which names the text before the first heading.
+            val (title, original) = synchronized(this) {
+                if (closed) return changed
+                val book = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: return@synchronized null
+                val file = importedOriginal(key) ?: return@synchronized null
+                book.novel.title to file
+            } ?: continue
+            // Parse outside the library monitor so large TXT books never stall UI reads or initial state emission.
             val imported = try {
-                parse(original, "${stored.novel.title}.txt").also { require(it.novel.url == url) { "The kept file is not the one that was imported" } }
+                parse(original, "$title.txt").also { require(it.novel.url == url) { "The kept file is not the one that was imported" } }
             } catch (failure: Exception) {
                 log(failure.javaClass.simpleName)
                 // It may be readable the next time. Anything else is wrong with the file itself.
@@ -774,27 +780,33 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
             val chapters = imported.chapterList()
             val named = if (splitBefore) 1 else 0
-            if (stored.chapters.map { it.url } == chapters.map { it.url } &&
-                stored.chapters.drop(named).map { it.name } == chapters.drop(named).map { it.name }) {
-                if (write { putChangedContent(key, imported) }) changed++
-                continue
+            val updated = synchronized(this) {
+                if (closed) return changed
+                val stored = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: return@synchronized false
+                if (stored.chapters.map { it.url } == chapters.map { it.url } &&
+                    stored.chapters.drop(named).map { it.name } == chapters.drop(named).map { it.name }) {
+                    return@synchronized write { putChangedContent(key, imported) }
+                }
+                // In order: each old chapter takes the next new chapter with its title.
+                val moved = HashMap<String, String>()
+                var next = 0
+                for (old in stored.chapters) {
+                    val match = (next until chapters.size).firstOrNull { chapters[it].name == old.name } ?: continue
+                    moved[old.url] = chapters[match].url
+                    next = match + 1
+                }
+                write(invalidatesPositionEligibility = true) {
+                    db.rekeyBook(key, key) { moved[it] }
+                    putChangedContent(key, imported)
+                    book(key)?.let { db.putBook(it.copy(chapters = chapters)) }
+                }
+                true
             }
-            // In order: each old chapter takes the next new chapter with its title.
-            val moved = HashMap<String, String>()
-            var next = 0
-            for (old in stored.chapters) {
-                val match = (next until chapters.size).firstOrNull { chapters[it].name == old.name } ?: continue
-                moved[old.url] = chapters[match].url
-                next = match + 1
-            }
-            write(invalidatesPositionEligibility = true) {
-                db.rekeyBook(key, key) { moved[it] }
-                putChangedContent(key, imported)
-                book(key)?.let { db.putBook(it.copy(chapters = chapters)) }
-            }
-            changed++
+            if (updated) changed++
         }
-        if (!left) write { setSetting(TXT_SPLIT, TXT_SPLIT_VERSION) }
+        if (!left) synchronized(this) {
+            if (!closed) write { setSetting(TXT_SPLIT, TXT_SPLIT_VERSION) }
+        }
         return changed
     }
 

@@ -43,6 +43,7 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.system.exitProcess
 
 /**
  * Headless JVM sidecar daemon for Grimoire Desktop (Tauri v2).
@@ -62,15 +63,31 @@ fun main(args: Array<String>) {
     val rpcOut = PrintStream(FileOutputStream(FileDescriptor.out), false, StandardCharsets.UTF_8)
     System.setOut(System.err)
 
-    require(args.size % 2 == 0) { "Use --extension MANIFEST --data DIRECTORY --app-version VERSION" }
-    val options = args.toList().chunked(2).associate { it[0] to it[1] }
-    require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
+    try {
+        require(args.size % 2 == 0) { "Use --extension MANIFEST --data DIRECTORY --app-version VERSION" }
+        val options = args.toList().chunked(2).associate { it[0] to it[1] }
+        require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
 
-    val account = cloudSessionAccount(options["--data"]?.let(Paths::get))
-    val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
-    runDaemon(options, reader::readLine, { rpcOut.println(it); rpcOut.flush() },
-        cloudSessionStore(account),
-        cloudSessionStore(account, service = "io.grimoire.desktop.elevenlabs", label = "Grimoire ElevenLabs"))
+        val account = cloudSessionAccount(options["--data"]?.let(Paths::get))
+        val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
+        runDaemon(
+            options,
+            reader::readLine,
+            { rpcOut.println(it); rpcOut.flush() },
+            cloudSessionStore(account),
+            cloudSessionStore(account, service = "io.grimoire.desktop.elevenlabs", label = "Grimoire ElevenLabs"),
+            onFatal = {
+                System.err.flush()
+                exitProcess(1)
+            },
+        )
+        // Ensure no stray non-daemon thread from a library or extension keeps the JVM alive after clean shutdown.
+        exitProcess(0)
+    } catch (failure: Throwable) {
+        System.err.println(formatRedactedJvmFailure(failure))
+        System.err.flush()
+        exitProcess(1)
+    }
 }
 
 internal fun runDaemon(
@@ -82,6 +99,11 @@ internal fun runDaemon(
     githubCredentials: CloudSessionStore = githubStore(options["--data"]?.let(Paths::get)),
     cookieKeys: CloudSessionStore = sourceCookieKeyStore(options["--data"]?.let(Paths::get)),
     installProcessHooks: Boolean = true,
+    stderr: PrintStream = System.err,
+    onFatal: (Throwable) -> Unit = {},
+    afterCoverProxyStarted: () -> Unit = {},
+    stateTransformer: (JSONObject) -> JSONObject = { it },
+    resplitTxt: (LocalLibrary) -> Int = { it.resplitTxtBooks() },
 ) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
         System.getenv("APPDATA") ?: System.getProperty("user.home"),
@@ -95,132 +117,209 @@ internal fun runDaemon(
     val daemonScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val diagnostics = Diagnostics(data, HostRuntime.aptabaseKey, options["--app-version"] ?: "dev", online = networkEnabled::get)
     if (installProcessHooks) diagnostics.install()
-    val github = GitHubDevice(daemonScope, githubCredentials, networkEnabled::get)
-    // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
-    val cookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME), cookieKeys)
-    val platform = DesktopHttpPlatform(networkEnabled, cookieStore)
-    if (installProcessHooks) SourceNetwork.install(platform)
 
-    // The HTTP endpoint answers any local caller, so only the engine's own chapter-image caching uses source cookies.
-    val coverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar, platform::userAgent)
-    val coverBaseUrl = coverProxy.start()
+    var cookieStore: DesktopCookieStore? = null
+    var coverProxy: CoverProxyServer? = null
+    var library: LocalLibrary? = null
+    var model: ReaderModel? = null
+    var nudgeConnector: OkHttpNudgeConnector? = null
+    var speech: ElevenLabs? = null
+    var positionFlushes: Channel<Unit>? = null
+    var flushJob: Job? = null
+    var cloudJob: Job? = null
+    var stateJob: Job? = null
+    var rewrapJob: Job? = null
+    var syncJob: Job? = null
+    var suspendsJob: Job? = null
+    var openedJob: Job? = null
+    var leftJob: Job? = null
+    var stopSyncFn: (() -> Unit)? = null
+    val cleanedUp = AtomicBoolean(false)
 
-    // An app that was just closed still sends its last changes: opened again at once, this one waits for it to let go.
-    val library = LocalLibrary(data, leaseWait = LIBRARY_WAIT_MS) {}
-    // What an import or a download from the Book Locker left half written.
-    runCatching { library.sweepOriginals() }.onFailure { System.err.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
-    // Before sync starts, so no read state goes out under an old TXT split.
-    runCatching { library.resplitTxtBooks() }.onFailure { System.err.println("Splitting TXT books again failed (${it.javaClass.simpleName})") }
-    val verification = ShelfVerification(data.resolve("biometric"), library::hiddenShelfPin)
-    val extensions = ExtensionManager(library, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
-    val model = desktopReaderModel(library, hostApi, networkEnabled, extensions, startScheduler = true,
-        cacheImages = coverProxy::cacheChapterImages, cachedImage = coverProxy::cachedEpubImage,
-        removeImages = coverProxy::removeImages,
-        challenges = platform.challenges)
-    // Biometric unlock follows the PIN here when it is re-hashed or replaced, and goes when it is removed.
-    model.hiddenLock.pinChanged = verification::rebind
-    options["--extension"]?.let { model.load(Paths.get(it)) }
-
-    val writeLock = Any()
-    fun emit(json: JSONObject) {
-        synchronized(writeLock) {
-            writeLine(json.toString())
+    fun cleanup() {
+        if (!cleanedUp.compareAndSet(false, true)) return
+        runCatching { speech?.close() }
+        runCatching { positionFlushes?.close() }
+        flushJob?.cancel()
+        stateJob?.cancel()
+        openedJob?.cancel()
+        leftJob?.cancel()
+        rewrapJob?.cancel()
+        suspendsJob?.cancel()
+        runCatching { stopSyncFn?.invoke() }
+        runCatching { nudgeConnector?.close() }
+        val activeModel = model
+        if (activeModel != null) {
+            runBlocking { runCatching { activeModel.close() } }
+        } else {
+            runCatching { library?.close() }
         }
+        daemonScope.cancel()
+        runCatching { coverProxy?.stop() }
+        runCatching { cookieStore?.close() }
     }
 
-    val positionFlushes = Channel<Unit>(Channel.CONFLATED)
-    val flushJob = daemonScope.launch {
-        for (signal in positionFlushes) {
-            model.flushPosition()
-        }
-    }
+    try {
+        val github = GitHubDevice(daemonScope, githubCredentials, networkEnabled::get)
+        // The cookie key has a keyring entry of its own, per library folder like the sign-in (GRIMOIRE_DATA_DIR).
+        val activeCookieStore = DesktopCookieStore(data.resolve(DesktopCookieStore.FILE_NAME), cookieKeys)
+        cookieStore = activeCookieStore
+        val platform = DesktopHttpPlatform(networkEnabled, activeCookieStore)
+        if (installProcessHooks) SourceNetwork.install(platform)
 
-    emit(JSONObject()
-        .put("type", "ready")
-        .put("coverBaseUrl", coverBaseUrl)
-        .put("hostApi", hostApi)
-        .put("dataDir", data.toAbsolutePath().toString()))
+        // The HTTP endpoint answers any local caller, so only the engine's own chapter-image caching uses source cookies.
+        // Do not bind or start the non-daemon HTTP-Dispatcher thread until LocalLibrary, extensions, and ReaderModel succeed.
+        val activeCoverProxy = CoverProxyServer(data.resolve("cover-cache"), networkEnabled, platform.cookieJar, platform::userAgent)
+        coverProxy = activeCoverProxy
 
-    val local = syncAccounts(System.getenv())
-    val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
-        // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
-        CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
-            expired = { accountId -> DesktopSyncDatabase(library).leaveAccount(accountId) },
-            signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
-    } else null
-    val nudgeConnector = OkHttpNudgeConnector()
-    val sync = DesktopSync(auth ?: local, library, model, networkEnabled, options["--app-version"] ?: "dev",
-        connector = nudgeConnector)
-    // A local service shows as an account too, so that its sync and Book Locker can be tried in the window.
-    val cloud = when {
-        auth != null -> CloudAccountRpc(auth, sync, library.writes)
-        local is LocalSyncAccount -> CloudAccountRpc(null, sync, library.writes, localSyncIdentity(local))
-        else -> null
-    }
-    val commands = CloudCommands()
-    val cloudJob = daemonScope.launch {
-        auth?.restore()
-        commands.run()
-    }
-    diagnostics.track(Usage.APP_OPENED)
-    var reading = false
-    var lastStatePayload: String? = null
-    val stateJob = daemonScope.launch {
-        // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
-        val snapshots = combine(model.state, platform.challenges.state, model.novelUpdates.state, cookieStore.sessionDomains) { state, challenge, nu, _ ->
-            Triple(state, challenge, nu)
-        }
-        combine(snapshots, cloud?.state ?: flowOf(null), ::Pair).collectLatest { (snapshot, account) ->
-            val (state, challenge, nu) = snapshot
-            val client = model.clientState(state)
-            if (!reading && client.view == View.READER && client.historyRecording) diagnostics.track(Usage.READER_OPENED)
-            reading = client.view == View.READER
-            val json = client.toJson(cookieStore::hasSessionCookies).put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
-                .put("novelUpdates", nu.toJson(client.lockedNovels))
-                .put("cloud", account)
-            val payload = JSONObject().put("type", "state").put("state", json).toString()
-            if (payload != lastStatePayload) {
-                lastStatePayload = payload
-                synchronized(writeLock) {
-                    writeLine(payload)
-                }
+        // An app that was just closed still sends its last changes: opened again at once, this one waits for it to let go.
+        val activeLibrary = LocalLibrary(data, leaseWait = LIBRARY_WAIT_MS) {}
+        library = activeLibrary
+        // What an import or a download from the Book Locker left half written.
+        runCatching { activeLibrary.sweepOriginals() }.onFailure { stderr.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
+        val verification = ShelfVerification(data.resolve("biometric"), activeLibrary::hiddenShelfPin)
+        val extensions = ExtensionManager(activeLibrary, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
+        val activeModel = desktopReaderModel(
+            activeLibrary, hostApi, networkEnabled, extensions, startScheduler = true,
+            cacheImages = activeCoverProxy::cacheChapterImages, cachedImage = activeCoverProxy::cachedEpubImage,
+            removeImages = activeCoverProxy::removeImages,
+            challenges = platform.challenges,
+        )
+        model = activeModel
+        // Biometric unlock follows the PIN here when it is re-hashed or replaced, and goes when it is removed.
+        activeModel.hiddenLock.pinChanged = verification::rebind
+        options["--extension"]?.let { activeModel.load(Paths.get(it)) }
+
+        val coverBaseUrl = activeCoverProxy.start()
+        afterCoverProxyStarted()
+
+        val writeLock = Any()
+        fun emit(json: JSONObject) {
+            synchronized(writeLock) {
+                writeLine(json.toString())
             }
         }
-    }
 
-    // Reads every imported EPUB again, once: too long to hold up the start.
-    val rewrapJob = daemonScope.launch {
-        runCatching { library.rewrapEpubBooks { openChapter(model.state.value)?.novel } }
-            .onFailure { System.err.println("Reading EPUBs again failed (${it.javaClass.simpleName})") }
-    }
-    val syncJob = daemonScope.launch { sync.run() }
-    // A wake from sleep that the shell could not report: the nudge socket is likely dead.
-    val suspendsJob = daemonScope.launch { watchSuspends(sync::woke) }
-    // Opening a novel of the library takes what other devices read of it. The scheduler keeps it from syncing too often.
-    val openedJob = daemonScope.launch { watchOpenedNovels(model.state, OPENED_SETTLE_MS, sync::opened) }
-    // Leaving a chapter sends how far it was read at once. Incognito pauses history, so it hurries nothing either.
-    val leftJob = daemonScope.launch {
-        watchLeftChapters(model.state) {
-            model.flushPosition()
-            runCatching { sync.leftChapter() }.onFailure { System.err.println("Leaving a chapter failed (${it.javaClass.simpleName})") }
+        val activePositionFlushes = Channel<Unit>(Channel.CONFLATED)
+        positionFlushes = activePositionFlushes
+        flushJob = daemonScope.launch {
+            for (signal in activePositionFlushes) {
+                activeModel.flushPosition()
+            }
         }
-    }
-    // Saves how far the open chapter was read, then sends what waits, for [DesktopSync.FINISH_MS] at most.
-    suspend fun sendLast() {
-        runCatching { model.flushPosition() }
-        runCatching { sync.finish() }.onFailure { System.err.println("The last sync failed (${it.javaClass.simpleName})") }
-    }
-    // Before the model closes the library. A sync that is cut short loses nothing. The shell waits longer than all of the shutdown takes.
-    fun stopSync() = runBlocking {
-        withTimeoutOrNull(SYNC_SHUTDOWN_MS) {
-            cloudJob.cancel()
-            syncJob.cancelAndJoin()
-            cloudJob.join()
-        }
-    }
 
-    val speech = ElevenLabs(speechStore, networkEnabled::get)
-    try {
+        val local = syncAccounts(System.getenv())
+        val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
+            // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
+            CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
+                expired = { accountId -> DesktopSyncDatabase(activeLibrary).leaveAccount(accountId) },
+                signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
+        } else null
+        val activeNudgeConnector = OkHttpNudgeConnector()
+        nudgeConnector = activeNudgeConnector
+        val sync = DesktopSync(auth ?: local, activeLibrary, activeModel, networkEnabled, options["--app-version"] ?: "dev",
+            connector = activeNudgeConnector)
+        // A local service shows as an account too, so that its sync and Book Locker can be tried in the window.
+        val cloud = when {
+            auth != null -> CloudAccountRpc(auth, sync, activeLibrary.writes)
+            local is LocalSyncAccount -> CloudAccountRpc(null, sync, activeLibrary.writes, localSyncIdentity(local))
+            else -> null
+        }
+        val commands = CloudCommands()
+        val activeSpeech = ElevenLabs(speechStore, networkEnabled::get)
+        speech = activeSpeech
+
+        // Only emit "ready" once every synchronous startup dependency has initialized cleanly.
+        emit(JSONObject()
+            .put("type", "ready")
+            .put("coverBaseUrl", coverBaseUrl)
+            .put("hostApi", hostApi)
+            .put("dataDir", data.toAbsolutePath().toString()))
+
+        cloudJob = daemonScope.launch {
+            auth?.restore()
+            commands.run()
+        }
+        diagnostics.track(Usage.APP_OPENED)
+        var reading = false
+        var lastStatePayload: String? = null
+        val firstStateEmitted = CompletableDeferred<Unit>()
+        stateJob = daemonScope.launch {
+            try {
+                // Session domains are only a trigger: clearing or importing cookies republishes each source's signed-in mark.
+                val snapshots = combine(activeModel.state, platform.challenges.state, activeModel.novelUpdates.state, activeCookieStore.sessionDomains) { state, challenge, nu, _ ->
+                    Triple(state, challenge, nu)
+                }
+                combine(snapshots, cloud?.state ?: flowOf(null), ::Pair).collectLatest { (snapshot, account) ->
+                    val (state, challenge, nu) = snapshot
+                    val client = activeModel.clientState(state)
+                    if (!reading && client.view == View.READER && client.historyRecording) diagnostics.track(Usage.READER_OPENED)
+                    reading = client.view == View.READER
+                    val json = stateTransformer(
+                        client.toJson(activeCookieStore::hasSessionCookies)
+                            .put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
+                            .put("novelUpdates", nu.toJson(client.lockedNovels))
+                            .put("cloud", account),
+                    )
+                    val payload = JSONObject().put("type", "state").put("state", json).toString()
+                    if (payload != lastStatePayload) {
+                        lastStatePayload = payload
+                        synchronized(writeLock) {
+                            writeLine(payload)
+                        }
+                        firstStateEmitted.complete(Unit)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                runCatching { diagnostics.recordJvmCrash(failure) }
+                stderr.println(formatRedactedJvmFailure(failure))
+                stderr.flush()
+                cleanup()
+                onFatal(failure)
+            }
+        }
+
+        // Reads every imported EPUB again, once: too long to hold up the start.
+        rewrapJob = daemonScope.launch {
+            firstStateEmitted.await()
+            runCatching { activeLibrary.rewrapEpubBooks { openChapter(activeModel.state.value)?.novel } }
+                .onFailure { stderr.println("Reading EPUBs again failed (${it.javaClass.simpleName})") }
+        }
+        syncJob = daemonScope.launch {
+            firstStateEmitted.await()
+            // Before sync starts, so no read state goes out under an old TXT split, without blocking startup.
+            runCatching { resplitTxt(activeLibrary) }
+                .onFailure { stderr.println("Splitting TXT books again failed (${it.javaClass.simpleName})") }
+            sync.run()
+        }
+        // A wake from sleep that the shell could not report: the nudge socket is likely dead.
+        suspendsJob = daemonScope.launch { watchSuspends(sync::woke) }
+        // Opening a novel of the library takes what other devices read of it. The scheduler keeps it from syncing too often.
+        openedJob = daemonScope.launch { watchOpenedNovels(activeModel.state, OPENED_SETTLE_MS, sync::opened) }
+        // Leaving a chapter sends how far it was read at once. Incognito pauses history, so it hurries nothing either.
+        leftJob = daemonScope.launch {
+            watchLeftChapters(activeModel.state) {
+                activeModel.flushPosition()
+                runCatching { sync.leftChapter() }.onFailure { stderr.println("Leaving a chapter failed (${it.javaClass.simpleName})") }
+            }
+        }
+        // Saves how far the open chapter was read, then sends what waits, for [DesktopSync.FINISH_MS] at most.
+        suspend fun sendLast() {
+            runCatching { activeModel.flushPosition() }
+            runCatching { sync.finish() }.onFailure { stderr.println("The last sync failed (${it.javaClass.simpleName})") }
+        }
+        // Before the model closes the library. A sync that is cut short loses nothing. The shell waits longer than all of the shutdown takes.
+        fun stopSync() = runBlocking {
+            withTimeoutOrNull(SYNC_SHUTDOWN_MS) {
+                cloudJob?.cancel()
+                syncJob?.cancelAndJoin()
+                cloudJob?.join()
+            }
+        }
+        stopSyncFn = ::stopSync
+
         while (true) {
             val line = readLine() ?: break
             if (line.isBlank()) continue
@@ -239,7 +338,7 @@ internal fun runDaemon(
                 if (id != null) emit(response)
             }
             if (method.startsWith("elevenLabs")) {
-                val run = speech.prepare(method, params)
+                val run = activeSpeech.prepare(method, params)
                 daemonScope.launch {
                     val reply = run()
                     result { reply }
@@ -259,14 +358,14 @@ internal fun runDaemon(
                 "biometricStatus", "biometricSet" -> {
                     result {
                         if (method == "biometricSet") {
-                            verification.configure(params.getBoolean("enabled"), model.state.value.hiddenShelvesUnlocked)
+                            verification.configure(params.getBoolean("enabled"), activeModel.state.value.hiddenShelvesUnlocked)
                         }
                         verification.enabled()
                     }
                     continue
                 }
                 "verifiedShelfUnlock" -> {
-                    result { model.verifiedShelfUnlock(verification, params.getString("challenge")); null }
+                    result { activeModel.verifiedShelfUnlock(verification, params.getString("challenge")); null }
                     continue
                 }
                 "installExtension" -> diagnostics.track(Usage.EXTENSION_INSTALL_REQUESTED)
@@ -277,7 +376,7 @@ internal fun runDaemon(
             }
 
             if (method == "pageLost") {
-                model.pageLost()
+                activeModel.pageLost()
                 continue
             }
 
@@ -302,7 +401,7 @@ internal fun runDaemon(
 
             if (method == "readingPaused") {
                 // Incognito pauses history, so it hurries no reading to other devices either.
-                if (model.state.value.historyRecording) sync.readingPaused()
+                if (activeModel.state.value.historyRecording) sync.readingPaused()
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 continue
             }
@@ -311,7 +410,7 @@ internal fun runDaemon(
                 runBlocking { sendLast() }
                 stopSync()
                 runBlocking {
-                    runCatching { model.close() }
+                    runCatching { activeModel.close() }
                 }
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 break
@@ -358,36 +457,26 @@ internal fun runDaemon(
             if (method == "saveImage") {
                 // It may download the image again or write to a slow drive, and other requests must not wait for that.
                 daemonScope.launch {
-                    respond { saveImage(Paths.get(params.getString("path")), params.getString("url"), coverProxy::image) }
+                    respond { saveImage(Paths.get(params.getString("path")), params.getString("url"), activeCoverProxy::image) }
                 }
                 continue
             }
             if (method == "importBrowserCookies") {
                 // The window tells the user what was saved, so it needs the count of what the store took.
-                answer { importBrowserCookies(params, cookieStore) }
+                answer { importBrowserCookies(params, activeCookieStore) }
                 continue
             }
             respond {
-                if (!dispatchSourceSession(method, params, model, platform) && !dispatchNovelUpdates(method, params, model)) {
-                    dispatchMethod(method, params, model, positionFlushes, coverProxy, library)
+                if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
+                    dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
                 }
             }
         }
+    } catch (failure: Throwable) {
+        runCatching { diagnostics.recordJvmCrash(failure) }
+        throw failure
     } finally {
-        speech.close()
-        positionFlushes.close()
-        flushJob.cancel()
-        stateJob.cancel()
-        openedJob.cancel()
-        leftJob.cancel()
-        rewrapJob.cancel()
-        suspendsJob.cancel()
-        stopSync()
-        runCatching { nudgeConnector.close() }
-        runBlocking { runCatching { model.close() } }
-        daemonScope.cancel()
-        coverProxy.stop()
-        runCatching { cookieStore.close() }
+        cleanup()
     }
 }
 

@@ -1,0 +1,301 @@
+package io.grimoire.desktop
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.PrintStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Paths
+import java.sql.DriverManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.system.exitProcess
+
+class StartupHardeningTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private fun noopStore() = object : CloudSessionStore {
+        override fun read(): String? = null
+        override fun write(payload: String) = Unit
+        override fun clear() = Unit
+    }
+
+    @Test
+    fun startupExceptionAfterCoverProxyStartsCleansUpThreadsAndLibraryLock() {
+        val dir = temp.newFolder("startup-fail").toPath()
+        val store = noopStore()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            runDaemon(
+                mapOf("--data" to dir.toAbsolutePath().toString()),
+                readLine = { null },
+                writeLine = {},
+                sessionStore = store,
+                speechStore = store,
+                githubCredentials = store,
+                cookieKeys = ProcessCookieKeyStore(),
+                installProcessHooks = false,
+                afterCoverProxyStarted = { throw IllegalStateException("injected post-proxy startup failure") },
+            )
+        }
+        assertEquals("injected post-proxy startup failure", failure.message)
+
+        // The HTTP-Dispatcher thread spawned by CoverProxyServer must have exited once finally ran coverProxy.stop().
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (System.nanoTime() < deadline && hasLiveHttpDispatcher()) {
+            Thread.sleep(25)
+        }
+        assertFalse("Expected HTTP-Dispatcher thread to terminate after startup failure", hasLiveHttpDispatcher())
+
+        // The database lock must be released so a subsequent launch can open the library immediately.
+        LocalLibrary(dir).use { library ->
+            assertTrue(library.historyRecording())
+        }
+
+        // Diagnostics must still record the startup crash without leaking the raw exception message.
+        val diagnosticsText = Files.readString(dir.resolve("diagnostics.json"))
+        assertTrue(diagnosticsText.contains("JVM"))
+        assertFalse(diagnosticsText.contains("injected post-proxy startup failure"))
+    }
+
+    @Test
+    fun subprocessExitsPromptlyOnStartupFailureAfterCoverProxyStarts() {
+        val javaHome = Paths.get(System.getProperty("java.home"))
+        val exe = if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java"
+        val javaBin = javaHome.resolve("bin").resolve(exe).toString()
+        val dir = temp.newFolder("subprocess-startup-fail").toPath().toAbsolutePath().toString()
+        val outputFile = temp.newFile("startup-fail-probe.log")
+        val process = ProcessBuilder(
+            javaBin,
+            "-Djava.awt.headless=true",
+            "-cp",
+            System.getProperty("java.class.path"),
+            StartupFailureExitProbe::class.java.name,
+            dir,
+        ).redirectErrorStream(true).redirectOutput(outputFile).start()
+
+        val finished = process.waitFor(20, TimeUnit.SECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+        val output = outputFile.readText()
+        assertTrue("JVM hung as a zombie instead of exiting after startup failure:\n$output", finished)
+        assertEquals("Expected exit code 1 after startup failure:\n$output", 1, process.exitValue())
+        assertTrue("Expected redacted failure output:\n$output", output.contains("Uncaught JVM failure"))
+        assertFalse("Raw exception message must not leak:\n$output", output.contains("secret-startup-path"))
+    }
+
+    @Test
+    fun structuredStartupErrorMarkersClassifyKnownFailuresWithoutLeakingMessages() {
+        val locked = LibraryLockedException("Desktop library at /Users/alice/.library.lock is already open")
+        assertEquals(ERR_LIBRARY_LOCKED, startupErrorMarker(locked))
+        val lockedFormatted = formatRedactedJvmFailure(locked)
+        assertTrue(lockedFormatted.contains(ERR_LIBRARY_LOCKED))
+        assertFalse(lockedFormatted.contains("/Users/alice"))
+
+        val unsupported = UnsupportedDesktopDatabaseException("Unsupported desktop database in /secret/dir")
+        assertEquals(ERR_UNSUPPORTED_DB_VERSION, startupErrorMarker(unsupported))
+        val unsupportedFormatted = formatRedactedJvmFailure(unsupported)
+        assertTrue(unsupportedFormatted.contains(ERR_UNSUPPORTED_DB_VERSION))
+        assertFalse(unsupportedFormatted.contains("/secret/dir"))
+
+        val corrupt = CorruptLibraryException("Desktop storage handoff changed at /secret/library.json")
+        assertEquals(ERR_LIBRARY_CORRUPT, startupErrorMarker(corrupt))
+        val corruptFormatted = formatRedactedJvmFailure(corrupt)
+        assertTrue(corruptFormatted.contains(ERR_LIBRARY_CORRUPT))
+        assertFalse(corruptFormatted.contains("/secret/library.json"))
+
+        val generic = IllegalStateException("private token=xyz")
+        assertNull(startupErrorMarker(generic))
+        val genericFormatted = formatRedactedJvmFailure(generic)
+        assertFalse(genericFormatted.contains("GRIMOIRE_ERR_"))
+        assertFalse(genericFormatted.contains("token=xyz"))
+
+        // Diagnostics.handler emits the safe marker token while still redacting raw messages.
+        val diagnostics = Diagnostics(temp.newFolder("diag-marker").toPath(), "", "dev") { false }
+        val stderr = ByteArrayOutputStream()
+        diagnostics.handler(null, PrintStream(stderr, true, StandardCharsets.UTF_8))
+            .uncaughtException(Thread("private-thread"), locked)
+        val logged = stderr.toString(StandardCharsets.UTF_8)
+        assertTrue(logged.contains(ERR_LIBRARY_LOCKED))
+        assertFalse(logged.contains("/Users/alice"))
+        assertFalse(logged.contains("private-thread"))
+    }
+
+    @Test
+    fun newerSchemaAndCorruptMarkerThrowTypedStartupExceptions() {
+        val futureDir = temp.newFolder("future-schema").toPath()
+        LocalLibrary(futureDir).use { }
+        DriverManager.getConnection("jdbc:sqlite:${futureDir.resolve("library.sqlite")}").use { db ->
+            db.execute("PRAGMA user_version=999")
+        }
+        val futureErr = assertThrows(IllegalArgumentException::class.java) {
+            LocalLibrary(futureDir)
+        }
+        assertEquals(ERR_UNSUPPORTED_DB_VERSION, startupErrorMarker(futureErr))
+
+        val corruptDir = temp.newFolder("corrupt-marker").toPath()
+        LocalLibrary(corruptDir).use { }
+        Files.writeString(corruptDir.resolve("library.json"), "{not-valid-json")
+        val corruptErr = assertThrows(IOException::class.java) {
+            LocalLibrary(corruptDir)
+        }
+        assertEquals(ERR_LIBRARY_CORRUPT, startupErrorMarker(corruptErr))
+    }
+
+    @Test
+    fun initialStateJobFailureTriggersFatalHandlerInsteadOfHangingSilently() {
+        val dir = temp.newFolder("state-job-fail").toPath()
+        val store = noopStore()
+        val fatalCalled = CountDownLatch(1)
+        val fatalFailure = AtomicReference<Throwable?>()
+        val stderrBytes = ByteArrayOutputStream()
+        val stderr = PrintStream(stderrBytes, true, StandardCharsets.UTF_8)
+
+        runDaemon(
+            mapOf("--data" to dir.toAbsolutePath().toString()),
+            readLine = {
+                // Simulate stdin staying open until the fatal handler fires.
+                fatalCalled.await(10, TimeUnit.SECONDS)
+                null
+            },
+            writeLine = {},
+            sessionStore = store,
+            speechStore = store,
+            githubCredentials = store,
+            cookieKeys = ProcessCookieKeyStore(),
+            installProcessHooks = false,
+            stderr = stderr,
+            onFatal = { failure ->
+                fatalFailure.set(failure)
+                fatalCalled.countDown()
+            },
+            stateTransformer = { throw IllegalStateException("broken state json secret-value") },
+        )
+
+        assertEquals(0L, fatalCalled.count)
+        assertEquals("broken state json secret-value", fatalFailure.get()?.message)
+        val logged = stderrBytes.toString(StandardCharsets.UTF_8)
+        assertTrue("Expected redacted JVM failure on stderr:\n$logged", logged.contains("Uncaught JVM failure"))
+        assertFalse("Raw state failure message must not leak:\n$logged", logged.contains("secret-value"))
+
+        val diagnosticsText = Files.readString(dir.resolve("diagnostics.json"))
+        assertTrue(diagnosticsText.contains("JVM"))
+
+        // Library lock must have been cleaned up cleanly.
+        LocalLibrary(dir).use { library ->
+            assertTrue(library.historyRecording())
+        }
+    }
+
+    @Test
+    fun resplitTxtBooksRunsOffPreReadyPathAfterInitialState() {
+        val dir = temp.newFolder("async-resplit").toPath()
+        val store = noopStore()
+        val readySeen = CountDownLatch(1)
+        val stateSeen = CountDownLatch(1)
+        val resplitStarted = CountDownLatch(1)
+        val allowResplitFinish = CountDownLatch(1)
+        val resplitFinished = AtomicBoolean(false)
+        val allowExit = CountDownLatch(1)
+        val lines = LinkedBlockingQueue<JSONObject>()
+
+        val worker = Thread {
+            runDaemon(
+                mapOf("--data" to dir.toAbsolutePath().toString()),
+                readLine = {
+                    allowExit.await(15, TimeUnit.SECONDS)
+                    null
+                },
+                writeLine = { raw ->
+                    val msg = JSONObject(raw)
+                    lines.add(msg)
+                    when (msg.optString("type")) {
+                        "ready" -> readySeen.countDown()
+                        "state" -> stateSeen.countDown()
+                    }
+                },
+                sessionStore = store,
+                speechStore = store,
+                githubCredentials = store,
+                cookieKeys = ProcessCookieKeyStore(),
+                installProcessHooks = false,
+                resplitTxt = { library ->
+                    resplitStarted.countDown()
+                    allowResplitFinish.await(10, TimeUnit.SECONDS)
+                    val count = library.resplitTxtBooks()
+                    resplitFinished.set(true)
+                    count
+                },
+            )
+        }
+        worker.start()
+        try {
+            // Both ready and the initial state must arrive even while resplitTxt is blocked.
+            assertTrue("Expected ready before resplitTxt finishes", readySeen.await(10, TimeUnit.SECONDS))
+            assertTrue("Expected initial state before resplitTxt finishes", stateSeen.await(10, TimeUnit.SECONDS))
+            assertFalse("resplitTxt must not have blocked pre-ready startup", resplitFinished.get())
+            assertTrue("Expected background resplitTxt to start after initial state", resplitStarted.await(10, TimeUnit.SECONDS))
+            allowResplitFinish.countDown()
+        } finally {
+            allowResplitFinish.countDown()
+            allowExit.countDown()
+            worker.join(15_000)
+        }
+        assertFalse("Daemon thread should have exited cleanly", worker.isAlive)
+        assertTrue("Expected background resplitTxt to finish", resplitFinished.get())
+    }
+
+    companion object {
+        private fun hasLiveHttpDispatcher(): Boolean =
+            Thread.getAllStackTraces().keys.any { thread ->
+                thread.isAlive && !thread.isDaemon && thread.name == "HTTP-Dispatcher"
+            }
+    }
+}
+
+/** Subprocess entry point verifying that a post-CoverProxy startup failure exits instead of hanging on HTTP-Dispatcher. */
+internal object StartupFailureExitProbe {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val store = object : CloudSessionStore {
+            override fun read(): String? = null
+            override fun write(payload: String) = Unit
+            override fun clear() = Unit
+        }
+        try {
+            runDaemon(
+                mapOf("--data" to args[0]),
+                readLine = { null },
+                writeLine = {},
+                sessionStore = store,
+                speechStore = store,
+                githubCredentials = store,
+                cookieKeys = ProcessCookieKeyStore(),
+                installProcessHooks = false,
+                afterCoverProxyStarted = { throw IllegalStateException("secret-startup-path") },
+                onFatal = {
+                    System.err.flush()
+                    exitProcess(1)
+                },
+            )
+            exitProcess(0)
+        } catch (failure: Throwable) {
+            System.err.println(formatRedactedJvmFailure(failure))
+            System.err.flush()
+            exitProcess(1)
+        }
+    }
+}

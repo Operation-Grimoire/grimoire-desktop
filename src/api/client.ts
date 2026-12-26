@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { DaemonSnapshot, ReaderState } from "./types";
+import type { DaemonSnapshot, ReaderState, StartupPhase } from "./types";
 import { t } from "../i18n/runtime.ts";
 
 type RpcErrorListener = (message: string) => void;
@@ -135,23 +135,43 @@ export async function clearSourceCookiesRpc(sourceId: string): Promise<void> {
   await rpc("clearSourceCookies", { sourceId });
 }
 
+export interface DaemonReadyPayload {
+  generation?: number;
+  coverBaseUrl: string | null;
+  hostApi: string | null;
+  dataDir?: string | null;
+}
+
+export interface DaemonExitedPayload {
+  generation?: number;
+  wasReady: boolean;
+  message: string;
+  details?: string | null;
+}
+
+export interface DaemonTimeoutPayload {
+  generation?: number;
+  phase?: StartupPhase;
+  details?: string | null;
+  stderrTail?: string[];
+}
+
 export function subscribeDaemon(
-  onReady: (info: { generation?: number; coverBaseUrl: string | null; hostApi: string | null }) => void,
+  onReady: (info: DaemonReadyPayload) => void,
   onState: (state: ReaderState) => void,
-  onExited?: (info: { generation?: number; wasReady: boolean; message: string; details?: string | null }) => void,
+  onExited?: (info: DaemonExitedPayload) => void,
+  onTimeout?: (info: DaemonTimeoutPayload) => void,
 ): Promise<() => void> {
   return Promise.all([
-    listen<{ generation?: number; coverBaseUrl: string | null; hostApi: string | null }>("daemon://ready", (e) =>
-      onReady(e.payload),
-    ),
+    listen<DaemonReadyPayload>("daemon://ready", (e) => onReady(e.payload)),
     listen<ReaderState>("daemon://state", (e) => onState(e.payload)),
-    listen<{ generation?: number; wasReady: boolean; message: string; details?: string | null }>("daemon://exited", (e) =>
-      onExited?.(e.payload),
-    ),
-  ]).then(([unlistenReady, unlistenState, unlistenExited]) => () => {
+    listen<DaemonExitedPayload>("daemon://exited", (e) => onExited?.(e.payload)),
+    listen<DaemonTimeoutPayload>("daemon://timeout", (e) => onTimeout?.(e.payload)),
+  ]).then(([unlistenReady, unlistenState, unlistenExited, unlistenTimeout]) => () => {
     unlistenReady();
     unlistenState();
     unlistenExited();
+    unlistenTimeout();
   });
 }
 

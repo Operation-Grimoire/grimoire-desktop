@@ -43,7 +43,6 @@ impl Closing {
     }
 
     /// The app was opened again. Returns whether it is quitting, and then starts again once it has.
-    #[cfg(any(target_os = "macos", test))]
     pub fn reopen(&self) -> bool {
         let quitting = self.quitting.load(Ordering::SeqCst);
         if quitting {
@@ -109,8 +108,6 @@ pub fn quit(app: &AppHandle) {
         let _ = window.hide();
     }
     source_browser::close_without_saving(app);
-    // Opening the app from now on starts a new one, which waits for this one to let go of the library.
-    tauri_plugin_single_instance::destroy(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         flush_page(&app, true).await;
@@ -118,6 +115,9 @@ pub fn quit(app: &AppHandle) {
             let sidecar = Arc::clone(&sidecar);
             let _ = tauri::async_runtime::spawn_blocking(move || sidecar.shutdown()).await;
         }
+        // Keep single-instance alive until the engine has fully stopped and released `.library.lock`
+        // so a rapid relaunch during shutdown triggers `reopen()` instead of racing the exiting JVM.
+        tauri_plugin_single_instance::destroy(&app);
         if app.state::<Closing>().reopen.load(Ordering::SeqCst) {
             app.request_restart();
         } else {
