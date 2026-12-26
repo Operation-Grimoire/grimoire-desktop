@@ -1997,10 +1997,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 val urls = targets.mapTo(HashSet()) { it.url }
                 if (book.readChapters.isNotEmpty() || book.chapters.none { it.url in urls }) return@forEach
                 val all = book.chapters.all { it.url in urls }
-                if (!all && book.portableProgress.values.any { effectivePlace(false, it.fraction) > 0.0 }) return@forEach
+                val sql = JdbcSyncSql(db)
+                if (!DesktopLibraryMirror.canRestartUnread(sql, key, now, book.resumeOpenedAt ?: book.lastReadAt)) return@forEach
+                val resume = book.resumeChapterUrl ?: book.position?.chapterUrl
                 if (all) {
-                    // Explicit whole-book restart includes partially read chapters, even when
-                    // no read flag changed. Only public places are written to the sync journal.
+                    // A deliberate restart may have no changed flags or fractions to notify peers.
+                    if (resume != null && resume in urls) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume), now)
+                    // A completed fraction is effectively zero after marking unread.
                     db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0",
                         key.sourceId, key.url)
                     db.query("SELECT state FROM reading_checkpoints WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
@@ -2011,7 +2014,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 }
                 db.putBook(book.copy(
                     resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, position = null,
-                    unreadResetAt = now, portableProgress = if (all) emptyMap() else book.portableProgress,
+                    unreadResetAt = if (resume != null) now else book.unreadResetAt,
+                    portableProgress = if (all) emptyMap() else book.portableProgress,
                 ))
             }
         }

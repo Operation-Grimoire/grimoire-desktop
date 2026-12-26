@@ -160,11 +160,9 @@ class DesktopLibraryMirror(
 
     // Evaluate a bulk mark once, after all chapter rows in this transaction have landed.
     private val unreadChanges = mutableMapOf<NovelKey, Long>()
-    private val unchangedFractions = mutableSetOf<ChapterKey>()
 
     private fun forget() {
         unreadChanges.clear()
-        unchangedFractions.clear()
         reconciling = false
         chapterLists.clear()
         libraryRows = null
@@ -377,7 +375,7 @@ class DesktopLibraryMirror(
 
     override suspend fun settle(sql: SyncSql) {
         unreadChanges.forEach { (key, at) ->
-            if (open()?.novel != key && resetUnreadResume(sql, key, at, unchangedFractions)) written = true
+            if (open()?.novel != key && resetUnreadResume(sql, key, at)) written = true
         }
         if (reconciling) reconciled = true
         forget()
@@ -1012,13 +1010,16 @@ class DesktopLibraryMirror(
                 edit.progress?.let { fraction = normalizeProgressFraction(it.fraction) }
                 Label(edit.chapterTitle, edit.chapterNumber).takeUnless { it.isEmpty }?.let { label = it }
             }
+            // Mark unread on a directly opened chapter can leave both read and progress unchanged.
+            // Send that one explicit command so other devices can compare its stamp to their opens.
+            val restart = RESTART in fields && !row.read
             // What the service refused is asked about again, as for a novel.
-            val changed = READ in fields || ASKED in fields || (fields.any { it == PROGRESS || it == LABEL } &&
+            val changed = restart || READ in fields || ASKED in fields || (fields.any { it == PROGRESS || it == LABEL } &&
                 refused.any { it is SyncEdit.PutChapterState && (it.read != null || it.firstReadAt != null) })
             val progressChanged = PROGRESS in fields || (fields.any { it == READ || it == LABEL } &&
                 refused.any { it is SyncEdit.PutChapterState && it.progress != null })
             val settled = settled()
-            if (!progressChanged && row.progress == null && fraction != null) {
+            if (!restart && !progressChanged && row.progress == null && fraction != null) {
                 writeChapterProgress(row.key, fraction)
             }
             // Progress made here, or that of a chapter sync has none for. A gap in what sync holds
@@ -1044,7 +1045,7 @@ class DesktopLibraryMirror(
                 // A chapter that moved to a URL sync knows as read, from a device that has the new list, is read
                 // here too. That it was unread under its old URL is no news about the new one.
                 if (shown != row.read) writeReadState(row.key, true, row.firstReadAt)
-                ReadIntent(shown, if (changed) ReadCause.EXPLICIT else ReadCause.BULK).takeIf { shown != read }
+                ReadIntent(shown, if (changed) ReadCause.EXPLICIT else ReadCause.BULK).takeIf { restart || shown != read }
             }
             val earliest = firstReadAt
             val sendFirstReadAt = if (!changed && !row.read && row.firstReadAt == null) null else {
@@ -1052,9 +1053,13 @@ class DesktopLibraryMirror(
                 row.firstReadAt?.takeIf { it >= EARLIEST_FIRST_READ && (earliest == null || it < earliest) }
             }
             val hasOtherChanges = readIntent != null || sendFirstReadAt != null || relabelled
-            val sendProgress = (wantsProgress ?: row.progress?.takeIf {
-                hasOtherChanges && progressChanged && it != fraction && (it > 0.0 || fraction != null)
-            })?.let(::ChapterProgress)
+            val sendProgress = when {
+                restart && row.progress == null -> 0.0
+                wantsProgress != null -> wantsProgress
+                else -> row.progress?.takeIf {
+                    hasOtherChanges && progressChanged && it != fraction && (it > 0.0 || fraction != null)
+                }
+            }?.let(::ChapterProgress)
             if (hasOtherChanges || sendProgress != null) {
                 // An answer without the mark (e.g. Mark read -> Mark unread before sync, carrying firstReadAt)
                 // would stamp the record with this edit's time and seem newer than the unread request.
@@ -1094,8 +1099,8 @@ class DesktopLibraryMirror(
                 listOf(key.sourceId, key.url),
             ) { it.long(0) }.firstOrNull()
             // History survives Mark unread. A backfill or an unsent older open must not undo it.
-            if (resetAt != null && latestOpenedAt(key) <= resetAt) return
-            var known = confirmed?.takeIf { resetAt == null || it.hlc.wallMillis > resetAt }
+            if (resetAt != null && latestOpenedAt(key) < resetAt) return
+            var known = confirmed?.takeIf { resetAt == null || it.hlc.wallMillis >= resetAt }
                 ?.let { it.chapterId to Label(it.chapterTitle, it.chapterNumber) }
             for (edit in waiting(RecordRef(RecordKind.RESUME, novelId), weighing = true)) {
                 if (edit is SyncEdit.PutResume) known = edit.chapterId to Label(edit.chapterTitle, edit.chapterNumber)
@@ -1537,11 +1542,9 @@ class DesktopLibraryMirror(
                 writeChapterProgress(chapter, incomingProgress)
             }
             if (!removing && !read && !record.read && !localWaits && !incognitoPlace &&
-                (row.read || firstReadAt != null || (incomingProgress == 0.0 && row.progress != null &&
+                (row.read || firstReadAt != null || (incomingProgress == 0.0 &&
                     currentResumeState(sql, key)?.resumeUrl == chapter.url))) {
                 unreadChanges[key] = maxOf(unreadChanges[key] ?: 0L, record.hlc.wallMillis)
-                if (row.read && row.progress != null && row.progress == incomingProgress) unchangedFractions += chapter
-                else unchangedFractions -= chapter
             }
             if (offer != kept) {
                 keepPlace(sql, chapter, offer)
@@ -1651,6 +1654,9 @@ class DesktopLibraryMirror(
 
         /** Of a chapter's read state: a command of the user's stands against an older mark that came after it. */
         private const val ASKED = "asked"
+
+        // A whole-book unread command on an unscrolled chapter may change no read flag.
+        private const val RESTART = "restart"
 
         /** How long a command stands: a device that was away for longer than this can undo it. */
         private const val REQUEST_MILLIS = PlaceRule.KEEP_MILLIS
@@ -1917,47 +1923,46 @@ class DesktopLibraryMirror(
             )
         }
 
+        internal fun noteUnreadRestart(sql: SyncSql, key: ChapterKey, at: Long) {
+            if (!syncing(sql, key.novel)) return
+            sql.execute("$NOTE VALUES ('$CHAPTER', '$RESTART', ?, ?, ?, ?, NULL)",
+                listOf(at, key.novel.sourceId, key.novel.url, key.url))
+        }
+
         /**
-         * Core 0.8 stores a real last open and offers no ClearResume edit. Keep it in History,
-         * but retire it as a Continue target when a later unread command leaves no reading.
-         * Older clients can mark every chapter unread without resetting the old fraction.
+         * An unscrolled direct open is also all unread. Only a later unread stamp can retire it.
+         * A local open can already be in History while Resume still points to an older opening.
+         * Check both stored fractions and the finer viewport, since sync coalesces small changes.
          */
-        private fun resetUnreadResume(
-            sql: SyncSql, key: NovelKey, at: Long, unchangedFractions: Set<ChapterKey> = emptySet(),
-        ): Boolean {
+        internal fun canRestartUnread(sql: SyncSql, key: NovelKey, at: Long, resumeAt: Long): Boolean {
+            if (at <= resumeAt) return false
+            // Our own confirmed Resume has no sync_history row, and can be stamped slightly later.
+            val confirmed = syncNovelId(key)?.let { SyncRecords(sql).resume(it) }
+            if (confirmed != null && at <= confirmed.hlc.wallMillis) return false
+            val args = listOf(key.sourceId, key.url)
+            return sql.query(
+                """SELECT 1 WHERE
+                    EXISTS (SELECT 1 FROM opened_history WHERE source_id=? AND novel_url=? AND opened_at>=?)
+                    OR EXISTS (SELECT 1 FROM sync_history WHERE source_id=? AND novel_url=? AND opened_at>=?)
+                    OR EXISTS (SELECT 1 FROM chapter_progress WHERE source_id=? AND novel_url=? AND fraction>0 AND fraction<1)
+                    OR EXISTS (SELECT 1 FROM books b, json_each(b.metadata,'$.portableProgress') p
+                        WHERE b.source_id=? AND b.novel_url=? AND json_extract(p.value,'$.fraction')>0
+                        AND json_extract(p.value,'$.fraction')<1)""",
+                args + at + args + at + args + args,
+            ) { true }.isEmpty()
+        }
+
+        /** History keeps the genuine last open. Only the Continue target is retired. */
+        private fun resetUnreadResume(sql: SyncSql, key: NovelKey, at: Long): Boolean {
             val args = listOf(key.sourceId, key.url)
             val root = sql.query("SELECT metadata FROM books WHERE source_id=? AND novel_url=?", args) {
                 JSONObject(it.text(0)!!)
             }.firstOrNull() ?: return false
-            val url = root.optString("resumeChapterUrl").ifEmpty { root.optJSONObject("position")?.optString("chapterUrl") }
-                ?: return false
-            if (root.optLong("resumeOpenedAt", root.optLong("lastReadAt")) >= at) return false
+            if (root.isNull("resumeChapterUrl") && root.isNull("position")) return false
+            if (!canRestartUnread(sql, key, at, root.optLong("resumeOpenedAt", root.optLong("lastReadAt")))) return false
             if (sql.query("SELECT 1 FROM reading_states r WHERE source_id=? AND novel_url=? AND ${read("r")} LIMIT 1", args) {
                     true
                 }.isNotEmpty()) return false
-            val places = root.optJSONObject("portableProgress")
-            val partials = places?.keys()?.asSequence()?.filter {
-                val fraction = places.getJSONObject(it).optDouble("fraction")
-                fraction > 0 && fraction < 1
-            }?.toList().orEmpty()
-            if (partials.isNotEmpty()) {
-                // Only the old resume itself can be stale. Keep unrelated or newer reading.
-                if (partials.singleOrNull() != url || ChapterKey(key, url) !in unchangedFractions ||
-                    places!!.getJSONObject(url).optBoolean("privatePlace")) return false
-                val id = syncNovelId(key) ?: return false
-                val resume = SyncRecords(sql).resume(id) ?: return false
-                if (resume.chapterId != SyncIds.chapterId(id, url)) return false
-                val unread = sql.query(
-                    "SELECT chapterUrl FROM sync_chapter_states WHERE novelId=? AND read=0 AND firstReadAt IS NOT NULL AND seq>?",
-                    listOf(id, resume.seq),
-                ) { it.text(0)!! }.toHashSet()
-                val chapters = root.getJSONArray("chapters")
-                if ((0 until chapters.length()).any { chapters.getJSONObject(it).getString("url") !in unread }) return false
-                // The original public fraction remains confirmed history, not a new local edit.
-                // Keep it out of Continue and the chapter's fallback viewport.
-                places.remove(url)
-                clearCheckpoint(sql, args + url)
-            }
             root.remove("resumeChapterUrl")
             root.remove("resumeOpenedAt")
             root.remove("resumeAdopted")
@@ -1979,7 +1984,7 @@ class DesktopLibraryMirror(
             }.firstOrNull() ?: return false
             val root = JSONObject(raw)
             val currentResume = if (root.isNull("resumeChapterUrl")) null else root.optString("resumeChapterUrl").takeIf(String::isNotEmpty)
-            if (root.has("unreadResetAt") && atMillis <= root.getLong("unreadResetAt")) return false
+            if (root.has("unreadResetAt") && atMillis < root.getLong("unreadResetAt")) return false
             val currentLastRead = root.optLong("lastReadAt", 0L)
             val currentResumeOpenedAt = if (root.has("resumeOpenedAt") && !root.isNull("resumeOpenedAt")) root.getLong("resumeOpenedAt") else null
             val currentAdopted = root.optBoolean("resumeAdopted", false)
