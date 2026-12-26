@@ -267,6 +267,9 @@ class SyncSchedulerTest {
         assertNull(run.scheduler.live.value)
         run.sync = { SyncReport() }
         run.nudge()
+        assertNull(run.scheduler.live.value)
+        run.session.value = Session("a")
+        runCurrent()
         assertNotNull(run.scheduler.live.value)
         run.session.value = null
         runCurrent()
@@ -824,15 +827,28 @@ class SyncSchedulerTest {
         }
     }
 
-    @Test fun aSessionThatIsOverIsAskedAgainAtTheOrdinaryTime() = runTest {
+    @Test fun finalSignedOutStopsPollingAndNewLoginSyncsImmediately() = runTest {
         val run = Run(this)
         run.fail(RemoteFailure.SIGNED_OUT)
         run.until(300)
+        assertNull(run.session.value)
+        assertNull(run.scheduler.live.value)
+        assertEquals(listOf("open a", "close a"), run.events)
         run.write(LocalChange.EDIT)
-        run.until(599)
+        run.focus()
+        run.nudge()
+        run.scheduler.requestSync()
+        run.online.value = false
+        runCurrent()
+        run.online.value = true
+        run.until(3600)
         assertEquals(listOf(0L, 300L), run.syncs)
-        run.until(600)
-        assertEquals(listOf(0L, 300L, 600L), run.syncs)
+        run.sync = { SyncReport() }
+        val replacement = Session("a")
+        run.session.value = replacement
+        runCurrent()
+        assertEquals(3600L, run.fullSyncs.last())
+        assertSame(replacement, run.scheduler.live.value!!.session)
     }
 
     @Test fun aRefusalWaitsHalfAnHourWhateverHappens() = runTest {

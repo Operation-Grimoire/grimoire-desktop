@@ -229,6 +229,47 @@ class CloudAuthServiceTest {
         assertEquals("expired", auth.identity.value.error)
     }
 
+    @Test fun disconnectedDeviceAfterSuccessfulRefreshCanSignInAgainWithoutLosingItsLibrary() = runBlocking {
+        seed(lifetime = 3600)
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        rows.save(Book(1, rating = 8, chapters = listOf(1)))
+        val before = rows.library.saved()
+        val model = desktopReaderModel(rows.library, "test", online)
+        val auth = CloudAuthService(this, store, client, online::get, { opened.complete(it.toHttpUrl()) },
+            base.dropLast(1), { DesktopSyncDatabase(rows.library).leaveAccount(it) }, pending, logged::add, bootstrap)
+        auth.restore()
+        val refused = auth.current()!!
+        val sync = DesktopSync(auth, rows.library, model, online, "test")
+        val rpc = CloudAccountRpc(auth, sync)
+        val denied = """{"__type":"AccessDeniedException","reason":"unauthenticated"}"""
+        enqueue(denied, 403)
+        enqueue("""{"AuthenticationResult":{"IdToken":"${token()}"}}""")
+        jwks()
+        enqueue(denied, 403)
+        val job = launch(Dispatchers.Default) { sync.run() }
+        try {
+            val stopped = withTimeout(10_000) { rpc.state.first { it.optString("error") == "disconnected" } }
+            assertFalse(stopped.has("email"))
+            assertEquals("off", stopped.getString("syncStatus"))
+            assertNull(store.saved)
+            assertNull(auth.current())
+            assertEquals(before, rows.library.saved())
+            assertEquals(4, server.requestCount)
+            job.cancelAndJoin()
+            exchange(token())
+            rpc.dispatch("startCloudSignIn", JSONObject())
+            callback(withTimeout(5000) { opened.await() })
+            withTimeout(5000) { auth.identity.first { it.email != null } }
+            val fresh = auth.current()!!
+            auth.disconnected(refused)
+            assertTrue(auth.current() === fresh)
+            assertNull(auth.identity.value.error)
+        } finally {
+            job.cancelAndJoin()
+            model.close()
+        }
+    }
+
     @Test fun revokeAlwaysClearsLocalCredentials() = runBlocking {
         for (mode in listOf("online", "offline", "networkError")) {
             seed()

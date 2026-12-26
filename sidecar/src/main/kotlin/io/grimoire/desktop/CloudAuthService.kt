@@ -286,6 +286,19 @@ internal class CloudAuthService(
         }
     }
 
+    /** The service disconnected this device despite a renewed token. Forget the refused
+     * session locally. Never revoke or unregister a replacement login to the same account. */
+    override suspend fun disconnected(refused: SyncSession) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            if (signedIn.value !== refused) return@withLock
+            try {
+                expired(refused.accountId)
+            } finally {
+                clear("disconnected")
+            }
+        }
+    }
+
     override suspend fun end(accountId: String) = withContext(Dispatchers.IO) {
         lock.withLock {
             val active = signedIn.value as? NativeSession ?: return@withLock

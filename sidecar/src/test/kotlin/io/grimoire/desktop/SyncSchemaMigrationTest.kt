@@ -3,7 +3,9 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.ChapterProgress
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncIds
@@ -221,7 +223,8 @@ class SyncSchemaMigrationTest {
     private fun assertSyncTables(db: Connection) {
         val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
         val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
-            listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places")
+            listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places",
+                "sync_history", "sync_reentry", "sync_retractions")
         assertTrue("$tables", tables.containsAll(expected))
         val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
         assertFalse(categories, categories.contains("UNIQUE"))
@@ -423,6 +426,56 @@ class SyncSchemaMigrationTest {
             val entries = library.openedHistory()
             assertEquals(1, entries.size)
             assertEquals("/c/1", entries.single().chapter.key.url)
+        }
+    }
+
+    @Test fun versionTwentyThreeRepairsOnlySettledPublicProgressOnceAndKeepsDismissals() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val id = SyncIds.novelId(first.sourceId, first.url)
+        val chapter = ChapterKey(first, chapters.first().url)
+        val cid = SyncIds.chapterId(id, chapter.url)
+        val stamp = Hlc(1_700_000_000_000, 0, "dev_other")
+        val resume = SyncRecord.Resume(id, cid, null, 3, stamp)
+        LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+            library.position(chapter, 1, 0, portable = PortableChapterProgress(0.2, 2, 0))
+            library.flush()
+            val db = DesktopSyncDatabase(library)
+            // The old app has a confirmed account record but missed its projection.
+            SqlSyncStore(db).transaction {
+                saveState(SyncState("owner", "dev_local", cursor = "c", fullResync = false))
+                put(SyncRecord.Novel(id, first.sourceId, first.url, true, 3, rating = 7, seq = 1, hlc = stamp), 1)
+                put(SyncRecord.ChapterState(cid, id, chapter.url, false, null,
+                    progress = ChapterProgress(0.648), seq = 2, hlc = stamp), 1)
+                put(resume, 1)
+            }
+            db.transaction { DesktopLibraryMirror().install(it); it.execute("DELETE FROM sync_changes") }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            for (table in listOf("sync_reentry", "sync_retractions", "sync_history")) db.execute("DROP TABLE $table")
+            db.execute("PRAGMA user_version=23")
+        }
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertSyncTables(db)
+                assertEquals(24L, db.scalar("PRAGMA user_version"))
+                assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_reentry WHERE repair=1"))
+            }
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            assertTrue(store.transaction { queued(0, 10) }.isEmpty())
+            assertEquals(0.648, library.chapterProgress(chapter)!!, 1e-6)
+            assertEquals(0.648, library.book(first)!!.portableProgress.getValue(chapter.url).fraction, 1e-6)
+            assertNull(library.book(first)!!.userRating)
+            assertEquals(0L, library.extensionRead { it.scalar("SELECT count(*) FROM sync_reentry") })
+            library.deleteOpenedHistory(listOf(library.openedHistory().single().id))
+        }
+        LocalLibrary(dir).use { library ->
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            store.transaction { put(resume, 1) }
+            assertTrue(library.openedHistory().isEmpty())
+            assertTrue(store.transaction { queued(0, 10) }.isEmpty())
+            assertEquals(0L, library.extensionRead { it.scalar("SELECT count(*) FROM sync_reentry") })
         }
     }
 

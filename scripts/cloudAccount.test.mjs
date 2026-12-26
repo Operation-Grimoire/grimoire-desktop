@@ -105,6 +105,15 @@ test("CloudAccountSection renders dedicated alerts and Manage account CTA for de
   const render = (account, offline = false) =>
     renderToStaticMarkup(createElement(I18nProvider, null, createElement(CloudAccountSection, { account, offline })));
 
+  const disconnected = { error: "disconnected", loading: false, signingIn: false, syncStatus: "off" };
+  const disconnectedHtml = render(disconnected);
+  assert.equal(cloudError("disconnected"), "cloud.refused");
+  assert.ok(disconnectedHtml.includes(en["cloud.refused"]));
+  assert.match(disconnectedHtml, /role="status"/);
+  assert.match(disconnectedHtml, /<button[^>]*>Sign in<\/button>/);
+  assert.doesNotMatch(disconnectedHtml, /Sync now|Sign out|Manage account|disabled=""/);
+  assert.match(render(disconnected, true), /<button[^>]*disabled=""[^>]*>Sign in<\/button>/);
+
   const deviceLimitHtml = render({
     email: "reader@example.org",
     name: "Reader",

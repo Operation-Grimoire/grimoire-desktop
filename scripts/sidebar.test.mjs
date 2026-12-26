@@ -77,6 +77,7 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const expandedHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
     h(Sidebar, { state, compact: false, appUpdate: {}, activeSection: "LIBRARY" }))));
   const expandedIncog = expandedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
+  assert.match(expandedIncog, /Pauses your history and reading sync/);
   assert.match(expandedIncog, /role="switch"/);
   assert.match(expandedIncog, /aria-checked="true"/);
   assert.ok(expandedIncog.includes(">Incognito<"), "expanded sidebar should display visible Incognito label");
@@ -94,5 +95,5 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const privacyHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
     h(PrivacySection, { state }))));
   assert.ok(privacyHtml.includes("Incognito"));
-  assert.ok(privacyHtml.includes("Pause reading and browsing history for this session."));
+  assert.ok(privacyHtml.includes("Pauses your history and reading sync"));
 });

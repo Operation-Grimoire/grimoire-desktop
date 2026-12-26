@@ -31,6 +31,7 @@ import io.grimoire.reading.sync.ReadCause
 import io.grimoire.reading.sync.ReadIntent
 import io.grimoire.reading.sync.RecordKind
 import io.grimoire.reading.sync.RecordRef
+import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncIds
@@ -39,9 +40,11 @@ import io.grimoire.reading.sync.SyncMirror
 import io.grimoire.reading.sync.SyncRecord
 import io.grimoire.reading.sync.SyncRecords
 import io.grimoire.reading.sync.SyncSql
+import io.grimoire.reading.sync.SyncSqlDatabase
 import io.grimoire.reading.sync.SyncSqlRow
 import io.grimoire.reading.sync.SyncTransaction
 import io.grimoire.reading.sync.queue
+import kotlinx.coroutines.runBlocking
 import java.security.SecureRandom
 import java.util.Random
 import java.util.UUID
@@ -245,6 +248,7 @@ class DesktopLibraryMirror(
         // What waits for the account's own records stays until a pull has brought them.
         if (before != 0L) sql.execute("DELETE FROM sync_changes WHERE id <= ?${if (settled) "" else " AND field != '$BACKFILL'"}", listOf(before))
         // After the notes, whose edits now wait in the queue and so win over what sync holds.
+        if (settled) pass.projectPending()
         if (!reconciled) {
             pass.reconcile()
             reconciling = true
@@ -319,8 +323,14 @@ class DesktopLibraryMirror(
         when (record) {
             is SyncRecord.Novel -> pass.show(record)
             is SyncRecord.Category -> pass.show(record)
-            is SyncRecord.ChapterState -> pass.show(record, previous)
-            is SyncRecord.Resume -> pass.show(record)
+            is SyncRecord.ChapterState -> {
+                forgetRetraction(sql, record.novelId, record.chapterUrl)
+                pass.show(record, previous)
+            }
+            is SyncRecord.Resume -> {
+                forgetRetraction(sql, record.novelId, "")
+                pass.show(record)
+            }
             is SyncRecord.Deleted, is SyncRecord.Other -> Unit
         }
     }
@@ -336,10 +346,14 @@ class DesktopLibraryMirror(
             is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false))
             is SyncRecord.Category -> pass.remove(record)
             is SyncRecord.ChapterState -> {
+                pass.retract(record.novelId, record.chapterUrl, record.chapterId)
                 pass.forgetRequest(record)
                 pass.show(record.copy(read = false, firstReadAt = null, progress = null), previous = null, removing = true)
             }
-            is SyncRecord.Resume -> pass.remove(record)
+            is SyncRecord.Resume -> {
+                pass.retract(record.novelId, "", record.chapterId)
+                pass.remove(record)
+            }
             is SyncRecord.Deleted, is SyncRecord.Other -> Unit
         }
     }
@@ -350,7 +364,9 @@ class DesktopLibraryMirror(
 
     /** Reconciles waiting local resumes against pulled read marks and remote resumes before pushing. */
     override suspend fun pulled(sql: SyncSql, sync: SyncTransaction) {
-        Pass(sql, sync, emptySet()).reconcileResumes()
+        val pass = Pass(sql, sync, emptySet())
+        pass.reconcileResumes()
+        if (settled(sync)) pass.projectPending()
     }
 
     override suspend fun settle(sql: SyncSql) {
@@ -783,7 +799,10 @@ class DesktopLibraryMirror(
                 }
                 return
             }
-            val entering = MEMBERSHIP in fields || ENTERED in fields
+            // An actual re-add has only a membership choice. Its other retained columns are
+            // snapshots of the old library, unlike independent values at first sign-in.
+            val returning = returning(sql, key)
+            val entering = !returning && (MEMBERSHIP in fields || ENTERED in fields)
             // The user set it here: it changed, or the novel comes in with a value of its own.
             fun mine(field: String, unset: Boolean) = field in asked || (entering && !unset)
             var edit = nothing
@@ -846,6 +865,10 @@ class DesktopLibraryMirror(
                 if (settled()) resume(id, key, null, at) else if (opened(key).isNotEmpty()) later(RESUME, key, null)
             }
             val relisted = CHAPTERS in fields || LISTED in fields
+            if (returning) {
+                if (settled()) project(key, repair = false)
+                return
+            }
             if (entering || relisted) {
                 weighChapters(key, id, entering, relisted && !entering, at)
                 if (key !in notedResumes) {
@@ -874,9 +897,11 @@ class DesktopLibraryMirror(
             if (waiting(record.ref).any { it is SyncEdit.PutResume }) return
             val url = resolveChapterUrl(sql, record.novelId, key, record.chapterId, list.keys) ?: return
             val state = currentResumeState(sql, key) ?: return
+            SyncedHistory.project(sql, key, url, record)
             if (onlyIfUnset && state.resumeUrl != null) return
             val isOwn = record.hlc.deviceId == sync.state()?.deviceId
             val localAt = maxOf(state.resumeOpenedAt ?: state.lastReadAt, latestOpenedAt(key))
+            if (!isOwn && state.resumeUrl != null && !state.adopted && latestOpenedAt(key) > record.hlc.wallMillis) return
             if (isOwn && state.resumeUrl != null && record.hlc.wallMillis <= localAt) return
             if (onlyIfUnsetOrNewer && state.resumeUrl != null && record.hlc.wallMillis <= localAt) return
             if (writeResumeChapter(sql, key, url, record.hlc.wallMillis, adopted = state.adopted)) written = true
@@ -1211,6 +1236,115 @@ class DesktopLibraryMirror(
             }
         }
 
+        /** A deletion is meaningful even when the book is absent or its list has not arrived.
+         * A later put cancels the tombstone. Never infer a deletion from an incomplete pull. */
+        fun retract(id: String, url: String, chapterId: String) {
+            sql.execute("INSERT OR REPLACE INTO sync_retractions VALUES (?,?,?)", listOf(id, url, chapterId))
+        }
+
+        suspend fun projectPending() {
+            sql.query(
+                """SELECT r.source_id,r.novel_url,r.repair FROM sync_reentry r JOIN books b USING(source_id,novel_url)
+                   WHERE b.favorite=1""",
+            ) { NovelKey(it.long(0)!!, it.text(1)!!) to (it.long(2) == 1L) }.forEach { (key, repair) ->
+                project(key, repair)
+            }
+            sql.query("""SELECT DISTINCT r.novel_id FROM sync_retractions r JOIN sync_novels n ON n.id=r.novel_id
+                JOIN books b ON n.url=b.novel_url AND n.sourceId=CASE WHEN b.source_id=0 THEN -1 ELSE b.source_id END
+                WHERE b.favorite=1""") { it.text(0)!! }.forEach { id ->
+                libraryRow(id)?.let { applyRetractions(it, id) }
+            }
+        }
+
+        private suspend fun applyRetractions(key: NovelKey, id: String) {
+            val urls = sql.query("SELECT chapter_url,chapter_id FROM sync_retractions WHERE novel_id=?", listOf(id)) {
+                it.text(0)!! to it.text(1)!!
+            }
+            for ((url, chapterId) in urls) {
+                if (url.isEmpty()) {
+                    if (waiting(RecordRef(RecordKind.RESUME, id)).isNotEmpty()) continue
+                    val old = resolveChapterUrl(sql, id, key, chapterId, chapterList(key).keys) ?: continue
+                    SyncedHistory.remove(sql, key)
+                    if (clearResumeChapter(sql, key, old)) written = true
+                } else {
+                    val chapter = ChapterKey(key, url)
+                    if (url !in chapterList(key) || open() == chapter) continue
+                    val ref = RecordRef(RecordKind.CHAPTER_STATE, chapterId)
+                    if (waiting(ref).isNotEmpty() || hasUncollectedProgress(chapter)) continue
+                    val row = chapterRow(chapter)
+                    if (!row.isUnread) writeReadState(chapter, false, null)
+                    if (!hasPrivatePlace(chapter)) {
+                        clearChapterProgress(sql, chapter)
+                        written = true
+                    }
+                    keepPlace(sql, chapter, null)
+                }
+                forgetRetraction(sql, id, url)
+            }
+        }
+
+        /** Apply only known fields, never manufacture edits from a retained snapshot. SQL24's
+         * one-shot repair is deliberately narrower: it cannot prove the origin of metadata. */
+        suspend fun project(key: NovelKey, repair: Boolean, immediate: Boolean = false) {
+            val id = syncNovelId(key) ?: return
+            val novel = records.novel(id) ?: return
+            val args = listOf(key.sourceId, key.url)
+            val pending = sql.query("SELECT field FROM sync_changes WHERE source_id=? AND novel_url=?", args) { it.text(0)!! }.toSet()
+            if (!repair) {
+                val protected = known(id).waiting + pending
+                val row = novelRow(key) ?: return
+                val category = categoryRowOf(novel.categoryId)
+                val overrides = novel.overrides ?: SyncOverrides()
+                if (IN_CATEGORY !in protected && category != row.category) {
+                    sql.execute("UPDATE books SET category_id=? WHERE source_id=? AND novel_url=?", listOf(category) + args)
+                    written = true
+                }
+                if (RATING !in protected && row.rating != novel.rating) {
+                    sql.execute("UPDATE books SET user_rating=? WHERE source_id=? AND novel_url=?", listOf(novel.rating?.toLong()) + args)
+                    written = true
+                }
+                if (OVERRIDES !in protected && row.overrides != overrides) {
+                    sql.execute("UPDATE books SET override_title=?,override_author=? WHERE source_id=? AND novel_url=?",
+                        listOf(overrides.title, overrides.author) + args)
+                    written = true
+                }
+            }
+            val list = chapterList(key)
+            // First-list materialization has its own projection path. A delayed list shouldn't
+            // make an otherwise empty repair rescan this book on every sync transaction.
+            if (list.isEmpty()) {
+                if (repair) sql.execute("DELETE FROM sync_reentry WHERE source_id=? AND novel_url=?", args)
+                return
+            }
+            applyRetractions(key, id)
+            val states = sql.query(
+                """SELECT s.id,s.chapterUrl FROM sync_chapter_states s LEFT JOIN chapter_progress p
+                   ON p.source_id=? AND p.novel_url=? AND p.chapter_url=s.chapterUrl WHERE s.novelId=?
+                   AND (?=0 OR (s.progress IS NOT NULL AND s.progress IS NOT p.fraction))""",
+                args + id + (if (repair) 1L else 0L),
+            ) {
+                it.text(0)!! to it.text(1)!!
+            }
+            for ((chapterId, url) in states) {
+                if (url !in list) continue
+                val chapter = ChapterKey(key, url)
+                val record = records.chapterState(chapterId) ?: continue
+                if (repair) {
+                    if (hasUncollectedProgress(chapter) || hasPrivatePlace(chapter)) continue
+                    val fraction = normalizeProgressFraction(record.progress?.fraction) ?: continue
+                    if (chapterProgress(chapter) != fraction && waiting(record.ref).none { it is SyncEdit.PutChapterState && it.progress != null }) {
+                        writeChapterProgress(chapter, fraction)
+                    }
+                } else {
+                    show(record, previous = record, replay = true)
+                }
+            }
+            if (OPENED !in pending) records.resume(id)?.let { applyHeldResume(key, it, list, onlyIfUnsetOrNewer = repair) }
+            // Local membership is still to be collected. Leave the marker so that it cannot
+            // be mistaken for a first merge (especially after an interrupted add).
+            if (!immediate) sql.execute("DELETE FROM sync_reentry WHERE source_id=? AND novel_url=?", args)
+        }
+
         // ---- From sync to the app ----
 
         suspend fun show(record: SyncRecord.Novel) {
@@ -1253,10 +1387,17 @@ class DesktopLibraryMirror(
                             "ELSE json_set(metadata, '$.addedAt', ?) END WHERE source_id = ? AND novel_url = ?",
                         listOf(System.currentTimeMillis()) + where,
                     )
+                    libraryRows = null
+                    if (returning(sql, key)) {
+                        if (settled()) project(key, repair = false)
+                        return
+                    }
                     // What the row holds of its own is weighed against sync in the next transaction.
                     sql.execute("$NOTE VALUES ('$NOVEL', '$ENTERED', $NOW, ?, ?, NULL, NULL)", where)
                     entering += key
                 } else {
+                    // The store may already have deleted the confirmed row during a full pull.
+                    markReturning(sql, key)
                     sql.execute("UPDATE books SET favorite = 0 WHERE source_id = ? AND novel_url = ?", where)
                 }
                 libraryRows = null
@@ -1335,16 +1476,23 @@ class DesktopLibraryMirror(
             return portable.optBoolean("privatePlace", false)
         }
 
-        suspend fun show(record: SyncRecord.ChapterState, previous: SyncRecord.ChapterState? = null, removing: Boolean = false) {
+        suspend fun show(
+            record: SyncRecord.ChapterState, previous: SyncRecord.ChapterState? = null,
+            removing: Boolean = false, replay: Boolean = false,
+        ) {
             // Outside the library a novel's chapters are not sync's to write. They are weighed when it enters.
             val key = libraryRow(record.novelId)?.takeIf { it !in entering } ?: return
             if (record.chapterUrl !in chapterList(key)) return
             val chapter = ChapterKey(key, record.chapterUrl)
             val row = chapterRow(chapter)
             val waiting = waiting(record.ref).filterIsInstance<SyncEdit.PutChapterState>()
-            val read = if (waiting.any { it.read != null } || commandStands(chapter, record)) row.read else record.read
+            val pendingRead = replay && sql.query(
+                "SELECT 1 FROM sync_changes WHERE source_id=? AND novel_url=? AND chapter_url=? AND field IN ('$NEW','$READ','$ASKED')",
+                listOf(key.sourceId, key.url, chapter.url),
+            ) { true }.isNotEmpty()
+            val read = if (pendingRead || waiting.any { it.read != null } || commandStands(chapter, record)) row.read else record.read
             // As the service has it, also when that is later or not at all: a restore can clear a first read.
-            val firstReadAt = if (waiting.any { it.firstReadAt != null }) row.firstReadAt else record.firstReadAt
+            val firstReadAt = if (pendingRead || waiting.any { it.firstReadAt != null }) row.firstReadAt else record.firstReadAt
             val incomingProgress = normalizeProgressFraction(record.progress?.fraction)
             val waitingProgress = waiting.any { it.progress != null }
             val localWaits = waitingProgress || hasUncollectedProgress(chapter)
@@ -1367,7 +1515,8 @@ class DesktopLibraryMirror(
                 clock.wallMillis(),
             )
             if (read != row.read || firstReadAt != row.firstReadAt) writeReadState(chapter, read, firstReadAt)
-            if (incomingProgress != null && !waitingProgress && incomingProgress != row.progress) {
+            if (incomingProgress != null && !waitingProgress && incomingProgress != row.progress &&
+                !(replay && (localWaits || incognitoPlace))) {
                 writeChapterProgress(chapter, incomingProgress)
             }
             if (offer != kept) {
@@ -1382,6 +1531,7 @@ class DesktopLibraryMirror(
             val url = resolveChapterUrl(sql, record.novelId, key, record.chapterId, chapterList(key).keys) ?: return
             val state = currentResumeState(sql, key) ?: return
             val isOwn = record.hlc.deviceId == sync.state()?.deviceId
+            SyncedHistory.project(sql, key, url, record)
             val latestLocal = latestOpenedAt(key)
             val localAt = maxOf(state.resumeOpenedAt ?: state.lastReadAt, latestLocal)
             if (isOwn) {
@@ -1400,12 +1550,49 @@ class DesktopLibraryMirror(
             val key = libraryRow(record.novelId)?.takeIf { it !in entering } ?: return
             if (waiting(record.ref).any { it is SyncEdit.PutResume }) return
             val url = resolveChapterUrl(sql, record.novelId, key, record.chapterId, chapterList(key).keys) ?: return
+            SyncedHistory.remove(sql, key)
             if (clearResumeChapter(sql, key, url)) written = true
+            forgetRetraction(sql, record.novelId, "")
         }
     }
 
     internal companion object {
         const val PREFIX = "sync_capture_"
+
+        internal fun rememberRemoval(sql: SyncSql, key: NovelKey) {
+            val id = syncNovelId(key) ?: return
+            if (sql.query("SELECT 1 FROM sync_novels WHERE id=?", listOf(id)) { true }.isNotEmpty()) markReturning(sql, key)
+        }
+
+        private fun markReturning(sql: SyncSql, key: NovelKey) {
+            sql.execute("INSERT OR REPLACE INTO sync_reentry(source_id,novel_url) VALUES (?,?)", listOf(key.sourceId, key.url))
+        }
+
+        internal fun returning(sql: SyncSql, key: NovelKey): Boolean = sql.query(
+            "SELECT 1 FROM sync_reentry WHERE source_id=? AND novel_url=? AND repair=0", listOf(key.sourceId, key.url),
+        ) { true }.isNotEmpty()
+
+        private fun forgetRetraction(sql: SyncSql, id: String, url: String) {
+            sql.execute("DELETE FROM sync_retractions WHERE novel_id=? AND chapter_url=?", listOf(id, url))
+        }
+
+        /** Already under LocalLibrary's transaction. Use the store's own outbox decoder without
+         * collecting unrelated edits or opening a second connection. */
+        internal fun restoreMembership(sql: SyncSql, key: NovelKey, active: ChapterKey?) {
+            if (!returning(sql, key)) return
+            val mirror = DesktopLibraryMirror(open = { active })
+            val database = object : SyncSqlDatabase {
+                override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(sql)
+            }
+            runBlocking {
+                SqlSyncStore(database).transaction {
+                    if (!mirror.settled(this)) return@transaction
+                    val before = mirror.lastNote(sql)
+                    mirror.Pass(sql, this, emptySet()).project(key, repair = false, immediate = true)
+                    sql.execute("DELETE FROM sync_changes WHERE id>? AND field!='$ASKED'", listOf(before))
+                }
+            }
+        }
 
         private const val NOVEL = "novel"
         private const val CATEGORY = "category"
@@ -1656,6 +1843,17 @@ class DesktopLibraryMirror(
             }
         }
 
+        private fun clearChapterProgress(sql: SyncSql, key: ChapterKey) {
+            // Reset the public anchor through the normal binding-preserving writer.
+            writeChapterProgress(sql, key, 0.0)
+            val args = listOf(key.novel.sourceId, key.novel.url)
+            sql.execute("DELETE FROM chapter_progress WHERE source_id=? AND novel_url=? AND chapter_url=?", args + key.url)
+            val root = JSONObject(sql.query("SELECT metadata FROM books WHERE source_id=? AND novel_url=?", args) { it.text(0)!! }.single())
+            root.optJSONObject("portableProgress")?.remove(key.url)
+            if (root.optJSONObject("position")?.optString("chapterUrl") == key.url) root.remove("position")
+            sql.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?", listOf(root.toString()) + args)
+        }
+
         private data class ResumeState(
             val resumeUrl: String?,
             val lastReadAt: Long,
@@ -1894,8 +2092,9 @@ class DesktopLibraryMirror(
                         (!root.isNull("resumeChapterUrl") && root.optString("resumeChapterUrl").isNotEmpty()) ||
                             root.optJSONObject("position") != null
                         )
-                    if (!hasLocalResume) {
-                        resolveChapterUrl(sql, novelId, key, resumeRecord.chapterId, urls)?.let { resumeUrl ->
+                    resolveChapterUrl(sql, novelId, key, resumeRecord.chapterId, urls)?.let { resumeUrl ->
+                        SyncedHistory.project(sql, key, resumeUrl, resumeRecord)
+                        if (!hasLocalResume) {
                             writeResumeChapter(sql, key, resumeUrl, resumeRecord.hlc.wallMillis)
                         }
                     }
@@ -1932,6 +2131,8 @@ class DesktopLibraryMirror(
                     listOf(now, before) + book + url,
                 )
             }
+            val mirrored = sql.query("SELECT chapter_url FROM sync_history WHERE source_id=? AND novel_url=?", book) { it.text(0) }.firstOrNull()
+            moved[mirrored]?.let { sql.execute("UPDATE sync_history SET chapter_url=? WHERE source_id=? AND novel_url=?", listOf(it) + book) }
             moveCommands(sql, key, moved)
             if (!syncing(sql, key)) return
             val novelId = syncNovelId(key)!!

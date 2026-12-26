@@ -141,7 +141,8 @@ class DesktopSyncTest {
         /** No triggers, no notes, and every table of sync empty. */
         fun assertOutOfSync() {
             assertEquals(0L, rows.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%sync_changes%'"))
-            for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states", "sync_changes", "sync_category_rows")) {
+            for (table in listOf("sync_state", "sync_outbox", "sync_novels", "sync_categories", "sync_chapter_states",
+                "sync_changes", "sync_category_rows", "sync_history", "sync_reentry", "sync_retractions")) {
                 assertEquals(table, 0L, rows.long("SELECT COUNT(*) FROM $table"))
             }
         }
@@ -162,6 +163,23 @@ class DesktopSyncTest {
     }
 
     // ---- Signing out ----
+
+    @Test fun signOutClearsProjectedHistoryFromTheWindowEvenWithoutASession() {
+        val install = Install()
+        val key = install.rows.save(Book(1, chapters = listOf(1)))
+        install.rows.exec(
+            """INSERT INTO sync_history(source_id,novel_url,chapter_url,opened_at,seq,previous_last_read)
+               VALUES(?,?,'/c/1',1000,7,0)""", key.sourceId, key.url,
+        )
+        install.running {
+            install.model.showHistory()
+            withTimeout(5_000) { install.model.state.first { it.view == View.HISTORY && !it.busy } }
+            assertTrue(install.model.clientState().history.single().id < 0)
+            install.sync.signOutCleanup()
+            assertTrue(install.model.clientState().history.isEmpty())
+            install.assertOutOfSync()
+        }
+    }
 
     @Test fun signingOutKeepsTheLibraryAndForgetsTheSync() {
         val install = Install()

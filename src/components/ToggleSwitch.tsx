@@ -6,6 +6,7 @@ export function ToggleSwitch({
   checked,
   onChange,
   label,
+  description,
   disabled,
 }: {
   id?: string;
@@ -13,7 +14,8 @@ export function ToggleSwitch({
   onChange: (checked: boolean) => void;
   /** Accessible name; the switch itself has no visible text. */
   label: string;
+  description?: string;
   disabled?: boolean;
 }) {
-  return <Switch aria-label={label} checked={checked} onCheckedChange={onChange} disabled={disabled} id={id} />;
+  return <Switch aria-label={label} checked={checked} onCheckedChange={onChange} aria-description={description} disabled={disabled} id={id} />;
 }

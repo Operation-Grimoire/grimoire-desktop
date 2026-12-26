@@ -28,6 +28,11 @@ internal interface SyncAccounts : SyncSessionProvider {
      */
     suspend fun end(accountId: String)
 
+    /** A final service refusal belongs to this session, even if the next login uses the same account. */
+    suspend fun disconnected(refused: SyncSession) {
+        if (session.value === refused) end(refused.accountId)
+    }
+
     /**
      * Asks where the signed-in account lives (`GET /v1/bootstrap`) when its session does not know yet, and
      * moves the session there. Sync calls it after each sync that went through. Never throws.

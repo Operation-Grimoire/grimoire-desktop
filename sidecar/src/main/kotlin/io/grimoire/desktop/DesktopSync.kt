@@ -252,7 +252,10 @@ internal class DesktopSync(
         val session = accounts.current()
         if (session != null && unregisterBestEffort && networkEnabled.get()) client(session) { unregister() }
         // Also with no session left, such as one the sign-in service ended: the user wants out of sync here.
-        if (session != null) leave(session) else database.transaction { LibraryAccount(it).leave() }
+        if (session != null) leave(session) else {
+            database.transaction { LibraryAccount(it).leave() }
+            model.refreshHistory()
+        }
     }
 
     /**
@@ -267,7 +270,10 @@ internal class DesktopSync(
         if (open != switch) return@paused
         when (choice) {
             AccountSwitchChoice.REPLACE_LOCAL_LIBRARY -> replaceLocalLibrary(open.accountId)
-            AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT -> database.transaction { LibraryAccount(it).claim(open.accountId) }
+            AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT -> {
+                database.transaction { LibraryAccount(it).claim(open.accountId) }
+                model.refreshHistory()
+            }
         }
     }
 
@@ -314,6 +320,7 @@ internal class DesktopSync(
         books.reset()
         try {
             database.leaveAccount(session.accountId)
+            model.refreshHistory()
         } finally {
             accounts.end(session.accountId)
         }

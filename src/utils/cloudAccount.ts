@@ -28,6 +28,7 @@ export interface CloudAccount {
 export function cloudError(reason: string): MessageKey {
   switch (reason) {
     case "expired": return "cloud.expired";
+    case "disconnected": return "cloud.refused";
     case "offline": return "nav.offline";
     case "browser": return "cloud.browser";
     case "storage": return "cloud.storage";
@@ -78,6 +79,7 @@ export interface CloudAlert {
 
 /** Everything that stops this account from syncing or storing books, each said once. */
 export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translate, lang = currentLang()): CloudAlert[] {
+  if (account.error === "disconnected") return [{ title: t("cloud.refused"), notice: true }];
   const alerts: CloudAlert[] = account.error ? [{ title: t(cloudError(account.error)) }] : [];
   if (account.loading || account.signingIn) return alerts;
   // The session ends when the account is being deleted, and this still says why.

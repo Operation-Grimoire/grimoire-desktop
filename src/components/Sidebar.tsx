@@ -155,7 +155,7 @@ export function Sidebar({
           icon={VenetianMask}
           tourId="incognito"
           label={t("nav.incognito")}
-          tooltip={state.historyRecording ? t("nav.incognitoOffTooltip") : t("nav.incognitoOnTooltip")}
+          tooltip={t("privacy.incognitoHint")}
           on={!state.historyRecording}
           compact={compact}
           side={tipSide}
@@ -243,11 +243,13 @@ function StatusToggle({
           type="button"
           role="switch"
           aria-checked={on}
-          aria-label={compact ? label : undefined}
+          aria-label={label}
+          aria-description={tooltip}
           data-tour={`nav-${tourId}`}
           onClick={onClick}
           className={cn(
-            "group flex h-8 w-full shrink-0 items-center rounded-lg text-body transition-colors duration-75",
+            "group flex w-full shrink-0 items-center rounded-lg text-body transition-colors duration-75",
+            !compact && tourId === "incognito" ? "min-h-8 py-1.5" : "h-8",
             compact ? "justify-center px-0" : "gap-2.5 px-2.5",
             on
               ? tone === "warn"
@@ -268,7 +270,10 @@ function StatusToggle({
           />
           {!compact && (
             <>
-              <span className="flex-1 truncate text-start">{label}</span>
+              <span className="min-w-0 flex-1 text-start">
+                <span className="block">{label}</span>
+                {tourId === "incognito" && <span className="block text-meta leading-snug">{tooltip}</span>}
+              </span>
               <span
                 aria-hidden="true"
                 className={cn(

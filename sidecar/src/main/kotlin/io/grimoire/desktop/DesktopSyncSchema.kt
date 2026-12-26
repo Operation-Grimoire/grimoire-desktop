@@ -66,6 +66,31 @@ internal object DesktopSyncSchema {
             PRIMARY KEY (source_id, novel_url, chapter_url)
         )
         """,
+        // One account owns the mirror at a time. A previously mirrored book returning to the
+        // library must not seed its retained values as though this were its first sign-in.
+        """
+        CREATE TABLE IF NOT EXISTS sync_reentry (
+            source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, repair INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (source_id, novel_url),
+            FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
+        )
+        """,
+        // A restore can retract a record while its book is absent. An empty URL denotes the resume.
+        """
+        CREATE TABLE IF NOT EXISTS sync_retractions (
+            novel_id TEXT NOT NULL, chapter_url TEXT NOT NULL, chapter_id TEXT NOT NULL, PRIMARY KEY(novel_id, chapter_url)
+        )
+        """,
+        // Never insert a remote open into opened_history. Its triggers and backup readers are local only.
+        """
+        CREATE TABLE IF NOT EXISTS sync_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, novel_url TEXT NOT NULL,
+            chapter_url TEXT NOT NULL, opened_at INTEGER NOT NULL, seq INTEGER NOT NULL,
+            previous_last_read INTEGER NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(source_id, novel_url),
+            FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
+        )
+        """,
     ).map { it.trimIndent() }
 
     fun create(db: Connection) = statements.forEach { db.execute(it) }

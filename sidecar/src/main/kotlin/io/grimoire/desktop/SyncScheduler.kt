@@ -699,13 +699,21 @@ internal class SyncScheduler(
             }
             // A sync that failed can have stored answers before it did.
             if (unpublished) show()
-            if ((failure as? SyncRemoteException)?.failure == RemoteFailure.ACCOUNT_DELETING) {
+            // reading-core already retried with a renewed token. A final SIGNED_OUT ends
+            // this session, including periodic polls, manual syncs and the nudge socket.
+            if (failure is SyncRemoteException &&
+                (failure.failure == RemoteFailure.ACCOUNT_DELETING || failure.failure == RemoteFailure.SIGNED_OUT)) {
                 syncing.report(failure)
                 ready = false
                 shown.value = SyncStatus.Failed(SyncFailure(failure), null)
                 // Ending the session cancels this very call, which must not stop half way.
                 withContext(NonCancellable) {
-                    try { deleting(session) } catch (failed: Exception) { log(name(failed)) }
+                    try {
+                        if (failure.failure == RemoteFailure.SIGNED_OUT) accounts.disconnected(session)
+                        else deleting(session)
+                    } catch (failed: Exception) {
+                        log(name(failed))
+                    }
                 }
                 return false
             }
@@ -793,8 +801,6 @@ internal class SyncScheduler(
             }
             ready = false
             due = when ((failure as? SyncRemoteException)?.failure) {
-                // Sign-in may yet renew the session, or end it.
-                RemoteFailure.SIGNED_OUT -> now + times.ordinary
                 // Plan and quota limits need the user to free space, remove a device or upgrade, then select Sync now.
                 RemoteFailure.QUOTA_EXCEEDED -> {
                     refused = true

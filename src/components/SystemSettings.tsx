@@ -51,7 +51,7 @@ export function PrivacySection({ state }: { state: ReaderState }) {
       <SettingGroup>
         <SwitchRow
           title={t("nav.incognito")}
-          hint={t("privacy.incognitoHint")}
+          subtitle={t("privacy.incognitoHint")}
           checked={!state.historyRecording}
           onChange={(on) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {})}
         />

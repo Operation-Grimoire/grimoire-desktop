@@ -212,7 +212,10 @@ internal fun runDaemon(
         val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
             // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
             CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
-                expired = { accountId -> DesktopSyncDatabase(activeLibrary).leaveAccount(accountId) },
+                expired = { accountId ->
+                    DesktopSyncDatabase(activeLibrary).leaveAccount(accountId)
+                    activeModel.refreshHistory()
+                },
                 signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
         } else null
         val activeNudgeConnector = OkHttpNudgeConnector()

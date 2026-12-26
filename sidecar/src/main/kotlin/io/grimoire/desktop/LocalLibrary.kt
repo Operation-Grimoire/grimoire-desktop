@@ -1520,6 +1520,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         write {
             db.execute("INSERT INTO settings VALUES('record_opened_history',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                 if (enabled) "1" else "0")
+            if (enabled) SyncedHistory.catchUp(JdbcSyncSql(db))
         }
     }
 
@@ -1563,15 +1564,15 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     @Synchronized internal fun openedHistory(): List<DesktopHistoryEntry> {
         database.verifyMarker()
-        val entries = db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at
+        val local = db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at
             FROM opened_history ORDER BY opened_at DESC,id DESC""") { row ->
             DesktopHistoryEntry(row.getLong(1),
                 DesktopOpenedChapter(ChapterKey(NovelKey(row.getLong(2), row.getString(3)), row.getString(4)),
                     row.getString(5), row.getString(6)), row.getLong(7))
         }
-        if (entries.isEmpty()) return entries
         // The numbers come from the books already in memory; writing clears that copy, so it is read again when empty.
         val books = positionBooks.ifEmpty { refresh(); positionBooks }
+        val entries = SyncedHistory.merge(db, local, books)
         val numbers = entries.groupBy({ it.chapter.key.novel }, { it.chapter.key.url }).flatMap { (novel, urls) ->
             val wanted = urls.toHashSet()
             books[novel]?.chapters.orEmpty().filter { it.url in wanted && it.chapterNumber >= 0f }
@@ -1592,12 +1593,28 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         }
     }
 
+    /** Clear only what the user could see, including a local entry covered by a remote one. */
+    @Synchronized internal fun visibleHistoryIds(entries: List<DesktopHistoryEntry>): List<Long> {
+        val covered = entries.filter { it.id < 0 }.mapTo(HashSet()) { it.chapter.key }
+        if (covered.isEmpty()) return entries.map { it.id }
+        val underneath = db.query("SELECT id,source_id,novel_url,chapter_url FROM opened_history") { row ->
+            row.getLong(1).takeIf { ChapterKey(NovelKey(row.getLong(2), row.getString(3)), row.getString(4)) in covered }
+        }
+        return entries.map { it.id } + underneath.filterNotNull()
+    }
+
     @Synchronized internal fun deleteOpenedHistory(ids: List<Long>) = write {
-        ids.forEach { db.execute("DELETE FROM opened_history WHERE id=?", it) }
+        ids.forEach { id ->
+            if (id < 0) db.execute("UPDATE sync_history SET dismissed=1 WHERE id=?", -id)
+            else db.execute("DELETE FROM opened_history WHERE id=?", id)
+        }
     }
 
     @Synchronized internal fun clearOpenedHistory() {
-        write { db.execute("DELETE FROM opened_history") }
+        write {
+            db.execute("DELETE FROM opened_history")
+            db.execute("UPDATE sync_history SET dismissed=1")
+        }
     }
 
     /** Navigation selects a chapter without inventing a position or altering a delayed checkpoint. */
@@ -1625,7 +1642,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     private fun setMemberships(keys: Collection<NovelKey>, favorite: Boolean) {
         write {
-            for (key in keys.distinct()) db.putBook(checkNotNull(book(key)) { "Novel is no longer stored" }.copy(favorite = favorite))
+            for (key in keys.distinct()) storeMembership(checkNotNull(book(key)) { "Novel is no longer stored" }, favorite, undo = true)
         }
         keys.forEach(::book)
     }
@@ -1635,10 +1652,15 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             it.getLong(1)
         }.singleOrNull()
 
-    private fun storeMembership(book: SavedBook, favorite: Boolean) {
-        val addedAt = if (favorite && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
-        val categoryId = if (favorite && book.categoryId == null) defaultCategoryId() else book.categoryId
+    private fun storeMembership(book: SavedBook, favorite: Boolean, undo: Boolean = false) {
+        val sql = JdbcSyncSql(db)
+        val key = book.key
+        if (book.favorite && !favorite) DesktopLibraryMirror.rememberRemoval(sql, key)
+        val returning = favorite && !book.favorite && DesktopLibraryMirror.returning(sql, key)
+        val addedAt = if (favorite && !undo && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
+        val categoryId = if (favorite && !undo && !returning && book.categoryId == null) defaultCategoryId() else book.categoryId
         db.putBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId))
+        if (returning) DesktopLibraryMirror.restoreMembership(sql, key, pendingPositions[key]?.let { ChapterKey(key, it.chapterUrl) })
     }
 
     @Synchronized internal fun updateBookMetadata(key: NovelKey, transform: (SavedBook) -> SavedBook): SavedBook? {

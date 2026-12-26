@@ -1953,6 +1953,7 @@ class ReaderModel(
             settingsScope.launch {
                 try {
                     library.setHistoryRecording(enabled)
+                    if (enabled && state.value.view == View.HISTORY) refreshHistory()
                 } catch (failure: Exception) {
                     val stored = runCatching { library.historyRecording() }.getOrElse { !enabled }
                     mutable.update { current ->
@@ -2707,6 +2708,7 @@ class ReaderModel(
             val keptFor = if (state.value.view == View.READER && state.value.historyRecording && open != null && currentChapter != null) {
                 ChapterKey(open.key, currentChapter.url)
             } else null
+            val history = if (state.value.view == View.HISTORY) library.openedHistory() else null
             val kept = keptFor?.let { library.keptPlace(it) }
             val now = clock()
             mutable.update { st ->
@@ -2728,7 +2730,7 @@ class ReaderModel(
                     bookSourceName = updatedBook?.takeIf { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID }?.let { openBook ->
                         st.sources.firstOrNull { it.sourceId == openBook.key.sourceId }?.name ?: resolveSourceName(openBook.key)
                     },
-                    book = updatedBook, placeOffer = updatedOffer)
+                    history = history ?: st.history, book = updatedBook, placeOffer = updatedOffer)
             }
         }
         // Another device may have hidden a category that is updating or downloading here. Locking it here stops both too.
@@ -3418,13 +3420,20 @@ class ReaderModel(
         }
     }
 
+    /** Also refresh the cached list on sign-out, even when another section is visible. */
+    internal fun refreshHistory() {
+        if (closing.get()) return
+        val entries = library.openedHistory()
+        mutable.update { it.copy(history = entries) }
+    }
+
     fun removeHistory(id: Long) = changeHistory {
         check(clientState().history.any { it.id == id }) { "History entry not found" }
         historyWrites.delete(listOf(id))!!.await().getOrThrow()
     }
 
     fun clearHistory() = changeHistory {
-        val visible = clientState().history.map { it.id }
+        val visible = library.visibleHistoryIds(clientState().history)
         historyWrites.delete(visible)?.await()?.getOrThrow()
     }
 
@@ -3433,8 +3442,7 @@ class ReaderModel(
         try {
             change()
         } finally {
-            val entries = library.openedHistory()
-            mutable.update { it.copy(history = entries) }
+            refreshHistory()
         }
     }
 

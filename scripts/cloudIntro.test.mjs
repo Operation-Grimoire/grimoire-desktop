@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { currentHooks, mount, reactShim } from "./componentHarness.mjs";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createElement as h } from "react";
@@ -102,6 +103,7 @@ test("cloudAccountGate distinguishes unavailable, loading, signed-in, signing-in
   assert.equal(cloudAccountGate({ loading: false, signingIn: false, error: "restore", syncStatus: "off" }).restoreFailed, true);
   assert.equal(cloudAccountGate({ loading: false, signingIn: false, error: "clear", syncStatus: "off" }).restoreFailed, true);
 
+  assert.equal(cloudAccountGate({ error: "disconnected", syncStatus: "off" }).restoreFailed, true);
   const settled = cloudAccountGate({ loading: false, signingIn: false, syncStatus: "off" });
   assert.deepEqual(settled, {
     cloudAvailable: true,
@@ -145,7 +147,7 @@ test("cloudIntroSeen is strictly device-local and excluded from backups and clou
 test("AppShell wires quiet-launch gating, shown-on-mount persistence, Escape/backdrop dismiss, and cancelled sign-in never re-shows", () => {
   const app = read("src/App.tsx");
   const dialog = read("src/components/CloudIntroDialog.tsx");
-  // Marks shown only when CloudIntroDialog mounts/renders, never before gating passes.
+  // The upgrade dialog counts when mounted, never before gating passes.
   assert.match(dialog, /onShown\?\.\(\)/);
   assert.match(app, /onShown=\{handleCloudIntroShown\}/);
   assert.match(app, /const handleCloudIntroShown = useCallback\(\(\) => \{\s*updateDesktopPrefs\(\{ cloudIntroSeen: true \}\);/);
@@ -274,4 +276,54 @@ test("all 7 CloudIntro strings are translated across all 19 locales with Desktop
       assert.equal(desktopOnly["cloud.introFindLater"], catalog["cloud.introFindLater"], `${code} sources/desktop mismatch`);
     }
   }
+});
+
+test("an upgrade can mount the one-time dialog, but a Welcome offer suppresses it across launches", async (t) => {
+  const app = read("src/App.tsx");
+  assert.match(app, /onOfferShown=\{handleCloudIntroShown\}/);
+  assert.match(app, /welcomeShownThisSession \|\| \(state.library.length === 0 && state.history.length === 0\)/);
+  globalThis.__componentTestHooks = currentHooks;
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, plugins: [reactShim],
+  });
+  t.after(async () => { await server.close(); delete globalThis.__componentTestHooks; });
+  const { CloudIntroDialog } = await server.ssrLoadModule("/src/components/CloudIntroDialog.tsx");
+  for (const offered of [true, false]) {
+    let shown = 0, dismissed = 0;
+    const props = () => ({ onShown: () => shown++, onDismiss: () => dismissed++ });
+    if (shouldShowCloudIntro({ ...ELIGIBLE, alreadySeen: offered })) {
+      const dialog = mount(CloudIntroDialog, props());
+      dialog.render(props()).props.onOpenChange(false);
+      dialog.unmount();
+    }
+    assert.equal(shown, offered ? 0 : 1);
+    assert.equal(dismissed, shown);
+    assert.equal(shouldShowCloudIntro({ ...ELIGIBLE, alreadySeen: offered || shown > 0 }), false);
+  }
+});
+
+test("What syncs and History render the account scope and remote opens alongside local chapters", async (t) => {
+  const server = await createServer({
+    server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true },
+  });
+  t.after(() => server.close());
+  const { CloudAccountSection } = await server.ssrLoadModule("/src/components/CloudAccountSection.tsx");
+  const { HistoryView } = await server.ssrLoadModule("/src/views/HistoryView.tsx");
+  const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
+  const render = (component, props) => renderToStaticMarkup(h(UiProviders, null, h(component, props)));
+  for (const email of [undefined, "reader@example.org"]) {
+    const html = render(CloudAccountSection, { account: { email, syncStatus: "off" }, offline: false });
+    for (const word of ["What syncs", "categories and ratings", "PIN", "reading position", "last chapter", "Book Locker"]) {
+      assert.ok(html.includes(word), word);
+    }
+    assert.doesNotMatch(html, /extensions/i);
+  }
+  const history = [-1, 2].map((id) => ({
+    id, novelTitle: "Story", sourceId: "1", novelUrl: "/n", chapterUrl: String(id),
+    chapterTitle: id < 0 ? "On phone" : "On desktop", openedAtMillis: Date.now() - (id < 0 ? 0 : 86400000),
+  }));
+  const html = render(HistoryView, { state: { history, historyRecording: true, library: [], sources: [], knownSourceNames: {} }, coverBaseUrl: null });
+  assert.match(html, /Today.*On phone.*Yesterday.*On desktop/s);
+  assert.match(html, /Pauses your history and reading sync/);
 });

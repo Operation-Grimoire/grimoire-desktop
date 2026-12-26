@@ -654,6 +654,36 @@ class DesktopLibraryMirrorTest {
         a.assertQuiet()
     }
 
+    @Test fun aReturningSyncedBookTakesRemoteClearsButStillQueuesAnExplicitNewRating() {
+        val a = Device()
+        a.pulledAll()
+        val shelf = a.category("Default", isDefault = true)
+        val key = a.save(Book(1, category = shelf, rating = 5, title = "Old", chapters = listOf(1)))
+        a.setRead(1, 1, read = true, firstReadAt = T)
+        a.sent()
+        a.library.favorite(key, false)
+        a.sent()
+        a.pull(chapterRecord(1, 1, read = false), novelRecord(1, inLibrary = false, revision = 2))
+        val book = a.library.favorite(key, true)
+        assertEquals(null, book.categoryId)
+        assertEquals(null, book.userRating)
+        assertEquals(null, book.overrides.title)
+        assertTrue(book.readChapters.isEmpty())
+        assertTrue(book.firstReadAt.isEmpty())
+        // An edit made after re-entry is real even when the add has not been collected yet.
+        a.exec("UPDATE books SET user_rating=8 WHERE novel_url='/n/1'")
+        a.seed(10)
+        assertEquals(listOf(entered(1, 2).copy(rating = Choice.Set(8))), a.sent())
+        a.assertQuiet()
+
+        // A category can be on the next page of a website restore.
+        a.pull(novelRecord(1, inLibrary = false, revision = 4))
+        a.pull(novelRecord(1, revision = 5, category = "cat_late"))
+        a.pull(categoryRecord("cat_late", "Restored"))
+        assertEquals("cat_late", a.categoryId(a.library.book(key)!!.categoryId!!))
+        a.assertQuiet()
+    }
+
     @Test fun aNovelThatEntersKeepsWhatTheUserSetAndTakesTheRest() {
         val a = Device()
         val fantasy = "cat_fantasy"

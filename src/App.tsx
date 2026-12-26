@@ -901,9 +901,9 @@ function AppShell() {
       !desktopPrefs.onboardingDismissed &&
       !showShortcuts &&
       state.view === "LIBRARY" &&
-      !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked) &&
-      state.library.length === 0 &&
-      state.history.length === 0 &&
+      (welcomeShownThisSession || !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked)) &&
+      // The first pull can populate both lists while the user is still in setup.
+      (welcomeShownThisSession || (state.library.length === 0 && state.history.length === 0)) &&
       !state.backupPreview &&
       !state.bookImportPreview,
   );
@@ -1301,7 +1301,16 @@ function AppShell() {
         <WelcomeModal
           state={state}
           resolvedDark={resolvedDark}
-          onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
+          online={!state.offline && navigatorOnline}
+          onOfferShown={handleCloudIntroShown}
+          onAccount={() => {
+            updateDesktopPrefs({ onboardingDismissed: true, cloudIntroSeen: true });
+            void openSettingsSection("account");
+          }}
+          onDismiss={(offered) => updateDesktopPrefs({
+            onboardingDismissed: true,
+            ...(offered && { cloudIntroSeen: true }),
+          })}
         />
       )}
 

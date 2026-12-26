@@ -42,6 +42,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Random
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -61,8 +62,7 @@ class ReadingProgressSyncTest {
         opened.asReversed().forEach { it.close() }
     }
 
-    private inner class DesktopPeer(val service: FakeSyncService) {
-        val dir = temp.newFolder().toPath()
+    private inner class DesktopPeer(val service: FakeSyncService, val dir: Path = temp.newFolder().toPath()) {
         val rows = LibraryRows(LocalLibrary(dir).also { opened += it })
         val library get() = rows.library
         val database = DesktopSyncDatabase(library)
@@ -738,5 +738,311 @@ class ReadingProgressSyncTest {
         assertEquals(chapterId(key, "/new/3"), service.pushed.filterIsInstance<SyncEdit.PutResume>().last().chapterId)
         assertEquals(chapterId(key, "/new/3"), (service.record(RecordRef(RecordKind.RESUME, novelId(key))) as SyncRecord.Resume).chapterId)
         assertEquals("/new/3", a.library.book(key)!!.resumeChapterUrl)
+    }
+
+    private fun DesktopPeer.confirmedNovel(key: NovelKey) =
+        service.record(RecordRef(RecordKind.NOVEL, novelId(key))) as SyncRecord.Novel
+
+    private fun place(key: NovelKey, url: String, fraction: Double, stamp: Hlc) =
+        SyncRecord.ChapterState(chapterId(key, url), novelId(key), url, false, null,
+            progress = ChapterProgress(fraction), seq = 101, hlc = stamp)
+
+    private fun phoneOpen(key: NovelKey, url: String, at: Long) =
+        SyncRecord.Resume(novelId(key), chapterId(key, url), null, seq = 101, hlc = Hlc(at, 0, "dev_phone"))
+
+    @Test fun reentryProjectsTheAbsentPullBeforeContinueAndOnlySendsMembership() = runBlocking {
+        for ((i, format) in listOf("web", "txt", "epub").withIndex()) {
+            val service = FakeSyncService()
+            val a = DesktopPeer(service)
+            val key = if (i == 0) novelKey() else NovelKey(ANDROID_LOCAL_SOURCE_ID, ImportedBookIdentity.novelUrl(format, "a".repeat(64)))
+            val prefix = if (i == 0) "/c" else key.url
+            val one = if (format == "epub") "$prefix/one.xhtml" else "$prefix/1"
+            val two = if (format == "epub") "$prefix/two.xhtml" else "$prefix/2"
+            val first = ChapterKey(key, one)
+            val shelf = a.rows.category("New")
+            a.library.remember(key, Novel(key.url, "Story", Language.EN), listOf(Chapter(one, "One"), Chapter(two, "Two")))
+            a.library.favorite(key, true)
+            a.scroll(key, one, 0.21, 2)
+            a.open(key, one, hourAgo)
+            a.sync()
+            if (i == 1) a.library.removeFromLibrary(listOf(key)) else a.library.favorite(key, false)
+            a.sync()
+            val stamp = Hlc(System.currentTimeMillis() + 500, 0, "dev_phone")
+            val novel = a.confirmedNovel(key)
+            assertFalse(novel.inLibrary)
+            service.insert(novel.copy(categoryId = requireNotNull(a.rows.categoryId(shelf)), rating = 4, hlc = stamp))
+            service.insert(place(key, one, 0.648, stamp))
+            service.insert(place(key, two, 1.0, stamp).copy(read = true, firstReadAt = hourAgo))
+            service.insert(phoneOpen(key, two, stamp.wallMillis))
+            service.pushed.clear()
+            a.sync()
+            assertEquals(0.21, a.library.chapterProgress(first)!!, 1e-6)
+            when (i) {
+                0 -> a.library.favorite(key, true)
+                1 -> a.library.restoreToLibrary(listOf(key))
+                else -> {
+                    service.insert(a.confirmedNovel(key).copy(inLibrary = true, membershipRevision = 3))
+                    a.sync()
+                }
+            }
+            val restored = a.library.book(key)!!
+            assertTrue(restored.favorite)
+            assertEquals(shelf, restored.categoryId)
+            assertEquals(4, restored.userRating)
+            assertEquals(0.648, a.library.chapterProgress(first)!!, 1e-6)
+            assertEquals(0.648, restored.portableProgress.getValue(one).fraction, 1e-6)
+            assertEquals(setOf(two), restored.readChapters)
+            assertEquals(hourAgo, restored.firstReadAt[two])
+            assertEquals(two, restored.resumeChapterUrl)
+            assertEquals(stamp.wallMillis, restored.lastReadAt)
+            assertEquals(two, a.library.openedHistory().first().chapter.key.url)
+            a.sync()
+            if (i == 2) assertTrue(service.pushed.isEmpty()) else {
+                val add = service.pushed.single() as SyncEdit.PutNovel
+                assertNotNull(add.membership)
+                assertNull(add.rating)
+                assertNull(add.category)
+                assertNull(add.overrides)
+            }
+            assertEquals(SyncReport(), a.sync())
+            assertEquals(0L, a.rows.long("SELECT COUNT(*) FROM sync_outbox"))
+        }
+    }
+
+    @Test fun desktopReadOfflineSurvivesRemovalOnTheOtherDeviceAndReentryFromEitherEnd() {
+        for (onDesktop in listOf(false, true)) {
+            val service = FakeSyncService()
+            val desktop = DesktopPeer(service)
+            val phone = DesktopPeer(service)
+            val key = novelKey()
+            desktop.saveChapters(key, 1..2)
+            desktop.scroll(key, "/c/1", 0.3)
+            desktop.sync()
+            phone.saveChapters(key, 1..2)
+            phone.sync()
+            desktop.sync()
+            desktop.scroll(key, "/c/1", 0.8)
+            desktop.open(key, "/c/2")
+            phone.library.favorite(key, false)
+            phone.sync()
+            desktop.sync()
+            phone.sync()
+            assertFalse(desktop.library.book(key)!!.favorite)
+            service.pushed.clear()
+            val adding = if (onDesktop) desktop else phone
+            adding.library.favorite(key, true)
+            adding.sync()
+            for (peer in listOf(desktop, phone)) {
+                peer.sync()
+                val book = peer.library.book(key)!!
+                assertTrue(book.favorite)
+                assertEquals(0.8, book.portableProgress.getValue("/c/1").fraction, 1e-6)
+                assertEquals("/c/2", book.resumeChapterUrl)
+            }
+            assertTrue(service.pushed.single() is SyncEdit.PutNovel)
+        }
+    }
+
+    @Test fun websiteRestoresOnEitherSideOfMembershipAcrossPagesAndFullPulls() = runBlocking {
+        for (reset in listOf(null, false, true)) for (novelFirst in listOf(false, true)) {
+            val a = DesktopPeer(FakeSyncService())
+            val key = novelKey()
+            val chapter = ChapterKey(key, "/c/1")
+            a.saveChapters(key, 1..2)
+            a.scroll(key, chapter.url, 0.81)
+            a.sync()
+            a.library.favorite(key, false)
+            a.sync()
+            val novel = a.confirmedNovel(key).copy(inLibrary = true, membershipRevision = 3)
+            val fraction = if (novelFirst) 0.0 else 0.17
+            val resume = phoneOpen(key, "/c/2", hourAgo)
+            val state = place(key, chapter.url, fraction, resume.hlc)
+            if (reset != null) a.store.transaction {
+                if (reset) accountReset()
+                saveState(state()!!.copy(cursor = null, fullResync = true, generation = 2))
+            }
+            val records = if (novelFirst) listOf(novel, state, resume) else listOf(resume, state, novel)
+            for (page in records.chunked(if (reset == null) 3 else 1)) a.store.transaction {
+                for (record in page) put(record, 2)
+            }
+            a.store.transaction {
+                if (reset != null) removeOlderThan(2)
+                saveState(state()!!.copy(cursor = "complete", fullResync = false))
+                pulled()
+            }
+            assertEquals(fraction, a.library.chapterProgress(chapter)!!, 1e-6)
+            assertEquals(fraction, a.library.book(key)!!.portableProgress.getValue(chapter.url).fraction, 1e-6)
+            assertEquals("/c/2", a.library.book(key)!!.resumeChapterUrl)
+            assertTrue(a.store.transaction { queued(0, 10) }.isEmpty())
+
+            // A second restore omitted the chapter and resume. No stale anchor or local gap fill.
+            a.library.favorite(key, false)
+            a.store.transaction { dequeue(queued(0, 10).map { it.position }) }
+            a.store.transaction {
+                put(novel.copy(inLibrary = false), 2)
+                remove(state.ref)
+                remove(resume.ref)
+                put(novel, 2)
+                pulled()
+            }
+            assertNull(a.library.chapterProgress(chapter))
+            assertNull(a.library.book(key)!!.portableProgress[chapter.url])
+            assertNull(a.library.book(key)!!.resumeChapterUrl)
+            assertTrue(a.library.openedHistory().isEmpty())
+            assertTrue(a.store.transaction { queued(0, 10) }.isEmpty())
+        }
+    }
+
+    @Test fun phoneHistoryIsOneReversibleOverlayAndNeverALocalOpen() = runBlocking {
+        val a = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        a.saveChapters(key, 1..3)
+        a.open(key, "/c/1", hourAgo)
+        a.sync()
+        val original = a.library.openedHistory().single()
+        val known = a.rows.long("SELECT known_read FROM opened_history")
+        fun history() = a.library.openedHistory()
+        suspend fun receive(chapter: Int, at: Long) = a.store.transaction { put(phoneOpen(key, "/c/$chapter", at), 1) }
+        receive(2, hourAgo - 1)
+        assertEquals(listOf(original), history())
+        receive(2, hourAgo)
+        assertEquals(listOf("/c/2", "/c/1"), history().map { it.chapter.key.url })
+        receive(1, hourAgo + 1)
+        val overlay = history().single()
+        assertTrue(overlay.id < 0)
+        assertEquals(hourAgo + 1, overlay.openedAtMillis)
+        receive(3, hourAgo + 2)
+        a.library.deleteOpenedHistory(listOf(overlay.id))
+        assertEquals(original, history().last())
+        assertEquals("/c/3", history().first().chapter.key.url)
+        a.library.deleteOpenedHistory(listOf(history().first().id))
+        receive(3, hourAgo + 2)
+        assertEquals(listOf(original), history())
+        assertEquals("/c/3", a.library.book(key)!!.resumeChapterUrl)
+        receive(3, hourAgo + 3)
+        assertEquals(2, history().size)
+        assertEquals(1L, a.rows.long("SELECT count(*) FROM opened_history"))
+        assertEquals(known, a.rows.long("SELECT known_read FROM opened_history"))
+        assertTrue(a.store.transaction { queued(0, 10) }.isEmpty())
+        a.store.transaction { remove(RecordRef(RecordKind.RESUME, novelId(key))) }
+        assertEquals(listOf(original), history())
+        receive(3, hourAgo + 4)
+        a.database.transaction { LibraryAccount(it).leave() }
+        assertEquals(listOf(original), history())
+        assertEquals(0L, a.rows.long("SELECT count(*) FROM sync_history"))
+    }
+
+    @Test fun remoteOnlyHistoryRefreshesLiveRespectsLockedShelvesAndClearsVisibleVersions() = runBlocking {
+        val a = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        val hidden = novelKey(2)
+        val shelf = a.rows.category("Private", hidden = true)
+        for (book in listOf(key, hidden)) a.saveChapters(book, 1..2)
+        a.rows.exec("UPDATE books SET category_id=? WHERE novel_url=?", shelf, hidden.url)
+        a.sync()
+        val model = desktopReaderModel(a.library, "test", AtomicBoolean(false))
+        opened += AutoCloseable { runBlocking { model.close() } }
+        model.showHistory()
+        withTimeout(5_000) { model.state.first { it.view == View.HISTORY && !it.busy } }
+        val remote = phoneOpen(key, "/c/2", hourAgo)
+        a.store.transaction { put(remote, 1); put(phoneOpen(hidden, "/c/1", hourAgo + 1), 1) }
+        model.publishSyncedLibrary()
+        assertEquals(2, a.library.openedHistory().size)
+        assertEquals(key, model.clientState().history.single().chapter.key.novel)
+        model.clearHistory()
+        withTimeout(5_000) { model.state.first { !it.busy && it.history.size == 1 } }
+        a.store.transaction { put(remote, 1) }
+        assertEquals(hidden, a.library.openedHistory().single().chapter.key.novel)
+        assertEquals(0L, a.rows.long("SELECT COUNT(*) FROM opened_history"))
+        assertEquals(2L, a.rows.long("SELECT COUNT(*) FROM sync_resumes"))
+        assertTrue(a.store.transaction { queued(0, 10) }.isEmpty())
+    }
+
+    @Test fun reentryReplacesStaleCheckpointWithoutManufacturingAnOpen() = runBlocking {
+        var a = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        val chapter = ChapterKey(key, "/c/1")
+        a.saveChapters(key, 1..2)
+        a.sync()
+        val reader = desktopReaderModel(a.library, "test", AtomicBoolean(false))
+        try {
+            val book = a.library.book(key)!!
+            reader.openSaved(book)
+            withTimeout(5_000) { reader.state.first { it.view == View.BOOK && !it.busy } }
+            reader.read(book.chapters[0])
+            val state = withTimeout(5_000) { reader.state.first { it.view == View.READER && !it.busy } }
+            reader.position(chapter, paragraph = 2, offset = 15, observed = state.projection!!, userInitiated = true, progress = 0.21)
+            reader.flushPosition()
+        } finally {
+            reader.close()
+        }
+        a = DesktopPeer(a.service, a.dir)
+        a.sync()
+        assertNotNull(a.library.readReadingCheckpoint(chapter))
+        a.library.favorite(key, false)
+        a.sync()
+        val stamp = Hlc(System.currentTimeMillis() + 2_000, 0, "dev_phone")
+        a.service.insert(place(key, chapter.url, 0.648, stamp))
+        a.service.insert(phoneOpen(key, chapter.url, stamp.wallMillis))
+        a.sync()
+        a.library.close()
+        a = DesktopPeer(a.service, a.dir)
+        val book = a.library.favorite(key, true)
+        assertNull(a.library.readReadingCheckpoint(chapter))
+        assertEquals(0.648, book.portableProgress.getValue(chapter.url).fraction, 1e-6)
+        assertTrue(book.position?.portableFallback == true)
+        assertEquals(1L, a.rows.long("SELECT COUNT(*) FROM opened_history"))
+        a.service.pushed.clear()
+        a.sync()
+        assertTrue(a.service.pushed.single() is SyncEdit.PutNovel)
+    }
+
+    @Test fun reentryNeverPublishesPrivatePositionsOrInventsLocalHistory() {
+        val a = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        a.saveChapters(key, 1..2)
+        a.sync()
+        a.library.setHistoryRecording(false)
+        a.scroll(key, "/c/1", 0.91)
+        a.library.favorite(key, false)
+        a.sync()
+        val stamp = Hlc(hourAgo, 0, "dev_phone")
+        a.service.insert(place(key, "/c/1", 0.12, stamp))
+        a.service.insert(phoneOpen(key, "/c/2", stamp.wallMillis))
+        a.sync()
+        a.service.pushed.clear()
+        val added = a.library.favorite(key, true)
+        assertTrue(added.portableProgress.getValue("/c/1").privatePlace)
+        assertEquals(0.91, added.portableProgress.getValue("/c/1").fraction, 1e-6)
+        a.sync()
+        assertTrue(a.library.openedHistory().isEmpty())
+        a.library.setHistoryRecording(true)
+        assertEquals("/c/2", a.library.openedHistory().single().chapter.key.url)
+        assertEquals(0L, a.rows.long("SELECT count(*) FROM opened_history"))
+        a.sync()
+        assertTrue(a.service.pushed.single() is SyncEdit.PutNovel)
+    }
+
+    @Test fun independentFirstSignInStillContributesLocalChaptersAndTakesMissingPhoneData() {
+        val phone = DesktopPeer(FakeSyncService())
+        val local = DesktopPeer(phone.service)
+        val key = novelKey()
+        phone.saveChapters(key, 1..3)
+        phone.scroll(key, "/c/2", 0.62)
+        phone.open(key, "/c/2", hourAgo)
+        phone.sync()
+        local.saveChapters(key, 1..3)
+        local.scroll(key, "/c/1", 0.31)
+        local.library.markChapters(listOf(ChapterKey(key, "/c/3")), true, hourAgo)
+        local.sync()
+        phone.sync()
+        for (peer in listOf(phone, local)) {
+            val merged = peer.library.book(key)!!
+            assertEquals(0.31, merged.portableProgress.getValue("/c/1").fraction, 1e-6)
+            assertEquals(0.62, merged.portableProgress.getValue("/c/2").fraction, 1e-6)
+            assertTrue("/c/3" in merged.readChapters)
+            assertEquals("/c/2", merged.resumeChapterUrl)
+            assertEquals(0L, peer.rows.long("SELECT COUNT(*) FROM sync_reentry"))
+        }
     }
 }

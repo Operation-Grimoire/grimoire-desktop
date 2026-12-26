@@ -1,3 +1,4 @@
+import { BookOpen, Cloud, History, Library, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -102,7 +103,9 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
         </SettingGroup>
       ) : (
         <div className="mt-4 flex flex-col items-start gap-4 text-body">
-          <p role="status" className="text-muted-foreground">{cloudStatus(account, offline, lang, t)}</p>
+          {account.error !== "disconnected" && (
+            <p role="status" className="text-muted-foreground">{cloudStatus(account, offline, lang, t)}</p>
+          )}
           {account.signingIn ? (
             <Button disabled={busy} onClick={() => void act("cancelCloudSignIn")}>
               {t("common.cancel")}
@@ -118,6 +121,22 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           )}
         </div>
       )}
+      <SettingGroup title={t("cloud.whatSyncs")}>
+        <ul className="space-y-3 pt-2 text-body">
+          {([
+            [Library, "cloud.syncLibrary"],
+            [LockKeyhole, "cloud.syncPin"],
+            [BookOpen, "cloud.syncReading"],
+            [History, "cloud.syncHistory"],
+            [Cloud, "cloud.introBenefitLocker"],
+          ] as const).map(([Icon, key]) => (
+            <li key={key} className="flex items-start gap-3">
+              <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <span>{t(key)}</span>
+            </li>
+          ))}
+        </ul>
+      </SettingGroup>
       {mismatch && dismissed !== mismatch.id && (replacing === mismatch.id ? (
         <ConfirmDialog title={t("cloud.replace")} message={t("cloud.warning", { novels: mismatch.novels, imported: mismatch.importedBooks })}
           confirmLabel={t("cloud.replace")} onCancel={() => setReplacing(undefined)}

@@ -88,6 +88,9 @@ internal class LibraryAccount(private val sql: SyncSql) {
     suspend fun leave() {
         val last = lastSynced()
         DesktopLibraryMirror().uninstall(sql)
+        sql.execute("DELETE FROM sync_history")
+        sql.execute("DELETE FROM sync_reentry")
+        sql.execute("DELETE FROM sync_retractions")
         // `clear` in this transaction, so that the triggers and the tables go together or not at all.
         SqlSyncStore(object : SyncSqlDatabase {
             override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(sql)

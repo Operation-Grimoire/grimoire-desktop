@@ -1,9 +1,14 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
 import io.grimoire.reading.storage.OpenedHistoryDao
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncRecords
+import io.grimoire.reading.sync.SyncSql
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.sql.Connection
 
 data class DesktopOpenedChapter(
     val key: ChapterKey,
@@ -30,4 +35,93 @@ internal class DesktopOpenedHistoryDao(private val library: LocalLibrary) : Open
     }
 
     override suspend fun clear() = withContext(Dispatchers.IO) { library.clearOpenedHistory() }
+}
+
+/** Remote opens have negative UI ids. Replacing one allocates a new id, so a stale click
+ * cannot dismiss a newer resume. Replaying the same version preserves its dismissal. */
+internal object SyncedHistory {
+    fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume) {
+        if (sql.query("SELECT 1 FROM settings WHERE name='record_opened_history' AND value='0'") { true }.isNotEmpty()) return
+        val device = sql.query("SELECT deviceId FROM sync_state WHERE id=1") { it.text(0) }.firstOrNull() ?: return
+        val args = listOf(key.sourceId, key.url)
+        // ResumeRule can adopt Continue over a real local open. Replaying that decision
+        // after a restart or leaving Incognito must still leave the local History alone.
+        if (sql.query(
+            """SELECT 1 FROM books WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeAdopted')=1
+               AND json_extract(metadata,'$.resumeChapterUrl')=? AND json_extract(metadata,'$.resumeOpenedAt')=?""",
+            args + listOf(url, resume.hlc.wallMillis),
+        ) { true }.isNotEmpty()) return
+        val latest = sql.query(
+            "SELECT opened_at FROM opened_history WHERE source_id=? AND novel_url=? ORDER BY opened_at DESC,id DESC LIMIT 1",
+            args,
+        ) { it.long(0)!! }.firstOrNull()
+        if (device == resume.hlc.deviceId || (latest != null && latest > resume.hlc.wallMillis)) {
+            remove(sql, key)
+            return
+        }
+        // A restore may replace this version with an older one. Withdraw only our previous
+        // contribution before the normal Continue writer takes the new timestamp.
+        val version = listOf(url, resume.hlc.wallMillis, resume.seq)
+        val previous = sql.query(
+            "SELECT chapter_url,opened_at,seq FROM sync_history WHERE source_id=? AND novel_url=?", args,
+        ) { listOf(it.text(0), it.long(1), it.long(2)) }.firstOrNull()
+        if (previous == version) return
+        if (previous != null) remove(sql, key)
+        sql.execute(
+            """INSERT INTO sync_history(source_id,novel_url,chapter_url,opened_at,seq,previous_last_read)
+               SELECT source_id,novel_url,?,?,?,COALESCE(json_extract(metadata,'$.lastReadAt'),0)
+               FROM books WHERE source_id=? AND novel_url=?""",
+            version + args,
+        )
+    }
+
+    fun remove(sql: SyncSql, key: NovelKey) {
+        val args = listOf(key.sourceId, key.url)
+        val old = sql.query(
+            "SELECT opened_at,previous_last_read FROM sync_history WHERE source_id=? AND novel_url=?", args,
+        ) { it.long(0)!! to it.long(1)!! }.firstOrNull() ?: return
+        sql.execute(
+            """UPDATE books SET metadata=json_set(metadata,'$.lastReadAt',MAX(?,COALESCE((
+               SELECT MAX(opened_at) FROM opened_history WHERE source_id=? AND novel_url=?),0)))
+               WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.lastReadAt')=?""",
+            listOf(old.second) + args + args + old.first,
+        )
+        sql.execute("DELETE FROM sync_history WHERE source_id=? AND novel_url=?", args)
+    }
+
+    /** Incognito never records an open. After it ends, take the current account's confirmed
+     * resume only if a real local open is not waiting for its turn. */
+    fun catchUp(sql: SyncSql) {
+        val records = SyncRecords(sql)
+        sql.query(
+            """SELECT b.source_id,b.novel_url,n.id FROM sync_resumes r JOIN sync_novels n ON n.id=r.id
+               JOIN books b ON b.novel_url=n.url AND n.sourceId=CASE WHEN b.source_id=0 THEN -1 ELSE b.source_id END
+               WHERE b.favorite=1 AND NOT EXISTS (SELECT 1 FROM sync_outbox o WHERE o.kind='RESUME'
+               AND o.record=r.id AND o.rejection IS NULL) AND NOT EXISTS (SELECT 1 FROM sync_changes c
+               WHERE c.source_id=b.source_id AND c.novel_url=b.novel_url AND c.kind='resume')""",
+        ) { NovelKey(it.long(0)!!, it.text(1)!!) to it.text(2)!! }.forEach { (key, id) ->
+            val resume = records.resume(id) ?: return@forEach
+            val url = DesktopLibraryMirror.resolveResumeUrl(sql, key, resume) ?: return@forEach
+            project(sql, key, url, resume)
+        }
+    }
+
+    fun merge(db: Connection, local: List<DesktopHistoryEntry>, books: Map<NovelKey, SavedBook>): List<DesktopHistoryEntry> {
+        val remote = db.query(
+            """SELECT id,source_id,novel_url,chapter_url,opened_at FROM sync_history
+               JOIN books USING(source_id,novel_url) WHERE dismissed=0 AND favorite=1 ORDER BY id DESC""",
+        ) { row ->
+            val novel = NovelKey(row.getLong(2), row.getString(3))
+            val book = books[novel] ?: return@query null
+            val chapter = book.chapters.firstOrNull { it.url == row.getString(4) } ?: return@query null
+            DesktopHistoryEntry(-row.getLong(1), DesktopOpenedChapter(ChapterKey(novel, chapter.url),
+                book.novel.title, chapter.name), row.getLong(5))
+        }.filterNotNull()
+        if (remote.isEmpty()) return local
+        val newest = local.associateBy { it.chapter.key }
+        val visible = remote.filter { (newest[it.chapter.key]?.openedAtMillis ?: Long.MIN_VALUE) <= it.openedAtMillis }
+        val covered = visible.mapTo(HashSet()) { it.chapter.key }
+        // Stable sorting gives an arriving chapter precedence over another opened in the same millisecond.
+        return (visible + local.filterNot { it.chapter.key in covered }).sortedByDescending { it.openedAtMillis }
+    }
 }

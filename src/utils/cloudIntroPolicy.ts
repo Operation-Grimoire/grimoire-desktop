@@ -104,7 +104,7 @@ export function cloudAccountGate(cloud: CloudAccount | undefined): Pick<
     cloudLoading: cloud.loading === true,
     signedIn: Boolean(cloud.email),
     signingIn: cloud.signingIn === true,
-    restoreFailed: cloud.error === "restore" || cloud.error === "clear",
+    restoreFailed: cloud.error === "restore" || cloud.error === "clear" || cloud.error === "disconnected",
   };
 }
 
