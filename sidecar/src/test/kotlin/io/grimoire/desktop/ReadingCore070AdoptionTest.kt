@@ -260,9 +260,9 @@ class ReadingCore070AdoptionTest {
         val ch1 = ChapterKey(key, "/c/1")
         val ch2 = ChapterKey(key, "/c/2")
         val now = System.currentTimeMillis()
-        lib.markChapters(listOf(ch1, ch2), read = true, now = now)
+        // Only ch1 is finished elsewhere (ch2 is still unread), so ch1 offers Next chapter (isImmediateNext = true).
+        lib.markChapters(listOf(ch1), read = true, now = now)
         lib.putKeptPlace(ch1, PlaceOffer.Finished(now))
-        lib.putKeptPlace(ch2, PlaceOffer.Finished(now))
 
         val model = desktopReaderModel(lib, "1.0", AtomicBoolean(false)).also {
             opened += AutoCloseable { runBlocking { it.close() } }
@@ -271,13 +271,17 @@ class ReadingCore070AdoptionTest {
         withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
         model.read(chapters[0])
         val st1 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/1" } }
-        assertEquals(PlaceOfferView.Finished(hasNext = true), st1.placeOffer)
+        assertEquals(PlaceOfferView.Finished(hasNext = true, isImmediateNext = true), st1.placeOffer)
         assertNotEquals("Must not jump to end when finished elsewhere", TopOfPage.End, st1.restoreTarget?.top)
 
-        // Accepting Finished on ch1 opens ch2 (the last chapter), whose Finished offer has hasNext = false!
+        // Accepting Finished on ch1 opens ch2 (the last chapter); when ch2 is also finished elsewhere it has hasNext = false.
         model.acceptPlaceOffer()
-        val st2 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/2" } }
-        assertEquals(PlaceOfferView.Finished(hasNext = false), st2.placeOffer)
+        withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/2" } }
+        lib.markChapters(listOf(ch2), read = true, now = now)
+        lib.putKeptPlace(ch2, PlaceOffer.Finished(now))
+        model.read(chapters[1])
+        val st2 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/2" && it.placeOffer != null } }
+        assertEquals(PlaceOfferView.Finished(hasNext = false, isImmediateNext = false), st2.placeOffer)
 
         // Sign-out clears kept_places locally.
         lib.putKeptPlace(ch1, PlaceOffer.Further(0.75, now))

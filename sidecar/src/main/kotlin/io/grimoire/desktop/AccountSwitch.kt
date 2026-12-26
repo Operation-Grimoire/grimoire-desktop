@@ -98,6 +98,11 @@ internal class LibraryAccount(private val sql: SyncSql) {
         sql.execute("DELETE FROM settings WHERE name = ?", listOf(HiddenShelfLock.BINDING))
         // Kept offers belong to the account that signed out and are never carried to another.
         sql.execute("DELETE FROM kept_places")
+        // Clear adopted-resume provenance so a subsequent sign-in never confuses it with a new account.
+        sql.execute(
+            "UPDATE books SET metadata = json_remove(metadata, '$.resumeAdopted') " +
+                "WHERE json_extract(metadata, '$.resumeAdopted') = 1",
+        )
     }
 
     /**

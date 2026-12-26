@@ -849,6 +849,7 @@
   "reader.endOfChapters": "公開済みの章はここまでです",
   "reader.previousChapter": "前の章",
   "reader.nextChapter": "次の章",
+  "reader.continue": "続きを読む",
   "reader.imageSaved": "画像を保存しました",
   "reader.closeChapters": "章一覧を閉じる",
   "reader.filterChapters": "章を絞り込む…",

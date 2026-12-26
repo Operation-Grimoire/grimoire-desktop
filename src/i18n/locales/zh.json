@@ -849,6 +849,7 @@
   "reader.endOfChapters": "已是最后一个可用章节",
   "reader.previousChapter": "上一章",
   "reader.nextChapter": "下一章",
+  "reader.continue": "继续阅读",
   "reader.imageSaved": "图片已保存",
   "reader.closeChapters": "关闭章节列表",
   "reader.filterChapters": "筛选章节…",

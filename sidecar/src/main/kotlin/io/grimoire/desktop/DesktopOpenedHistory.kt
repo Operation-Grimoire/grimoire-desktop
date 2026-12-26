@@ -5,7 +5,13 @@ import io.grimoire.reading.storage.OpenedHistoryDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-data class DesktopOpenedChapter(val key: ChapterKey, val novelTitle: String, val chapterTitle: String)
+data class DesktopOpenedChapter(
+    val key: ChapterKey,
+    val novelTitle: String,
+    val chapterTitle: String,
+    /** Whether the chapter was already known as read on this device at the moment it was opened (local-only). */
+    val knownRead: Boolean? = null,
+)
 data class DesktopHistoryEntry(
     val id: Long,
     val chapter: DesktopOpenedChapter,

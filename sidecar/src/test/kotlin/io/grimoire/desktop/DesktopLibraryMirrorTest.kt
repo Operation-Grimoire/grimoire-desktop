@@ -1186,8 +1186,13 @@ class DesktopLibraryMirrorTest {
     /** Where the book resumes here, which the reader writes in incognito too. Sync does not read it. */
     private fun Device.resumeAt(n: Int, url: String) = library.updateBookMetadata(key(n)) { it.copy(resumeChapterUrl = url) }
 
-    private fun resume(n: Int, c: Int, title: String? = "Chapter $c", number: Double? = c.toDouble()) =
-        SyncEdit.PutResume(novelId(n), chapterId(n, c), chapterTitle = title, chapterNumber = number)
+    private fun resume(
+        n: Int,
+        c: Int,
+        title: String? = "Chapter $c",
+        number: Double? = c.toDouble(),
+        knownRead: Boolean = false,
+    ) = SyncEdit.PutResume(novelId(n), chapterId(n, c), chapterTitle = title, chapterNumber = number, knownRead = knownRead)
 
     /**
      * A label goes as the service takes it, or the whole push would fail: the title trimmed and cut to 500
@@ -1297,7 +1302,7 @@ class DesktopLibraryMirrorTest {
         assertEquals(4, a.notes().size)
 
         a.pulledAll()
-        assertEquals(listOf(state(1, 1), resume(1, 2)), a.sent())
+        assertEquals(listOf(state(1, 1), resume(1, 2, knownRead = true)), a.sent())
         a.assertQuiet()
     }
 

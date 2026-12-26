@@ -106,7 +106,7 @@ class StartupDefaultsAndCoverProxyTest {
         }
         LocalLibrary(untouchedDir).use { library ->
             assertFalse("Upgraded pre-v22 library without a row must keep Incognito ON", library.historyRecording())
-            assertEquals(22L, library.extensionRead { it.query("PRAGMA user_version") { r -> r.getLong(1) }.single() })
+            assertEquals(DESKTOP_SCHEMA_VERSION, library.extensionRead { it.query("PRAGMA user_version") { r -> r.getLong(1) }.single() })
         }
 
         // Upgraded pre-v22 library that explicitly enabled recording ("1") keeps recording ON.
@@ -119,7 +119,7 @@ class StartupDefaultsAndCoverProxyTest {
         }
         LocalLibrary(optedInDir).use { library ->
             assertTrue("Upgraded pre-v22 library with '1' must keep recording ON", library.historyRecording())
-            assertEquals(22L, library.extensionRead { it.query("PRAGMA user_version") { r -> r.getLong(1) }.single() })
+            assertEquals(DESKTOP_SCHEMA_VERSION, library.extensionRead { it.query("PRAGMA user_version") { r -> r.getLong(1) }.single() })
         }
     }
 

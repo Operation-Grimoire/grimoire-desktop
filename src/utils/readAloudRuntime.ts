@@ -151,16 +151,20 @@ function createReadAloud(): ReadAloudController {
     },
     markRead(chapter) {
       const lastOrdinal = chapter.utterances.at(-1)?.ordinal ?? 0;
-      void rpc("position", {
-        ...chapterIdentity(chapter),
-        paragraph: lastOrdinal,
-        offset: 0,
-        progress: 1,
-        top: { kind: "end" },
-        userInitiated: true,
-        final: true,
-      }).catch(() => {});
-      void rpc("markCurrentChapterRead", chapterIdentity(chapter)).catch(() => {});
+      const identity = chapterIdentity(chapter);
+      void rpc("markCurrentChapterRead", identity)
+        .catch(() => {})
+        .finally(() => {
+          void rpc("position", {
+            ...identity,
+            paragraph: lastOrdinal,
+            offset: 0,
+            progress: 1,
+            top: { kind: "end" },
+            userInitiated: true,
+            final: true,
+          }).catch(() => {});
+        });
     },
   });
 

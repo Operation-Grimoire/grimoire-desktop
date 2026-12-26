@@ -31,7 +31,7 @@ internal class CloudAccountRpc(
                 // Also when sign-out could not remove the session from the secret store: nothing syncs.
                 !signedIn || status is SyncStatus.Off -> "off"
                 status is SyncStatus.Syncing -> "syncing"
-                status is SyncStatus.Synced -> "synced"
+                status is SyncStatus.Synced -> if (status.report.unsent && status.sendsInMillis == null) "waiting" else "synced"
                 status is SyncStatus.Failed -> "failed"
                 choice != null -> "paused"
                 else -> "waiting"

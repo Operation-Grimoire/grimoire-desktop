@@ -120,9 +120,7 @@ internal class DesktopSyncClient(
 
     override fun takeLibraryWritten(): Boolean = mirror.takeWritten()
 
-    override suspend fun unsent(): Boolean = store.transaction {
-        sendable(1).isNotEmpty() || pendingHiddenLock()?.let { it.rejection == null } == true
-    }
+    override suspend fun unsent(): Boolean = engine.hasPending()
 
     override fun close() = connection.close()
 }
@@ -189,7 +187,7 @@ internal suspend fun syncWithBookFiles(
     } catch (failure: Exception) {
         if (failure is SyncRemoteException) failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
         bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
-        return report
+        return report.copy(unsent = true)
     }
     applyPulledBookFiles(books, kept, account, locker)
     return SyncReport(
@@ -199,6 +197,7 @@ internal suspend fun syncWithBookFiles(
         fullResync = report.fullResync || kept.fullResync,
         hiddenLock = kept.hiddenLock ?: report.hiddenLock,
         fileRefusals = report.fileRefusals + kept.fileRefusals,
+        unsent = kept.unsent,
     )
 }
 

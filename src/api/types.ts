@@ -268,7 +268,7 @@ export type TopOfPage =
 export type PlaceOffer =
   | { kind: "opened" }
   | { kind: "further"; fraction: number; percent: number }
-  | { kind: "finished"; hasNext: boolean }
+  | { kind: "finished"; hasNext: boolean; isImmediateNext?: boolean }
   | { kind: "otherChapter"; chapterUrl: string; name: string };
 
 export interface RestoreViewport {

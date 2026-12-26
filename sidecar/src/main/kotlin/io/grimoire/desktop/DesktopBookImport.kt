@@ -555,6 +555,7 @@ private fun readEpub(
     fun metadataText(tag: String) = metadata?.localElements(tag)?.firstOrNull()?.text()?.takeIf(String::isNotBlank)
 
     val toc = LinkedHashMap<String, TocEntry>()
+    val tocEntries = HashMap<String, MutableList<Pair<String, String?>>>()
     fun tocEntry(from: String, link: String, label: String) {
         val fromDir = from.substringBeforeLast('/', "")
         val trimmed = link.trim()
@@ -562,6 +563,10 @@ private fun readEpub(
         val target = canonicalEpubTarget(from, trimmed, entryName)
         val first = toc.getOrPut(entryName) { TocEntry(label, target) }
         if (first.label.isEmpty() && label.isNotEmpty()) toc[entryName] = TocEntry(label, first.target)
+        if (label.isNotEmpty()) {
+            val fragment = trimmed.substringAfter('#', "").takeIf(String::isNotEmpty)?.let(DesktopEpubZip::percentDecodePath)
+            tocEntries.getOrPut(entryName) { ArrayList() } += label to fragment
+        }
     }
 
     val navItem = manifest.firstOrNull { "nav" in it.attr("properties").split(WHITESPACE) }
@@ -637,6 +642,7 @@ private fun readEpub(
     val chapterOf = HashMap<String, String?>()
     val legacyReadable = HashMap<String, Boolean>()
     val numbering = ArrayList<String?>()
+    var previousContentsTitle: String? = null
     val chapters = spine.mapIndexedNotNull { index, ref ->
         val item = items[ref.attr("idref")] ?: return@mapIndexedNotNull null
         val spineEntry = zip.resolveEntry(rootDir, item.attr("href")) ?: return@mapIndexedNotNull null
@@ -649,7 +655,9 @@ private fun readEpub(
         val html = zip.readDocument(entry) ?: return@mapIndexedNotNull null
         val entryDir = entry.substringBeforeLast('/', "")
         val epubDoc = EpubDocument(html)
-        val title = epubDoc.chapterTitle(toc[entry]?.label?.takeIf(String::isNotEmpty), index + 1)
+        val entriesForPath = tocEntries[entry].orEmpty()
+        val firstToc = entriesForPath.firstOrNull()
+        val title = epubDoc.chapterTitle(firstToc?.first, firstToc?.second, previousContentsTitle, index + 1)
         val resolvedImages = IdentityHashMap<Element, ZipEntry>()
         fun resolveImage(img: Element): ZipEntry? = resolvedImages[img]
             ?: EpubDocument.imageAddress(img)?.let { zip.resolveEntry(entryDir, it) }?.also { resolvedImages[img] = it }
@@ -675,6 +683,7 @@ private fun readEpub(
         legacyReadable[entry] = legacyContent.any { it is PageContent.Text || it is PageContent.Image }
 
         val chapter = if (epubText != null && content.any { it is PageContent.Text || it is PageContent.Image }) {
+            epubDoc.continuationTitle(entriesForPath)?.let { previousContentsTitle = it }
             val chapterId = toc[entry]?.target ?: canonicalEpubTarget(rootFile, item.attr("href"), entry)
             ImportedChapter(title, content, chapterId, legacyContent.takeIf { old -> old != content })
         } else null

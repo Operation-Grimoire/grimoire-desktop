@@ -199,7 +199,7 @@ class ReadingProgressSyncTest {
         a.sync()
         service.pushed.clear()
         a.scroll(key, "/c/1", 1.0)
-        a.rows.markRead(key, "/c/1", hourAgo + 1000)
+        a.library.markChapters(listOf(ChapterKey(key, "/c/1")), read = true, now = hourAgo + 1000)
         a.sync()
         val combined = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().single()
         assertEquals(ChapterProgress(1.0), combined.progress)

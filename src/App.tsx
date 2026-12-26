@@ -741,9 +741,12 @@ function AppShell() {
     }
   };
 
-  // Track browser online/offline changes for one-time Cloud intro gating.
+  // Track browser online/offline changes for one-time Cloud intro gating and sync reconnect wakeup.
   useEffect(() => {
-    const onOnline = () => setNavigatorOnline(true);
+    const onOnline = () => {
+      setNavigatorOnline(true);
+      void rpc("networkReturned").catch(() => {});
+    };
     const onOffline = () => setNavigatorOnline(false);
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);

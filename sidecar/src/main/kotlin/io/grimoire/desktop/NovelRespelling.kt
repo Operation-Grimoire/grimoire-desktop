@@ -162,6 +162,8 @@ internal fun foldedBook(old: SavedBook, kept: SavedBook): SavedBook {
     val other = if (owner === kept) old else kept
     // The place in the book follows the copy read last.
     val reader = if (old.lastReadAt > kept.lastReadAt) old else kept
+    val fallbackReader = if (reader === old) kept else old
+    val resumeOwner = if (reader.resumeChapterUrl != null) reader else fallbackReader
     val chapters = if (kept.chapters.isEmpty()) old.chapters
         else kept.chapters + old.chapters.filter { c -> kept.chapters.none { it.url == c.url } }
     // The source's details of [kept] win; [old] fills what a copy sync brought lacks.
@@ -180,8 +182,10 @@ internal fun foldedBook(old: SavedBook, kept: SavedBook): SavedBook {
         alerts = owner.alerts,
         readerTextAlign = owner.readerTextAlign,
         chapterSortOrder = owner.chapterSortOrder,
-        position = reader.position ?: (if (reader === old) kept else old).position,
-        resumeChapterUrl = reader.resumeChapterUrl ?: (if (reader === old) kept else old).resumeChapterUrl,
+        position = reader.position ?: fallbackReader.position,
+        resumeChapterUrl = resumeOwner.resumeChapterUrl,
+        resumeOpenedAt = resumeOwner.resumeOpenedAt,
+        resumeAdopted = resumeOwner.resumeAdopted,
         portableProgress = (if (reader === old) kept.portableProgress + old.portableProgress else old.portableProgress + kept.portableProgress),
         lastReadAt = maxOf(old.lastReadAt, kept.lastReadAt),
         lastUpdated = maxOf(old.lastUpdated, kept.lastUpdated),

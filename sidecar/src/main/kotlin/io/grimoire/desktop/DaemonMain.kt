@@ -11,6 +11,7 @@ import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.place.TopOfPage
+import io.grimoire.reading.place.effectivePlace
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collectLatest
@@ -292,8 +293,9 @@ internal fun runDaemon(
                 "userActive" -> sync.active()
                 "systemSleeping" -> sync.sleeping()
                 "systemResumed" -> sync.woke()
+                "networkReturned" -> sync.networkReturned()
             }
-            if (method == "userActive" || method == "systemSleeping" || method == "systemResumed") {
+            if (method == "userActive" || method == "systemSleeping" || method == "systemResumed" || method == "networkReturned") {
                 if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 continue
             }
@@ -1045,19 +1047,24 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
             .apply { it.top?.let { t -> put("top", t.toJson()) } }
     } ?: checkpointLoad?.restore?.let { restore ->
         val vp = restore.viewport
-        val exactOffset = book?.position?.takeIf {
+        val resetToStart = restoreTarget?.top == TopOfPage.Start && restoreTarget.place == 0.0
+        val openRead = chapter != null && book != null && chapter.url in book.readChapters
+        val exactOffset = if (resetToStart) 0 else book?.position?.takeIf {
             restore.logical is io.grimoire.reading.anchor.AnchorResolution.Exact &&
                 !vp.end && it.chapterUrl == chapter?.url && it.paragraph == vp.index
         }?.offset
-        val fraction = if (restore.logical == null && !vp.end && chapter != null) {
+        val fraction = if (!resetToStart && restore.logical == null && !vp.end && chapter != null) {
             val legacy = book?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback }
             if (legacy == null) {
                 book?.portableProgress?.get(chapter.url)?.takeIf { it.index == null }?.let {
-                    normalizeProgressFraction(it.anchorFraction ?: it.fraction)
+                    normalizeProgressFraction(effectivePlace(openRead, it.anchorFraction ?: it.fraction))
                 }
             } else null
         } else null
-        JSONObject().put("index", vp.index).put("offset", exactOffset ?: vp.offset).put("end", vp.end)
+        JSONObject()
+            .put("index", if (resetToStart) 0 else vp.index)
+            .put("offset", if (resetToStart) 0 else (exactOffset ?: vp.offset))
+            .put("end", if (resetToStart) false else vp.end)
             .apply {
                 if (fraction != null) put("fraction", fraction)
                 restoreTarget?.let { target ->
@@ -1429,12 +1436,14 @@ private fun SavedBook.toJson(
                 ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
                 else -> downloadStatuses[ch.url]?.name
             }
+            val chRead = ch.url in readChapters
+            val progress = normalizeProgressFraction(portableProgress[ch.url]?.fraction)?.let { effectivePlace(chRead, it) }
             ch.toJson()
                 .put("downloaded", ch.url in downloaded)
-                .put("read", ch.url in readChapters)
+                .put("read", chRead)
                 .apply { if (ch.url in incognitoRead) put("incognitoRead", true) }
                 .put("queueStatus", queueStatus ?: JSONObject.NULL)
-                .put("progress", normalizeProgressFraction(portableProgress[ch.url]?.fraction) ?: JSONObject.NULL)
+                .put("progress", progress ?: JSONObject.NULL)
         }))
     }
     return obj
@@ -1473,7 +1482,10 @@ private fun TopOfPage.toJson(): JSONObject = when (this) {
 private fun PlaceOfferView.toJson(): JSONObject = when (this) {
     PlaceOfferView.Opened -> JSONObject().put("kind", "opened")
     is PlaceOfferView.Further -> JSONObject().put("kind", "further").put("fraction", fraction).put("percent", percent)
-    is PlaceOfferView.Finished -> JSONObject().put("kind", "finished").put("hasNext", hasNext)
+    is PlaceOfferView.Finished -> JSONObject()
+        .put("kind", "finished")
+        .put("hasNext", hasNext)
+        .put("isImmediateNext", isImmediateNext)
     is PlaceOfferView.OtherChapter -> JSONObject().put("kind", "otherChapter").put("chapterUrl", chapterUrl).put("name", name)
 }
 

@@ -88,6 +88,7 @@ internal class DesktopSync(
             woken = presence.woken,
             link = link,
             onRetry = holder::retry,
+            onNetworkReturned = holder::networkReturned,
             hold = holder::hold,
         )
     }
@@ -144,6 +145,13 @@ internal class DesktopSync(
         nudges?.let {
             launch { it.run() }
             launch { presence.run() }
+            launch {
+                var wasOnline: Boolean? = null
+                model.state.map { !it.offline }.distinctUntilChanged().collect { isOnline ->
+                    if (wasOnline == false && isOnline) it.networkReturned()
+                    wasOnline = isOnline
+                }
+            }
         }
         scheduler.run()
     }
@@ -165,7 +173,18 @@ internal class DesktopSync(
     fun sleeping() = presence.sleeping()
 
     /** The computer woke: the nudge socket opens again, with a catch-up sync. */
-    fun woke() = presence.woke()
+    fun woke() {
+        presence.woke()
+        nudges?.networkReturned()
+    }
+
+    /** Connectivity returned (OS online event or offline mode turned off): wake sync and renew the nudge socket. */
+    fun networkReturned() {
+        if (!networkEnabled.get()) return
+        presence.activity()
+        nudges?.networkReturned()
+        scheduler.networkReturned()
+    }
 
     /** A novel of the library was opened. See [SyncScheduler.opened]. */
     fun opened() = scheduler.opened()

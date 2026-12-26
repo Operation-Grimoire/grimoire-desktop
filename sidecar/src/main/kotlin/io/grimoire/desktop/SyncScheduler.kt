@@ -184,6 +184,7 @@ internal class SyncScheduler(
     private val manual = MutableStateFlow(0L)
     private val nudges = MutableStateFlow(0L)
     private val fetches = MutableStateFlow(0L)
+    private val reconnected = MutableStateFlow(0L)
     private val idle = MutableStateFlow(0L)
     private val passes = MutableStateFlow(0L)
 
@@ -270,6 +271,9 @@ internal class SyncScheduler(
      * service asked for, and does nothing while the last sync was refused in a way only time settles.
      */
     fun nudged() = nudges.update { it + 1 }
+
+    /** OS connectivity returned: wake backoff and push waiting edits when online and not refused. */
+    fun networkReturned() = reconnected.update { it + 1 }
 
     /** Whether [latest] would get an answer: signed in, online, and not waiting out a failure or service hold. */
     val canFetch: Boolean get() = turns?.canFetch() == true
@@ -387,13 +391,14 @@ internal class SyncScheduler(
     /** What the reader did. */
     private data class Reader(val paused: Long, val left: Long)
 
-    private data class Pulls(val manual: Long, val nudge: Long, val fetch: Long, val unlinked: Boolean)
+    private data class Pulls(val manual: Long, val nudge: Long, val fetch: Long, val unlinked: Boolean, val reconnected: Long)
 
     private data class Signals(val online: Boolean, val focus: Long, val reader: Reader, val writes: Long, val pulls: Pulls) {
         val manual get() = pulls.manual
         val nudge get() = pulls.nudge
         val fetch get() = pulls.fetch
         val unlinked get() = pulls.unlinked
+        val reconnected get() = pulls.reconnected
     }
 
     private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> =
@@ -402,7 +407,7 @@ internal class SyncScheduler(
             focus,
             combine(reading, leaving, ::Reader),
             writes,
-            combine(manual, nudges, fetches, unlinked, ::Pulls),
+            combine(manual, nudges, fetches, unlinked, reconnected, ::Pulls),
         ) { online, focus, reader, writes, pulls ->
             Signals(online, focus, reader, writes, pulls)
         }.stateIn(scope)
@@ -487,6 +492,7 @@ internal class SyncScheduler(
                         var wantsPull = false
                         var wantsExplicitFetch = false
                         if (change.online && !seen.online && !refused) { due = soonest(); wantsSend = true }
+                        if (change.reconnected != seen.reconnected && change.online && !refused) { due = soonest(); wantsSend = true }
                         if (change.manual != seen.manual) { due = soonest(); wantsSend = true }
                         if (change.nudge != seen.nudge && !refused) {
                             due = soonest()
@@ -528,13 +534,14 @@ internal class SyncScheduler(
                     if (!seen.online) continue
                     val sendingAllowed = clock() >= sendingHeldUntil
                     // Only stay pull-only for server send-holds, explicit open-chapter peeks, or nudges with nothing waiting.
-                    val mustSend = !explicitFetch && sendingAllowed && (failed || waitingKind != null || hasUnsent())
+                    val wasExplicitFetch = explicitFetch
+                    val mustSend = !wasExplicitFetch && sendingAllowed && (failed || waitingKind != null || hasUnsent())
                     val pullOnly = (fetchOnly && !mustSend) || !sendingAllowed
                     fetchOnly = false
                     explicitFetch = false
                     began++
                     val goesOn = try {
-                        sync(pullOnly)
+                        sync(pullOnly, wasExplicitFetch)
                     } finally {
                         attempts.update { it + 1 }
                         done.value = began
@@ -610,7 +617,7 @@ internal class SyncScheduler(
             changesDue = sendable(minOf(changesDue ?: at, at))
         }
 
-        private suspend fun sync(pullOnly: Boolean): Boolean {
+        private suspend fun sync(pullOnly: Boolean, explicitFetch: Boolean = false): Boolean {
             val owed = unpublished
             unpublished = true
             var pushed = false
@@ -623,30 +630,48 @@ internal class SyncScheduler(
             }
             var report = SyncReport()
             var throttled: SyncRemoteException? = null
+            var fetchedBeforePromote: SyncReport? = null
             val failure = try {
                 val fetched = if (pullOnly) client.fetch() else null
-                report = fetched ?: run {
-                    pushed = true
-                    if (pullOnly) {
-                        // Fallback when a fetch cannot run (before first sync or unanswered push).
+                val promoteFetch = fetched != null && fetched.unsent && !explicitFetch && clock() >= sendingHeldUntil
+                report = when {
+                    fetched == null -> {
+                        pushed = true
+                        if (pullOnly) {
+                            // Fallback when a fetch cannot run (before first sync or unanswered push).
+                            changesDue = null
+                            waitingKind = null
+                            pausedAt = null
+                            leftAt = null
+                            shown.value = SyncStatus.Syncing
+                        }
+                        client.sync()
+                    }
+                    promoteFetch -> {
+                        // Edits were found waiting in the outbox during fetch(): promote to a full push+pull when sending is not held.
+                        fetchedBeforePromote = fetched
+                        pushed = true
                         changesDue = null
                         waitingKind = null
                         pausedAt = null
                         leftAt = null
                         shown.value = SyncStatus.Syncing
+                        val sent = client.sync()
+                        mergeReports(fetched, sent)
                     }
-                    client.sync()
+                    else -> fetched
                 }
                 // Nothing moved, so this one left nothing to show.
-                if (!client.takeLibraryWritten() && report == SyncReport()) unpublished = owed
+                if (!client.takeLibraryWritten() && report.copy(unsent = false) == SyncReport()) unpublished = owed
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (limit: SyncRemoteException) {
                 if (limit.throttled) {
                     throttled = limit
-                    report = limit.report ?: SyncReport()
-                    if (!client.takeLibraryWritten() && report == SyncReport()) unpublished = owed
+                    val partial = limit.report ?: SyncReport(unsent = true)
+                    report = fetchedBeforePromote?.let { mergeReports(it, partial) } ?: partial
+                    if (!client.takeLibraryWritten() && report.copy(unsent = false) == SyncReport()) unpublished = owed
                     null
                 } else {
                     limit
@@ -687,10 +712,13 @@ internal class SyncScheduler(
             settle(failure, throttled, pushed)
             shown.value = if (failure == null) {
                 val nowWall = wallClock()
-                // Only advance "Last synced" when zero pending local edits remain in sync_changes or outbox.
-                if (!hasUnsent()) lastSyncedAt = nowWall
+                val stillUnsent = hasUnsent()
+                val anyUnsent = report.unsent || stillUnsent
+                // Only advance "Last synced" when zero pending local edits remain (neither report.unsent nor outbox/changes).
+                if (!anyUnsent) lastSyncedAt = nowWall
+                val settledReport = if (anyUnsent && !report.unsent) report.copy(unsent = true) else report
                 SyncStatus.Synced(
-                    report = report,
+                    report = settledReport,
                     sendsInMillis = sendingHeldUntil.takeIf { it > clock() }?.let { it - clock() },
                     syncedAt = lastSyncedAt,
                     at = nowWall,
@@ -700,6 +728,16 @@ internal class SyncScheduler(
             }
             return true
         }
+
+        private fun mergeReports(first: SyncReport, second: SyncReport) = SyncReport(
+            pushed = first.pushed + second.pushed,
+            pulled = first.pulled + second.pulled,
+            rejected = first.rejected + second.rejected,
+            fullResync = first.fullResync || second.fullResync,
+            hiddenLock = second.hiddenLock ?: first.hiddenLock,
+            fileRefusals = first.fileRefusals + second.fileRefusals,
+            unsent = second.unsent,
+        )
 
         /** After a sync that went through, this computer is registered: [live] names it. */
         private suspend fun remember() {

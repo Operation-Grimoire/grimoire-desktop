@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   contentFitsViewport,
+  effectivePlace,
   isTextPlaceLetter,
   lettersBefore,
   measureTopOfPage,
@@ -15,6 +16,8 @@ import {
   scrollTopForFraction,
   scrollTopForTopOfPage,
   shownPercent,
+  storedPlace,
+  TEXT_PLACE_UNFINISHED_END,
   TextPlaces,
   utteranceIndexForPlace,
 } from "../src/utils/readerProgress.ts";
@@ -134,7 +137,8 @@ test("scrollTopForFraction restores accurately across different screen sizes and
 test("ReaderView restores synced fraction and flushes position/idleSync on blur, visibilitychange and pagehide", () => {
   const source = readFileSync(new URL("../src/views/ReaderView.tsx", import.meta.url), "utf8");
   assert.match(source, /scrollTopForTopOfPage\(/);
-  assert.match(source, /scrollTopForFraction\(vp\.fraction/);
+  assert.match(source, /effectivePlace\(chapterRead,\s*vp\.fraction\)/);
+  assert.match(source, /scrollTopForFraction\(place,/);
   assert.match(source, /window\.addEventListener\("blur",\s*flushAndPause\)/);
   assert.match(source, /window\.addEventListener\("pagehide",\s*flushAndPause\)/);
   assert.match(source, /document\.addEventListener\("visibilitychange",\s*onVisibilityChange\)/);
@@ -175,6 +179,23 @@ test("shownPercent rounds down and returns 100 only at >= 1", () => {
   assert.equal(shownPercent(0.99999), 99);
   assert.equal(shownPercent(1), 100);
   assert.equal(shownPercent(1.2), 100);
+});
+
+test("effectivePlace, storedPlace, and 2-arg shownPercent clear unread-at-1.0 while preserving partial progress", () => {
+  assert.equal(effectivePlace(false, 1), 0);
+  assert.equal(effectivePlace(false, 1.2), 0);
+  assert.equal(effectivePlace(false, TEXT_PLACE_UNFINISHED_END), TEXT_PLACE_UNFINISHED_END);
+  assert.equal(effectivePlace(false, 0.42), 0.42);
+  assert.equal(effectivePlace(true, 1), 1);
+
+  assert.equal(storedPlace(false, 1), TEXT_PLACE_UNFINISHED_END);
+  assert.equal(storedPlace(false, 0.42), 0.42);
+  assert.equal(storedPlace(true, 1), 1);
+
+  assert.equal(shownPercent(false, 1), 0);
+  assert.equal(shownPercent(false, TEXT_PLACE_UNFINISHED_END), 99);
+  assert.equal(shownPercent(false, 0.42), 42);
+  assert.equal(shownPercent(true, 1), 100);
 });
 
 test("TextPlaces matches Chapter A worked examples for placeAt and topFor", () => {
