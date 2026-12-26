@@ -898,7 +898,7 @@
   "reader.readAloudUnavailable": "ระบบนี้ไม่รองรับการอ่านออกเสียง",
   "reader.shimmerOn": "เปิดประกายคำว่า Grimoire แล้ว",
   "reader.shimmerOff": "ปิดประกายคำว่า Grimoire แล้ว",
-  "reader.backToBookShortcut": "กลับไปที่นิยาย (Esc)",
+  "reader.backToBookShortcut": "กลับไปที่หนังสือ (Esc)",
   "reader.backToBook": "กลับไปที่หนังสือ",
   "reader.hideImages": "ซ่อนรูปภาพในตอน",
   "reader.revealImages": "แสดงรูปภาพทั้งหมดในตอน",

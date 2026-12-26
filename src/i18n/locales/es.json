@@ -190,7 +190,7 @@
   },
   "backup.restoreAction": "Restaurar",
   "backup.everyHours": {
-    "one": "Cada {count} hora",
+    "one": "Intervalo de {count} hora",
     "other": "Cada {count} horas"
   },
   "backup.daily": "Diariamente",
@@ -1030,7 +1030,7 @@
   "settings.increaseNamed": "Aumentar {name}",
   "settings.trayUnavailable": "La bandeja del sistema no está disponible.",
   "settings.everyHours": {
-    "one": "Cada {count} hora",
+    "one": "Cada hora",
     "other": "Cada {count} horas"
   },
   "settings.daily": "Diariamente",
@@ -1421,7 +1421,7 @@
   "reader.readAloudUnavailable": "La lectura en voz alta no está disponible en este sistema",
   "reader.shimmerOn": "Destello de Grimoire activado",
   "reader.shimmerOff": "Destello de Grimoire desactivado",
-  "reader.backToBookShortcut": "Volver a la novela (Esc)",
+  "reader.backToBookShortcut": "Volver al libro (Esc)",
   "reader.backToBook": "Volver al libro",
   "reader.hideImages": "Ocultar imágenes del capítulo",
   "reader.revealImages": "Mostrar todas las imágenes del capítulo",

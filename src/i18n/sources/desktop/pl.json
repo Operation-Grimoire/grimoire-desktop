@@ -112,7 +112,7 @@
     "other": "{count} lokalnej książki wymaga oryginalnego pliku."
   },
   "backup.everyHours": {
-    "one": "Co {count} godzinę",
+    "one": "Odstęp: {count} godzina",
     "few": "Co {count} godziny",
     "many": "Co {count} godzin",
     "other": "Co {count} godziny"
@@ -692,7 +692,7 @@
   "settings.increaseNamed": "Zwiększ: {name}",
   "settings.trayUnavailable": "Zasobnik systemowy jest niedostępny.",
   "settings.everyHours": {
-    "one": "Co {count} godzinę",
+    "one": "Co godzinę",
     "few": "Co {count} godziny",
     "many": "Co {count} godzin",
     "other": "Co {count} godziny"
@@ -988,7 +988,7 @@
   "reader.readAloudUnavailable": "Czytanie na głos jest niedostępne w tym systemie",
   "reader.shimmerOn": "Włączono połysk słowa Grimoire",
   "reader.shimmerOff": "Wyłączono połysk słowa Grimoire",
-  "reader.backToBookShortcut": "Wróć do powieści (Esc)",
+  "reader.backToBookShortcut": "Wróć do książki (Esc)",
   "reader.backToBook": "Wróć do książki",
   "reader.hideImages": "Ukryj obrazy w rozdziale",
   "reader.revealImages": "Pokaż wszystkie obrazy w rozdziale",

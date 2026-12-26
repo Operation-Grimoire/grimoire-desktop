@@ -1010,7 +1010,7 @@
   "settings.increaseNamed": "{name} değerini artır",
   "settings.trayUnavailable": "Sistem tepsisi kullanılamıyor.",
   "settings.everyHours": {
-    "one": "{count} saatte bir",
+    "one": "Saatte bir",
     "other": "{count} saatte bir"
   },
   "settings.daily": "Her gün",
@@ -1399,7 +1399,7 @@
   "reader.readAloudUnavailable": "Bu sistemde sesli okuma kullanılamıyor",
   "reader.shimmerOn": "Grimoire sözcüğü parıltısı açık",
   "reader.shimmerOff": "Grimoire sözcüğü parıltısı kapalı",
-  "reader.backToBookShortcut": "Romana dön (Esc)",
+  "reader.backToBookShortcut": "Kitaba dön (Esc)",
   "reader.backToBook": "Kitaba dön",
   "reader.hideImages": "Bölüm görsellerini gizle",
   "reader.revealImages": "Tüm bölüm görsellerini göster",

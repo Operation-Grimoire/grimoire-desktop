@@ -190,7 +190,7 @@
   },
   "backup.restoreAction": "Ripristina",
   "backup.everyHours": {
-    "one": "Ogni {count} ora",
+    "one": "Intervallo di {count} ora",
     "other": "Ogni {count} ore"
   },
   "backup.daily": "Ogni giorno",
@@ -1030,7 +1030,7 @@
   "settings.increaseNamed": "Aumenta {name}",
   "settings.trayUnavailable": "Area di notifica non disponibile.",
   "settings.everyHours": {
-    "one": "Ogni {count} ora",
+    "one": "Ogni ora",
     "other": "Ogni {count} ore"
   },
   "settings.daily": "Ogni giorno",
@@ -1421,7 +1421,7 @@
   "reader.readAloudUnavailable": "Lettura ad alta voce non disponibile su questo sistema",
   "reader.shimmerOn": "Luccichio della parola Grimoire attivato",
   "reader.shimmerOff": "Luccichio della parola Grimoire disattivato",
-  "reader.backToBookShortcut": "Torna al romanzo (Esc)",
+  "reader.backToBookShortcut": "Torna al libro (Esc)",
   "reader.backToBook": "Torna al libro",
   "reader.hideImages": "Nascondi immagini del capitolo",
   "reader.revealImages": "Mostra tutte le immagini del capitolo",

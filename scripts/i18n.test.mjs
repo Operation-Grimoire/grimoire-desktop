@@ -216,17 +216,29 @@ test("Desktop sources cover exactly the unmapped keys with localized plurals and
     // Exercise the integer counts used by Desktop, including Arabic zero, two, few and many.
     const forms = new Set([0, 1, 2, 3, 5, 11, 21, 100].map((count) => rules.select(count)));
     for (const [key, value] of Object.entries(desktop)) {
-      const expected = tokens(typeof en[key] === "string" ? en[key] : en[key].other);
+      const english = en[key];
       if (typeof value === "string") {
-        assert.deepEqual(tokens(value), expected, `${code} ${key}`);
+        assert.deepEqual(tokens(value), tokens(english), `${code} ${key}`);
       } else {
         for (const form of forms) assert.ok(value[form], `${code} ${key}: missing ${form}`);
         for (const [form, text] of Object.entries(value)) {
-          assert.deepEqual(tokens(text), expected, `${code} ${key}.${form}`);
+          // "Every hour" needs no count, but some languages also use "one" for 21 hours.
+          const reference = form === "one" && rules.select(21) !== "one" ? english.one : english.other;
+          assert.deepEqual(tokens(text), tokens(reference ?? english.other), `${code} ${key}.${form}`);
         }
       }
       assert.deepEqual(catalog[key], value, `${code} ${key}: run npm run i18n:sync`);
     }
+  }
+});
+
+test("novel statuses are distinct and the reader shortcut names its button in every locale", () => {
+  const statusKeys = Object.keys(en).filter((key) => key.startsWith("status."));
+  for (const code of TRANSLATED) {
+    const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    const labels = statusKeys.map((key) => catalog[key]);
+    assert.equal(new Set(labels).size, labels.length, `${code}: duplicate novel status in ${labels.join(", ")}`);
+    assert.equal(catalog["reader.backToBookShortcut"], `${catalog["reader.backToBook"]} (Esc)`, code);
   }
 });
 

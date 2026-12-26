@@ -100,7 +100,7 @@
     "other": "{count} livros locais precisam dos arquivos originais."
   },
   "backup.everyHours": {
-    "one": "A cada {count} hora",
+    "one": "Intervalo de {count} hora",
     "other": "A cada {count} horas"
   },
   "backup.daily": "Diariamente",
@@ -659,7 +659,7 @@
   "settings.increaseNamed": "Aumentar {name}",
   "settings.trayUnavailable": "Bandeja do sistema indisponível.",
   "settings.everyHours": {
-    "one": "A cada {count} hora",
+    "one": "A cada hora",
     "other": "A cada {count} horas"
   },
   "settings.daily": "Diariamente",
@@ -935,7 +935,7 @@
   "reader.readAloudUnavailable": "Leitura em voz alta indisponível neste sistema",
   "reader.shimmerOn": "Brilho da palavra Grimoire ativado",
   "reader.shimmerOff": "Brilho da palavra Grimoire desativado",
-  "reader.backToBookShortcut": "Voltar à novel (Esc)",
+  "reader.backToBookShortcut": "Voltar ao livro (Esc)",
   "reader.backToBook": "Voltar ao livro",
   "reader.hideImages": "Ocultar imagens do capítulo",
   "reader.revealImages": "Mostrar todas as imagens do capítulo",

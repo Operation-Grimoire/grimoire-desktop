@@ -181,7 +181,7 @@
   },
   "backup.restoreAction": "Wiederherstellen",
   "backup.everyHours": {
-    "one": "Alle {count} Std.",
+    "one": "Intervall: {count} Stunde",
     "other": "Alle {count} Stunden"
   },
   "backup.daily": "Täglich",
@@ -688,13 +688,13 @@
   "updates.markAllRead": "Alle als gelesen markieren",
   "updates.clear": "Updates löschen",
   "updates.retryAll": "Alle fehlgeschlagenen Updates wiederholen",
-  "updates.dismissAllIssues": "Alle Probleme ausblenden",
+  "updates.dismissAllIssues": "Alle Probleme verwerfen",
   "updates.caughtUp": "Alles gelesen",
   "updates.noneYet": "Noch keine neuen Kapitel",
   "updates.emptyNoLibrary": "Füge deiner Bibliothek Romane hinzu. Neue Kapitel erscheinen dann hier.",
   "updates.clearTitle": "Updates löschen?",
   "updates.clearMessage": "Die Liste wird geleert. Kapitel, Lesestatus und Downloads bleiben unverändert.",
-  "updates.dismissAllTitle": "Alle Update-Probleme ausblenden?",
+  "updates.dismissAllTitle": "Alle Update-Probleme verwerfen?",
   "updates.dismissAllMessage": "Alle aktuellen Warnungen und Fehler werden bis zum nächsten Bibliotheksupdate ausgeblendet.",
   "updates.dismissAll": "Alle verwerfen",
   "updates.downloadAll": "Alle herunterladen",
@@ -1010,7 +1010,7 @@
   "settings.increaseNamed": "{name} erhöhen",
   "settings.trayUnavailable": "Infobereich nicht verfügbar.",
   "settings.everyHours": {
-    "one": "Alle {count} Std.",
+    "one": "Stündlich",
     "other": "Alle {count} Stunden"
   },
   "settings.daily": "Täglich",
@@ -1399,7 +1399,7 @@
   "reader.readAloudUnavailable": "Vorlesen ist auf diesem System nicht verfügbar",
   "reader.shimmerOn": "Grimoire-Schimmer aktiviert",
   "reader.shimmerOff": "Grimoire-Schimmer deaktiviert",
-  "reader.backToBookShortcut": "Zurück zum Roman (Esc)",
+  "reader.backToBookShortcut": "Zurück zum Buch (Esc)",
   "reader.backToBook": "Zurück zum Buch",
   "reader.hideImages": "Kapitelbilder ausblenden",
   "reader.revealImages": "Alle Kapitelbilder anzeigen",

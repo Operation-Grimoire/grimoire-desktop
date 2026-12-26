@@ -1143,7 +1143,7 @@
   "settings.trayUnavailable": "علبة النظام غير متاحة.",
   "settings.everyHours": {
     "zero": "كل {count} ساعة",
-    "one": "كل ساعة ({count})",
+    "one": "كل ساعة",
     "two": "كل ساعتين ({count})",
     "few": "كل {count} ساعات",
     "many": "كل {count} ساعة",
@@ -1579,7 +1579,7 @@
   "reader.readAloudUnavailable": "القراءة بصوت عالٍ غير متاحة على هذا النظام",
   "reader.shimmerOn": "فُعّل وميض كلمة Grimoire",
   "reader.shimmerOff": "أُوقف وميض كلمة Grimoire",
-  "reader.backToBookShortcut": "العودة إلى الرواية (Esc)",
+  "reader.backToBookShortcut": "العودة إلى الكتاب (Esc)",
   "reader.backToBook": "العودة إلى الكتاب",
   "reader.hideImages": "إخفاء صور الفصل",
   "reader.revealImages": "إظهار كل صور الفصل",

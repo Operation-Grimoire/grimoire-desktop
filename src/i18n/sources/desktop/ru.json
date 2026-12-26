@@ -619,7 +619,7 @@
   "settings.pureBlack": "Чисто чёрная тёмная тема",
   "settings.colorPalette": "Цветовая палитра",
   "settings.showNovelUpdates": "Показывать NovelUpdates",
-  "settings.showNovelUpdatesHint": "Показывать вкладку NovelUpdates на боковой панели и раздел на странице романа.",
+  "settings.showNovelUpdatesHint": "Показывать вкладку NovelUpdates на боковой панели и раздел на странице новеллы.",
   "settings.network": "Сеть",
   "settings.offlineMode": "Офлайн-режим",
   "settings.offlineModeHint": "Отключает запросы к источникам. Сохранённые главы и обложки из кеша останутся доступны.",
@@ -784,20 +784,20 @@
   "library.deleteCategoryTitle": "Удалить «{name}»?",
   "library.deleteCategoryMessage": "Книги из этой категории останутся в библиотеке в разделе «Без категории».",
   "library.bulkRemoveTitle": {
-    "one": "Удалить {count} роман из библиотеки?",
-    "few": "Удалить {count} романа из библиотеки?",
-    "many": "Удалить {count} романов из библиотеки?",
-    "other": "Удалить {count} романа из библиотеки?"
+    "one": "Удалить {count} новеллу из библиотеки?",
+    "few": "Удалить {count} новеллы из библиотеки?",
+    "many": "Удалить {count} новелл из библиотеки?",
+    "other": "Удалить {count} новеллы из библиотеки?"
   },
   "library.bulkRemoveImported": "Импортированные книги: {count}.",
   "library.bulkRemoveEverywhere": "Они исчезнут из библиотеки на всех ваших устройствах.",
   "library.bulkRemoveHere": "Они исчезнут из вашей библиотеки.",
   "library.bulkRemoveKeepsFiles": "Файлы в Book Locker останутся там.",
   "library.removedBooks": {
-    "one": "Удалён {count} роман",
-    "few": "Удалено {count} романа",
-    "many": "Удалено {count} романов",
-    "other": "Удалено {count} романа"
+    "one": "Удалена {count} новелла",
+    "few": "Удалены {count} новеллы",
+    "many": "Удалено {count} новелл",
+    "other": "Удалено {count} новеллы"
   },
   "library.selectionRegion": "Выбранные новеллы",
   "library.selectVisible": "Выбрать видимые ({count})",
@@ -988,7 +988,7 @@
   "reader.readAloudUnavailable": "Чтение вслух недоступно в этой системе",
   "reader.shimmerOn": "Мерцание слова Grimoire включено",
   "reader.shimmerOff": "Мерцание слова Grimoire отключено",
-  "reader.backToBookShortcut": "К новелле (Esc)",
+  "reader.backToBookShortcut": "Назад к книге (Esc)",
   "reader.backToBook": "Назад к книге",
   "reader.hideImages": "Скрыть изображения главы",
   "reader.revealImages": "Показать все изображения главы",

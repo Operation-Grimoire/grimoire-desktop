@@ -190,7 +190,7 @@
   },
   "backup.restoreAction": "Restaurer",
   "backup.everyHours": {
-    "one": "Toutes les {count} h",
+    "one": "Intervalle de {count} h",
     "other": "Toutes les {count} h"
   },
   "backup.daily": "Tous les jours",
@@ -707,13 +707,13 @@
   "updates.markAllRead": "Tout marquer comme lu",
   "updates.clear": "Effacer les mises à jour",
   "updates.retryAll": "Relancer toutes les mises à jour échouées",
-  "updates.dismissAllIssues": "Masquer tous les problèmes",
+  "updates.dismissAllIssues": "Ignorer tous les problèmes",
   "updates.caughtUp": "Tout est à jour",
   "updates.noneYet": "Aucun nouveau chapitre",
   "updates.emptyNoLibrary": "Ajoutez des romans à la bibliothèque pour voir leurs nouveaux chapitres ici.",
   "updates.clearTitle": "Effacer les mises à jour ?",
   "updates.clearMessage": "La liste sera vidée. Les chapitres, leur état de lecture et les téléchargements resteront intacts.",
-  "updates.dismissAllTitle": "Masquer tous les problèmes de mise à jour ?",
+  "updates.dismissAllTitle": "Ignorer tous les problèmes de mise à jour ?",
   "updates.dismissAllMessage": "Les avertissements et erreurs actuels seront effacés jusqu’à la prochaine mise à jour de la bibliothèque.",
   "updates.dismissAll": "Tout ignorer",
   "updates.downloadAll": "Tout télécharger",
@@ -1030,7 +1030,7 @@
   "settings.increaseNamed": "Augmenter {name}",
   "settings.trayUnavailable": "Zone de notification indisponible.",
   "settings.everyHours": {
-    "one": "Toutes les {count} h",
+    "one": "Toutes les heures",
     "other": "Toutes les {count} h"
   },
   "settings.daily": "Tous les jours",
@@ -1421,7 +1421,7 @@
   "reader.readAloudUnavailable": "Lecture à voix haute indisponible sur ce système",
   "reader.shimmerOn": "Reflet sur le mot Grimoire activé",
   "reader.shimmerOff": "Reflet sur le mot Grimoire désactivé",
-  "reader.backToBookShortcut": "Retour au roman (Esc)",
+  "reader.backToBookShortcut": "Retour au livre (Esc)",
   "reader.backToBook": "Retour au livre",
   "reader.hideImages": "Masquer les images du chapitre",
   "reader.revealImages": "Afficher toutes les images du chapitre",
