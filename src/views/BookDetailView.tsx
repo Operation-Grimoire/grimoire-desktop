@@ -1004,8 +1004,8 @@ export function BookDetailView({
                               {t("detail.markAllRead")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              disabled={book.readCount === 0}
-                              onSelect={() => rpc("markChaptersRead", { chapterUrls: allReadableUrls, read: false })}
+                              disabled={!book.started}
+                              onSelect={() => rpc("markChaptersRead", { chapterUrls: orderedChapters.map((c) => c.url), read: false })}
                             >
                               {t("detail.markAllUnread")}
                             </DropdownMenuItem>

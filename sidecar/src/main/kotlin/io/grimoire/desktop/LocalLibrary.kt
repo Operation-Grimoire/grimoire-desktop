@@ -117,6 +117,8 @@ data class SavedBook(
     val chaptersIncomplete: Boolean = false,
     val alerts: NewChapterAlerts = NewChapterAlerts(),
     val portableProgress: Map<String, PortableChapterProgress> = emptyMap(),
+    /** Keep an older, genuine History entry from becoming Continue again after Mark unread. */
+    val unreadResetAt: Long? = null,
 ) {
     /** Effective novel metadata with user overrides winning over source fields. */
     fun effectiveNovel(): Novel = novel.copy(
@@ -383,6 +385,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             resumeChapterUrl = old?.resumeChapterUrl,
             resumeOpenedAt = old?.resumeOpenedAt,
             resumeAdopted = old?.resumeAdopted ?: false,
+            unreadResetAt = old?.unreadResetAt,
             categoryId = old?.categoryId,
             lastReadAt = old?.lastReadAt ?: 0L,
             lastUpdated = lastUpdated,
@@ -1945,6 +1948,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
         asked: Collection<ChapterKey> = chapters, beforeCommit: () -> Unit = {}) {
         if (closed || chapters.isEmpty() && asked.isEmpty()) return
+        // Make a pending scroll part of the decision, so a later autosave cannot undo the reset.
+        if (!read && asked.any { it.novel in pendingPositions }) flush()
         write(beforeCommit) {
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
                 val listed = book(novel)?.takeIf { it.favorite }?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
@@ -1986,6 +1991,28 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 if (updatedProgress !== stored.portableProgress) {
                     db.putBook(stored.copy(portableProgress = updatedProgress))
                 }
+            }
+            if (!read) asked.groupBy { it.novel }.forEach { (key, targets) ->
+                val book = book(key) ?: return@forEach
+                val urls = targets.mapTo(HashSet()) { it.url }
+                if (book.readChapters.isNotEmpty() || book.chapters.none { it.url in urls }) return@forEach
+                val all = book.chapters.all { it.url in urls }
+                if (!all && book.portableProgress.values.any { effectivePlace(false, it.fraction) > 0.0 }) return@forEach
+                if (all) {
+                    // Explicit whole-book restart includes partially read chapters, even when
+                    // no read flag changed. Only public places are written to the sync journal.
+                    db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0",
+                        key.sourceId, key.url)
+                    db.query("SELECT state FROM reading_checkpoints WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+                        decodeReadingCheckpoint(it.getString(1))
+                    }.filter { it.anchor != null }.forEach { putCheckpoint(it.copy(sequence = 0, anchor = null)) }
+                    db.execute("DELETE FROM kept_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
+                    db.execute("DELETE FROM sync_held_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
+                }
+                db.putBook(book.copy(
+                    resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, position = null,
+                    unreadResetAt = now, portableProgress = if (all) emptyMap() else book.portableProgress,
+                ))
             }
         }
     }

@@ -227,4 +227,77 @@ class ReadMarksSyncTest {
         assertFalse(b.library.localChange() == LocalChange.EDIT)
         assertTrue(LibraryRows(b.library).long("SELECT COUNT(*) FROM sync_held_places") == 0L)
     }
+
+    @Test fun wholeBookUnreadRetiresChapterFourOnBothDevicesWithoutInventingAHistoryEntry() {
+        val a = Computer()
+        val b = Computer()
+        val fourth = a.key(4)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        a.read(4, 0.2)
+        a.mark(1..6, true)
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.resumeChapterUrl)
+        service.pushed.clear()
+        b.mark(1..6, false)
+        settle(b, a)
+        assertTrue(service.pushed.none { it is io.grimoire.reading.sync.SyncEdit.PutResume })
+        a.restart()
+        b.restart()
+        settle(a, b)
+        val fresh = Computer()
+        for (device in listOf(a, b, fresh)) {
+            val book = device.library.book(fourth.novel)!!
+            assertEquals("/c/1", book.continueChapter()!!.url)
+            assertFalse(book.isStarted())
+            assertNull(book.position)
+            assertEquals(0.0, device.place(4)!!, 0.0)
+            assertEquals(fourth, device.library.openedHistory().single().chapter.key)
+        }
+        Thread.sleep(5)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.continueChapter()!!.url)
+    }
+
+    @Test fun lastUnreadMarkResetsOnlyWhenThereIsNoOtherReading() {
+        val a = Computer()
+        val b = Computer()
+        val fourth = a.key(4)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        a.mark(3..4, true)
+        settle(a, b)
+        a.mark(3..3, false)
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.resumeChapterUrl)
+        a.mark(4..4, false)
+        settle(a, b)
+        assertFalse(a.library.book(fourth.novel)!!.isStarted())
+        assertFalse(b.library.book(fourth.novel)!!.isStarted())
+    }
+
+    @Test fun wholeBookUnreadFromAnOlderClientCanCarryTheOldChapterFourFraction() {
+        val a = Computer()
+        val chapter = a.key(4)
+        a.library.selectResumeChapter(chapter)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(chapter, "Story", "Four"), System.currentTimeMillis())
+        a.read(4, 0.2)
+        a.mark(1..6, true)
+        a.sync()
+        val stamp = io.grimoire.reading.sync.Hlc(System.currentTimeMillis() + 100, 0, "dev_android")
+        service.live().values.filterIsInstance<io.grimoire.reading.sync.SyncRecord.ChapterState>().forEach {
+            service.insert(it.copy(read = false, hlc = stamp))
+        }
+        service.pushed.clear()
+        a.sync()
+        a.restart()
+        a.sync()
+        val book = a.library.book(chapter.novel)!!
+        assertEquals("/c/1", book.continueChapter()!!.url)
+        assertFalse(book.isStarted())
+        assertEquals(chapter, a.library.openedHistory().single().chapter.key)
+        assertTrue(service.pushed.isEmpty())
+    }
 }

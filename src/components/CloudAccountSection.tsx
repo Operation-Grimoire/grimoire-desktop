@@ -1,4 +1,4 @@
-import { BookOpen, Cloud, History, Library, LockKeyhole } from "lucide-react";
+import { BookOpen, Cloud, ExternalLink, History, Library, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -91,7 +91,19 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             </Button>
           </SettingRow>
           {usage && (
-            <SettingRow title={t("bookLocker.title")}>
+            <SettingRow
+              title={t("bookLocker.title")}
+              subtitle={
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-sm text-start text-accent hover:underline"
+                  onClick={() => void openExternalUrl("https://cloud.grimoireapp.org/account").catch(() => {})}
+                >
+                  {t("bookLocker.manageFiles")}
+                  <ExternalLink aria-hidden className="size-3 shrink-0" />
+                </button>
+              }
+            >
               <span className="text-body text-muted-foreground tabular-nums">
                 {t(account.bookLocker?.trial ? "bookLocker.usageTrial" : "bookLocker.usage", {
                   used: size(usage.used),

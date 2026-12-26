@@ -665,4 +665,19 @@ class ImportedBookIdentityTest {
             assertTrue(ImportedBookIdentity.isLegacy(legacyUrl))
         }
     }
+
+    @Test fun storageCountsEachKeptEpubAndTxtOriginalOnceIncludingRemovedBooks() {
+        val dir = temp.newFolder().toPath()
+        val epub = navEpub()
+        val txt = temp.newFile("Story.txt").toPath().also { Files.writeString(it, "Example text.") }
+        LocalLibrary(dir).use { library ->
+            val saved = library.importLocalBook(parseLocalBook(epub), 1L)
+            library.importLocalBook(parseLocalBook(txt), 2L)
+            library.importLocalBook(parseLocalBook(txt), 3L)
+            library.removeFromLibrary(listOf(saved.key))
+            val originals = Files.list(dir.resolve("books")).use { it.toList() }
+            assertEquals(listOf("epub", "txt"), originals.map { it.fileName.toString().substringAfterLast('.') }.sorted())
+            assertEquals(Files.size(epub) + Files.size(txt), originals.sumOf { Files.size(it) })
+        }
+    }
 }

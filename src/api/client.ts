@@ -69,6 +69,8 @@ export async function restartSidecar(): Promise<void> {
 export interface StorageInfo {
   dataDir: string;
   databaseBytes: number;
+  importedBooksBytes: number;
+  otherBytes: number;
   coverCacheBytes: number;
   coverCacheFiles: number;
   extensionsBytes: number;

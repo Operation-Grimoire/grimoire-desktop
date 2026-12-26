@@ -158,7 +158,13 @@ class DesktopLibraryMirror(
      */
     fun takeWritten(): Boolean = written.also { written = false }
 
+    // Evaluate a bulk mark once, after all chapter rows in this transaction have landed.
+    private val unreadChanges = mutableMapOf<NovelKey, Long>()
+    private val unchangedFractions = mutableSetOf<ChapterKey>()
+
     private fun forget() {
+        unreadChanges.clear()
+        unchangedFractions.clear()
         reconciling = false
         chapterLists.clear()
         libraryRows = null
@@ -370,6 +376,9 @@ class DesktopLibraryMirror(
     }
 
     override suspend fun settle(sql: SyncSql) {
+        unreadChanges.forEach { (key, at) ->
+            if (open()?.novel != key && resetUnreadResume(sql, key, at, unchangedFractions)) written = true
+        }
         if (reconciling) reconciled = true
         forget()
         sql.execute("DELETE FROM sync_changes WHERE id > ? AND field NOT IN ('$ENTERED', '$BACKFILL', '$ASKED')", listOf(before))
@@ -1079,7 +1088,15 @@ class DesktopLibraryMirror(
          * this computer's history that is in the book's list, and only if sync knows of none: it may be old.
          */
         private suspend fun resume(novelId: String, key: NovelKey, url: String?, at: Long, openedId: Long = 0L) {
-            var known = records.resume(novelId)?.let { it.chapterId to Label(it.chapterTitle, it.chapterNumber) }
+            val confirmed = records.resume(novelId)
+            val resetAt = sql.query(
+                "SELECT json_extract(metadata,'$.unreadResetAt') FROM books WHERE source_id=? AND novel_url=?",
+                listOf(key.sourceId, key.url),
+            ) { it.long(0) }.firstOrNull()
+            // History survives Mark unread. A backfill or an unsent older open must not undo it.
+            if (resetAt != null && latestOpenedAt(key) <= resetAt) return
+            var known = confirmed?.takeIf { resetAt == null || it.hlc.wallMillis > resetAt }
+                ?.let { it.chapterId to Label(it.chapterTitle, it.chapterNumber) }
             for (edit in waiting(RecordRef(RecordKind.RESUME, novelId), weighing = true)) {
                 if (edit is SyncEdit.PutResume) known = edit.chapterId to Label(edit.chapterTitle, edit.chapterNumber)
             }
@@ -1519,6 +1536,13 @@ class DesktopLibraryMirror(
                 !(replay && (localWaits || incognitoPlace))) {
                 writeChapterProgress(chapter, incomingProgress)
             }
+            if (!removing && !read && !record.read && !localWaits && !incognitoPlace &&
+                (row.read || firstReadAt != null || (incomingProgress == 0.0 && row.progress != null &&
+                    currentResumeState(sql, key)?.resumeUrl == chapter.url))) {
+                unreadChanges[key] = maxOf(unreadChanges[key] ?: 0L, record.hlc.wallMillis)
+                if (row.read && row.progress != null && row.progress == incomingProgress) unchangedFractions += chapter
+                else unchangedFractions -= chapter
+            }
             if (offer != kept) {
                 keepPlace(sql, chapter, offer)
                 written = true
@@ -1812,17 +1836,7 @@ class DesktopLibraryMirror(
                     "ON CONFLICT(source_id, novel_url, chapter_url) DO UPDATE SET fraction = excluded.fraction",
                 args + fraction,
             )
-            // Keep any active session binding intact; reset sequence and clear anchor (decodeReadingCheckpoint
-            // requires sequence == 0 when anchor == null) so an active session can keep committing while the
-            // next open restores cleanly to the synced fraction.
-            sql.query("SELECT state FROM reading_checkpoints WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", args) {
-                runCatching { decodeReadingCheckpoint(it.text(0)!!) }.getOrNull()
-            }.firstOrNull()?.takeIf { it.anchor != null }?.let { checkpoint ->
-                sql.execute(
-                    "UPDATE reading_checkpoints SET state = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
-                    listOf(encodeReadingCheckpoint(checkpoint.copy(sequence = 0L, anchor = null))) + args,
-                )
-            }
+            clearCheckpoint(sql, args)
             val raw = sql.query("SELECT metadata FROM books WHERE source_id = ? AND novel_url = ?", listOf(key.novel.sourceId, key.novel.url)) {
                 it.text(0)
             }.firstOrNull() ?: return
@@ -1839,6 +1853,20 @@ class DesktopLibraryMirror(
                 sql.execute(
                     "UPDATE books SET metadata = ? WHERE source_id = ? AND novel_url = ?",
                     listOf(root.toString(), key.novel.sourceId, key.novel.url),
+                )
+            }
+        }
+
+        private fun clearCheckpoint(sql: SyncSql, args: List<Any>) {
+            // Keep any active session binding intact; reset sequence and clear anchor (decodeReadingCheckpoint
+            // requires sequence == 0 when anchor == null) so an active session can keep committing while the
+            // next open restores cleanly to the synced fraction.
+            sql.query("SELECT state FROM reading_checkpoints WHERE source_id = ? AND novel_url = ? AND chapter_url = ?", args) {
+                runCatching { decodeReadingCheckpoint(it.text(0)!!) }.getOrNull()
+            }.firstOrNull()?.takeIf { it.anchor != null }?.let { checkpoint ->
+                sql.execute(
+                    "UPDATE reading_checkpoints SET state = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+                    listOf(encodeReadingCheckpoint(checkpoint.copy(sequence = 0L, anchor = null))) + args,
                 )
             }
         }
@@ -1889,6 +1917,56 @@ class DesktopLibraryMirror(
             )
         }
 
+        /**
+         * Core 0.8 stores a real last open and offers no ClearResume edit. Keep it in History,
+         * but retire it as a Continue target when a later unread command leaves no reading.
+         * Older clients can mark every chapter unread without resetting the old fraction.
+         */
+        private fun resetUnreadResume(
+            sql: SyncSql, key: NovelKey, at: Long, unchangedFractions: Set<ChapterKey> = emptySet(),
+        ): Boolean {
+            val args = listOf(key.sourceId, key.url)
+            val root = sql.query("SELECT metadata FROM books WHERE source_id=? AND novel_url=?", args) {
+                JSONObject(it.text(0)!!)
+            }.firstOrNull() ?: return false
+            val url = root.optString("resumeChapterUrl").ifEmpty { root.optJSONObject("position")?.optString("chapterUrl") }
+                ?: return false
+            if (root.optLong("resumeOpenedAt", root.optLong("lastReadAt")) >= at) return false
+            if (sql.query("SELECT 1 FROM reading_states r WHERE source_id=? AND novel_url=? AND ${read("r")} LIMIT 1", args) {
+                    true
+                }.isNotEmpty()) return false
+            val places = root.optJSONObject("portableProgress")
+            val partials = places?.keys()?.asSequence()?.filter {
+                val fraction = places.getJSONObject(it).optDouble("fraction")
+                fraction > 0 && fraction < 1
+            }?.toList().orEmpty()
+            if (partials.isNotEmpty()) {
+                // Only the old resume itself can be stale. Keep unrelated or newer reading.
+                if (partials.singleOrNull() != url || ChapterKey(key, url) !in unchangedFractions ||
+                    places!!.getJSONObject(url).optBoolean("privatePlace")) return false
+                val id = syncNovelId(key) ?: return false
+                val resume = SyncRecords(sql).resume(id) ?: return false
+                if (resume.chapterId != SyncIds.chapterId(id, url)) return false
+                val unread = sql.query(
+                    "SELECT chapterUrl FROM sync_chapter_states WHERE novelId=? AND read=0 AND firstReadAt IS NOT NULL AND seq>?",
+                    listOf(id, resume.seq),
+                ) { it.text(0)!! }.toHashSet()
+                val chapters = root.getJSONArray("chapters")
+                if ((0 until chapters.length()).any { chapters.getJSONObject(it).getString("url") !in unread }) return false
+                // The original public fraction remains confirmed history, not a new local edit.
+                // Keep it out of Continue and the chapter's fallback viewport.
+                places.remove(url)
+                clearCheckpoint(sql, args + url)
+            }
+            root.remove("resumeChapterUrl")
+            root.remove("resumeOpenedAt")
+            root.remove("resumeAdopted")
+            root.remove("position")
+            root.put("unreadResetAt", at)
+            sql.execute("UPDATE books SET metadata=? WHERE source_id=? AND novel_url=?", listOf(root.toString()) + args)
+            return true
+        }
+
         private fun writeResumeChapter(
             sql: SyncSql,
             key: NovelKey,
@@ -1901,6 +1979,7 @@ class DesktopLibraryMirror(
             }.firstOrNull() ?: return false
             val root = JSONObject(raw)
             val currentResume = if (root.isNull("resumeChapterUrl")) null else root.optString("resumeChapterUrl").takeIf(String::isNotEmpty)
+            if (root.has("unreadResetAt") && atMillis <= root.getLong("unreadResetAt")) return false
             val currentLastRead = root.optLong("lastReadAt", 0L)
             val currentResumeOpenedAt = if (root.has("resumeOpenedAt") && !root.isNull("resumeOpenedAt")) root.getLong("resumeOpenedAt") else null
             val currentAdopted = root.optBoolean("resumeAdopted", false)
@@ -1916,6 +1995,16 @@ class DesktopLibraryMirror(
                 "UPDATE books SET metadata = ? WHERE source_id = ? AND novel_url = ?",
                 listOf(root.toString(), key.sourceId, key.url),
             )
+            // A first sign-in or a delayed chapter list can materialize Resume after the
+            // unread states, in another transaction. Compare the matching chapter only.
+            val novelId = syncNovelId(key)
+            if (novelId != null) {
+                val latest = SyncRecords(sql).chapterState(SyncIds.chapterId(novelId, chapterUrl))
+                if (latest != null && !latest.read && latest.hlc.wallMillis > atMillis &&
+                    (latest.firstReadAt != null || latest.progress?.fraction == 0.0)) {
+                    resetUnreadResume(sql, key, latest.hlc.wallMillis)
+                }
+            }
             return true
         }
 

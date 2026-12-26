@@ -576,6 +576,7 @@ export function LibraryView({
   ];
   const sortLabel = LIBRARY_SORTS.find(([key]) => key === sortBy)?.[1] ?? LIBRARY_SORTS[0][1];
   const hiddenShelves = useHiddenShelves(state);
+  const canRelock = hiddenShelves.available && state.hiddenShelvesUnlocked;
 
   return (
     <div className="relative flex h-full flex-col">
@@ -681,7 +682,7 @@ export function LibraryView({
             )
           }
           actions={
-            (state.library.length > 0 || hiddenShelves.available) && (
+            (state.library.length > 0 || canRelock) && (
               <>
                 {state.library.length > 0 && (
                   <>
@@ -831,17 +832,13 @@ export function LibraryView({
                 </span>
                   </>
                 )}
-                {hiddenShelves.available && (
+                {canRelock && (
                   <IconButton
                     label={hiddenShelves.label}
                     disabled={state.busy}
-                    data-hidden-lock={state.hiddenShelvesUnlocked ? "unlocked" : "locked"}
+                    data-hidden-lock="unlocked"
                     onClick={hiddenShelves.toggle}
-                    className={
-                      state.hiddenShelvesUnlocked
-                        ? "bg-accent-soft text-accent hover:bg-accent-soft hover:brightness-110"
-                        : undefined
-                    }
+                    className="bg-accent-soft text-accent hover:bg-accent-soft hover:brightness-110"
                   >
                     <hiddenShelves.Icon />
                   </IconButton>
@@ -863,6 +860,11 @@ export function LibraryView({
                 <DropdownMenuItem disabled={state.busy} onSelect={() => void chooseBook()}>
                   {t("library.import")}
                 </DropdownMenuItem>
+                {hiddenShelves.available && !state.hiddenShelvesUnlocked && (
+                  <DropdownMenuItem disabled={state.busy} onSelect={hiddenShelves.toggle}>
+                    {hiddenShelves.label}
+                  </DropdownMenuItem>
+                )}
                 {state.library.length > 0 && (
                   <>
                     <DropdownMenuItem onSelect={() => setSelectMode(true)}>

@@ -208,4 +208,40 @@ class LibraryBulkActionsTest {
             }
         }
     }
+
+    @Test fun libraryAndDetailRestartTheWholeBookEvenWithOnlyAPendingPartialPlace() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            lib.add(first)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                val chapter = ChapterKey(first, "/first/c/2")
+                lib.selectResumeChapter(chapter)
+                lib.position(chapter, 7, 3, portable = PortableChapterProgress(0.42, 8, 3))
+                assertNull(model.settle { bulkMarkBooksRead(listOf(first), false) }.error)
+                val fresh = lib.book(first)!!
+                assertFalse(fresh.isStarted())
+                assertNull(fresh.position)
+                assertEquals("/first/c/1", fresh.continueChapter()!!.url)
+                assertEquals(0.0, lib.chapterProgress(chapter)!!, 0.0)
+                lib.selectResumeChapter(chapter)
+                lib.position(chapter, 9, 1, portable = PortableChapterProgress(0.2, 10, 1))
+                lib.flush()
+                lib.markChapters(listOf(ChapterKey(first, "/first/c/1")), true, 123L)
+                model.openSaved(lib.book(first)!!)
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+                val single = model.settle { markChaptersRead(listOf("/first/c/1"), false) }.book!!
+                assertEquals(chapter.url, single.continueChapter()!!.url)
+                assertEquals(0.2, single.portableProgress.getValue(chapter.url).fraction, 1e-6)
+                val all = model.settle { markChaptersRead(single.chapters.map { it.url }, false) }.book!!
+                assertFalse(all.isStarted())
+                assertNull(all.resumeChapterUrl)
+                assertNull(all.resumeOpenedAt)
+                assertEquals("/first/c/1", all.continueChapter()!!.url)
+            } finally {
+                model.close()
+            }
+        }
+        LocalLibrary(dir).use { assertFalse(it.book(first)!!.isStarted()) }
+    }
 }
