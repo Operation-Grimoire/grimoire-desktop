@@ -202,7 +202,7 @@ export function UpdatesView({
                   hasActiveFilter && state.updates.length > 0
                     ? unreadOnly && (!effectiveSubscribedOnly || hasSubscribedUpdates)
                       ? t("updates.caughtUp")
-                      : t("updates.noneYet")
+                      : t("browse.noResults")
                     : t("updates.noneYet")
                 }
                 subtitle={

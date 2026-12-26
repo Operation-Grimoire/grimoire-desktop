@@ -44,6 +44,8 @@ export const VIEWPORT_INSET_PX = 24;
 export const ZOOM_MIN_MULTIPLIER = 1.5;
 /** Pointer travel required before a press becomes a pan gesture and suppresses the following click. */
 export const DRAG_THRESHOLD_PX = 4;
+/** Step in CSS pixels for keyboard arrow panning inside a zoomed lightbox viewport. */
+export const KEYBOARD_PAN_STEP_PX = 80;
 
 export function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -102,6 +104,15 @@ export function clampScroll(scroll: Point, layout: Pick<ImageLayout, "maxScrollL
     x: Math.round(clamp(scroll.x, 0, layout.maxScrollLeft)),
     y: Math.round(clamp(scroll.y, 0, layout.maxScrollTop)),
   };
+}
+
+/** Shifts a scroll offset by [delta] and clamps cleanly to [layout] bounds (for keyboard panning). */
+export function panByOffset(
+  scroll: Point,
+  delta: Point,
+  layout: Pick<ImageLayout, "maxScrollLeft" | "maxScrollTop">,
+): Point {
+  return clampScroll({ x: scroll.x + delta.x, y: scroll.y + delta.y }, layout);
 }
 
 /**

@@ -143,7 +143,7 @@ test("Browse renders its start page, results and one source", async (t) => {
     assert.ok(results.includes("Try again"));
     assert.ok(!results.includes("The source timed out"));
     // No pinned sources configured -> Pinned display toggle stays hidden.
-    assert.ok(!results.includes('aria-pressed="false">Pinned</button>'));
+    assert.doesNotMatch(results, /aria-pressed="[^"]*"[^>]*>Pinned<\/button>/);
 
     // With one pinned source, global search renders the Pinned display filter chip while defaulting to All.
     const resultsWithPin = render(

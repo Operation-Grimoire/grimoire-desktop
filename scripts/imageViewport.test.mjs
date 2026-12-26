@@ -10,6 +10,8 @@ import {
   computeImageLayout,
   DRAG_THRESHOLD_PX,
   finishPan,
+  KEYBOARD_PAN_STEP_PX,
+  panByOffset,
   scrollForViewedFraction,
   updatePan,
   VIEWPORT_INSET_PX,
@@ -148,6 +150,20 @@ test("drag-to-pan distinguishes click vs drag, clamps scroll, and handles cancel
   assert.deepEqual(cancelPan(clickStart), { suppressClick: false });
   assert.deepEqual(cancelPan(drag.session), { suppressClick: true });
   assert.deepEqual(cancelPan(null), { suppressClick: false });
+
+  // Keyboard panning steps clamp cleanly at both edges of oversized images.
+  assert.deepEqual(panByOffset({ x: 0, y: 0 }, { x: KEYBOARD_PAN_STEP_PX, y: KEYBOARD_PAN_STEP_PX }, layout), {
+    x: KEYBOARD_PAN_STEP_PX,
+    y: KEYBOARD_PAN_STEP_PX,
+  });
+  assert.deepEqual(panByOffset({ x: 20, y: 20 }, { x: -KEYBOARD_PAN_STEP_PX, y: -KEYBOARD_PAN_STEP_PX }, layout), {
+    x: 0,
+    y: 0,
+  });
+  assert.deepEqual(
+    panByOffset({ x: layout.maxScrollLeft - 10, y: layout.maxScrollTop - 10 }, { x: KEYBOARD_PAN_STEP_PX, y: KEYBOARD_PAN_STEP_PX }, layout),
+    { x: layout.maxScrollLeft, y: layout.maxScrollTop },
+  );
 });
 
 test("ImageLightbox renders accessible controls without transform-only scaling", async (t) => {

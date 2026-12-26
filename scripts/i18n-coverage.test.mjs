@@ -246,7 +246,40 @@ test("Android read-only preflight distinguishes missing resources, shape errors,
 });
 
 test("gates stay merge-safe when additional translated keys are added to en.ts and locales", () => {
-  // Simulates a concurrent branch adding translated keys to en.ts and complete families.
+  // Simulates a concurrent branch extending en.ts (including complete families) with translated keys.
+  const data = loadRepositoryI18n();
+  const extendedEnglish = {
+    ...data.english,
+    "cloud.concurrentFeature": "Concurrent sync detail",
+    "bookLocker.concurrentAction": "Manage concurrent files",
+    "settings.concurrentLabel": "Concurrent setting",
+  };
+  const extendedCatalogs = {};
+  const extendedDesktopSources = {};
+  for (const code of data.localeCodes) {
+    extendedCatalogs[code] = {
+      ...data.catalogs[code],
+      "cloud.concurrentFeature": `[${code}] Concurrent sync detail`,
+      "bookLocker.concurrentAction": `[${code}] Manage concurrent files`,
+      "settings.concurrentLabel": `[${code}] Concurrent setting`,
+    };
+    extendedDesktopSources[code] = {
+      ...data.desktopSources[code],
+      "cloud.concurrentFeature": `[${code}] Concurrent sync detail`,
+      "bookLocker.concurrentAction": `[${code}] Manage concurrent files`,
+      "settings.concurrentLabel": `[${code}] Concurrent setting`,
+    };
+  }
+  const report = auditCoverage({
+    ...data,
+    english: extendedEnglish,
+    catalogs: extendedCatalogs,
+    desktopSources: extendedDesktopSources,
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.totalKeys, Object.keys(en).length + 3);
+  assert.deepEqual(report.gateFailures, []);
+  assert.deepEqual(report.structuralErrors, []);
   assert.ok(COMPLETE_FAMILIES.includes("cloud"));
   assert.ok(COMPLETE_FAMILIES.includes("bookLocker"));
   assert.equal(typeof FALLBACK_CEILINGS.default, "number");

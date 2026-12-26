@@ -7,6 +7,8 @@ import {
   clampScroll,
   computeImageLayout,
   finishPan,
+  KEYBOARD_PAN_STEP_PX,
+  panByOffset,
   scrollForViewedFraction,
   updatePan,
   viewedImageFraction,
@@ -37,10 +39,12 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
   const stageRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const panRef = useRef<PanSession | null>(null);
+  const backdropDownRef = useRef(false);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
   const pendingScrollRef = useRef<{ fraction: Point; anchor?: Point } | null>(null);
   const appliedRef = useRef<{ layout: ImageLayout; viewport: Size } | null>(null);
+  const layoutRef = useRef<ImageLayout | null>(null);
 
   const clearSuppressedClick = useCallback(() => {
     if (suppressTimerRef.current !== null) {
@@ -67,6 +71,7 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
     () => (naturalSize && viewportSize ? computeImageLayout(naturalSize, viewportSize, zoomed) : null),
     [naturalSize, viewportSize, zoomed],
   );
+  layoutRef.current = layout;
 
   // Reset measured image state if the caller switches the image while the lightbox stays open.
   useEffect(() => {
@@ -203,6 +208,39 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
         e.preventDefault();
         e.stopPropagation();
         zoomToRef.current(false);
+      } else if (
+        layoutRef.current?.pannable &&
+        viewportRef.current &&
+        (e.key === "ArrowLeft" ||
+          e.key === "ArrowRight" ||
+          e.key === "ArrowUp" ||
+          e.key === "ArrowDown" ||
+          e.key === "Home" ||
+          e.key === "End")
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        const vp = viewportRef.current;
+        const curLayout = layoutRef.current;
+        if (e.key === "Home") {
+          vp.scrollLeft = 0;
+          vp.scrollTop = 0;
+        } else if (e.key === "End") {
+          vp.scrollLeft = curLayout.maxScrollLeft;
+          vp.scrollTop = curLayout.maxScrollTop;
+        } else {
+          const delta =
+            e.key === "ArrowLeft"
+              ? { x: -KEYBOARD_PAN_STEP_PX, y: 0 }
+              : e.key === "ArrowRight"
+                ? { x: KEYBOARD_PAN_STEP_PX, y: 0 }
+                : e.key === "ArrowUp"
+                  ? { x: 0, y: -KEYBOARD_PAN_STEP_PX }
+                  : { x: 0, y: KEYBOARD_PAN_STEP_PX };
+          const next = panByOffset({ x: vp.scrollLeft, y: vp.scrollTop }, delta, curLayout);
+          vp.scrollLeft = next.x;
+          vp.scrollTop = next.y;
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -320,17 +358,25 @@ export function ImageLightbox({ src, alt, onClose, onSave }: ImageLightboxProps)
       {/* Keep scroll coordinates LTR even in RTL UI so scrollLeft stays [0, maxScrollLeft] in WebKitGTK. */}
       <div
         ref={viewportRef}
+        role="region"
+        aria-label={alt || t("lightbox.preview")}
+        tabIndex={layout?.pannable ? 0 : undefined}
         data-lightbox-viewport="true"
+        onPointerDown={(e) => {
+          backdropDownRef.current = e.target === e.currentTarget || e.target === stageRef.current;
+        }}
         onClick={(e) => {
+          const startedOnBackdrop = backdropDownRef.current;
+          backdropDownRef.current = false;
           if (suppressClickRef.current) {
             clearSuppressedClick();
             return;
           }
-          if (e.target === e.currentTarget || e.target === stageRef.current) {
+          if (startedOnBackdrop && (e.target === e.currentTarget || e.target === stageRef.current)) {
             onClose();
           }
         }}
-        className="h-full w-full overflow-auto [direction:ltr]"
+        className="h-full w-full overflow-auto focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent [direction:ltr]"
       >
         <div
           ref={stageRef}
