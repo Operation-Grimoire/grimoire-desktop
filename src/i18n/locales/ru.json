@@ -933,6 +933,7 @@
   "reader.endOfChapters": "Конец доступных глав",
   "reader.previousChapter": "Предыдущая глава",
   "reader.nextChapter": "Следующая глава",
+  "reader.continue": "Продолжить",
   "reader.imageSaved": "Изображение сохранено",
   "reader.closeChapters": "Закрыть список глав",
   "reader.filterChapters": "Фильтр глав…",

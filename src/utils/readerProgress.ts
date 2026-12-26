@@ -24,6 +24,13 @@ export const READER_TOP_EDGE_PX = 52;
 /** Letter weight of an inline image, matching `TextPlaces.IMAGE` in reading-core. */
 export const TEXT_PLACE_IMAGE_WEIGHT = 500;
 
+/**
+ * Stored just below 1 when the end of the text is on screen while the chapter is still unread,
+ * matching `TextPlaces.UNFINISHED_END` in reading-core so exact `1.0` with `read = false`
+ * unambiguously means a finished chapter that was marked unread.
+ */
+export const TEXT_PLACE_UNFINISHED_END = 0.9999;
+
 /** How long a one-screen chapter stays wholly visible in front before leaving marks its place finished. */
 export const ONE_SCREEN_READ_MS = 3000;
 
@@ -68,8 +75,29 @@ export function offsetOfLetter(text: string, letter: number): number {
   return last;
 }
 
+/**
+ * The effective reading place for opening, Continue and percentages: an unread chapter whose
+ * stored place is finished (`>= 1`) counts as `0` (the start). Matches `effectivePlace` in reading-core.
+ */
+export function effectivePlace(read: boolean, place: number): number {
+  return !read && Number.isFinite(place) && place >= 1 ? 0 : place;
+}
+
+/**
+ * The reading place to store while scrolling or finishing: exact `1` is reserved for a read
+ * chapter, so an unread chapter at the bottom stores `TEXT_PLACE_UNFINISHED_END` (`0.9999`).
+ * Matches `storedPlace` in reading-core.
+ */
+export function storedPlace(read: boolean, place: number): number {
+  return !read && Number.isFinite(place) && place >= 1 ? TEXT_PLACE_UNFINISHED_END : place;
+}
+
 /** Whole percent shown for `place`: rounded down, with 100 only at `>= 1`. */
-export function shownPercent(place: number): number {
+export function shownPercent(place: number): number;
+/** Whole percent shown for `place`, applying `effectivePlace` so an unread finished chapter shows 0. */
+export function shownPercent(read: boolean, place: number): number;
+export function shownPercent(first: number | boolean, second?: number): number {
+  const place = typeof first === "boolean" ? effectivePlace(first, second ?? 0) : first;
   if (!Number.isFinite(place) || place <= 0) return 0;
   if (place >= 1) return 100;
   return Math.min(99, Math.floor(place * 100 + 1e-5));

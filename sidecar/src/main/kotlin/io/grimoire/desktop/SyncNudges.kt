@@ -267,6 +267,7 @@ internal class DesktopSyncNudges(
     private val woken: Flow<Long>,
     private val link: NudgeLink = NudgeLink(),
     private val onRetry: (() -> Boolean)? = null,
+    private val onNetworkReturned: (() -> Boolean)? = null,
     private val hold: suspend (LiveSync) -> Unit,
 ) {
     private val retries = MutableStateFlow(0L)
@@ -276,6 +277,11 @@ internal class DesktopSyncNudges(
         if (!link.mayRetry()) return
         if (onRetry?.invoke() == true) return
         retries.update { it + 1 }
+    }
+
+    /** Connectivity returned or switched networks: reset normal backoff and renew any half-open socket. */
+    fun networkReturned() {
+        onNetworkReturned?.invoke()
     }
 
     suspend fun run() {
@@ -307,6 +313,12 @@ internal class DesktopSyncNudges(
         fun retry(): Boolean {
             val client = active ?: return false
             client.retry()
+            return true
+        }
+
+        fun networkReturned(): Boolean {
+            val client = active ?: return false
+            client.networkReturned()
             return true
         }
 

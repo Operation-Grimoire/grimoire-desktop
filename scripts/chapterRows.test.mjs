@@ -37,6 +37,7 @@ test("a title keeps everything that is not that number", () => {
 
 test("only a chapter in progress shows a percentage", () => {
   assert.equal(chapterPercent({ progress: 0.42 }), 42);
+  assert.equal(chapterPercent({ progress: 0.9999 }), 99);
   for (const chapter of [{}, { progress: null }, { progress: 0 }, { progress: 0.004 }, { progress: 1 }, { progress: 0.42, read: true }, { progress: 0.42, locked: true }]) {
     assert.equal(chapterPercent(chapter), null, JSON.stringify(chapter));
   }

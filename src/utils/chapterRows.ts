@@ -1,4 +1,5 @@
 import type { Chapter } from "../api/types";
+import { shownPercent } from "./readerProgress.ts";
 
 /** Height of one chapter row in the novel page's list. Every row is one line, so the list never measures them. */
 export const CHAPTER_ROW_HEIGHT = 44;
@@ -50,6 +51,6 @@ export function matchesChapter(name: string, number: number | null, query: strin
 /** How far into an unfinished chapter the reader is, as a whole percentage, or null when there is nothing to show. */
 export function chapterPercent(chapter: Pick<Chapter, "read" | "locked" | "progress">): number | null {
   if (chapter.read || chapter.locked || chapter.progress == null) return null;
-  const percent = Math.round(chapter.progress * 100);
+  const percent = shownPercent(false, chapter.progress);
   return percent > 0 && percent < 100 ? percent : null;
 }

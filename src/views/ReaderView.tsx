@@ -49,6 +49,7 @@ import { registerReaderFlush } from "../utils/readerFlush";
 import { createReadingIdleSync, type ReadingIdleSync } from "../utils/readingIdleSync";
 import {
   contentFitsViewport,
+  effectivePlace,
   measureTopOfPage,
   ONE_SCREEN_READ_MS,
   openingMarksRead,
@@ -721,6 +722,7 @@ export function ReaderView({
   };
 
   const applyRestoreViewport = (container: HTMLElement, vp: ReaderState["restoreViewport"]) => {
+    const chapterRead = Boolean(ordered[currentIdx]?.read);
     const spoken = speech ?? readAloud?.getSnapshot();
     if (spoken?.phase === "playing" && spoken.chapter && spoken.chapter.url === chapter?.url) {
       const target = spoken.chapter.utterances[spoken.index];
@@ -734,15 +736,26 @@ export function ReaderView({
       return;
     }
     if (vp?.top) {
-      const y = scrollTopForTopOfPage(container, vp.top, READER_TOP_EDGE_PX);
+      const rawPlace = typeof vp.place === "number" && Number.isFinite(vp.place) ? vp.place : textPlaces.placeAt(vp.top);
+      const place = effectivePlace(chapterRead, rawPlace);
+      const effectiveTop: TopOfPage = !chapterRead && (vp.top.kind === "end" || (Number.isFinite(rawPlace) && rawPlace >= 1))
+        ? { kind: "start" }
+        : vp.top;
+      const y = scrollTopForTopOfPage(container, effectiveTop, READER_TOP_EDGE_PX);
       if (y != null) container.scrollTop = y;
-      const place = typeof vp.place === "number" && Number.isFinite(vp.place) ? vp.place : textPlaces.placeAt(vp.top);
       currentPlaceRef.current = place;
-      lastStableTopRef.current = vp.top;
-      setChapterPercent(shownPercent(place));
+      lastStableTopRef.current = effectiveTop;
+      setChapterPercent(shownPercent(chapterRead, place));
       return;
     }
     if (vp?.end) {
+      if (!chapterRead) {
+        container.scrollTop = 0;
+        currentPlaceRef.current = 0;
+        lastStableTopRef.current = { kind: "start" };
+        setChapterPercent(0);
+        return;
+      }
       container.scrollTop = container.scrollHeight;
       currentPlaceRef.current = 1;
       lastStableTopRef.current = { kind: "end" };
@@ -750,14 +763,15 @@ export function ReaderView({
       return;
     }
     if (typeof vp?.fraction === "number" && Number.isFinite(vp.fraction)) {
-      const top = textPlaces.topFor(vp.fraction);
+      const place = effectivePlace(chapterRead, vp.fraction);
+      const top = textPlaces.topFor(place);
       const y = top
         ? scrollTopForTopOfPage(container, top, READER_TOP_EDGE_PX)
-        : scrollTopForFraction(vp.fraction, container.scrollHeight, container.clientHeight);
-      container.scrollTop = y ?? scrollTopForFraction(vp.fraction, container.scrollHeight, container.clientHeight);
-      currentPlaceRef.current = vp.fraction;
+        : scrollTopForFraction(place, container.scrollHeight, container.clientHeight);
+      container.scrollTop = y ?? scrollTopForFraction(place, container.scrollHeight, container.clientHeight);
+      currentPlaceRef.current = place;
       lastStableTopRef.current = top;
-      setChapterPercent(shownPercent(vp.fraction));
+      setChapterPercent(shownPercent(chapterRead, place));
       return;
     }
     if (vp && (vp.index > 0 || vp.offset > 0)) {
@@ -1411,7 +1425,7 @@ export function ReaderView({
                   {t("reader.offerGoThere")}
                 </button>
               )}
-              {state.placeOffer.kind === "finished" && state.placeOffer.hasNext && nextChapter && (
+              {state.placeOffer.kind === "finished" && state.placeOffer.hasNext && (
                 <button
                   type="button"
                   disabled={state.busy}
@@ -1422,7 +1436,7 @@ export function ReaderView({
                   }}
                   className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
-                  {t("reader.nextChapter")}
+                  {state.placeOffer.isImmediateNext !== false ? t("reader.nextChapter") : t("reader.continue")}
                 </button>
               )}
               {state.placeOffer.kind === "otherChapter" && (

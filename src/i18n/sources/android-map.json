@@ -388,6 +388,7 @@
   "readAloud.title": "reader_read_aloud",
   "readAloud.unavailable": "tts_error_device_unavailable",
   "reader.chapters": "novel_chapters_title",
+  "reader.continue": "novel_continue",
   "reader.markRead": "reader_mark_read",
   "reader.markUnread": "reader_mark_unread",
   "reader.nextChapter": "novel_next_chapter",

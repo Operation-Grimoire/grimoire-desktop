@@ -11,8 +11,10 @@ import io.grimoire.reading.place.PlaceOffer
 import io.grimoire.reading.place.PlaceRule
 import io.grimoire.reading.place.TextPlaces
 import io.grimoire.reading.place.TopOfPage
+import io.grimoire.reading.place.effectivePlace
 import io.grimoire.reading.place.lettersBefore
 import io.grimoire.reading.place.offsetOfLetter
+import io.grimoire.reading.place.storedPlace
 import io.grimoire.reading.storage.*
 import io.grimoire.reading.state.*
 import io.grimoire.reading.anchor.AnchorPosition
@@ -49,7 +51,7 @@ private const val TXT_SPLIT_VERSION = "android-1, unwrapped-1"
 
 /** How the text of imported EPUBs is parsed; see [LocalLibrary.rewrapEpubBooks]. */
 private const val EPUB_TEXT = "epub_text"
-private const val EPUB_TEXT_VERSION = "reading-core-0.7"
+private const val EPUB_TEXT_VERSION = "reading-core-0.8"
 private const val EPUB_TEXT_ATTEMPTS = "epub_text_attempts"
 private const val MAX_EPUB_UPGRADE_ATTEMPTS = 3
 
@@ -92,6 +94,10 @@ data class SavedBook(
     val downloaded: Set<String> = emptySet(),
     val position: ReadPosition? = null,
     val resumeChapterUrl: String? = null,
+    /** Timestamp used by [ContinueRule.select] for [resumeChapterUrl]; defaults to [lastReadAt] when null. */
+    val resumeOpenedAt: Long? = null,
+    /** True when [io.grimoire.reading.place.ResumeRule] adopted a remote resume (or suppressed a false reread) over local history. */
+    val resumeAdopted: Boolean = false,
     val categoryId: Long? = null,
     val lastReadAt: Long = 0L,
     val lastUpdated: Long = 0L,
@@ -136,25 +142,62 @@ internal fun SavedBook.resumeChapter(): Chapter? =
  *
  * [resumeChapter] is where the book was read last, whether that chapter is finished or not.
  */
+internal data class FinishedElsewhereTarget(
+    val chapter: Chapter,
+    /** True ONLY when [chapter] is the immediately following chapter (`current + 1` in reading order). */
+    val isImmediateNext: Boolean,
+)
+
+/**
+ * Target chapter when accepting "You finished this chapter on another device", using reading-core's
+ * [ContinueRule.afterFinishedElsewhere] over chapters in reading order and the newest resume chapter.
+ */
+internal fun SavedBook.afterFinishedElsewhere(
+    currentChapterUrl: String,
+    resumeUrlOverride: String? = null,
+): FinishedElsewhereTarget? {
+    val sorted = readingOrder(chapters)
+    val current = sorted.indexOfFirst { it.url == currentChapterUrl }
+    if (current < 0) return null
+    val resumeUrl = resumeUrlOverride ?: resumeChapterUrl ?: position?.chapterUrl
+    val resume = resumeUrl?.let { url -> sorted.indexOfFirst { it.url == url } }?.takeIf { it >= 0 }
+    val states = sorted.map { chapter ->
+        val read = chapter.url in readChapters
+        ContinueChapter(
+            read = read,
+            locked = chapter.locked,
+            progress = effectivePlace(read, portableProgress[chapter.url]?.fraction ?: 0.0),
+            firstReadAt = firstReadAt[chapter.url],
+        )
+    }
+    val targetIndex = ContinueRule.afterFinishedElsewhere(states, current, resume) ?: return null
+    val target = sorted[targetIndex]
+    if (target.locked) return null
+    return FinishedElsewhereTarget(target, isImmediateNext = targetIndex == current + 1)
+}
+
 internal fun SavedBook.continueChapter(): Chapter? {
     val sorted = readingOrder(chapters)
     val lastOpened = (resumeChapterUrl ?: position?.chapterUrl)
         ?.let { url -> sorted.indexOfFirst { it.url == url } }
         ?.takeIf { it >= 0 }
     val states = sorted.map { chapter ->
+        val read = chapter.url in readChapters
         ContinueChapter(
-            read = chapter.url in readChapters,
+            read = read,
             locked = chapter.locked,
-            progress = portableProgress[chapter.url]?.fraction ?: 0.0,
+            progress = effectivePlace(read, portableProgress[chapter.url]?.fraction ?: 0.0),
             firstReadAt = firstReadAt[chapter.url],
         )
     }
-    return ContinueRule.select(states, lastOpened, lastReadAt.takeIf { it > 0L })?.let(sorted::get)
+    val openedAt = (resumeOpenedAt ?: lastReadAt).takeIf { it > 0L }
+    return ContinueRule.select(states, lastOpened, openedAt)?.let(sorted::get)
 }
 
 /** Whether any chapter was ever opened or read, here or on a synced device: [resumeChapter] also names one before that. */
 internal fun SavedBook.isStarted(): Boolean =
-    readChapters.isNotEmpty() || position != null || resumeChapterUrl != null || portableProgress.isNotEmpty()
+    readChapters.isNotEmpty() || position != null || resumeChapterUrl != null ||
+        portableProgress.any { (url, p) -> effectivePlace(url in readChapters, p.fraction) > 0.0 }
 
 /** Desktop facade; SQL owns committed state, pending positions stay off the UI's disk path. */
 class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, checkpoint: (StorageCheckpoint) -> Unit) : Closeable {
@@ -322,7 +365,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             row.getString(1).takeIf { decodeReadingStateRecord(row.getString(2)).value.firstReadAt != null }
         }.filterNotNull()
         // The book has all progress: that made while history is off has no row of its own.
-        val begun = book.portableProgress.filterValues { it.fraction > 0.0 }.keys
+        val begun = book.portableProgress.filter { (url, p) -> effectivePlace(url in book.readChapters, p.fraction) > 0.0 }.keys
         val queued = db.query("SELECT chapter_url FROM download_queue $where", key.sourceId, key.url) { it.getString(1) }
         return book.readChapters + opened + begun + book.downloaded + queued
     }
@@ -338,6 +381,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             favorite = old?.favorite ?: false,
             position = old?.position,
             resumeChapterUrl = old?.resumeChapterUrl,
+            resumeOpenedAt = old?.resumeOpenedAt,
+            resumeAdopted = old?.resumeAdopted ?: false,
             categoryId = old?.categoryId,
             lastReadAt = old?.lastReadAt ?: 0L,
             lastUpdated = lastUpdated,
@@ -1407,6 +1452,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             favorite = favorite,
             position = position,
             resumeChapterUrl = resume,
+            resumeOpenedAt = if (incomingIsNewer) entry.lastReadAt.takeIf { it > 0L } else old?.resumeOpenedAt,
+            resumeAdopted = if (incomingIsNewer) false else (old?.resumeAdopted ?: false),
             categoryId = targetCategory,
             lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
             lastUpdated = maxOf(entry.lastUpdated, old?.lastUpdated ?: 0L),
@@ -1512,11 +1559,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     @Synchronized internal fun recordOpenedChapter(snapshot: DesktopOpenedChapter, openedAtMillis: Long) {
         val key = snapshot.key
+        val knownRead = snapshot.knownRead?.let { if (it) 1 else 0 }
         write {
-            db.execute("""INSERT INTO opened_history(source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at)
-                VALUES(?,?,?,?,?,?) ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET
-                novel_title=excluded.novel_title, chapter_title=excluded.chapter_title, opened_at=excluded.opened_at""",
-                key.novel.sourceId, key.novel.url, key.url, snapshot.novelTitle, snapshot.chapterTitle, openedAtMillis)
+            db.execute("""INSERT INTO opened_history(source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at,known_read)
+                VALUES(?,?,?,?,?,?,?) ON CONFLICT(source_id,novel_url,chapter_url) DO UPDATE SET
+                novel_title=excluded.novel_title, chapter_title=excluded.chapter_title, opened_at=excluded.opened_at,
+                known_read=excluded.known_read""",
+                key.novel.sourceId, key.novel.url, key.url, snapshot.novelTitle, snapshot.chapterTitle, openedAtMillis, knownRead)
         }
     }
 
@@ -1532,7 +1581,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun selectResumeChapter(key: ChapterKey): SavedBook = write {
         require(eligibility(key) == null) { "Chapter is unavailable or locked" }
         val current = requireNotNull(book(key.novel))
-        val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = System.currentTimeMillis())
+        val now = System.currentTimeMillis()
+        val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = now, resumeOpenedAt = now, resumeAdopted = false)
         db.putBook(updated)
         requireNotNull(book(key.novel))
     }
@@ -1860,11 +1910,36 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
             // One that is read since incognito only is not as asked to sync, though it looks so here.
             val hidden = if (read) asked.filter { db.incognitoReadMark(it) != null } else emptyList()
+            val askedSet = asked.toHashSet()
             (chapters + hidden).distinct().groupBy { it.novel }.forEach { (novel, keys) ->
-                val listed = book(novel)?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
+                val stored = book(novel) ?: return@forEach
+                val listed = stored.chapters.mapTo(HashSet()) { it.url }
+                var updatedProgress = stored.portableProgress
                 keys.filter { it.url in listed }.forEach { key ->
                     storeCompletion(if (read) ReadingCompletionInput.MarkRead(key, now) else ReadingCompletionInput.MarkUnread(key))
-                    reconcileKeptPlaceInTransaction(key, place = chapterProgressInTransaction(key), read = read, now = now)
+                    var currentPlace = chapterProgressInTransaction(key)
+                    val portable = updatedProgress[key.url]
+                    val atUnfinishedEnd = read && (
+                        (currentPlace != null && currentPlace >= TextPlaces.UNFINISHED_END - 1e-6 && currentPlace < 1.0) ||
+                            (portable != null && portable.fraction >= TextPlaces.UNFINISHED_END - 1e-6 && portable.fraction < 1.0)
+                        )
+                    if (atUnfinishedEnd) {
+                        val recording = key in askedSet
+                        if (recording) {
+                            db.execute(
+                                "INSERT OR REPLACE INTO chapter_progress(source_id, novel_url, chapter_url, fraction) VALUES(?,?,?,?)",
+                                novel.sourceId, novel.url, key.url, 1.0,
+                            )
+                            currentPlace = 1.0
+                        }
+                        if (portable != null) {
+                            updatedProgress = updatedProgress + (key.url to portable.copy(fraction = 1.0, privatePlace = !recording))
+                        }
+                    }
+                    reconcileKeptPlaceInTransaction(key, place = currentPlace, read = read, now = now)
+                }
+                if (updatedProgress !== stored.portableProgress) {
+                    db.putBook(stored.copy(portableProgress = updatedProgress))
                 }
             }
         }
@@ -2392,6 +2467,29 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         }
     }
 
+    /**
+     * When a chapter that was stopped at the bottom ([TextPlaces.UNFINISHED_END]) is marked read,
+     * promotes its stored place to exact `1.0` so finished chapters consistently end at `1.0`.
+     */
+    @Synchronized internal fun promoteEndPlaceIfAtEnd(key: ChapterKey, recording: Boolean, reachedEnd: Boolean = false) {
+        if (closed) return
+        val pending = pendingPortableProgress[key.novel]?.takeIf { pendingPositions[key.novel]?.chapterUrl == key.url }
+        val pendingAtEnd = pending != null && pending.fraction >= TextPlaces.UNFINISHED_END - 1e-6
+        val storedBook = book(key.novel) ?: return
+        if (key.url !in storedBook.readChapters) return
+        val storedAtEnd = (storedBook.portableProgress[key.url]?.fraction ?: 0.0) >= TextPlaces.UNFINISHED_END - 1e-6
+        val syncedAtEnd = (chapterProgress(key) ?: 0.0) >= TextPlaces.UNFINISHED_END - 1e-6
+        if (!reachedEnd && !pendingAtEnd && !storedAtEnd && !syncedAtEnd) return
+        if (pendingAtEnd) {
+            pendingPortableProgress[key.novel] = pending!!.copy(fraction = 1.0, privatePlace = !recording)
+            if (recording) {
+                pendingRecordedProgress[key.novel] = key to 1.0
+                pendingForceSync += key.novel
+            }
+        }
+        finishChapter(key, recording = recording)
+    }
+
     /** A retired flush cannot discard a newer view's legacy resume selection, even for the same chapter. */
     @Synchronized internal fun discardPendingPosition(key: ChapterKey, owner: Any) {
         if (pendingPositionOwners[key.novel] === owner && pendingPositions[key.novel]?.chapterUrl == key.url) {
@@ -2457,14 +2555,20 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         write {
             pending.forEach { (key, position) ->
                 val book = book(key) ?: return@forEach
-                val progress = pendingPortableProgress[key]
+                val chapterRead = position.chapterUrl in book.readChapters
+                val progress = pendingPortableProgress[key]?.let { p ->
+                    val stored = storedPlace(chapterRead, p.fraction)
+                    if (stored == p.fraction) p else p.copy(fraction = stored)
+                }
                 val updated = if (progress == null) book else book.copy(
                     portableProgress = book.portableProgress + (position.chapterUrl to progress))
                 db.putBook(updated)
-                pendingRecordedProgress[key]?.let { (chapter, fraction) ->
+                pendingRecordedProgress[key]?.let { (chapter, rawFraction) ->
+                    val recordedRead = chapter.url in updated.readChapters
+                    val fraction = storedPlace(recordedRead, rawFraction)
                     val forced = key in pendingForceSync
                     writeSyncedChapterProgress(chapter, fraction, forceSync = forced)
-                    reconcileKeptPlaceInTransaction(chapter, fraction, chapter.url in updated.readChapters, now)
+                    reconcileKeptPlaceInTransaction(chapter, fraction, recordedRead, now)
                 }
                 positionBooks = positionBooks + (key to updated)
             }

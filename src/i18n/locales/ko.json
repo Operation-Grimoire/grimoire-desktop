@@ -849,6 +849,7 @@
   "reader.endOfChapters": "이용 가능한 마지막 챕터입니다",
   "reader.previousChapter": "이전 챕터",
   "reader.nextChapter": "다음 챕터",
+  "reader.continue": "이어 읽기",
   "reader.imageSaved": "이미지를 저장했습니다",
   "reader.closeChapters": "챕터 목록 닫기",
   "reader.filterChapters": "챕터 필터…",

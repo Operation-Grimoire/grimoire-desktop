@@ -849,6 +849,7 @@
   "reader.endOfChapters": "สิ้นสุดตอนที่มีอยู่",
   "reader.previousChapter": "ตอนก่อนหน้า",
   "reader.nextChapter": "ตอนถัดไป",
+  "reader.continue": "อ่านต่อ",
   "reader.imageSaved": "บันทึกรูปภาพแล้ว",
   "reader.closeChapters": "ปิดรายการตอน",
   "reader.filterChapters": "กรองตอน…",

@@ -346,6 +346,7 @@ test("every Book Locker string is translated in every language, with its placeho
 
 test("reader place offers, chapter-match refusal, and category naming are translated in every language in en.ts order", () => {
   const keys = [
+    "reader.continue",
     "reader.offerChapter",
     "reader.offerFinished",
     "reader.offerFurther",

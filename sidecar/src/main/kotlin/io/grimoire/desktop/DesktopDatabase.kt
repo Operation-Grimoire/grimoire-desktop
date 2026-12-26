@@ -114,6 +114,10 @@ internal class DesktopDatabase(
                 if (oldVersion < 22L) {
                     connection.execute("INSERT OR IGNORE INTO settings VALUES('record_opened_history','0')")
                 }
+                // SQL23: persist whether a chapter was already known as read on this device when opened (for ResumeRule).
+                if (oldVersion < 23L && "known_read" !in connection.query("PRAGMA table_info(opened_history)") { it.getString(2) }) {
+                    connection.execute("ALTER TABLE opened_history ADD COLUMN known_read INTEGER")
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // The exclusive lease proves the previous process cannot still complete a callback.
@@ -388,7 +392,7 @@ internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_place
     PRIMARY KEY(source_id,novel_url,chapter_url),
     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
 
-private const val DESKTOP_SCHEMA_VERSION = 22L
+internal const val DESKTOP_SCHEMA_VERSION = 23L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.
@@ -491,6 +495,7 @@ private const val CREATE_OPENED_HISTORY = """CREATE TABLE opened_history(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, chapter_url TEXT NOT NULL,
     novel_title TEXT NOT NULL, chapter_title TEXT NOT NULL, opened_at INTEGER NOT NULL,
+    known_read INTEGER,
     UNIQUE(source_id,novel_url,chapter_url))"""
 
 /** SQL5: trusted repositories and installed extension artifacts. */

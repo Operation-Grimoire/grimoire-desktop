@@ -411,7 +411,7 @@ test("quiet reading-place offers render without a modal and invoke accept or dis
   further.unmount();
   t.mock.timers.reset();
 
-  const finished = openReader(t, readerState({ placeOffer: { kind: "finished", hasNext: true } }), { scrollHeight: 5800 });
+  const finished = openReader(t, readerState({ placeOffer: { kind: "finished", hasNext: true, isImmediateNext: true } }), { scrollHeight: 5800 });
   const finBanner = finished.find((el) => el.props?.["data-place-offer"] === "finished");
   assert.ok(finBanner);
   assert.match(textOf(finBanner), /You finished this chapter on another device/);
@@ -422,11 +422,23 @@ test("quiet reading-place offers render without a modal and invoke accept or dis
   finished.unmount();
   t.mock.timers.reset();
 
-  // Last chapter finished elsewhere hides the Next chapter button cleanly.
+  // When the Continue target is beyond current + 1, label the offer button "Continue".
+  const finishedSkip = openReader(t, readerState({ placeOffer: { kind: "finished", hasNext: true, isImmediateNext: false } }), { scrollHeight: 5800 });
+  const skipBanner = finishedSkip.find((el) => el.props?.["data-place-offer"] === "finished");
+  assert.ok(skipBanner);
+  assert.equal(find(skipBanner, (el) => el.type === "button" && textOf(el) === "Next chapter"), null);
+  const continueBtn = find(skipBanner, (el) => el.type === "button" && textOf(el) === "Continue");
+  assert.ok(continueBtn);
+  continueBtn.props.onClick();
+  assert.equal(finishedSkip.sent("acceptPlaceOffer").length, 1);
+  finishedSkip.unmount();
+  t.mock.timers.reset();
+
+  // Last chapter finished elsewhere hides the Next chapter / Continue button cleanly.
   const lastFinished = openReader(t, readerState({ placeOffer: { kind: "finished", hasNext: false } }), { scrollHeight: 5800 });
   const lastBanner = lastFinished.find((el) => el.props?.["data-place-offer"] === "finished");
   assert.ok(lastBanner);
-  assert.equal(find(lastBanner, (el) => el.type === "button" && textOf(el) === "Next chapter"), null);
+  assert.equal(find(lastBanner, (el) => el.type === "button" && (textOf(el) === "Next chapter" || textOf(el) === "Continue")), null);
   lastFinished.unmount();
   t.mock.timers.reset();
 

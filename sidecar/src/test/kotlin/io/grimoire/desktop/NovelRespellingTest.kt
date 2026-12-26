@@ -172,7 +172,7 @@ class NovelRespellingTest {
         }
         setVersion(dir, 13)
         LocalLibrary(dir).use { library ->
-            assertEquals(22L, LibraryRows(library).long("PRAGMA user_version"))
+            assertEquals(DESKTOP_SCHEMA_VERSION, LibraryRows(library).long("PRAGMA user_version"))
             assertNull(library.book(inFull))
             assertEquals(setOf("/c/2"), library.book(listing)?.readChapters)
             assertNotNull(library.book(NovelKey(source, "https://site.test/n/9")))

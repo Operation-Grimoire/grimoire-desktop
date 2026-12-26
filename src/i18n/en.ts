@@ -1345,6 +1345,7 @@ export const en = {
   "reader.endOfChapters": "End of available chapters",
   "reader.previousChapter": "Previous chapter",
   "reader.nextChapter": "Next chapter",
+  "reader.continue": "Continue",
   "reader.imageSaved": "Image saved",
   "reader.closeChapters": "Close chapters",
   "reader.filterChapters": "Filter chapters…",
