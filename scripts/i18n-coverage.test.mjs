@@ -28,9 +28,13 @@ test("shipped catalogs pass all dynamic coverage, structural, and complete-famil
   assert.equal(report.locales.length, 18);
 
   for (const loc of report.locales) {
-    assert.equal(loc.present + loc.fallback, report.totalKeys, `${loc.code}: present + fallback == total`);
+    assert.equal(loc.present, report.totalKeys, loc.code);
+    assert.equal(loc.fallback, 0, loc.code);
+    assert.deepEqual(loc.missingKeys, [], loc.code);
+    assert.deepEqual(loc.extraKeys, [], loc.code);
+    assert.deepEqual(loc.placeholderErrors, [], loc.code);
     assert.equal(loc.different + loc.identical, loc.present, `${loc.code}: different + identical == present`);
-    assert.ok(loc.fallback <= loc.fallbackCeiling, `${loc.code}: fallback within non-increasing ceiling`);
+    assert.equal(loc.fallbackCeiling, 0, loc.code);
     assert.deepEqual(loc.orphanSourceEntries, [], `${loc.code}: no orphan desktop sources`);
     assert.deepEqual(loc.invalidBraces, [], `${loc.code}: no invalid braces`);
     assert.deepEqual(loc.pluralFormErrors, [], `${loc.code}: no per-form plural errors`);
@@ -51,8 +55,7 @@ test("detects a removed translation both in a complete family and via the non-in
   const base = {
     english,
     localeCodes: ["de"],
-    androidMap: {},
-    desktopSources: { de: {} },
+    androidMap: { "cloud.signIn": "sign_in", "cloud.sync": "sync", "updates.title": "updates" },
     completeFamilies: ["cloud"],
     fallbackCeilings: { default: 1 },
   };
@@ -65,6 +68,7 @@ test("detects a removed translation both in a complete family and via the non-in
   assert.equal(green.ok, true);
   assert.equal(green.locales[0].identical, 1, "Updates == Updates counts as identical, not fallback");
   assert.equal(green.locales[0].fallback, 1);
+  assert.deepEqual(green.locales[0].missingKeys, ["updates.extra"]);
   assert.deepEqual(green.locales[0].missingByPrefix, { updates: 1 });
 
   // Removing a translation from a complete family fails both gates.
@@ -84,6 +88,17 @@ test("detects a removed translation both in a complete family and via the non-in
   });
   assert.equal(removedOther.ok, false);
   assert.ok(removedOther.gateFailures.some((f) => f.includes("fallback count 2 exceeds non-increasing ceiling 1")));
+});
+
+test("a complete catalog cannot mask a missing Desktop source", () => {
+  const report = auditCoverage({
+    english: { "settings.title": "Settings" },
+    localeCodes: ["de"],
+    catalogs: { de: { "settings.title": "Einstellungen" } },
+  });
+  assert.equal(report.locales[0].fallback, 0);
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.structuralErrors, ["de settings.title: shipped translation missing from desktop source"]);
 });
 
 test("detects renamed placeholders, invalid braces, orphan desktop sources, and per-form plural errors", () => {
@@ -282,6 +297,5 @@ test("gates stay merge-safe when additional translated keys are added to en.ts a
   assert.deepEqual(report.structuralErrors, []);
   assert.ok(COMPLETE_FAMILIES.includes("cloud"));
   assert.ok(COMPLETE_FAMILIES.includes("bookLocker"));
-  assert.equal(typeof FALLBACK_CEILINGS.default, "number");
-  assert.equal(typeof FALLBACK_CEILINGS.ar, "number");
+  assert.equal(FALLBACK_CEILINGS.default, 0);
 });

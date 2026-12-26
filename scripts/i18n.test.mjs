@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -181,7 +181,7 @@ test("every translated catalog exists and matches English keys, shapes and place
     const catalog = readJson(join(i18nDir, `locales/${code}.json`));
     const categories = new Set(new Intl.PluralRules(htmlLangOf(code)).resolvedOptions().pluralCategories);
     categories.add("zero");
-    assert.ok(Object.keys(catalog).length > 300, `${code} has ${Object.keys(catalog).length} strings`);
+    assert.deepEqual(Object.keys(catalog).sort(), Object.keys(en).sort(), code);
     for (const [key, value] of Object.entries(catalog)) {
       const where = `${code} ${key}`;
       assert.ok(key in en, `${where}: not in en.ts`);
@@ -202,16 +202,29 @@ test("every translated catalog exists and matches English keys, shapes and place
   }
 });
 
-test("Desktop translations are part of their catalogs and only cover Desktop keys", () => {
+test("Desktop sources cover exactly the unmapped keys with localized plurals and matching placeholders", () => {
   const map = readJson(join(i18nDir, "sources/android-map.json"));
   for (const key of Object.keys(map)) assert.ok(key in en, `android-map: ${key}`);
+  const desktopKeys = Object.keys(en).filter((key) => !(key in map)).sort();
+  const tokens = (text) => [...text.matchAll(/\{\w+\}/g)].map(([token]) => token).sort();
   for (const code of TRANSLATED) {
     const file = join(i18nDir, `sources/desktop/${code}.json`);
-    if (!existsSync(file)) continue;
     const desktop = readJson(file);
     const catalog = readJson(join(i18nDir, `locales/${code}.json`));
+    assert.deepEqual(Object.keys(desktop).sort(), desktopKeys, code);
+    const rules = new Intl.PluralRules(htmlLangOf(code));
+    // Exercise the integer counts used by Desktop, including Arabic zero, two, few and many.
+    const forms = new Set([0, 1, 2, 3, 5, 11, 21, 100].map((count) => rules.select(count)));
     for (const [key, value] of Object.entries(desktop)) {
-      assert.ok(!(key in map), `${code} ${key}: comes from Android`);
+      const expected = tokens(typeof en[key] === "string" ? en[key] : en[key].other);
+      if (typeof value === "string") {
+        assert.deepEqual(tokens(value), expected, `${code} ${key}`);
+      } else {
+        for (const form of forms) assert.ok(value[form], `${code} ${key}: missing ${form}`);
+        for (const [form, text] of Object.entries(value)) {
+          assert.deepEqual(tokens(text), expected, `${code} ${key}.${form}`);
+        }
+      }
       assert.deepEqual(catalog[key], value, `${code} ${key}: run npm run i18n:sync`);
     }
   }

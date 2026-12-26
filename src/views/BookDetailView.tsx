@@ -903,7 +903,7 @@ export function BookDetailView({
                         value={chapterQuery}
                         onChange={setChapterQuery}
                         placeholder={t("detail.filterChapters")}
-                        className="w-[160px]"
+                        className="w-[196px]"
                       />
 
                       <DropdownMenu>
@@ -948,7 +948,7 @@ export function BookDetailView({
                           </PopoverAnchor>
                           <DropdownMenuContent
                             align="end"
-                            className="w-60"
+                            className="w-72"
                             onCloseAutoFocus={(e) => {
                               // The jump field takes focus instead of the menu button.
                               if (jumpFromMenu.current) {

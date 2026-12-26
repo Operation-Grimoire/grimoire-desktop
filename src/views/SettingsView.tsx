@@ -213,12 +213,17 @@ export function SettingsView({
         <TabsList
           variant="line"
           aria-label={t("settings.sections")}
-          className={`w-[224px] shrink-0 @max-[620px]/panes:w-[192px] ${scrollY} p-3`}
+          className={`w-[252px] shrink-0 @max-[620px]/panes:w-[192px] ${scrollY} p-3`}
         >
           {sections.map(({ id, label, icon: Icon }) => (
-            <TabsTrigger key={id} value={id} variant="line" className="group gap-2.5 text-body">
+            <TabsTrigger
+              key={id}
+              value={id}
+              variant="line"
+              className="group min-h-8 shrink-0 gap-2.5 py-1 text-start text-body whitespace-normal data-[orientation=vertical]:h-auto"
+            >
               <Icon className="size-4 text-faint group-data-[state=active]:text-accent" />
-              <span className="truncate">{t(label)}</span>
+              <span className="wrap-anywhere">{t(label)}</span>
             </TabsTrigger>
           ))}
         </TabsList>
