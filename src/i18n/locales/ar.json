@@ -370,7 +370,7 @@
   "filters.findIn": "البحث في {name}",
   "filters.findInPlaceholder": "البحث في {name}…",
   "privacy.title": "الخصوصية",
-  "privacy.incognitoHint": "يوقف السجل ومزامنة القراءة مؤقتًا",
+  "privacy.incognitoHint": "لا يُحفظ أو يُزامَن أي شيء تقرؤه.",
   "privacy.crashes": "إرسال تقارير الأعطال",
   "privacy.crashesHint": "تفاصيل الخطأ دون هوية عند تعطل التطبيق",
   "privacy.analytics": "إرسال تحليلات استخدام مجهولة",

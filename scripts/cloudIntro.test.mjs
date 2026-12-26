@@ -325,5 +325,5 @@ test("What syncs and History render the account scope and remote opens alongside
   }));
   const html = render(HistoryView, { state: { history, historyRecording: true, library: [], sources: [], knownSourceNames: {} }, coverBaseUrl: null });
   assert.match(html, /Today.*On phone.*Yesterday.*On desktop/s);
-  assert.match(html, /Pauses your history and reading sync/);
+  assert.match(html, /Nothing you read is saved or synced\./);
 });

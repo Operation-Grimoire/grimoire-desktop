@@ -326,7 +326,7 @@
   "filters.findIn": "Найти в {name}",
   "filters.findInPlaceholder": "Найти в {name}…",
   "privacy.title": "Конфиденциальность",
-  "privacy.incognitoHint": "Приостанавливает историю и синхронизацию чтения",
+  "privacy.incognitoHint": "Ничто из прочитанного не сохраняется и не синхронизируется.",
   "privacy.crashes": "Отправлять отчёты о сбоях",
   "privacy.crashesHint": "Анонимные сведения об ошибке при сбоях приложения",
   "privacy.analytics": "Отправлять анонимную статистику",

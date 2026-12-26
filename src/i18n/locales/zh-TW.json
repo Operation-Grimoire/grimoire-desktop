@@ -260,7 +260,7 @@
   "filters.findIn": "在{name}中尋找",
   "filters.findInPlaceholder": "在{name}中尋找…",
   "privacy.title": "隱私權",
-  "privacy.incognitoHint": "暫停記錄歷史和同步閱讀進度",
+  "privacy.incognitoHint": "你閱讀的內容不會儲存或同步。",
   "privacy.crashes": "傳送當機報告",
   "privacy.crashesHint": "應用程式當機時的匿名錯誤資訊",
   "privacy.analytics": "傳送匿名使用情形分析",

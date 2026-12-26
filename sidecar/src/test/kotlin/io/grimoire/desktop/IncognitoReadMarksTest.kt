@@ -7,6 +7,9 @@ import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.state.ReadingCompletionInput
+import io.grimoire.reading.state.ReadingStateFacade
+import io.grimoire.reading.place.TopOfPage
 import io.grimoire.reading.storage.PreparedDownload
 import io.grimoire.reading.storage.downloadDigest
 import io.grimoire.reading.encodeChapterContent
@@ -27,7 +30,19 @@ import org.junit.rules.TemporaryFolder
 import java.util.Random
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A chapter finished in incognito is read on this computer, and no other device ever hears of it. */
+/** Seed the old representation directly. New reader actions never create this data. */
+internal suspend fun LocalLibrary.seedLegacyPrivateRead(chapter: ChapterKey) {
+    val facade = ReadingStateFacade(DesktopReadingStateDao(this, incognito = true), backfill = null)
+    facade.submit(checkNotNull(facade.prepareExplicit(ReadingCompletionInput.MarkRead(chapter, System.currentTimeMillis()))))
+}
+
+internal fun LocalLibrary.seedLegacyPrivatePlace(chapter: ChapterKey, progress: PortableChapterProgress) {
+    updateBookMetadata(chapter.novel) { book ->
+        book.copy(portableProgress = book.portableProgress + (chapter.url to progress.copy(privatePlace = true)))
+    }
+}
+
+/** Private reading is ephemeral. Legacy private marks remain isolated from sync. */
 class IncognitoReadMarksTest {
     @get:Rule val temp = TemporaryFolder()
 
@@ -89,22 +104,21 @@ class IncognitoReadMarksTest {
             withTimeout(10_000) { while (library.historyRecording() == on) kotlinx.coroutines.delay(5) }
         }
 
-        suspend fun finish(c: Int) {
-            model.markCurrentChapterRead()
-            await { "/c/$c" in it.book!!.readChapters }
-        }
-
         suspend fun next(c: Int) {
             model.readNext()
             await { it.view == View.READER && !it.busy && it.chapter?.url == "/c/$c" }
         }
 
-        /** Finishes chapter [c] in incognito, as the reader does at its end, and turns incognito off again. */
-        suspend fun finishInIncognito(c: Int) {
-            incognito(true)
-            open(c)
-            finish(c)
-            incognito(false)
+        suspend fun legacyRead(c: Int) = library.seedLegacyPrivateRead(ChapterKey(key, "/c/$c"))
+
+        fun snapshot() = library.extensionRead { db ->
+            listOf("books", "contents", "reading_states", "reading_state_receipts", "reading_checkpoints",
+                "incognito_read_marks", "chapter_progress", "kept_places", "opened_history", "sync_changes",
+                "sync_outbox", "sync_history").associateWith { table ->
+                db.query("SELECT * FROM $table") { row ->
+                    (1..row.metaData.columnCount).map { row.getString(it) }
+                }
+            }
         }
     }
 
@@ -119,59 +133,81 @@ class IncognitoReadMarksTest {
         assertEquals(emptyList<Any>(), service.pushed.toList())
     }
 
-    @Test fun aChapterFinishedAtItsEndInIncognitoIsNeverSent() = runBlocking {
-        val a = Computer()
-        a.finishInIncognito(1)
-        assertEquals(setOf("/c/1"), a.read())
-        assertEquals(setOf("/c/1"), a.library.book(key)!!.incognitoRead)
-        // Incognito is off already, and nothing was sent in between.
-        a.assertNothingToSay()
-        // Going on to the next chapter does not make the end that was reached in incognito known. Chapter 2 is opened openly.
-        a.next(2)
-        assertEquals(listOf("resume opened /c/2"), a.notes())
-        a.sync()
-        assertEquals(emptyList<String>(), sent())
-        assertEquals(setOf("/c/1"), a.marks())
-    }
-
-    @Test fun aChapterFinishedByGoingOnInIncognitoIsNeverSent() = runBlocking {
+    @Test fun privateReadingIncludingSpeechAndNextLeavesNoDurableTrace() = runBlocking {
         val a = Computer()
         a.incognito(true)
+        val before = a.snapshot()
         a.open(1)
+        val projection = a.model.state.value.projection!!
+        val first = ChapterKey(key, "/c/1")
+        a.model.userPosition(projection)
+        a.model.position(first, 1, 0, projection, progress = 0.5)
+        // Read aloud sends an utterance position, completion and a final end-of-chapter position.
+        a.model.position(first, 2, 0, projection, top = TopOfPage.Text(2, 0), final = true)
+        a.model.markCurrentChapterRead()
+        a.model.position(first, 2, 0, projection, top = TopOfPage.End, final = true)
         a.next(2)
         a.incognito(false)
-        assertEquals(setOf("/c/1"), a.read())
+        a.model.flushPosition()
+        assertEquals(before, a.snapshot())
+        assertEquals("/c/1", a.library.book(key)!!.continueChapter()!!.url)
+        assertEquals(0L, a.library.book(key)!!.lastReadAt)
+        assertTrue(a.library.openedHistory().isEmpty())
         a.assertNothingToSay()
-        // One that is left outside incognito is.
-        a.next(3)
-        a.sync()
-        assertEquals(listOf("/c/2 true"), sent())
-        assertEquals(setOf("/c/1"), a.marks())
     }
 
-    @Test fun whatWasFinishedInIncognitoCountsAsItWasWhenTheCommandCame() = runBlocking {
+    @Test fun togglingMidChapterFlushesOnlyThePublicScrollAndResumesOnFreshInput() = runBlocking {
+        val a = Computer()
+        a.open(2)
+        val chapter = ChapterKey(key, "/c/2")
+        val projection = a.model.state.value.projection!!
+        a.model.position(chapter, 1, 0, projection, progress = 0.32)
+        a.incognito(true)
+        assertEquals(0.32, a.library.chapterProgress(chapter)!!, 1e-6)
+        val before = a.snapshot()
+        a.model.position(chapter, 2, 0, projection, progress = 0.93, final = true)
+        a.model.markCurrentChapterRead()
+        a.incognito(false)
+        a.model.position(chapter, 2, 0, projection, progress = 0.93, recording = false)
+        a.model.flushPosition()
+        assertEquals(before, a.snapshot())
+        assertNull(a.model.state.value.seenAt)
+        a.model.position(chapter, 1, 1, projection, progress = 0.45, final = true)
+        a.model.flushPosition()
+        assertEquals(0.45, a.library.chapterProgress(chapter)!!, 1e-6)
+        assertTrue(a.read().isEmpty())
+    }
+
+    @Test fun firstPublicScrollCanFinishAfterAPrivateOpenBeforeItsDebouncedPosition() = runBlocking {
         val a = Computer()
         a.incognito(true)
         a.open(1)
+        a.model.markCurrentChapterRead(afterScroll = true)
+        a.incognito(false)
         a.model.markCurrentChapterRead()
-        // Before the mark is stored.
-        a.model.setHistoryRecording(true)
+        assertTrue(a.read().isEmpty())
+        a.model.markCurrentChapterRead(afterScroll = true)
         a.await { "/c/1" in it.book!!.readChapters }
-        assertEquals(setOf("/c/1"), a.marks())
+        a.sync()
+        assertEquals(listOf("/c/1 true"), sent())
+    }
 
+    @Test fun navigationRequestedInPrivateCannotLeakAfterTheSwitch() = runBlocking {
+        val a = Computer()
         a.incognito(true)
-        a.open(2)
+        a.open(1)
         a.model.readNext()
         a.model.setHistoryRecording(true)
-        a.await { it.view == View.READER && !it.busy && it.chapter?.url == "/c/3" }
-        assertEquals(setOf("/c/1", "/c/2"), a.marks())
-        a.sync()
-        assertEquals(emptyList<String>(), sent())
+        a.await { it.view == View.READER && !it.busy && it.chapter?.url == "/c/2" }
+        assertTrue(a.read().isEmpty())
+        assertTrue(a.marks().isEmpty())
+        assertTrue(a.library.openedHistory().isEmpty())
+        a.assertNothingToSay()
     }
 
     @Test fun finishingItAgainOutsideIncognitoSendsIt() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         val inIncognito = a.firstRead(1)!!
         Thread.sleep(5)
         a.open(1)
@@ -182,7 +218,7 @@ class IncognitoReadMarksTest {
         a.sync()
         assertEquals(listOf("/c/1 true"), sent())
         // And with Next, which does nothing to a chapter that is read as any other.
-        a.finishInIncognito(2)
+        a.legacyRead(2)
         a.open(2)
         a.next(3)
         a.sync()
@@ -192,7 +228,7 @@ class IncognitoReadMarksTest {
 
     @Test fun aChapterOpenedAgainInIncognitoStaysUnknown() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.incognito(true)
         a.open(1)
         a.model.markCurrentChapterRead()
@@ -207,7 +243,7 @@ class IncognitoReadMarksTest {
 
     @Test fun aMarkByHandIsSentInIncognitoToo() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.incognito(true)
         a.open(2)
         a.model.markChaptersRead(listOf("/c/2"), true)
@@ -222,7 +258,7 @@ class IncognitoReadMarksTest {
 
     @Test fun markingItUnreadByHandSaysNothingOfTheReadBefore() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.mark(1, read = false)
         assertEquals(emptySet<String>(), a.read() + a.marks())
         assertNull(a.firstRead(1))
@@ -239,7 +275,7 @@ class IncognitoReadMarksTest {
         a.mark(1, read = true, at = first)
         a.sync()
         a.mark(1, read = false, at = first + 1)
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         // The mark by hand made before incognito still goes, and nothing of what came after it.
         a.sync()
         assertEquals(listOf("/c/1 true", "/c/1 false"), sent())
@@ -252,7 +288,7 @@ class IncognitoReadMarksTest {
 
     @Test fun aNovelThatEntersTheLibraryDoesNotSendIt() = runBlocking {
         val a = Computer(favorite = false)
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.mark(2, read = true)
         a.library.favorite(key, true)
         a.sync()
@@ -264,13 +300,13 @@ class IncognitoReadMarksTest {
     @Test fun theBackfillsDoNotSendIt() = runBlocking {
         // Read before this computer first synced.
         val a = Computer(sync = false)
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.mark(2, read = true)
         a.install()
         a.sync()
         assertEquals(setOf("/c/2"), service.live().values.filterIsInstance<SyncRecord.ChapterState>().filter { it.read }.map { it.chapterUrl }.toSet())
         // An update of the triggers looks at everything read once more.
-        a.finishInIncognito(3)
+        a.legacyRead(3)
         a.library.extensionWrite { it.execute("DROP TRIGGER ${DesktopLibraryMirror.PREFIX}chapter_opened") }
         a.install()
         assertEquals(emptyList<String>(), a.notes().filter { it.startsWith("chapter") && !it.endsWith("/c/2") })
@@ -281,7 +317,7 @@ class IncognitoReadMarksTest {
     @Test fun itStaysReadHereWhenSyncSaysItIsNot() = runBlocking {
         val a = Computer()
         val b = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         // The other computer reads a little of it, so what sync has of the chapter is unread.
         b.library.position(ChapterKey(key, "/c/1"), 0, 0, portable = PortableChapterProgress(0.4, 1, 0))
         b.library.flush()
@@ -303,7 +339,7 @@ class IncognitoReadMarksTest {
     @Test fun oneThatAnotherDeviceReadsIsReadAsAnyOther() = runBlocking {
         val a = Computer()
         val b = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         val at = System.currentTimeMillis() - 3_600_000
         b.mark(1, read = true, at = at)
         b.sync()
@@ -322,8 +358,8 @@ class IncognitoReadMarksTest {
 
     @Test fun itFollowsTheChapterToAnotherUrl() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
-        a.finishInIncognito(3)
+        a.legacyRead(1)
+        a.legacyRead(3)
         a.mark(2, read = true)
         a.sync()
         assertEquals(listOf("/c/2 true"), sent())
@@ -339,7 +375,7 @@ class IncognitoReadMarksTest {
 
     @Test fun aChapterTakesTheUrlAnotherLeavesWithItsOwnMark() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.mark(2, read = true)
         a.sync()
         service.pushed.clear()
@@ -355,7 +391,7 @@ class IncognitoReadMarksTest {
     @Test fun aChapterKeepsItsMarkAtTheUrlOfOneThatGoes() = runBlocking {
         val a = Computer()
         a.mark(1, read = true)
-        a.finishInIncognito(2)
+        a.legacyRead(2)
         a.sync()
         service.pushed.clear()
         // As when a book comes again without its first chapter, and the others move up a number.
@@ -369,8 +405,8 @@ class IncognitoReadMarksTest {
 
     @Test fun itGoesToANewCopyOfTheNovelAsItIs() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
-        a.finishInIncognito(3)
+        a.legacyRead(1)
+        a.legacyRead(3)
         a.mark(2, read = true)
         a.sync()
         service.pushed.clear()
@@ -388,8 +424,8 @@ class IncognitoReadMarksTest {
     @Test fun twoSpellingsOfANovelBecomeOneWithoutTellingOfIt() = runBlocking {
         val a = Computer()
         val other = NovelKey(key.sourceId, "/spelled")
-        a.finishInIncognito(1)
-        a.finishInIncognito(2)
+        a.legacyRead(1)
+        a.legacyRead(2)
         a.mark(4, read = true)
         a.sync()
         service.pushed.clear()
@@ -426,7 +462,7 @@ class IncognitoReadMarksTest {
 
     @Test fun aBackupKeepsItApart() = runBlocking {
         val a = Computer()
-        a.finishInIncognito(1)
+        a.legacyRead(1)
         a.mark(2, read = true)
         val file = temp.newFolder().toPath().resolve("backup.grimoire")
         writeBackup(file, a.library.saved(), emptyList(), emptyList(), "1", 60L)
@@ -455,7 +491,7 @@ class IncognitoReadMarksTest {
         a.library.setHistoryRecording(true)
         a.library.flush()
         assertNull(a.library.chapterProgress(chapter))
-        assertEquals(0.7, a.library.book(key)!!.portableProgress.getValue("/c/1").fraction, 1e-6)
+        assertNull(a.library.book(key)!!.portableProgress["/c/1"])
         a.assertNothingToSay()
 
         // Read openly first, then on in incognito: the first part goes.
@@ -464,7 +500,7 @@ class IncognitoReadMarksTest {
         a.library.setHistoryRecording(false)
         a.library.flush()
         assertEquals(0.3, a.library.chapterProgress(chapter)!!, 1e-6)
-        assertEquals(0.9, a.library.book(key)!!.portableProgress.getValue("/c/1").fraction, 1e-6)
+        assertEquals(0.3, a.library.book(key)!!.portableProgress.getValue("/c/1").fraction, 1e-6)
 
         // The same through the reader, whose switch is saved in the background.
         a.incognito(true)
@@ -474,5 +510,24 @@ class IncognitoReadMarksTest {
         a.model.setHistoryRecording(true)
         a.model.flushPosition()
         assertNull(a.library.chapterProgress(ChapterKey(key, "/c/2")))
+        a.model.position(ChapterKey(key, "/c/2"), 2, 0, open.projection!!, progress = 0.64, final = true)
+        a.model.flushPosition()
+        assertEquals(0.64, a.library.chapterProgress(ChapterKey(key, "/c/2"))!!, 1e-6)
+        assertEquals("/c/2", a.library.book(key)!!.continueChapter()!!.url)
+    }
+
+    @Test fun explicitUnreadAndReadInPrivateStillSync() = runBlocking {
+        val a = Computer()
+        a.incognito(true)
+        a.open(1)
+        a.model.bulkMarkBooksRead(listOf(key), true)
+        a.await { !it.busy && it.book?.readChapters?.size == 4 }
+        a.sync()
+        assertEquals(4, sent().size)
+        a.model.markChaptersRead(listOf("/c/1"), false)
+        a.await { !it.busy && it.book?.readChapters?.size == 3 }
+        a.sync()
+        assertEquals(listOf("/c/1 false"), sent())
+        assertTrue(a.marks().isEmpty())
     }
 }

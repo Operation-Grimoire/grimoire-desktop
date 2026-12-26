@@ -180,6 +180,7 @@
   "filters.descending": "malejąco",
   "filters.findIn": "Znajdź w {name}",
   "filters.findInPlaceholder": "Znajdź w {name}…",
+  "privacy.incognitoHint": "Nic z tego, co czytasz, nie jest zapisywane ani synchronizowane.",
   "privacy.crashesHint": "Anonimowe szczegóły błędu, gdy aplikacja ulegnie awarii",
   "hidden.biometricFallback": "Nie ukończono weryfikacji biometrycznej. Wpisz PIN, aby odblokować.",
   "privacy.reports": "Lokalne raporty o awariach",

@@ -163,6 +163,7 @@
   "filters.descending": "decrescente",
   "filters.findIn": "Trova in {name}",
   "filters.findInPlaceholder": "Trova in {name}…",
+  "privacy.incognitoHint": "Nulla di ciò che leggi viene salvato o sincronizzato.",
   "privacy.crashesHint": "Dettagli anonimi dell’errore quando l’app si arresta",
   "hidden.biometricFallback": "Verifica biometrica non completata. Inserisci il PIN per sbloccare.",
   "privacy.reports": "Rapporti sugli arresti anomali locali",

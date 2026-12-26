@@ -163,6 +163,7 @@
   "filters.descending": "decrescente",
   "filters.findIn": "Buscar em {name}",
   "filters.findInPlaceholder": "Buscar em {name}…",
+  "privacy.incognitoHint": "Nada do que você lê é salvo ou sincronizado.",
   "privacy.crashesHint": "Detalhes anônimos do erro quando o app falha",
   "hidden.biometricFallback": "A verificação biométrica não foi concluída. Digite seu PIN para desbloquear.",
   "privacy.reports": "Relatórios de falhas locais",

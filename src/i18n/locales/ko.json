@@ -260,7 +260,7 @@
   "filters.findIn": "{name}에서 찾기",
   "filters.findInPlaceholder": "{name}에서 찾기…",
   "privacy.title": "개인정보 보호",
-  "privacy.incognitoHint": "기록과 읽기 동기화를 일시정지해요",
+  "privacy.incognitoHint": "읽은 내용은 저장되거나 동기화되지 않아요.",
   "privacy.crashes": "오류 보고서 보내기",
   "privacy.crashesHint": "앱이 비정상 종료될 때의 익명 오류 정보",
   "privacy.analytics": "익명 사용 통계 보내기",

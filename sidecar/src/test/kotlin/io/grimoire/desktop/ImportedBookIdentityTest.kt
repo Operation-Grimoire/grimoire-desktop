@@ -426,6 +426,7 @@ class ImportedBookIdentityTest {
                 facade.prepareExplicit(ReadingCompletionInput.MarkRead(ChapterKey(current, numbered[2]), 10L))?.let { facade.submit(it) }
             }
             // A reader's position not yet saved when the chapters are renamed follows them.
+            library.setHistoryRecording(true) // Upgrades from version 9 default to Incognito.
             library.position(ChapterKey(current, numbered[0]), paragraph = 1, offset = 0)
             // Progress in a listing that does not keep its rows still follows the document.
             val progress = PortableChapterProgress(0.5, 1, 0)

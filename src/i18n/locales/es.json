@@ -296,7 +296,7 @@
   "filters.findIn": "Buscar en {name}",
   "filters.findInPlaceholder": "Buscar en {name}…",
   "privacy.title": "Privacidad",
-  "privacy.incognitoHint": "Pausa tu historial y la sincronización de la lectura",
+  "privacy.incognitoHint": "Nada de lo que leas se guardará ni se sincronizará.",
   "privacy.crashes": "Enviar informes de fallos",
   "privacy.crashesHint": "Detalles anónimos del error cuando la app falla",
   "privacy.analytics": "Enviar estadísticas de uso anónimas",

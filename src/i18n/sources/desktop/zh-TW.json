@@ -153,6 +153,7 @@
   "filters.descending": "遞減",
   "filters.findIn": "在{name}中尋找",
   "filters.findInPlaceholder": "在{name}中尋找…",
+  "privacy.incognitoHint": "你閱讀的內容不會儲存或同步。",
   "privacy.crashesHint": "應用程式當機時的匿名錯誤資訊",
   "hidden.biometricFallback": "生物辨識驗證未完成。請輸入 PIN 碼解鎖。",
   "privacy.reports": "本機當機報告",

@@ -335,6 +335,7 @@ export function ReaderView({
   const findInputRef = useRef<HTMLInputElement>(null);
   const restoredFor = useRef<string | null>(null);
   const autoMarkedFor = useRef<string | null>(null);
+  const privateChapter = useRef<string | null>(null);
   const userMovedRef = useRef(false);
   const measuredChapterKeyRef = useRef<string | null>(null);
   const measuredRecordingRef = useRef(false);
@@ -604,6 +605,7 @@ export function ReaderView({
     final: boolean,
     target?: Pick<FlushTarget, "book" | "chapter" | "pages">,
   ): Promise<void> | void => {
+    if (!recording) return;
     const curBook = target?.book ?? latestStateRef.current.book;
     const curChapter = target?.chapter ?? latestStateRef.current.chapter;
     const pages = target?.pages ?? latestStateRef.current.pages;
@@ -681,6 +683,19 @@ export function ReaderView({
     registerReaderFlush(() => flushPendingRef.current());
     return () => registerReaderFlush(null);
   }, []);
+
+  // Never replay a private measurement on blur, navigation or a later toggle.
+  useEffect(() => {
+    if (privateChapter.current !== chapterKey) privateChapter.current = null;
+    if (state.historyRecording) return;
+    privateChapter.current = chapterKey;
+    if (oneScreenTimerRef.current != null) window.clearTimeout(oneScreenTimerRef.current);
+    oneScreenTimerRef.current = null;
+    oneScreenReadyRef.current = false;
+    lastMeasuredTopRef.current = null;
+    measuredRecordingRef.current = false;
+    lastFinalSentRef.current = null;
+  }, [state.historyRecording, chapterKey]);
 
   // Flush pending position and nudge sync when the reader window loses focus, hides, or closes.
   useEffect(() => {
@@ -861,11 +876,11 @@ export function ReaderView({
     };
   }, [settings.fontSize, settings.lineHeightTimes10, settings.paragraphSpacing, settings.font, desktopPrefs.readerWidth]);
 
-  const autoMarkRead = (el: HTMLElement, marksRead: typeof scrollMarksRead) => {
+  const autoMarkRead = (el: HTMLElement, marksRead: typeof scrollMarksRead, afterScroll = false) => {
     if (!chapterKey || !book || !chapter) return;
-    if (autoMarkedFor.current === chapterKey || state.pages.length === 0) return;
+    if (!state.historyRecording || autoMarkedFor.current === chapterKey || state.pages.length === 0) return;
     const open = ordered[currentIdx];
-    // The engine is told of one read in incognito only too: whether this makes it read for good is up to it.
+    // Older versions left private marks. Finishing again publicly can make one public.
     if (open?.read && !open.incognitoRead) return;
     if (!marksRead(readingView(el), settings)) return;
     autoMarkedFor.current = chapterKey;
@@ -873,6 +888,7 @@ export function ReaderView({
       sourceId: book.sourceId,
       novelUrl: book.novelUrl,
       chapterUrl: chapter.url,
+      ...(afterScroll && { afterScroll }),
     }).catch(() => {});
   };
 
@@ -912,8 +928,10 @@ export function ReaderView({
     lastStableTopRef.current = top;
     currentPlaceRef.current = place;
     setChapterPercent(shownPercent(place));
+    if (!state.historyRecording) return;
     idleSync.current?.touch();
-    autoMarkRead(el, scrollMarksRead);
+    privateChapter.current = null;
+    autoMarkRead(el, scrollMarksRead, true);
     savePositionSoon(top, place);
   };
 
@@ -929,7 +947,7 @@ export function ReaderView({
         restoring.current = false;
       });
     }
-    if (!illustrationsLoaded(el)) return;
+    if (!state.historyRecording || privateChapter.current === chapterKey || !illustrationsLoaded(el)) return;
     autoMarkRead(el, openingMarksRead);
     // Opening writes nothing; only a chapter that fits on one screen and stays wholly visible in front for 3s counts.
     if (

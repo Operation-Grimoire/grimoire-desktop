@@ -153,6 +153,7 @@
   "filters.descending": "giảm dần",
   "filters.findIn": "Tìm trong {name}",
   "filters.findInPlaceholder": "Tìm trong {name}…",
+  "privacy.incognitoHint": "Những gì bạn đọc sẽ không được lưu hay đồng bộ.",
   "privacy.crashesHint": "Chi tiết lỗi ẩn danh khi ứng dụng gặp sự cố",
   "hidden.biometricFallback": "Xác minh sinh trắc học chưa hoàn tất. Nhập mã PIN để mở khóa.",
   "privacy.reports": "Báo cáo sự cố cục bộ",

@@ -162,6 +162,7 @@
   "filters.descending": "absteigend",
   "filters.findIn": "In {name} suchen",
   "filters.findInPlaceholder": "In {name} suchen…",
+  "privacy.incognitoHint": "Nichts, was du liest, wird gespeichert oder synchronisiert.",
   "privacy.crashesHint": "Anonyme Fehlerdetails, wenn die App abstürzt",
   "hidden.biometricFallback": "Die biometrische Prüfung wurde nicht abgeschlossen. Gib zum Entsperren deine PIN ein.",
   "privacy.reports": "Lokale Absturzberichte",

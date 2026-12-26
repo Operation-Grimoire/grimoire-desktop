@@ -180,6 +180,7 @@
   "filters.descending": "по убыванию",
   "filters.findIn": "Найти в {name}",
   "filters.findInPlaceholder": "Найти в {name}…",
+  "privacy.incognitoHint": "Ничто из прочитанного не сохраняется и не синхронизируется.",
   "privacy.crashesHint": "Анонимные сведения об ошибке при сбоях приложения",
   "hidden.biometricFallback": "Биометрическая проверка не завершена. Для разблокировки введите ПИН-код.",
   "privacy.reports": "Локальные отчёты о сбоях",

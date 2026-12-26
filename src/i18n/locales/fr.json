@@ -296,7 +296,7 @@
   "filters.findIn": "Rechercher dans {name}",
   "filters.findInPlaceholder": "Rechercher dans {name}…",
   "privacy.title": "Confidentialité",
-  "privacy.incognitoHint": "Met en pause votre historique et la synchronisation de la lecture",
+  "privacy.incognitoHint": "Rien de ce que vous lisez n’est enregistré ni synchronisé.",
   "privacy.crashes": "Envoyer les rapports de plantage",
   "privacy.crashesHint": "Détails anonymes de l’erreur en cas de plantage de l’application",
   "privacy.analytics": "Envoyer des statistiques d’utilisation anonymes",

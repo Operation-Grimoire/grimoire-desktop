@@ -721,7 +721,7 @@ private fun dispatchMethod(
         "listChapters" -> model.listChapters(NovelKey(params.sourceId(), params.getString("novelUrl")), params.optBoolean("retry"))
         "markCurrentChapterRead" -> {
             val current = model.state.value
-            if (params.matchesCurrentChapter(current)) model.markCurrentChapterRead()
+            if (params.matchesCurrentChapter(current)) model.markCurrentChapterRead(params.optBoolean("afterScroll", false))
         }
 
         "markChaptersRead" -> {

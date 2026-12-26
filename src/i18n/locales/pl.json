@@ -326,7 +326,7 @@
   "filters.findIn": "Znajdź w {name}",
   "filters.findInPlaceholder": "Znajdź w {name}…",
   "privacy.title": "Prywatność",
-  "privacy.incognitoHint": "Wstrzymuje historię i synchronizację czytania",
+  "privacy.incognitoHint": "Nic z tego, co czytasz, nie jest zapisywane ani synchronizowane.",
   "privacy.crashes": "Wysyłaj raporty o awariach",
   "privacy.crashesHint": "Anonimowe szczegóły błędu, gdy aplikacja ulegnie awarii",
   "privacy.analytics": "Wysyłaj anonimowe statystyki użycia",

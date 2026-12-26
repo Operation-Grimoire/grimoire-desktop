@@ -260,7 +260,7 @@
   "filters.findIn": "{name}内を検索",
   "filters.findInPlaceholder": "{name}内を検索…",
   "privacy.title": "プライバシー",
-  "privacy.incognitoHint": "履歴の記録と読書の同期を一時停止します",
+  "privacy.incognitoHint": "読んだ内容は一切保存も同期もされません。",
   "privacy.crashes": "クラッシュレポートを送信",
   "privacy.crashesHint": "アプリがクラッシュしたときの匿名のエラー情報",
   "privacy.analytics": "匿名の利用状況データを送信",

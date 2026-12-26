@@ -153,6 +153,7 @@
   "filters.descending": "降順",
   "filters.findIn": "{name}内を検索",
   "filters.findInPlaceholder": "{name}内を検索…",
+  "privacy.incognitoHint": "読んだ内容は一切保存も同期もされません。",
   "privacy.crashesHint": "アプリがクラッシュしたときの匿名のエラー情報",
   "hidden.biometricFallback": "生体認証が完了しませんでした。PIN を入力してロックを解除してください。",
   "privacy.reports": "端末内のクラッシュレポート",

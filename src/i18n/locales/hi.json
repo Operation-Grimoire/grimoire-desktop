@@ -282,7 +282,7 @@
   "filters.findIn": "{name} में खोजें",
   "filters.findInPlaceholder": "{name} में खोजें…",
   "privacy.title": "निजता",
-  "privacy.incognitoHint": "आपका इतिहास और पढ़ने का सिंक रोकता है",
+  "privacy.incognitoHint": "आप जो भी पढ़ते हैं, वह न सेव होता है और न ही सिंक होता है।",
   "privacy.crashes": "क्रैश रिपोर्ट भेजें",
   "privacy.crashesHint": "ऐप क्रैश होने पर गुमनाम त्रुटि विवरण",
   "privacy.analytics": "गुमनाम उपयोग एनालिटिक्स भेजें",

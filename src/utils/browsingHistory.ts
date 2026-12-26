@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReaderState } from "../api/types";
 
 /**
@@ -116,12 +116,17 @@ export function useBrowsingRecorder(state: ReaderState | null) {
   const title = book?.novel.title;
   const thumbnailUrl = book?.novel.thumbnailUrl ?? null;
   const favorite = book?.favorite ?? false;
+  // Re-enabling history while looking at a private book is not a new visit.
+  const privateVisit = useRef<string | null>(null);
+  const visit = state?.book && (state.view === "BOOK" || state.view === "READER") ? browsingKey(state.book) : null;
   useEffect(() => {
-    if (sourceId == null || novelUrl == null || title == null || favorite || !recording) return;
+    if (privateVisit.current !== visit) privateVisit.current = null;
+    if (!recording) privateVisit.current = visit;
+    if (sourceId == null || novelUrl == null || title == null || favorite || !recording || privateVisit.current) return;
     updateBrowsingHistory((list) =>
       addBrowsingEntry(list, { sourceId, novelUrl, title, thumbnailUrl, openedAt: Date.now() }),
     );
-  }, [sourceId, novelUrl, title, thumbnailUrl, favorite, recording]);
+  }, [sourceId, novelUrl, title, thumbnailUrl, favorite, recording, visit]);
 
   const openFavoriteKey = open?.favorite ? browsingKey(open) : null;
   useEffect(() => {

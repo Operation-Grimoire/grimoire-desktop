@@ -282,7 +282,7 @@
   "filters.findIn": "In {name} suchen",
   "filters.findInPlaceholder": "In {name} suchen…",
   "privacy.title": "Datenschutz",
-  "privacy.incognitoHint": "Pausiert deinen Verlauf und das Synchronisieren beim Lesen",
+  "privacy.incognitoHint": "Nichts, was du liest, wird gespeichert oder synchronisiert.",
   "privacy.crashes": "Absturzberichte senden",
   "privacy.crashesHint": "Anonyme Fehlerdetails, wenn die App abstürzt",
   "privacy.analytics": "Anonyme Nutzungsstatistiken senden",

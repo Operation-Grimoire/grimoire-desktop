@@ -162,6 +162,7 @@
   "filters.descending": "घटते क्रम में",
   "filters.findIn": "{name} में खोजें",
   "filters.findInPlaceholder": "{name} में खोजें…",
+  "privacy.incognitoHint": "आप जो भी पढ़ते हैं, वह न सेव होता है और न ही सिंक होता है।",
   "privacy.crashesHint": "ऐप क्रैश होने पर गुमनाम त्रुटि विवरण",
   "hidden.biometricFallback": "बायोमेट्रिक सत्यापन पूरा नहीं हुआ। अनलॉक करने के लिए अपना पिन डालें।",
   "privacy.reports": "स्थानीय क्रैश रिपोर्ट",

@@ -239,9 +239,9 @@ class ReadingProgressSyncTest {
         a.sync()
         service.pushed.clear()
 
-        // Scrolling in incognito saves locally in portableProgress, but never touches chapter_progress or sync.
+        // Scrolling in Incognito leaves neither a local place nor a sync edit.
         a.scroll(key, "/c/2", 0.72)
-        assertEquals(0.72, a.library.book(key)!!.portableProgress["/c/2"]!!.fraction, 1e-6)
+        assertNull(a.library.book(key)!!.portableProgress["/c/2"])
         assertNull(a.library.chapterProgress(ChapterKey(key, "/c/2")))
         assertNull(a.library.localChange())
         assertEquals(SyncReport(), a.sync())
@@ -1003,7 +1003,7 @@ class ReadingProgressSyncTest {
         a.saveChapters(key, 1..2)
         a.sync()
         a.library.setHistoryRecording(false)
-        a.scroll(key, "/c/1", 0.91)
+        a.library.seedLegacyPrivatePlace(ChapterKey(key, "/c/1"), PortableChapterProgress(0.91, 1, 0))
         a.library.favorite(key, false)
         a.sync()
         val stamp = Hlc(hourAgo, 0, "dev_phone")

@@ -153,6 +153,7 @@
   "filters.descending": "มากไปน้อย",
   "filters.findIn": "ค้นหาใน {name}",
   "filters.findInPlaceholder": "ค้นหาใน {name}…",
+  "privacy.incognitoHint": "สิ่งที่คุณอ่านจะไม่ถูกบันทึกหรือซิงค์",
   "privacy.crashesHint": "รายละเอียดข้อผิดพลาดแบบไม่ระบุตัวตนเมื่อแอปขัดข้อง",
   "hidden.biometricFallback": "การยืนยันตัวตนด้วยข้อมูลชีวมิติไม่สำเร็จ ป้อน PIN เพื่อปลดล็อก",
   "privacy.reports": "รายงานข้อขัดข้องในเครื่อง",

@@ -230,7 +230,7 @@ export const en = {
   "filters.findInPlaceholder": "Find in {name}…",
   // Hidden shelves
   "privacy.title": "Privacy",
-  "privacy.incognitoHint": "Pauses your history and reading sync",
+  "privacy.incognitoHint": "Nothing you read is saved or synced.",
   "privacy.crashes": "Send crash reports",
   "privacy.crashesHint": "Anonymous error details when the app crashes",
   "privacy.analytics": "Send anonymous usage analytics",

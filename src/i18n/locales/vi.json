@@ -260,7 +260,7 @@
   "filters.findIn": "Tìm trong {name}",
   "filters.findInPlaceholder": "Tìm trong {name}…",
   "privacy.title": "Quyền riêng tư",
-  "privacy.incognitoHint": "Tạm dừng lịch sử và đồng bộ việc đọc",
+  "privacy.incognitoHint": "Những gì bạn đọc sẽ không được lưu hay đồng bộ.",
   "privacy.crashes": "Gửi báo cáo sự cố",
   "privacy.crashesHint": "Chi tiết lỗi ẩn danh khi ứng dụng gặp sự cố",
   "privacy.analytics": "Gửi phân tích sử dụng ẩn danh",

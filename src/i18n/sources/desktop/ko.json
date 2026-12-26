@@ -153,6 +153,7 @@
   "filters.descending": "내림차순",
   "filters.findIn": "{name}에서 찾기",
   "filters.findInPlaceholder": "{name}에서 찾기…",
+  "privacy.incognitoHint": "읽은 내용은 저장되거나 동기화되지 않아요.",
   "privacy.crashesHint": "앱이 비정상 종료될 때의 익명 오류 정보",
   "hidden.biometricFallback": "생체 인증이 완료되지 않았습니다. PIN을 입력하여 잠금을 해제하세요.",
   "privacy.reports": "로컬 충돌 보고서",

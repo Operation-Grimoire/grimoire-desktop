@@ -153,6 +153,7 @@
   "filters.descending": "降序",
   "filters.findIn": "在{name}中查找",
   "filters.findInPlaceholder": "在{name}中查找…",
+  "privacy.incognitoHint": "你阅读的内容不会被保存或同步。",
   "privacy.crashesHint": "应用崩溃时的匿名错误信息",
   "hidden.biometricFallback": "生物识别验证未完成。请输入 PIN 码解锁。",
   "privacy.reports": "本地崩溃报告",

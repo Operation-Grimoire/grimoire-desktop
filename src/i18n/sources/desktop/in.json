@@ -153,6 +153,7 @@
   "filters.descending": "turun",
   "filters.findIn": "Cari di {name}",
   "filters.findInPlaceholder": "Cari di {name}…",
+  "privacy.incognitoHint": "Apa pun yang kamu baca tidak disimpan atau disinkronkan.",
   "privacy.crashesHint": "Detail kesalahan anonim saat aplikasi berhenti mendadak",
   "hidden.biometricFallback": "Verifikasi biometrik belum selesai. Masukkan PIN untuk membuka kunci.",
   "privacy.reports": "Laporan kerusakan lokal",

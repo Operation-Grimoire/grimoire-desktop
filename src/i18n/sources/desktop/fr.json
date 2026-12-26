@@ -163,6 +163,7 @@
   "filters.descending": "décroissant",
   "filters.findIn": "Rechercher dans {name}",
   "filters.findInPlaceholder": "Rechercher dans {name}…",
+  "privacy.incognitoHint": "Rien de ce que vous lisez n’est enregistré ni synchronisé.",
   "privacy.crashesHint": "Détails anonymes de l’erreur en cas de plantage de l’application",
   "hidden.biometricFallback": "La vérification biométrique n’a pas abouti. Saisissez votre code PIN pour déverrouiller.",
   "privacy.reports": "Rapports de plantage locaux",

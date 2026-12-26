@@ -260,7 +260,7 @@
   "filters.findIn": "ค้นหาใน {name}",
   "filters.findInPlaceholder": "ค้นหาใน {name}…",
   "privacy.title": "ความเป็นส่วนตัว",
-  "privacy.incognitoHint": "หยุดบันทึกประวัติและซิงค์การอ่านชั่วคราว",
+  "privacy.incognitoHint": "สิ่งที่คุณอ่านจะไม่ถูกบันทึกหรือซิงค์",
   "privacy.crashes": "ส่งรายงานข้อขัดข้อง",
   "privacy.crashesHint": "รายละเอียดข้อผิดพลาดแบบไม่ระบุตัวตนเมื่อแอปขัดข้อง",
   "privacy.analytics": "ส่งสถิติการใช้งานแบบไม่ระบุตัวตน",

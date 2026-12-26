@@ -198,6 +198,7 @@
   "filters.descending": "تنازلي",
   "filters.findIn": "البحث في {name}",
   "filters.findInPlaceholder": "البحث في {name}…",
+  "privacy.incognitoHint": "لا يُحفظ أو يُزامَن أي شيء تقرؤه.",
   "privacy.crashesHint": "تفاصيل الخطأ دون هوية عند تعطل التطبيق",
   "hidden.biometricFallback": "لم يكتمل التحقق من الهوية بالقياسات الحيوية. أدخل رقم التعريف الشخصي لفتح القفل.",
   "privacy.reports": "تقارير الأعطال المحلية",

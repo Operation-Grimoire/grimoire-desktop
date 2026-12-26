@@ -1157,7 +1157,11 @@ function AppShell() {
     void rpc("showExtensions").catch(() => {});
   };
 
-  const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
+  const setIncognito = async (on: boolean) => {
+    // Submit the debounced public scroll before the sidecar closes the recording gate.
+    if (on) await flushReaderBeforeNavigate().catch(() => {});
+    await rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
+  };
 
   const visibleView = resolveVisibleView(state.view, desktopPrefs.showNovelUpdates);
   const activeSection: ViewName = resolveVisibleView(

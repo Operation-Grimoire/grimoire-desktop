@@ -260,7 +260,7 @@
   "filters.findIn": "Cari di {name}",
   "filters.findInPlaceholder": "Cari di {name}…",
   "privacy.title": "Privasi",
-  "privacy.incognitoHint": "Menjeda riwayat dan sinkronisasi bacaan Anda",
+  "privacy.incognitoHint": "Apa pun yang kamu baca tidak disimpan atau disinkronkan.",
   "privacy.crashes": "Kirim laporan crash",
   "privacy.crashesHint": "Detail kesalahan anonim saat aplikasi berhenti mendadak",
   "privacy.analytics": "Kirim analitik penggunaan anonim",

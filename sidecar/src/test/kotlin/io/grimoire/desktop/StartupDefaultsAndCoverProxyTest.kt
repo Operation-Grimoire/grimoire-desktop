@@ -147,7 +147,7 @@ class StartupDefaultsAndCoverProxyTest {
             )
 
             // Seed a stale privatePlace marker on the receiver while Incognito is NOT turned on (row absent).
-            freshReceiver.position(ChapterKey(key, "/c/1"), 0, 0, portable = PortableChapterProgress(0.25, 1, 0, privatePlace = true), recording = false)
+            freshReceiver.seedLegacyPrivatePlace(ChapterKey(key, "/c/1"), PortableChapterProgress(0.25, 1, 0))
             freshReceiver.flush()
 
             val senderDb = DesktopSyncDatabase(sender)
@@ -174,7 +174,7 @@ class StartupDefaultsAndCoverProxyTest {
 
             // Now turn Incognito ON ("0") and record a private place; subsequent sync keeps the private place on disk.
             freshReceiver.setHistoryRecording(false)
-            freshReceiver.position(ChapterKey(key, "/c/1"), 0, 0, portable = PortableChapterProgress(0.40, 1, 0, privatePlace = true), recording = false)
+            freshReceiver.seedLegacyPrivatePlace(ChapterKey(key, "/c/1"), PortableChapterProgress(0.40, 1, 0))
             freshReceiver.flush()
             sender.position(ChapterKey(key, "/c/1"), 0, 0, portable = PortableChapterProgress(0.85, 1, 0))
             sender.flush()

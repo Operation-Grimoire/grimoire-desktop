@@ -282,7 +282,7 @@
   "filters.findIn": "{name} içinde bul",
   "filters.findInPlaceholder": "{name} içinde bul…",
   "privacy.title": "Gizlilik",
-  "privacy.incognitoHint": "Geçmişinizi ve okuma eşitlemesini duraklatır",
+  "privacy.incognitoHint": "Okuduklarınız kaydedilmez veya eşitlenmez.",
   "privacy.crashes": "Çökme raporları gönder",
   "privacy.crashesHint": "Uygulama çöktüğünde anonim hata ayrıntıları",
   "privacy.analytics": "Anonim kullanım analizi gönder",
