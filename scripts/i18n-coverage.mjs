@@ -36,15 +36,8 @@ export const COMPLETE_FAMILIES = [
   "webMenu",
 ];
 
-/**
- * Non-increasing ceiling on English fallback slots per locale (derived against en.ts dynamically).
- * Adding new translated keys or translating existing gaps lowers fallback and stays green;
- * removing a translation or adding an untranslated key beyond the ceiling fails the gate.
- */
-export const FALLBACK_CEILINGS = {
-  default: 509,
-  ar: 503,
-};
+/** New English keys must ship with translations in every locale. */
+export const FALLBACK_CEILINGS = { default: 0 };
 
 /**
  * Semantic inversion guards for Android resource preflight.
@@ -240,6 +233,7 @@ export function auditCoverage({
     const catalog = catalogs[code] ?? {};
     const desktop = desktopSources[code] ?? {};
     const missingByPrefix = {};
+    const missingKeys = [];
     const identicalKeys = [];
     const extraKeys = [];
     const orphanSourceEntries = [];
@@ -292,6 +286,7 @@ export function auditCoverage({
 
       if (!hasOwn || val === undefined || isEmptyString) {
         fallback++;
+        missingKeys.push(key);
         const prefix = key.split(".")[0];
         missingByPrefix[prefix] = (missingByPrefix[prefix] ?? 0) + 1;
         if (hasOwn && isEmptyString) {
@@ -299,6 +294,10 @@ export function auditCoverage({
           structuralErrors.push(`${code} ${key}: empty translation string`);
         }
         continue;
+      }
+
+      if (!Object.hasOwn(androidMap, key) && !Object.hasOwn(desktop, key)) {
+        structuralErrors.push(`${code} ${key}: shipped translation missing from desktop source`);
       }
 
       present++;
@@ -366,6 +365,7 @@ export function auditCoverage({
       fallback,
       fallbackCeiling: ceiling ?? null,
       missingByPrefix: sortedMissingByPrefix,
+      missingKeys,
       extraKeys,
       orphanSourceEntries,
       invalidBraces,
@@ -556,6 +556,7 @@ export function formatCoverageReport(report, preflight = null, { verbose = false
     lines.push(
       `${loc.code.padEnd(6)}  ${String(loc.present).padStart(7)}  ${String(loc.identical).padStart(9)}  ${String(loc.fallback).padStart(8)}  ${ceilingText.padStart(7)}  ${topPrefixes || "none"}`,
     );
+    if (verbose && loc.missingKeys.length) lines.push(`  Missing: ${loc.missingKeys.join(", ")}`);
   }
   if (report.structuralErrors.length > 0) {
     lines.push("", `Structural errors (${report.structuralErrors.length}):`);
