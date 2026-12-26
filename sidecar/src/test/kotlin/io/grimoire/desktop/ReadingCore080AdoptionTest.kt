@@ -1050,7 +1050,10 @@ class ReadingCore080AdoptionTest {
 
         // Marking ch. 1 unread drops the stale Finished offer immediately in both DB and live ReaderState!
         model.markChaptersRead(listOf("/c/1"), read = false)
-        val afterUnread = withTimeout(5_000) { model.state.first { "/c/1" !in (it.book?.readChapters ?: emptySet()) && it.placeOffer == null } }
+        // Wait for the command to release the reader before Back, which ignores input while busy.
+        val afterUnread = withTimeout(5_000) {
+            model.state.first { !it.busy && "/c/1" !in (it.book?.readChapters ?: emptySet()) && it.placeOffer == null }
+        }
         assertNull(afterUnread.placeOffer)
         assertNull(lib.keptPlace(ch1))
 
