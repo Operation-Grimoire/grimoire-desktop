@@ -134,14 +134,6 @@ internal fun SavedBook.resumeChapter(): Chapter? =
         ?: chapters.find { it.url == position?.chapterUrl && !it.locked }
         ?: readingOrder(chapters).firstOrNull { !it.locked && it.url !in readChapters }
 
-/**
- * The chapter that Continue opens, using the shared rule every Grimoire app follows ([ContinueRule.select]):
- * - the chapter read last, while it is unread, or half way through once more after it was read;
- * - else the next unread one after it, so a chapter that was finished or marked read is behind;
- * - else the first unread one, the last one that is not locked, or the last one.
- *
- * [resumeChapter] is where the book was read last, whether that chapter is finished or not.
- */
 internal data class FinishedElsewhereTarget(
     val chapter: Chapter,
     /** True ONLY when [chapter] is the immediately following chapter (`current + 1` in reading order). */
@@ -176,6 +168,14 @@ internal fun SavedBook.afterFinishedElsewhere(
     return FinishedElsewhereTarget(target, isImmediateNext = targetIndex == current + 1)
 }
 
+/**
+ * The chapter that Continue opens, using the shared rule every Grimoire app follows ([ContinueRule.select]):
+ * - the chapter read last, while it is unread, or half way through once more after it was read;
+ * - else the next unread one after it, so a chapter that was finished or marked read is behind;
+ * - else the first unread one, the last one that is not locked, or the last one.
+ *
+ * [resumeChapter] is where the book was read last, whether that chapter is finished or not.
+ */
 internal fun SavedBook.continueChapter(): Chapter? {
     val sorted = readingOrder(chapters)
     val lastOpened = (resumeChapterUrl ?: position?.chapterUrl)
@@ -1983,9 +1983,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 },
             )
             if (move.carryProgress) {
+                val carriedResume = from.takeIf { it.isStarted() }?.resumeChapter()?.let { matches[it.url] }
                 next = next.copy(
                     lastReadAt = maxOf(from.lastReadAt, stored.lastReadAt),
-                    resumeChapterUrl = from.takeIf { it.isStarted() }?.resumeChapter()?.let { matches[it.url] } ?: stored.resumeChapterUrl,
+                    resumeChapterUrl = carriedResume ?: stored.resumeChapterUrl,
+                    resumeOpenedAt = if (carriedResume != null) {
+                        from.resumeOpenedAt ?: from.lastReadAt.takeIf { it > 0L }
+                    } else stored.resumeOpenedAt,
+                    resumeAdopted = if (carriedResume != null) from.resumeAdopted else stored.resumeAdopted,
                 )
             }
             if (move.carryDetails) {

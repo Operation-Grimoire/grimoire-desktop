@@ -367,6 +367,8 @@ class ReaderModel(
     private val restoreSeq = AtomicLong(0)
     @Volatile private var readerHasMoved = false
     @Volatile private var activeContinued: ContinuedOpening? = null
+    /** Preserves the remote/pre-open resume chapter that labelled an active [PlaceOfferView.Finished] offer. */
+    @Volatile private var finishedOfferResume: Pair<ChapterKey, String>? = null
     private var openFetchJob: Job? = null
     private val closing = AtomicBoolean(false)
     private val storageClosed = AtomicBoolean(false)
@@ -1686,6 +1688,7 @@ class ReaderModel(
         openFetchJob = null
         activeContinued?.closed()
         activeContinued = null
+        finishedOfferResume = null
         // Another page of the same listing may land while the sheet is open over it.
         if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
@@ -2082,9 +2085,12 @@ class ReaderModel(
                     states.prepareExplicit(input)?.let { states.submit(it) }
                     library.promoteEndPlaceIfAtEnd(key, recording = !incognito, reachedEnd = state.value.seenAt?.top == TopOfPage.End)
                     val updated = library.book(book.key)
+                    val finishedResume = if (updated != null && !incognito) {
+                        finishedElsewhereResumeUrl(updated, chapter, finishedOfferResume?.takeIf { it.first == key }?.second)
+                    } else null
                     mutable.update { st ->
                         val nextOffer = if (st.view == View.READER && updated != null && st.chapter?.url == chapter.url && !incognito) {
-                            resolvePlaceOffer(updated, st.chapter, library.keptPlace(key), st.placeOffer, clock())
+                            resolvePlaceOffer(updated, st.chapter, library.keptPlace(key), st.placeOffer, clock(), finishedResume)
                         } else st.placeOffer
                         st.copy(
                             book = if (st.book?.key == book.key && updated != null) updated else st.book,
@@ -2110,10 +2116,26 @@ class ReaderModel(
         val book = state.value.book ?: error("Open a novel first")
         markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read, asked = asked.map { ChapterKey(book.key, it) })
         val updated = library.book(book.key)
+        val openNow = state.value.takeIf { it.view == View.READER }?.chapter
+        val finishedResume = if (updated != null && openNow != null && (openNow.url in chapterUrls || state.value.placeOffer is PlaceOfferView.Finished)) {
+            finishedElsewhereResumeUrl(
+                updated,
+                openNow,
+                finishedOfferResume?.takeIf { it.first == ChapterKey(updated.key, openNow.url) }?.second,
+            )
+        } else null
         mutable.update { st ->
             val openChapter = st.chapter
-            val nextOffer = if (st.view == View.READER && updated != null && openChapter != null && openChapter.url in chapterUrls) {
-                resolvePlaceOffer(updated, openChapter, library.keptPlace(ChapterKey(updated.key, openChapter.url)), st.placeOffer, clock())
+            val nextOffer = if (st.view == View.READER && updated != null && openChapter != null &&
+                (openChapter.url in chapterUrls || st.placeOffer is PlaceOfferView.Finished)) {
+                resolvePlaceOffer(
+                    updated,
+                    openChapter,
+                    library.keptPlace(ChapterKey(updated.key, openChapter.url)),
+                    st.placeOffer,
+                    clock(),
+                    finishedResume,
+                )
             } else st.placeOffer
             st.copy(book = updated ?: st.book, library = library.saved(), placeOffer = nextOffer)
         }
@@ -3467,6 +3489,7 @@ class ReaderModel(
         val key = ChapterKey(book.key, chapter.url)
         val offer = current.placeOffer
         if (offer is PlaceOfferView.OtherChapter) activeContinued?.chosen()
+        if (offer is PlaceOfferView.Finished && finishedOfferResume?.first == key) finishedOfferResume = null
         mutable.update { it.copy(placeOffer = null) }
         background("Could not dismiss offer") { library.dismissKeptPlace(key) }
     }
@@ -3520,15 +3543,21 @@ class ReaderModel(
                 }
             }
             is PlaceOfferView.Finished -> {
+                val preservedResume = finishedOfferResume?.takeIf { it.first == key }?.second
+                finishedOfferResume = null
+                val previous = current.checkpointLoad
                 mutable.update { it.copy(placeOffer = null) }
                 navigate {
                     library.dismissKeptPlace(key)
                     val refreshed = library.book(book.key) ?: book
-                    val remoteResume = syncHook.openedElsewhere(refreshed.key)?.first
-                    val resumeOverride = remoteResume?.takeIf { refreshed.resumeChapterUrl == chapter.url }
-                    val target = refreshed.afterFinishedElsewhere(chapter.url, resumeOverride)
+                    val resumeUrl = finishedElsewhereResumeUrl(refreshed, chapter, preservedResume)
+                    val target = refreshed.afterFinishedElsewhere(chapter.url, resumeUrl)
                     if (target != null) {
                         readChapter(refreshed, target.chapter, current.bookOrigin)
+                    } else {
+                        // Nothing to open (e.g. remaining chapters became locked/unlisted): restore the
+                        // open chapter's checkpoint so position tracking stays active.
+                        resumeClaimedReader(previous)
                     }
                 }
             }
@@ -3605,12 +3634,14 @@ class ReaderModel(
             library.putKeptPlace(key, PlaceOffer.Finished(now))
         }
         val kept = if (incognitoAtOpen) null else library.keptPlace(key)
-        val remoteResumeForFinished = if (finishedMeanwhile) syncHook.openedElsewhere(afterBook.key)?.first else null
+        val finishedResumeUrl = if (!incognitoAtOpen && (finishedMeanwhile || kept is PlaceOffer.Finished)) {
+            finishedElsewhereResumeUrl(afterBook, chapter)
+        } else null
         val initialOffer = when {
             incognitoAtOpen -> null
-            finishedMeanwhile -> finishedElsewhereOffer(afterBook, chapter, remoteResumeForFinished)
+            finishedMeanwhile -> finishedElsewhereOffer(afterBook, chapter, finishedResumeUrl)
             remoteJump != null -> PlaceOfferView.Opened
-            else -> resolvePlaceOffer(afterBook, chapter, kept, otherChapter, now)
+            else -> resolvePlaceOffer(afterBook, chapter, kept, otherChapter, now, finishedResumeUrl)
         }
         val deferRecord = fromContinue && (!fetchSettled || otherChapter != null)
         val recordResumeNow = !deferRecord && (!fromContinue || !incognitoAtOpen)
@@ -3691,9 +3722,12 @@ class ReaderModel(
         val afterPlace = afterBook.portableProgress[chapter.url]?.fraction?.let { effectivePlace(afterRead, it) }
         val otherChapter = if (fromContinue) findOtherChapterOffer(afterBook, chapter, beforeLastReadAt) else null
         activeContinued?.looked(otherChapter != null)
+        val preservedResume = finishedOfferResume?.takeIf { it.first == key }?.second
+        val finishedResumeUrl = if (finishedElsewhere || kept is PlaceOffer.Finished) {
+            finishedElsewhereResumeUrl(afterBook, chapter, preservedResume)
+        } else null
         if (finishedElsewhere) {
-            val remoteResume = syncHook.openedElsewhere(afterBook.key)?.first
-            val offer = finishedElsewhereOffer(afterBook, chapter, remoteResume)
+            val offer = finishedElsewhereOffer(afterBook, chapter, finishedResumeUrl)
             synchronized(operationLock) {
                 if (state.value.checkpointLoad !== checkpoint) return
                 mutable.update { st ->
@@ -3720,19 +3754,40 @@ class ReaderModel(
                     )
                 }
             } else {
-                val nextOffer = resolvePlaceOffer(afterBook, chapter, kept, otherChapter ?: st.placeOffer, now)
+                val nextOffer = resolvePlaceOffer(afterBook, chapter, kept, otherChapter ?: st.placeOffer, now, finishedResumeUrl)
                 mutable.update { cur -> cur.copy(book = afterBook, placeOffer = nextOffer) }
             }
         }
     }
 
+    /**
+     * Resolves the resume URL used by both the [PlaceOfferView.Finished] label and accept action:
+     * prefers a newer remote resume (`openedAt >= localAt`), else the book's resume when it is not
+     * the open chapter, else the pre-open resume captured before opening overwrote `resumeChapterUrl`.
+     */
+    private suspend fun finishedElsewhereResumeUrl(
+        book: SavedBook,
+        chapter: Chapter,
+        preOpenResumeUrl: String? = null,
+    ): String? {
+        val localAt = book.resumeOpenedAt ?: book.lastReadAt
+        val remote = syncHook.openedElsewhere(book.key)
+            ?.takeIf { (url, openedAt) -> url != chapter.url && openedAt >= localAt }
+            ?.first
+        if (remote != null) return remote
+        if (book.resumeChapterUrl != null && book.resumeChapterUrl != chapter.url) return book.resumeChapterUrl
+        return preOpenResumeUrl?.takeIf { it != chapter.url }
+    }
+
     private fun finishedElsewhereOffer(
         book: SavedBook,
         chapter: Chapter,
-        remoteResumeUrl: String? = null,
+        resolvedResumeUrl: String? = null,
     ): PlaceOfferView.Finished {
-        val resumeOverride = remoteResumeUrl?.takeIf { book.resumeChapterUrl == chapter.url }
-        val target = book.afterFinishedElsewhere(chapter.url, resumeOverride)
+        val key = ChapterKey(book.key, chapter.url)
+        val resumeUrl = resolvedResumeUrl ?: book.resumeChapterUrl?.takeIf { it != chapter.url }
+        finishedOfferResume = resumeUrl?.let { key to it }
+        val target = book.afterFinishedElsewhere(chapter.url, resumeUrl)
         return PlaceOfferView.Finished(
             hasNext = target != null,
             isImmediateNext = target?.isImmediateNext == true,
@@ -3745,12 +3800,13 @@ class ReaderModel(
         kept: PlaceOffer?,
         currentOffer: PlaceOfferView?,
         now: Long,
+        finishedResumeUrl: String? = null,
     ): PlaceOfferView? {
         val read = chapter.url in book.readChapters
         val currentPlace = book.portableProgress[chapter.url]?.fraction?.let { effectivePlace(read, it) }
         val standing = PlaceRule.moved(kept, currentPlace, read, now)
         return when {
-            standing is PlaceOffer.Finished -> finishedElsewhereOffer(book, chapter)
+            standing is PlaceOffer.Finished -> finishedElsewhereOffer(book, chapter, finishedResumeUrl)
             standing is PlaceOffer.Further -> PlaceOfferView.Further(standing.fraction, shownPercent(read = false, standing.fraction))
             currentOffer is PlaceOfferView.OtherChapter && currentOffer.chapterUrl != chapter.url -> currentOffer
             currentOffer is PlaceOfferView.Opened -> currentOffer
@@ -3775,11 +3831,17 @@ class ReaderModel(
         val read = book != null && chapter.url in book.readChapters
         val rawStoredPlace = book?.portableProgress?.get(chapter.url)?.fraction
         val effectiveStored = rawStoredPlace?.let { effectivePlace(read, it) }
-        if (resetToStart || (!read && ((rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace >= 1.0) || checkpoint.restore.viewport.end))) {
+        val hasPartialStoredPlace = rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace > 0.0 && rawStoredPlace < 1.0
+        val vp = checkpoint.restore.viewport
+        if (resetToStart ||
+            (!read && rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace >= 1.0) ||
+            (!read && !hasPartialStoredPlace && vp.end)
+        ) {
             return RestoreTarget(TopOfPage.Start, 0.0, seq)
         }
-        val vp = checkpoint.restore.viewport
-        if (checkpoint.restore.logical is AnchorResolution.Exact) {
+        // Ignore a stale `end` checkpoint when an unread chapter now has partial progress (e.g. marked unread
+        // and read to 42% on another device): fall through to restore the synced partial place instead.
+        if (checkpoint.restore.logical is AnchorResolution.Exact && (read || !vp.end)) {
             val fromPlace = effectiveStored?.let { places.topFor(it) }
             val top = when {
                 fromPlace is TopOfPage.Text && fromPlace.ordinal == vp.index -> fromPlace
@@ -3842,10 +3904,11 @@ class ReaderModel(
         val legacyBook = library.book(book.key)
         val readAtOpen = chapter.url in (legacyBook?.readChapters ?: book.readChapters)
         val rawStoredPlace = legacyBook?.portableProgress?.get(chapter.url)?.fraction
+        val hasPartialStoredPlace = rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace > 0.0 && rawStoredPlace < 1.0
         val resetUnreadFinished = resetToStart || (!readAtOpen && rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace >= 1.0)
         val legacy = if (resetUnreadFinished) null else legacyBook?.resumeViewport(chapter.url, pages)
         val checkpoint = checkpoints.open(projection, loaded.storageObservation, legacy)
-        val effectiveResetToStart = resetUnreadFinished || (!readAtOpen && checkpoint.restore.viewport.end)
+        val effectiveResetToStart = resetUnreadFinished || (!readAtOpen && !hasPartialStoredPlace && checkpoint.restore.viewport.end)
         val restoreTarget = computeRestoreTarget(legacyBook, chapter, pages, checkpoint, forcedPlace, resetToStart = effectiveResetToStart)
         val restoredFromSyncedFraction = effectiveResetToStart || forcedPlace != null || (checkpoint.restore.logical == null &&
             legacyBook?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback } == null &&
@@ -3926,8 +3989,13 @@ class ReaderModel(
                 activeContinued?.readWhole()
             }
             if (!checkpoints.canRecordPosition(checkpoint)) return
-            val chapterRead = chapter.url in book.readChapters
             val computedPlace = top?.let { TextPlaces.of(observed.originalPages).placeAt(it) } ?: progress
+            // If markCurrentChapterRead just committed read=true to SQLite ahead of state.book catching up,
+            // check the store before clamping an end-of-chapter position down to UNFINISHED_END (0.9999).
+            val chapterRead = chapter.url in book.readChapters || (
+                computedPlace != null && computedPlace.isFinite() && computedPlace >= 1.0 &&
+                    chapter.url in (library.book(book.key)?.readChapters ?: emptySet())
+                )
             val normalizedPlace = normalizeProgressFraction(computedPlace?.let { storedPlace(chapterRead, it) })
             val effectiveRecording = recording && current.historyRecording
             val portable = normalizedPlace?.let {

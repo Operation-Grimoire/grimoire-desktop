@@ -700,6 +700,150 @@ class ReadingCore080AdoptionTest {
         assertEquals(PlaceOfferView.Finished(hasNext = false, isImmediateNext = false), lastDone.placeOffer)
     }
 
+    @Test fun acceptingFinishedOfferWhenTargetDisappearsKeepsOpenChapterSavingPosition() = runBlocking {
+        val lib = newLibrary()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/offer-target-gone")
+        val chapters = (1..2).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        lib.remember(key, Novel(key.url, "Vanishing Target", Language.EN, initialized = true), chapters)
+        for (ch in chapters) {
+            val pages = (0..7).map { NovelPage(it, PageContent.Text("Paragraph $it of ${ch.name} prose.")) }
+            val payload = encodeChapterContent(pages)
+            lib.commit(checkNotNull(lib.claim(ChapterKey(key, ch.url)) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
+        }
+        lib.favorite(key, true)
+        lib.setHistoryRecording(true)
+
+        val now = System.currentTimeMillis()
+        val ch1 = ChapterKey(key, "/c/1")
+        lib.markChapters(listOf(ch1), read = true, now = now)
+        lib.putKeptPlace(ch1, PlaceOffer.Finished(now))
+
+        val model = desktopReaderModel(lib, "1.0", AtomicBoolean(false)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        model.openSaved(lib.book(key)!!)
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+        model.read(chapters[0])
+        val open1 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.placeOffer is PlaceOfferView.Finished } }
+        assertEquals(PlaceOfferView.Finished(hasNext = true, isImmediateNext = true), open1.placeOffer)
+
+        // Chapter 2 becomes locked before the user clicks the offer button.
+        lib.updateBookMetadata(key) { book ->
+            book.copy(chapters = book.chapters.map { if (it.url == "/c/2") it.copy(locked = true) else it })
+        }
+        model.acceptPlaceOffer()
+        val afterAccept = withTimeout(5_000) { model.state.first { !it.busy && it.placeOffer == null } }
+        assertEquals("/c/1", afterAccept.chapter?.url)
+
+        // Position tracking on the still-open chapter must remain active (checkpoint was resumed, not left retired).
+        model.position(ch1, paragraph = 4, offset = 0, observed = afterAccept.projection!!, userInitiated = true, progress = 0.55, final = true)
+        model.flushPosition()
+        assertEquals(0.55, lib.chapterProgress(ch1)!!, 1e-6)
+    }
+
+    @Test fun finishedElsewhereOfferLabelAndAcceptStayAlignedAcrossResumeUpdateAndIgnoreOlderRemoteResume() = runBlocking {
+        val lib = newLibrary()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/offer-align")
+        val chapters = (161..166).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        lib.remember(key, Novel(key.url, "Aligned Serial", Language.EN, initialized = true), chapters)
+        for (ch in chapters) {
+            val pages = (0..7).map { NovelPage(it, PageContent.Text("Paragraph $it of ${ch.name} prose.")) }
+            val payload = encodeChapterContent(pages)
+            lib.commit(checkNotNull(lib.claim(ChapterKey(key, ch.url)) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
+        }
+        lib.favorite(key, true)
+        lib.setHistoryRecording(true)
+
+        val now = System.currentTimeMillis()
+        val ch163 = ChapterKey(key, "/c/163")
+        val ch166 = ChapterKey(key, "/c/166")
+        // Chapter 164 is UNREAD, while adopted resume is ch. 166 at 35%.
+        lib.markChapters(listOf(ch163), read = true, now = now)
+        lib.position(ch166, 3, 0, portable = PortableChapterProgress(0.35, 3, 0), recording = true, forceSync = true)
+        lib.flush()
+        lib.updateBookMetadata(key) { it.copy(resumeChapterUrl = "/c/166", resumeOpenedAt = now + 1000) }
+        lib.putKeptPlace(ch163, PlaceOffer.Finished(now + 1000))
+
+        // Sync hook reports no remote resume (simulating PutResume(/c/163) already pushed).
+        val model = desktopReaderModel(lib, "1.0", AtomicBoolean(false)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        model.openSaved(lib.book(key)!!)
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+
+        // Opening ch. 163 overwrites book.resumeChapterUrl to /c/163, yet label is "Continue" (target = ch. 166)
+        // AND accepting still jumps to ch. 166 at 35% (matching the label instead of falling back to ch. 164)!
+        model.read(chapters[2])
+        val open163 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/163" } }
+        assertEquals("/c/163", lib.book(key)!!.resumeChapterUrl)
+        assertEquals(PlaceOfferView.Finished(hasNext = true, isImmediateNext = false), open163.placeOffer)
+
+        model.acceptPlaceOffer()
+        val landed166 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/166" } }
+        assertEquals(0.35, landed166.restoreTarget!!.place, 1e-6)
+
+        // Older refused remote resume (timestamp < local resumeOpenedAt) must NOT override local resume!
+        model.back()
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+        lib.updateBookMetadata(key) { it.copy(resumeChapterUrl = "/c/163", resumeOpenedAt = now + 5_000) }
+        lib.putKeptPlace(ch163, PlaceOffer.Finished(now + 5_000))
+        model.syncHook = object : ReaderSyncHook {
+            override val canFetch = false
+            override suspend fun openedElsewhere(key: NovelKey): Pair<String, Long>? = "/c/166" to (now - 10_000)
+        }
+        model.read(chapters[2])
+        val openIgnoredOld = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/163" } }
+        assertEquals(
+            "An older remote resume must not override newer local reading",
+            PlaceOfferView.Finished(hasNext = true, isImmediateNext = true),
+            openIgnoredOld.placeOffer,
+        )
+    }
+
+    @Test fun unreadChapterWithStaleEndCheckpointAndSyncedPartialProgressRestoresPartialProgress() = runBlocking {
+        val lib = newLibrary()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/stale-end-42")
+        val chapters = (1..2).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        lib.remember(key, Novel(key.url, "Synced Partial", Language.EN, initialized = true), chapters)
+        for (ch in chapters) {
+            val pages = (0..9).map { NovelPage(it, PageContent.Text("Paragraph $it of ${ch.name} prose with words.")) }
+            val payload = encodeChapterContent(pages)
+            lib.commit(checkNotNull(lib.claim(ChapterKey(key, ch.url)) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
+        }
+        lib.favorite(key, true)
+        lib.setHistoryRecording(true)
+
+        val ch1 = ChapterKey(key, "/c/1")
+        val model = desktopReaderModel(lib, "1.0", AtomicBoolean(false)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        // Finish ch. 1 here (leaving a saved `end` reading_checkpoint).
+        model.openSaved(lib.book(key)!!)
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+        model.read(chapters[0])
+        val open1 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/1" } }
+        model.markCurrentChapterRead()
+        withTimeout(5_000) { model.state.first { "/c/1" in (it.book?.readChapters ?: emptySet()) } }
+        model.position(ch1, paragraph = 9, offset = 0, observed = open1.projection!!, userInitiated = true, top = TopOfPage.End, final = true)
+        model.flushPosition()
+        model.back()
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+
+        // Another device marks ch. 1 unread and reads to 42% (sync delivers read=false, portableProgress=0.42,
+        // while the local `end` checkpoint remains on disk).
+        lib.markChapters(listOf(ch1), read = false, now = System.currentTimeMillis() + 1_000)
+        lib.updateBookMetadata(key) {
+            it.copy(portableProgress = it.portableProgress + ("/c/1" to PortableChapterProgress(0.42, null, null)))
+        }
+
+        // Opening ch. 1 must restore 42% (NOT drop to 0.0 / TopOfPage.Start because of the stale `end` checkpoint!).
+        model.read(chapters[0])
+        val reopened = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/1" } }
+        assertNotEquals(TopOfPage.Start, reopened.restoreTarget?.top)
+        assertNotEquals(TopOfPage.End, reopened.restoreTarget?.top)
+        assertEquals(0.42, reopened.restoreTarget!!.place, 1e-6)
+    }
+
     // ---- 4. Item C: Chapter marked unread at 1.0 + open & leave safety ----
 
     @Test fun unreadChapterAtOnePointZeroOpensAtTopShowsZeroAndLeavingQueuesNothingToSync() = runBlocking {

@@ -736,16 +736,19 @@ export function ReaderView({
       return;
     }
     if (vp?.top) {
-      const rawPlace = typeof vp.place === "number" && Number.isFinite(vp.place) ? vp.place : textPlaces.placeAt(vp.top);
-      const place = effectivePlace(chapterRead, rawPlace);
-      const effectiveTop: TopOfPage = !chapterRead && (vp.top.kind === "end" || (Number.isFinite(rawPlace) && rawPlace >= 1))
+      const hasStoredPlace = typeof vp.place === "number" && Number.isFinite(vp.place);
+      const rawPlace = hasStoredPlace ? vp.place! : textPlaces.placeAt(vp.top);
+      // Only sanitize stored places (vp.place present); live process-recovery (`reopenedAt`) omits vp.place
+      // and carries the live `seenAt` top directly so an unread chapter scrolled to the bottom stays there.
+      const effectiveTop: TopOfPage = hasStoredPlace && !chapterRead && (vp.top.kind === "end" || rawPlace >= 1)
         ? { kind: "start" }
         : vp.top;
+      const place = hasStoredPlace ? effectivePlace(chapterRead, rawPlace) : rawPlace;
       const y = scrollTopForTopOfPage(container, effectiveTop, READER_TOP_EDGE_PX);
       if (y != null) container.scrollTop = y;
       currentPlaceRef.current = place;
       lastStableTopRef.current = effectiveTop;
-      setChapterPercent(shownPercent(chapterRead, place));
+      setChapterPercent(hasStoredPlace ? shownPercent(chapterRead, place) : shownPercent(place));
       return;
     }
     if (vp?.end) {
