@@ -2083,7 +2083,10 @@ class ReaderModel(
                 runCatching {
                     val input = ReadingCompletionInput.MarkRead(key, System.currentTimeMillis())
                     states.prepareExplicit(input)?.let { states.submit(it) }
-                    library.promoteEndPlaceIfAtEnd(key, recording = !incognito, reachedEnd = state.value.seenAt?.top == TopOfPage.End)
+                    val reachedEnd = state.value.let { st ->
+                        st.seenAt?.takeIf { it.opening === st.checkpointLoad }?.top == TopOfPage.End
+                    }
+                    library.promoteEndPlaceIfAtEnd(key, recording = !incognito, reachedEnd = reachedEnd)
                     val updated = library.book(book.key)
                     val finishedResume = if (updated != null && !incognito) {
                         finishedElsewhereResumeUrl(updated, chapter, finishedOfferResume?.takeIf { it.first == key }?.second)
@@ -2708,7 +2711,8 @@ class ReaderModel(
                     updatedBook.key == keptFor.novel &&
                     st.chapter.url == keptFor.url
                 ) {
-                    resolvePlaceOffer(updatedBook, st.chapter, kept, st.placeOffer, now)
+                    val preservedResume = finishedOfferResume?.takeIf { it.first == keptFor }?.second
+                    resolvePlaceOffer(updatedBook, st.chapter, kept, st.placeOffer, now, preservedResume)
                 } else st.placeOffer
                 st.copy(library = saved, categories = categories, updates = feed, updateIssues = issues,
                     knownSourceNames = computeKnownSourceNames(st.sources),
@@ -3785,7 +3789,9 @@ class ReaderModel(
         resolvedResumeUrl: String? = null,
     ): PlaceOfferView.Finished {
         val key = ChapterKey(book.key, chapter.url)
-        val resumeUrl = resolvedResumeUrl ?: book.resumeChapterUrl?.takeIf { it != chapter.url }
+        val resumeUrl = resolvedResumeUrl
+            ?: book.resumeChapterUrl?.takeIf { it != chapter.url }
+            ?: finishedOfferResume?.takeIf { it.first == key }?.second
         finishedOfferResume = resumeUrl?.let { key to it }
         val target = book.afterFinishedElsewhere(chapter.url, resumeUrl)
         return PlaceOfferView.Finished(

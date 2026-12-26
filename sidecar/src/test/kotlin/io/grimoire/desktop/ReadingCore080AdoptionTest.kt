@@ -778,6 +778,10 @@ class ReadingCore080AdoptionTest {
         assertEquals("/c/163", lib.book(key)!!.resumeChapterUrl)
         assertEquals(PlaceOfferView.Finished(hasNext = true, isImmediateNext = false), open163.placeOffer)
 
+        // Sync publishing after open must preserve the remembered resume (not revert the pill to "Next chapter").
+        model.publishSyncedLibrary()
+        assertEquals(PlaceOfferView.Finished(hasNext = true, isImmediateNext = false), model.state.value.placeOffer)
+
         model.acceptPlaceOffer()
         val landed166 = withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/166" } }
         assertEquals(0.35, landed166.restoreTarget!!.place, 1e-6)
