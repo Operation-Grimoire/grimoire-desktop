@@ -17,9 +17,11 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,13 +32,20 @@ class SourceCookiesTest {
 
     private val server = MockWebServer()
     private lateinit var file: Path
+    private lateinit var keys: ProcessCookieKeyStore
 
     @Before
     fun start() {
         // An IP host keeps cookie scoping the same on every OS; `localhost` has no registrable domain.
         server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
         file = temp.root.toPath().resolve(DesktopCookieStore.FILE_NAME)
+        keys = ProcessCookieKeyStore()
     }
+
+    private fun openStore(
+        keyStore: CloudSessionStore = keys,
+        saveDelayMillis: Long = 1_000,
+    ): DesktopCookieStore = DesktopCookieStore(file, keyStore, saveDelayMillis = saveDelayMillis)
 
     @After
     fun stop() = server.shutdown()
@@ -62,75 +71,95 @@ class SourceCookiesTest {
 
     @Test
     fun responseCookiesAreSentBackAndSurviveRestart() {
-        val store = DesktopCookieStore(file, saveDelayMillis = 10_000)
-        val client = client(DesktopHttpPlatform(AtomicBoolean(true), store))
-        server.enqueue(MockResponse().addHeader("Set-Cookie", "session=abc; Path=/; Max-Age=3600; HttpOnly").setBody("ok"))
-        server.enqueue(MockResponse().setBody("ok"))
-        get(client)
-        get(client)
-        server.takeRequest()
-        assertEquals("session=abc", server.takeRequest().getHeader("Cookie"))
+        // Non-Base64 characters (!@#_-) guarantee this sentinel can never occur by chance in Base64 ciphertext.
+        val sentinel = "sentinel!@#_cookie-value"
+        val isolatedKeys = ProcessCookieKeyStore()
+        openStore(isolatedKeys, saveDelayMillis = 10_000).use { store ->
+            val client = client(DesktopHttpPlatform(AtomicBoolean(true), store))
+            server.enqueue(MockResponse().addHeader("Set-Cookie", "session=$sentinel; Path=/; Max-Age=3600; HttpOnly").setBody("ok"))
+            server.enqueue(MockResponse().setBody("ok"))
+            get(client)
+            get(client)
+            server.takeRequest()
+            assertEquals("session=$sentinel", server.takeRequest().getHeader("Cookie"))
+            store.flush()
+        }
 
-        store.close()
-        // Sealed: neither the cookie nor its attributes are readable on disk.
-        val text = String(Files.readAllBytes(file))
-        assertFalse(text.contains("session") || text.contains("abc") || text.contains("httpOnly"))
-        val restarted = DesktopCookieStore(file)
-        assertEquals("session=abc", restarted.cookieHeader(url("/")))
-        restarted.close()
+        // Sealed: verify exact envelope schema, absence of raw cookie fields, and absence of non-Base64 sentinel.
+        assertTrue("sealed cookie file was committed", Files.isRegularFile(file))
+        val text = String(Files.readAllBytes(file), StandardCharsets.UTF_8)
+        val envelope = JSONObject(text)
+        assertEquals(setOf("format", "version", "cipher", "iv", "data"), envelope.keySet())
+        assertEquals(SourceCookieCipher.FORMAT, envelope.getString("format"))
+        assertEquals(SourceCookieCipher.VERSION, envelope.getInt("version"))
+        assertEquals(SourceCookieCipher.ALGORITHM, envelope.getString("cipher"))
+        assertEquals(12, Base64.getDecoder().decode(envelope.getString("iv")).size)
+        assertTrue(Base64.getDecoder().decode(envelope.getString("data")).size > 16)
+        assertFalse("raw cookies array leaked on disk", envelope.has("cookies"))
+        assertFalse("raw browserAgents leaked on disk", envelope.has("browserAgents"))
+        assertFalse("cookie sentinel leaked on disk", text.contains(sentinel))
+
+        // Restart round-trip succeeds with the same isolated key and stays unreadable with a different key.
+        openStore(isolatedKeys).use { restarted ->
+            assertEquals("session=$sentinel", restarted.cookieHeader(url("/")))
+        }
+        openStore(ProcessCookieKeyStore()).use { unrelated ->
+            assertEquals("", unrelated.cookieHeader(url("/")))
+        }
     }
 
     @Test
     fun savedCookieFileIsOwnerOnly() {
         assumeTrue("posix" in file.fileSystem.supportedFileAttributeViews())
-        val store = DesktopCookieStore(file)
-        store.setCookie("https://reader.example.com/".toHttpUrl(), "token=1; Path=/; Max-Age=3600")
-        store.close()
+        openStore().use { store ->
+            store.setCookie("https://reader.example.com/".toHttpUrl(), "token=1; Path=/; Max-Age=3600")
+            store.flush()
+        }
         assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file))
     }
 
     @Test
     fun expiringCookieSignsOut() {
-        val store = DesktopCookieStore(file)
-        val url = "https://reader.example.com/".toHttpUrl()
-        store.setCookie(url, "token=1; Path=/; Max-Age=3600")
-        assertEquals("token=1", store.cookieHeader(url))
-        store.setCookie(url, "token=; Path=/; Max-Age=0")
-        assertEquals("", store.cookieHeader(url))
-        store.close()
+        openStore().use { store ->
+            val url = "https://reader.example.com/".toHttpUrl()
+            store.setCookie(url, "token=1; Path=/; Max-Age=3600")
+            assertEquals("token=1", store.cookieHeader(url))
+            store.setCookie(url, "token=; Path=/; Max-Age=0")
+            assertEquals("", store.cookieHeader(url))
+        }
     }
 
     @Test
     fun sessionCookiesPersistUntilCleared() {
-        DesktopCookieStore(file).use { it.setCookie("https://example.com/".toHttpUrl(), "sid=1; Path=/") }
-        DesktopCookieStore(file).use { assertEquals("sid=1", it.cookieHeader("https://example.com/a".toHttpUrl())) }
+        openStore().use { it.setCookie("https://example.com/".toHttpUrl(), "sid=1; Path=/"); it.flush() }
+        openStore().use { assertEquals("sid=1", it.cookieHeader("https://example.com/a".toHttpUrl())) }
     }
 
     @Test
     fun browserImportMergesWithTheEngineCookies() {
-        val store = DesktopCookieStore(file)
-        store.setCookie("https://example.com/".toHttpUrl(), "old=1; Domain=example.com; Path=/")
-        store.setCookie("https://other.org/".toHttpUrl(), "keep=1; Path=/")
-        val imported = listOfNotNull(
-            browserCookie("name" to "cf_clearance", "value" to "v", "domain" to ".example.com", "path" to "/",
-                "secure" to true, "httpOnly" to true, "sameSite" to "None", "expires" to (System.currentTimeMillis() / 1000 + 3600).toDouble()),
-            browserCookie("name" to "login", "value" to "me", "domain" to "www.example.com", "path" to "/"),
-        )
-        assertEquals(2, imported.size)
-        assertFalse(imported[0].hostOnly)
-        assertTrue(imported[1].hostOnly)
+        openStore().use { store ->
+            store.setCookie("https://example.com/".toHttpUrl(), "old=1; Domain=example.com; Path=/")
+            store.setCookie("https://other.org/".toHttpUrl(), "keep=1; Path=/")
+            val imported = listOfNotNull(
+                browserCookie("name" to "cf_clearance", "value" to "v", "domain" to ".example.com", "path" to "/",
+                    "secure" to true, "httpOnly" to true, "sameSite" to "None", "expires" to (System.currentTimeMillis() / 1000 + 3600).toDouble()),
+                browserCookie("name" to "login", "value" to "me", "domain" to "www.example.com", "path" to "/"),
+            )
+            assertEquals(2, imported.size)
+            assertFalse(imported[0].hostOnly)
+            assertTrue(imported[1].hostOnly)
 
-        assertEquals(2, store.importBrowserCookies(imported, "Mozilla/5.0 Test"))
-        assertEquals("Mozilla/5.0 Test", store.browserAgent("https://example.com/".toHttpUrl()))
-        assertNull("another site never sees it", store.browserAgent("https://other.org/".toHttpUrl()))
-        // The engine's own cookie never reached the browser, so the import leaves it alone.
-        assertEquals("old=1; cf_clearance=v; login=me", store.cookieHeader("https://www.example.com/".toHttpUrl()))
-        // The Secure clearance cookie stays off plain HTTP.
-        assertEquals("old=1; login=me", store.cookieHeader("http://www.example.com/".toHttpUrl()))
-        assertEquals("keep=1", store.cookieHeader("https://other.org/".toHttpUrl()))
-        store.close()
+            assertEquals(2, store.importBrowserCookies(imported, "Mozilla/5.0 Test"))
+            assertEquals("Mozilla/5.0 Test", store.browserAgent("https://example.com/".toHttpUrl()))
+            assertNull("another site never sees it", store.browserAgent("https://other.org/".toHttpUrl()))
+            // The engine's own cookie never reached the browser, so the import leaves it alone.
+            assertEquals("old=1; cf_clearance=v; login=me", store.cookieHeader("https://www.example.com/".toHttpUrl()))
+            // The Secure clearance cookie stays off plain HTTP.
+            assertEquals("old=1; login=me", store.cookieHeader("http://www.example.com/".toHttpUrl()))
+            assertEquals("keep=1", store.cookieHeader("https://other.org/".toHttpUrl()))
+        }
 
-        DesktopCookieStore(file).use {
+        openStore().use {
             assertEquals("Mozilla/5.0 Test", it.browserAgent("https://www.example.com/".toHttpUrl()))
             assertNull(it.browserAgent("https://other.org/".toHttpUrl()))
         }
@@ -152,7 +181,7 @@ class SourceCookiesTest {
     @Test
     fun aCookieWithoutASameSitePolicyArrivesFromTheBrowserAndIsSentToItsSite() {
         val sent = checkNotNull(javaClass.getResource("/browser-cookies.json")).readText()
-        DesktopCookieStore(file).use { store ->
+        openStore().use { store ->
             val params = JSONObject().put("cookies", org.json.JSONArray(sent)).put("userAgent", "Mozilla/5.0 Browser")
             assertEquals(3, importBrowserCookies(params, store))
             assertEquals(listOf("bsrv", "lang"), store.cookiesForRequest("https://z-lib.gd/s/x".toHttpUrl()).map { it.name })
@@ -162,7 +191,7 @@ class SourceCookiesTest {
 
     @Test
     fun theWindowLearnsHowManyCookiesWereStoredAndTheLogWhyOthersWereNot() {
-        DesktopCookieStore(file).use { store ->
+        openStore().use { store ->
             fun cookie(name: String, domain: String) = JSONObject().put("name", name).put("value", "SECRETVALUE").put("domain", domain)
             val cookies = org.json.JSONArray(listOf(
                 cookie("kept", "example.com"),
@@ -197,7 +226,7 @@ class SourceCookiesTest {
 
     @Test
     fun aVerifiedSiteThatAsksAgainLogsWhatWasSentWithoutValues() {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         val client = client(DesktopHttpPlatform(AtomicBoolean(true), store))
         fun check() = server.enqueue(MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge").setBody("<title>Just a moment...</title>"))
         fun ask() { assertThrows(IOException::class.java) { get(client, "/s?q=SECRETQUERY") } }
@@ -217,7 +246,7 @@ class SourceCookiesTest {
 
     @Test
     fun clearSiteRemovesTheSiteAndItsSubdomainsOnly() {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         store.setCookie("https://example.com/".toHttpUrl(), "a=1; Path=/")
         store.setCookie("https://www.example.com/".toHttpUrl(), "b=1; Path=/")
         store.setCookie("https://notexample.com/".toHttpUrl(), "c=1; Path=/")
@@ -225,18 +254,18 @@ class SourceCookiesTest {
         assertEquals(0, store.clearSite("localhost"))
         assertEquals(setOf("notexample.com"), store.domains())
         store.close()
-        DesktopCookieStore(file).use { assertEquals(setOf("notexample.com"), it.domains()) }
+        openStore().use { assertEquals(setOf("notexample.com"), it.domains()) }
     }
 
     @Test
     fun unreadableStoreStartsEmpty() {
         Files.write(file, "{not json".toByteArray())
-        DesktopCookieStore(file).use { assertTrue(it.domains().isEmpty()) }
+        openStore().use { assertTrue(it.domains().isEmpty()) }
     }
 
     @Test
     fun challengePageFailsAndIsReported() {
-        val platform = DesktopHttpPlatform(AtomicBoolean(true), DesktopCookieStore(file))
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), openStore())
         server.enqueue(MockResponse().setResponseCode(403).setHeader("cf-mitigated", "challenge")
             .setBody("<html><title>Just a moment...</title></html>"))
         val failure = assertThrows(IOException::class.java) { get(client(platform), "/novel/1") }
@@ -250,7 +279,7 @@ class SourceCookiesTest {
 
     @Test
     fun ordinaryForbiddenPageIsNotAChallenge() {
-        val platform = DesktopHttpPlatform(AtomicBoolean(true), DesktopCookieStore(file))
+        val platform = DesktopHttpPlatform(AtomicBoolean(true), openStore())
         server.enqueue(MockResponse().setResponseCode(503).setBody("<h1>503 Service Temporarily Unavailable</h1><center>nginx</center>"))
         get(client(platform))
         assertNull(platform.challenges.state.value)
@@ -259,7 +288,7 @@ class SourceCookiesTest {
 
     @Test
     fun clearanceCookieUsesTheBrowserUserAgent() {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
         val client = client(platform)
         repeat(3) { server.enqueue(MockResponse().setBody("ok")) }
@@ -281,7 +310,7 @@ class SourceCookiesTest {
 
     @Test
     fun offlineModeBlocksRequests() {
-        val platform = DesktopHttpPlatform(AtomicBoolean(false), DesktopCookieStore(file))
+        val platform = DesktopHttpPlatform(AtomicBoolean(false), openStore())
         server.enqueue(MockResponse().setBody("reached"))
         val failure = assertThrows(IOException::class.java) { get(client(platform)) }
         assertEquals("Offline mode is enabled", failure.message)
@@ -291,7 +320,7 @@ class SourceCookiesTest {
 
     @Test
     fun aCookieReplacesTheOldOneWhateverItsScope() {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         val url = "https://example.com/".toHttpUrl()
         store.setCookie(url, "sid=host; Path=/")
         store.setCookie(url, "sid=domain; Domain=example.com; Path=/")
@@ -301,7 +330,7 @@ class SourceCookiesTest {
 
     @Test
     fun browserImportRemovesOnlyWhatTheBrowserDropped() {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         val url = "https://www.example.com/".toHttpUrl()
         store.setCookie(url, "engine=1; Path=/")
         store.setCookie(url, "session=1; Domain=example.com; Path=/")
@@ -323,7 +352,7 @@ class SourceCookiesTest {
 
     @Test
     fun onlyTheEngineImageCacheSendsSourceCookies() = kotlinx.coroutines.runBlocking {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
         store.setCookie(url("/"), "sid=1; Path=/")
         val png = okio.Buffer().write(byteArrayOf(1, 2, 3, 4))
@@ -359,7 +388,7 @@ class SourceCookiesTest {
 
     @Test
     fun aRedirectedImageIsAskedForAsTheBrowserOnlyOnTheVerifiedSite() = kotlinx.coroutines.runBlocking {
-        val store = DesktopCookieStore(file)
+        val store = openStore()
         val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
         store.importBrowserCookies(listOf(browserCookie("name" to "check", "value" to "1", "domain" to "127.0.0.1")!!), "Mozilla/5.0 Browser")
         val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), platform.cookieJar, platform::userAgent)
