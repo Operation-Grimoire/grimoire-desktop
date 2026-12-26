@@ -6,6 +6,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { en } from "../src/i18n/en.ts";
 import { coversPerRow } from "../src/utils/coverRow.ts";
+import {
+  activePinnedSourceIds,
+  filterGlobalSearchResults,
+  resolvePinnedResultFilter,
+} from "../src/utils/browseResultFilters.ts";
 import { findTour } from "../src/utils/guidedTours.ts";
 import { addRecentSearch, normalizeRecentSearches, RECENT_SEARCH_LIMIT, removeRecentSearch } from "../src/utils/recentSearches.ts";
 
@@ -65,7 +70,10 @@ const web = { baseUrl: "https://a.test", site: "a.test", loginUrl: null, loginSu
 
 /** Renders Browse with [state] over a start page with three sources, and [stored] in local storage. */
 async function browse(t, tests) {
-  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
+  const server = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+  });
   t.after(() => server.close());
   const { BrowseView } = await server.ssrLoadModule("/src/views/BrowseView.tsx");
   const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
@@ -134,6 +142,25 @@ test("Browse renders its start page, results and one source", async (t) => {
     assert.match(results, /Couldn’t search Night Market\./);
     assert.ok(results.includes("Try again"));
     assert.ok(!results.includes("The source timed out"));
+    // No pinned sources configured -> Pinned display toggle stays hidden.
+    assert.ok(!results.includes('aria-pressed="false">Pinned</button>'));
+
+    // With one pinned source, global search renders the Pinned display filter chip while defaulting to All.
+    const resultsWithPin = render(
+      {
+        globalSearch: {
+          query: "story", pending: 0, skipped: 0, languages: [],
+          results: [
+            { sourceId: "3", name: "Kakuyomu", error: null, novels: [novel("/z", "Zeta Story")] },
+            { sourceId: "2", name: "Night Market", error: "The source timed out", novels: [] },
+            { sourceId: "1", name: "Inkstone", error: null, novels: [novel("/a", "Alpha Story")] },
+          ],
+        },
+      },
+      { "grimoire.desktop-prefs": { pinnedSources: ["3"] } },
+    );
+    assert.match(resultsWithPin, /aria-pressed="false"[^>]*>Pinned<\/button>/);
+    assert.deepEqual(headings(resultsWithPin), ["Browse", "KakuyomuSee all", "InkstoneSee all"]);
 
     const open = render({
       browseSource: "1", sourceName: "Inkstone", browseMode: "POPULAR", browseModes: ["POPULAR", "LATEST", "SEARCH"],
@@ -152,4 +179,85 @@ test("a search is remembered only while history is recorded, and never sent whil
   assert.match(box, /if \(recording\) updatePrefs\(\{ recentSearches: addRecentSearch\(/);
   const change = box.slice(box.indexOf("const change ="), box.indexOf("const forget ="));
   assert.doesNotMatch(change, /onSearch/);
+});
+
+test("global search Pinned filter handles 0 pins, 1 pin, streaming pin/unpin, all errors, duplicate titles, and resets cleanly", () => {
+  const sources = [source("1", "Inkstone", "en"), source("2", "Night Market", "en"), source("3", "Kakuyomu", "ja")];
+  const dupTitle = "Shared Title";
+  const mixedResults = [
+    { sourceId: "3", name: "Kakuyomu", error: null, novels: [novel("/same", dupTitle)] },
+    { sourceId: "2", name: "Night Market", error: "Timed out", novels: [] },
+    { sourceId: "1", name: "Inkstone", error: null, novels: [novel("/same", dupTitle)] },
+  ];
+
+  // 0 pins: activePinnedSourceIds is empty (even with stale uninstalled IDs) and filter resets off.
+  const noPins = activePinnedSourceIds(sources, ["999"], mixedResults);
+  assert.equal(noPins.size, 0);
+  assert.equal(resolvePinnedResultFilter("story", "story", noPins.size), false);
+
+  // 1 pin: keeps only the pinned source's row, preserves duplicate titles per source and global failures.
+  const onePin = activePinnedSourceIds(sources, ["1"], mixedResults);
+  assert.deepEqual([...onePin], ["1"]);
+  const filteredOne = filterGlobalSearchResults(mixedResults, {
+    pending: 0,
+    pinnedOnly: true,
+    pinnedSourceIds: onePin,
+  });
+  assert.deepEqual(filteredOne.found.map((r) => r.sourceId), ["1"]);
+  assert.deepEqual(filteredOne.allFound.map((r) => r.sourceId), ["3", "1"], "arrival order preserved");
+  assert.deepEqual(filteredOne.failed.map((r) => r.sourceId), ["2"], "global failure summary preserved");
+
+  // Duplicate titles across two pinned sources both remain in arrival order.
+  const twoPins = activePinnedSourceIds(sources, ["1", "3"], mixedResults);
+  const filteredTwo = filterGlobalSearchResults(mixedResults, {
+    pending: 0,
+    pinnedOnly: true,
+    pinnedSourceIds: twoPins,
+  });
+  assert.deepEqual(filteredTwo.found.map((r) => [r.sourceId, r.novels[0].title]), [
+    ["3", dupTitle],
+    ["1", dupTitle],
+  ]);
+
+  // Streaming: pinning/unpinning while pending > 0 updates displayed hits immediately and hides failed until done.
+  const streamingBeforePin = filterGlobalSearchResults(mixedResults.slice(0, 2), {
+    pending: 1,
+    pinnedOnly: true,
+    pinnedSourceIds: onePin,
+  });
+  assert.deepEqual(streamingBeforePin.found, []);
+  assert.deepEqual(streamingBeforePin.failed, [], "failures stay hidden until streaming finishes");
+  const streamingAfterPin = filterGlobalSearchResults(mixedResults.slice(0, 2), {
+    pending: 1,
+    pinnedOnly: true,
+    pinnedSourceIds: activePinnedSourceIds(sources, ["3"], mixedResults.slice(0, 2)),
+  });
+  assert.deepEqual(streamingAfterPin.found.map((r) => r.sourceId), ["3"]);
+
+  // All errors: found and allFound are empty while all failures stay intact for global retry.
+  const allErrors = filterGlobalSearchResults(
+    [
+      { sourceId: "1", name: "Inkstone", error: "500", novels: [] },
+      { sourceId: "2", name: "Night Market", error: "Timeout", novels: [] },
+    ],
+    { pending: 0, pinnedOnly: true, pinnedSourceIds: onePin },
+  );
+  assert.deepEqual(allErrors.found, []);
+  assert.deepEqual(allErrors.allFound, []);
+  assert.deepEqual(allErrors.failed.map((r) => r.sourceId), ["1", "2"]);
+
+  // Reset on query change, clear, or last unpin.
+  assert.equal(resolvePinnedResultFilter("story", "story", 1), true);
+  assert.equal(resolvePinnedResultFilter("story", "other", 1), false);
+  assert.equal(resolvePinnedResultFilter("story", "", 1), false);
+  assert.equal(resolvePinnedResultFilter("story", "story", 0), false);
+});
+
+test("toggling the Pinned display filter never triggers any RPC", () => {
+  const home = read("src/views/BrowseHome.tsx");
+  const chipStart = home.indexOf('label={t("browse.pinned")}');
+  assert.ok(chipStart > 0);
+  const chipBlock = home.slice(chipStart, home.indexOf("/>", chipStart));
+  assert.match(chipBlock, /setPinnedQuery/);
+  assert.doesNotMatch(chipBlock, /rpc\(|searchAll|retryGlobalSearch/);
 });

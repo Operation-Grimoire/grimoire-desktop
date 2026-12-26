@@ -6,12 +6,18 @@ import { BrowseSearchBox } from "../components/BrowseSearchBox";
 import { CoverCard } from "../components/CoverCard";
 import { CoverRow, CoverRowSkeleton } from "../components/CoverRow";
 import { EmptyState } from "../components/EmptyState";
+import { FilterChip } from "../components/FilterChip";
 import { HeaderBar } from "../components/HeaderBar";
 import { PageToolbar } from "../components/PageToolbar";
 import { SourceIcon, useSourceIcons } from "../components/SourceIcon";
 import { SourceTile } from "../components/SourceTile";
 import { pageColumn, pageScroll, scrollY, textAction } from "../components/page";
 import { useDelayedLoading } from "../components/Skeletons";
+import {
+  activePinnedSourceIds,
+  filterGlobalSearchResults,
+  resolvePinnedResultFilter,
+} from "../utils/browseResultFilters";
 import { browsingKey, useBrowsingHistory, visibleBrowsingEntries } from "../utils/browsingHistory";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { groupSourcesByLanguage, languageLabel } from "../utils/extensionFilters";
@@ -39,8 +45,22 @@ export function BrowseHome({
   onQuickView: (sourceId: string, novelUrl: string) => void;
 }) {
   const { t } = useI18n();
-  const [{ contentLanguages }] = useDesktopPrefs();
+  const [{ contentLanguages, pinnedSources }] = useDesktopPrefs();
   const search = state.globalSearch;
+  const [pinnedQuery, setPinnedQuery] = useState<string | null>(null);
+  const activePinned = useMemo(
+    () => activePinnedSourceIds(state.sources, pinnedSources, search.results),
+    [state.sources, pinnedSources, search.results],
+  );
+  const pinnedOnly = resolvePinnedResultFilter(pinnedQuery, search.query, activePinned.size);
+
+  // Reset the Pinned display filter cleanly when the query changes or the last source is unpinned.
+  useEffect(() => {
+    if (pinnedQuery !== null && (pinnedQuery !== search.query || activePinned.size === 0)) {
+      setPinnedQuery(null);
+    }
+  }, [pinnedQuery, search.query, activePinned.size]);
+
   const scrollRef = useScrollMemory(`browse:home:${search.query}`);
   const searchAll = (query: string) => void rpc("searchAllSources", { query, languages: contentLanguages }).catch(() => {});
 
@@ -95,11 +115,28 @@ export function BrowseHome({
           onSearch={searchAll}
           onClear={() => void rpc("clearGlobalSearch").catch(() => {})}
         />
+        {search.query && activePinned.size > 0 && (
+          <div className="flex w-full items-center gap-1.5">
+            <FilterChip
+              label={t("browse.pinned")}
+              state={pinnedOnly}
+              onClick={() => setPinnedQuery(pinnedOnly ? null : search.query)}
+            />
+          </div>
+        )}
       </PageToolbar>
       <div ref={scrollRef} className={pageScroll}>
         <div className={pageColumn}>
           {search.query ? (
-            <SearchResults state={state} coverBaseUrl={coverBaseUrl} libraryKeys={libraryKeys} onQuickView={onQuickView} />
+            <SearchResults
+              state={state}
+              coverBaseUrl={coverBaseUrl}
+              libraryKeys={libraryKeys}
+              onQuickView={onQuickView}
+              pinnedOnly={pinnedOnly}
+              pinnedSourceIds={activePinned}
+              onShowAll={() => setPinnedQuery(null)}
+            />
           ) : (
             <div className="flex flex-col gap-7">
               {state.historyRecording && <RecentlyViewed state={state} coverBaseUrl={coverBaseUrl} />}
@@ -224,23 +261,61 @@ function SearchResults({
   coverBaseUrl,
   libraryKeys,
   onQuickView,
+  pinnedOnly,
+  pinnedSourceIds,
+  onShowAll,
 }: {
   state: ReaderState;
   coverBaseUrl: string | null;
   libraryKeys: ReadonlySet<string>;
   onQuickView: (sourceId: string, novelUrl: string) => void;
+  pinnedOnly: boolean;
+  pinnedSourceIds: ReadonlySet<string>;
+  onShowAll: () => void;
 }) {
   const { t, lang } = useI18n();
   const search = state.globalSearch;
   const iconFor = useSourceIcons(state.extensionRows, coverBaseUrl);
-  const found = search.results.filter((r) => r.novels.length > 0);
-  const failed = search.pending === 0 ? search.results.filter((r) => r.error) : [];
+  const { found, allFound, failed } = useMemo(
+    () => filterGlobalSearchResults(search.results, { pending: search.pending, pinnedOnly, pinnedSourceIds }),
+    [search.results, search.pending, pinnedOnly, pinnedSourceIds],
+  );
   const showSkeleton = useDelayedLoading(search.pending > 0 && found.length === 0, 200);
   const failedNames = new Intl.ListFormat(lang).format(failed.map((r) => r.name));
   const failedText = t("browse.searchFailed", { sources: failedNames });
   const retry = () => void rpc("retryGlobalSearch").catch(() => {});
 
+  const footer =
+    failed.length > 0 || (search.pending === 0 && search.skipped > 0) ? (
+      <div className="flex flex-col gap-1.5 text-meta text-muted-foreground">
+        {failed.length > 0 && (
+          <div className="flex items-baseline gap-2">
+            <p className="min-w-0 truncate" title={failedText}>
+              {failedText}
+            </p>
+            <button type="button" className={`${textAction} shrink-0`} onClick={retry}>
+              {t("common.tryAgain")}
+            </button>
+          </div>
+        )}
+        {search.skipped > 0 && <p>{t("browse.skipped", { count: search.skipped })}</p>}
+      </div>
+    ) : null;
+
   if (search.pending === 0 && found.length === 0) {
+    if (pinnedOnly && allFound.length > 0) {
+      return (
+        <div className="flex flex-col gap-6">
+          <EmptyState
+            icon={Search}
+            title={t("browse.noResults")}
+            actionLabel={t("common.all")}
+            onAction={onShowAll}
+          />
+          {footer}
+        </div>
+      );
+    }
     return failed.length > 0 ? (
       <EmptyState
         icon={Search}
@@ -303,21 +378,7 @@ function SearchResults({
           {t("browse.searching", { count: search.pending })}
         </p>
       )}
-      {(failed.length > 0 || (search.pending === 0 && search.skipped > 0)) && (
-        <div className="flex flex-col gap-1.5 text-meta text-muted-foreground">
-          {failed.length > 0 && (
-            <div className="flex items-baseline gap-2">
-              <p className="min-w-0 truncate" title={failedText}>
-                {failedText}
-              </p>
-              <button type="button" className={`${textAction} shrink-0`} onClick={retry}>
-                {t("common.tryAgain")}
-              </button>
-            </div>
-          )}
-          {search.skipped > 0 && <p>{t("browse.skipped", { count: search.skipped })}</p>}
-        </div>
-      )}
+      {footer}
     </div>
   );
 }

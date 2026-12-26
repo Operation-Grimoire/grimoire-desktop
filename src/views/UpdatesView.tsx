@@ -15,6 +15,14 @@ import { PageToolbar } from "../components/PageToolbar";
 import { pageColumn, pageScroll, textAction } from "../components/page";
 import { useScrollMemory } from "../utils/scrollMemory";
 import { formatCount } from "../utils/format";
+import {
+  filterUpdateEntries,
+  groupUpdatesByDay,
+  markableUnreadIds,
+  resolveSubscribedFilter,
+  subscribedNovelKeys,
+  type NovelUpdateGroup,
+} from "../utils/updateFilters";
 import { dayLabel, relativeTime } from "../utils/timeLabels";
 import { useI18n } from "../i18n";
 import { Badge } from "@/components/ui/badge";
@@ -31,15 +39,6 @@ import { cn } from "@/lib/utils";
 
 type Tab = "UPDATES" | "ISSUES";
 
-interface NovelGroup {
-  key: string;
-  sourceId: string;
-  novelUrl: string;
-  novelTitle: string;
-  thumbnailUrl: string | null;
-  entries: UpdateEntry[];
-}
-
 export function UpdatesView({
   state,
   coverBaseUrl,
@@ -53,52 +52,56 @@ export function UpdatesView({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmClearIssues, setConfirmClearIssues] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  const [subscribedOnly, setSubscribedOnly] = useState(false);
 
   // Fall back to the feed once every issue is resolved.
   useEffect(() => {
     if (tab === "ISSUES" && state.updateIssues.length === 0) setTab("UPDATES");
   }, [tab, state.updateIssues.length]);
 
+  const subscribedKeys = useMemo(() => subscribedNovelKeys(state.library), [state.library]);
+  const hasSubscriptions = subscribedKeys.size > 0;
+  const effectiveSubscribedOnly = resolveSubscribedFilter(subscribedOnly, subscribedKeys.size);
+
+  // Reset the notification filter if the last visible subscribed novel disappears.
+  useEffect(() => {
+    if (subscribedOnly && !hasSubscriptions) setSubscribedOnly(false);
+  }, [subscribedOnly, hasSubscriptions]);
+
   const visible = useMemo(
-    () => (unreadOnly ? state.updates.filter((u) => !u.read) : state.updates),
-    [state.updates, unreadOnly],
+    () =>
+      filterUpdateEntries(state.updates, {
+        unreadOnly,
+        subscribedOnly: effectiveSubscribedOnly,
+        subscribedKeys,
+      }),
+    [state.updates, unreadOnly, effectiveSubscribedOnly, subscribedKeys],
   );
 
-  // Day → consecutive runs of the same novel, so a burst of chapters reads as one block.
+  // Day → novel groups, computed after Unread and Notifications filters.
   const days = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
-    const out: { label: string; groups: NovelGroup[] }[] = [];
-    for (const entry of visible) {
-      const label = dayLabel(entry.foundAt, today.getTime(), yesterday.getTime());
-      let day = out[out.length - 1];
-      if (!day || day.label !== label) {
-        day = { label, groups: [] };
-        out.push(day);
-      }
-      const key = `${entry.sourceId}:${entry.novelUrl}`;
-      let group = day.groups.find((g) => g.key === key);
-      if (!group) {
-        group = {
-          key,
-          sourceId: entry.sourceId,
-          novelUrl: entry.novelUrl,
-          novelTitle: entry.novelTitle,
-          thumbnailUrl: entry.thumbnailUrl,
-          entries: [],
-        };
-        day.groups.push(group);
-      }
-      group.entries.push(entry);
-    }
-    return out;
+    const todayMs = today.getTime();
+    const yesterdayMs = yesterday.getTime();
+    return groupUpdatesByDay(visible, (foundAt) => dayLabel(foundAt, todayMs, yesterdayMs));
   }, [visible, lang]);
 
-  const unreadIds = useMemo(
-    () => state.updates.filter((u) => !u.read && !u.locked).map((u) => u.id),
-    [state.updates],
+  // Mark-all only acts on unlocked unread entries currently shown by the active filters.
+  const unreadIds = useMemo(() => markableUnreadIds(visible), [visible]);
+  const hasActiveFilter = unreadOnly || effectiveSubscribedOnly;
+  const hasSubscribedUpdates = useMemo(
+    () =>
+      effectiveSubscribedOnly &&
+      unreadOnly &&
+      filterUpdateEntries(state.updates, {
+        unreadOnly: false,
+        subscribedOnly: true,
+        subscribedKeys,
+      }).length > 0,
+    [effectiveSubscribedOnly, unreadOnly, state.updates, subscribedKeys],
   );
   const last = state.lastLibraryUpdate;
 
@@ -169,7 +172,16 @@ export function UpdatesView({
             </Tabs>
           )}
           {tab === "UPDATES" && state.updates.length > 0 && (
-            <FilterChip label={t("library.filterUnread")} state={unreadOnly} onClick={() => setUnreadOnly((v) => !v)} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <FilterChip label={t("library.filterUnread")} state={unreadOnly} onClick={() => setUnreadOnly((v) => !v)} />
+              {hasSubscriptions && (
+                <FilterChip
+                  label={t("library.filterNotifications")}
+                  state={effectiveSubscribedOnly}
+                  onClick={() => setSubscribedOnly((v) => !v)}
+                />
+              )}
+            </div>
           )}
           {last && !state.libraryUpdate && (
             <span className={cn("ms-auto text-meta", last.failed ? "text-destructive" : "text-muted-foreground")}>
@@ -186,10 +198,25 @@ export function UpdatesView({
             days.length === 0 ? (
               <EmptyState
                 icon={BellDot}
-                title={unreadOnly && state.updates.length > 0 ? t("updates.caughtUp") : t("updates.noneYet")}
+                title={
+                  hasActiveFilter && state.updates.length > 0
+                    ? unreadOnly && (!effectiveSubscribedOnly || hasSubscribedUpdates)
+                      ? t("updates.caughtUp")
+                      : t("updates.noneYet")
+                    : t("updates.noneYet")
+                }
                 subtitle={
                   state.library.length === 0
                     ? t("updates.emptyNoLibrary")
+                    : undefined
+                }
+                actionLabel={hasActiveFilter && state.updates.length > 0 ? t("common.clearFilters") : undefined}
+                onAction={
+                  hasActiveFilter && state.updates.length > 0
+                    ? () => {
+                        setUnreadOnly(false);
+                        setSubscribedOnly(false);
+                      }
                     : undefined
                 }
               />
@@ -253,7 +280,7 @@ function NovelBlock({
   busy,
   offline,
 }: {
-  group: NovelGroup;
+  group: NovelUpdateGroup;
   coverBaseUrl: string | null;
   busy: boolean;
   offline: boolean;

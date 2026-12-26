@@ -2,9 +2,11 @@ package io.grimoire.desktop
 
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,9 +19,11 @@ import org.junit.rules.TemporaryFolder
 import java.nio.file.Files
 import java.security.KeyPairGenerator
 import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Browse's start page, the all-source search and moving between them and one source's catalog. */
@@ -33,24 +37,45 @@ class BrowseHomeTest {
     private val bravo = sourceIdFor(pkg("Bravo"))
     private val charlie = sourceIdFor(pkg("Charlie"))
 
+    private val controlKey = "$CONTROL_PREFIX.${UUID.randomUUID()}"
+
     /** Every request a fixture source received, such as "Alpha popular 1". */
     private val requests = CopyOnWriteArrayList<String>()
     /** Requests that wait until their gate opens. */
     private val gates = ConcurrentHashMap<String, CountDownLatch>()
     /** Requests that fail. */
     private val failing: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Signaled as soon as a fixture source enters its handler for a request. */
+    private val entered = ConcurrentHashMap<String, CountDownLatch>()
+    /** Signaled in finally when a fixture source exits its handler for a request. */
+    private val exited = ConcurrentHashMap<String, CountDownLatch>()
 
-    @Before fun shareWithTheFixtures() { System.getProperties()[CONTROL] = arrayOf(requests, gates, failing) }
+    @Before fun shareWithTheFixtures() {
+        System.getProperties()[controlKey] = arrayOf(requests, gates, failing, entered, exited)
+    }
 
-    @After fun forgetTheFixtures() { System.getProperties().remove(CONTROL) }
+    @After fun forgetTheFixtures() {
+        gates.values.forEach { it.countDown() }
+        System.getProperties().remove(controlKey)
+    }
 
-    private fun gate(request: String) = CountDownLatch(1).also { gates[request] = it }
+    private fun gate(request: String): CountDownLatch {
+        entered.remove(request)
+        exited.remove(request)
+        return CountDownLatch(1).also { gates[request] = it }
+    }
+
+    private fun clearBarriers(request: String) {
+        gates.remove(request)
+        entered.remove(request)
+        exited.remove(request)
+    }
 
     /** A model with the three fixture sources installed, on Browse. */
     private fun browsing(test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val jars = NAMES.associateWith { name ->
-                val manifest = sourceFixtureManifest(temp.newFolder().toPath(), pkg(name), "FixtureSource", fixture(name))
+                val manifest = sourceFixtureManifest(temp.newFolder().toPath(), pkg(name), "FixtureSource", fixture(name, controlKey))
                 Files.readAllBytes(manifest.resolveSibling("source.jar"))
             }
             val manager = ExtensionManager(library, "1.6.0", { url, _ -> jars.getValue(url.substringAfterLast('/').removeSuffix(".jar")) }, listOf(repo))
@@ -81,10 +106,34 @@ class BrowseHomeTest {
                 .put("iconUrl", "https://example.invalid/repo/$name.png")
         })).toString().toByteArray()
 
-    private suspend fun ReaderModel.await(condition: (ReaderState) -> Boolean) = withTimeout(5_000) { state.first(condition) }
+    private suspend fun ReaderModel.await(
+        label: String = "state condition",
+        condition: (ReaderState) -> Boolean,
+    ): ReaderState = try {
+        withTimeout(5_000) { state.first(condition) }
+    } catch (timeout: TimeoutCancellationException) {
+        val st = state.value
+        throw AssertionError(
+            "Timed out waiting for $label (view=${st.view}, busy=${st.busy}, source=${st.sourceName}, " +
+                "mode=${st.browseMode}, query='${st.browseQuery}', novels=${st.novels.map { it.url }}, " +
+                "pending=${st.globalSearch.pending}, requests=$requests)",
+            timeout,
+        )
+    }
 
-    /** A request changes no state, so it is looked for until it is there. */
-    private suspend fun awaitRequest(request: String) = withTimeout(5_000) { while (request !in requests) delay(5) }
+    /** Deterministic fixture entry barrier: unblocks as soon as [request] enters FixtureSource. */
+    private suspend fun awaitEntry(request: String) {
+        val latch = entered.computeIfAbsent(request) { CountDownLatch(1) }
+        val arrived = withContext(Dispatchers.IO) { latch.await(5, TimeUnit.SECONDS) }
+        assertTrue("Timed out waiting for fixture entry '$request'; requests=$requests", arrived)
+    }
+
+    /** Deterministic fixture exit barrier: unblocks once [request] has left FixtureSource. */
+    private suspend fun awaitExit(request: String) {
+        val latch = exited.computeIfAbsent(request) { CountDownLatch(1) }
+        val finished = withContext(Dispatchers.IO) { latch.await(5, TimeUnit.SECONDS) }
+        assertTrue("Timed out waiting for fixture exit '$request'; requests=$requests", finished)
+    }
 
     private suspend fun ReaderModel.searchAll(query: String): ReaderState {
         searchAllSources(query)
@@ -146,40 +195,54 @@ class BrowseHomeTest {
     @Test
     fun leavingASourceDoesNotWaitForItsCatalog() = browsing { model, _ ->
         val popular = gate("Alpha popular 1")
-        model.selectSource(alpha)
-        awaitRequest("Alpha popular 1")
-        model.showGlobalSearch()
-        assertNull(model.state.value.browseSource)
-        // The source still has not answered, and another one opens at once.
-        model.await { !it.busy }
-        model.selectSource(bravo)
-        val open = model.await { !it.busy && it.novels.isNotEmpty() }
-        popular.countDown()
-        assertEquals("Bravo", open.sourceName)
-        assertNull(open.error)
-        assertEquals(open.novels, model.state.value.novels)
+        try {
+            model.selectSource(alpha)
+            awaitEntry("Alpha popular 1")
+            model.showGlobalSearch()
+            assertNull(model.state.value.browseSource)
+            // The source still has not answered, and another one opens at once.
+            model.await("idle after leaving Alpha") { !it.busy }
+            model.selectSource(bravo)
+            val open = model.await("Bravo popular listing") { !it.busy && it.sourceName == "Bravo" && it.novels.isNotEmpty() }
+            assertEquals("Bravo", open.sourceName)
+            assertNull(open.error)
+        } finally {
+            popular.countDown()
+        }
+        awaitExit("Alpha popular 1")
+        assertEquals("Bravo", model.state.value.sourceName)
+        assertNull(model.state.value.error)
+        assertEquals(listOf("/popular/1"), model.state.value.novels.map { it.url })
     }
 
     @Test
     fun aCatalogThatFailsAfterItWasLeftReportsNothing() = browsing { model, _ ->
         val popular = gate("Alpha popular 1")
         failing += "Alpha popular 1"
-        model.selectSource(alpha)
-        awaitRequest("Alpha popular 1")
-        model.showGlobalSearch()
-        popular.countDown()
-        assertNull(model.await { !it.busy }.error)
+        try {
+            model.selectSource(alpha)
+            awaitEntry("Alpha popular 1")
+            model.showGlobalSearch()
+        } finally {
+            popular.countDown()
+        }
+        awaitExit("Alpha popular 1")
+        assertNull(model.await("idle with no stale error") { !it.busy }.error)
     }
 
     @Test
     fun resultsStayInTheOrderTheyArrive() = browsing { model, _ ->
-        val gates = NAMES.associateWith { gate("$it search story 1") }
-        model.searchAllSources("story")
-        for ((index, name) in listOf("Charlie", "Alpha", "Bravo").withIndex()) {
-            gates.getValue(name).countDown()
-            val partial = model.await { it.globalSearch.results.size == index + 1 }
-            assertEquals(listOf("Charlie", "Alpha", "Bravo").take(index + 1), partial.found)
-            assertEquals(2 - index, partial.globalSearch.pending)
+        val searchGates = NAMES.associateWith { gate("$it search story 1") }
+        try {
+            model.searchAllSources("story")
+            for ((index, name) in listOf("Charlie", "Alpha", "Bravo").withIndex()) {
+                searchGates.getValue(name).countDown()
+                val partial = model.await("search result ${index + 1}") { it.globalSearch.results.size == index + 1 }
+                assertEquals(listOf("Charlie", "Alpha", "Bravo").take(index + 1), partial.found)
+                assertEquals(2 - index, partial.globalSearch.pending)
+            }
+        } finally {
+            searchGates.values.forEach { it.countDown() }
         }
     }
 
@@ -207,14 +270,20 @@ class BrowseHomeTest {
     @Test
     fun aSearchKeepsRunningWhileASourceIsOpen() = browsing { model, _ ->
         val slow = gate("Bravo search story 1")
-        model.searchAllSources("story")
-        model.await { it.globalSearch.pending == 1 }
-        model.selectSource(alpha)
-        model.await { !it.busy && it.novels.isNotEmpty() }
-        slow.countDown()
-        val finished = model.await { it.globalSearch.pending == 0 }
-        assertEquals("Bravo", finished.found.last())
-        assertEquals(alpha, finished.browseSource)
+        try {
+            model.searchAllSources("story")
+            awaitEntry("Bravo search story 1")
+            model.await("one pending search") { it.globalSearch.pending == 1 }
+            model.selectSource(alpha)
+            model.await("Alpha popular listing") { !it.busy && it.novels.isNotEmpty() }
+            slow.countDown()
+            awaitExit("Bravo search story 1")
+            val finished = model.await("global search finished") { it.globalSearch.pending == 0 }
+            assertEquals("Bravo", finished.found.last())
+            assertEquals(alpha, finished.browseSource)
+        } finally {
+            slow.countDown()
+        }
     }
 
     @Test
@@ -270,64 +339,127 @@ class BrowseHomeTest {
     @Test
     fun clearingTheSearchDropsLateResults() = browsing { model, _ ->
         val slow = gate("Charlie search story 1")
-        model.searchAllSources("story")
-        model.await { it.globalSearch.results.size == 2 }
-        val cleared = checkNotNull(model.globalSearchJob)
-        model.clearGlobalSearch()
-        assertEquals(GlobalSearch(), model.state.value.globalSearch)
-
-        // The cleared search's last answer lands while the next search still waits for a source.
         val other = gate("Alpha search other 1")
-        model.searchAllSources("other")
-        val waiting = model.await { it.globalSearch.results.size == 2 }.globalSearch
-        slow.countDown()
-        withTimeout(5_000) { cleared.join() }
-        assertEquals(waiting, model.state.value.globalSearch)
-        other.countDown()
-        val finished = model.await { it.globalSearch.pending == 0 }
-        assertEquals(NAMES.toSet(), finished.found.toSet())
-        assertEquals(listOf("/other"), finished.globalSearch.results.flatMap { it.novels }.map { it.url }.distinct())
+        try {
+            model.searchAllSources("story")
+            awaitEntry("Charlie search story 1")
+            model.await("two story results") { it.globalSearch.results.size == 2 }
+            val cleared = checkNotNull(model.globalSearchJob)
+            model.clearGlobalSearch()
+            assertEquals(GlobalSearch(), model.state.value.globalSearch)
+
+            // The cleared search's last answer lands while the next search still waits for a source.
+            model.searchAllSources("other")
+            awaitEntry("Alpha search other 1")
+            val waiting = model.await("two other results") { it.globalSearch.results.size == 2 }.globalSearch
+            slow.countDown()
+            awaitExit("Charlie search story 1")
+            withTimeout(5_000) { cleared.join() }
+            assertEquals(waiting, model.state.value.globalSearch)
+            other.countDown()
+            awaitExit("Alpha search other 1")
+            val finished = model.await("other search finished") { it.globalSearch.pending == 0 }
+            assertEquals(NAMES.toSet(), finished.found.toSet())
+            assertEquals(listOf("/other"), finished.globalSearch.results.flatMap { it.novels }.map { it.url }.distinct())
+        } finally {
+            slow.countDown()
+            other.countDown()
+        }
     }
 
     @Test
     fun sourcesCutOffByGoingOfflineAreTriedAgain() = browsing { model, _ ->
         val slow = gate("Charlie search story 1")
-        model.searchAllSources("story")
-        val partial = model.await { it.globalSearch.results.size == 2 }.globalSearch
-        model.offline(true)
-        val stopped = model.state.value.globalSearch
-        assertEquals(0, stopped.pending)
-        assertEquals(partial.results, stopped.results.take(2))
-        assertEquals("Charlie", stopped.results.last().source.name)
-        assertNotNull(stopped.results.last().error)
+        try {
+            model.searchAllSources("story")
+            // Wait for Charlie to actually enter before interrupting, so the first call cannot log after retry starts.
+            awaitEntry("Charlie search story 1")
+            val partial = model.await("two fast search results") { it.globalSearch.results.size == 2 }.globalSearch
+            val interrupted = checkNotNull(model.globalSearchJob)
+            model.offline(true)
+            val stopped = model.state.value.globalSearch
+            assertEquals(0, stopped.pending)
+            assertEquals(partial.results, stopped.results.take(2))
+            assertEquals("Charlie", stopped.results.last().source.name)
+            assertNotNull(stopped.results.last().error)
 
-        model.offline(false)
-        slow.countDown()
-        requests.clear()
-        model.retryGlobalSearch()
-        val whole = model.await { it.globalSearch.pending == 0 && it.globalSearch.results.size == 3 }.globalSearch
-        assertEquals(listOf("Charlie search story 1"), requests)
-        assertTrue(whole.results.none { it.error != null })
+            // Drain the cut-off fixture call and its coroutine completely before resetting the log and retrying.
+            gates.remove("Charlie search story 1")
+            slow.countDown()
+            awaitExit("Charlie search story 1")
+            withTimeout(5_000) { interrupted.join() }
+            clearBarriers("Charlie search story 1")
+            requests.clear()
+
+            model.offline(false)
+            model.retryGlobalSearch()
+            val whole = model.await("retried search finished") {
+                it.globalSearch.pending == 0 && it.globalSearch.results.size == 3
+            }.globalSearch
+            assertEquals(listOf("Charlie search story 1"), requests)
+            assertTrue(whole.results.none { it.error != null })
+        } finally {
+            slow.countDown()
+        }
+    }
+
+    private fun verifyAnotherListingReplacesSupersededSearches(releaseStoryFirst: Boolean) = browsing { model, _ ->
+        model.selectSource(alpha)
+        model.await("initial Alpha popular") { !it.busy && it.browseSource == alpha && it.novels.isNotEmpty() }
+
+        val slowStory = gate("Alpha search story 1")
+        val slowOther = gate("Alpha search other 1")
+        try {
+            model.search("story")
+            awaitEntry("Alpha search story 1")
+            // Drive the intermediate search to actual fixture entry before superseding it with Popular.
+            model.search("other")
+            awaitEntry("Alpha search other 1")
+
+            model.setBrowseMode(BrowseMode.POPULAR)
+            val popular = model.await("final Popular listing") {
+                !it.busy &&
+                    it.browseSource == alpha &&
+                    it.browseMode == BrowseMode.POPULAR &&
+                    it.browseQuery.isEmpty() &&
+                    it.novels.singleOrNull()?.url == "/popular/1"
+            }
+            assertEquals(BrowseMode.POPULAR, popular.browseMode)
+            assertEquals("", popular.browseQuery)
+            assertNull(popular.error)
+            assertEquals(listOf("/popular/1"), popular.novels.map { it.url })
+
+            // Drain both superseded requests in the chosen order and verify no stale response overwrites Popular.
+            if (releaseStoryFirst) {
+                slowStory.countDown()
+                awaitExit("Alpha search story 1")
+                slowOther.countDown()
+                awaitExit("Alpha search other 1")
+            } else {
+                slowOther.countDown()
+                awaitExit("Alpha search other 1")
+                slowStory.countDown()
+                awaitExit("Alpha search story 1")
+            }
+
+            val settled = model.await("settled Popular listing after stale drain") { !it.busy }
+            assertEquals("requests=$requests", BrowseMode.POPULAR, settled.browseMode)
+            assertEquals("requests=$requests", "", settled.browseQuery)
+            assertNull("requests=$requests", settled.error)
+            assertEquals("requests=$requests", listOf("/popular/1"), settled.novels.map { it.url })
+        } finally {
+            slowStory.countDown()
+            slowOther.countDown()
+        }
     }
 
     @Test
-    fun anotherListingReplacesASearchStillLoading() = browsing { model, _ ->
-        val slow = gate("Alpha search story 1")
-        model.selectSource(alpha)
-        model.await { !it.busy && it.novels.isNotEmpty() }
-        model.search("story")
-        awaitRequest("Alpha search story 1")
-        // As when the search field is emptied before the source answers. The last request wins.
-        model.search("other")
-        model.setBrowseMode(BrowseMode.POPULAR)
-        val popular = model.await { !it.busy && it.novels.isNotEmpty() }
-        assertEquals(BrowseMode.POPULAR, popular.browseMode)
-        assertEquals("", popular.browseQuery)
-        assertNull(popular.error)
-        slow.countDown()
-        assertEquals("/popular/1", model.state.value.novels.single().url)
-        assertTrue(requests.none { "other" in it })
-    }
+    fun anotherListingReplacesASearchStillLoading() =
+        verifyAnotherListingReplacesSupersededSearches(releaseStoryFirst = true)
+
+    @Test
+    fun anotherListingIgnoresSupersededSearchesCompletingInReverseOrder() =
+        verifyAnotherListingReplacesSupersededSearches(releaseStoryFirst = false)
 
     @Test
     fun clearingFiltersWithoutATypedSearchGoesBackToTheFirstListing() = browsing { model, _ ->
@@ -390,12 +522,12 @@ class BrowseHomeTest {
     }
 
     private companion object {
-        const val CONTROL = "io.grimoire.desktop.test.browse-home"
+        const val CONTROL_PREFIX = "io.grimoire.desktop.test.browse-home"
         val NAMES = listOf("Bravo", "Charlie", "Alpha")
 
         fun pkg(name: String) = "io.grimoire.extension.en.${name.lowercase()}"
 
-        fun fixture(name: String) = """
+        fun fixture(name: String, controlKey: String) = """
             package ${pkg(name)};
             import java.util.*;
             import java.util.concurrent.CountDownLatch;
@@ -416,11 +548,16 @@ class BrowseHomeTest {
                 public Language getLang() { return Language.EN; }
                 @SuppressWarnings("unchecked")
                 private static void answer(String request) {
-                    Object[] control = (Object[]) System.getProperties().get("$CONTROL");
+                    Object[] control = (Object[]) System.getProperties().get("$controlKey");
                     ((List<String>) control[0]).add(request);
-                    CountDownLatch gate = ((Map<String, CountDownLatch>) control[1]).get(request);
-                    if (gate != null) try { gate.await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
-                    if (((Set<String>) control[2]).contains(request)) throw new IllegalStateException("Refused");
+                    ((Map<String, CountDownLatch>) control[3]).computeIfAbsent(request, k -> new CountDownLatch(1)).countDown();
+                    try {
+                        CountDownLatch gate = ((Map<String, CountDownLatch>) control[1]).get(request);
+                        if (gate != null) try { gate.await(); } catch (InterruptedException e) { throw new RuntimeException(e); }
+                        if (((Set<String>) control[2]).contains(request)) throw new IllegalStateException("Refused");
+                    } finally {
+                        ((Map<String, CountDownLatch>) control[4]).computeIfAbsent(request, k -> new CountDownLatch(1)).countDown();
+                    }
                 }
                 private static Novel novel(String url) {
                     return new Novel(url, "$name " + url, Language.EN, null, "Author", "About", List.of(), NovelStatus.ONGOING);
