@@ -350,6 +350,65 @@ class SourceCookiesTest {
         store.close()
     }
 
+    private fun coverRequest(base: String, target: String) = Request.Builder()
+        .url("$base/cover?url=${java.net.URLEncoder.encode(target, "UTF-8")}").build()
+
+    @Test
+    fun coversUseEachHopsOriginWithoutCookiesAndAcceptBinaryParameters() {
+        val store = openStore()
+        store.setCookie(url("/"), "sid=1; Path=/")
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true), DesktopHttpPlatform(AtomicBoolean(true), store).cookieJar)
+        val base = proxy.start()
+        try {
+            MockWebServer().use { other ->
+                other.enqueue(MockResponse().setHeader("Content-Type", "application/octet-stream; charset=binary").setBody("image"))
+                server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", other.url("/image?size=1"))
+                    .setHeader("Set-Cookie", "extra=1; Path=/"))
+                OkHttpClient().newCall(coverRequest(base, url("/original?q=1").toString())).execute().use {
+                    assertEquals(200, it.code)
+                    assertEquals("image", it.body!!.string())
+                }
+                for ((request, origin) in listOf(server.takeRequest() to url("/"), other.takeRequest() to other.url("/"))) {
+                    assertEquals(origin.toString(), request.getHeader("Referer"))
+                    assertNull(request.getHeader("Cookie"))
+                }
+            }
+        } finally {
+            proxy.stop()
+            store.close()
+        }
+    }
+
+    @Test
+    fun unrelatedCoversInTheSameFormerStripeFetchConcurrently() {
+        val targets = (0..32).map { url("/$it").toString() }
+        val pair = targets.groupBy { target ->
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(target.toByteArray())
+            digest.joinToString("") { "%02x".format(it) }.hashCode() and 31
+        }.values.first { it.size > 1 }
+        val started = java.util.concurrent.CountDownLatch(2)
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                started.countDown()
+                if (!started.await(5, TimeUnit.SECONDS)) return MockResponse().setResponseCode(504)
+                return MockResponse().setHeader("Content-Type", "image/png").setBody("image")
+            }
+        }
+        val proxy = CoverProxyServer(temp.newFolder().toPath(), AtomicBoolean(true))
+        val base = proxy.start()
+        val client = OkHttpClient()
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            val results = pair.take(2).map { target ->
+                pool.submit<Int> { client.newCall(coverRequest(base, target)).execute().use { it.code } }
+            }
+            assertEquals(listOf(200, 200), results.map { it.get(10, TimeUnit.SECONDS) })
+        } finally {
+            pool.shutdownNow()
+            proxy.stop()
+        }
+    }
+
     @Test
     fun onlyTheEngineImageCacheSendsSourceCookies() = kotlinx.coroutines.runBlocking {
         val store = openStore()

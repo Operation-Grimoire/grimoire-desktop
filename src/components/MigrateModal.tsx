@@ -149,7 +149,7 @@ export function MigrateModal({
     const dialog = element.closest<HTMLElement>('[role="dialog"]');
     const target = chosen || !left.id ? null : dialog?.querySelector<HTMLElement>(`[data-match="${CSS.escape(left.id)}"]`);
     (target ?? dialog)?.focus({ preventScroll: true });
-  }, [chosen]);
+  }, [chosen, settingsOpen]);
 
   const choose = (match: MigrationMatch) => {
     leftMatches.current = { top: scroller.current?.scrollTop ?? 0, id: `${match.sourceId} ${match.novel.url}` };
@@ -157,7 +157,7 @@ export function MigrateModal({
     loadPreview(match);
   };
   const openSettings = (sourceId: string) => {
-    leftMatches.current = { top: scroller.current?.scrollTop ?? 0, id: null };
+    if (!chosen) leftMatches.current = { top: scroller.current?.scrollTop ?? 0, id: null };
     void rpc("openSourceSettings", { sourceId }).catch(() => {});
   };
   const back = () => {
@@ -270,6 +270,7 @@ export function MigrateModal({
           onOptions={setOptions}
           onVerify={() => verify(chosen.sourceId, chosen.sourceName, failure!, reload)}
           onSignIn={login ? () => visit(chosen.sourceId, login, reload) : undefined}
+          onSettings={target?.configurable ? () => openSettings(chosen.sourceId) : undefined}
           onRetry={reload}
         />
       </ModalDialog>

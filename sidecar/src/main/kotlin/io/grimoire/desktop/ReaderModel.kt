@@ -1412,7 +1412,7 @@ class ReaderModel(
             // A whole-book source lists its chapters once the book is downloaded, which the reader asks for
             // (Load chapters): a download may be large or count against the user's quota at the source.
             adoptListingKey(key, details.url)
-            val book = library.rememberSourceBook(key, details.copy(url = key.url))
+            val book = library.rememberSourceBook(key, mergeNovelMetadata(novel, details).copy(url = key.url))
             publishView { it.leaveBook(View.BOOK).copy(book = book, bookOrigin = origin) }
             return
         }
@@ -2229,9 +2229,18 @@ class ReaderModel(
      */
     private suspend fun downloadSourceEpub(key: NovelKey, source: EpubSource): SavedBook {
         val stored = library.book(key) ?: error("This novel is no longer available")
-        // Asked for with the source's own details, under the URL they give, as Android asks; the book stays
-        // keyed by its listing URL.
-        val bytes = source.getEpub(chapterListNovel(stored.novel, source.getNovelDetails(stored.novel)))
+        // LibGen listings already identify the file. Other sources can resolve a different
+        // download URL in details, so don't try a potentially quota-consuming download twice.
+        val novel = stored.novel
+        val listing = novel.url.substringBefore('#')
+        val download = if (listing.substringBefore('?').endsWith("/edition.php") &&
+            Regex("[?&]md5=[a-fA-F0-9]{32}(&|$)").containsMatchIn(listing)
+        ) {
+            novel
+        } else {
+            chapterListNovel(novel, source.getNovelDetails(novel))
+        }
+        val bytes = source.getEpub(download)
         val (epub, chapters) = withContext(Dispatchers.IO) { parseSourceEpub(bytes, key.url, stored.effectiveNovel().title) }
         return library.storeSourceEpub(key, epub, chapters, System.currentTimeMillis())
             ?: error("This novel is no longer available")

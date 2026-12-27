@@ -9,6 +9,7 @@ import { formatCount } from "../utils/format";
 import { useI18n } from "../i18n";
 import { CoverImage } from "./CoverImage";
 import { FailureAction, failureText, SourceName } from "./MigrateMatches";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 
@@ -87,6 +88,7 @@ export function MigrateComparison({
   onOptions,
   onVerify,
   onSignIn,
+  onSettings,
   onRetry,
 }: {
   book: SavedBook;
@@ -111,6 +113,7 @@ export function MigrateComparison({
   onOptions: (options: MigrateOptions) => void;
   onVerify: () => void;
   onSignIn?: () => void;
+  onSettings?: () => void;
   onRetry: () => void;
 }) {
   const { t, lang } = useI18n();
@@ -208,12 +211,17 @@ export function MigrateComparison({
       </table>
 
       {failure && (
-        <div role="alert" className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
+        <div role="alert" className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1 basis-64 wrap-anywhere">
             <div className="text-body font-medium text-foreground">{t(unknown ? "migrate.downloadFailed" : "migrate.loadFailed")}</div>
             <div dir="auto" className="text-meta text-muted-foreground">{failureText(t, failure, visited)}</div>
           </div>
-          <FailureAction failure={failure} busy={false} verifying={verifying} visited={visited} offline={offline} onVerify={onVerify} onSignIn={onSignIn} onRetry={onRetry} />
+          <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+            {onSettings && failure.kind !== "BROWSER_CHECK" && (
+              <Button variant="ghost" onClick={onSettings}>{t("browse.sourceSettings")}</Button>
+            )}
+            <FailureAction failure={failure} busy={false} verifying={verifying} visited={visited} offline={offline} onVerify={onVerify} onSignIn={onSignIn} onRetry={onRetry} />
+          </div>
         </div>
       )}
 
