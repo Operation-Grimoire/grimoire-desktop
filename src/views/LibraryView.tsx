@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CheckSquare,
@@ -61,7 +61,10 @@ import { useToast } from "../components/Toast";
 import { useLibraryRemoval } from "../components/useLibraryRemoval";
 import { removalBook } from "../utils/libraryRemoval";
 import { formatCount } from "../utils/format";
-import { useScrollMemory } from "../utils/scrollMemory";
+import { VirtualRows } from "./VirtualRows";
+import { useScrollContainer } from "../utils/scrollMemory";
+import { COLUMN_GAP, GRID_GAP, libraryLayout, libraryRows } from "../utils/virtualRows";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CARD_SIZE_MIN_PX, useDesktopPrefs, type CardSizePreset, type DesktopPrefs } from "../utils/desktopPrefs";
 import {
   LIBRARY_SORTS,
@@ -77,6 +80,7 @@ import {
   progressOf,
   ratingRangeActive,
   savedTriState,
+  savedSourceIds,
   statusState,
   unreadOf,
   type LibrarySort,
@@ -158,7 +162,7 @@ function readLibraryView() {
       statusInclude: Array.isArray(saved.statusInclude) ? statusList(saved.statusInclude) : statusList([saved.statusFilter]),
       statusExclude: statusList(saved.statusExclude),
       typeFilter: LIBRARY_TYPES.find((value) => value === saved.typeFilter) ?? "ALL",
-      sourceFilter: typeof saved.sourceFilter === "string" ? saved.sourceFilter : "ALL",
+      sourceIds: savedSourceIds(saved),
       ratingMin: ratingStep(saved.ratingMin) ?? ratingStep(saved.minRating) ?? RATING_MIN,
       ratingMax: ratingStep(saved.ratingMax) ?? RATING_MAX,
       viewMode: saved.viewMode === "LIST" ? "LIST" as const : "GRID" as const,
@@ -191,7 +195,7 @@ export function LibraryView({
   );
   const { showToast } = useToast();
   const [desktopPrefs, updateDesktopPrefs] = useDesktopPrefs();
-  const scrollRef = useScrollMemory("library");
+  const { scrollRef, scroller } = useScrollContainer("library");
   const [query, setQuery] = useState("");
   const [savedView] = useState(readLibraryView);
   const [activeCategory, setActiveCategory] = useState<LibraryTab>(savedView?.category ?? "ALL");
@@ -205,7 +209,7 @@ export function LibraryView({
   const [statusInclude, setStatusInclude] = useState<string[]>(savedView?.statusInclude ?? []);
   const [statusExclude, setStatusExclude] = useState<string[]>(savedView?.statusExclude ?? []);
   const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>(savedView?.typeFilter ?? "ALL");
-  const [sourceFilter, setSourceFilter] = useState<string>(savedView?.sourceFilter ?? "ALL");
+  const [sourceIds, setSourceIds] = useState<string[]>(savedView?.sourceIds ?? []);
   const [ratingMin, setRatingMin] = useState<number>(Math.min(savedView?.ratingMin ?? RATING_MIN, savedView?.ratingMax ?? RATING_MAX));
   const [ratingMax, setRatingMax] = useState<number>(savedView?.ratingMax ?? RATING_MAX);
   const [viewMode, setViewMode] = useState<"GRID" | "LIST">(savedView?.viewMode ?? "GRID");
@@ -341,7 +345,7 @@ export function LibraryView({
         statusInclude,
         statusExclude,
         typeFilter,
-        sourceFilter,
+        sourceIds,
         ratingMin,
         ratingMax,
         viewMode,
@@ -361,7 +365,7 @@ export function LibraryView({
     statusInclude,
     statusExclude,
     typeFilter,
-    sourceFilter,
+    sourceIds,
     ratingMin,
     ratingMax,
     viewMode,
@@ -387,7 +391,7 @@ export function LibraryView({
     (adult !== "ANY" ? 1 : 0) +
     (statusInclude.length + statusExclude.length > 0 ? 1 : 0) +
     (typeFilter !== "ALL" ? 1 : 0) +
-    (sourceFilter !== "ALL" ? 1 : 0) +
+    (sourceIds.length > 0 ? 1 : 0) +
     (ratingRangeActive(ratingMin, ratingMax) ? 1 : 0);
 
   const hiddenCategories = useMemo(() => new Set(state.categories.filter((c) => c.isHidden).map((c) => c.id)), [state.categories]);
@@ -414,7 +418,7 @@ export function LibraryView({
         statusInclude,
         statusExclude,
         type: typeFilter,
-        source: sourceFilter,
+        sourceIds,
         ratingMin,
         ratingMax,
         adult,
@@ -437,7 +441,7 @@ export function LibraryView({
       statusInclude,
       statusExclude,
       typeFilter,
-      sourceFilter,
+      sourceIds,
       ratingMin,
       ratingMax,
       adult,
@@ -489,7 +493,7 @@ export function LibraryView({
     setStatusInclude([]);
     setStatusExclude([]);
     setTypeFilter("ALL");
-    setSourceFilter("ALL");
+    setSourceIds([]);
     setRatingMin(RATING_MIN);
     setRatingMax(RATING_MAX);
   };
@@ -782,19 +786,8 @@ export function LibraryView({
                         </div>
                       </FilterSection>
 
-                      {librarySources.length > 1 && (
-                        <FilterSection title={t("library.source")}>
-                          <OptionSelect
-                            label={t("library.source")}
-                            value={sourceFilter}
-                            onChange={setSourceFilter}
-                            className="w-full max-w-none"
-                            options={[
-                              { value: "ALL", label: t("library.allSources") },
-                              ...librarySources.map((src) => ({ value: src.id, label: src.name })),
-                            ]}
-                          />
-                        </FilterSection>
+                      {(librarySources.length > 1 || sourceIds.length > 0) && (
+                        <SourceFilter sources={librarySources} selected={sourceIds} onChange={setSourceIds} />
                       )}
                     </div>
                   </PopoverContent>
@@ -1009,17 +1002,16 @@ export function LibraryView({
               clearFilters();
             }}
           />
-        ) : viewMode === "GRID" ? (
-          <div
-            className="grid gap-x-4 gap-y-6"
-            style={{
-              gridTemplateColumns: `repeat(auto-fill, minmax(${CARD_SIZE_MIN_PX[desktopPrefs.cardSize].px}px, 1fr))`,
-            }}
+        ) : (
+          <LibraryRows
+            scroller={scroller}
+            books={filtered}
+            minCardWidth={viewMode === "GRID" ? CARD_SIZE_MIN_PX[desktopPrefs.cardSize].px : null}
           >
-            {filtered.map((book) => {
+            {(book) => {
               const key = bookKey(book);
               const isSelected = selectMode && selectedBookKeys.has(key);
-              return (
+              return viewMode === "GRID" ? (
                 <CoverCard
                   key={key}
                   title={book.novel.title}
@@ -1043,14 +1035,7 @@ export function LibraryView({
                     setContextMenu({ x: e.clientX, y: e.clientY, book });
                   }}
                 />
-              );
-            })}
-          </div>
-        ) : (
-          <div className="@container/list -mx-3 flex flex-col divide-y divide-border/60">
-            {filtered.map((book) => {
-              const key = bookKey(book);
-              return (
+              ) : (
                 <LibraryListRow
                   key={key}
                   book={book}
@@ -1060,7 +1045,7 @@ export function LibraryView({
                   format={formatBadge(book)}
                   cloudOnly={cloudOnly(book)}
                   selectable={selectMode}
-                  selected={selectMode && selectedBookKeys.has(key)}
+                  selected={isSelected}
                   onClick={() => (selectMode ? toggleBookSelected(book) : openBook(book))}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -1068,8 +1053,8 @@ export function LibraryView({
                   }}
                 />
               );
-            })}
-          </div>
+            }}
+          </LibraryRows>
         )}
       </div>
 
@@ -1413,6 +1398,56 @@ export function LibraryView({
   );
 }
 
+function LibraryRows({
+  scroller, books, minCardWidth, children,
+}: {
+  scroller: HTMLElement | null;
+  books: SavedBook[];
+  minCardWidth: number | null;
+  children: (book: SavedBook) => ReactNode;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(960);
+  useLayoutEffect(() => {
+    const node = container.current!;
+    setWidth(node.getBoundingClientRect().width);
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const grid = minCardWidth !== null;
+  const { columns, height } = libraryLayout(width, minCardWidth);
+  const rows = useMemo(() => libraryRows(books, columns).map((items) => ({
+    key: `${columns}:${height}:${bookKey(items[0])}`, items, height,
+  })), [books, columns, height]);
+
+  return (
+    <div ref={container}>
+      <VirtualRows
+        scroller={scroller}
+        rows={rows}
+        cacheKey="library"
+        gap={grid ? GRID_GAP : 0}
+        overscan={grid ? 3 : 8}
+      >
+        {({ items }, index) => grid ? (
+          <div
+            className="grid"
+            style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: COLUMN_GAP }}
+          >
+            {items.map(children)}
+          </div>
+        ) : (
+          <div className={cn("@container/list -mx-3 flex flex-col", index < rows.length - 1 && "border-b border-border/60")}>
+            {children(items[0])}
+          </div>
+        )}
+      </VirtualRows>
+    </div>
+  );
+}
+
 /**
  * One book as a list row. Every stat has a fixed-width column that stays in place when it is empty, so the same
  * fact lines up in every row. A narrow list drops whole columns, to leave the title room.
@@ -1580,6 +1615,52 @@ function RatingSelect({ label, value, onChange }: { label: string; value: number
       className="w-[84px] tabular-nums"
       options={RATING_STEPS.map((step) => ({ value: String(step), label: `${step.toLocaleString(lang)} ★` }))}
     />
+  );
+}
+
+function SourceFilter({
+  sources, selected, onChange,
+}: {
+  sources: { id: string; name: string }[];
+  selected: string[];
+  onChange: (ids: string[]) => void;
+}) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const searchable = sources.length > 8;
+  const search = searchable ? query.trim().toLowerCase() : "";
+  const visible = sources.filter(({ name }) => name.toLowerCase().includes(search));
+
+  return (
+    <section className="flex flex-col gap-1.5" aria-label={t("stats.sources")}>
+      <div className="flex items-center gap-2 text-meta font-medium">
+        {selected.length === 0 ? t("library.allSources") : t("migrate.sourceCount", { count: selected.length })}
+        <button
+          type="button"
+          className="ms-auto text-accent hover:underline disabled:invisible"
+          disabled={!selected.length}
+          onClick={() => {
+            onChange([]);
+            setQuery("");
+          }}
+        >
+          {t("common.clear")}
+        </button>
+      </div>
+      {searchable && <SearchPill value={query} onChange={setQuery} placeholder={t("browse.searchInstalled")} />}
+      <div className="max-h-32 overflow-y-auto">
+        {visible.map(({ id, name }) => (
+          <label key={id} className="flex h-8 items-center gap-2 rounded-control px-2 text-body hover:bg-highlight">
+            <Checkbox
+              checked={selected.includes(id)}
+              onCheckedChange={(checked) => onChange(checked ? [...selected, id] : selected.filter((value) => value !== id))}
+            />
+            <span className="truncate" title={name}>{name}</span>
+          </label>
+        ))}
+        {visible.length === 0 && <p className="py-2 text-meta text-muted-foreground">{t("browse.noResults")}</p>}
+      </div>
+    </section>
   );
 }
 

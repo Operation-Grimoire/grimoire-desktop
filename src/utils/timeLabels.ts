@@ -1,12 +1,25 @@
 import { currentLang, t } from "../i18n/runtime.ts";
 
-/** "Today", "Yesterday", else a short date, in the UI language. `today` and `yesterday` are local midnights. */
-export function dayLabel(millis: number, today: number, yesterday: number): string {
-  const d = new Date(millis);
-  d.setHours(0, 0, 0, 0);
-  if (d.getTime() === today) return t("common.today");
-  if (d.getTime() === yesterday) return t("common.yesterday");
-  return d.toLocaleDateString(currentLang(), { month: "short", day: "numeric", year: "numeric" });
+/** One localized label per local midnight, even in a feed with thousands of chapters. */
+export function createDayLabel(lang: string) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const labels = new Map([
+    [today.getTime(), t("common.today")],
+    [yesterday.getTime(), t("common.yesterday")],
+  ]);
+  const format = new Intl.DateTimeFormat(lang, { month: "short", day: "numeric", year: "numeric" });
+  return (millis: number) => {
+    const day = new Date(millis).setHours(0, 0, 0, 0);
+    let label = labels.get(day);
+    if (label === undefined) {
+      label = format.format(day);
+      labels.set(day, label);
+    }
+    return label;
+  };
 }
 
 /** "just now", "5 min ago", "3 h ago", else a short date, in the UI language. */

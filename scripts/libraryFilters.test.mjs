@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bookType, cycleStatus, filterLibrary, inLibraryTab, nextTriState, savedTriState, statusState, totalOf, unreadOf } from "../src/utils/libraryFilters.ts";
+import { bookType, cycleStatus, filterLibrary, inLibraryTab, nextTriState, savedSourceIds, savedTriState, statusState, totalOf, unreadOf } from "../src/utils/libraryFilters.ts";
 
 let n = 0;
 const book = (patch = {}) => ({
@@ -33,7 +33,7 @@ const defaults = {
   statusInclude: [],
   statusExclude: [],
   type: "ALL",
-  source: "ALL",
+  sourceIds: [],
   ratingMin: 1,
   ratingMax: 10,
   adult: "ANY",
@@ -153,4 +153,42 @@ test("tri-state filters cycle, and older saves keep their meaning", () => {
   assert.equal(savedTriState("EXCLUDE", "INCLUDE"), "EXCLUDE");
   assert.equal(savedTriState(undefined, "INCLUDE"), "INCLUDE");
   assert.equal(savedTriState("bogus"), "ANY");
+});
+
+test("source selections migrate without rounding, reviving a cleared filter or accepting malformed IDs", () => {
+  const id = "9223372036854775807";
+  for (const saved of [{}, { sourceFilter: "ALL" }, { sourceId: null }, { sourceFilter: 42 }, { sourceIds: [], sourceFilter: id }]) {
+    assert.deepEqual(savedSourceIds(saved), []);
+  }
+  assert.deepEqual(savedSourceIds({ sourceId: id }), [id]);
+  assert.deepEqual(savedSourceIds({ sourceFilter: "0" }), ["0"]);
+  assert.deepEqual(savedSourceIds({ sourceFilter: id }), [id]);
+  assert.deepEqual(savedSourceIds({ sourceIds: ["0", id, id, "ALL", "", null, 7], sourceFilter: "8" }), ["0", id]);
+});
+
+test("sources form a union, including local books and distinct 64-bit IDs at the same URL", () => {
+  const a = book({ sourceId: "9223372036854775806", novelUrl: "/same" });
+  const b = book({ sourceId: "9223372036854775807", novelUrl: "/same" });
+  const local = book({ sourceId: "0" });
+  const filter = (sourceIds) => new Set(filterLibrary([a, b, local], { ...defaults, sourceIds }));
+  assert.deepEqual(filter([]), new Set([a, b, local]));
+  assert.deepEqual(filter([b.sourceId, "0"]), new Set([b, local]));
+  assert.deepEqual(filter([a.sourceId]), new Set([a]));
+  assert.deepEqual(filter(["missing"]), new Set());
+});
+
+test("sources intersect category, hidden shelves, status, rating, unread and title or author search", () => {
+  const match = { categoryId: 4, userRating: 8, novel: { title: "Wind", author: "A. Gale", status: "ONGOING" } };
+  const a = book(match);
+  const b = book({ ...match, sourceId: "8", novel: { ...match.novel, title: "Gale", author: null } });
+  const all = [a, b, ...[
+    { categoryId: 5 }, { userRating: 7 }, { userRating: null }, { unreadCount: 0 }, { sourceId: "9" },
+    { novel: { title: "Gale", status: "COMPLETED" } }, { novel: { title: "North", status: "ONGOING" } },
+  ].map((patch) => book({ ...match, ...patch }))];
+  const options = {
+    ...defaults, tab: 4, sourceIds: ["7", "8"], query: " GALE ", ratingMin: 8, unreadOnly: true, statusInclude: ["ONGOING"],
+  };
+  assert.deepEqual(filterLibrary(all, options), [b, a]);
+  assert.deepEqual(filterLibrary(all, { ...options, tab: "ALL", hiddenCategoryIds: new Set([5]) }), [b, a]);
+  assert.deepEqual(filterLibrary(all, { ...options, statusExclude: ["ONGOING"] }), []);
 });

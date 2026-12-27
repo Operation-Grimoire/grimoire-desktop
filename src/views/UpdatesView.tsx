@@ -13,7 +13,8 @@ import { CoverThumb } from "../components/CoverThumb";
 import { FilterChip } from "../components/FilterChip";
 import { PageToolbar } from "../components/PageToolbar";
 import { pageColumn, pageScroll, textAction } from "../components/page";
-import { useScrollMemory } from "../utils/scrollMemory";
+import { VirtualRows } from "./VirtualRows";
+import { useScrollContainer } from "../utils/scrollMemory";
 import { formatCount } from "../utils/format";
 import {
   filterUpdateEntries,
@@ -21,9 +22,10 @@ import {
   markableUnreadIds,
   resolveSubscribedFilter,
   subscribedNovelKeys,
+  updateRows,
   type NovelUpdateGroup,
 } from "../utils/updateFilters";
-import { dayLabel, relativeTime } from "../utils/timeLabels";
+import { createDayLabel, relativeTime } from "../utils/timeLabels";
 import { useI18n } from "../i18n";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,7 +50,8 @@ export function UpdatesView({
 }) {
   const { t, lang } = useI18n();
   const [tab, setTab] = useState<Tab>("UPDATES");
-  const scrollRef = useScrollMemory(`updates:${tab}`);
+  const { scrollRef, scroller } = useScrollContainer(`updates:${tab}`);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmClearIssues, setConfirmClearIssues] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -79,15 +82,15 @@ export function UpdatesView({
   );
 
   // Day → novel groups, computed after Unread and Notifications filters.
-  const days = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const yesterday = new Date(today);
-    yesterday.setDate(today.getDate() - 1);
-    const todayMs = today.getTime();
-    const yesterdayMs = yesterday.getTime();
-    return groupUpdatesByDay(visible, (foundAt) => dayLabel(foundAt, todayMs, yesterdayMs));
-  }, [visible, lang]);
+  const days = useMemo(() => groupUpdatesByDay(visible, createDayLabel(lang)), [visible, lang]);
+  const rows = useMemo(() => updateRows(days, expanded), [days, expanded]);
+  const toggleGroup = (key: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  };
 
   // Mark-all only acts on unlocked unread entries currently shown by the active filters.
   const unreadIds = useMemo(() => markableUnreadIds(visible), [visible]);
@@ -221,27 +224,44 @@ export function UpdatesView({
                 }
               />
             ) : (
-              <div className="flex flex-col gap-6">
-                {days.map((day) => (
-                  <section key={day.label}>
-                    <h2 className="mb-2 text-title font-semibold text-foreground">{day.label}</h2>
-                    <div className="flex flex-col gap-4">
-                      {day.groups.map((group) => (
-                        <NovelBlock
-                          key={group.key}
-                          group={group}
-                          coverBaseUrl={coverBaseUrl}
-                          busy={state.busy}
-                          offline={state.offline}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ))}
-              </div>
+              <VirtualRows scroller={scroller} rows={rows}>
+                {(row, index) => {
+                  switch (row.kind) {
+                    case "day":
+                      return (
+                        <h2 className={cn("pb-2 text-title font-semibold text-foreground", index > 0 && "pt-6")}>
+                          {row.label}
+                        </h2>
+                      );
+                    case "novel":
+                      return (
+                        <div className={row.first ? undefined : "pt-4"}>
+                          <NovelHeader group={row.group} coverBaseUrl={coverBaseUrl} busy={state.busy} offline={state.offline} />
+                        </div>
+                      );
+                    case "chapter":
+                      return (
+                        <div className="ps-12">
+                          <ChapterRow entry={row.entry} busy={state.busy} offline={state.offline} />
+                        </div>
+                      );
+                    case "toggle":
+                      return (
+                        <button
+                          type="button"
+                          aria-expanded={row.expanded}
+                          onClick={() => toggleGroup(row.key)}
+                          className={cn(textAction, "ms-12 block py-1.5")}
+                        >
+                          {row.expanded ? t("updates.showFewer") : t("updates.showMore", { count: row.remaining })}
+                        </button>
+                      );
+                  }
+                }}
+              </VirtualRows>
             )
           ) : (
-            <IssuesList issues={state.updateIssues} offline={state.offline} />
+            <IssuesList scroller={scroller} issues={state.updateIssues} offline={state.offline} />
           )}
         </div>
       </div>
@@ -274,7 +294,7 @@ export function UpdatesView({
   );
 }
 
-function NovelBlock({
+function NovelHeader({
   group,
   coverBaseUrl,
   busy,
@@ -289,55 +309,39 @@ function NovelBlock({
   const img = coverUrl(coverBaseUrl, group.thumbnailUrl);
   const unread = group.entries.filter((e) => !e.read && !e.locked).map((e) => e.id);
   const downloadable = group.entries.filter((e) => !e.downloaded && !e.locked).map((e) => e.id);
-  const [expanded, setExpanded] = useState(false);
-  const collapsible = group.entries.length > 3;
-  const shownEntries = collapsible && !expanded ? group.entries.slice(0, 3) : group.entries;
-  const hiddenCount = group.entries.length - shownEntries.length;
-
   const open = () => void rpc("openSaved", { sourceId: group.sourceId, novelUrl: group.novelUrl, origin: "UPDATES" });
   return (
-    <div className="flex items-start gap-3">
-      <button type="button" tabIndex={-1} aria-hidden onClick={open} className="mt-1 cursor-default">
+    <div className="relative flex items-center ps-12">
+      {/* The 48px cover extends alongside the first chapter without changing the header height. */}
+      <button type="button" tabIndex={-1} aria-hidden onClick={open} className="absolute start-0 top-1 z-10 cursor-default">
         <CoverThumb src={img} />
       </button>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center">
-          <button
-            type="button"
-            onClick={open}
-            className="flex h-8 min-w-0 flex-1 cursor-default items-center text-start text-body font-semibold text-foreground hover:underline"
+      <button
+        type="button"
+        onClick={open}
+        className="flex h-8 min-w-0 flex-1 cursor-default items-center text-start text-body font-semibold text-foreground hover:underline"
+      >
+        <span dir="auto" className="truncate">{group.novelTitle}</span>
+      </button>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {downloadable.length > 1 && (
+          <IconButton
+            size="sm"
+            label={t("updates.downloadAll")}
+            disabled={busy || offline}
+            onClick={() => rpc("downloadUpdates", { ids: downloadable })}
           >
-            <span dir="auto" className="truncate">{group.novelTitle}</span>
-          </button>
-          <div className="flex shrink-0 items-center gap-0.5">
-            {downloadable.length > 1 && (
-              <IconButton
-                size="sm"
-                label={t("updates.downloadAll")}
-                disabled={busy || offline}
-                onClick={() => rpc("downloadUpdates", { ids: downloadable })}
-              >
-                <Download />
-              </IconButton>
-            )}
-            {unread.length > 1 ? (
-              <RowMenu name={group.novelTitle}>
-                <DropdownMenuItem onSelect={() => void rpc("markUpdatesRead", { ids: unread, read: true })}>
-                  {t("updates.markAllReadShort")}
-                </DropdownMenuItem>
-              </RowMenu>
-            ) : (
-              <span className="size-7" />
-            )}
-          </div>
-        </div>
-        {shownEntries.map((entry) => (
-          <ChapterRow key={entry.id} entry={entry} busy={busy} offline={offline} />
-        ))}
-        {collapsible && (
-          <button type="button" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)} className={cn(textAction, "py-1.5")}>
-            {expanded ? t("updates.showFewer") : t("updates.showMore", { count: hiddenCount })}
-          </button>
+            <Download />
+          </IconButton>
+        )}
+        {unread.length > 1 ? (
+          <RowMenu name={group.novelTitle}>
+            <DropdownMenuItem onSelect={() => void rpc("markUpdatesRead", { ids: unread, read: true })}>
+              {t("updates.markAllReadShort")}
+            </DropdownMenuItem>
+          </RowMenu>
+        ) : (
+          <span className="size-7" />
         )}
       </div>
     </div>
@@ -402,16 +406,22 @@ function ChapterRow({ entry, busy, offline }: { entry: UpdateEntry; busy: boolea
   );
 }
 
-function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boolean }) {
+function IssuesList({ scroller, issues, offline }: {
+  scroller: HTMLElement | null;
+  issues: UpdateIssue[];
+  offline: boolean;
+}) {
   const { t } = useI18n();
+  const rows = useMemo(() => issues.map((issue) => ({
+    key: `${issue.sourceId}:${issue.novelUrl}`, height: 52, issue,
+  })), [issues]);
   return (
-    <div className="flex flex-col">
-      {issues.map((issue) => {
+    <VirtualRows scroller={scroller} rows={rows} cacheKey="issues">
+      {({ issue }) => {
         const isError = issue.severity === "ERROR";
         const Icon = isError ? CircleAlert : AlertTriangle;
         return (
           <div
-            key={`${issue.sourceId}:${issue.novelUrl}`}
             className="-mx-3 flex items-center gap-3 rounded-control px-3 py-2 transition-colors hover:bg-highlight"
           >
             <Icon className={cn("size-4 shrink-0", isError ? "text-destructive" : "text-warn")} />
@@ -437,7 +447,7 @@ function IssuesList({ issues, offline }: { issues: UpdateIssue[]; offline: boole
             </IconButton>
           </div>
         );
-      })}
-    </div>
+      }}
+    </VirtualRows>
   );
 }

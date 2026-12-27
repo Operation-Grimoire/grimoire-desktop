@@ -8,6 +8,11 @@ const savedScrollTop = new Map<string, number>();
  * directly to the scrolling element.
  */
 export function useScrollMemory(key: string): (el: HTMLElement | null) => void {
+  return useScrollContainer(key).scrollRef;
+}
+
+/** Also expose the current element for virtual lists observing this scroll container. */
+export function useScrollContainer(key: string) {
   const [node, setNode] = useState<HTMLElement | null>(null);
 
   const ref = useCallback((el: HTMLElement | null) => {
@@ -34,5 +39,5 @@ export function useScrollMemory(key: string): (el: HTMLElement | null) => void {
     };
   }, [key, node]);
 
-  return ref;
+  return { scrollRef: ref, scroller: node };
 }
