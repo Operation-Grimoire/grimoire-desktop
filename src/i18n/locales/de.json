@@ -1088,6 +1088,7 @@
   "library.statusHint": "Klick: ein-, erneut: ausschließen",
   "library.source": "Quelle",
   "library.allSources": "Alle Quellen",
+  "library.filterSourceName": "Nach Quellenname filtern…",
   "library.displayBadges": "Anzeige & Badges",
   "library.unreadBadge": "Badge für Ungelesenes anzeigen",
   "library.downloadBadge": "Badge für Downloads anzeigen",

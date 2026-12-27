@@ -1088,6 +1088,7 @@
   "library.statusHint": "Dahil etmek için tıklayın, hariç tutmak için yeniden tıklayın",
   "library.source": "Kaynak",
   "library.allSources": "Tüm kaynaklar",
+  "library.filterSourceName": "Kaynak adına göre filtrele…",
   "library.displayBadges": "Görünüm ve rozetler",
   "library.unreadBadge": "Okunmamış rozeti",
   "library.downloadBadge": "İndirildi rozetini göster",

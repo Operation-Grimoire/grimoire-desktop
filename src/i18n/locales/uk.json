@@ -1156,6 +1156,7 @@
   "library.statusHint": "Натисніть, щоб включити, ще раз — щоб виключити",
   "library.source": "Джерело",
   "library.allSources": "Усі джерела",
+  "library.filterSourceName": "Фільтрувати за назвою джерела…",
   "library.displayBadges": "Вигляд і значки",
   "library.unreadBadge": "Значок непрочитаного",
   "library.downloadBadge": "Значок завантажень",

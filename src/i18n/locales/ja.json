@@ -1054,6 +1054,7 @@
   "library.statusHint": "クリックで含める、もう一度で除外",
   "library.source": "ソース",
   "library.allSources": "すべてのソース",
+  "library.filterSourceName": "ソース名で絞り込む…",
   "library.displayBadges": "表示とバッジ",
   "library.unreadBadge": "未読バッジ",
   "library.downloadBadge": "ダウンロード済みバッジを表示",

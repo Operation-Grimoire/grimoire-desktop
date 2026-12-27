@@ -1054,6 +1054,7 @@
   "library.statusHint": "点击包含，再次点击排除",
   "library.source": "书源",
   "library.allSources": "所有书源",
+  "library.filterSourceName": "按书源名称筛选…",
   "library.displayBadges": "显示与徽标",
   "library.unreadBadge": "未读徽标",
   "library.downloadBadge": "显示下载徽标",

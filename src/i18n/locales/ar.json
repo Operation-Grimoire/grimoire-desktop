@@ -1224,6 +1224,7 @@
   "library.statusHint": "انقر للتضمين، ومرة أخرى للاستبعاد",
   "library.source": "المصدر",
   "library.allSources": "كل المصادر",
+  "library.filterSourceName": "تصفية حسب اسم المصدر…",
   "library.displayBadges": "العرض والشارات",
   "library.unreadBadge": "شارة غير المقروء",
   "library.downloadBadge": "إظهار شارة التنزيل",

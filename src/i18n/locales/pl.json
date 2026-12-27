@@ -1156,6 +1156,7 @@
   "library.statusHint": "Kliknij, aby uwzględnić, ponownie, aby wykluczyć",
   "library.source": "Źródło",
   "library.allSources": "Wszystkie źródła",
+  "library.filterSourceName": "Filtruj według nazwy źródła…",
   "library.displayBadges": "Widok i plakietki",
   "library.unreadBadge": "Plakietka nieprzeczytanych",
   "library.downloadBadge": "Pokaż plakietkę pobranych",

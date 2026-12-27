@@ -5,6 +5,11 @@ import { GRID_GAP, historyRows, libraryLayout, libraryRows } from "../src/utils/
 import { groupUpdatesByDay, updateRows } from "../src/utils/updateFilters.ts";
 import { createDayLabel } from "../src/utils/timeLabels.ts";
 
+// Adding fractional row heights can differ slightly from multiplying by the row count.
+function assertPixels(actual, expected) {
+  assert.ok(Math.abs(actual - expected) < 1e-6, `expected ${expected}px, got ${actual}px`);
+}
+
 // Exercise the installed virtualizer with real row estimates, including a deep offset after resizing.
 function checkRange(rows, offset, gap = 0, overscan = 10) {
   const viewport = 696;
@@ -24,7 +29,7 @@ function checkRange(rows, offset, gap = 0, overscan = 10) {
   if (offset + viewport >= v.getTotalSize() + 8) assert.equal(last.key, rows.at(-1).key);
   for (let i = 1; i < items.length; i++) {
     assert.equal(items[i].index, items[i - 1].index + 1);
-    assert.equal(items[i].start, items[i - 1].end + gap);
+    assertPixels(items[i].start, items[i - 1].end + gap);
   }
   return v.getTotalSize();
 }
@@ -48,7 +53,8 @@ test("2,000 books keep CSS breakpoints, order, range and final partial row throu
     const rows = chunks.map((items) => ({ key: items[0], height }));
     const check = (offset) => checkRange(rows, offset, min ? GRID_GAP : 0, min ? 3 : 8);
     const total = check(0);
-    assert.equal(total, rows.length * height + (rows.length - 1) * (min ? GRID_GAP : 0));
+    const expectedHeight = rows.length * height + (rows.length - 1) * (min ? GRID_GAP : 0);
+    assertPixels(total, expectedHeight);
     check(previousEnd);
     check(total / 2);
     previousEnd = total - 696 + 8;

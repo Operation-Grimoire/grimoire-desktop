@@ -681,6 +681,7 @@
   "library.ratingTo": "至",
   "library.statusHint": "點一下包含，再點一下排除",
   "library.allSources": "所有來源",
+  "library.filterSourceName": "依來源名稱篩選…",
   "library.displayBadges": "顯示與標記",
   "library.unreadBadge": "未讀標記",
   "library.tabsTotals": "分頁與總數",

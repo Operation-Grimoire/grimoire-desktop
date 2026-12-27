@@ -681,6 +681,7 @@
   "library.ratingTo": "～",
   "library.statusHint": "클릭하면 포함, 다시 클릭하면 제외",
   "library.allSources": "모든 소스",
+  "library.filterSourceName": "소스 이름으로 필터링…",
   "library.displayBadges": "표시 및 배지",
   "library.unreadBadge": "읽지 않음 배지",
   "library.tabsTotals": "탭 및 합계",

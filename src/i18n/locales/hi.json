@@ -1088,6 +1088,7 @@
   "library.statusHint": "शामिल करने के लिए क्लिक करें, हटाने के लिए फिर से",
   "library.source": "स्रोत",
   "library.allSources": "सभी स्रोत",
+  "library.filterSourceName": "स्रोत के नाम से फ़िल्टर करें…",
   "library.displayBadges": "डिस्प्ले और बैज",
   "library.unreadBadge": "अपठित बैज",
   "library.downloadBadge": "डाउनलोड बैज दिखाएँ",

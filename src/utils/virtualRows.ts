@@ -8,7 +8,7 @@ export function libraryLayout(width: number, minCardWidth: number | null) {
   const columns = Math.max(1, Math.floor((width + COLUMN_GAP) / (minCardWidth + COLUMN_GAP)));
   const card = (width - COLUMN_GAP * (columns - 1)) / columns;
   // 2:3 cover, 8px margin and up to two 16px title lines. Shorter rows are measured.
-  return { columns, height: Math.round(card * 1.5) + 40 };
+  return { columns, height: card * 1.5 + 40 };
 }
 
 export function libraryRows<T>(books: readonly T[], columns: number) {

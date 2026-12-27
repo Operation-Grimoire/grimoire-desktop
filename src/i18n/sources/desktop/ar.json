@@ -786,6 +786,7 @@
   "library.ratingTo": "إلى",
   "library.statusHint": "انقر للتضمين، ومرة أخرى للاستبعاد",
   "library.allSources": "كل المصادر",
+  "library.filterSourceName": "تصفية حسب اسم المصدر…",
   "library.displayBadges": "العرض والشارات",
   "library.unreadBadge": "شارة غير المقروء",
   "library.tabsTotals": "التبويبات والإجماليات",

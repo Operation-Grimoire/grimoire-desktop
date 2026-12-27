@@ -1407,7 +1407,7 @@ function LibraryRows({
   children: (book: SavedBook) => ReactNode;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(960);
+  const [width, setWidth] = useState<number | null>(null);
   useLayoutEffect(() => {
     const node = container.current!;
     setWidth(node.getBoundingClientRect().width);
@@ -1417,10 +1417,13 @@ function LibraryRows({
   }, []);
 
   const grid = minCardWidth !== null;
-  const { columns, height } = libraryLayout(width, minCardWidth);
+  const { columns, height } = libraryLayout(width ?? 960, minCardWidth);
   const rows = useMemo(() => libraryRows(books, columns).map((items) => ({
-    key: `${columns}:${height}:${bookKey(items[0])}`, items, height,
+    key: `${columns}:${bookKey(items[0])}`, items, height,
   })), [books, columns, height]);
+
+  // Wait for the real column width before restoring measured grid rows.
+  if (grid && width === null && typeof window !== "undefined") return <div ref={container} />;
 
   return (
     <div ref={container}>
@@ -1428,6 +1431,7 @@ function LibraryRows({
         scroller={scroller}
         rows={rows}
         cacheKey="library"
+        layout={grid ? width : null}
         gap={grid ? GRID_GAP : 0}
         overscan={grid ? 3 : 8}
       >
@@ -1647,7 +1651,7 @@ function SourceFilter({
           {t("common.clear")}
         </button>
       </div>
-      {searchable && <SearchPill value={query} onChange={setQuery} placeholder={t("browse.searchInstalled")} />}
+      {searchable && <SearchPill value={query} onChange={setQuery} placeholder={t("library.filterSourceName")} />}
       <div className="max-h-32 overflow-y-auto">
         {visible.map(({ id, name }) => (
           <label key={id} className="flex h-8 items-center gap-2 rounded-control px-2 text-body hover:bg-highlight">
