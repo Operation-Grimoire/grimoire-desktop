@@ -202,18 +202,37 @@ class StartupHardeningTest {
                 },
             )
 
-            // A pending position recorded while parsing outside the lock is flushed inside the write lock.
-            val firstChapter = saved.chapters.first()
-            library.resplitTxtBooks(open = { null }) { file, name ->
-                library.position(io.grimoire.reading.ChapterKey(key, firstChapter.url), 1, 20)
-                parseLocalBook(file, name)
+            // A pending position recorded while parsing outside the lock must be flushed BEFORE rekeyBook
+            // so the position moves to the chapter's new positional URL instead of staying on the old URL.
+            val oldSecondChapter = saved.chapters[1] // "Chapter 2" at <url>/2
+            val resplitCount = library.resplitTxtBooks(open = { null }) { file, name ->
+                library.position(io.grimoire.reading.ChapterKey(key, oldSecondChapter.url), 1, 20)
+                val parsed = parseLocalBook(file, name)
+                val prologue = ImportedChapter(
+                    title = "Prologue",
+                    content = listOf(io.grimoire.api.model.novel.PageContent.Text("Opening")),
+                    id = "1",
+                )
+                val shifted = parsed.chapters.mapIndexed { idx, ch ->
+                    ch.copy(id = "${idx + 2}")
+                }
+                ImportedBook(
+                    parsed.novel,
+                    listOf(prologue) + shifted,
+                    parsed.format,
+                    parsed.sha256,
+                    parsed.original,
+                    parsed.numbering,
+                )
             }
+            assertEquals(1, resplitCount)
             assertTrue(
                 library.extensionRead { db ->
                     db.query("SELECT value FROM settings WHERE name='txt_split'") { it.getString(1) }.isNotEmpty()
                 },
             )
-            assertEquals(firstChapter.url, library.book(key)?.position?.chapterUrl)
+            // "Chapter 2" moved from <url>/2 to <url>/3; the flushed position must have been rekeyed to <url>/3.
+            assertEquals("${key.url}/3", library.book(key)?.position?.chapterUrl)
         }
     }
 
