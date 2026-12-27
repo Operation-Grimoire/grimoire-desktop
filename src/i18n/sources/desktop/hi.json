@@ -601,10 +601,10 @@
   "cloud.introFindLater": "इसे कभी भी {settings} › {account} में पाएँ",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "आपके Book Locker में",
-  "bookLocker.download": "क्लाउड से डाउनलोड करें",
+  "bookLocker.download": "डाउनलोड करें",
   "bookLocker.deleting": "क्लाउड से हटाया जा रहा है…",
-  "bookLocker.delete": "क्लाउड से हटाएँ",
-  "bookLocker.deleteTitle": "क्लाउड से हटाएँ?",
+  "bookLocker.delete": "Book Locker से हटाएँ",
+  "bookLocker.deleteTitle": "Book Locker से हटाएँ?",
   "bookLocker.badge": "सिर्फ़ क्लाउड में",
   "bookLocker.manageFiles": "Book Locker की फ़ाइलें मैनेज करें",
   "bookLocker.usage": "{limit} में से {used}",
@@ -1015,5 +1015,13 @@
   "reader.tabLayout": "लेआउट",
   "reader.tabBehavior": "व्यवहार",
   "cloud.deviceLimit": "डिवाइस सीमा पूरी हो गई",
-  "cloud.deviceLimitBody": "आपके प्लान की सिंक होने वाले डिवाइस की सीमा भर गई है। खाता प्रबंधित करें में पुराना डिवाइस हटाएँ या प्लान अपग्रेड करें, फिर अभी सिंक करें पर टैप करें।"
+  "cloud.deviceLimitBody": "आपके प्लान की सिंक होने वाले डिवाइस की सीमा भर गई है। खाता प्रबंधित करें में पुराना डिवाइस हटाएँ या प्लान अपग्रेड करें, फिर अभी सिंक करें पर टैप करें।",
+  "bookLocker.automatic": "किताबें अपने आप सेव करें",
+  "bookLocker.choose": "हर किताब के लिए चुनें",
+  "bookLocker.newOnly": "सिर्फ़ नए डाउनलोड",
+  "bookLocker.epub": "EPUB डाउनलोड करें",
+  "bookLocker.again": "EPUB फिर से डाउनलोड करें",
+  "bookLocker.chapter": "अध्याय {number}",
+  "bookLocker.deleteDownload": "डाउनलोड हटाएँ?",
+  "bookLocker.badgeDownloading": "डाउनलोड हो रहा है"
 }

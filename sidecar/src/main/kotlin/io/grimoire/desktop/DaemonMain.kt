@@ -454,6 +454,15 @@ internal fun runDaemon(
                 }
             }
             fun respond(action: () -> Unit) = answer { action(); null }
+            if (method == "deleteSourceDownload") {
+                daemonScope.launch {
+                    val done = runCatching {
+                        sync.books.deleteDownload(io.grimoire.reading.NovelKey(params.getLong("sourceId"), params.getString("novelUrl")))
+                    }.isSuccess
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", done))
+                }
+                continue
+            }
             if (cloud != null && method in CloudAccountRpc.bookMethods) {
                 daemonScope.launch {
                     val done = runCatching { cloud.book(method, params) }.getOrDefault(false)
@@ -1534,6 +1543,7 @@ private fun SavedBook.toJson(
         .put("chapterSortOrder", chapterSortOrder.name)
         .put("totalChapters", chapters.size)
         .put("downloadedCount", downloadedCount)
+        .put("sourceOriginal", sourceOriginal)
         .put("readCount", readCount)
         .put("unreadCount", unreadCount)
         .put("lockedCount", lockedCount)

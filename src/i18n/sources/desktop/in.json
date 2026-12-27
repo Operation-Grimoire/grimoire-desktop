@@ -581,10 +581,10 @@
   "cloud.introFindLater": "Temukan kapan saja di {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Di Book Locker Anda",
-  "bookLocker.download": "Unduh dari cloud",
+  "bookLocker.download": "Unduh",
   "bookLocker.deleting": "Menghapus dari cloud…",
-  "bookLocker.delete": "Hapus dari cloud",
-  "bookLocker.deleteTitle": "Hapus dari cloud?",
+  "bookLocker.delete": "Hapus dari Book Locker",
+  "bookLocker.deleteTitle": "Hapus dari Book Locker?",
   "bookLocker.badge": "Hanya di cloud",
   "bookLocker.manageFiles": "Kelola file Book Locker",
   "bookLocker.usage": "{used} dari {limit}",
@@ -985,5 +985,13 @@
   "reader.tabLayout": "Tata letak",
   "reader.tabBehavior": "Perilaku",
   "cloud.deviceLimit": "Batas perangkat tercapai",
-  "cloud.deviceLimitBody": "Batas perangkat sinkronisasi paket Anda sudah penuh. Hapus perangkat lama atau tingkatkan paket di Kelola akun, lalu ketuk Sinkronkan sekarang."
+  "cloud.deviceLimitBody": "Batas perangkat sinkronisasi paket Anda sudah penuh. Hapus perangkat lama atau tingkatkan paket di Kelola akun, lalu ketuk Sinkronkan sekarang.",
+  "bookLocker.automatic": "Simpan buku secara otomatis",
+  "bookLocker.choose": "Pilih untuk setiap buku",
+  "bookLocker.newOnly": "Hanya unduhan baru",
+  "bookLocker.epub": "Unduh EPUB",
+  "bookLocker.again": "Unduh ulang EPUB",
+  "bookLocker.chapter": "Bab {number}",
+  "bookLocker.deleteDownload": "Hapus unduhan?",
+  "bookLocker.badgeDownloading": "Mengunduh"
 }

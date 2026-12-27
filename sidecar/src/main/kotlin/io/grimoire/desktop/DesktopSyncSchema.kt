@@ -49,9 +49,23 @@ internal object DesktopSyncSchema {
         """
         CREATE TABLE IF NOT EXISTS book_locker_files (
             account TEXT NOT NULL,
-            url TEXT NOT NULL,
+            novelId TEXT NOT NULL,
             state TEXT NOT NULL,
-            PRIMARY KEY (account, url)
+            PRIMARY KEY (account, novelId)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS novel_files (
+            novelId TEXT PRIMARY KEY NOT NULL,
+            source_id INTEGER NOT NULL,
+            novel_url TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+            format TEXT NOT NULL, mediaType TEXT NOT NULL, fileName TEXT,
+            autoUpload INTEGER NOT NULL DEFAULT 0,
+            uploadAccount TEXT,
+            manual INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(source_id, novel_url),
+            FOREIGN KEY(source_id, novel_url) REFERENCES books(source_id, novel_url) ON DELETE CASCADE ON UPDATE CASCADE
         )
         """,
         // The chapters the user marked read or unread by a command, and when: a mark another device made

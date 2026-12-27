@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.sync.BookFileRefusal
 import io.grimoire.reading.sync.BookFileTransport
 import io.grimoire.reading.sync.BookLockerRemote
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
@@ -191,7 +192,7 @@ internal suspend fun syncWithBookFiles(
     }
     books ?: return report
     applyPulledBookFiles(books, report)
-    val queued = try {
+    suspend fun upload() = try {
         books.upload(account, locker) { engine.queue(it) }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -200,32 +201,37 @@ internal suspend fun syncWithBookFiles(
         bookFilesLog.log(System.Logger.Level.WARNING, "Book Locker uploads failed (${failure.javaClass.simpleName})")
         false
     }
-    if (!queued) return report
-    // The service keeps the uploaded files now, not at the next sync. What fails here waits in the queue for it.
-    val kept = try {
-        engine.sync()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        if (failure is SyncRemoteException) {
-            if (failure.failure == io.grimoire.reading.sync.RemoteFailure.SIGNED_OUT ||
-                failure.failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED) throw failure
-            failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
+    var result = report
+    // A missing object can be uploaded once more. Each new attachment gets a fresh edit.
+    repeat(2) {
+        if (!upload()) return result
+        val kept = try {
+            engine.sync()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (failure is SyncRemoteException) {
+                failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
+                if (failure.failure == io.grimoire.reading.sync.RemoteFailure.SIGNED_OUT ||
+                    failure.failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED) throw failure
+            }
+            bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
+            return result.copy(unsent = true)
         }
-        bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
-        return report.copy(unsent = true)
+        applyPulledBookFiles(books, kept, account, locker)
+        result = kept.copy(
+            fileConflicts = result.fileConflicts + kept.fileConflicts,
+            completedPull = result.completedPull || kept.completedPull,
+            pushed = result.pushed + kept.pushed,
+            pulled = result.pulled + kept.pulled,
+            rejected = result.rejected + kept.rejected,
+            fullResync = result.fullResync || kept.fullResync,
+            hiddenLock = kept.hiddenLock ?: result.hiddenLock,
+            fileRefusals = result.fileRefusals + kept.fileRefusals,
+        )
+        if (kept.fileRefusals.none { it.reason == BookFileRefusal.Reason.FILE_MISSING }) return result
     }
-    applyPulledBookFiles(books, kept, account, locker)
-    return kept.copy(
-        completedPull = report.completedPull || kept.completedPull,
-        pushed = report.pushed + kept.pushed,
-        pulled = report.pulled + kept.pulled,
-        rejected = report.rejected + kept.rejected,
-        fullResync = report.fullResync || kept.fullResync,
-        hiddenLock = kept.hiddenLock ?: report.hiddenLock,
-        fileRefusals = report.fileRefusals + kept.fileRefusals,
-        unsent = kept.unsent,
-    )
+    return result
 }
 
 /** What this computer tells the service about itself. Its name is left out: the user has not been asked. */

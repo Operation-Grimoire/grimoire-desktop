@@ -581,10 +581,10 @@
   "cloud.introFindLater": "いつでも「{settings} › {account}」から開けます",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Book Locker 内",
-  "bookLocker.download": "クラウドからダウンロード",
+  "bookLocker.download": "ダウンロード",
   "bookLocker.deleting": "クラウドから削除しています…",
-  "bookLocker.delete": "クラウドから削除",
-  "bookLocker.deleteTitle": "クラウドから削除しますか？",
+  "bookLocker.delete": "Book Locker から削除",
+  "bookLocker.deleteTitle": "Book Locker から削除しますか？",
   "bookLocker.badge": "クラウドのみ",
   "bookLocker.manageFiles": "Book Locker のファイルを管理",
   "bookLocker.usage": "{used} / {limit}",
@@ -985,5 +985,13 @@
   "reader.tabLayout": "レイアウト",
   "reader.tabBehavior": "動作",
   "cloud.deviceLimit": "デバイス数の上限に達しました",
-  "cloud.deviceLimitBody": "プランの同期デバイス数の上限に達しています。アカウントを管理で古いデバイスを削除するかプランをアップグレードしてから、今すぐ同期をタップしてください。"
+  "cloud.deviceLimitBody": "プランの同期デバイス数の上限に達しています。アカウントを管理で古いデバイスを削除するかプランをアップグレードしてから、今すぐ同期をタップしてください。",
+  "bookLocker.automatic": "本を自動で保存",
+  "bookLocker.choose": "本ごとに選択",
+  "bookLocker.newOnly": "新規ダウンロードのみ",
+  "bookLocker.epub": "EPUBをダウンロード",
+  "bookLocker.again": "EPUBを再ダウンロード",
+  "bookLocker.chapter": "第{number}章",
+  "bookLocker.deleteDownload": "ダウンロードを削除しますか？",
+  "bookLocker.badgeDownloading": "ダウンロード中"
 }

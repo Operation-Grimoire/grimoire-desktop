@@ -641,10 +641,10 @@
   "cloud.introFindLater": "Завжди доступно у «{settings} › {account}»",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "У вашому Book Locker",
-  "bookLocker.download": "Завантажити з хмари",
+  "bookLocker.download": "Завантажити",
   "bookLocker.deleting": "Видалення з хмари…",
-  "bookLocker.delete": "Видалити з хмари",
-  "bookLocker.deleteTitle": "Видалити з хмари?",
+  "bookLocker.delete": "Видалити з Book Locker",
+  "bookLocker.deleteTitle": "Видалити з Book Locker?",
   "bookLocker.badge": "Лише в хмарі",
   "bookLocker.manageFiles": "Керувати файлами Book Locker",
   "bookLocker.usage": "{used} з {limit}",
@@ -1075,5 +1075,13 @@
   "reader.tabLayout": "Макет",
   "reader.tabBehavior": "Поведінка",
   "cloud.deviceLimit": "Досягнуто ліміту пристроїв",
-  "cloud.deviceLimitBody": "Ліміт синхронізованих пристроїв вашого тарифу вичерпано. Видаліть старий пристрій або оновіть тариф у розділі Керувати обліковим записом, а потім натисніть Синхронізувати."
+  "cloud.deviceLimitBody": "Ліміт синхронізованих пристроїв вашого тарифу вичерпано. Видаліть старий пристрій або оновіть тариф у розділі Керувати обліковим записом, а потім натисніть Синхронізувати.",
+  "bookLocker.automatic": "Автоматично зберігати книжки",
+  "bookLocker.choose": "Вибирати для кожної книжки",
+  "bookLocker.newOnly": "Лише нові завантаження",
+  "bookLocker.epub": "Завантажити EPUB",
+  "bookLocker.again": "Завантажити EPUB знову",
+  "bookLocker.chapter": "Розділ {number}",
+  "bookLocker.deleteDownload": "Видалити завантажений файл?",
+  "bookLocker.badgeDownloading": "Завантаження"
 }

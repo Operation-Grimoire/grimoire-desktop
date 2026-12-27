@@ -51,9 +51,19 @@ internal class DesktopSync(
     val books: DesktopBookLocker = DesktopBookLocker(
         database, library, lockers,
         session = { accounts.current() },
+        unlocked = { model.state.value.hiddenShelvesUnlocked },
         changed = { scheduler.nudged() },
         published = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
     )
+
+    suspend fun downloadAndRead(key: io.grimoire.reading.NovelKey): Boolean {
+        if (!books.download(key.url, key.sourceId)) return false
+        val current = model.state.value
+        if (current.view != View.BOOK || current.book?.key != key) return false
+        val chapter = current.book.continueChapter() ?: return false
+        model.read(chapter, fromContinue = true)
+        return true
+    }
 
     private val scheduler: SyncScheduler = SyncScheduler(
         accounts,
@@ -136,6 +146,7 @@ internal class DesktopSync(
             scheduler.nudged()
         }
         model.syncHook = object : ReaderSyncHook {
+            override suspend fun account() = currentAccount()
             override val canFetch: Boolean get() = this@DesktopSync.canFetch
             override val sinceFetch: Long? get() = this@DesktopSync.sinceFetch
             override suspend fun latest(): Boolean = this@DesktopSync.latest()

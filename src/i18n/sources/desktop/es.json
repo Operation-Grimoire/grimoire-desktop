@@ -608,10 +608,10 @@
   "cloud.introFindLater": "Encuéntralo siempre en {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "En tu Book Locker",
-  "bookLocker.download": "Descargar de la nube",
+  "bookLocker.download": "Descargar",
   "bookLocker.deleting": "Eliminando de la nube…",
-  "bookLocker.delete": "Eliminar de la nube",
-  "bookLocker.deleteTitle": "¿Eliminar de la nube?",
+  "bookLocker.delete": "Quitar de Book Locker",
+  "bookLocker.deleteTitle": "¿Quitar de Book Locker?",
   "bookLocker.badge": "Solo en la nube",
   "bookLocker.manageFiles": "Gestionar archivos de Book Locker",
   "bookLocker.usage": "{used} de {limit}",
@@ -1022,5 +1022,13 @@
   "reader.tabLayout": "Diseño",
   "reader.tabBehavior": "Comportamiento",
   "cloud.deviceLimit": "Límite de dispositivos alcanzado",
-  "cloud.deviceLimitBody": "Has alcanzado el límite de dispositivos sincronizados de tu plan. Elimina un dispositivo antiguo o mejora tu plan en Gestionar cuenta y luego pulsa Sincronizar ahora."
+  "cloud.deviceLimitBody": "Has alcanzado el límite de dispositivos sincronizados de tu plan. Elimina un dispositivo antiguo o mejora tu plan en Gestionar cuenta y luego pulsa Sincronizar ahora.",
+  "bookLocker.automatic": "Guardar libros automáticamente",
+  "bookLocker.choose": "Elegir para cada libro",
+  "bookLocker.newOnly": "Solo descargas nuevas",
+  "bookLocker.epub": "Descargar EPUB",
+  "bookLocker.again": "Volver a descargar EPUB",
+  "bookLocker.chapter": "Capítulo {number}",
+  "bookLocker.deleteDownload": "¿Eliminar la descarga?",
+  "bookLocker.badgeDownloading": "Descargando"
 }

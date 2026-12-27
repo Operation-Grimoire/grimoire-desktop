@@ -74,6 +74,7 @@ sealed interface PlaceOfferView {
 
 /** Sync hooks used when opening a chapter online ([PlaceRule.openWait]). */
 internal interface ReaderSyncHook {
+    suspend fun account(): String? = null
     val canFetch: Boolean get() = false
     val sinceFetch: Long? get() = null
     suspend fun latest(): Boolean = false
@@ -2366,7 +2367,8 @@ class ReaderModel(
      */
     private suspend fun downloadSourceEpub(key: NovelKey, source: EpubSource): SavedBook {
         val stored = library.book(key) ?: error("This novel is no longer available")
-        // LibGen listings already identify the file. Other sources can resolve a different
+        val account = if (library.autoUploadSourceBooks()) syncHook.account() else null
+        // Some listings already identify the file. Other sources can resolve a different
         // download URL in details, so don't try a potentially quota-consuming download twice.
         val novel = stored.novel
         val listing = novel.url.substringBefore('#')
@@ -2378,8 +2380,9 @@ class ReaderModel(
             chapterListNovel(novel, source.getNovelDetails(novel))
         }
         val bytes = source.getEpub(download)
-        val (epub, chapters) = withContext(Dispatchers.IO) { parseSourceEpub(bytes, key.url, stored.effectiveNovel().title) }
-        return library.storeSourceEpub(key, epub, chapters, System.currentTimeMillis())
+        return withContext(Dispatchers.IO) {
+            withSourceFile(bytes) { library.keepSourceEpub(key, it, stored.effectiveNovel().title, System.currentTimeMillis(), account) }
+        }
             ?: error("This novel is no longer available")
     }
 

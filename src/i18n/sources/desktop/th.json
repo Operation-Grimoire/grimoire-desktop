@@ -581,10 +581,10 @@
   "cloud.introFindLater": "เปิดได้ตลอดเวลาที่ {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "ใน Book Locker ของคุณ",
-  "bookLocker.download": "ดาวน์โหลดจากคลาวด์",
+  "bookLocker.download": "ดาวน์โหลด",
   "bookLocker.deleting": "กำลังลบออกจากคลาวด์…",
-  "bookLocker.delete": "ลบออกจากคลาวด์",
-  "bookLocker.deleteTitle": "ลบออกจากคลาวด์ไหม",
+  "bookLocker.delete": "นำออกจาก Book Locker",
+  "bookLocker.deleteTitle": "นำออกจาก Book Locker หรือไม่",
   "bookLocker.badge": "อยู่บนคลาวด์เท่านั้น",
   "bookLocker.manageFiles": "จัดการไฟล์ใน Book Locker",
   "bookLocker.usage": "{used} จาก {limit}",
@@ -985,5 +985,13 @@
   "reader.tabLayout": "เค้าโครง",
   "reader.tabBehavior": "การทำงาน",
   "cloud.deviceLimit": "ครบจำนวนอุปกรณ์สูงสุดแล้ว",
-  "cloud.deviceLimitBody": "จำนวนอุปกรณ์ที่ซิงค์ได้ในแผนของคุณเต็มแล้ว ลบอุปกรณ์เก่าหรืออัปเกรดแผนในจัดการบัญชี แล้วแตะซิงค์ตอนนี้"
+  "cloud.deviceLimitBody": "จำนวนอุปกรณ์ที่ซิงค์ได้ในแผนของคุณเต็มแล้ว ลบอุปกรณ์เก่าหรืออัปเกรดแผนในจัดการบัญชี แล้วแตะซิงค์ตอนนี้",
+  "bookLocker.automatic": "บันทึกหนังสืออัตโนมัติ",
+  "bookLocker.choose": "เลือกเป็นรายเล่ม",
+  "bookLocker.newOnly": "เฉพาะการดาวน์โหลดใหม่",
+  "bookLocker.epub": "ดาวน์โหลด EPUB",
+  "bookLocker.again": "ดาวน์โหลด EPUB อีกครั้ง",
+  "bookLocker.chapter": "บทที่ {number}",
+  "bookLocker.deleteDownload": "ลบไฟล์ที่ดาวน์โหลดหรือไม่",
+  "bookLocker.badgeDownloading": "กำลังดาวน์โหลด"
 }

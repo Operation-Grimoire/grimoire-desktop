@@ -112,7 +112,7 @@ test("the main button opens the chapter the engine names and says which", () => 
   assert.match(view, /displayedChapters\.findIndex\(\(c\) => c\.url === book\.resumeChapterUrl\)/);
 
   const label = (chapter, options) => readButtonLabel(chapter, { started: true, imported: false, lang: "en", ...options }, tEnglish);
-  assert.equal(label({ name: "Gate", chapterNumber: 12.5 }), "Continue ch. 12.5");
+  assert.equal(label({ name: "Gate", chapterNumber: 12.5 }), "Continue chapter 12.5");
   assert.equal(label({ name: "Gate", chapterNumber: 1 }, { started: false }), "Start reading");
   // An imported book numbers its cover and preface too.
   assert.equal(label({ name: " Chapter I. Loomings ", chapterNumber: 3 }, { imported: true }), "Continue Chapter I. Loomings");

@@ -126,6 +126,9 @@ class EpubSourceTest {
         val listed = model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
         assertEquals(1, calls())
         val book = listed.book!!
+        val original = library.sourceOriginal(key)!!
+        assertTrue(Files.readAllBytes(original).contentEquals(System.getProperties()[BYTES] as ByteArray))
+        assertTrue(book.sourceOriginal)
         // In reading order, numbered as Android numbers them, so read state syncs.
         assertEquals(listOf("/book/0", "/book/1", "/book/2"), book.chapters.map { it.url })
         assertEquals(listOf("Opening", "The Cat", "Closing"), book.chapters.map { it.name })
@@ -282,8 +285,45 @@ class EpubSourceTest {
         model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
     }
 
+    @Test fun epubAcceptsTheLockerLimitWhileTxtKeepsItsOwnLimit() {
+        val data = book()
+        val file = temp.newFile("large.epub")
+        val limit = io.grimoire.reading.sync.LocalBooks.MAX_FILE_SIZE
+        // Self-extracting ZIP layout with a sparse prefix. No large array in the fixture.
+        java.io.RandomAccessFile(file, "rw").use {
+            it.seek(limit - data.size)
+            it.write(data)
+            assertEquals(3, parseLocalBook(file.toPath()).chapters.size)
+            it.setLength(limit + 1)
+            org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { parseLocalBook(file.toPath()) }
+        }
+        val text = temp.newFile("large.txt")
+        java.io.RandomAccessFile(text, "rw").use { it.setLength(32L * 1024 * 1024 + 1) }
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) { parseLocalBook(text.toPath()) }
+    }
+
+    @Test fun sharedOriginalSurvivesDeletingOnlyTheSourceDownload() {
+        val path = temp.newFile("shared.epub").toPath()
+        Files.write(path, book())
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val imported = library.importLocalBook(parseLocalBook(path), 1L)
+            val key = LibraryRows(library).save(Book(1))
+            library.keepSourceEpub(key, path, "Book", 2L)
+            val first = ChapterKey(key, "/n/1/0")
+            library.markChapters(listOf(first), true, 3L)
+            assertEquals(library.importedOriginal(imported.key), library.sourceOriginal(key))
+            library.deleteSourceDownload(key)
+            assertNotNull(library.importedOriginal(imported.key))
+            assertNull(library.sourceOriginal(key))
+            val kept = library.book(key)!!
+            assertTrue(kept.downloaded.isEmpty())
+            assertTrue(first.url in kept.readChapters)
+            assertEquals(3, kept.chapters.size)
+        }
+    }
+
     @Test
-    fun emptyOversizedAndChapterlessFilesAreRejectedBeforeStoring() {
+    fun emptyDamagedAndChapterlessFilesAreRejectedBeforeStoring() {
         fun rejected(bytes: ByteArray): String = try {
             parseSourceEpub(bytes, "/book", "Book")
             fail("Expected a rejection")
@@ -291,8 +331,8 @@ class EpubSourceTest {
         } catch (expected: IllegalArgumentException) {
             expected.message!!
         }
-        assertEquals("The source's EPUB must be between 1 byte and 32 MB", rejected(ByteArray(0)))
-        assertEquals("The source's EPUB must be between 1 byte and 32 MB", rejected(ByteArray(32 * 1024 * 1024 + 1)))
+        assertTrue(rejected(ByteArray(0)).isNotEmpty())
+        assertEquals("The source's file is not a valid EPUB", rejected(ByteArray(32 * 1024 * 1024 + 1)))
         assertEquals("The book contains no readable chapters", rejected(book(chapters = listOf("Blank" to ""))))
         val otherArchive = java.io.ByteArrayOutputStream().also { bytes ->
             java.util.zip.ZipOutputStream(bytes).use {

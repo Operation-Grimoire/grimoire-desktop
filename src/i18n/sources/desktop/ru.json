@@ -641,10 +641,10 @@
   "cloud.introFindLater": "Всегда доступно в разделе «{settings} › {account}»",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "В вашем Book Locker",
-  "bookLocker.download": "Скачать из облака",
+  "bookLocker.download": "Скачать",
   "bookLocker.deleting": "Удаление из облака…",
-  "bookLocker.delete": "Удалить из облака",
-  "bookLocker.deleteTitle": "Удалить из облака?",
+  "bookLocker.delete": "Удалить из Book Locker",
+  "bookLocker.deleteTitle": "Удалить из Book Locker?",
   "bookLocker.badge": "Только в облаке",
   "bookLocker.manageFiles": "Управление файлами Book Locker",
   "bookLocker.usage": "{used} из {limit}",
@@ -1075,5 +1075,13 @@
   "reader.tabLayout": "Макет",
   "reader.tabBehavior": "Поведение",
   "cloud.deviceLimit": "Достигнут лимит устройств",
-  "cloud.deviceLimitBody": "Лимит синхронизируемых устройств вашего тарифа исчерпан. Удалите старое устройство или обновите тариф в разделе Управление аккаунтом, затем нажмите Синхронизировать."
+  "cloud.deviceLimitBody": "Лимит синхронизируемых устройств вашего тарифа исчерпан. Удалите старое устройство или обновите тариф в разделе Управление аккаунтом, затем нажмите Синхронизировать.",
+  "bookLocker.automatic": "Сохранять книги автоматически",
+  "bookLocker.choose": "Выбирать для каждой книги",
+  "bookLocker.newOnly": "Только новые загрузки",
+  "bookLocker.epub": "Скачать EPUB",
+  "bookLocker.again": "Скачать EPUB заново",
+  "bookLocker.chapter": "Глава {number}",
+  "bookLocker.deleteDownload": "Удалить загруженный файл?",
+  "bookLocker.badgeDownloading": "Загрузка"
 }

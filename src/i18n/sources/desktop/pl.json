@@ -641,10 +641,10 @@
   "cloud.introFindLater": "Znajdziesz to zawsze w: {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "W Twoim Book Locker",
-  "bookLocker.download": "Pobierz z chmury",
+  "bookLocker.download": "Pobierz",
   "bookLocker.deleting": "Usuwanie z chmury…",
-  "bookLocker.delete": "Usuń z chmury",
-  "bookLocker.deleteTitle": "Usunąć z chmury?",
+  "bookLocker.delete": "Usuń z Book Locker",
+  "bookLocker.deleteTitle": "Usunąć z Book Locker?",
   "bookLocker.badge": "Tylko w chmurze",
   "bookLocker.manageFiles": "Zarządzaj plikami w Book Locker",
   "bookLocker.usage": "{used} z {limit}",
@@ -1075,5 +1075,13 @@
   "reader.tabLayout": "Układ",
   "reader.tabBehavior": "Zachowanie",
   "cloud.deviceLimit": "Osiągnięto limit urządzeń",
-  "cloud.deviceLimitBody": "Limit synchronizowanych urządzeń w Twoim planie został wyczerpany. Usuń starsze urządzenie lub ulepsz plan w Zarządzaj kontem, a następnie stuknij Synchronizuj teraz."
+  "cloud.deviceLimitBody": "Limit synchronizowanych urządzeń w Twoim planie został wyczerpany. Usuń starsze urządzenie lub ulepsz plan w Zarządzaj kontem, a następnie stuknij Synchronizuj teraz.",
+  "bookLocker.automatic": "Zapisuj książki automatycznie",
+  "bookLocker.choose": "Wybieraj dla każdej książki",
+  "bookLocker.newOnly": "Tylko nowe pobrania",
+  "bookLocker.epub": "Pobierz EPUB",
+  "bookLocker.again": "Pobierz EPUB ponownie",
+  "bookLocker.chapter": "Rozdział {number}",
+  "bookLocker.deleteDownload": "Usunąć pobrany plik?",
+  "bookLocker.badgeDownloading": "Pobieranie"
 }

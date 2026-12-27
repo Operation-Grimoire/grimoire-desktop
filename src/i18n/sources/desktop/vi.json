@@ -581,10 +581,10 @@
   "cloud.introFindLater": "Tìm lại bất cứ lúc nào tại {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Trong Book Locker của bạn",
-  "bookLocker.download": "Tải xuống từ đám mây",
+  "bookLocker.download": "Tải xuống",
   "bookLocker.deleting": "Đang xóa khỏi đám mây…",
-  "bookLocker.delete": "Xóa khỏi đám mây",
-  "bookLocker.deleteTitle": "Xóa khỏi đám mây?",
+  "bookLocker.delete": "Xóa khỏi Book Locker",
+  "bookLocker.deleteTitle": "Xóa khỏi Book Locker?",
   "bookLocker.badge": "Chỉ trên đám mây",
   "bookLocker.manageFiles": "Quản lý tệp trong Book Locker",
   "bookLocker.usage": "{used} / {limit}",
@@ -985,5 +985,13 @@
   "reader.tabLayout": "Bố cục",
   "reader.tabBehavior": "Hành vi",
   "cloud.deviceLimit": "Đã đạt giới hạn thiết bị",
-  "cloud.deviceLimitBody": "Đã đầy giới hạn thiết bị đồng bộ của gói dịch vụ. Hãy xóa thiết bị cũ hoặc nâng cấp trong Quản lý tài khoản, rồi nhấn Đồng bộ ngay."
+  "cloud.deviceLimitBody": "Đã đầy giới hạn thiết bị đồng bộ của gói dịch vụ. Hãy xóa thiết bị cũ hoặc nâng cấp trong Quản lý tài khoản, rồi nhấn Đồng bộ ngay.",
+  "bookLocker.automatic": "Tự động lưu sách",
+  "bookLocker.choose": "Chọn cho từng cuốn",
+  "bookLocker.newOnly": "Chỉ sách mới tải xuống",
+  "bookLocker.epub": "Tải EPUB",
+  "bookLocker.again": "Tải lại EPUB",
+  "bookLocker.chapter": "Chương {number}",
+  "bookLocker.deleteDownload": "Xóa bản đã tải xuống?",
+  "bookLocker.badgeDownloading": "Đang tải xuống"
 }

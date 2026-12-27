@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bookFileAction,
+  bookLockerFile,
   bookFileProblemKey,
   bookFileStatus,
   bookFileStatusKey,
@@ -121,4 +122,19 @@ test("a refused upload on an ended plan is no full Book Locker and offers nothin
   assert.equal(bookFileProblemKey("planEnded"), "cloud.pausedTitle");
   assert.notEqual(bookFileStatusKey(status), "bookLocker.full");
   assert.equal(en[bookFileStatusKey(status)], "Sync is paused");
+});
+
+test("source identities are separate and Continue is the only cloud download action", () => {
+  const local = file({ keptLocal: true });
+  const remote = file({ inCloud: true, local: false });
+  const account = locker({ files: { "17:/book": local, "18:/book": remote } });
+  assert.equal(bookLockerFile(account, "/book", "17"), local);
+  assert.equal(bookLockerFile(account, "/book", "18"), remote);
+  const action = (f, limit = 500) => bookFileAction(bookFileStatus(account, f), f, true, limit);
+  assert.equal(action(remote), null);
+  assert.equal(action({ ...remote, problem: "failed" }), null);
+  assert.equal(action(local), "uploadAgain");
+  assert.equal(action(local, 0), null);
+  assert.equal(action({ ...local, canUpload: false }), null);
+  assert.equal(action({ ...local, inCloud: true }, 0), "delete");
 });

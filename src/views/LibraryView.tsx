@@ -1,3 +1,4 @@
+import { bookLockerFile } from "../utils/bookLocker";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -468,11 +469,10 @@ export function LibraryView({
   };
 
   // Imported books whose file is only in the account's Book Locker.
-  const lockerFiles = state.cloud?.email ? state.cloud.bookLocker?.files : undefined;
+  const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
   const cloudOnly = (book: SavedBook) => {
-    if (book.sourceId !== "0" || !lockerFiles) return false;
-    const file = lockerFiles[book.novelUrl];
-    return Boolean(file?.inCloud && !file.local);
+    const file = bookLockerFile(locker, book.novelUrl, book.sourceId);
+    return file?.inCloud && !file.local ? (file.transfer === "downloading" ? "downloading" as const : true) : false;
   };
 
   const openBook = (book: SavedBook) =>
@@ -1509,7 +1509,7 @@ function LibraryListRow({
   formats: Record<"number" | "percent", (value: number) => string>;
   imageUrl: string | null;
   format: "EPUB" | "TXT" | null;
-  cloudOnly: boolean;
+  cloudOnly: boolean | "downloading";
   selectable: boolean;
   selected: boolean;
   onClick: () => void;
@@ -1545,7 +1545,7 @@ function LibraryListRow({
         <span className="flex items-center gap-3 text-meta text-muted-foreground tabular-nums">
           {book.novel.author && <span dir="auto" className="truncate">{book.novel.author}</span>}
           {format && <span className="shrink-0 text-faint">{format}</span>}
-          {cloudOnly && <Badge>{t("bookLocker.badge")}</Badge>}
+          {cloudOnly && <Badge>{t(cloudOnly === "downloading" ? "bookLocker.badgeDownloading" : "bookLocker.badge")}</Badge>}
           {prefs.showLockedBadge && book.lockedCount > 0 && (
             <ListFact icon={Lock} label={t("detail.filterLocked")} value={number(book.lockedCount)} className="text-gold" />
           )}

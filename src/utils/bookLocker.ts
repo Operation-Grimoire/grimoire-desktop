@@ -13,8 +13,12 @@ export type BookFileProblem =
   | "unreadable"
   | "failed";
 
-/** One imported book's original file: on this computer, in the account's Book Locker, or both. */
+/** One book's original file: on this computer, in the account's Book Locker, or both. */
 export interface BookLockerFile {
+  cloudHash?: string;
+  canUpload?: boolean;
+  chapter?: number;
+  read?: number;
   local: boolean;
   inCloud: boolean;
   size?: number;
@@ -31,17 +35,19 @@ export interface BookLockerFile {
 /** The signed-in account's Book Locker, as the sidecar projects it. Absent while signed out. */
 export interface BookLocker {
   /** Unknown until the account was read once. */
+  autoUploadSourceBooks?: boolean;
+  sourceBookFiles?: boolean;
   enabled?: boolean;
   bookBytes?: number;
   limitBytes?: number;
   /** True while the account is on a trial plan (e.g. trial storage tier). */
   trial?: boolean;
   maxFileBytes: number;
-  /** Every imported book, by novel URL (`epub:sha256:…` or `txt:sha256:…`). */
+  /** Imports by hash URL, source files by sourceId:novelUrl. */
   files: Record<string, BookLockerFile>;
 }
 
-/** What the Book Locker line of one imported book says. */
+/** What the Book Locker line of one book says. */
 export type BookFileStatus =
   | { kind: "uploading" | "downloading" | "deleting" }
   | { kind: "failed"; problem: BookFileProblem; upload: boolean; delete?: boolean }
@@ -67,15 +73,16 @@ export function bookFileStatus(locker: BookLocker, file: BookLockerFile): BookFi
   }
   if (file.inCloud) return file.local ? { kind: "saved" } : { kind: "cloudOnly" };
   if (!file.local) return { kind: "missing" };
+  if (file.canUpload === false && file.keptLocal) return { kind: "keptLocal" };
   if (locker.enabled === false) return { kind: "notUploaded" };
   if (file.size != null && file.size > locker.maxFileBytes) return { kind: "failed", problem: "tooLarge", upload: true };
   if (file.keptLocal) return { kind: "keptLocal" };
   return { kind: "waiting" };
 }
 
-/** The file of one book, when someone is signed in and the book is an imported one. */
-export function bookLockerFile(locker: BookLocker | undefined | null, novelUrl: string): BookLockerFile | null {
-  return locker?.files?.[novelUrl] ?? null;
+/** The file of one book, when someone is signed in. */
+export function bookLockerFile(locker: BookLocker | undefined | null, novelUrl: string, sourceId = "0"): BookLockerFile | null {
+  return locker?.files?.[sourceId === "0" ? novelUrl : `${sourceId}:${novelUrl}`] ?? null;
 }
 
 export function bookFileProblemKey(problem: BookFileProblem): MessageKey {
@@ -112,7 +119,15 @@ export function bookFileStatusKey(status: BookFileStatus): MessageKey | null {
  * in the cloud, and a failed Delete from cloud while the copy is still there; a failed upload or a
  * deliberately local book can be sent again, except a file that is too large or one the Book Locker refuses.
  */
-export function bookFileAction(status: BookFileStatus, file: BookLockerFile): "download" | "uploadAgain" | "delete" | null {
+export function bookFileAction(
+  status: BookFileStatus, file: BookLockerFile, sourceBook = false, limit?: number,
+): "download" | "uploadAgain" | "delete" | null {
+  if (sourceBook) {
+    // Continue fetches the file. Never add a second Download action here, even on failure.
+    if (file.inCloud && !file.local) return null;
+    if (status.kind === "saved") return "delete";
+    if (!file.inCloud && (file.canUpload === false || !limit)) return null;
+  }
   switch (status.kind) {
     case "cloudOnly": return "download";
     case "keptLocal": return "uploadAgain";

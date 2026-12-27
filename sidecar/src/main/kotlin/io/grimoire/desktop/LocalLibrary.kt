@@ -5,6 +5,8 @@ import io.grimoire.api.model.novel.Novel
 import io.grimoire.api.model.novel.NovelPage
 import io.grimoire.api.model.novel.PageContent
 import io.grimoire.reading.*
+import io.grimoire.reading.sync.LocalBooks
+import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.place.ContinueChapter
 import io.grimoire.reading.place.ContinueRule
 import io.grimoire.reading.place.PlaceOffer
@@ -122,6 +124,7 @@ data class SavedBook(
     /** Derived from account records on read, never persisted as a local tap. */
     val markedUnreadAt: Long? = null,
     val resumeServiceAt: Long? = null,
+    val sourceOriginal: Boolean = false,
 ) {
     /** Effective novel metadata with user overrides winning over source fields. */
     fun effectiveNovel(): Novel = novel.copy(
@@ -257,6 +260,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val reset = unread != null && unread > (it.resumeOpenedAt ?: it.lastReadAt) &&
                 it.portableProgress.values.none { progress -> effectivePlace(false, progress.fraction) > 0.0 }
             it.copy(position = pendingPositions[key] ?: it.position.takeUnless { reset }, readChapters = readChapters,
+                sourceOriginal = downloaded.isNotEmpty() && key.sourceId != 0L && sourceOriginal(key) != null,
                 markedUnreadAt = listOfNotNull(unread, it.unreadResetAt).maxOrNull(),
                 incognitoRead = marks.keys.toHashSet(), incognitoMarks = marks.mapValues { (_, m) -> m.firstReadAt }, firstReadAt = firstReadAt)
         }
@@ -1096,12 +1100,20 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     /** Content-addressed, so a file already there is the same file. Written whole or not at all. */
     private fun keepOriginal(imported: ImportedBook) {
-        val target = importedOriginals.resolve("${imported.sha256}.${imported.format}")
-        if (Files.isRegularFile(target)) return
+        keepOriginal(imported.original, imported.sha256, imported.format)
+    }
+
+    private fun keepOriginal(path: Path, hash: String, format: String) {
+        val target = importedOriginals.resolve("$hash.$format")
+        if (Files.isRegularFile(target) && (path == target || Files.newInputStream(target).use(LocalBooks::sha256) == hash)) return
         Files.createDirectories(importedOriginals)
         val staging = Files.createTempFile(importedOriginals, ".import-", ".tmp")
         try {
-            Files.write(staging, imported.original)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            java.security.DigestInputStream(Files.newInputStream(path), digest).use {
+                Files.copy(it, staging, StandardCopyOption.REPLACE_EXISTING)
+            }
+            require(java.util.HexFormat.of().formatHex(digest.digest()) == hash) { "Book changed during import" }
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
             try {
                 Files.move(staging, target, StandardCopyOption.ATOMIC_MOVE)
@@ -1261,6 +1273,45 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return checkNotNull(book(key))
     }
 
+    @Synchronized internal fun autoUploadSourceBooks() = setting("autoUploadSourceBooks") == "true"
+
+    @Synchronized internal fun setAutoUploadSourceBooks(enabled: Boolean) = write {
+        setSetting("autoUploadSourceBooks", enabled.toString())
+        if (!enabled) db.execute("UPDATE novel_files SET autoUpload=0 WHERE autoUpload=1")
+        Unit
+    }
+
+    @Synchronized internal fun sourceOriginal(key: NovelKey): Path? =
+        db.query("SELECT sha256 FROM novel_files WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+            importedOriginals.resolve(it.getString(1) + ".epub")
+        }.singleOrNull()?.takeIf(Files::isRegularFile)
+
+    // An import or another source can share this content-addressed original.
+    private fun discardUnused(hash: String) {
+        if (db.query("""SELECT 1 FROM novel_files WHERE sha256=? UNION ALL
+                SELECT 1 FROM books WHERE source_id=0 AND novel_url=? LIMIT 1""", hash, "epub:sha256:$hash") { true }.isEmpty()) {
+            Files.deleteIfExists(importedOriginals.resolve("$hash.epub"))
+        }
+    }
+
+    @Synchronized internal fun deleteSourceDownload(key: NovelKey) {
+        require(key.sourceId != ANDROID_LOCAL_SOURCE_ID)
+        val hash = sourceOriginal(key)?.fileName?.toString()?.substringBefore('.')
+        val current = book(key) ?: return
+        require(hash != null || isWholeBook(current, null))
+        write {
+            db.execute("DELETE FROM novel_files WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
+            deleteContents(current.chapters.map { ChapterKey(key, it.url) })
+        }
+        hash?.let(::discardUnused)
+    }
+
+    internal fun keepSourceEpub(key: NovelKey, path: Path, title: String, now: Long, automaticAccount: String? = null): SavedBook? {
+        val hash = Files.newInputStream(path).use(LocalBooks::sha256)
+        val (epub, chapters) = parseSourceEpub(path, key.url, title)
+        return storeSourceEpub(key, epub, chapters, now, path, hash, automaticAccount)
+    }
+
     /**
      * Stores the book an [io.grimoire.api.source.epub.EpubSource] delivered for [key]: its chapters, each
      * downloaded, as `<novel URL>/<index>` from 0, the URLs Android gives them, so read state syncs. [epub]
@@ -1269,12 +1320,27 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * where its title, or its place in a book of the same length, says it is the same chapter. A novel from
      * another device takes what was read there as its chapters arrive. Null when [key] is not stored.
      */
-    @Synchronized internal fun storeSourceEpub(key: NovelKey, epub: Novel, chapters: List<ImportedChapter>, now: Long): SavedBook? {
+    @Synchronized internal fun storeSourceEpub(
+        key: NovelKey, epub: Novel, chapters: List<ImportedChapter>, now: Long,
+        path: Path? = null, hash: String? = null, automaticAccount: String? = null,
+    ): SavedBook? {
         require(key.sourceId != ANDROID_LOCAL_SOURCE_ID && chapters.isNotEmpty())
         if (pendingPositions.isNotEmpty()) flush()
+        val current = book(key) ?: return null
+        val previous = sourceOriginal(key)?.fileName?.toString()?.substringBefore('.')
+        if (path != null) keepOriginal(path, requireNotNull(hash), "epub")
         write(invalidatesPositionEligibility = true) {
-            book(key)?.let { putSourceEpub(it, epub, chapters, now) }
+            putSourceEpub(current, epub, chapters, now)
+            if (path != null) {
+                val account = automaticAccount?.takeIf { autoUploadSourceBooks() && previous == null }
+                db.execute("""INSERT OR REPLACE INTO novel_files
+                    (novelId,source_id,novel_url,sha256,size,format,mediaType,fileName,autoUpload,uploadAccount)
+                    VALUES(?,?,?,?,?,'epub','application/epub+zip',?,?,?)""",
+                    SyncIds.novelId(key.sourceId, key.url), key.sourceId, key.url, hash, Files.size(path),
+                    LocalBooks.fileName(epub.title + ".epub"), if (account == null) 0 else 1, account)
+            }
         }
+        if (path != null && previous != null && hash != previous) discardUnused(previous)
         return book(key)
     }
 
@@ -2549,7 +2615,9 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun deleteDownload(key: ChapterKey) = deleteDownloads(listOf(key))
 
     /** Cancellation and deletion use the same serialization boundary as commit. All of [keys] go, or none do. */
-    @Synchronized internal fun deleteDownloads(keys: Collection<ChapterKey>) = write {
+    @Synchronized internal fun deleteDownloads(keys: Collection<ChapterKey>) = write { deleteContents(keys) }
+
+    private fun deleteContents(keys: Collection<ChapterKey>) {
         check(keys.none { it.novel.sourceId == ANDROID_LOCAL_SOURCE_ID }) { "Imported book chapters must stay available offline" }
         for (key in keys) {
             db.execute("DELETE FROM download_queue WHERE source_id=? AND novel_url=? AND chapter_url=?",

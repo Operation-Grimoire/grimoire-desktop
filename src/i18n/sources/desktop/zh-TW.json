@@ -581,10 +581,10 @@
   "cloud.introFindLater": "隨時可在「{settings} › {account}」中找到",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "在你的 Book Locker 中",
-  "bookLocker.download": "從雲端下載",
+  "bookLocker.download": "下載",
   "bookLocker.deleting": "正在從雲端刪除…",
-  "bookLocker.delete": "從雲端刪除",
-  "bookLocker.deleteTitle": "要從雲端刪除嗎？",
+  "bookLocker.delete": "從 Book Locker 移除",
+  "bookLocker.deleteTitle": "要從 Book Locker 移除嗎？",
   "bookLocker.badge": "僅在雲端",
   "bookLocker.manageFiles": "管理 Book Locker 檔案",
   "bookLocker.usage": "已用 {used}，共 {limit}",
@@ -985,5 +985,13 @@
   "reader.tabLayout": "版面",
   "reader.tabBehavior": "行為",
   "cloud.deviceLimit": "已達裝置數量上限",
-  "cloud.deviceLimitBody": "目前方案的同步裝置數量已滿。請在管理帳戶中移除舊裝置或升級方案，然後點擊立即同步。"
+  "cloud.deviceLimitBody": "目前方案的同步裝置數量已滿。請在管理帳戶中移除舊裝置或升級方案，然後點擊立即同步。",
+  "bookLocker.automatic": "自動儲存書籍",
+  "bookLocker.choose": "逐本選擇",
+  "bookLocker.newOnly": "僅限新下載的書籍",
+  "bookLocker.epub": "下載 EPUB",
+  "bookLocker.again": "重新下載 EPUB",
+  "bookLocker.chapter": "第 {number} 章",
+  "bookLocker.deleteDownload": "要刪除下載的檔案嗎？",
+  "bookLocker.badgeDownloading": "下載中"
 }

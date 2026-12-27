@@ -41,6 +41,40 @@ class SyncSchemaMigrationTest {
     private val second = NovelKey(7L, "/novel/2")
     private val chapters = listOf(Chapter("/c/1", "One", 1L, 1f), Chapter("/c/2", "Two", 2L, 2f))
 
+    @Test fun version24PreservesEveryAccountWithoutASyncMirror() {
+        val dir = temp.newFolder().toPath()
+        val url = "epub:sha256:" + "e".repeat(64)
+        val before = LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+            library.markChapters(listOf(ChapterKey(first, chapters.first().url)), true, 42)
+            library.book(first)
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE novel_files")
+            db.execute("DROP TABLE book_locker_files")
+            db.execute("CREATE TABLE book_locker_files(account TEXT NOT NULL,url TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,url))")
+            db.execute("INSERT INTO book_locker_files VALUES('a',?,'local'),('b',?,'cloud')", url, url)
+            db.execute("PRAGMA user_version=24")
+        }
+        repeat(2) {
+            LocalLibrary(dir).use { library ->
+                assertEquals(before, library.book(first))
+                assertFalse(library.autoUploadSourceBooks())
+                library.extensionRead { db ->
+                    assertEquals(25L, db.scalar("PRAGMA user_version"))
+                    assertEquals(0L, db.scalar("SELECT count(*) FROM novel_files"))
+                    assertTrue(db.query("PRAGMA foreign_key_check") { true }.isEmpty())
+                    val id = SyncIds.novelId(-1L, url)
+                    assertEquals(listOf("a:$id:local", "b:$id:cloud"),
+                        db.query("SELECT account,novelId,state FROM book_locker_files ORDER BY account") {
+                            "${it.getString(1)}:${it.getString(2)}:${it.getString(3)}"
+                        })
+                }
+            }
+        }
+    }
+
     @Test
     fun versionEightMovesSyncedFieldsIntoColumnsAndKeepsEverythingElse() {
         val dir = temp.newFolder().toPath()
