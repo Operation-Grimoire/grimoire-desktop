@@ -232,12 +232,22 @@ impl Scope {
     }
 }
 
+// The sidecar uses this same list for the signed-in mark and Clear cookies.
+const LOGIN_MIRRORS: &str = include_str!("../../sidecar/src/main/resources/zlibrary-mirrors.txt");
+
+fn sites_to_clear(site: String) -> Vec<String> {
+    if LOGIN_MIRRORS.lines().any(|domain| domain == site) {
+        LOGIN_MIRRORS.lines().map(str::to_owned).collect()
+    } else {
+        vec![site]
+    }
+}
+
 /// Some source versions omit the landing site and personal mirror domain from their declared
 /// sites. Only trust these aliases for a login to the same service. Visiting a forum or an ad
 /// during sign-in must never import its pre-existing session.
 fn login_mirror(sites: &[String], host: &str) -> bool {
-    const MIRRORS: &[&str] = &["z-lib.gd", "z-lib.gl", "z-library.ec", "z-library.sk", "1lib.sk"];
-    let recognized = |name: &str| MIRRORS.iter().any(|domain| sent_to_host(domain, name));
+    let recognized = |name: &str| LOGIN_MIRRORS.lines().any(|domain| sent_to_host(domain, name));
     sites.iter().any(|site| recognized(site)) && recognized(host)
 }
 
@@ -488,42 +498,28 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
     }
 
     if let Some(window) = app.get_webview_window(LABEL) {
-        // Reuse the open window: its user agent and profile stay the same.
-        if let Ok(mut guard) = state.session.lock() {
+        // Finish the previous visit under its own scope before navigating. Several sources may
+        // be waiting for this window to close, and merging sites would also mix login scopes.
+        let previous = {
+            let mut guard = state.session.lock().map_err(|_| "The source browser is unavailable.")?;
             if let Some(current) = guard.as_mut() {
                 if current.capturing || current.closing {
                     return Err("The source browser is saving its session. Try again in a moment.".into());
                 }
-                // A new visit: an earlier failed save must not let this one close unsaved.
-                current.save_failed = false;
-                current.reported = false;
-                // The newly opened source's sites come first, so the cap never drops them.
-                let mut sites = session.sites.clone();
-                for site in &current.sites {
-                    if !sites.contains(site) {
-                        sites.push(site.clone());
-                    }
-                }
-                sites.truncate(MAX_SITES);
-                current.sites = sites;
-                current.login_url = session.login_url.clone();
-                current.success_url = session.success_url.clone();
-                // A verify visit follows the window from here on; earlier followed hosts stay, as
-                // their cookies are not saved yet.
-                current.follow_navigation = session.follow_navigation;
-                // The new visit's own final page counts, not the one the window was on.
-                if current.capture_final_host || session.capture_final_host {
-                    current.hosts.clear();
-                    current.sites.clone_from(&session.sites);
-                }
-                current.capture_final_host = session.capture_final_host;
-                current.final_host = None;
-                for host in session.hosts.iter().cloned() {
-                    follow_host(current, host);
-                }
-            } else {
-                *guard = Some(session);
+                current.capturing = true;
+                session.user_agent.clone_from(&current.user_agent);
             }
+            guard.clone()
+        };
+        if let Some(previous) = previous {
+            let saved = import(&app, window.clone(), &previous).await;
+            let mut guard = state.session.lock().map_err(|_| "The source browser is unavailable.")?;
+            let current = guard.as_mut().ok_or("The source browser closed.")?;
+            current.capturing = false;
+            saved?;
+            *current = session;
+        } else {
+            *state.session.lock().map_err(|_| "The source browser is unavailable.")? = Some(session);
         }
         start_visit(&app, window.clone()).await;
         let _ = window.set_title(&title);
@@ -619,7 +615,7 @@ pub async fn clear_source_browser_site(app: AppHandle, site: String) -> Result<u
             (window, true)
         }
     };
-    let sites = vec![site];
+    let sites = sites_to_clear(site);
     let target = window.clone();
     // WebView2 deadlocks when cookies are read on the event-loop thread.
     let removed = tauri::async_runtime::spawn_blocking(move || -> Result<usize, String> {
@@ -978,6 +974,26 @@ mod tests {
         assert!(!scope.contains("frame.example"));
         assert!(!login_mirror(&login.sites, "z-library.sk.example"));
         assert!(!login_mirror(&["forum.example".into()], "z-library.sk"));
+    }
+
+    #[test]
+    fn clearing_a_source_includes_its_login_aliases_only() {
+        let sites = sites_to_clear("z-lib.gd".into());
+        assert!(in_sites("personal.1lib.sk", &sites));
+        assert!(in_sites("z-library.sk", &sites));
+        assert!(!in_sites("example.com", &sites));
+        assert_eq!(sites_to_clear("example.com".into()), ["example.com"]);
+    }
+
+    #[test]
+    fn an_unknown_login_destination_still_needs_a_new_or_changed_session() {
+        let mut login = session(&["example.com"], false);
+        page_loaded(&mut login, &Url::parse("https://account.example.net/").unwrap());
+        let cookies = [Cookie::build(("sid", "current")).domain("account.example.net").build()];
+        let start = HashMap::from([(cookie_id(&cookies[0]), "previous".to_string())]);
+        for before in [Some(&start), Some(&HashMap::new()), None] {
+            assert!(signed_in_scope(Scope::of(&login), before, &cookies).contains("account.example.net"));
+        }
     }
 
     /// After signing in, the user followed a link to a forum and pressed Done there. The forum set

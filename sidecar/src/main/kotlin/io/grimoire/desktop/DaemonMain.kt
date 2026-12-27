@@ -581,7 +581,7 @@ internal fun clearSourceCookies(sources: List<BrowseSource>, store: DesktopCooki
     val source = sources.firstOrNull { it.sourceId == sourceId } ?: error("Source not found")
     val web = source.web ?: error("This source has no website")
     // Its mirrors' sign-ins too, or the signed-in mark would stay.
-    return store.clearSite(web.site) + web.mirrorSites.sumOf { site -> runCatching { store.clearSite(site) }.getOrDefault(0) }
+    return store.clearSite(web.site) + web.sessionSites.drop(1).sumOf { site -> store.clearSite(site) }
 }
 
 /**
@@ -593,7 +593,7 @@ internal fun sourcesJson(sources: List<BrowseSource>, hasSessionCookies: (String
         JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
             .put("web", s.web?.toJson() ?: JSONObject.NULL)
             // Signed in on the mirror the source is on now, or on another of its mirrors.
-            .put("hasSessionCookies", s.web?.sites?.any(hasSessionCookies) ?: false)
+            .put("hasSessionCookies", s.web?.sessionSites?.any(hasSessionCookies) ?: false)
             .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
             .put("epub", s.epub)
     })

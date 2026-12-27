@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createServer } from "vite";
-import { BrowserVisits, forgetUnsaved, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
+import { BrowserVisits, forgetUnsaved, loginNotice, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
 import { shouldRetryAfterBrowser } from "../src/utils/chapterListing.ts";
 import { en } from "../src/i18n/en.ts";
 
@@ -16,6 +16,13 @@ test("Verify in browser opens the page that showed the check and follows its red
   assert.deepEqual(options.sites, ["z-library.ec"]);
   assert.equal(options.purpose, "verify");
   assert.equal(options.followNavigation, true);
+});
+
+test("login distinguishes a reused session from an empty save or a new sign-in", () => {
+  assert.equal(loginNotice({ imported: 2, changed: 0 }), "sourceBrowser.sessionSaved");
+  assert.equal(loginNotice({ imported: 2, changed: null }), "sourceBrowser.sessionSaved");
+  assert.equal(loginNotice({ imported: 0, changed: 0 }), "sourceBrowser.nothingSaved");
+  assert.equal(loginNotice({ imported: 2, changed: 1 }), "sourceBrowser.signInSaved");
 });
 
 test("a closed verify visit always repeats the failed action, whatever it changed", () => {

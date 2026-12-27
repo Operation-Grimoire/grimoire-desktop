@@ -8,6 +8,12 @@ export interface VerifyResult {
   changed: number | null;
 }
 
+/** Reusing a session saves cookies to the engine without establishing a fresh sign-in. */
+export function loginNotice({ imported, changed }: VerifyResult) {
+  if (!imported) return "sourceBrowser.nothingSaved";
+  return changed ? "sourceBrowser.signInSaved" : "sourceBrowser.sessionSaved";
+}
+
 /**
  * What to do with a browser check once its verify visit closed: run the failed action again when there is one, else drop
  * the card, or keep it because the visit saved nothing new. An action runs again whatever the cookies say. A page can
