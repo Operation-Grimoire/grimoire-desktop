@@ -985,6 +985,7 @@
   "cloud.syncReading": "Przeczytane rozdziały i miejsce czytania",
   "cloud.syncHistory": "Historia pokazuje ostatnio otwarty rozdział każdej książki i czas jego otwarcia. Reszta historii pozostaje na tym urządzeniu.",
   "cloud.syncExtensions": "Publiczne repozytoria rozszerzeń i zainstalowane rozszerzenia (każde urządzenie pyta o zgodę przed zaufaniem repozytorium lub instalacją rozszerzenia)",
+  "cloud.syncLocker": "Książki w formatach EPUB i TXT w Twoim Book Locker",
   "cloud.introTitle": "Czytaj dalej od miejsca, w którym skończyłeś",
   "cloud.introSubtitle": "Grimoire Cloud synchronizuje Twoje czytanie na wszystkich urządzeniach.",
   "cloud.introBenefitPlace": "Miejsce czytania i przeczytane rozdziały podążają za Tobą",

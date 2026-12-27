@@ -886,6 +886,7 @@
   "cloud.syncReading": "읽은 챕터와 읽던 위치",
   "cloud.syncHistory": "기록에는 각 책에서 마지막으로 연 챕터와 시간이 표시돼요. 나머지 기록은 이 기기에만 남아요.",
   "cloud.syncExtensions": "공개 확장 기능 저장소 및 설치된 확장 기능(저장소를 신뢰하거나 확장 기능을 설치하기 전에 각 기기에서 확인을 요청합니다)",
+  "cloud.syncLocker": "내 Book Locker에 있는 EPUB 및 TXT 형식의 책",
   "cloud.introTitle": "읽던 곳에서 바로 이어 읽기",
   "cloud.introSubtitle": "Grimoire Cloud가 모든 기기에서 독서 기록을 동기화합니다.",
   "cloud.introBenefitPlace": "읽던 위치와 읽은 회차가 다른 기기로 이어집니다",

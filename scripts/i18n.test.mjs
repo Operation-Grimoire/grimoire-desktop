@@ -415,7 +415,7 @@ test("Cloud setup, account scope and all Incognito controls ship directly in eve
     const strings = code === "en" ? en : readJson(join(i18nDir, "locales", code + ".json"));
     for (const key of [
       "privacy.incognitoHint", "incognito.turnOff", "history.record", "history.incognitoActive",
-      "onboarding.returning", "cloud.whatSyncs", "cloud.syncLibrary", "cloud.syncPin", "cloud.syncReading", "cloud.syncHistory",
+      "onboarding.returning", "cloud.whatSyncs", "cloud.syncLibrary", "cloud.syncPin", "cloud.syncReading", "cloud.syncHistory", "cloud.syncLocker",
     ]) assert.ok(strings[key]?.trim(), code + " " + key);
   }
 });

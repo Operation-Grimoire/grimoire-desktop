@@ -886,6 +886,7 @@
   "cloud.syncReading": "已读章节和阅读位置",
   "cloud.syncHistory": "历史记录会显示每本书最后打开的章节及时间。其余历史记录仅保留在此设备上。",
   "cloud.syncExtensions": "公开的扩展仓库和已安装的扩展（每台设备都会在信任仓库或安装扩展前征求你的同意）",
+  "cloud.syncLocker": "你的 Book Locker 中的 EPUB 和 TXT 图书",
   "cloud.introTitle": "从上次读到的地方继续",
   "cloud.introSubtitle": "Grimoire Cloud 让你的阅读进度在所有设备上保持同步。",
   "cloud.introBenefitPlace": "阅读位置和已读章节随你跨设备同步",

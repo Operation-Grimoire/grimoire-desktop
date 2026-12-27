@@ -578,6 +578,7 @@
   "cloud.unavailable": "로그인 서비스를 사용할 수 없습니다. 나중에 다시 시도하세요.",
   "cloud.syncHistory": "기록에는 각 책에서 마지막으로 연 챕터와 시간이 표시돼요. 나머지 기록은 이 기기에만 남아요.",
   "cloud.syncExtensions": "공개 확장 기능 저장소 및 설치된 확장 기능(저장소를 신뢰하거나 확장 기능을 설치하기 전에 각 기기에서 확인을 요청합니다)",
+  "cloud.syncLocker": "내 Book Locker에 있는 EPUB 및 TXT 형식의 책",
   "cloud.introFindLater": "언제든 {settings} › {account}에서 찾을 수 있습니다",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "내 Book Locker에 있음",

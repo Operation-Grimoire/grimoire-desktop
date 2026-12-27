@@ -159,7 +159,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             [BookOpen, "cloud.syncReading"],
             [History, "cloud.syncHistory"],
             [Package, "cloud.syncExtensions"],
-            [Cloud, "cloud.introBenefitLocker"],
+            [Cloud, "cloud.syncLocker"],
           ] as const).filter(([, key]) => key !== "cloud.syncExtensions" || account.extensionSyncAvailable).map(([Icon, key]) => (
             <li key={key} className="flex items-start gap-3">
               <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />

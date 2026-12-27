@@ -578,6 +578,7 @@
   "cloud.unavailable": "Layanan masuk tidak tersedia. Coba lagi nanti.",
   "cloud.syncHistory": "Riwayat menampilkan bab terakhir yang Anda buka di setiap buku beserta waktunya. Riwayat lainnya tetap di perangkat ini.",
   "cloud.syncExtensions": "Repositori ekstensi publik dan ekstensi terpasang (tiap perangkat meminta izin sebelum memercayai repositori atau memasang ekstensi)",
+  "cloud.syncLocker": "Buku EPUB dan TXT di Book Locker Anda",
   "cloud.introFindLater": "Temukan kapan saja di {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Di Book Locker Anda",

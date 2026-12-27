@@ -638,6 +638,7 @@
   "cloud.unavailable": "Usługa logowania jest niedostępna. Spróbuj później.",
   "cloud.syncHistory": "Historia pokazuje ostatnio otwarty rozdział każdej książki i czas jego otwarcia. Reszta historii pozostaje na tym urządzeniu.",
   "cloud.syncExtensions": "Publiczne repozytoria rozszerzeń i zainstalowane rozszerzenia (każde urządzenie pyta o zgodę przed zaufaniem repozytorium lub instalacją rozszerzenia)",
+  "cloud.syncLocker": "Książki w formatach EPUB i TXT w Twoim Book Locker",
   "cloud.introFindLater": "Znajdziesz to zawsze w: {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "W Twoim Book Locker",

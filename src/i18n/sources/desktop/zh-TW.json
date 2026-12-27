@@ -578,6 +578,7 @@
   "cloud.unavailable": "登入服務無法使用，請稍後再試。",
   "cloud.syncHistory": "歷史紀錄會顯示每本書最後開啟的章節和時間。其餘歷史紀錄只保留在此裝置上。",
   "cloud.syncExtensions": "公開的擴充功能存放庫和已安裝的擴充功能（每台裝置都會在信任存放庫或安裝擴充功能前徵求你的同意）",
+  "cloud.syncLocker": "你的 Book Locker 中的 EPUB 和 TXT 書籍",
   "cloud.introFindLater": "隨時可在「{settings} › {account}」中找到",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "在你的 Book Locker 中",

@@ -1051,6 +1051,7 @@
   "cloud.syncReading": "الفصول المقروءة وموضع القراءة",
   "cloud.syncHistory": "يعرض السجل آخر فصل فتحته في كل كتاب ووقت فتحه. يبقى باقي السجل على هذا الجهاز.",
   "cloud.syncExtensions": "مستودعات الإضافات العامة والإضافات المثبّتة (يطلب كل جهاز إذنك قبل الوثوق بمستودع أو تثبيت إضافة)",
+  "cloud.syncLocker": "كتب EPUB وTXT في Book Locker الخاص بك",
   "cloud.introTitle": "أكمل من حيث توقفت",
   "cloud.introSubtitle": "يحافظ Grimoire Cloud على مزامنة قراءتك على جميع أجهزتك.",
   "cloud.introBenefitPlace": "يتبعك موضع قراءتك والفصول المقروءة أينما قرأت",

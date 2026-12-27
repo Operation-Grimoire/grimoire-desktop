@@ -919,6 +919,7 @@
   "cloud.syncReading": "Okunan bölümler ve okuma konumu",
   "cloud.syncHistory": "Geçmiş, her kitapta en son hangi bölümü ne zaman açtığınızı gösterir. Geçmişin geri kalanı bu cihazda kalır.",
   "cloud.syncExtensions": "Herkese açık eklenti depoları ve yüklü eklentiler (her cihaz bir depoya güvenmeden veya eklenti yüklemeden önce onayınızı ister)",
+  "cloud.syncLocker": "Book Locker’ınızdaki EPUB ve TXT kitapları",
   "cloud.introTitle": "Kaldığın yerden devam et",
   "cloud.introSubtitle": "Grimoire Cloud okumanı tüm cihazlarında eşitler.",
   "cloud.introBenefitPlace": "Okuma yerin ve okuduğun bölümler seninle birlikte gelir",

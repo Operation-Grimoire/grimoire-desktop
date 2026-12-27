@@ -638,6 +638,7 @@
   "cloud.unavailable": "Сервіс входу недоступний. Спробуйте пізніше.",
   "cloud.syncHistory": "В історії видно, який розділ кожної книги ви відкривали останнім і коли. Решта історії залишається на цьому пристрої.",
   "cloud.syncExtensions": "Загальнодоступні репозиторії розширень та встановлені розширення (кожен пристрій запитує дозволу, перш ніж довіряти репозиторію або встановити розширення)",
+  "cloud.syncLocker": "Книжки у форматах EPUB і TXT у вашому Book Locker",
   "cloud.introFindLater": "Завжди доступно у «{settings} › {account}»",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "У вашому Book Locker",

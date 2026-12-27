@@ -678,6 +678,7 @@
   "cloud.unavailable": "خدمة تسجيل الدخول غير متاحة. حاول لاحقًا.",
   "cloud.syncHistory": "يعرض السجل آخر فصل فتحته في كل كتاب ووقت فتحه. يبقى باقي السجل على هذا الجهاز.",
   "cloud.syncExtensions": "مستودعات الإضافات العامة والإضافات المثبّتة (يطلب كل جهاز إذنك قبل الوثوق بمستودع أو تثبيت إضافة)",
+  "cloud.syncLocker": "كتب EPUB وTXT في Book Locker الخاص بك",
   "cloud.introFindLater": "يمكنك إيجاد ذلك في أي وقت ضمن {settings} ‹ {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "في Book Locker الخاص بك",

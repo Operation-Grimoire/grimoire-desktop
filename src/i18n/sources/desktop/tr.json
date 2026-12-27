@@ -598,6 +598,7 @@
   "cloud.unavailable": "Giriş hizmeti kullanılamıyor. Daha sonra tekrar deneyin.",
   "cloud.syncHistory": "Geçmiş, her kitapta en son hangi bölümü ne zaman açtığınızı gösterir. Geçmişin geri kalanı bu cihazda kalır.",
   "cloud.syncExtensions": "Herkese açık eklenti depoları ve yüklü eklentiler (her cihaz bir depoya güvenmeden veya eklenti yüklemeden önce onayınızı ister)",
+  "cloud.syncLocker": "Book Locker’ınızdaki EPUB ve TXT kitapları",
   "cloud.introFindLater": "İstediğin zaman {settings} › {account} bölümünde bulabilirsin",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Book Locker'ınızda",
