@@ -23,6 +23,12 @@ export interface CloudAccount {
   accountMismatch?: { id: string; novels: number; importedBooks: number };
   /** The account's Book Locker and each imported book's file; absent while signed out. */
   bookLocker?: BookLocker;
+  /** Local per-device toggle for syncing extension repositories & installed extensions. */
+  syncExtensionsEnabled?: boolean;
+  /** One-time prompt for already signed-in devices upgrading to extension sync; uploads nothing until answered. */
+  extensionSyncUpgradePrompt?: boolean;
+  /** Quiet non-blocking sync limit notice for custom repos or installed extensions (never halts library sync). */
+  extensionSyncLimit?: { kind: "repos" | "sources"; limit: number } | null;
 }
 
 export function cloudError(reason: string): MessageKey {

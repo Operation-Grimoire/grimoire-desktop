@@ -335,6 +335,49 @@ export interface RepositoryView {
   verified: boolean;
   extensionCount: number;
   problem: string | null;
+  /** Quiet note explaining why this repository stays on this device (e.g. non-public/LAN address). */
+  localOnly?: boolean;
+}
+
+export interface SyncedExtensionItem {
+  pkg: string;
+  name: string;
+  lang: string;
+  version: string | null;
+  iconUrl: string | null;
+  adult?: boolean;
+}
+
+export interface SyncedRepoOffer {
+  token: string;
+  reviewed: boolean;
+  indexUrl?: string;
+  conflict?: boolean;
+  warning?: boolean;
+  repoId: string;
+  name: string;
+  /** Canonical repository address shown in review. */
+  address: string | null;
+  /** Short host shown quietly in the offer list. */
+  host: string | null;
+  official: boolean;
+  /** True when the repository is already trusted on this device (official is always true). */
+  alreadyEnrolled: boolean;
+  /** True when the repository signature verified against its synced public key. */
+  verified?: boolean;
+  /** 32-character grouped Ed25519 fingerprint when signed. */
+  fingerprint?: string | null;
+  extensions: SyncedExtensionItem[];
+  /** Number of extensions in this repo from other devices without a Desktop version. */
+  unavailableCount?: number;
+}
+
+export interface ExtensionSyncOffersState {
+  offers: SyncedRepoOffer[];
+  hiddenCount: number;
+  restoreToken: string;
+  /** Extensions on other devices that do not have a Desktop version. */
+  unavailableOnDesktopCount?: number;
 }
 
 export interface PendingRepository {
@@ -646,6 +689,7 @@ export interface ReaderState {
   extensionInstalls: ExtensionInstallProgress[];
   repositories: RepositoryView[];
   pendingRepository: PendingRepository | null;
+  extensionSync?: ExtensionSyncOffersState | null;
   appearance: DesktopAppearance;
   readerSettings: DesktopReaderSettings;
   updates: UpdateEntry[];

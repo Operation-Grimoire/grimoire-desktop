@@ -34,6 +34,11 @@ import { takeError } from "../utils/inlineError";
 import { configurableSourceFor } from "../utils/sourceSettings";
 import { hasSourceSession, sourcesOfPackage } from "../utils/sourceSession";
 import { ClearSourceCookiesDialog } from "../components/SourceSession";
+import {
+  CustomRepoReviewDialog,
+  ExtensionSyncOffersCard,
+  OfficialOfferDialog,
+} from "../components/ExtensionSyncOffers";
 import { useI18n, type MessageKey } from "../i18n";
 import {
   groupExtensions,
@@ -92,6 +97,12 @@ export function ExtensionsView({
   const [repoName, setRepoName] = useState("");
   const [repoUrl, setRepoUrl] = useState("");
   const [repoKey, setRepoKey] = useState("");
+  const [reviewingOfferId, setReviewingOfferId] = useState<string | null>(null);
+  const hiddenShelvesLocked = (state.hasHiddenShelves || state.hiddenShelfPinConfigured) && !state.hiddenShelvesUnlocked;
+  const visibleExtensionSync = hiddenShelvesLocked ? null : state.extensionSync;
+  const activeReviewOffer = visibleExtensionSync?.offers.find(
+    (o) => o.token === reviewingOfferId && (o.alreadyEnrolled || o.reviewed),
+  );
   const pending = state.pendingRepository;
   const review = pending && repositoryReview(pending);
   const consumedSearchSeq = useRef(0);
@@ -343,6 +354,26 @@ export function ExtensionsView({
             <p className="text-body text-muted-foreground">{t("extensions.offlineNote")}</p>
           )}
 
+          {visibleExtensionSync && (
+            <ExtensionSyncOffersCard
+              sync={visibleExtensionSync}
+              coverBaseUrl={coverBaseUrl}
+              offline={state.offline}
+              busy={state.busy}
+              onRestore={() => void rpc("restoreSyncedOffers", { token: visibleExtensionSync.restoreToken }).catch(() => {})}
+              onReviewOffer={(offer) => {
+                setReviewingOfferId(offer.token);
+                if (!offer.alreadyEnrolled) void rpc("reviewSyncedOffer", { token: offer.token }).catch(() => {});
+              }}
+              onInstallSingle={(offer, ext) =>
+                void rpc("acceptSyncedOffer", { token: offer.token, pkgs: [ext.pkg] }).catch(() => {})
+              }
+              onDismissSingle={(offer) =>
+                void rpc("dismissSyncedOffer", { token: offer.token }).catch(() => {})
+              }
+            />
+          )}
+
           {visibleCount === 0 ? (
             narrowed ? (
               <EmptyState
@@ -450,6 +481,17 @@ export function ExtensionsView({
               </div>
             ) : (
               <>
+                {state.cloud?.extensionSyncLimit && (
+                  <div role="status" className="rounded-control bg-highlight px-3 py-2 text-body">
+                    <p className="font-medium text-foreground">
+                      {t(state.cloud.extensionSyncLimit.kind === "repos" ? "extSync.repoLimit" : "extSync.sourceLimit")}
+                    </p>
+                    <p className="text-meta text-muted-foreground">
+                      {t(state.cloud.extensionSyncLimit.kind === "repos" ? "extSync.repoLimitNote" : "extSync.sourceLimitNote",
+                        { limit: state.cloud.extensionSyncLimit.limit })}
+                    </p>
+                  </div>
+                )}
                 <div className="flex flex-col gap-3">
                   {state.repositories.map((repo) => {
                     const { name, verified } = repositoryReview(repo);
@@ -465,6 +507,9 @@ export function ExtensionsView({
                           <div dir="ltr" className="select-text break-all text-meta text-muted-foreground rtl:text-right">
                             {repo.indexUrl}
                           </div>
+                          {repo.localOnly && (
+                            <div className="mt-0.5 text-meta text-muted-foreground">{t("extSync.local")}</div>
+                          )}
                           {repo.problem && <div className="text-meta text-destructive">{repo.problem}</div>}
                         </div>
                         {!repo.builtin && (
@@ -567,6 +612,50 @@ export function ExtensionsView({
           sources={confirmClearCookies.sources}
           onClose={() => setConfirmClearCookies(null)}
         />
+      )}
+
+      {activeReviewOffer && !showRepos && (
+        activeReviewOffer.alreadyEnrolled ? (
+          <OfficialOfferDialog
+            key={activeReviewOffer.token}
+            offer={activeReviewOffer}
+            coverBaseUrl={coverBaseUrl}
+            busy={state.busy}
+            onInstallSelected={(pkgs) => {
+              setReviewingOfferId(null);
+              void rpc("acceptSyncedOffer", { token: activeReviewOffer.token, pkgs }).catch(() => {});
+            }}
+            onDismiss={() => {
+              setReviewingOfferId(null);
+              void rpc("dismissSyncedOffer", { token: activeReviewOffer.token }).catch(() => {});
+            }}
+            onClose={() => setReviewingOfferId(null)}
+          />
+        ) : (
+          <CustomRepoReviewDialog
+            key={activeReviewOffer.token}
+            offer={activeReviewOffer}
+            coverBaseUrl={coverBaseUrl}
+            busy={state.busy}
+            onConfirm={(pkgs) => {
+              setReviewingOfferId(null);
+              void rpc("acceptSyncedOffer", { token: activeReviewOffer.token, pkgs }).catch(() => {});
+            }}
+            onAddWithKey={() => {
+              setReviewingOfferId(null);
+              setRepoName(activeReviewOffer.name);
+              setRepoUrl(activeReviewOffer.indexUrl ?? "");
+              setRepoKey("");
+              setAddingRepo(true);
+              setShowRepos(true);
+            }}
+            onDismiss={() => {
+              setReviewingOfferId(null);
+              void rpc("dismissSyncedOffer", { token: activeReviewOffer.token }).catch(() => {});
+            }}
+            onClose={() => setReviewingOfferId(null)}
+          />
+        )
       )}
     </div>
   );

@@ -313,11 +313,17 @@ test("What syncs and History render the account scope and remote opens alongside
   const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
   const render = (component, props) => renderToStaticMarkup(h(UiProviders, null, h(component, props)));
   for (const email of [undefined, "reader@example.org"]) {
-    const html = render(CloudAccountSection, { account: { email, syncStatus: "off" }, offline: false });
+    const html = render(CloudAccountSection, {
+      account: { email, syncStatus: "off", syncExtensionsEnabled: true }, offline: false,
+    });
+    const privacy = "Full repository addresses are saved to your account. Keep this off if an address is secret.";
+    assert.equal(html.includes(privacy), Boolean(email));
+    assert.equal(html.includes("Repositories and extensions"), Boolean(email));
     for (const word of ["What syncs", "categories and ratings", "PIN", "reading position", "last chapter", "Book Locker"]) {
       assert.ok(html.includes(word), word);
     }
-    assert.doesNotMatch(html, /extensions/i);
+    assert.match(html, /public extension repositories and installed extensions/i);
+    assert.match(html, /asks before trusting a repository or installing an extension/i);
   }
   const history = [-1, 2].map((id) => ({
     id, novelTitle: "Story", sourceId: "1", novelUrl: "/n", chapterUrl: String(id),

@@ -1,4 +1,4 @@
-import { BookOpen, Cloud, ExternalLink, History, Library, LockKeyhole } from "lucide-react";
+import { BookOpen, Cloud, ExternalLink, History, Package, Library, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -9,7 +9,7 @@ import { bookLockerUsage, formatBytes } from "../utils/bookLocker";
 import { isolateLtr } from "../utils/format";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { SettingGroup, SettingRow, SettingsPage } from "./SettingRow";
+import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "./SettingRow";
 
 export function CloudAccountSection({ account, offline }: { account: CloudAccount; offline: boolean }) {
   const { t } = useI18n();
@@ -112,6 +112,15 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               </span>
             </SettingRow>
           )}
+          {account.syncExtensionsEnabled !== undefined && (
+            <SwitchRow
+              title={t("extSync.title")}
+              subtitle={t("extSync.privacy")}
+              checked={account.syncExtensionsEnabled}
+              disabled={busy || !!account.extensionSyncUpgradePrompt}
+              onChange={(enabled) => void act("setSyncExtensionsEnabled", { enabled })}
+            />
+          )}
         </SettingGroup>
       ) : (
         <div className="mt-4 flex flex-col items-start gap-4 text-body">
@@ -140,6 +149,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             [LockKeyhole, "cloud.syncPin"],
             [BookOpen, "cloud.syncReading"],
             [History, "cloud.syncHistory"],
+            [Package, "extSync.intro"],
             [Cloud, "cloud.introBenefitLocker"],
           ] as const).map(([Icon, key]) => (
             <li key={key} className="flex items-start gap-3">
@@ -158,7 +168,8 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           }} />
       ) : (
         <ModalDialog title={t("cloud.mismatch")} onClose={() => setDismissed(mismatch.id)}>
-          <p className="mb-4 text-body">{t("cloud.choice")}</p>
+          {mismatch.novels > 0 && <p className="mb-3 text-body">{t("cloud.choice")}</p>}
+          <p className="mb-4 text-body">{t("extSync.switch")}</p>
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={() => void act("signOutCloud")}>
               {t("cloud.signOut")}
