@@ -10,6 +10,7 @@ export function VirtualRows<T extends { key: string; height: number }>({
   children,
   cacheKey,
   layout = null,
+  focusRow,
   gap = 0,
   overscan = 10,
 }: {
@@ -18,6 +19,7 @@ export function VirtualRows<T extends { key: string; height: number }>({
   children: (row: T, index: number) => ReactNode;
   cacheKey?: string;
   layout?: number | null;
+  focusRow?: number;
   gap?: number;
   overscan?: number;
 }) {
@@ -53,6 +55,10 @@ export function VirtualRows<T extends { key: string; height: number }>({
       if (element) virtualizer.resizeItem(item.index, element.getBoundingClientRect().height);
     }
   }, [layout, virtualizer]);
+
+  useLayoutEffect(() => {
+    if (focusRow !== undefined) virtualizer.scrollToIndex(focusRow);
+  }, [focusRow, virtualizer]);
 
   useLayoutEffect(() => () => {
     if (cacheKey) measurements.set(cacheKey, { layout: measuredLayout.current, items: virtualizer.takeSnapshot() });

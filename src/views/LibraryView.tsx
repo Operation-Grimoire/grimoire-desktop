@@ -383,6 +383,15 @@ export function LibraryView({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [state.library, state.sources, t]);
 
+  // A removed or hidden shelf can take the last book from a selected source.
+  // Preserve saved choices while the library itself is still loading.
+  useLayoutEffect(() => {
+    if (!sourceIds.length || !librarySources.length) return;
+    const available = new Set(librarySources.map((source) => source.id));
+    const remaining = sourceIds.filter((id) => available.has(id));
+    if (remaining.length !== sourceIds.length) setSourceIds(remaining);
+  }, [librarySources, sourceIds]);
+
   const activeFilterCount =
     (unreadOnly ? 1 : 0) +
     (downloadedOnly ? 1 : 0) +
@@ -1408,10 +1417,26 @@ function LibraryRows({
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
+  const [focus, setFocus] = useState<{ book: number; button: number } | null>(null);
   useLayoutEffect(() => {
     const node = container.current!;
-    setWidth(node.getBoundingClientRect().width);
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    let previousWidth = node.getBoundingClientRect().width;
+    setWidth(previousWidth);
+    const observer = new ResizeObserver(([entry]) => {
+      // Measuring newly visible rows can change the total height during ordinary scrolling.
+      if (entry.contentRect.width === previousWidth) return;
+      previousWidth = entry.contentRect.width;
+      // Reflow can move the focused book into a different, currently unmounted row.
+      // Remember which of its buttons had focus before React regroups the cards.
+      const active = document.activeElement;
+      const row = active?.closest<HTMLElement>("[data-first-book]");
+      if (active && row && node.contains(row)) {
+        const column = Array.from(row.children).findIndex((card) => card.contains(active));
+        const button = Array.from(row.children[column]?.querySelectorAll("button") ?? []).findIndex((el) => el === active);
+        if (button >= 0) setFocus({ book: Number(row.dataset.firstBook) + column, button });
+      }
+      setWidth(entry.contentRect.width);
+    });
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
@@ -1432,12 +1457,21 @@ function LibraryRows({
         rows={rows}
         cacheKey="library"
         layout={grid ? width : null}
+        focusRow={grid && focus ? Math.floor(focus.book / columns) : undefined}
         gap={grid ? GRID_GAP : 0}
         overscan={grid ? 3 : 8}
       >
         {({ items }, index) => grid ? (
           <div
             className="grid"
+            data-first-book={index * columns}
+            ref={focus && index === Math.floor(focus.book / columns) ? (row) => {
+              if (!row) return;
+              const card = row.children[focus.book % columns];
+              const button = card?.querySelectorAll("button")[focus.button];
+              if (document.activeElement === document.body) button?.focus({ preventScroll: true });
+              setFocus(null);
+            } : undefined}
             style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, columnGap: COLUMN_GAP }}
           >
             {items.map(children)}
