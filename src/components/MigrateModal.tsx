@@ -119,11 +119,11 @@ export function MigrateModal({
   useEffect(
     () =>
       onSourceBrowserClosed((event) => {
-        const finished = visits.current.finish(event);
+        const outcomes: Record<string, VisitEnd> = {};
+        const finished = visits.current.finish(event, (id, end) => { outcomes[id] = end; });
         if (finished.length === 0) return;
         setVerifying([]);
-        const end: VisitEnd = event.error ? "unsaved" : "asked";
-        setVisited((before) => ({ ...before, ...Object.fromEntries(finished.map((id) => [id, end])) }));
+        setVisited((before) => ({ ...before, ...outcomes }));
       }),
     [],
   );
@@ -177,9 +177,9 @@ export function MigrateModal({
   };
   const visit = (sourceId: string, options: Parameters<typeof openSourceBrowser>[0], retry: () => void) => {
     setVisited((before) => forgetUnsaved(before, [sourceId]));
-    visits.current.add(sourceId, retry);
+    const onHandoff = visits.current.add(sourceId, retry);
     setVerifying(visits.current.open);
-    openSourceBrowser({ ...options, retries: true }).catch((err) => {
+    openSourceBrowser({ ...options, retries: true, onHandoff }).catch((err) => {
       endVisit(sourceId);
       showToast(String(err), "error");
     });

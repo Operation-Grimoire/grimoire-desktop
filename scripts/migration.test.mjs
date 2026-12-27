@@ -290,7 +290,7 @@ test("the window goes back to its matches, gives way to source settings and sear
   assert.match(back, /clearMigrationPreview/);
   assert.doesNotMatch(back, /startMigration|cancelMigration/, "going back keeps the results");
   // Verified: that source is asked again without another click, whatever the visit changed.
-  assert.match(modal, /visits\.current\.finish\(event\)/);
+  assert.match(modal, /visits\.current\.finish\(event, /);
   assert.doesNotMatch(modal, /noNewCookies|verifyOutcome/);
   assert.match(modal, /preview\?\.needsDownload \? download : migrate/);
 });
