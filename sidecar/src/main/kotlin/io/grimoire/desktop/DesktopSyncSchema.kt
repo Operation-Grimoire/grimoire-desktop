@@ -13,8 +13,14 @@ internal object DesktopSyncSchema {
         novel_id TEXT NOT NULL, chapter_url TEXT NOT NULL, at INTEGER NOT NULL, epoch TEXT,
         wall INTEGER NOT NULL, counter INTEGER NOT NULL, device TEXT NOT NULL,
         PRIMARY KEY(novel_id,chapter_url))"""
+    // Kept across sign-out, scoped to the exact attachment requested by this account.
+    const val SOURCE_REQUESTS = """CREATE TABLE IF NOT EXISTS source_file_requests(
+        account TEXT NOT NULL, novelId TEXT NOT NULL, sha256 TEXT NOT NULL,
+        retries INTEGER NOT NULL DEFAULT 0, settled INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(account,novelId,sha256))"""
     val statements: List<String> = SyncSchema.statements + listOf(
         ABSENT_MARKS,
+        SOURCE_REQUESTS,
         // These decisions belong to one account on this computer. A missing sibling is
         // not a dismissal and stops mattering as soon as the actual Desktop slot arrives.
         "CREATE TABLE IF NOT EXISTS local_extension_dismissals(kind TEXT, id TEXT, PRIMARY KEY(kind,id))",

@@ -579,6 +579,7 @@
   "cloud.syncHistory": "履歴には各本で最後に開いた章とその日時が表示されます。その他の履歴はこの端末にのみ保存されます。",
   "cloud.syncExtensions": "拡張機能の公開リポジトリとインストール済みの拡張機能（リポジトリの信頼や拡張機能のインストールには端末ごとに確認が必要です）",
   "cloud.syncLocker": "Book Locker にある EPUB と TXT 形式の書籍",
+  "cloud.introBenefitLocker": "EPUB と TXT 形式の書籍を自分の Book Locker に保存",
   "cloud.introFindLater": "いつでも「{settings} › {account}」から開けます",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Book Locker 内",

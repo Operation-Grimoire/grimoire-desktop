@@ -944,7 +944,7 @@
   "cloud.introSubtitle": "Grimoire Cloud synchronise votre lecture sur tous vos appareils.",
   "cloud.introBenefitPlace": "Votre position de lecture et vos chapitres lus vous suivent",
   "cloud.introBenefitLibrary": "Votre bibliothèque, vos catégories et vos notes restent synchronisées",
-  "cloud.introBenefitLocker": "Conservez vos livres EPUB et TXT importés dans Book Locker",
+  "cloud.introBenefitLocker": "Conservez vos livres EPUB et TXT dans votre Book Locker",
   "cloud.introNotNow": "Pas maintenant",
   "cloud.introFindLater": "Retrouvez ceci à tout moment dans {settings} › {account}",
   "bookLocker.automatic": "Enregistrer les livres automatiquement",

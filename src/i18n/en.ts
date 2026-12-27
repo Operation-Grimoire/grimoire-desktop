@@ -861,7 +861,7 @@ export const en = {
   "cloud.introSubtitle": "Grimoire Cloud keeps your reading in sync on all your devices.",
   "cloud.introBenefitPlace": "Your reading place and read chapters follow you",
   "cloud.introBenefitLibrary": "Your library, categories, and ratings stay in sync",
-  "cloud.introBenefitLocker": "Keep imported EPUB and TXT books in Book Locker",
+  "cloud.introBenefitLocker": "Keep EPUB and TXT books in your Book Locker",
   "cloud.introNotNow": "Not now",
   "cloud.introFindLater": "Find this anytime in {settings} › {account}",
   "bookLocker.automatic": "Save books automatically",

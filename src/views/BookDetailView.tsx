@@ -34,7 +34,7 @@ import { asksToSignIn, chapterFailureAction, chapterListEmpty, installableExtens
 import { formatChapterNumber, formatCount, formatPercent, formatProgress } from "../utils/format";
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
-import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
+import { cloudReadLabel, confirmLocalDeletion, bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
 import { bookFilePause, cloudPause, cloudPauseText, type CloudPause } from "../utils/cloudAccount";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -283,18 +283,20 @@ export function BookDetailView({
   const numbered = book?.chapters?.length && book.chapters.every((ch, index) => ch.url === `${book.novelUrl}/${index}`);
   const whole = Boolean(book && book.sourceId !== "0" &&
     (book.sourceOriginal || lockerFile?.local || lockerFile?.inCloud || (sourceInfo ? sourceInfo.epub : numbered)));
-  const remote = whole && lockerFile?.inCloud && !lockerFile.local;
+  const remote = whole && lockerFile?.inCloud && !lockerFile.local && !book?.downloadedCount;
   const needsEpub = whole && !remote && !book?.downloadedCount;
-  const legacy = Boolean(whole && book?.downloadedCount && !book.sourceOriginal && !lockerFile?.local);
+  const legacy = Boolean(whole && book?.downloadedCount && !book.sourceOriginal);
   const lockerAction = lockerStatus && lockerFile && locker
     ? bookFileAction(lockerStatus, lockerFile, whole, locker.limitBytes) : null;
   const bookFileRequest = (method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain" | "deleteSourceDownload") => {
     if (!book) return;
-    rpc(method, {
+    rpc<boolean | null>(method, {
       sourceId: book.sourceId,
       novelUrl: book.novelUrl,
       expectedSha256: confirmCloudDelete,
       open: Boolean(remote && method === "bookLockerDownload"),
+    }).then((done) => {
+      if (done === false && method === "bookLockerDownload") showToast(t("bookLocker.failed"), "error");
     }).catch((err) => showToast(String(err), "error"));
   };
   const knownSource = book ? (book.sourceName ?? state.knownSourceNames?.[book.sourceId] ?? null) : null;
@@ -343,7 +345,7 @@ export function BookDetailView({
   const status = novelStatusLabel(book.novel.status);
   const isLocal = book.sourceId === "0";
   const singleFile = isLocal || whole;
-  const place = lockerFile?.chapter || (lockerFile?.read ? lockerFile.read + 1 : undefined);
+  const place = lockerFile?.chapter;
   const showSummary = whole && (remote || needsEpub);
   const syncedSourceName = book.chapterListing?.sourceName ?? knownSource;
   const sourceName = isLocal
@@ -635,7 +637,7 @@ export function BookDetailView({
               </DropdownMenuItem>
               {whole && book.downloadedCount > 0 && (
                 <DropdownMenuItem variant="destructive" disabled={state.busy || Boolean(lockerFile?.transfer)}
-                  onSelect={() => lockerFile?.inCloud ? bookFileRequest("deleteSourceDownload") : setDeleteLocal(true)}>
+                  onSelect={() => confirmLocalDeletion(lockerFile) ? setDeleteLocal(true) : bookFileRequest("deleteSourceDownload")}>
                   {t("detail.deleteDownload")}
                 </DropdownMenuItem>
               )}
@@ -785,7 +787,7 @@ export function BookDetailView({
                       }}
                     >
                       <span className="truncate">
-                        {remote ? (place ? t("detail.continueChapter", { number: place }) : t("detail.startReading"))
+                        {remote ? t(cloudReadLabel(lockerFile, book.started), { number: place ?? 0 })
                           : needsEpub ? t(refreshing ? "detail.downloading" : "bookLocker.epub") : readLabel}
                       </span>
                     </Button>

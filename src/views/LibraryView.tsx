@@ -468,7 +468,7 @@ export function LibraryView({
     return type === "TXT" ? "TXT" : null;
   };
 
-  // Imported books whose file is only in the account's Book Locker.
+  // Books whose file is only in the account's Book Locker.
   const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
   const cloudOnly = (book: SavedBook) => {
     const file = bookLockerFile(locker, book.novelUrl, book.sourceId);
@@ -478,8 +478,16 @@ export function LibraryView({
   const openBook = (book: SavedBook) =>
     rpc("openSaved", { sourceId: book.sourceId, novelUrl: book.novelUrl });
 
-  const resumeBook = (book: SavedBook) =>
-    rpc("resumeSaved", { sourceId: book.sourceId, novelUrl: book.novelUrl });
+  const resumeBook = async (book: SavedBook) => {
+    const key = { sourceId: book.sourceId, novelUrl: book.novelUrl };
+    if (book.sourceId !== "0" && cloudOnly(book)) {
+      if (cloudOnly(book) === "downloading") return;
+      const done = await rpc<boolean | null>("bookLockerDownload", { ...key, open: true });
+      if (done === false) showToast(t("bookLocker.failed"), "error");
+    } else {
+      await rpc("resumeSaved", key);
+    }
+  };
 
   const toggleBookSelected = (book: SavedBook) => {
     const key = bookKey(book);

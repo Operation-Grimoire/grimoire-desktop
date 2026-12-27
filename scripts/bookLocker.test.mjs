@@ -3,6 +3,8 @@ import { test } from "node:test";
 import {
   bookFileAction,
   bookLockerFile,
+  cloudReadLabel,
+  confirmLocalDeletion,
   bookFileProblemKey,
   bookFileStatus,
   bookFileStatusKey,
@@ -137,4 +139,17 @@ test("source identities are separate and Continue is the only cloud download act
   assert.equal(action(local, 0), null);
   assert.equal(action({ ...local, canUpload: false }), null);
   assert.equal(action({ ...local, inCloud: true }, 0), "delete");
+});
+
+test("an isolated mark does not predict the next chapter", () => {
+  assert.equal(cloudReadLabel(file({ read: 1 }), false), "detail.continueReading");
+  assert.equal(cloudReadLabel(file({ read: 0 }), false), "detail.startReading");
+  assert.equal(cloudReadLabel(file({ read: 14, chapter: 15 }), true), "detail.continueChapter");
+});
+
+test("only the exact cloud edition can replace a deleted local download", () => {
+  assert.equal(confirmLocalDeletion(null), true);
+  assert.equal(confirmLocalDeletion(file({ inCloud: true })), true);
+  assert.equal(confirmLocalDeletion(file({ inCloud: true, localMatchesCloud: false })), true);
+  assert.equal(confirmLocalDeletion(file({ inCloud: true, localMatchesCloud: true })), false);
 });

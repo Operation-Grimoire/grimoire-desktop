@@ -50,20 +50,14 @@ internal class DesktopSync(
     /** Imported books' files in the Book Locker: uploaded after each sync, downloaded and deleted when asked. */
     val books: DesktopBookLocker = DesktopBookLocker(
         database, library, lockers,
-        session = { accounts.current() },
+        session = { accounts.session.value },
         unlocked = { model.state.value.hiddenShelvesUnlocked },
         changed = { scheduler.nudged() },
         published = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
     )
 
-    suspend fun downloadAndRead(key: io.grimoire.reading.NovelKey): Boolean {
-        if (!books.download(key.url, key.sourceId)) return false
-        val current = model.state.value
-        if (current.view != View.BOOK || current.book?.key != key) return false
-        val chapter = current.book.continueChapter() ?: return false
-        model.read(chapter, fromContinue = true)
-        return true
-    }
+    suspend fun downloadAndRead(key: io.grimoire.reading.NovelKey, tap: ReaderModel.LockerTap = model.lockerTap()): Boolean =
+        books.downloadSource(key) { valid -> model.openLockerBook(key, tap, valid) }
 
     private val scheduler: SyncScheduler = SyncScheduler(
         accounts,
@@ -169,6 +163,13 @@ internal class DesktopSync(
         launch {
             model.state.map { it.hiddenShelvesUnlocked to it.hiddenShelfPinConfigured }
                 .distinctUntilChanged().collect { extensions.changed(true) }
+        }
+        launch {
+            var previous = accounts.session.value
+            accounts.session.collect { next ->
+                if (previous !== next) books.reset()
+                previous = next
+            }
         }
         launch { scheduler.synced.collect { reconcileHiddenLock() } }
         nudges?.let {
@@ -288,6 +289,7 @@ internal class DesktopSync(
      * With [unregisterBestEffort] the account forgets this computer, if the service can be reached.
      */
     suspend fun signOutCleanup(unregisterBestEffort: Boolean = true) = scheduler.paused {
+        books.reset()
         val session = accounts.current()
         if (session != null && unregisterBestEffort && networkEnabled.get()) client(session) { unregister() }
         // Also with no session left, such as one the sign-in service ended: the user wants out of sync here.
@@ -307,6 +309,7 @@ internal class DesktopSync(
         val accountId = accounts.current()?.accountId
         val open = accountId?.let { id -> database.transaction { LibraryAccount(it).switchTo(id) } }
         if (open != switch) return@paused
+        books.reset()
         when (choice) {
             AccountSwitchChoice.REPLACE_LOCAL_LIBRARY -> replaceLocalLibrary(open.accountId)
             AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT -> {

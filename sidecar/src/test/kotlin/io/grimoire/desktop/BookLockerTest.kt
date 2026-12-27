@@ -76,12 +76,13 @@ class BookLockerTest {
         private val mirror = DesktopLibraryMirror(Random(++seed))
         val engine = SyncEngine(ACCOUNT, syncDevice("1.0"), SqlSyncStore(database, mirror), service.remote, random = Random(++seed))
         private var prepared = false
+        var activeSession: SyncSession = Session
         val books = DesktopBookLocker(
             database, library,
             lockers = object : BookLockers {
                 override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T = block(locker)
             },
-            session = { Session },
+            session = { activeSession },
             now = clock,
         )
 
@@ -264,7 +265,7 @@ class BookLockerTest {
         assertEquals(kept, (service.record(RecordRef(RecordKind.NOVEL, key.novelId)) as SyncRecord.Novel).file)
         assertEquals(Files.readAllBytes(path).toList(), locker.held[key.sha256]?.toList())
         assertEquals(1, locker.uploads)
-        assertEquals(BookFileView(local = true, inCloud = true, size = Files.size(path)), desktop.view(tale.key.url))
+        assertEquals(BookFileView(local = true, inCloud = true, localMatchesCloud = true, size = Files.size(path)), desktop.view(tale.key.url))
         assertEquals(BookLockerStatus(true, Files.size(path), locker.limit), desktop.books.status.value?.status)
 
         // Kept: nothing goes again, and nothing waits.
@@ -420,7 +421,7 @@ class BookLockerTest {
         assertTrue(desktop.read(key, chapters[0]))
         assertFalse(desktop.read(key, chapters[1]))
         assertEquals(chapters[1], book.resumeChapterUrl)
-        assertEquals(BookFileView(local = true, inCloud = true, size = Files.size(path)), desktop.view(url))
+        assertEquals(BookFileView(local = true, inCloud = true, localMatchesCloud = true, size = Files.size(path)), desktop.view(url))
         // It is the same novel: syncing again sends no other novel, no file and nothing read.
         desktop.sync()
         assertEquals(1, service.live().values.count { it is SyncRecord.Novel })
@@ -482,7 +483,7 @@ class BookLockerTest {
         desktop.sync()
         assertEquals(androidEpubChapters(url), desktop.library.book(key)!!.chapters.map { it.url })
         assertEquals("From elsewhere", desktop.library.book(key)!!.novel.title)
-        assertEquals(BookFileView(local = true, inCloud = true, size = Files.size(path)), desktop.view(url))
+        assertEquals(BookFileView(local = true, inCloud = true, localMatchesCloud = true, size = Files.size(path)), desktop.view(url))
     }
 
     @Test fun importingTheFileOfABookThatCameWithoutItGivesItItsChapters() {
@@ -681,6 +682,10 @@ class BookLockerTest {
 
         locker.limit = 1_000_000_000L
         val queued = ArrayList<SyncEdit>()
+        // A stale caller cannot switch the owner just by passing another account id.
+        assertFalse(runBlocking { desktop.books.upload("other-account", locker) { queued += it } })
+        desktop.activeSession = object : SyncSession by Session { override val accountId = "other-account" }
+        desktop.rows.exec("UPDATE sync_state SET account='other-account'")
         assertTrue(runBlocking { desktop.books.upload("other-account", locker) { queued += it } })
         assertEquals("other-account", desktop.books.status.value?.account)
         assertTrue(queued.any { (it as? SyncEdit.PutNovel)?.novelUrl == fourth.key.url })

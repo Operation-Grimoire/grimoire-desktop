@@ -891,7 +891,7 @@
   "cloud.introSubtitle": "Grimoire Cloud menjaga bacaan Anda tetap sinkron di semua perangkat.",
   "cloud.introBenefitPlace": "Posisi baca dan bab yang sudah dibaca mengikuti Anda",
   "cloud.introBenefitLibrary": "Pustaka, kategori, dan penilaian tetap tersinkron",
-  "cloud.introBenefitLocker": "Simpan buku EPUB dan TXT impor di Book Locker",
+  "cloud.introBenefitLocker": "Simpan buku EPUB dan TXT di Book Locker Anda",
   "cloud.introNotNow": "Nanti saja",
   "cloud.introFindLater": "Temukan kapan saja di {settings} › {account}",
   "bookLocker.automatic": "Simpan buku secara otomatis",

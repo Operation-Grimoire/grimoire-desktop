@@ -79,13 +79,13 @@ internal class CloudAccountRpc(
     }
 
     /** Runs a Book Locker request for one book: a download can take minutes, so these never wait behind each other. */
-    suspend fun book(method: String, params: JSONObject): Boolean {
+    suspend fun book(method: String, params: JSONObject, tap: ReaderModel.LockerTap? = null): Boolean {
         val url = params.getString("novelUrl")
         val source = params.optLong("sourceId", 0L)
         return sync.transfer {
             when (method) {
                 "bookLockerDownload" -> if (params.optBoolean("open")) {
-                    sync.downloadAndRead(io.grimoire.reading.NovelKey(source, url))
+                    sync.downloadAndRead(io.grimoire.reading.NovelKey(source, url), requireNotNull(tap))
                 } else sync.books.download(url, source)
                 "bookLockerDelete" -> sync.books.deleteFromCloud(url, source, params.optString("expectedSha256").ifEmpty { null })
                 "bookLockerUploadAgain" -> {

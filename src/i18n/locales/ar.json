@@ -1056,7 +1056,7 @@
   "cloud.introSubtitle": "يحافظ Grimoire Cloud على مزامنة قراءتك على جميع أجهزتك.",
   "cloud.introBenefitPlace": "يتبعك موضع قراءتك والفصول المقروءة أينما قرأت",
   "cloud.introBenefitLibrary": "تبقى مكتبتك وفئاتك وتقييماتك متزامنة",
-  "cloud.introBenefitLocker": "احفظ كتب EPUB وTXT المستوردة في Book Locker",
+  "cloud.introBenefitLocker": "احفظ كتب EPUB وTXT في Book Locker الخاص بك",
   "cloud.introNotNow": "ليس الآن",
   "cloud.introFindLater": "يمكنك إيجاد ذلك في أي وقت ضمن {settings} ‹ {account}",
   "bookLocker.automatic": "حفظ الكتب تلقائيًا",

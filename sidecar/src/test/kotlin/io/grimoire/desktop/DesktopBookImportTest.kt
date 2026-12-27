@@ -164,7 +164,7 @@ class DesktopBookImportTest {
     }
 
     @Test
-    fun reusedIllustrationCountsEachReferenceAgainstTheImportBudget() {
+    fun reusedIllustrationConsumesTheBudgetOnceForBothParsers() {
         val file = temp.newFile("Repeated art.epub").toPath()
         ZipOutputStream(Files.newOutputStream(file)).use { zip ->
             zip.entry("META-INF/container.xml", """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""".toByteArray())
@@ -177,7 +177,16 @@ class DesktopBookImportTest {
             zip.entry("two.xhtml", chapter)
             zip.entry("art.png", png(2_200, 2_100))
         }
-        val failure = assertThrows(IllegalArgumentException::class.java) { parseLocalBook(file) }
+        val imported = parseLocalBook(file)
+        val source = parseSourceEpub(file, "/book", "Art").second
+        for (chapters in listOf(imported.chapters, source)) {
+            val images = chapters.flatMap { it.content }.filterIsInstance<PageContent.Image>()
+            assertEquals(2, images.size)
+            assertSame(images[0].url, images[1].url)
+        }
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            parseLocalBook(file, limits = EpubUnpackLimits(inlineImages = 1024))
+        }
         assertEquals("EPUB illustrations exceed 32 MB", failure.message)
     }
 

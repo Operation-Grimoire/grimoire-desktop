@@ -60,7 +60,8 @@ internal class DesktopSyncClient(
         clock = clock, anchor = { engine.monotonicAnchor }, open = open, sourceName = sourceName,
     )
     private val store = SqlSyncStore(database, mirror)
-    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock,
+    private val attachments = LockerSettlement(store, HttpSyncRemote(connection.session, connection))
+    private val engine: SyncEngine = SyncEngine(accountId, device, attachments, attachments, clock,
         extensionsEnabled = { extensions?.active?.session === session && extensions.active?.enabled == true })
     private val locker = io.grimoire.reading.sync.HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
@@ -159,13 +160,14 @@ internal suspend fun applyPulledBookFiles(
     account: String? = null,
     locker: BookLockerRemote? = null,
 ) {
-    books.synced(report)
+    books.synced(report, account)
     // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
     try {
         books.restoreKept()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        failure.rethrowAccountFailure()
         bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
     }
     if (account != null && locker != null) {
@@ -191,7 +193,7 @@ internal suspend fun syncWithBookFiles(
         throw failure
     }
     books ?: return report
-    applyPulledBookFiles(books, report)
+    applyPulledBookFiles(books, report, account)
     suspend fun upload() = try {
         books.upload(account, locker) { engine.queue(it) }
     } catch (cancelled: CancellationException) {

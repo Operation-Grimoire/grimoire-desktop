@@ -891,7 +891,7 @@
   "cloud.introSubtitle": "Grimoire Cloud ซิงค์การอ่านของคุณให้ตรงกันทุกอุปกรณ์",
   "cloud.introBenefitPlace": "ตำแหน่งที่อ่านและตอนที่อ่านแล้วจะติดตามคุณไปทุกอุปกรณ์",
   "cloud.introBenefitLibrary": "คลังหนังสือ หมวดหมู่ และคะแนนจะซิงค์ตรงกันเสมอ",
-  "cloud.introBenefitLocker": "เก็บหนังสือ EPUB และ TXT ที่นำเข้าไว้ใน Book Locker",
+  "cloud.introBenefitLocker": "เก็บหนังสือ EPUB และ TXT ไว้ใน Book Locker ของคุณ",
   "cloud.introNotNow": "ไว้ทีหลัง",
   "cloud.introFindLater": "เปิดได้ตลอดเวลาที่ {settings} › {account}",
   "bookLocker.automatic": "บันทึกหนังสืออัตโนมัติ",

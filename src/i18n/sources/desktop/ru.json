@@ -639,6 +639,7 @@
   "cloud.syncHistory": "В истории видно, какую главу каждой книги вы открывали последней и когда. Остальная история остаётся на этом устройстве.",
   "cloud.syncExtensions": "Общедоступные репозитории расширений и установленные расширения (на каждом устройстве нужно подтвердить доверие к репозиторию и установку расширений)",
   "cloud.syncLocker": "Книги в форматах EPUB и TXT в вашем Book Locker",
+  "cloud.introBenefitLocker": "Храните книги в форматах EPUB и TXT в своём Book Locker",
   "cloud.introFindLater": "Всегда доступно в разделе «{settings} › {account}»",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "В вашем Book Locker",

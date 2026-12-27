@@ -164,6 +164,7 @@ internal class DesktopDatabase(
             }
             // Also support databases created by earlier local SQL24 builds.
             if (oldVersion == 24L) connection.execute(DesktopSyncSchema.ABSENT_MARKS)
+            if (oldVersion == 25L) connection.execute(DesktopSyncSchema.SOURCE_REQUESTS)
             // The exclusive lease proves the previous process cannot still complete a callback.
             connection.execute("UPDATE contents SET active_attempt=NULL, active_owner=NULL, base_revision=NULL")
         } catch (failure: Throwable) {

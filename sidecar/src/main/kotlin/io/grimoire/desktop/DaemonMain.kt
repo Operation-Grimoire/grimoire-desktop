@@ -464,9 +464,16 @@ internal fun runDaemon(
                 continue
             }
             if (cloud != null && method in CloudAccountRpc.bookMethods) {
-                daemonScope.launch {
-                    val done = runCatching { cloud.book(method, params) }.getOrDefault(false)
-                    // What went wrong is in the state the window shows: the reply only says whether it went through.
+                val tap = if (method == "bookLockerDownload" && params.optBoolean("open")) activeModel.lockerTap() else null
+                // Capture the session before yielding to another sign-in or sign-out command.
+                daemonScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    val done = try {
+                        cloud.book(method, params, tap)
+                    } catch (_: DesktopBookLocker.DismissedDownload) {
+                        JSONObject.NULL
+                    } catch (_: Exception) {
+                        false
+                    }
                     if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", done))
                 }
                 continue

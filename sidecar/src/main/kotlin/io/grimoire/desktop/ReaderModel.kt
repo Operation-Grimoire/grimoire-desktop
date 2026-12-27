@@ -1812,8 +1812,7 @@ class ReaderModel(
             check(!current.offline) { "Go online to migrate novels" }
             check(book.key.sourceId != ANDROID_LOCAL_SOURCE_ID) { "Local books cannot be migrated" }
             if (closing.get()) return
-            migrationJob?.cancel()
-            migrationPreviewJob?.cancel()
+            stopMigration()
             val candidates = browseSources().filter {
                 canMigrateTo(extensionFor(it.sourceId)?.source) &&
                     (it.sourceId == book.key.sourceId || matchesContentLanguage(it.lang, languages))
@@ -1917,16 +1916,23 @@ class ReaderModel(
             val source = extensionFor(preview.targetSourceId)?.source as? EpubSource ?: error("Target extension is not installed")
             if (closing.get() || migration.previewLoading) return
             loadMigrationPreview(migration, preview.targetSourceId) {
+                val account = if (library.autoUploadSourceBooks()) syncHook.account() else null
                 val bytes = source.getEpub(request)
-                val (epub, chapters) = withContext(Dispatchers.IO) {
-                    try {
-                        parseSourceEpub(bytes, preview.targetNovel.url, preview.targetNovel.title)
-                    } catch (failure: IllegalArgumentException) {
-                        throw UnreadableBookFile(failure)
+                val path = java.nio.file.Files.createTempFile("grimoire-source-", ".epub")
+                try {
+                    val file = withContext(Dispatchers.IO) {
+                        java.nio.file.Files.write(path, bytes)
+                        val (epub, chapters) = parseSourceEpub(path, preview.targetNovel.url, preview.targetNovel.title)
+                        SourceBookFile(epub, chapters, path, account)
                     }
+                    migrationPreview(book, target, withEpubDetails(preview.targetNovel, file.epub),
+                        sourceEpubChapters(preview.targetNovel.url, file.chapters),
+                        isWholeBook(book, extensionFor(book.key.sourceId)?.source)).copy(file = file)
+                } catch (failure: Throwable) {
+                    java.nio.file.Files.deleteIfExists(path)
+                    if (failure is IllegalArgumentException) throw UnreadableBookFile(failure)
+                    throw failure
                 }
-                migrationPreview(book, target, withEpubDetails(preview.targetNovel, epub), sourceEpubChapters(preview.targetNovel.url, chapters),
-                    isWholeBook(book, extensionFor(book.key.sourceId)?.source)).copy(file = SourceBookFile(epub, chapters))
             }
         }
     }
@@ -1934,11 +1940,14 @@ class ReaderModel(
     /** Shows [migration] as loading, then what [load] returns; null when the target has no chapters. Callers hold [operationLock]. */
     private fun loadMigrationPreview(migration: MigrationState, targetSourceId: Long, load: suspend () -> MigrationPreview?) {
         migrationPreviewJob?.cancel()
+        state.value.migration?.preview?.file?.close()
         mutable.update { it.copy(migration = migration.copy(previewLoading = true, previewFailure = null)) }
         lateinit var job: Job
         job = updaterScope.launch(start = CoroutineStart.LAZY) {
+            var staged: SourceBookFile? = null
             val change: (MigrationState) -> MigrationState = try {
                 val preview = load()
+                staged = preview?.file
                 if (preview != null) ({ it.copy(preview = preview) })
                 else ({ it.copy(previewFailure = SourceFailure(SourceFailureKind.NO_CHAPTERS)) })
             } catch (cancelled: CancellationException) {
@@ -1952,9 +1961,9 @@ class ReaderModel(
                 { it.copy(previewFailure = why) }
             }
             synchronized(operationLock) {
-                if (migrationPreviewJob === job && job.isActive) {
+                if (migrationPreviewJob === job && job.isActive && state.value.migration != null) {
                     mutable.update { st -> st.copy(migration = st.migration?.let { change(it).copy(previewLoading = false) }) }
-                }
+                } else staged?.close()
             }
         }
         migrationPreviewJob = job
@@ -1965,6 +1974,7 @@ class ReaderModel(
         synchronized(operationLock) {
             migrationPreviewJob?.cancel()
             migrationPreviewJob = null
+            state.value.migration?.preview?.file?.close()
             mutable.update { st ->
                 st.copy(migration = st.migration?.copy(previewLoading = false, preview = null, previewFailure = null))
             }
@@ -2024,6 +2034,7 @@ class ReaderModel(
         migrationJob = null
         migrationPreviewJob?.cancel()
         migrationPreviewJob = null
+        state.value.migration?.preview?.file?.close()
     }
 
     /** Test hook to seed a migration preview without requiring live network extensions. */
@@ -3614,6 +3625,30 @@ class ReaderModel(
         publishView { it.leaveBook(View.BOOK).copy(book = stored, bookOrigin = View.HISTORY) }
     }
 
+    internal data class LockerTap(val privateOpen: Boolean, val generation: Long, val origin: View)
+
+    internal fun lockerTap() = synchronized(operationLock) {
+        LockerTap(!state.value.historyRecording, historyRecordingGeneration.get(), state.value.view)
+    }
+
+    /** The download was explicit. Opening it still belongs to the original tap and view. */
+    internal fun openLockerBook(key: NovelKey, tap: LockerTap, valid: () -> Boolean) {
+        fun current(): Boolean {
+            val ui = state.value
+            return ui.view == tap.origin && (ui.view == View.LIBRARY || ui.view == View.BOOK && ui.book?.key == key) &&
+                tap.generation == historyRecordingGeneration.get() && valid()
+        }
+        if (!current()) return
+        navigateChapter { privateOpen ->
+            if (!current()) return@navigateChapter
+            val book = library.book(key) ?: return@navigateChapter
+            val target = book.continueChapter()?.takeUnless { it.locked } ?: return@navigateChapter
+            val origin = if (tap.origin == View.LIBRARY) View.LIBRARY else state.value.bookOrigin
+            readChapter(book, target, origin, fromContinue = true, privateOpen = tap.privateOpen || privateOpen,
+                stillValid = valid)
+        }
+    }
+
     fun resumeSaved(key: NovelKey) = navigateChapter { privateOpen ->
         requireVisible(key)
         val stored = library.book(key) ?: error("Book not found in library")
@@ -3753,6 +3788,7 @@ class ReaderModel(
         finished: ChapterKey? = null,
         fromContinue: Boolean = false,
         privateOpen: Boolean = false,
+        stillValid: () -> Boolean = { true },
     ) {
         requireVisible(book.key)
         val key = ChapterKey(book.key, chapter.url)
@@ -3790,6 +3826,7 @@ class ReaderModel(
             val remaining = wait - (System.nanoTime() - fetchStartedNanos) / 1_000_000L
             if (remaining > 0L) withTimeoutOrNull(remaining) { fetchJob.join() }
         }
+        if (!stillValid()) { fetchJob?.cancel(); return }
         val incognitoAtOpen = privateAtStart || !state.value.historyRecording || generation != historyRecordingGeneration.get()
         val fetchSettled = fetchJob == null || !fetchJob.isActive
         val afterBook = library.book(book.key) ?: beforeBook
@@ -4240,6 +4277,7 @@ class ReaderModel(
 
     suspend fun close() = closeWrites.withLock {
         synchronized(operationLock) { closing.set(true); checkpoints.retire() }
+        stopMigration()
         novelUpdates.closeAndJoin()
         validationScope.coroutineContext.job.children.forEach { it.cancel() }
         val stoppingDownloads = downloadWorker.stop()

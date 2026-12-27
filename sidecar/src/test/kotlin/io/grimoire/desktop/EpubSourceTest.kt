@@ -311,7 +311,7 @@ class EpubSourceTest {
             library.keepSourceEpub(key, path, "Book", 2L)
             val first = ChapterKey(key, "/n/1/0")
             library.markChapters(listOf(first), true, 3L)
-            assertEquals(library.importedOriginal(imported.key), library.sourceOriginal(key))
+            assertTrue(library.importedOriginal(imported.key) != library.sourceOriginal(key))
             library.deleteSourceDownload(key)
             assertNotNull(library.importedOriginal(imported.key))
             assertNull(library.sourceOriginal(key))

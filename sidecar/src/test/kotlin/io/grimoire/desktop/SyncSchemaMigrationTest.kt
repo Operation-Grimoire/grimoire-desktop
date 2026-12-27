@@ -52,6 +52,7 @@ class SyncSchemaMigrationTest {
         }
         DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
             db.execute("DROP TABLE novel_files")
+            db.execute("DROP TABLE source_file_requests")
             db.execute("DROP TABLE book_locker_files")
             db.execute("CREATE TABLE book_locker_files(account TEXT NOT NULL,url TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,url))")
             db.execute("INSERT INTO book_locker_files VALUES('a',?,'local'),('b',?,'cloud')", url, url)
@@ -64,6 +65,7 @@ class SyncSchemaMigrationTest {
                 library.extensionRead { db ->
                     assertEquals(25L, db.scalar("PRAGMA user_version"))
                     assertEquals(0L, db.scalar("SELECT count(*) FROM novel_files"))
+                    assertEquals(0L, db.scalar("SELECT count(*) FROM source_file_requests"))
                     assertTrue(db.query("PRAGMA foreign_key_check") { true }.isEmpty())
                     val id = SyncIds.novelId(-1L, url)
                     assertEquals(listOf("a:$id:local", "b:$id:cloud"),

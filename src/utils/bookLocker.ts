@@ -16,6 +16,7 @@ export type BookFileProblem =
 /** One book's original file: on this computer, in the account's Book Locker, or both. */
 export interface BookLockerFile {
   cloudHash?: string;
+  localMatchesCloud?: boolean;
   canUpload?: boolean;
   chapter?: number;
   read?: number;
@@ -63,6 +64,15 @@ export type BookFileStatus =
   | { kind: "notUploaded" }
   /** Neither here nor in the cloud: only importing the file again brings the chapters back. */
   | { kind: "missing" };
+
+export function cloudReadLabel(file: BookLockerFile, started: boolean): MessageKey {
+  if (file.chapter) return "detail.continueChapter";
+  return file.read || started ? "detail.continueReading" : "detail.startReading";
+}
+
+export function confirmLocalDeletion(file?: BookLockerFile | null): boolean {
+  return !file?.inCloud || !file.localMatchesCloud;
+}
 
 export function bookFileStatus(locker: BookLocker, file: BookLockerFile): BookFileStatus {
   if (file.transfer) return { kind: file.transfer };

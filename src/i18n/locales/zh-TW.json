@@ -891,7 +891,7 @@
   "cloud.introSubtitle": "Grimoire Cloud 讓你的閱讀進度在所有裝置上保持同步。",
   "cloud.introBenefitPlace": "閱讀位置與已讀章節隨你跨裝置同步",
   "cloud.introBenefitLibrary": "書櫃、分類與評分保持一致",
-  "cloud.introBenefitLocker": "將匯入的 EPUB 與 TXT 書籍存放在 Book Locker 中",
+  "cloud.introBenefitLocker": "將 EPUB 和 TXT 書籍存放在你的 Book Locker 中",
   "cloud.introNotNow": "暫不",
   "cloud.introFindLater": "隨時可在「{settings} › {account}」中找到",
   "bookLocker.automatic": "自動儲存書籍",

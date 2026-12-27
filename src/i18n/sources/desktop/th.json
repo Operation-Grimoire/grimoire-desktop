@@ -579,6 +579,7 @@
   "cloud.syncHistory": "ประวัติจะแสดงตอนล่าสุดที่เปิดในแต่ละเล่มและเวลาที่เปิด ประวัติส่วนที่เหลือจะอยู่ในอุปกรณ์นี้เท่านั้น",
   "cloud.syncExtensions": "รีโพสิทอรีส่วนขยายสาธารณะและส่วนขยายที่ติดตั้งไว้ (แต่ละอุปกรณ์จะขออนุญาตก่อนเชื่อถือรีโพสิทอรีหรือติดตั้งส่วนขยาย)",
   "cloud.syncLocker": "หนังสือ EPUB และ TXT ใน Book Locker ของคุณ",
+  "cloud.introBenefitLocker": "เก็บหนังสือ EPUB และ TXT ไว้ใน Book Locker ของคุณ",
   "cloud.introFindLater": "เปิดได้ตลอดเวลาที่ {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "ใน Book Locker ของคุณ",

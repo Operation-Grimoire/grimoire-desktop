@@ -33,7 +33,15 @@ data class MigrationPreview(
 )
 
 /** A whole book as its source delivered it. Compared by identity: it holds the text of every chapter. */
-class SourceBookFile internal constructor(internal val epub: Novel, internal val chapters: List<ImportedChapter>)
+class SourceBookFile internal constructor(
+    internal val epub: Novel,
+    internal val chapters: List<ImportedChapter>,
+    internal val path: java.nio.file.Path,
+    internal val account: String?,
+) : AutoCloseable {
+    internal val hash = java.nio.file.Files.newInputStream(path).use(io.grimoire.reading.sync.LocalBooks::sha256)
+    override fun close() { java.nio.file.Files.deleteIfExists(path) }
+}
 
 data class MigrationState(
     val sourceKey: NovelKey,

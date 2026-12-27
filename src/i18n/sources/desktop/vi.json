@@ -579,6 +579,7 @@
   "cloud.syncHistory": "Lịch sử hiển thị chương bạn mở gần nhất trong mỗi cuốn sách và thời điểm mở. Phần lịch sử còn lại chỉ lưu trên thiết bị này.",
   "cloud.syncExtensions": "Kho tiện ích công khai và tiện ích đã cài đặt (mỗi thiết bị sẽ hỏi ý bạn trước khi tin cậy một kho hoặc cài tiện ích)",
   "cloud.syncLocker": "Sách EPUB và TXT trong Book Locker của bạn",
+  "cloud.introBenefitLocker": "Lưu sách EPUB và TXT trong Book Locker của bạn",
   "cloud.introFindLater": "Tìm lại bất cứ lúc nào tại {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Trong Book Locker của bạn",

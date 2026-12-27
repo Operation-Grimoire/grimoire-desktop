@@ -891,7 +891,7 @@
   "cloud.introSubtitle": "Grimoire Cloudは、すべての端末で読書状況を同期します。",
   "cloud.introBenefitPlace": "読書位置と既読の章を他の端末へ引き継ぎます",
   "cloud.introBenefitLibrary": "ライブラリ、カテゴリ、評価を同期します",
-  "cloud.introBenefitLocker": "インポートした EPUB・TXT 書籍を Book Locker に保存",
+  "cloud.introBenefitLocker": "EPUB と TXT 形式の書籍を自分の Book Locker に保存",
   "cloud.introNotNow": "今はしない",
   "cloud.introFindLater": "いつでも「{settings} › {account}」から開けます",
   "bookLocker.automatic": "本を自動で保存",
