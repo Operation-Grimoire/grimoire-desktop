@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
-import { progressOf } from "../src/utils/libraryFilters.ts";
+import { availableSourceIds, progressOf } from "../src/utils/libraryFilters.ts";
 
 const counts = (patch) => ({ totalChapters: 0, readCount: 0, unreadCount: 0, lockedCount: 0, ...patch });
 
@@ -111,4 +111,43 @@ test("a badge turned off in the Display menu drops its column from every row", a
   assert.deepEqual(columns(rows.A), ["w-10", "w-26", "w-10"]);
   assert.deepEqual(columns(rows.B), columns(rows.A));
   assert.equal(text(rows.A), "A Author 0/7 read (0%) 0 / 7 0%");
+});
+
+test("SourceFilter checkboxes update only the chosen ID while another source is locked", async (t) => {
+  // Capture the real callbacks at the Checkbox boundary, without mounting a Radix portal in Node.
+  const server = await createServer({
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
+    plugins: [{
+      name: "capture-source-checkboxes",
+      enforce: "pre",
+      load(id) {
+        if (id.endsWith("/components/ui/checkbox.tsx")) {
+          return "export const boxes = []; export function Checkbox(props) { boxes.push(props); return null; }";
+        }
+      },
+    }],
+  });
+  t.after(() => server.close());
+  const { I18nProvider } = await server.ssrLoadModule("/src/i18n");
+  const { SourceFilter } = await server.ssrLoadModule("/src/views/LibraryView.tsx");
+  const { boxes } = await server.ssrLoadModule("/src/components/ui/checkbox.tsx");
+  const sources = [{ id: "8", name: "Eight" }, { id: "9", name: "Nine" }];
+  let saved = ["7", "8"];
+  const setSelection = (update) => { saved = typeof update === "function" ? update(saved) : update; };
+  function render() {
+    boxes.length = 0;
+    const selected = availableSourceIds(saved, sources);
+    renderToStaticMarkup(h(I18nProvider, null, h(SourceFilter, { sources, selected, setSelection })));
+    return boxes.map((box) => box.checked);
+  }
+
+  assert.deepEqual(render(), [true, false]);
+  boxes[1].onCheckedChange(true);
+  assert.deepEqual(saved, ["7", "8", "9"]);
+  assert.deepEqual(render(), [true, true]);
+  boxes[0].onCheckedChange(false);
+  assert.deepEqual(saved, ["7", "9"]);
+  sources.unshift({ id: "7", name: "Seven" });
+  assert.deepEqual(render(), [true, false, true]);
 });

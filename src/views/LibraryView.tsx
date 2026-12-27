@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CheckSquare,
@@ -794,7 +794,7 @@ export function LibraryView({
                       </FilterSection>
 
                       {(librarySources.length > 1 || sourceIds.length > 0) && (
-                        <SourceFilter sources={librarySources} selected={sourceIds} onChange={setSourceSelection} />
+                        <SourceFilter sources={librarySources} selected={sourceIds} setSelection={setSourceSelection} />
                       )}
                     </div>
                   </PopoverContent>
@@ -1656,12 +1656,12 @@ function RatingSelect({ label, value, onChange }: { label: string; value: number
   );
 }
 
-function SourceFilter({
-  sources, selected, onChange,
+export function SourceFilter({
+  sources, selected, setSelection,
 }: {
   sources: { id: string; name: string }[];
   selected: string[];
-  onChange: (ids: string[]) => void;
+  setSelection: Dispatch<SetStateAction<string[]>>;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -1678,7 +1678,7 @@ function SourceFilter({
           className="ms-auto text-accent hover:underline disabled:invisible"
           disabled={!selected.length}
           onClick={() => {
-            onChange([]);
+            setSelection([]);
             setQuery("");
           }}
         >
@@ -1691,7 +1691,10 @@ function SourceFilter({
           <label key={id} className="flex h-8 items-center gap-2 rounded-control px-2 text-body hover:bg-highlight">
             <Checkbox
               checked={selected.includes(id)}
-              onCheckedChange={(checked) => onChange(checked ? [...selected, id] : selected.filter((value) => value !== id))}
+              onCheckedChange={(checked) => {
+                // This checkbox changes one saved ID, including when other choices are temporarily hidden.
+                setSelection((saved) => checked ? [...saved, id] : saved.filter((value) => value !== id));
+              }}
             />
             <span className="truncate" title={name}>{name}</span>
           </label>
