@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { bookType, cycleStatus, filterLibrary, inLibraryTab, nextTriState, savedSourceIds, savedTriState, statusState, totalOf, unreadOf } from "../src/utils/libraryFilters.ts";
+import { availableSourceIds, bookType, cycleStatus, filterLibrary, inLibraryTab, nextTriState, savedSourceIds, savedTriState, statusState, totalOf, unreadOf } from "../src/utils/libraryFilters.ts";
 
 let n = 0;
 const book = (patch = {}) => ({
@@ -191,4 +191,14 @@ test("sources intersect category, hidden shelves, status, rating, unread and tit
   assert.deepEqual(filterLibrary(all, options), [b, a]);
   assert.deepEqual(filterLibrary(all, { ...options, tab: "ALL", hiddenCategoryIds: new Set([5]) }), [b, a]);
   assert.deepEqual(filterLibrary(all, { ...options, statusExclude: ["ONGOING"] }), []);
+});
+
+test("locked shelves suspend absent source choices without losing them on unlock", () => {
+  const saved = savedSourceIds({ sourceIds: ["7", "8"] });
+  const visible = [{ id: "8" }, { id: "9" }];
+  assert.deepEqual(availableSourceIds(saved, visible), ["8"]);
+  assert.deepEqual(availableSourceIds(["7"], visible), []);
+  assert.deepEqual(availableSourceIds(saved, []), []);
+  assert.deepEqual(availableSourceIds(saved, [...visible, { id: "7" }]), ["7", "8"]);
+  assert.deepEqual(availableSourceIds([], visible), []);
 });

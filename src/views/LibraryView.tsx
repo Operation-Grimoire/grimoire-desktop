@@ -81,6 +81,7 @@ import {
   ratingRangeActive,
   savedTriState,
   savedSourceIds,
+  availableSourceIds,
   statusState,
   unreadOf,
   type LibrarySort,
@@ -209,7 +210,7 @@ export function LibraryView({
   const [statusInclude, setStatusInclude] = useState<string[]>(savedView?.statusInclude ?? []);
   const [statusExclude, setStatusExclude] = useState<string[]>(savedView?.statusExclude ?? []);
   const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>(savedView?.typeFilter ?? "ALL");
-  const [sourceIds, setSourceIds] = useState<string[]>(savedView?.sourceIds ?? []);
+  const [sourceSelection, setSourceSelection] = useState<string[]>(savedView?.sourceIds ?? []);
   const [ratingMin, setRatingMin] = useState<number>(Math.min(savedView?.ratingMin ?? RATING_MIN, savedView?.ratingMax ?? RATING_MAX));
   const [ratingMax, setRatingMax] = useState<number>(savedView?.ratingMax ?? RATING_MAX);
   const [viewMode, setViewMode] = useState<"GRID" | "LIST">(savedView?.viewMode ?? "GRID");
@@ -345,7 +346,7 @@ export function LibraryView({
         statusInclude,
         statusExclude,
         typeFilter,
-        sourceIds,
+        sourceIds: sourceSelection,
         ratingMin,
         ratingMax,
         viewMode,
@@ -365,7 +366,7 @@ export function LibraryView({
     statusInclude,
     statusExclude,
     typeFilter,
-    sourceIds,
+    sourceSelection,
     ratingMin,
     ratingMax,
     viewMode,
@@ -383,14 +384,11 @@ export function LibraryView({
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [state.library, state.sources, t]);
 
-  // A removed or hidden shelf can take the last book from a selected source.
-  // Preserve saved choices while the library itself is still loading.
-  useLayoutEffect(() => {
-    if (!sourceIds.length || !librarySources.length) return;
-    const available = new Set(librarySources.map((source) => source.id));
-    const remaining = sourceIds.filter((id) => available.has(id));
-    if (remaining.length !== sourceIds.length) setSourceIds(remaining);
-  }, [librarySources, sourceIds]);
+  // Locking a hidden shelf may temporarily remove every book from a selected source.
+  const sourceIds = useMemo(
+    () => availableSourceIds(sourceSelection, librarySources),
+    [sourceSelection, librarySources],
+  );
 
   const activeFilterCount =
     (unreadOnly ? 1 : 0) +
@@ -502,7 +500,7 @@ export function LibraryView({
     setStatusInclude([]);
     setStatusExclude([]);
     setTypeFilter("ALL");
-    setSourceIds([]);
+    setSourceSelection([]);
     setRatingMin(RATING_MIN);
     setRatingMax(RATING_MAX);
   };
@@ -796,7 +794,7 @@ export function LibraryView({
                       </FilterSection>
 
                       {(librarySources.length > 1 || sourceIds.length > 0) && (
-                        <SourceFilter sources={librarySources} selected={sourceIds} onChange={setSourceIds} />
+                        <SourceFilter sources={librarySources} selected={sourceIds} onChange={setSourceSelection} />
                       )}
                     </div>
                   </PopoverContent>
@@ -1425,7 +1423,10 @@ function LibraryRows({
     const observer = new ResizeObserver(([entry]) => {
       // Measuring newly visible rows can change the total height during ordinary scrolling.
       if (entry.contentRect.width === previousWidth) return;
+      const oldColumns = libraryLayout(previousWidth, minCardWidth).columns;
       previousWidth = entry.contentRect.width;
+      setWidth(previousWidth);
+      if (libraryLayout(previousWidth, minCardWidth).columns === oldColumns) return;
       // Reflow can move the focused book into a different, currently unmounted row.
       // Remember which of its buttons had focus before React regroups the cards.
       const active = document.activeElement;
@@ -1435,11 +1436,10 @@ function LibraryRows({
         const button = Array.from(row.children[column]?.querySelectorAll("button") ?? []).findIndex((el) => el === active);
         if (button >= 0) setFocus({ book: Number(row.dataset.firstBook) + column, button });
       }
-      setWidth(entry.contentRect.width);
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [minCardWidth]);
 
   const grid = minCardWidth !== null;
   const { columns, height } = libraryLayout(width ?? 960, minCardWidth);

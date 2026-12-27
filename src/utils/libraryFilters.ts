@@ -67,6 +67,12 @@ export function savedSourceIds(saved: { sourceIds?: unknown; sourceFilter?: unkn
   return [...new Set(ids.filter((id): id is string => typeof id === "string" && !!id.trim() && id !== "ALL"))];
 }
 
+/** Only choices present in the current library count or filter. Leave saved preferences intact. */
+export function availableSourceIds(selected: readonly string[], sources: readonly { id: string }[]): string[] {
+  const available = new Set(sources.map(({ id }) => id));
+  return selected.filter((id) => available.has(id));
+}
+
 function allows(state: TriState, matches: boolean): boolean {
   return state === "ANY" || matches === (state === "INCLUDE");
 }
