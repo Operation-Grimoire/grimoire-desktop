@@ -25,6 +25,7 @@
   "extSync.repoLimitNote": "Bạn có thể đồng bộ tối đa {limit} kho tùy chỉnh. Các kho còn lại chỉ lưu trên thiết bị này và thư viện vẫn được đồng bộ.",
   "extSync.sourceLimitNote": "Bạn có thể đồng bộ tối đa {limit} tiện ích mở rộng. Các tiện ích còn lại chỉ lưu trên thiết bị này và thư viện vẫn được đồng bộ.",
   "extSync.official": "Chính thức",
+  "cloud.emptyChoice": "Thư viện trống nhưng máy tính này vẫn có dữ liệu cục bộ khác. Khi hợp nhất thư viện, dữ liệu được hỗ trợ sẽ đồng bộ với tài khoản này. Khi thay thế thư viện, dữ liệu sẽ ở lại trên máy tính này mà không được tải lên.",
   "extSync.switch": "Chọn “Hợp nhất” để đồng bộ các kho và tiện ích trên máy tính này với tài khoản mới. “Thay thế” giữ chúng trên máy tính mà không tải lên.",
   "extSync.conflict": "Khóa ký hoặc địa chỉ khác nhau. Hãy kiểm tra kho trong mục Kho tiện ích mở rộng.",
   "extSync.hidden": "Đề xuất đã ẩn",

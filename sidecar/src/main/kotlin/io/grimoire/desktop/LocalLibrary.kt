@@ -212,6 +212,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private val db get() = database.connection
     private val owner = UUID.randomUUID().toString()
     private val pendingPositions = linkedMapOf<NovelKey, ReadPosition>()
+    private val pendingObservations = mutableMapOf<NovelKey, ChapterStorageObservation>()
     private val pendingPositionOwners = mutableMapOf<NovelKey, Any?>()
     private val pendingPortableProgress = mutableMapOf<NovelKey, PortableChapterProgress>()
     /** A private open had no checkpoint session. Only a subsequent public scroll can take over. */
@@ -293,6 +294,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     /** The library was emptied for another account: unsaved reading positions belong to books that are gone. */
     @Synchronized internal fun forgetPositions() {
         pendingPositions.clear()
+        pendingObservations.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
         pendingAfterPrivate.clear()
@@ -1862,6 +1864,27 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return SavedChapterSnapshot(row.validBody(), row.revision)
     }
 
+    /** Inspect an existing generation without creating one, even for an absent chapter. */
+    @Synchronized internal fun readPrivate(key: ChapterKey): ObservedSavedChapter {
+        val snapshot = readSnapshot(key)
+        val observation = content(key)?.let { row ->
+            ChapterStorageObservation(key, owner, row.revision,
+                if (row.hasContent) ChapterContentPresence.SAVED else ChapterContentPresence.ABSENT)
+        }
+        return ObservedSavedChapter(snapshot, observation)
+    }
+
+    @Synchronized internal fun bindPublic(key: ChapterKey, previous: ChapterStorageObservation?): ChapterStorageObservation? {
+        if (closed || eligibility(key) != null || (if (previous == null) content(key) != null else !observationCurrent(previous))) return null
+        return previous ?: readObserved(key).observation
+    }
+
+    @Synchronized internal fun completeIfCurrent(input: ReadingCompletionInput, observation: ChapterStorageObservation): Boolean {
+        if (closed || input.key != observation.key || !observationCurrent(observation)) return false
+        write { storeCompletion(input) }
+        return true
+    }
+
     /** Seed only protocol identity; the body, receipt, legacy position and membership stay untouched. */
     @Synchronized internal fun readObserved(key: ChapterKey, beforeCommit: () -> Unit = {}): ObservedSavedChapter = write(beforeCommit) {
         val saved = readSnapshot(key)
@@ -1966,14 +1989,26 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
         asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null, beforeCommit: () -> Unit = {}) {
         if (closed || chapters.isEmpty() && asked.isEmpty()) return
+        val request = tap ?: markTap((asked + chapters).map { it.novel }, now)
+        val requested = asked
+        val changes = chapters
         // Make a pending scroll part of the decision, so a later autosave cannot undo the reset.
         if (!read && asked.any { it.novel in pendingPositions }) flush()
         write(beforeCommit) {
+            val targets = (requested + changes).distinct().groupBy { it.novel }.flatMap { (key, candidates) ->
+                book(key)?.let { db.targets(request, it, candidates, read) }.orEmpty()
+            }.toHashSet()
+            val asked = requested.filter { it in targets }
+            val chapters = changes.filter { it in targets }
             val captured = mutableSetOf<NovelKey>()
             val before = db.query("SELECT COALESCE(MAX(id),0) FROM sync_changes") { it.getLong(1) }.single()
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
-                val original = book(novel)?.takeIf { it.favorite } ?: return@forEach
-                if (db.queueMarks(original, keys, read, tap ?: markTap(now))) {
+                val original = request.books.getValue(novel)
+                if (book(novel)?.favorite != true) {
+                    db.rememberAbsent(request, novel, keys, read)
+                    return@forEach
+                }
+                if (db.queueMarks(original, keys, read, request)) {
                     captured += novel
                     return@forEach
                 }
@@ -2536,7 +2571,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * have been turned on or off by the time [flush] saves the place.
      */
     @Synchronized fun position(key: ChapterKey, paragraph: Int, offset: Int, owner: Any? = null, portable: PortableChapterProgress? = null,
-        recording: Boolean = historyRecording(), forceSync: Boolean = false, resumeAfterPrivate: Boolean = false) {
+        recording: Boolean = historyRecording(), forceSync: Boolean = false, resumeAfterPrivate: Boolean = false, observation: ChapterStorageObservation? = null) {
         if (!recording) return
         check(!closed) { "Desktop library is closed" }
         require(paragraph >= 0 && offset >= 0)
@@ -2544,6 +2579,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         require(book.chapters.any { it.url == key.url && !it.locked })
         pendingPositions[key.novel] = ReadPosition(key.url, paragraph, offset)
         pendingPositionOwners[key.novel] = owner
+        if (observation == null) pendingObservations.remove(key.novel) else pendingObservations[key.novel] = observation
         if (resumeAfterPrivate) pendingAfterPrivate += key.novel else pendingAfterPrivate -= key.novel
         if (portable != null) {
             pendingPortableProgress[key.novel] = portable.copy(privatePlace = false)
@@ -2592,7 +2628,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     /** A retired flush cannot discard a newer view's legacy resume selection, even for the same chapter. */
     @Synchronized internal fun discardPendingPosition(key: ChapterKey, owner: Any) {
         if (pendingPositionOwners[key.novel] === owner && pendingPositions[key.novel]?.chapterUrl == key.url) {
-            pendingPositions.remove(key.novel); pendingPositionOwners.remove(key.novel)
+            pendingPositions.remove(key.novel); pendingPositionOwners.remove(key.novel); pendingObservations.remove(key.novel)
             pendingPortableProgress.remove(key.novel)
             pendingAfterPrivate.remove(key.novel)
             pendingForceSync.remove(key.novel)
@@ -2653,6 +2689,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val now = System.currentTimeMillis()
         write {
             pending.forEach { (key, position) ->
+                if (pendingObservations[key]?.let { !observationCurrent(it) } == true) return@forEach
                 val book = book(key) ?: return@forEach
                 val chapterRead = position.chapterUrl in book.readChapters
                 val progress = pendingPortableProgress[key]?.let { p ->
@@ -2678,6 +2715,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             }
         }
         pendingPositions.clear()
+        pendingObservations.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
         pendingAfterPrivate.clear()

@@ -860,6 +860,7 @@
   "extSync.repoLimitNote": "Du kannst bis zu {limit} eigene Repositorys synchronisieren. Weitere Repositorys bleiben auf diesem Gerät. Deine Bibliothek wird weiterhin synchronisiert.",
   "extSync.sourceLimitNote": "Du kannst bis zu {limit} Erweiterungen synchronisieren. Weitere Erweiterungen bleiben auf diesem Gerät. Deine Bibliothek wird weiterhin synchronisiert.",
   "extSync.official": "Offiziell",
+  "cloud.emptyChoice": "Deine Bibliothek ist leer, aber auf diesem Computer sind andere lokale Daten gespeichert. Beim Zusammenführen werden geeignete Daten mit diesem Konto synchronisiert. Beim Ersetzen bleiben sie ohne Upload auf diesem Computer.",
   "extSync.switch": "Mit „Zusammenführen“ synchronisierst du die Repositorys und Erweiterungen dieses Computers mit dem neuen Konto. Bei „Ersetzen“ bleiben sie ohne Upload auf diesem Computer.",
   "extSync.conflict": "Signaturschlüssel oder Adresse weichen ab. Prüfe das Repository unter Erweiterungsrepositorys.",
   "extSync.hidden": "Ausgeblendete Vorschläge",

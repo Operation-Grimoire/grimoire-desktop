@@ -139,6 +139,7 @@ data class PendingRepository(
     val catalog: ExtensionCatalog,
     internal val bytes: ByteArray,
     val warning: String? = null,
+    val offerToken: String? = null,
 ) {
     val fingerprint get() = trust.fingerprint
     val verified get() = trust.verified
@@ -268,13 +269,14 @@ class ExtensionManager(
             }
             null
         } catch (failure: Exception) {
-            "${record.trust.repository}: ${failure.message ?: failure.javaClass.simpleName}"
+            "Could not refresh repository at ${SyncRepoUrls.safeHostForLog(record.trust.indexUrl)}"
         }
     }
 
     /** Downloads and verifies a repository the user wants to add. Nothing is stored yet. */
     fun check(indexUrl: String, publicKey: String = "", name: String? = null, verify: () -> Unit = {}): PendingRepository {
-        val url = indexUrl.trim()
+        val url = indexUrl
+        require(url.none { it.isWhitespace() }) { "Invalid repository address" }
         val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { null }
         require(uri != null && uri.scheme?.lowercase() in setOf("http", "https") && uri.host != null &&
             uri.userInfo == null && uri.path.endsWith(".json", ignoreCase = true)) { "Expected an HTTP(S) JSON index URL" }
@@ -294,7 +296,7 @@ class ExtensionManager(
         library.extensionRead { requireNewRepository(it, trust) }
         val orphaned = installed().count { it.repository == claimed && it.key != trust.ownerKey }
         val warning = if (orphaned == 0) null else
-            "$orphaned installed extension(s) from $claimed have a different signing key or unsigned index URL. " +
+            "$orphaned installed extension(s) from this repository have a different signing key or unsigned index URL. " +
                 "They stay disabled. Remove and reinstall them only if you trust this repository."
         return PendingRepository(trust, name?.trim()?.takeIf { it.isNotEmpty() }, catalog, bytes, warning)
     }
@@ -302,16 +304,17 @@ class ExtensionManager(
     private fun requireNewRepository(db: Connection, trust: RepositoryTrust) {
         val existing = db.query("SELECT repository FROM extension_repositories WHERE repository=? OR index_url=?",
             trust.repository, trust.indexUrl) { it.getString(1) }
-        require(trust.repository !in existing) { "Repository ${trust.repository} is already added" }
-        require(existing.isEmpty()) { "This index URL is already used by ${existing.first()}" }
+        require(trust.repository !in existing) { "Repository is already added" }
+        require(existing.isEmpty()) { "This index URL is already used" }
     }
 
-    fun enroll(pending: PendingRepository, acceptUnsigned: Boolean = false) =
-        edit(sync?.Action(1), listOf(CatalogEdit.Repo(pending.trust, pending.name, true))) { db ->
+    internal fun enroll(pending: PendingRepository, acceptUnsigned: Boolean = false, action: DesktopExtensionSync.Action? = sync?.Action(1)) =
+        edit(action, listOf(CatalogEdit.Repo(pending.trust, pending.name, true))) { db ->
             enroll(db, pending, acceptUnsigned)
         }
 
     private fun enroll(db: Connection, pending: PendingRepository, acceptUnsigned: Boolean) {
+        pending.offerToken?.let { checkNotNull(sync).offers.verifyPrefill(it, pending.trust.indexUrl) }
         require(pending.verified || acceptUnsigned) { "Unsigned repository requires confirmation" }
         requireNewRepository(db, pending.trust)
         db.execute("""INSERT INTO extension_repositories(repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin,name)
@@ -327,8 +330,7 @@ class ExtensionManager(
     }
 
     /** Revokes trust. Installed extensions from it stop loading; library data is kept. */
-    fun removeRepository(repository: String) {
-        val action = sync?.Action(1)
+    internal fun removeRepository(repository: String, action: DesktopExtensionSync.Action? = sync?.Action(1)) {
         val record = repositories().find { it.trust.repository == repository } ?: return
         edit(action, listOf(CatalogEdit.Repo(record.trust, record.name, false))) { db ->
             require(!record.builtin) { "The official repository can be disabled but not removed" }
@@ -338,9 +340,8 @@ class ExtensionManager(
 
     /** Installs or updates [pkg]; the returned extension is active and the record committed. */
     /** [progress] gets the bytes downloaded so far and the total from the index (source plus library). */
-    fun install(repository: String, pkg: String, progress: (read: Long, total: Long) -> Unit = { _, _ -> }): LocalExtension {
-        val action = sync?.Action(1)
-        val record = repositories().firstOrNull { it.trust.repository == repository } ?: error("Repository $repository is not trusted")
+    internal fun install(repository: String, pkg: String, action: DesktopExtensionSync.Action? = sync?.Action(1), progress: (read: Long, total: Long) -> Unit = { _, _ -> }): LocalExtension {
+        val record = repositories().firstOrNull { it.trust.repository == repository } ?: error("Repository is not trusted")
         return installSelected(record, null, setOf(pkg), action, {}, progress).single()
     }
 
@@ -349,12 +350,13 @@ class ExtensionManager(
     internal fun installSelected(
         record: RepositoryRecord, pending: PendingRepository?, packages: Set<String>,
         action: DesktopExtensionSync.Action?, verify: () -> Unit, progress: (Long, Long) -> Unit = { _, _ -> },
+        base: String = record.trust.indexUrl,
     ): List<LocalExtension> {
         val loaded = mutableListOf<LocalExtension>()
         try {
             val records = packages.map { pkg ->
                 verify()
-                val (item, extension) = stage(record, pkg, progress, verify)
+                val (item, extension) = stage(record, pkg, progress, verify, base)
                 loaded += extension
                 item
             }
@@ -375,25 +377,26 @@ class ExtensionManager(
         }
     }
 
-    private fun stage(record: RepositoryRecord, pkg: String, progress: (Long, Long) -> Unit, verify: () -> Unit): Pair<InstalledRecord, LocalExtension> {
+    private fun stage(record: RepositoryRecord, pkg: String, progress: (Long, Long) -> Unit, verify: () -> Unit, base: String): Pair<InstalledRecord, LocalExtension> {
         val repository = record.trust.repository
-        check(record.enabled) { "Repository $repository is disabled" }
-        val catalog = record.catalog ?: error("Refresh $repository before installing")
-        val entry = catalog.extensions.firstOrNull { it.pkg == pkg } ?: error("$pkg is not offered by $repository")
+        check(record.enabled) { "Repository is disabled" }
+        val catalog = record.catalog ?: error("Refresh this repository before installing")
+        val entry = catalog.extensions.firstOrNull { it.pkg == pkg } ?: error("Extension unavailable from this repository")
         val existing = installed().firstOrNull { it.pkg == pkg }
         if (existing != null) {
-            require(record.owns(existing)) { "$pkg was installed from ${existing.repository} under another key. Remove it first." }
-            require(entry.versionCode > existing.current.metadata.versionCode) { "No newer version of ${entry.name} is available" }
+            require(record.owns(existing)) { "Extension was installed under another key. Remove it first." }
+            require(entry.versionCode > existing.current.metadata.versionCode) { "No newer version is available" }
         }
-        catalog.compatibilityProblem(entry, hostApi)?.let { problem -> throw IllegalArgumentException("${entry.name}: $problem") }
+        catalog.compatibilityProblem(entry, hostApi)?.let { throw IllegalArgumentException("Incompatible extension") }
         val libraryEntry = entry.hostLibraries.firstOrNull { it != HostRuntime.jsonCoordinate }?.let { checkNotNull(catalog.library(it)) }
 
         val librarySize = libraryEntry?.artifact?.size ?: 0L
         val total = librarySize + entry.artifact.size
         progress(0L, total)
-        val libraryBytes = libraryEntry?.let { download(record.trust, it.artifact) { read -> progress(read, total) } }
         verify()
-        val sourceBytes = download(record.trust, entry.artifact) { read -> progress(librarySize + read, total) }
+        val libraryBytes = libraryEntry?.let { download(base, it.artifact) { read -> progress(read, total) } }
+        verify()
+        val sourceBytes = download(base, entry.artifact) { read -> progress(librarySize + read, total) }
         val libraryArtifact = libraryEntry?.let { LibraryArtifact(it.coordinate, libraryBytes!!) }
         LocalExtension.verify(sourceBytes, entry.metadata, libraryArtifact, hostApi)
         libraryEntry?.let { publish(it.artifact.sha256, libraryBytes!!) }
@@ -406,8 +409,7 @@ class ExtensionManager(
         return InstalledRecord(repository, record.trust.ownerKey, artifact, null) to loaded
     }
 
-    fun remove(pkg: String) {
-        val action = sync?.Action(1)
+    internal fun remove(pkg: String, action: DesktopExtensionSync.Action? = sync?.Action(1)) {
         val installed = installed().find { it.pkg == pkg } ?: return
         val owner = repositories().find { it.owns(installed) }
         edit(action, listOf(CatalogEdit.Source(pkg, owner?.trust, null))) {
@@ -427,7 +429,7 @@ class ExtensionManager(
         val loaded = linkedMapOf<String, LocalExtension>()
         val failures = linkedMapOf<String, String>()
         for (record in all.filter(only)) {
-            if (repositories.none { it.owns(record) }) { failures[record.pkg] = "Repository ${record.repository} is no longer trusted"; continue }
+            if (repositories.none { it.owns(record) }) { failures[record.pkg] = "Repository is no longer trusted"; continue }
             val current = attempt { load(record.current) }
             if (current.isSuccess) {
                 loaded[record.pkg] = current.getOrThrow()
@@ -440,7 +442,7 @@ class ExtensionManager(
                 runCatching { commit(record.copy(current = restored.first, previous = null)) }
             } else {
                 val failure = current.exceptionOrNull()!!
-                failures[record.pkg] = failure.message ?: failure.javaClass.simpleName
+                failures[record.pkg] = "Could not load extension"
             }
         }
         return loaded to failures
@@ -524,11 +526,11 @@ class ExtensionManager(
     private fun fetchSignature(url: String) =
         fetcher.fetch("$url.sig", ExtensionIndex.MAX_SIGNATURE_BYTES.toLong())
 
-    private fun download(trust: RepositoryTrust, artifact: IndexArtifact, onProgress: (Long) -> Unit = {}): ByteArray {
+    private fun download(base: String, artifact: IndexArtifact, onProgress: (Long) -> Unit = {}): ByteArray {
         // Downloads stay in memory (at most 20 MiB) until verified; only publish() writes files.
-        val bytes = fetcher.fetch(URI(trust.indexUrl).resolve(artifact.file).toString(), artifact.size, onProgress)
-        if (bytes.size.toLong() != artifact.size) throw IOException("${artifact.file}: size does not match the index")
-        if (sha256(bytes) != artifact.sha256) throw IOException("${artifact.file}: digest does not match the index")
+        val bytes = fetcher.fetch(URI(base).resolve(artifact.file).toString(), artifact.size, onProgress)
+        if (bytes.size.toLong() != artifact.size) throw IOException("Artifact size does not match the index")
+        if (sha256(bytes) != artifact.sha256) throw IOException("Artifact digest does not match the index")
         return bytes
     }
 

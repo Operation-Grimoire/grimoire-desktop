@@ -25,6 +25,7 @@
   "extSync.repoLimitNote": "最多可同步 {limit} 个自定义仓库。其余仓库仅保留在此设备上，书库仍会正常同步。",
   "extSync.sourceLimitNote": "最多可同步 {limit} 个扩展。其余扩展仅保留在此设备上，书库仍会正常同步。",
   "extSync.official": "官方",
+  "cloud.emptyChoice": "书库为空，但这台电脑上还有其他本地数据。合并书库会将支持同步的数据同步到此账号。替换书库会将这些数据保留在这台电脑上，不会上传。",
   "extSync.switch": "选择“合并”可将这台电脑的仓库和扩展同步到新账号。选择“替换”会将它们保留在这台电脑上，不会上传。",
   "extSync.conflict": "签名密钥或地址不一致。请在“扩展仓库”中检查此仓库。",
   "extSync.hidden": "已隐藏的建议",

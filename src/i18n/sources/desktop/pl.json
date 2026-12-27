@@ -25,6 +25,7 @@
   "extSync.repoLimitNote": "Możesz synchronizować do {limit} własnych repozytoriów. Pozostałe zostają na tym urządzeniu, a biblioteka nadal się synchronizuje.",
   "extSync.sourceLimitNote": "Możesz synchronizować do {limit} rozszerzeń. Pozostałe zostają na tym urządzeniu, a biblioteka nadal się synchronizuje.",
   "extSync.official": "Oficjalne",
+  "cloud.emptyChoice": "Biblioteka jest pusta, ale na tym komputerze są inne dane lokalne. Połączenie bibliotek zsynchronizuje obsługiwane dane z tym kontem. Zastąpienie biblioteki pozostawi je na komputerze bez wysyłania.",
   "extSync.switch": "Wybierz „Scal”, aby zsynchronizować repozytoria i rozszerzenia komputera z nowym kontem. Opcja „Zastąp” zachowa je na komputerze bez wysyłania.",
   "extSync.conflict": "Klucz podpisu lub adres się różni. Sprawdź repozytorium w sekcji Repozytoria rozszerzeń.",
   "extSync.hidden": "Ukryte propozycje",

@@ -31,6 +31,10 @@ internal sealed interface CatalogEdit {
     class Repo(val trust: RepositoryTrust, val name: String?, val add: Boolean) : CatalogEdit {
         override suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, anchor: MonotonicAnchor?) {
             val id = trust.syncId()?.takeUnless { it == "official" } ?: return
+            // Several local enrollments may name the same canonical repository.
+            if (!add && sql.query("SELECT index_url FROM extension_repositories") {
+                    (SyncRepoUrls.classify(it.text(0)!!) as? SyncRepoUrl.Eligible)?.repoId
+                }.any { it == id }) return
             sql.dismiss("repo", id, !add)
             sql.execute("DELETE FROM extension_sibling_probes WHERE repo_id=?", listOf(id))
             ticket?.queue(tx) {
@@ -61,6 +65,10 @@ internal class DesktopExtensionSync(
     private val accounts: SyncAccounts,
 ) {
     internal class Binding(val session: SyncSession, val engine: SyncEngine, @Volatile var preference: String) {
+        @Volatile var available = false
+        var promptId = java.util.UUID.randomUUID().toString()
+        var shown = false
+        @Volatile var switchGeneration = 0L
         val enabled get() = preference == "on"
     }
     private val transitions = Mutex()
@@ -76,6 +84,7 @@ internal class DesktopExtensionSync(
         if (invalidate) {
             generation.incrementAndGet()
             offers.clear()
+            model.clearOfferPreview()
         }
         revision.update { it + 1 }
     }
@@ -109,14 +118,31 @@ internal class DesktopExtensionSync(
         engine.invalidateExtensionSession(dropEdits = false)
     }
 
-    suspend fun switch(enabled: Boolean, answering: Boolean) = transitions.withLock {
+    suspend fun promptVisible(id: String, visible: Boolean) = transitions.withLock {
         val binding = active ?: return@withLock
+        if (binding.available && binding.preference == "ask" && binding.promptId == id) binding.shown = visible
+    }
+
+    suspend fun closePrompt() = transitions.withLock {
+        val binding = active ?: return@withLock
+        if (binding.available && binding.shown && binding.preference == "ask") applyPreference(binding, false)
+    }
+
+    suspend fun switch(enabled: Boolean, answering: Boolean, promptId: String? = null) = transitions.withLock {
+        val binding = active?.takeIf { it.available } ?: return@withLock
+        if (answering && promptId != null && promptId != binding.promptId) return@withLock
         if (answering != (binding.preference == "ask") || !answering && binding.enabled == enabled) return@withLock
+        applyPreference(binding, enabled)
+    }
+
+    private suspend fun applyPreference(binding: Binding, enabled: Boolean) {
         val next = if (enabled) "on" else "off"
         store.transactionWithSql { sql, _ ->
             check(active === binding)
             sql.execute("INSERT OR REPLACE INTO settings VALUES('extension_sync',?)", listOf(next))
             if (!enabled) sql.execute("DELETE FROM settings WHERE name='extension_replace'")
+            binding.switchGeneration++
+            binding.shown = false
         }
         binding.preference = next
         changed(true)
@@ -129,6 +155,9 @@ internal class DesktopExtensionSync(
         val binding = active ?: return
         val limits = store.transaction { extensionLimitRefusals() }
         if (binding !== active) return
+        json.put("extensionSyncAvailable", binding.available)
+        if (!binding.available) return
+        if (binding.preference == "ask") json.put("extensionPromptId", binding.promptId)
         json.put("syncExtensionsEnabled", binding.enabled)
             .put("extensionSyncUpgradePrompt", binding.preference == "ask")
         limits.firstOrNull()?.let {
@@ -141,8 +170,21 @@ internal class DesktopExtensionSync(
     suspend fun actionable(): Boolean = active?.enabled == true && store.transaction { hasActionableExtensionEdits() }
 
     suspend fun afterPull(engine: SyncEngine, report: SyncReport): SyncReport {
-        val binding = active?.takeIf { it.engine === engine && it.enabled } ?: return report
-        if (report.completedPull && store.transaction { state()?.let { it.features.extensions && !it.extensionsSeedSuppressed } == true }) {
+        val binding = active?.takeIf { it.engine === engine } ?: return report
+        val state = store.transaction { state() }
+        val available = state?.account == binding.session.accountId && state.features.extensions &&
+            (report.completedPull || binding.available)
+        transitions.withLock {
+            if (binding !== active) return report
+            if (binding.available != available) {
+                binding.available = available
+                binding.shown = false
+                binding.promptId = java.util.UUID.randomUUID().toString()
+                changed(true)
+            }
+        }
+        if (!binding.enabled || !available) return report
+        if (report.completedPull && state?.extensionsSeedSuppressed == false) {
             val manager = model.extensions ?: return report
             val (repos, installed) = library.extensionRead {
                 val repos = manager.repositories()
@@ -165,15 +207,17 @@ internal class DesktopExtensionSync(
     /** Capture before waiting for network, catalog or database access. A token cannot cross a login. */
     inner class Action(private val count: Int) {
         private val binding = active
-        private val tickets = List(count) { binding?.engine?.captureExtensionAction() }
+        private val switchGeneration = binding?.switchGeneration
+        private val tickets = List(count) { binding?.takeIf { it.enabled }?.engine?.captureExtensionAction() }
         fun commit(edits: List<CatalogEdit>, write: (Connection) -> Unit) {
-            require(edits.size == count)
+            require(edits.size <= count)
             runBlocking {
                 store.transactionWithSql { sql, tx ->
                     check(binding === active) { "Account changed" }
+                    val valid = binding?.switchGeneration == switchGeneration
                     write((sql as JdbcSyncSql).connection)
                     if (binding != null) edits.forEachIndexed { index, edit ->
-                        edit.enqueue(sql, tx, tickets[index], binding.engine.monotonicAnchor)
+                        edit.enqueue(sql, tx, tickets[index].takeIf { valid }, binding.engine.monotonicAnchor)
                     }
                 }
             }

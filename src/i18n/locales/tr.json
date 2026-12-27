@@ -860,6 +860,7 @@
   "extSync.repoLimitNote": "En fazla {limit} özel depo eşitleyebilirsiniz. Diğer depolar bu cihazda kalır ve kitaplığınız eşitlenmeye devam eder.",
   "extSync.sourceLimitNote": "En fazla {limit} eklenti eşitleyebilirsiniz. Diğer eklentiler bu cihazda kalır ve kitaplığınız eşitlenmeye devam eder.",
   "extSync.official": "Resmî",
+  "cloud.emptyChoice": "Kitaplığınız boş ancak bu bilgisayarda başka yerel veriler var. Kitaplıkları birleştirirseniz desteklenen veriler bu hesapla eşitlenir. Kitaplığı değiştirirseniz veriler yüklenmeden bu bilgisayarda kalır.",
   "extSync.switch": "“Birleştir” bu bilgisayarın depo ve eklentilerini yeni hesapla eşitler. “Değiştir” bunları hesaba göndermeden bilgisayarda tutar.",
   "extSync.conflict": "İmza anahtarı veya adres farklı. Eklenti depoları bölümünden depoyu kontrol edin.",
   "extSync.hidden": "Gizlenen öneriler",

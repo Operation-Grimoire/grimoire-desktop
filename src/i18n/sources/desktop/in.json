@@ -25,6 +25,7 @@
   "extSync.repoLimitNote": "Anda dapat menyinkronkan hingga {limit} repositori khusus. Repositori lainnya tetap di perangkat ini dan pustaka Anda tetap disinkronkan.",
   "extSync.sourceLimitNote": "Anda dapat menyinkronkan hingga {limit} ekstensi. Ekstensi lainnya tetap di perangkat ini dan pustaka Anda tetap disinkronkan.",
   "extSync.official": "Resmi",
+  "cloud.emptyChoice": "Pustaka Anda kosong, tetapi komputer ini menyimpan data lokal lainnya. Gabungkan pustaka untuk menyinkronkan data yang didukung dengan akun ini. Jika pustaka diganti, data tetap di komputer ini tanpa diunggah.",
   "extSync.switch": "Pilih “Gabungkan” untuk menyinkronkan repositori dan ekstensi komputer ini dengan akun baru. “Ganti” menyimpannya di komputer tanpa mengunggahnya.",
   "extSync.conflict": "Kunci penandatanganan atau alamat berbeda. Periksa repositori di bagian Repositori ekstensi.",
   "extSync.hidden": "Saran tersembunyi",

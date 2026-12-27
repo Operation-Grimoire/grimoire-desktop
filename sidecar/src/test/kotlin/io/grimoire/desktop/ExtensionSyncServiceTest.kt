@@ -44,6 +44,7 @@ class ExtensionSyncServiceTest {
         var refreshed = 0
         var disconnected = false
         var fetches = 0
+        val downloads = mutableListOf<String>()
         private val session = object : SyncSession {
             override val accountId = "reader"
             override val endpoint = service.endpoint
@@ -59,6 +60,7 @@ class ExtensionSyncServiceTest {
         }
         val manager = ExtensionManager(library, HostRuntime.apiVersion, ArtifactFetcher { address, _ ->
             fetches++
+            downloads += address
             when (address) {
                 url -> catalog()
                 "$url.sig" -> Base64.getEncoder().encode(Signature.getInstance("Ed25519").run {
@@ -125,8 +127,13 @@ class ExtensionSyncServiceTest {
             a.manager.install(repo, pkg).close()
             a.sync()
             b.sync()
+            val alias = url.replace("public", "%70ublic")
+            b.exec("UPDATE extension_repositories SET index_url=? WHERE repository=?", alias, repo)
             assertTrue(b.offer().getBoolean("alreadyEnrolled"))
+            assertEquals("catalog.example.org", b.offer().getString("host"))
             b.ext.offers.accept(b.token(), setOf(pkg)).single().close()
+            assertEquals(url.substringBeforeLast('/') + "/source.jar", b.downloads.last())
+            assertEquals(alias, b.manager.repositories().single { !it.builtin }.trust.indexUrl)
             Device(service).use { c ->
                 c.start()
                 val stale = c.token()
@@ -188,6 +195,81 @@ class ExtensionSyncServiceTest {
         } }
     }
 
+    @Test fun upgradeWaitsForCurrentCapabilityAndCannotBeConsumedAfterWithdrawal() = live { service ->
+        Device(service).use { a ->
+            a.exec("INSERT INTO settings VALUES('extension_sync','ask')")
+            a.client.start()
+            suspend fun accountState() = JSONObject().also { a.ext.accountJson(it) }
+            assertFalse(accountState().getBoolean("extensionSyncAvailable"))
+            a.desktop.setExtensions(true, true)
+            assertEquals("ask", a.ext.active!!.preference)
+            a.sync()
+            val prompt = accountState().getString("extensionPromptId")
+            assertTrue(accountState().getBoolean("extensionSyncAvailable"))
+            a.store.transaction { saveState(state()!!.let { it.copy(features = it.features.copy(extensions = false)) }) }
+            a.ext.afterPull(a.ext.active!!.engine, SyncReport(completedPull = true))
+            assertFalse(accountState().getBoolean("extensionSyncAvailable"))
+            assertFalse(accountState().has("extensionSyncUpgradePrompt"))
+            a.ext.promptVisible(prompt, true)
+            a.ext.closePrompt()
+            assertEquals("ask", a.ext.active!!.preference)
+        }
+    }
+
+    @Test fun signingKeyPrefillIsBoundToUnlockAndCurrentOffer() = live { service ->
+        Device(service).use { a -> Device(service).use { b ->
+            a.start()
+            b.start()
+            a.add()
+            a.sync()
+            b.sync()
+            val token = b.token()
+            b.ext.offers.review(token)
+            val preview = b.manager.check(url, key) { b.ext.offers.verifyPrefill(token, url) }.copy(offerToken = token)
+            b.library.storeLegacyHiddenShelfPin("135790")
+            val count = b.fetches
+            assertTrue(runCatching { b.manager.check(url, key) { b.ext.offers.verifyPrefill(token, url) } }.isFailure)
+            assertEquals(count, b.fetches)
+            assertTrue(runCatching { b.manager.enroll(preview) }.isFailure)
+            assertNull(b.rows())
+            b.exec("DELETE FROM settings WHERE name=?", HiddenShelfLock.PIN)
+            assertTrue(runCatching { b.manager.enroll(preview) }.isFailure)
+            val next = b.token()
+            b.ext.offers.review(next)
+            a.manager.removeRepository(repo)
+            a.sync()
+            b.sync()
+            assertTrue(runCatching { b.ext.offers.verifyPrefill(next, url) }.isFailure)
+            b.add()
+        } }
+    }
+
+    @Test fun delayedOffActionCannotGainATicketAndAliasesShareOneParent() = live { service ->
+        Device(service).use { a ->
+            a.start()
+            assertTrue(runCatching { a.manager.check("\u00a0$url") }.isFailure)
+            assertEquals(0, a.fetches)
+            a.desktop.setExtensions(false, false)
+            val ticket = a.ext.Action(1)
+            val pending = a.manager.check(url, key)
+            a.desktop.setExtensions(true, false)
+            a.manager.enroll(pending, action = ticket)
+            assertEquals(0L, a.long("SELECT COUNT(*) FROM sync_extension_outbox"))
+            a.sync()
+            a.sync()
+            val alias = pending.copy(trust = pending.trust.copy(repository = "alias", indexUrl = url.replace("public", "%70ublic")))
+            assertEquals(pending.trust.syncId(), alias.trust.syncId())
+            a.manager.enroll(alias)
+            a.sync()
+            a.manager.removeRepository(repo)
+            a.sync()
+            assertTrue(a.client.account.listAllExtensions().repos.single().added)
+            a.manager.removeRepository("alias")
+            a.sync()
+            assertTrue(a.client.account.listAllExtensions().repos.none { it.added })
+        }
+    }
+
     @Test fun disabledServiceDoesNotSendOrOffer() = live("packing,chapterMarks,blocks") { service ->
         Device(service).use { a ->
             a.start()
@@ -246,7 +328,15 @@ class ExtensionSyncServiceTest {
             assertFalse(a.ext.active!!.enabled)
             assertTrue(JSONObject().also { a.ext.accountJson(it) }.getBoolean("extensionSyncUpgradePrompt"))
             assertTrue(a.client.account.listAllExtensions().repos.isEmpty())
-            a.desktop.setExtensions(false, true)
+            val prompt = JSONObject().also { a.ext.accountJson(it) }.getString("extensionPromptId")
+            a.ext.closePrompt()
+            assertEquals("ask", a.ext.active!!.preference)
+            a.ext.promptVisible("another account", true)
+            a.ext.closePrompt()
+            assertEquals("ask", a.ext.active!!.preference)
+            a.ext.promptVisible(prompt, true)
+            a.ext.closePrompt()
+            assertEquals("off", a.ext.active!!.preference)
             a.client.stop()
             val job = launch(Dispatchers.IO) { a.desktop.run() }
             try {
@@ -272,6 +362,7 @@ class ExtensionSyncServiceTest {
                 while (device.desktop.currentAccount() != null) delay(10)
             }
             val requests = device.requests
+            repeat(3) { device.desktop.finish() }
             device.desktop.focused()
             device.desktop.networkReturned()
             delay(350)

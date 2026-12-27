@@ -112,7 +112,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               </span>
             </SettingRow>
           )}
-          {account.syncExtensionsEnabled !== undefined && (
+          {account.extensionSyncAvailable && account.syncExtensionsEnabled !== undefined && (
             <SwitchRow
               title={t("extSync.title")}
               subtitle={t("extSync.privacy")}
@@ -151,7 +151,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             [History, "cloud.syncHistory"],
             [Package, "cloud.syncExtensions"],
             [Cloud, "cloud.introBenefitLocker"],
-          ] as const).map(([Icon, key]) => (
+          ] as const).filter(([, key]) => key !== "cloud.syncExtensions" || account.extensionSyncAvailable).map(([Icon, key]) => (
             <li key={key} className="flex items-start gap-3">
               <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>{t(key)}</span>
@@ -169,7 +169,11 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
       ) : (
         <ModalDialog title={t("cloud.mismatch")} onClose={() => setDismissed(mismatch.id)}>
           {mismatch.novels > 0 && <p className="mb-3 text-body">{t("cloud.choice")}</p>}
-          <p className="mb-4 text-body">{t("extSync.switch")}</p>
+          {account.extensionSyncAvailable ? (
+            <p className="mb-4 text-body">{t("extSync.switch")}</p>
+          ) : mismatch.novels === 0 && (
+            <p className="mb-4 text-body">{t("cloud.emptyChoice")}</p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={() => void act("signOutCloud")}>
               {t("cloud.signOut")}

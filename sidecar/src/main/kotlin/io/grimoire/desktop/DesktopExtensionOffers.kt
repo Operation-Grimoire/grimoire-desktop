@@ -27,7 +27,7 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
     // Guarded by the library monitor. Build the cloud and local views on the same connection.
     private var handles = emptyMap<String, Offer>()
     private fun plan(sql: SyncSql): Plan? {
-        val binding = sync.active?.takeIf { it.enabled } ?: return null
+        val binding = sync.active?.takeIf { it.enabled && it.available } ?: return null
         val state = sql.syncState() ?: return null
         if (state.account != binding.session.accountId || state.scanDirty || state.fullResync ||
             state.cursor == null || !state.features.extensions) return null
@@ -87,7 +87,7 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
             }
             rows.put(JSONObject().put("repoId", row.repoId).put("token", offer.token).put("name", row.displayLabel())
                 .put("official", direct?.isOfficial == true).put("alreadyEnrolled", direct != null)
-                .put("host", review?.let { SyncRepoUrls.safeHostForLog(it.targetUrl) })
+                .put("host", (review?.targetUrl ?: snapshot?.targetUrl?.takeUnless { direct?.isOfficial == true })?.let(SyncRepoUrls::safeHostForLog))
                 .put("conflict", snapshot == null).put("reviewed", pending != null)
                 .put("address", review?.displayAddress).put("indexUrl", review?.targetUrl)
                 .put("verified", pending?.verified == true)
@@ -114,6 +114,14 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
             else approval.verify(plan.owner, plan.generation, plan.access, row, approval.targetUrl, packages, official.indexUrl, official.publicKey))
             plan
         }
+
+    /** The signing-key path is still a review of this exact offer, even after leaving the dialog. */
+    fun verifyPrefill(token: String, indexUrl: String) {
+        val offer = current(token)
+        val approval = checkNotNull(offer.snapshot)
+        check(offer.row is ExtensionOfferRow.Review && offer.pending != null && approval.targetUrl == indexUrl)
+        verify(offer, approval)
+    }
 
     fun review(token: String) {
         val offer = current(token)
@@ -160,12 +168,11 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
         sync.changed(true)
     }
 
-    fun accept(token: String, selected: Set<String>): List<LocalExtension> {
+    fun accept(token: String, selected: Set<String>, action: DesktopExtensionSync.Action = sync.Action(selected.size + 1)): List<LocalExtension> {
         val offer = current(token)
         val approval = checkNotNull(offer.snapshot?.forSelection(selected))
         val pending = if (offer.row is ExtensionOfferRow.Review) checkNotNull(offer.pending) else null
         check(selected.isNotEmpty() || pending != null)
-        val action = sync.Action(selected.size + if (pending == null) 0 else 1)
         verify(offer, checkNotNull(offer.snapshot))
         val plan = verify(offer, approval, selected)
         val record = if (pending != null) RepositoryRecord(pending.trust, null, pending.catalog, true, false, null, pending.name)
@@ -175,6 +182,6 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
             verify(offer, approval, selected)
             check(record.trust.indexUrl == approval.targetUrl ||
                 (SyncRepoUrls.classify(record.trust.indexUrl) as? SyncRepoUrl.Eligible)?.normalizedUrl == approval.targetUrl)
-        })
+        }, base = approval.targetUrl)
     }
 }

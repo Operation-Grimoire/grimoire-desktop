@@ -257,10 +257,7 @@ fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } => {
             // The window is hidden instead, now or while the app quits.
             api.prevent_close();
-            let app = window.app_handle();
-            if !tray::hide(app) {
-                closing::quit(app);
-            }
+            closing::close_window(window.app_handle());
         }
         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
             let app = window.app_handle();

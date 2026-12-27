@@ -170,6 +170,7 @@ internal suspend fun applyPulledBookFiles(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            failure.rethrowAccountFailure()
             bookFilesLog.log(System.Logger.Level.WARNING, "Checking Book Locker usage failed (${failure.javaClass.simpleName})")
         }
     }
@@ -192,6 +193,7 @@ internal suspend fun syncWithBookFiles(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        failure.rethrowAccountFailure()
         bookFilesLog.log(System.Logger.Level.WARNING, "Book Locker uploads failed (${failure.javaClass.simpleName})")
         false
     }

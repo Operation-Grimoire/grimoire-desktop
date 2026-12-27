@@ -25,6 +25,7 @@
   "extSync.repoLimitNote": "Você pode sincronizar até {limit} repositórios personalizados. Os demais ficam neste dispositivo e a biblioteca continua sendo sincronizada.",
   "extSync.sourceLimitNote": "Você pode sincronizar até {limit} extensões. As demais ficam neste dispositivo e a biblioteca continua sendo sincronizada.",
   "extSync.official": "Oficial",
+  "cloud.emptyChoice": "Sua biblioteca está vazia, mas há outros dados locais neste computador. Ao mesclar as bibliotecas, os dados compatíveis serão sincronizados com esta conta. Ao substituir a biblioteca, eles ficarão neste computador sem ser enviados.",
   "extSync.switch": "Escolha “Mesclar” para sincronizar os repositórios e as extensões do computador com a nova conta. “Substituir” mantém os dois no computador sem enviá-los.",
   "extSync.conflict": "A chave de assinatura ou o endereço é diferente. Confira o repositório em Repositórios de extensões.",
   "extSync.hidden": "Sugestões ocultas",

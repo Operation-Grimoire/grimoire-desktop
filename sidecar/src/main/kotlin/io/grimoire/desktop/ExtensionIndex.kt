@@ -95,7 +95,7 @@ object ExtensionIndex {
 
     internal fun validate(bytes: ByteArray, repository: String, previous: AcceptedIndex?): ExtensionCatalog {
         val catalog = parse(bytes)
-        if (catalog.repository != repository) fail("The index belongs to repository ${catalog.repository}, not $repository")
+        if (catalog.repository != repository) fail("The index belongs to another repository")
         if (previous != null) {
             if (catalog.sequence < previous.sequence) fail("The index is older than the one already accepted")
             if (catalog.sequence == previous.sequence && sha256(bytes) != previous.sha256) fail("The index changed without a new sequence")
@@ -107,31 +107,31 @@ object ExtensionIndex {
         if (bytes.size > MAX_INDEX_BYTES) fail("The extension index is too large")
         val root = JSONObject(String(bytes, Charsets.UTF_8))
         if (root.opt("format") != 1) fail("Unsupported extension index format")
-        val repository = root.getString("repository").also { if (it.isBlank()) fail("Missing repository identifier") }
+        val repository = root.getString("repository").also { if (!Regex("[A-Za-z0-9_.-]{1,160}").matches(it)) fail("Invalid repository identifier") }
         val sequence = root.getLong("sequence").also { if (it <= 0) fail("Invalid index sequence") }
         val libraries = root.getJSONArray("libraries").objects().map { item ->
             val coordinate = item.getString("coordinate")
-            if (!libraryPattern.matches(coordinate)) fail("Unsupported library $coordinate")
+            if (!libraryPattern.matches(coordinate)) fail("Unsupported library")
             CatalogLibrary(coordinate, artifact(item))
         }
         if (libraries.map { it.coordinate }.distinct().size != libraries.size) fail("Duplicate library in index")
         val extensions = root.getJSONArray("extensions").objects().map { item ->
             val pkg = item.getString("pkg")
-            if (!pkgPattern.matches(pkg)) fail("Invalid extension package $pkg")
+            if (!pkgPattern.matches(pkg)) fail("Invalid extension package")
             val sourceClass = item.getString("sourceClass")
-            if (!sourceClass.startsWith("$pkg.")) fail("$pkg: invalid source class")
+            if (!sourceClass.startsWith("$pkg.")) fail("Extension: invalid source class")
             val coreApi = item.getString("coreApi")
-            if (declaredExtensionApi(coreApi) == null) fail("$pkg: invalid API requirement")
+            if (declaredExtensionApi(coreApi) == null) fail("Extension: invalid API requirement")
             val hostLibraries = item.getJSONArray("hostLibraries").let { list -> (0 until list.length()).map(list::getString) }
             // Host-library support depends on this build, so it is judged per entry (see compatibilityProblem).
             CatalogExtension(
                 pkg = pkg,
-                name = item.getString("name").also { if (it.isBlank()) fail("$pkg: missing name") },
+                name = item.getString("name").also { if (it.isBlank()) fail("Extension: missing name") },
                 lang = item.getString("lang"),
                 sourceClass = sourceClass,
-                versionCode = item.getInt("versionCode").also { if (it <= 0) fail("$pkg: invalid versionCode") },
-                versionName = item.getString("versionName").also { if (it.isBlank()) fail("$pkg: missing versionName") },
-                sourceVersionCode = item.getInt("sourceVersionCode").also { if (it <= 0) fail("$pkg: invalid sourceVersionCode") },
+                versionCode = item.getInt("versionCode").also { if (it <= 0) fail("Extension: invalid versionCode") },
+                versionName = item.getString("versionName").also { if (it.isBlank()) fail("Extension: missing versionName") },
+                sourceVersionCode = item.getInt("sourceVersionCode").also { if (it <= 0) fail("Extension: invalid sourceVersionCode") },
                 coreApi = coreApi,
                 hostLibraries = hostLibraries,
                 artifact = artifact(item),
@@ -142,16 +142,16 @@ object ExtensionIndex {
         if (extensions.map { it.pkg }.distinct().size != extensions.size) fail("Duplicate extension in index")
         ExtensionCatalog(repository, sequence, libraries, extensions.sortedBy { it.name.lowercase() })
     } catch (failure: JSONException) {
-        fail("Invalid extension index: ${failure.message}")
+        fail("Invalid extension index")
     }
 
     private fun artifact(item: JSONObject): IndexArtifact {
         val file = item.getString("file")
-        if (!filePattern.matches(file)) fail("Invalid artifact name $file")
+        if (!filePattern.matches(file)) fail("Invalid artifact name")
         val digest = item.getString("sha256")
-        if (!digestPattern.matches(digest)) fail("$file: invalid sha256")
+        if (!digestPattern.matches(digest)) fail("Artifact: invalid sha256")
         val size = item.getLong("size")
-        if (size !in 1..MAX_ARTIFACT_BYTES) fail("$file: invalid size")
+        if (size !in 1..MAX_ARTIFACT_BYTES) fail("Artifact: invalid size")
         return IndexArtifact(file, digest, size)
     }
 

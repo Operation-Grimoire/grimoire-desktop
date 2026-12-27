@@ -42,8 +42,8 @@ internal class DesktopSync(
     private val link = NudgeLink()
     private val database = DesktopSyncDatabase(library)
     val extensions = DesktopExtensionSync(library, model, accounts)
-    suspend fun setExtensions(enabled: Boolean, answering: Boolean) {
-        extensions.switch(enabled, answering)
+    suspend fun setExtensions(enabled: Boolean, answering: Boolean, promptId: String? = null) {
+        extensions.switch(enabled, answering, promptId)
         if (enabled) scheduler.nudged()
     }
 
@@ -51,7 +51,7 @@ internal class DesktopSync(
     val books: DesktopBookLocker = DesktopBookLocker(
         database, library, lockers,
         session = { accounts.current() },
-        changed = { scheduler.syncNow() },
+        changed = { scheduler.nudged() },
         published = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
     )
 
@@ -242,6 +242,16 @@ internal class DesktopSync(
         releaseHeldPlaces(null)
         if (accounts.session.value == null || !networkEnabled.get() || !model.state.value.historyRecording) return
         withTimeoutOrNull(cap) { scheduler.flush() }
+    }
+
+    suspend fun transfer(action: suspend () -> Boolean): Boolean {
+        val owner = accounts.current() ?: return false
+        try {
+            return action()
+        } catch (failure: SyncRemoteException) {
+            scheduler.refusedByLocker(owner, failure)
+            return false
+        }
     }
 
     /**

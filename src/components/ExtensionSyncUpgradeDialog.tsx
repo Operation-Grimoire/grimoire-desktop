@@ -1,8 +1,11 @@
+import { useLayoutEffect } from "react";
+import { rpc } from "../api/client";
 import { useI18n } from "../i18n";
 import { Button } from "@/components/ui/button";
 import { ModalDialog } from "./ModalDialog";
 
 export interface ExtensionSyncUpgradeDialogProps {
+  promptId: string;
   onTurnOn: () => void;
   onKeepOff: () => void;
 }
@@ -12,10 +15,21 @@ export interface ExtensionSyncUpgradeDialogProps {
  * Nothing is uploaded from this device until the user makes a choice.
  */
 export function ExtensionSyncUpgradeDialog({
+  promptId,
   onTurnOn,
   onKeepOff,
 }: ExtensionSyncUpgradeDialogProps) {
   const { t } = useI18n();
+  useLayoutEffect(() => {
+    const report = (visible: boolean) => void rpc("extensionPromptVisible", { promptId, visible }).catch(() => {});
+    const changed = () => report(document.visibilityState === "visible");
+    changed();
+    document.addEventListener("visibilitychange", changed);
+    return () => {
+      document.removeEventListener("visibilitychange", changed);
+      report(false);
+    };
+  }, [promptId]);
   return (
     <ModalDialog
       title={t("extSync.question")}

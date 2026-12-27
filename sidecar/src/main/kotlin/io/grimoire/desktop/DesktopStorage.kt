@@ -15,7 +15,7 @@ class DesktopSavedChapterDao(private val library: LocalLibrary, private val read
     override suspend fun readObserved(key: ChapterKey): ObservedSavedChapter = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()
         // A private open must not allocate a content revision or a checkpoint session.
-        if (readOnly) ObservedSavedChapter(library.readSnapshot(key), null)
+        if (readOnly) library.readPrivate(key)
         else library.readObserved(key) { context.ensureActive() }
     }
     override suspend fun isObservationCurrent(observation: ChapterStorageObservation): Boolean = withContext(Dispatchers.IO) {

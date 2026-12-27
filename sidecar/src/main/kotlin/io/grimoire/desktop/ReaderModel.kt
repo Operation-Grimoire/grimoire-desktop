@@ -357,6 +357,18 @@ class ReaderModel(
     private val scope = CoroutineScope(SupervisorJob() + operationDispatcher)
     private val checkpoints = ReaderCheckpoints(checkpointDao)
     private val readingStates = ReadingStateFacade(DesktopReadingStateDao(library), backfill = null)
+    private class PrivatePage(val load: ReaderCheckpointLoad, val key: ChapterKey, var identity: ChapterStorageObservation?)
+    @Volatile private var privatePage: PrivatePage? = null
+
+    private fun bindPublicPage(page: PrivatePage): ChapterStorageObservation? {
+        val observation = library.bindPublic(page.key, page.identity)
+        if (observation == null) {
+            checkpoints.revoke(page.load)
+            mutable.update { if (it.checkpointLoad === page.load) it.copy(positionNotice = CheckpointNotice.RELOAD.message) else it }
+        } else page.identity = observation
+        return observation
+    }
+
     private val privateLoader = ChapterLoader(SavedChapterRepository(DesktopSavedChapterDao(library, readOnly = true)))
     // Layout, a delayed speech callback or Next after leaving Incognito must not retroactively
     // complete a private chapter. A new public scroll or utterance enables saving again.
@@ -512,6 +524,11 @@ class ReaderModel(
             live.firstOrNull { it.sourceId == open.key.sourceId }?.name ?: resolveSourceName(open.key)
         }
         val withQueue = snapshot.copy(
+            pendingRepository = snapshot.pendingRepository?.takeIf { pending ->
+                pending.offerToken?.let { token ->
+                    runCatching { checkNotNull(extensions?.sync).offers.verifyPrefill(token, pending.trust.indexUrl) }.isSuccess
+                } ?: true
+            },
             // A mirrored source may have moved to another mirror since the list was built.
             sources = live,
             knownSourceNames = computeKnownSourceNames(live),
@@ -634,6 +651,7 @@ class ReaderModel(
     }
 
     fun lockHiddenShelves() = navigate {
+        extensions?.sync?.changed(true)
         if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
         publishView { st ->
             val next = if (st.book?.let { library.isHiddenBook(it.key) } == true) st.leaveBook(View.LIBRARY) else st
@@ -924,15 +942,24 @@ class ReaderModel(
         mutable.update { it.copy(pendingRepository = null) }
     }
 
-    private fun operateOnExtensions(action: suspend () -> Unit) {
+    internal fun clearOfferPreview() {
+        mutable.update { if (it.pendingRepository?.offerToken == null) it else it.copy(pendingRepository = null) }
+    }
+
+    private fun operateOnExtensions(count: Int = 1, action: suspend (DesktopExtensionSync.Action?) -> Unit) {
         val owner = extensions?.sync?.active
+        val ticket = extensions?.sync?.Action(count)
         operate {
             val job = currentCoroutineContext().job
             extensionOperation = job
             try {
                 catalogLock.withLock {
-                    if (extensions?.sync?.active === owner) action()
+                    if (extensions?.sync?.active === owner) action(ticket)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error("Could not update extensions")
             } finally {
                 extensionOperation = null
             }
@@ -941,7 +968,7 @@ class ReaderModel(
 
     internal val sessionPackage get() = sessionExtension?.packageName
 
-    internal fun syncedOffer(method: String, token: String, selected: Set<String>) = operateOnExtensions {
+    internal fun syncedOffer(method: String, token: String, selected: Set<String>) = operateOnExtensions(selected.size + 1) { ticket ->
         val manager = checkNotNull(extensions)
         val offers = checkNotNull(manager.sync).offers
         try {
@@ -950,7 +977,7 @@ class ReaderModel(
                 "dismissSyncedOffer" -> offers.dismiss(token)
                 "reviewSyncedOffer" -> runInterruptible { offers.review(token) }
                 "acceptSyncedOffer" -> {
-                    val activated = runInterruptible { offers.accept(token, selected) }
+                    val activated = runInterruptible { offers.accept(token, selected, checkNotNull(ticket)) }
                     val (reloaded, failed) = manager.loadInstalled { it.pkg !in installed && it.pkg !in selected }
                     sourceSettings.locked {
                         activated.forEach { installed[it.packageName] = configure(it) }
@@ -968,25 +995,25 @@ class ReaderModel(
         }
     }
 
-    fun installExtension(row: ExtensionRow) = operateOnExtensions {
+    fun installExtension(row: ExtensionRow) = operateOnExtensions { ticket ->
         val manager = extensions ?: return@operateOnExtensions
         check(!state.value.offline) { "Go online to install extensions" }
-        check(sessionExtension?.packageName != row.pkg) { "Close the local copy of ${row.name} first" }
-        val loaded = try { installTracked(manager, row) }
+        check(sessionExtension?.packageName != row.pkg) { "Close the local copy first" }
+        val loaded = try { installTracked(manager, row, ticket) }
         finally { publishExtensions() }
         if (loaded == null) return@operateOnExtensions
         val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
         extensionFailures = extensionFailures - row.pkg
         runCatching { replaced?.close() }
         publishSources()
-        publishExtensions("${loaded.source.name} ${loaded.versionName} is installed")
+        publishExtensions()
     }
 
     /**
      * Installs [row] while publishing its download progress, as Android's per-row install state. A failure
      * stays on the row with its message, for Retry, instead of becoming the app-wide error; null then.
      */
-    private fun installTracked(manager: ExtensionManager, row: ExtensionRow): LocalExtension? {
+    private fun installTracked(manager: ExtensionManager, row: ExtensionRow, ticket: DesktopExtensionSync.Action?): LocalExtension? {
         fun publish(bytesRead: Long, totalBytes: Long, error: String? = null, done: Boolean = false) = mutable.update {
             val others = it.extensionInstalls.filterNot { install -> install.isFor(row) }
             it.copy(extensionInstalls = if (done) others
@@ -995,7 +1022,7 @@ class ReaderModel(
         var shownPercent = -1
         publish(0, 0)
         return try {
-            manager.install(row.repository, row.pkg) { read, total ->
+            manager.install(row.repository, row.pkg, ticket) { read, total ->
                 // One update per percent keeps a fast download from flooding the client with states.
                 val percent = if (total > 0) (read * 100 / total).toInt() else 0
                 if (percent != shownPercent) {
@@ -1008,61 +1035,61 @@ class ReaderModel(
         } catch (failure: Throwable) {
             // A cancelled install clears its row; anything else stays on it for Retry.
             if (failure is CancellationException) { publish(0, 0, done = true); throw failure }
-            publish(0, 0, failure.message ?: failure.javaClass.simpleName)
+            publish(0, 0, "Could not update extensions")
             null
         }
     }
 
-    fun updateAllExtensions() = operateOnExtensions {
-        val manager = extensions ?: return@operateOnExtensions
-        check(!state.value.offline) { "Go online to update extensions" }
+    fun updateAllExtensions() {
+        val manager = extensions ?: return
         val pending = state.value.extensionRows.filter {
             it.status == ExtensionStatus.UPDATE && sessionExtension?.packageName != it.pkg
         }
-        if (pending.isEmpty()) return@operateOnExtensions
-        var updatedCount = 0
-        val failedNames = mutableListOf<String>()
-        for (row in pending) {
-            val loaded = installTracked(manager, row)
-            if (loaded == null) {
-                failedNames += row.name
-                continue
+        if (pending.isEmpty()) return
+        val tickets = pending.map { manager.sync?.Action(1) }
+        operateOnExtensions(0) {
+            check(!state.value.offline) { "Go online to update extensions" }
+            var updatedCount = 0
+            for ((index, row) in pending.withIndex()) {
+                val loaded = installTracked(manager, row, tickets[index]) ?: continue
+                val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
+                extensionFailures = extensionFailures - row.pkg
+                runCatching { replaced?.close() }
+                updatedCount++
             }
-            val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
-            extensionFailures = extensionFailures - row.pkg
-            runCatching { replaced?.close() }
-            updatedCount++
+            publishSources()
+            publishExtensions(if (updatedCount == pending.size) "Updated $updatedCount extension${if (updatedCount == 1) "" else "s"}"
+                else "Could not update extensions")
         }
-        publishSources()
-        val notice = when {
-            failedNames.isEmpty() -> "Updated $updatedCount extension${if (updatedCount == 1) "" else "s"}"
-            updatedCount == 0 -> "Could not update ${failedNames.joinToString(", ")}"
-            else -> "Updated $updatedCount; failed: ${failedNames.joinToString(", ")}"
-        }
-        publishExtensions(notice)
     }
 
-    fun removeExtension(row: ExtensionRow) = operateOnExtensions {
+    fun removeExtension(row: ExtensionRow) = operateOnExtensions { ticket ->
         val manager = extensions ?: return@operateOnExtensions
-        manager.remove(row.pkg)
+        manager.remove(row.pkg, ticket)
         extensionFailures = extensionFailures - row.pkg
         mutable.update { it.copy(extensionInstalls = it.extensionInstalls.filterNot { install -> install.pkg == row.pkg }) }
         installed.remove(row.pkg)?.let { runCatching { it.close() } }
         publishSources()
-        publishExtensions("${row.name} is removed. Its library entries and saved chapters are kept.")
+        publishExtensions()
     }
 
-    fun checkRepository(indexUrl: String, publicKey: String, name: String? = null) = operateOnExtensions {
+    fun checkRepository(indexUrl: String, publicKey: String, name: String? = null, offerToken: String? = null) = operateOnExtensions {
         val manager = extensions ?: return@operateOnExtensions
         check(!state.value.offline) { "Go online to add a repository" }
-        val pending = manager.check(indexUrl, publicKey, name)
-        mutable.update { it.copy(pendingRepository = pending, extensionNotice = null) }
+        fun verify() {
+            if (offerToken != null) checkNotNull(manager.sync).offers.verifyPrefill(offerToken, indexUrl)
+        }
+        val pending = manager.check(indexUrl, publicKey, name, ::verify).copy(offerToken = offerToken)
+        library.extensionRead {
+            verify()
+            mutable.update { it.copy(pendingRepository = pending, extensionNotice = null) }
+        }
     }
 
-    fun confirmRepository(acceptUnsigned: Boolean = false) = operateOnExtensions {
+    fun confirmRepository(acceptUnsigned: Boolean = false) = operateOnExtensions { ticket ->
         val manager = extensions ?: return@operateOnExtensions
         val pending = state.value.pendingRepository ?: return@operateOnExtensions
-        manager.enroll(pending, acceptUnsigned)
+        manager.enroll(pending, acceptUnsigned, ticket)
         mutable.update { it.copy(pendingRepository = null) }
         // Packages it owns under this key load now instead of after a restart.
         val (loaded, failures) = manager.loadInstalled { it.repository == pending.trust.repository && it.pkg !in installed }
@@ -1080,16 +1107,16 @@ class ReaderModel(
         publishExtensions()
     }
 
-    fun removeRepository(repository: String) = operateOnExtensions {
+    fun removeRepository(repository: String) = operateOnExtensions { ticket ->
         val manager = extensions ?: return@operateOnExtensions
-        manager.removeRepository(repository)
+        manager.removeRepository(repository, ticket)
         mutable.update { it.copy(extensionInstalls = it.extensionInstalls.filterNot { install -> install.repository == repository }) }
         // Revoked trust stops its extensions now, not only after a restart.
         val revoked = manager.installed().filter { it.repository == repository }.map { it.pkg }
         revoked.forEach { pkg -> installed.remove(pkg)?.let { runCatching { it.close() } } }
-        extensionFailures = extensionFailures + revoked.associateWith { "Repository $repository is no longer trusted" }
+        extensionFailures = extensionFailures + revoked.associateWith { "Repository is no longer trusted" }
         publishSources()
-        publishExtensions("$repository is removed")
+        publishExtensions()
     }
 
     /** Gives a newly loaded source its stored settings before anything else uses it; publish it inside [SourceSettings.locked]. */
@@ -2111,6 +2138,7 @@ class ReaderModel(
         check(current.view == View.READER) { "Open a chapter first" }
         val book = current.book ?: error("Open a novel first")
         val chapter = current.chapter ?: error("Open a chapter first")
+        if (finish) privatePage?.takeIf { it.load === current.checkpointLoad }?.let { if (bindPublicPage(it) == null) return }
         val target = adjacentChapter(book.chapters, chapter, step) ?: error(if (step < 0) "This is the first chapter" else "This is the last chapter")
         val refreshedBook = library.book(book.key) ?: book
         readChapter(refreshedBook, target, current.bookOrigin,
@@ -2125,6 +2153,8 @@ class ReaderModel(
         if (current.view != View.READER) return
         // The UI can reach the threshold on the first public scroll, before its debounced position.
         if (!current.historyRecording || (awaitingPublicMovement && !afterScroll)) return
+        val page = privatePage?.takeIf { it.load === current.checkpointLoad }
+        val binding = if (page != null) bindPublicPage(page) ?: return else null
         if (afterScroll) awaitingPublicMovement = false
         // Finished again outside incognito, a chapter that was read in incognito only is an ordinary one.
         if (chapter.url in book.readChapters && chapter.url !in book.incognitoRead) return
@@ -2134,7 +2164,11 @@ class ReaderModel(
             settingsScope.launch {
                 runCatching {
                     val input = ReadingCompletionInput.MarkRead(key, System.currentTimeMillis())
-                    readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+                    if (binding == null) readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+                    else if (!library.completeIfCurrent(input, binding)) {
+                        page?.let(::bindPublicPage)
+                        return@runCatching
+                    }
                     val reachedEnd = state.value.let { st ->
                         st.seenAt?.takeIf { it.opening === st.checkpointLoad }?.top == TopOfPage.End
                     }
@@ -2160,44 +2194,46 @@ class ReaderModel(
 
     /** One transaction for all of [chapters], so a failure or a cancelled operation leaves none of them marked. */
     internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis(),
-        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap = library.markTap(now)) =
+        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap = library.markTap((asked + chapters).map { it.novel }, now)) =
         withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             library.markChapters(chapters, read, tap.at, asked, tap) { context.ensureActive() }
         }
 
-    private fun markAction(block: suspend (ChapterMarkTap) -> Unit) {
-        val tap = library.markTap()
+    private fun markAction(keys: List<NovelKey>, block: suspend (ChapterMarkTap) -> Unit) {
+        val tap = library.markTap(keys)
         operate { block(tap) }
     }
 
     /** [asked] are the chapters the command was about, also those that were as asked already. */
-    fun markChaptersRead(chapterUrls: List<String>, read: Boolean, asked: List<String> = chapterUrls) = markAction { tap ->
-        val book = state.value.book ?: error("Open a novel first")
-        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read, asked = asked.map { ChapterKey(book.key, it) }, tap = tap)
-        val updated = library.book(book.key)
-        val openNow = state.value.takeIf { it.view == View.READER }?.chapter
-        val finishedResume = if (updated != null && openNow != null && (openNow.url in chapterUrls || state.value.placeOffer is PlaceOfferView.Finished)) {
-            finishedElsewhereResumeUrl(
-                updated,
-                openNow,
-                finishedOfferResume?.takeIf { it.first == ChapterKey(updated.key, openNow.url) }?.second,
-            )
-        } else null
-        mutable.update { st ->
-            val openChapter = st.chapter
-            val nextOffer = if (st.view == View.READER && st.historyRecording && updated != null && openChapter != null &&
-                (openChapter.url in chapterUrls || st.placeOffer is PlaceOfferView.Finished)) {
-                resolvePlaceOffer(
+    fun markChaptersRead(chapterUrls: List<String>, read: Boolean, asked: List<String> = chapterUrls) {
+        val book = state.value.book ?: return
+        markAction(listOf(book.key)) { tap ->
+            markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read, asked = asked.map { ChapterKey(book.key, it) }, tap = tap)
+            val updated = library.book(book.key)
+            val openNow = state.value.takeIf { it.view == View.READER }?.chapter
+            val finishedResume = if (updated != null && openNow != null && (openNow.url in chapterUrls || state.value.placeOffer is PlaceOfferView.Finished)) {
+                finishedElsewhereResumeUrl(
                     updated,
-                    openChapter,
-                    library.keptPlace(ChapterKey(updated.key, openChapter.url)),
-                    st.placeOffer,
-                    clock(),
-                    finishedResume,
+                    openNow,
+                    finishedOfferResume?.takeIf { it.first == ChapterKey(updated.key, openNow.url) }?.second,
                 )
-            } else st.placeOffer
-            st.copy(book = updated ?: st.book, library = library.saved(), placeOffer = nextOffer)
+            } else null
+            mutable.update { st ->
+                val openChapter = st.chapter
+                val nextOffer = if (st.view == View.READER && st.historyRecording && updated != null && openChapter != null &&
+                    (openChapter.url in chapterUrls || st.placeOffer is PlaceOfferView.Finished)) {
+                    resolvePlaceOffer(
+                        updated,
+                        openChapter,
+                        library.keptPlace(ChapterKey(updated.key, openChapter.url)),
+                        st.placeOffer,
+                        clock(),
+                        finishedResume,
+                    )
+                } else st.placeOffer
+                st.copy(book = updated ?: st.book, library = library.saved(), placeOffer = nextOffer)
+            }
         }
     }
 
@@ -3025,9 +3061,10 @@ class ReaderModel(
     }
 
     fun markUpdatesRead(ids: List<Long>, read: Boolean) {
-        val tap = library.markTap()
+        val chapters = clientState().updates.filter { it.id in ids }.map { it.key }
+        val tap = library.markTap(chapters.map { it.novel })
         background("Could not update read state") {
-            markChapters(clientState().updates.filter { it.id in ids }.map { it.key }, read, tap = tap)
+            markChapters(chapters, read, tap = tap)
             publishUpdateResults(null)
         }
     }
@@ -3278,7 +3315,7 @@ class ReaderModel(
             if (restored.keys.any { it in hidden }) add("Hidden books stay locked. Unlock hidden categories from Library")
             val repos = contents.repositories.map { it.indexUrl }.toSet() -
                 extensions?.repositoryViews().orEmpty().map { it.indexUrl }.toSet()
-            if (repos.isNotEmpty()) add("${plural(repos.size, "repository")} not added — review each repository before adding it: ${repos.joinToString()}")
+            if (repos.isNotEmpty()) add("${plural(repos.size, "repository")} not added — review each repository before adding it: ${repos.map(io.grimoire.reading.sync.SyncRepoUrls::safeHostForLog).distinct().joinToString()}")
         }
         val fetching = updateBooks(incomplete)
         val lists = when {
@@ -3399,9 +3436,9 @@ class ReaderModel(
     }
 
     /** Android's library "Mark as read/unread": every readable chapter of each novel. */
-    fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = markAction { tap ->
+    fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = markAction(keys.toList()) { tap ->
         keys.forEach(::requireVisible)
-        val books = keys.distinct().mapNotNull(library::book)
+        val books = tap.books.values
         // Locked chapters cannot be read; unread still clears a read mark they carry.
         val asked = books.flatMap { book -> book.chapters.filter { !read || !it.locked }.map { ChapterKey(book.key, it.url) } }
         // Chapters already in the target state are left alone here.
@@ -4013,9 +4050,16 @@ class ReaderModel(
                 hasSuccessor = true,
                 atMillis = clock(),
             )
-            readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
-            library.finishChapter(finished, recording = true)
+            val previous = privatePage?.takeIf { it.key == finished }
+            if (previous == null) {
+                readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
+                library.finishChapter(finished, recording = true)
+            } else synchronized(library) {
+                val binding = bindPublicPage(previous)
+                if (binding != null && library.completeIfCurrent(input, binding)) library.finishChapter(finished, recording = true)
+            }
         }
+        privatePage = if (privateOpen || !state.value.historyRecording) PrivatePage(checkpoint, key, loaded.storageObservation) else null
         awaitingPublicMovement = privateOpen || !state.value.historyRecording
         val stored = if (recordResumeNow && !awaitingPublicMovement) library.selectResumeChapter(key) else (library.book(book.key) ?: book)
         publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
@@ -4073,13 +4117,15 @@ class ReaderModel(
                 key != ChapterKey(book.key, chapter.url) || paragraph !in 0 until observed.itemCount) return
             val checkpoint = current.checkpointLoad ?: return
             if (!recording || !current.historyRecording || !checkpoints.canObserve(checkpoint)) return
+            val page = privatePage?.takeIf { it.load === checkpoint }
+            if (awaitingPublicMovement && !userInitiated) return
+            val binding = if (page != null) bindPublicPage(page) ?: return else null
             if (userInitiated) {
                 awaitingPublicMovement = false
                 readerHasMoved = true
                 activeContinued?.moved()
                 checkpoints.userPosition(checkpoint)
-            } else if (awaitingPublicMovement) return
-            else if (top == TopOfPage.End) {
+            } else if (top == TopOfPage.End) {
                 activeContinued?.readWhole()
             }
             if (!checkpoints.canRecordPosition(checkpoint)) return
@@ -4096,7 +4142,7 @@ class ReaderModel(
                 PortableChapterProgress(it, androidIndex, 0)
             }
             library.position(key, paragraph, offset, checkpoint, portable, recording = true, forceSync = final,
-                resumeAfterPrivate = current.storageObservation == null)
+                resumeAfterPrivate = current.storageObservation == null, observation = binding)
             val captured = checkpoints.capture(checkpoint, paragraph)
             val nextOffer = updateOfferAfterMove(current.placeOffer, normalizedPlace, chapterRead, userInitiated, recording = true)
             mutable.update { it.copy(observedAnchor = observed.capture(paragraph), seenAt = SeenPlace(checkpoint, paragraph, offset, top),

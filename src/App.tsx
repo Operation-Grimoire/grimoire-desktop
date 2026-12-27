@@ -1337,10 +1337,11 @@ function AppShell() {
       )}
 
       {/* One-time extension-sync prompt for existing signed-in devices */}
-      {state.cloud?.email && state.cloud.extensionSyncUpgradePrompt && visibleView !== "READER" && !welcomeModalOpen && (
+      {state.cloud?.email && state.cloud.extensionSyncAvailable && state.cloud.extensionPromptId && state.cloud.extensionSyncUpgradePrompt && visibleView !== "READER" && !welcomeModalOpen && (
         <ExtensionSyncUpgradeDialog
-          onTurnOn={() => void rpc("answerExtensionSyncUpgrade", { enabled: true }).catch(() => {})}
-          onKeepOff={() => void rpc("answerExtensionSyncUpgrade", { enabled: false }).catch(() => {})}
+          promptId={state.cloud.extensionPromptId}
+          onTurnOn={() => void rpc("answerExtensionSyncUpgrade", { promptId: state.cloud?.extensionPromptId, enabled: true }).catch(() => {})}
+          onKeepOff={() => void rpc("answerExtensionSyncUpgrade", { promptId: state.cloud?.extensionPromptId, enabled: false }).catch(() => {})}
         />
       )}
 

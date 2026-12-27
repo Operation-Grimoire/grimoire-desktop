@@ -99,11 +99,16 @@ export function ExtensionsView({
   const [repoKey, setRepoKey] = useState("");
   const [reviewingOfferId, setReviewingOfferId] = useState<string | null>(null);
   const hiddenShelvesLocked = (state.hasHiddenShelves || state.hiddenShelfPinConfigured) && !state.hiddenShelvesUnlocked;
-  const visibleExtensionSync = hiddenShelvesLocked ? null : state.extensionSync;
+  const [offerToken, setOfferToken] = useState<string | null>(null);
+  const visibleExtensionSync = hiddenShelvesLocked || !state.cloud?.extensionSyncAvailable ? null : state.extensionSync;
   const activeReviewOffer = visibleExtensionSync?.offers.find(
     (o) => o.token === reviewingOfferId && (o.alreadyEnrolled || o.reviewed),
   );
-  const pending = state.pendingRepository;
+  const validPrefill = !offerToken || visibleExtensionSync?.offers.some(
+    (offer) => offer.token === offerToken && offer.reviewed && offer.indexUrl === repoUrl,
+  );
+  const pending = state.pendingRepository?.offerToken && (!validPrefill || state.pendingRepository.offerToken !== offerToken)
+    ? null : state.pendingRepository;
   const review = pending && repositoryReview(pending);
   const consumedSearchSeq = useRef(0);
   useEffect(() => {
@@ -116,6 +121,7 @@ export function ExtensionsView({
   }, [initialSearch, onConsumeInitialSearch]);
   useEffect(() => {
     if (!repoLink) return;
+    setOfferToken(null);
     setRepoName(repoLink.name);
     setRepoUrl(repoLink.indexUrl);
     setRepoKey(repoLink.publicKey);
@@ -146,11 +152,26 @@ export function ExtensionsView({
     <p id="repo-error" role="alert" className="text-meta wrap-anywhere text-destructive select-text">{repoError}</p>
   );
 
+  const clearPrefill = () => {
+    setOfferToken(null);
+    setRepoName("");
+    setRepoUrl("");
+    setRepoKey("");
+    setAddingRepo(false);
+    setRepoError(null);
+    awaitingRepo.current = false;
+  };
+  useLayoutEffect(() => {
+    if (offerToken && !validPrefill) clearPrefill();
+    if (state.pendingRepository?.offerToken && !pending) void rpc("cancelRepository").catch(() => {});
+  }, [offerToken, validPrefill, pending, state.pendingRepository?.offerToken]);
+
   const openRepos = (adding: boolean) => {
     setAddingRepo(adding);
     setShowRepos(true);
   };
   const closeRepos = () => {
+    if (offerToken) clearPrefill();
     setShowRepos(false);
     setAddingRepo(false);
     setRepoError(null);
@@ -343,7 +364,10 @@ export function ExtensionsView({
         <div className={cn(pageColumn, "flex flex-col gap-6")}>
           {state.extensionNotice && state.extensionNotice !== dismissedNotice && (
             <div className="flex items-start gap-2 rounded-surface bg-accent-soft py-1.5 ps-4 pe-1.5 text-body text-foreground">
-              <p role="status" className="min-w-0 flex-1 py-1 whitespace-pre-line wrap-anywhere">{state.extensionNotice}</p>
+              <p role="status" className="min-w-0 flex-1 py-1 whitespace-pre-line wrap-anywhere">{state.extensionNotice.split("\n").map((line) => {
+                const prefix = "Could not refresh repository at ";
+                return line.startsWith(prefix) ? userError("Could not update extensions") + " (" + line.slice(prefix.length) + ")" : userError(line);
+              }).join("\n")}</p>
               <IconButton size="sm" label={t("controls.dismissNotification")} onClick={() => setDismissedNotice(state.extensionNotice)}>
                 <X />
               </IconButton>
@@ -470,6 +494,7 @@ export function ExtensionsView({
                     onClick={() => {
                       void sendRepo("confirmRepository", { acceptUnsigned: !review.verified }).then(() => {
                         setRepoName("");
+                        setOfferToken(null);
                         setRepoUrl("");
                         setRepoKey("");
                         setAddingRepo(false);
@@ -481,7 +506,7 @@ export function ExtensionsView({
               </div>
             ) : (
               <>
-                {state.cloud?.extensionSyncLimit && (
+                {state.cloud?.extensionSyncAvailable && state.cloud.extensionSyncLimit && (
                   <div role="status" className="rounded-control bg-highlight px-3 py-2 text-body">
                     <p className="font-medium text-foreground">
                       {t(state.cloud.extensionSyncLimit.kind === "repos" ? "extSync.repoLimit" : "extSync.sourceLimit")}
@@ -507,7 +532,7 @@ export function ExtensionsView({
                           <div dir="ltr" className="select-text break-all text-meta text-muted-foreground rtl:text-right">
                             {repo.indexUrl}
                           </div>
-                          {repo.localOnly && (
+                          {state.cloud?.extensionSyncAvailable && repo.localOnly && (
                             <div className="mt-0.5 text-meta text-muted-foreground">{t("extSync.local")}</div>
                           )}
                           {repo.problem && <div className="text-meta text-destructive">{repo.problem}</div>}
@@ -529,13 +554,13 @@ export function ExtensionsView({
                   })}
                 </div>
 
-                {addingRepo ? (
+                {addingRepo && validPrefill ? (
                   <form
                     className="flex flex-col gap-3 text-meta text-muted-foreground"
                     onSubmit={(e) => {
                       e.preventDefault();
                       void sendRepo("checkRepository", {
-                        name: repoName.trim(), indexUrl: repoUrl.trim(), publicKey: repoKey.trim(),
+                        name: repoName.trim(), indexUrl: repoUrl, offerToken: offerToken ?? undefined, publicKey: repoKey.trim(),
                       }).catch(() => {});
                     }}
                   >
@@ -550,6 +575,7 @@ export function ExtensionsView({
                           aria-describedby={repoError ? "repo-error" : undefined}
                           className={cn(repoInput, "mb-1")}
                           type="url"
+                          readOnly={!!offerToken}
                           value={repoUrl}
                           onChange={(e) => setRepoUrl(e.target.value)}
                         />
@@ -643,6 +669,7 @@ export function ExtensionsView({
             }}
             onAddWithKey={() => {
               setReviewingOfferId(null);
+              setOfferToken(activeReviewOffer.token);
               setRepoName(activeReviewOffer.name);
               setRepoUrl(activeReviewOffer.indexUrl ?? "");
               setRepoKey("");
@@ -712,7 +739,7 @@ function ExtensionRowCard({
         {row.reason && <div className="text-meta text-warn">{row.reason}</div>}
         {failed && (
           <div role="alert" className="text-meta text-destructive">
-            {install.error}
+            {userError(install.error)}
           </div>
         )}
       </div>

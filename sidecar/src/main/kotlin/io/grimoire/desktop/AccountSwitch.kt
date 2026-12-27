@@ -95,6 +95,7 @@ internal class LibraryAccount(private val sql: SyncSql) {
         sql.execute("DELETE FROM settings WHERE name IN ('extension_sync','extension_replace','sync_endpoint')")
         sql.execute("DELETE FROM sync_history")
         sql.execute("DELETE FROM sync_reentry")
+        sql.execute("DELETE FROM sync_absent_marks")
         sql.execute("DELETE FROM sync_retractions")
         // `clear` in this transaction, so that the triggers and the tables go together or not at all.
         SqlSyncStore(object : SyncSqlDatabase {

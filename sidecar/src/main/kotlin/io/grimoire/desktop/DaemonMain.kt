@@ -213,10 +213,6 @@ internal fun runDaemon(
             // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
             CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
                 maySync = { id -> DesktopSyncDatabase(activeLibrary).transaction { LibraryAccount(it).switchTo(id) == null } },
-                expired = { accountId ->
-                    DesktopSyncDatabase(activeLibrary).leaveAccount(accountId)
-                    activeModel.refreshHistory()
-                },
                 signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
         } else null
         val activeNudgeConnector = OkHttpNudgeConnector()
@@ -385,6 +381,15 @@ internal fun runDaemon(
 
             if (method == "pageLost") {
                 activeModel.pageLost()
+                continue
+            }
+
+            if (method == "extensionPromptVisible" || method == "windowClosing") {
+                runBlocking {
+                    if (method == "windowClosing") sync.extensions.closePrompt()
+                    else sync.extensions.promptVisible(params.getString("promptId"), params.getBoolean("visible"))
+                }
+                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 continue
             }
 
@@ -995,7 +1000,7 @@ private fun dispatchMethod(
         }
 
         "checkRepository" -> model.checkRepository(params.getString("indexUrl"),
-            params.optString("publicKey", ""), params.optString("name", ""))
+            params.optString("publicKey", ""), params.optString("name", ""), params.optString("offerToken").ifEmpty { null })
         "setRepositoryEnabled" -> model.setRepositoryEnabled(params.getString("repository"), params.getBoolean("enabled"))
         "removeRepository" -> model.removeRepository(params.getString("repository"))
         "loadLocalExtension" -> model.load(Paths.get(params.getString("manifestPath")))
@@ -1221,6 +1226,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     }))
     .put("pendingRepository", pendingRepository?.let { p ->
         JSONObject()
+            .put("offerToken", p.offerToken)
             .put("id", p.trust.repository)
             .put("indexUrl", p.trust.indexUrl)
             .put("name", p.name ?: JSONObject.NULL)

@@ -50,7 +50,6 @@ internal class CloudAuthService(
     private val online: () -> Boolean,
     private val browser: (String) -> Unit = ::openBrowser,
     private val endpoint: String = CLOUD_API,
-    private val expired: suspend (String) -> Unit = {},
     /**
      * Kept while a signed-out session is still in the secret store, a locked keyring say. While it is
      * there, starting the app removes that session again instead of restoring it. Null keeps it in memory.
@@ -258,15 +257,9 @@ internal class CloudAuthService(
                         if (failure.reason != "expired") throw failure
                         // Dropping this session cancels the very sync asking for a token.
                         withContext(NonCancellable) {
-                            if (forceRefresh) {
-                                clear("disconnected")
-                            } else {
-                                try {
-                                    expired(accountId)
-                                } finally {
-                                    clear("expired")
-                                }
-                            }
+                            // Losing credentials is not an explicit sign-out. Keep both
+                            // outboxes and their owner until the user signs in again.
+                            clear("disconnected")
                         }
                         return@withLock null
                     }

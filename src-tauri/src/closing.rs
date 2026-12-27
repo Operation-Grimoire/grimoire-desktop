@@ -108,6 +108,31 @@ async fn flush_page(app: &AppHandle, quitting: bool) {
     }
 }
 
+/// Give a visible upgrade question its normal dismissal before the webview
+/// becomes hidden. A missing or hung engine must not trap the window.
+async fn dismiss_prompt(app: &AppHandle) {
+    if let Some(sidecar) = app.try_state::<Arc<SidecarManager>>() {
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            sidecar.call("windowClosing", serde_json::json!({})),
+        )
+        .await;
+    }
+}
+
+pub fn close_window(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        dismiss_prompt(&app).await;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if !crate::tray::hide(&handle) {
+                finish_quit(&handle);
+            }
+        });
+    });
+}
+
 /// The window went to the tray. The engine runs on, and sends what was read last.
 pub fn hidden(app: &AppHandle) {
     let app = app.clone();
@@ -122,6 +147,15 @@ pub fn hidden(app: &AppHandle) {
 /// Quits the app: takes the window off the screen, saves and sends what was read last, stops the engine
 /// and exits. Runs on the main thread. Calling it again changes nothing.
 pub fn quit(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        dismiss_prompt(&app).await;
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || finish_quit(&handle));
+    });
+}
+
+fn finish_quit(app: &AppHandle) {
     if !app.state::<Closing>().begin() {
         return;
     }

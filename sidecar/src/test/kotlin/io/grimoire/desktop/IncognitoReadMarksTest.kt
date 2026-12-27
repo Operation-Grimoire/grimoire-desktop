@@ -178,6 +178,25 @@ class IncognitoReadMarksTest {
         assertTrue(a.read().isEmpty())
     }
 
+    @Test fun replacedChapterCannotBePublishedByAnOldPrivatePage() = runBlocking {
+        val a = Computer()
+        a.incognito(true)
+        a.open(1)
+        val chapter = ChapterKey(key, "/c/1")
+        val projection = a.model.state.value.projection!!
+        val payload = encodeChapterContent(listOf(NovelPage(0, PageContent.Text("A replacement chapter"))))
+        a.library.commit(checkNotNull(a.library.claim(chapter) {}), PreparedDownload(payload, downloadDigest(payload), 3)) {}
+        a.incognito(false)
+        a.model.markCurrentChapterRead(afterScroll = true)
+        a.model.position(chapter, 1, 0, projection, progress = 0.82, final = true)
+        a.model.flushPosition()
+        assertTrue(a.model.state.value.positionNotice != null)
+        assertTrue(a.read().isEmpty())
+        assertNull(a.library.chapterProgress(chapter))
+        assertEquals(payload, a.library.readSavedContent(chapter))
+        a.assertNothingToSay()
+    }
+
     @Test fun firstPublicScrollCanFinishAfterAPrivateOpenBeforeItsDebouncedPosition() = runBlocking {
         val a = Computer()
         a.incognito(true)

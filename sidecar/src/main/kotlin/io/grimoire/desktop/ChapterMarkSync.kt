@@ -1,6 +1,8 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.ChapterMark
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.SyncState
@@ -14,12 +16,70 @@ import kotlinx.coroutines.runBlocking
 import java.sql.Connection
 
 /** The request belongs to the account epoch and clock visible when the reader tapped. */
-internal class ChapterMarkTap(val at: Long, val state: SyncState?) {
+internal class ChapterMarkTap(
+    val at: Long, val state: SyncState?, val books: Map<NovelKey, SavedBook>, val position: Long,
+) {
     val stamp = state?.let { Hlc.stamp(it.time(at), it.deviceId, it.floor, it.lastQueued) }
 }
 
-internal fun LocalLibrary.markTap(at: Long = System.currentTimeMillis()) =
-    extensionRead { ChapterMarkTap(at, JdbcSyncSql(it).syncState()) }
+internal fun LocalLibrary.markTap(keys: Collection<NovelKey>, at: Long? = null) = extensionRead { connection ->
+    val sql = JdbcSyncSql(connection)
+    ChapterMarkTap(at ?: System.currentTimeMillis(), sql.syncState(), keys.distinct().mapNotNull(::book).associateBy { it.key },
+        sql.query("SELECT COALESCE(MAX(position),0) FROM sync_outbox") { it.long(0)!! }.single())
+}
+
+private fun Connection.markStore() = SqlSyncStore(object : SyncSqlDatabase {
+    override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(JdbcSyncSql(this@markStore))
+})
+
+/** Only a later mark of the same chapter supersedes the command. Never promote an
+ * unchanged request into a genuine change because a reset arrived during dispatch. */
+internal fun Connection.targets(tap: ChapterMarkTap, live: SavedBook, keys: List<ChapterKey>, read: Boolean): List<ChapterKey> {
+    val original = tap.books[live.key] ?: return emptyList()
+    val current = JdbcSyncSql(this).syncState()
+    check(tap.state?.account == current?.account && tap.state?.deviceId == current?.deviceId) { "Account changed" }
+    val epochChanged = tap.state?.currentEpoch() != current?.currentEpoch()
+    val later = HashSet<String>()
+    val novel = DesktopLibraryMirror.syncNovelId(live.key)
+    if (current != null && novel != null && current.lastQueued != tap.state?.lastQueued) {
+        val store = markStore()
+        runBlocking {
+            store.transaction {
+                var after = tap.position
+                while (true) {
+                    val batch = queued(after, 100)
+                    if (batch.isEmpty()) break
+                    for (entry in batch) when (val edit = entry.edit) {
+                        is SyncEdit.PutChapterState -> if (edit.novelId == novel && edit.read != null) later.add(edit.chapterUrl)
+                        is SyncEdit.PutChapterMarks -> if (edit.novelId == novel) edit.chapters.mapTo(later) { it.chapterUrl }
+                        else -> Unit
+                    }
+                    after = batch.last().position
+                }
+            }
+        }
+    }
+    val eligible = original.chapters.mapTo(HashSet()) { it.url }
+    eligible.retainAll(live.chapters.mapTo(HashSet()) { it.url })
+    return keys.filter { key ->
+        val unchanged = key.url !in original.incognitoRead && (key.url in original.readChapters) == read
+        key.url in eligible && key.url !in later &&
+            !(unchanged && (epochChanged || (key.url in live.readChapters) != read))
+    }
+}
+
+internal fun Connection.rememberAbsent(tap: ChapterMarkTap, key: NovelKey, keys: List<ChapterKey>, read: Boolean) {
+    val sql = JdbcSyncSql(this)
+    val novel = DesktopLibraryMirror.syncNovelId(key) ?: return
+    val stamp = tap.stamp ?: return
+    val removed = DesktopLibraryMirror.returning(sql, key)
+    for (chapter in keys) {
+        if (!ImportedBookIdentity.syncsChapter(key, chapter.url)) continue
+        if (read || !removed) sql.execute("DELETE FROM sync_absent_marks WHERE novel_id=? AND chapter_url=?", listOf(novel, chapter.url))
+        else sql.execute("INSERT OR REPLACE INTO sync_absent_marks VALUES(?,?,?,?,?,?,?)",
+            listOf(novel, chapter.url, tap.at, tap.state?.currentEpoch(), stamp.wallMillis, stamp.counter.toLong(), stamp.deviceId))
+    }
+}
 
 /** Capture directly into the outbox inside the mark transaction. No later scan can
  * combine the command with a subsequent position, label or individual mark. */
@@ -27,9 +87,7 @@ internal fun Connection.queueMarks(book: SavedBook, asked: List<ChapterKey>, rea
     val at = tap.at
     val novel = DesktopLibraryMirror.syncNovelId(book.key) ?: return false
     val sql = JdbcSyncSql(this)
-    val store = SqlSyncStore(object : SyncSqlDatabase {
-        override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(sql)
-    })
+    val store = markStore()
     return runBlocking {
         store.transaction {
             val current = state() ?: return@transaction false

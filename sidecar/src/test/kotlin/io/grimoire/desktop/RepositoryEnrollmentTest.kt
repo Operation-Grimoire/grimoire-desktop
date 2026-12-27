@@ -120,11 +120,11 @@ class RepositoryEnrollmentTest {
             val idError = assertThrows(IllegalArgumentException::class.java) {
                 manager.enroll(duplicateId, acceptUnsigned = true)
             }
-            assertEquals("Repository community is already added", idError.message)
+            assertEquals("Repository is already added", idError.message)
             val urlError = assertThrows(IllegalArgumentException::class.java) {
                 manager.enroll(duplicateUrl, acceptUnsigned = true)
             }
-            assertEquals("This index URL is already used by community", urlError.message)
+            assertEquals("This index URL is already used", urlError.message)
             assertEquals(original.trust, manager.repositories().single().trust)
         }
     }
@@ -142,16 +142,16 @@ class RepositoryEnrollmentTest {
             fun assertDuplicate(id: String, indexUrl: String) {
                 bytes = index(id)
                 val failure = assertThrows(IllegalArgumentException::class.java) { manager.check(indexUrl) }
-                assertEquals("Repository $id is already added", failure.message)
+                assertEquals("Repository is already added", failure.message)
             }
             assertDuplicate("community", "https://other.example.org/index.json")
             assertDuplicate("community", url)
             bytes = index("other")
             val duplicate = assertThrows(IllegalArgumentException::class.java) { manager.check(url) }
-            assertEquals("This index URL is already used by community", duplicate.message)
-            assertTrue(manager.refresh().single().contains("belongs"))
+            assertEquals("This index URL is already used", duplicate.message)
+            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
             bytes = index(sequence = 1)
-            assertTrue(manager.refresh().single().contains("older"))
+            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
             signed = false
             bytes = index(sequence = 3)
             assertEquals(1, manager.refresh().size)
@@ -181,9 +181,9 @@ class RepositoryEnrollmentTest {
             assertNull(view.fingerprint)
             assertTrue(manager.refresh().isEmpty())
             bytes = index("different")
-            assertTrue(manager.refresh().single().contains("belongs"))
+            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
             bytes = index(sequence = 1)
-            assertTrue(manager.refresh().single().contains("older"))
+            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
         }
     }
 

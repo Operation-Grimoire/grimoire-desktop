@@ -142,7 +142,7 @@ class ExtensionInstallProgressTest {
                     model.state.first { s -> !s.busy && rows.all { row -> s.extensionInstalls.any { it.isFor(row) && it.error != null } } }
                 }
                 assertNull(state.error)
-                assertEquals("Could not update Sample, Sample Two", state.extensionNotice)
+                assertEquals("Could not update extensions", state.extensionNotice)
                 assertEquals(packages.toSet(), state.extensionInstalls.map { it.pkg }.toSet())
             } finally {
                 model.close()

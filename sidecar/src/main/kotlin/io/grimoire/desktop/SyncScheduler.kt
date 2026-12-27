@@ -301,12 +301,24 @@ internal class SyncScheduler(
     /** The syncs under way for the session, or null. */
     @Volatile private var turns: Turns? = null
 
+    @Volatile private var lockerRefusal: Pair<SyncSession, SyncRemoteException>? = null
+
+    /** A user-initiated transfer runs outside Turns. Stop the same session as a failed poll would. */
+    suspend fun refusedByLocker(session: SyncSession, failure: SyncRemoteException) {
+        if (accounts.session.value !== session) return
+        if (failure.failure == RemoteFailure.SIGNED_OUT) accounts.disconnected(session)
+        else paused {
+            if (accounts.session.value === session) lockerRefusal = session to failure
+        }
+    }
+
     /**
      * The user asked for a sync. When no syncs are under way for the session, because a choice is
      * open, the last sync failed in a way only another session settles, or no client could be made,
      * sync starts over for it: [syncNow] alone would reach nobody.
      */
     suspend fun requestSync() {
+        lockerRefusal = null
         if (turning || accounts.session.value == null) syncNow() else paused {}
     }
 
@@ -341,6 +353,14 @@ internal class SyncScheduler(
     private suspend fun run(session: SyncSession?) {
         // The last account's sync was cut short: what it had written is in the library all the same.
         if (unpublished) show()
+        lockerRefusal?.let { (owner, failure) ->
+            if (session === owner) {
+                alive.value = null
+                shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                return
+            }
+            lockerRefusal = null
+        }
         if (session == null) {
             alive.value = null
             // That its account is being deleted is why nobody is signed in.
@@ -439,7 +459,7 @@ internal class SyncScheduler(
         @Volatile private var failed = false
 
         /** It failed in a way that coming back to the window, or online, does not settle either. */
-        private var refused = false
+        @Volatile private var refused = false
 
         /** The service asked to be left alone until then, whatever happens here. */
         @Volatile private var heldUntil = Long.MIN_VALUE
@@ -570,7 +590,7 @@ internal class SyncScheduler(
         private fun soonest() = maxOf(clock(), heldUntil)
 
         /** Whether the service still wants to be left alone, or sent nothing. */
-        fun mustWait() = clock().let { it < heldUntil || it < sendingHeldUntil }
+        fun mustWait() = refused || accounts.session.value !== session || lockerRefusal != null || clock().let { it < heldUntil || it < sendingHeldUntil }
 
         /** The first moment from [at] on that what changed here may be sent. */
         private fun sendable(at: Long) = maxOf(at, sendingHeldUntil)
@@ -715,6 +735,7 @@ internal class SyncScheduler(
             // this session, including periodic polls, manual syncs and the nudge socket.
             if (failure is SyncRemoteException &&
                 (failure.failure == RemoteFailure.ACCOUNT_DELETING || failure.failure == RemoteFailure.SIGNED_OUT)) {
+                refused = true
                 syncing.report(failure)
                 ready = false
                 shown.value = SyncStatus.Failed(SyncFailure(failure), null)

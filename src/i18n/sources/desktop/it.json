@@ -25,6 +25,7 @@
   "extSync.repoLimitNote": "Puoi sincronizzare fino a {limit} repository personalizzati. Gli altri restano su questo dispositivo e la sincronizzazione della libreria continua.",
   "extSync.sourceLimitNote": "Puoi sincronizzare fino a {limit} estensioni. Le altre restano su questo dispositivo e la sincronizzazione della libreria continua.",
   "extSync.official": "Ufficiale",
+  "cloud.emptyChoice": "La libreria è vuota, ma sul computer ci sono altri dati locali. Se unisci le librerie, i dati compatibili verranno sincronizzati con questo account. Se sostituisci la libreria, resteranno sul computer senza essere caricati.",
   "extSync.switch": "Scegli «Unisci» per sincronizzare i repository e le estensioni del computer con il nuovo account. «Sostituisci» li conserva sul computer senza caricarli.",
   "extSync.conflict": "La chiave di firma o l’indirizzo non corrisponde. Controlla il repository in Repository delle estensioni.",
   "extSync.hidden": "Suggerimenti nascosti",

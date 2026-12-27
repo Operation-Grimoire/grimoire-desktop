@@ -56,11 +56,20 @@ internal object SyncedHistory {
             args + listOf(url, openedAt),
         ) { true }.isNotEmpty()) return
         val latest = sql.query(
-            "SELECT opened_at FROM opened_history WHERE source_id=? AND novel_url=? ORDER BY opened_at DESC,id DESC LIMIT 1",
+            "SELECT opened_at,chapter_url FROM opened_history WHERE source_id=? AND novel_url=? ORDER BY opened_at DESC,id DESC LIMIT 1",
             args,
-        ) { it.long(0)!! }.firstOrNull()
-        if (device == resume.hlc.deviceId || (latest != null && latest > openedAt)) {
+        ) { it.long(0)!! to it.text(1) }.firstOrNull()
+        if (device == resume.hlc.deviceId || (latest != null && latest.first > openedAt)) {
             remove(sql, key)
+            if (latest != null && latest.first > openedAt) {
+                sql.execute(
+                    """UPDATE books SET metadata=json_remove(json_set(metadata,
+                       '$.resumeChapterUrl',?, '$.resumeOpenedAt',?, '$.lastReadAt',?), '$.resumeServiceAt')
+                       WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeServiceAt') IS NOT NULL
+                       AND COALESCE(json_extract(metadata,'$.resumeAdopted'),0)=0""",
+                    listOf(latest.second, latest.first, latest.first) + args,
+                )
+            }
             return
         }
         // A restore may replace this version with an older one. Withdraw only our previous

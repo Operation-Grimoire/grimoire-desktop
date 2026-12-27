@@ -314,7 +314,7 @@ test("What syncs and History render the account scope and remote opens alongside
   const render = (component, props) => renderToStaticMarkup(h(UiProviders, null, h(component, props)));
   for (const email of [undefined, "reader@example.org"]) {
     const html = render(CloudAccountSection, {
-      account: { email, syncStatus: "off", syncExtensionsEnabled: true }, offline: false,
+      account: { email, syncStatus: "off", extensionSyncAvailable: !!email, syncExtensionsEnabled: true }, offline: false,
     });
     const privacy = "Full repository addresses are saved to your account. Keep this off if an address is secret.";
     assert.equal(html.includes(privacy), Boolean(email));
@@ -322,8 +322,26 @@ test("What syncs and History render the account scope and remote opens alongside
     for (const word of ["What syncs", "categories and ratings", "PIN", "reading position", "last chapter", "Book Locker"]) {
       assert.ok(html.includes(word), word);
     }
-    assert.ok(html.includes("Public extension repositories and installed extensions (each device asks before trusting or installing)"));
+    assert.equal(html.includes("Public extension repositories and installed extensions (each device asks before trusting or installing)"), Boolean(email));
     assert.doesNotMatch(html, /Grimoire Cloud can now sync/);
+  }
+  for (const available of [undefined, true, false]) {
+    const html = render(CloudAccountSection, {
+      account: { email: "reader@example.org", syncStatus: "synced", extensionSyncAvailable: available,
+        syncExtensionsEnabled: true, extensionSyncUpgradePrompt: true }, offline: false,
+    });
+    for (const message of ["Repositories and extensions", "Full repository addresses", "Public extension repositories"]) {
+      assert.equal(html.includes(message), !!available, message);
+    }
+  }
+  const { ExtensionSyncOffersCard } = await server.ssrLoadModule("/src/components/ExtensionSyncOffers.tsx");
+  const custom = { name: "Official", host: "community.example", alreadyEnrolled: true, repoId: "community",
+    extensions: [{ name: "Sample", lang: "en", pkg: "sample.app" }] };
+  const official = { ...custom, repoId: "official", official: true, host: undefined };
+  for (const offers of [[custom], [custom, official], [official]]) {
+    const html = render(ExtensionSyncOffersCard, { sync: { offers, hiddenCount: 0 }, coverBaseUrl: null });
+    assert.equal(html.includes("community.example"), offers.includes(custom));
+    assert.equal(html.includes("lucide-badge-check"), offers.includes(official));
   }
   const history = [-1, 2].map((id) => ({
     id, novelTitle: "Story", sourceId: "1", novelUrl: "/n", chapterUrl: String(id),
@@ -332,4 +350,15 @@ test("What syncs and History render the account scope and remote opens alongside
   const html = render(HistoryView, { state: { history, historyRecording: true, library: [], sources: [], knownSourceNames: {} }, coverBaseUrl: null });
   assert.match(html, /Today.*On phone.*Yesterday.*On desktop/s);
   assert.match(html, /Nothing you read is saved or synced\./);
+});
+
+test("upgrade dismissals share Keep off and native close waits for the bound prompt", () => {
+  const modal = read("src/components/ModalDialog.tsx");
+  assert.match(modal, /onOpenChange=\{\(open\) => !open && onClose\(\)\}/);
+  assert.match(modal, /e.key !== "Escape"[\s\S]*onClose\(\)/);
+  assert.match(read("src/components/ExtensionSyncUpgradeDialog.tsx"), /onClose=\{onKeepOff\}/);
+  assert.match(read("src/App.tsx"), /onKeepOff=.*answerExtensionSyncUpgrade.*enabled: false/);
+  const native = read("src-tauri/src/closing.rs");
+  assert.match(native, /fn close_window[\s\S]*dismiss_prompt\(&app\).await;[\s\S]*tray::hide/);
+  assert.match(native, /pub fn quit[\s\S]*dismiss_prompt\(&app\).await;[\s\S]*finish_quit/);
 });

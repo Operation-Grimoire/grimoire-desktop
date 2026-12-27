@@ -1,6 +1,6 @@
 import { useI18n } from "../i18n";
 import { useState } from "react";
-import { MonitorSmartphone, ShieldAlert, ShieldCheck } from "lucide-react";
+import { BadgeCheck, MonitorSmartphone, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { ExtensionSyncOffersState, SyncedExtensionItem, SyncedRepoOffer } from "../api/types";
 import { coverUrl } from "../api/client";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +10,21 @@ import { InfoTip } from "./InfoTip";
 import { ModalDialog } from "./ModalDialog";
 import { SourceIcon } from "./SourceIcon";
 import { languageLabel } from "../utils/extensionFilters";
+
+function Origin({ offer }: { offer: SyncedRepoOffer }) {
+  const { t } = useI18n();
+  return offer.official ? (
+    <span className="inline-flex items-center gap-1">
+      <BadgeCheck aria-hidden className="size-4 shrink-0 text-accent" />
+      {t("extSync.official")}
+    </span>
+  ) : (
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+      <bdi className="truncate">{offer.name}</bdi>
+      <bdi dir="ltr" className="break-all text-meta text-muted-foreground">{offer.host}</bdi>
+    </span>
+  );
+}
 
 /**
  * Quiet offer card shown at the top of Extensions when another signed-in device has
@@ -77,7 +92,7 @@ export function ExtensionSyncOffersCard({
                     {singleTrustedOffer.ext.version}
                   </bdi>
                 )}
-                <span className="truncate">{singleTrustedOffer.offer.official ? t("extSync.official") : singleTrustedOffer.offer.name}</span>
+                <Origin offer={singleTrustedOffer.offer} />
               </div>
             </div>
           </div>
@@ -110,7 +125,7 @@ export function ExtensionSyncOffersCard({
             >
               <div className="min-w-0 flex-1 basis-36">
                 <div className="truncate text-body font-medium text-foreground">
-                  <bdi>{offer.official ? t("extSync.official") : offer.name}</bdi>
+                  {offer.alreadyEnrolled ? <Origin offer={offer} /> : <bdi>{offer.name}</bdi>}
                 </div>
                 {offer.alreadyEnrolled ? (
                   <div className="truncate text-meta text-muted-foreground">
@@ -219,7 +234,8 @@ export function OfficialOfferDialog({
         </>
       }
     >
-      <p className="mb-3 text-body text-muted-foreground">
+      <Origin offer={offer} />
+      <p className="mb-3 mt-1 text-body text-muted-foreground">
         {t("extSync.choose")}
       </p>
       <ExtensionChecklist

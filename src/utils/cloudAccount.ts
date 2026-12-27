@@ -24,6 +24,8 @@ export interface CloudAccount {
   /** The account's Book Locker and each imported book's file; absent while signed out. */
   bookLocker?: BookLocker;
   /** Local per-device toggle for syncing extension repositories & installed extensions. */
+  extensionSyncAvailable?: boolean;
+  extensionPromptId?: string;
   syncExtensionsEnabled?: boolean;
   /** One-time prompt for already signed-in devices upgrading to extension sync; uploads nothing until answered. */
   extensionSyncUpgradePrompt?: boolean;

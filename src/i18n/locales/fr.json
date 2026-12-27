@@ -880,6 +880,7 @@
   "extSync.repoLimitNote": "Vous pouvez synchroniser jusqu’à {limit} dépôts personnalisés. Les autres restent sur cet appareil et votre bibliothèque continue de se synchroniser.",
   "extSync.sourceLimitNote": "Vous pouvez synchroniser jusqu’à {limit} extensions. Les autres restent sur cet appareil et votre bibliothèque continue de se synchroniser.",
   "extSync.official": "Officiel",
+  "cloud.emptyChoice": "Votre bibliothèque est vide, mais cet ordinateur contient d’autres données locales. La fusion synchronise les données compatibles avec ce compte. Le remplacement les conserve sur cet ordinateur sans les envoyer.",
   "extSync.switch": "« Fusionner » synchronise les dépôts et extensions de cet ordinateur avec le nouveau compte. « Remplacer » les conserve sur cet ordinateur sans les envoyer.",
   "extSync.conflict": "La clé de signature ou l’adresse diffère. Vérifiez le dépôt dans Dépôts d’extensions.",
   "extSync.hidden": "Suggestions masquées",

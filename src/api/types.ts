@@ -381,6 +381,7 @@ export interface ExtensionSyncOffersState {
 }
 
 export interface PendingRepository {
+  offerToken?: string;
   id: string;
   indexUrl: string;
   fingerprint: string | null;

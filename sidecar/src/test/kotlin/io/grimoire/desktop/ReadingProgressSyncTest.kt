@@ -914,6 +914,175 @@ class ReadingProgressSyncTest {
         assertEquals(book.lastReadAt, peer.library.openedHistory().single().openedAtMillis)
     }
 
+    @Test fun interruptedDeltaDoesNotInventAReadBeforePageTwo() = runBlocking {
+        val service = FakeSyncService()
+        val peer = DesktopPeer(service)
+        val key = novelKey()
+        peer.saveChapters(key, 1..2)
+        peer.sync()
+        peer.library.favorite(key, false)
+        peer.sync()
+        peer.library.markChapters(listOf(ChapterKey(key, "/c/1"), ChapterKey(key, "/c/2")), true, hourAgo)
+        service.insert(peer.confirmedNovel(key).copy(inLibrary = true, membershipRevision = 3))
+        service.insert(place(key, "/c/2", 0.42, Hlc(hourAgo + 1000, 0, "dev_phone")))
+        var pages = 0
+        val paged = object : SyncRemote by service.remote {
+            override suspend fun pull(deviceId: String, cursor: String?, limit: Int): io.grimoire.reading.sync.PullResponse {
+                assertNotNull(cursor)
+                if (++pages == 2) throw SyncRemoteException(RemoteFailure.UNAVAILABLE)
+                return service.remote.pull(deviceId, cursor, 1).also { assertFalse(it.upToDate) }
+            }
+        }
+        val engine = SyncEngine("owner", syncDevice("1.0"), peer.store, paged)
+        service.pushed.clear()
+        assertTrue(runCatching { engine.sync() }.exceptionOrNull() is SyncRemoteException)
+        assertEquals(2, pages)
+        assertTrue(peer.store.transaction { state()!!.scanDirty })
+        assertTrue(peer.store.transaction { queued(0, 100) }.isEmpty())
+        peer.library.close()
+        val reopened = DesktopPeer(service, peer.dir)
+        reopened.sync()
+        reopened.sync()
+        assertFalse(reopened.store.transaction { state()!!.scanDirty })
+        assertEquals(setOf("/c/1"), reopened.library.book(key)!!.readChapters)
+        assertEquals(0.42, reopened.library.chapterProgress(ChapterKey(key, "/c/2"))!!, 1e-6)
+        assertEquals(listOf("/c/1"), service.pushed.filterIsInstance<SyncEdit.PutChapterState>().filter { it.read?.read == true }.map { it.chapterUrl })
+    }
+
+    @Test fun explicitUnreadWhileAbsentSurvivesRestartAndFillsOnlyMissingRecords() = runBlocking {
+        val service = FakeSyncService()
+        val peer = DesktopPeer(service)
+        val key = novelKey()
+        peer.saveChapters(key, 1..2)
+        peer.sync()
+        peer.library.favorite(key, false)
+        peer.sync()
+        val keys = (1..2).map { ChapterKey(key, "/c/$it") }
+        peer.library.markChapters(keys, true, hourAgo)
+        peer.library.markChapters(keys, false, hourAgo + 20)
+        assertEquals(2L, peer.rows.long("SELECT COUNT(*) FROM sync_absent_marks"))
+        service.insert(peer.confirmedNovel(key).copy(inLibrary = true, membershipRevision = 3))
+        service.insert(place(key, "/c/2", 1.0, Hlc(hourAgo + 1000, 0, "dev_phone")).copy(read = true))
+        peer.library.close()
+        val reopened = DesktopPeer(service, peer.dir)
+        service.pushed.clear()
+        reopened.sync()
+        reopened.sync()
+        val unread = service.pushed.filterIsInstance<SyncEdit.PutChapterState>().filter { it.read?.read == false }
+        assertEquals(listOf("/c/1"), unread.map { it.chapterUrl })
+        assertEquals(setOf("/c/2"), reopened.library.book(key)!!.readChapters)
+        assertEquals(0L, reopened.rows.long("SELECT COUNT(*) FROM sync_absent_marks"))
+    }
+
+    @Test fun firstFavoriteDoesNotInferReadGapsDuringAnInterruptedPull() = runBlocking {
+        val peer = DesktopPeer(FakeSyncService())
+        peer.sync()
+        val key = novelKey()
+        val chapter = ChapterKey(key, "/c/1")
+        peer.library.remember(key, Novel(key.url, "Draft", Language.EN, initialized = true), listOf(Chapter(chapter.url, "One")))
+        peer.library.markChapters(listOf(chapter), true, hourAgo)
+        peer.store.transaction { saveState(state()!!.copy(scanDirty = true)) }
+        peer.library.favorite(key, true)
+        peer.store.transaction {
+            assertTrue(queued(0, 100).map { it.edit }.filterIsInstance<SyncEdit.PutChapterState>().none { it.read != null || it.firstReadAt != null })
+            put(place(key, chapter.url, 0.38, Hlc(hourAgo + 1000, 0, "dev_phone")), 1)
+            saveState(state()!!.copy(scanDirty = false))
+            pulled()
+        }
+        assertTrue(peer.library.book(key)!!.readChapters.isEmpty())
+        assertTrue(peer.store.transaction { queued(0, 100) }.map { it.edit }.filterIsInstance<SyncEdit.PutChapterState>()
+            .none { it.read?.read == true || it.firstReadAt != null })
+    }
+
+    @Test fun delayedBulkTapCannotUndoAnInterveningResetOrSingle() = runBlocking {
+        for (reset in listOf(false, true)) {
+            val peer = DesktopPeer(FakeSyncService())
+            val key = novelKey()
+            peer.saveChapters(key, 1..12)
+            peer.sync()
+            val keys = (1..12).map { ChapterKey(key, "/c/$it") }
+            peer.library.markChapters(keys.take(1), true, hourAgo)
+            peer.sync()
+            peer.store.transaction { saveState(state()!!.let { it.copy(features = it.features.copy(chapterMarks = true)) }) }
+            val barrier = java.util.concurrent.CyclicBarrier(2)
+            val delayed = java.util.concurrent.CompletableFuture.runAsync {
+                val tap = peer.library.markTap(listOf(key), hourAgo + 10)
+                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                peer.library.markChapters(keys.drop(1), true, tap.at, keys, tap)
+            }
+            barrier.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            if (reset) peer.store.transaction {
+                dropPreResetRequests("2")
+                accountReset()
+                saveState(state()!!.copy(cursor = "c1.2.0"))
+            }
+            peer.library.markChapters(keys.take(1), false, hourAgo + 20)
+            if (reset) peer.store.transaction { dequeue(queued(0, 100).map { it.position }) }
+            barrier.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            delayed.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            val list = peer.store.transaction { queued(0, 100) }.map { it.edit }.filterIsInstance<SyncEdit.PutChapterMarks>()
+            assertTrue(list.isNotEmpty())
+            assertTrue(list.flatMap { it.chapters }.none { it.chapterUrl == "/c/1" })
+            assertEquals(keys.drop(1).map { it.url }.toSet(), peer.library.book(key)!!.readChapters)
+        }
+    }
+
+    @Test fun pullWeighsListsAndSinglesByOutboxOrderBeforeDispatch() = runBlocking {
+        for (reverse in listOf(false, true)) for (listLast in listOf(false, true)) {
+            val peer = DesktopPeer(FakeSyncService())
+            val key = novelKey()
+            peer.saveChapters(key, 1..12)
+            peer.sync()
+            val id = novelId(key)
+            val target = "/c/1"
+            val waiting = if (reverse) "/c/12" else target
+            val resume = SyncEdit.PutResume(id, chapterId(key, waiting), knownRead = false)
+            val list = SyncEdit.PutChapterMarks(id, reverse, ReadCause.BULK,
+                chapters = (1..10).map { io.grimoire.reading.sync.ChapterMark("/c/$it") })
+            val single = SyncEdit.PutChapterState(chapterId(key, target), id, target,
+                read = io.grimoire.reading.sync.ReadIntent(!reverse, ReadCause.EXPLICIT))
+            peer.store.transaction {
+                val stamp = Hlc(hourAgo, 0, state()!!.deviceId)
+                enqueue(resume, stamp, null)
+                (if (listLast) listOf(single, list) else listOf(list, single)).forEachIndexed { i, edit ->
+                    enqueue(edit, stamp.copy(counter = i + 1), null)
+                }
+                if (reverse) put(phoneOpen(key, target, hourAgo + 1000), 1)
+                else put(place(key, target, 1.0, Hlc(hourAgo - 1000, 0, "dev_phone")).copy(read = true), 1)
+                pulled()
+                val queuedResume = queued(0, 100).singleOrNull { it.edit is SyncEdit.PutResume }
+                if (reverse) assertEquals(listLast, queuedResume!!.hlc > stamp)
+                else assertEquals(listLast, queuedResume != null)
+            }
+        }
+    }
+
+    @Test fun localOpenWinsAgainstMirroredContinueAfterANewClockSample() = runBlocking {
+        val service = FakeSyncService()
+        val peer = DesktopPeer(service)
+        val key = novelKey()
+        peer.saveChapters(key, 1..3)
+        peer.open(key, "/c/1", hourAgo)
+        peer.sync()
+        peer.store.transaction {
+            put(phoneOpen(key, "/c/2", hourAgo + 5000), 1)
+            saveState(state()!!.copy(serverTime = hourAgo, wallAtServerTime = hourAgo + 10000))
+        }
+        assertEquals(hourAgo + 15000, peer.library.book(key)!!.lastReadAt)
+        peer.store.transaction {
+            put(phoneOpen(key, "/c/3", hourAgo + 6000), 1)
+            saveState(state()!!.copy(serverTime = hourAgo, wallAtServerTime = hourAgo - 10000))
+        }
+        peer.library.close()
+        val reopened = DesktopPeer(service, peer.dir)
+        val book = reopened.library.book(key)!!
+        assertEquals("/c/1", book.resumeChapterUrl)
+        assertEquals(hourAgo, book.lastReadAt)
+        assertNull(book.resumeServiceAt)
+        assertEquals(hourAgo, reopened.library.openedHistory().single().openedAtMillis)
+    }
+
     @Test fun returningBookWaitsForTheLastPageBeforeRecoveringMissingLocalMarks() = runBlocking {
         val peer = DesktopPeer(FakeSyncService())
         val key = novelKey()

@@ -1,5 +1,8 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.SyncRemoteException
+import io.grimoire.reading.sync.RemoteFailure
+
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.state.ReadStatus
@@ -334,6 +337,22 @@ class BookLockerTest {
         assertEquals(true, (service.record(RecordRef(RecordKind.CHAPTER_STATE, nid)) as SyncRecord.ChapterState).read)
         // Nothing is left queued: the file left the edit.
         assertEquals(0, runBlocking { desktop.engine.sync() }.pushed)
+    }
+
+    @Test fun accountRefusalsEscapeBothLockerStatusAndTransfers() {
+        for (failure in listOf(SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "devices"),
+                SyncRemoteException(RemoteFailure.SIGNED_OUT))) {
+            locker.enabled = true
+            val desktop = Desktop()
+            val book = desktop.import(epub())
+            locker.refuseStatus = failure
+            assertEquals(failure, runCatching { desktop.sync() }.exceptionOrNull())
+            locker.refuseStatus = null
+            locker.refuseUpload = failure
+            assertEquals(failure, runCatching { desktop.sync() }.exceptionOrNull())
+            assertNull(desktop.view(book.key.url)?.transfer)
+            locker.refuseUpload = null
+        }
     }
 
     @Test fun aLockerThatIsDownOrUnreachableFailsNoSync() {
@@ -738,7 +757,10 @@ class BookLockerTest {
             if (!lateRecord) service.clearFile(novelId)
         }
 
+        var refuseStatus: SyncRemoteException? = null
+        var refuseUpload: SyncRemoteException? = null
         override suspend fun status(): BookLockerStatus {
+            refuseStatus?.let { throw it }
             statusCalls++
             if (statusFails) throw java.io.IOException("No answer")
             return BookLockerStatus(enabled, bytes, limit)
@@ -754,6 +776,7 @@ class BookLockerTest {
         }
 
         override suspend fun upload(file: NovelFile, open: () -> InputStream): Boolean {
+            refuseUpload?.let { throw it }
             val upload = prepareUpload(file) as? BookUpload.Required
             val novelId = SyncIds.novelId(LocalBooks.SOURCE_ID, file.novelUrl)
             if (upload == null) {

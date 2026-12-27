@@ -797,6 +797,7 @@ export const en = {
   "extSync.repoLimitNote": "You can sync up to {limit} custom repositories. Additional repositories stay on this device, and your library still syncs.",
   "extSync.sourceLimitNote": "You can sync up to {limit} extensions. Additional extensions stay on this device, and your library still syncs.",
   "extSync.official": "Official",
+  "cloud.emptyChoice": "Your library is empty, but this computer has other local data. Merge to sync eligible data with this account. Replace keeps it on this computer without uploading it.",
   "extSync.switch": "Merge to sync this computer’s repositories and extensions with the new account. Replace keeps them on this computer without uploading them.",
   "extSync.conflict": "The signing key or address differs. Check the repository in Extension repositories.",
   "extSync.hidden": "Hidden offers",

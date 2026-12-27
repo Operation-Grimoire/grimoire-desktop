@@ -9,7 +9,12 @@ import java.sql.Connection
  * Every statement is `IF NOT EXISTS`, so running them again changes nothing.
  */
 internal object DesktopSyncSchema {
+    const val ABSENT_MARKS = """CREATE TABLE IF NOT EXISTS sync_absent_marks(
+        novel_id TEXT NOT NULL, chapter_url TEXT NOT NULL, at INTEGER NOT NULL, epoch TEXT,
+        wall INTEGER NOT NULL, counter INTEGER NOT NULL, device TEXT NOT NULL,
+        PRIMARY KEY(novel_id,chapter_url))"""
     val statements: List<String> = SyncSchema.statements + listOf(
+        ABSENT_MARKS,
         // These decisions belong to one account on this computer. A missing sibling is
         // not a dismissal and stops mattering as soon as the actual Desktop slot arrives.
         "CREATE TABLE IF NOT EXISTS local_extension_dismissals(kind TEXT, id TEXT, PRIMARY KEY(kind,id))",
