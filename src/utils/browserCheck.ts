@@ -41,14 +41,17 @@ export function forgetUnsaved(visited: Record<string, VisitEnd>, sourceIds = Obj
  * and both are asked again when it closes.
  */
 export class BrowserVisits {
-  private readonly waiting = new Map<string, () => void>();
+  private readonly waiting = new Map<string, { retry: () => void; saved: boolean }>();
 
   get open(): string[] {
     return [...this.waiting.keys()];
   }
 
   add(id: string, retry: () => void) {
-    this.waiting.set(id, retry);
+    const visit = { retry, saved: false };
+    this.waiting.set(id, visit);
+    // Bind the confirmation to this visit, even if a later visit uses the same source ID.
+    return () => { visit.saved = true; };
   }
 
   drop(id: string) {
@@ -57,13 +60,17 @@ export class BrowserVisits {
 
   /**
    * Runs what waited once the window [closed] (a save on demand, or one that failed, keeps it open), unless the session
-   * was discarded with an [error]. Returns whose it was.
+   * was discarded with an [error]. Earlier saves survive a later discard. Returns whose it was.
    */
-  finish(event: { closed: boolean; error?: string | null }): string[] {
+  finish(event: { closed: boolean; error?: string | null }, record?: (id: string, end: VisitEnd) => void): string[] {
     if (!event.closed) return [];
     const finished = [...this.waiting];
     this.waiting.clear();
-    if (!event.error) for (const [, retry] of finished) retry();
+    for (const [id, visit] of finished) {
+      const lost = event.error && !visit.saved;
+      record?.(id, lost ? "unsaved" : "asked");
+      if (!lost) visit.retry();
+    }
     return finished.map(([id]) => id);
   }
 }

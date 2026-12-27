@@ -57,6 +57,18 @@ test("every source verified in the window is asked again once it closes", () => 
   assert.deepEqual(asked, ["1", "2"], "once");
 });
 
+test("discarding the last visit still retries the source saved before switching", () => {
+  const visits = new BrowserVisits();
+  const asked = [];
+  const saved = visits.add("1", () => asked.push("1"));
+  visits.add("2", () => asked.push("2"));
+  saved();
+  const outcomes = {};
+  visits.finish({ closed: true, error: "discarded" }, (id, end) => { outcomes[id] = end; });
+  assert.deepEqual(asked, ["1"]);
+  assert.deepEqual(outcomes, { 1: "asked", 2: "unsaved" });
+});
+
 test("a lost session is forgotten for the sources asked again, and for all of them in a new search", () => {
   const visited = { 1: "unsaved", 2: "unsaved", 3: "asked" };
   assert.deepEqual(forgetUnsaved(visited, ["1", "3", "4"]), { 1: "asked", 2: "unsaved", 3: "asked" });
@@ -134,16 +146,26 @@ test("a source opens its browser, and closing it reaches the source with nothing
 test("switching pages reports the previous verification without closing the new visit", async () => {
   const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
   const saved = { sites: ["first.example"], imported: 1, changed: 0, closed: false, error: null };
-  tauriWindow(saved);
+  const tauri = tauriWindow(saved);
   try {
     const browser = await server.ssrLoadModule("/src/api/sourceBrowser.ts");
     const seen = [];
     browser.onSourceBrowserClosed((event, visit) => seen.push([event, visit.label]));
     const verify = verifyBrowserOptions({ url: "https://first.example", site: "first.example" }, "First", "Verify");
-    await browser.openSourceBrowser(verify);
+    let savedVisits = 0;
+    await browser.openSourceBrowser({ ...verify, onHandoff: () => { savedVisits++; } });
     await browser.openSourceBrowser({ url: "https://second.example", sites: ["second.example"], label: "Second", title: "Sign in", purpose: "login" });
     assert.deepEqual(seen, [[saved, "First"]]);
+    assert.equal(savedVisits, 1);
     assert.equal(browser.getSourceBrowserSession().label, "Second");
+    const invoke = globalThis.window.__TAURI_INTERNALS__.invoke;
+    globalThis.window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command !== "open_source_browser") return invoke(command, args);
+      tauri.emit({ ...saved, closed: true, error: "discarded" });
+      throw new Error("window closed");
+    };
+    await assert.rejects(browser.openSourceBrowser(verify), /window closed/);
+    assert.equal(browser.getSourceBrowserSession(), null);
   } finally {
     delete globalThis.__TAURI_INTERNALS__;
     delete globalThis.window;

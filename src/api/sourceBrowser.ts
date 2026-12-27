@@ -29,6 +29,8 @@ export interface SourceBrowserSession {
   label: string;
   /** Whoever opened it repeats its own request once the window closes. */
   retries?: boolean;
+  /** This visit was saved when another page took its place in the same window. */
+  onHandoff?: () => void;
 }
 
 let session: SourceBrowserSession | null = null;
@@ -61,11 +63,15 @@ export async function openSourceBrowser(options: {
   /** Also save the cookies of the pages the window reaches (a browser check on a redirected mirror). */
   followNavigation?: boolean;
   retries?: boolean;
+  /** This visit was saved when another page took its place in the same window. */
+  onHandoff?: () => void;
 }): Promise<void> {
   ensureCloseListener();
   // Set first: a window closed before invoke resolves must still clear this session.
   const previous = session;
-  setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label, retries: options.retries });
+  const opening = { title: options.title, sites: options.sites, purpose: options.purpose, label: options.label,
+    retries: options.retries, onHandoff: options.onHandoff };
+  setSession(opening);
   let saved: SourceBrowserClosed | null;
   try {
     saved = await invoke<SourceBrowserClosed | null>("open_source_browser", {
@@ -83,12 +89,15 @@ export async function openSourceBrowser(options: {
       },
     });
   } catch (err) {
-    setSession(previous);
+    if (session === opening) setSession(previous);
     throw err;
   }
   // Reusing the window saved the previous visit. Its browser check may now be resolved,
   // while actions waiting for the window to close stay pending until the final Done.
-  if (saved && previous) for (const handler of closeHandlers) handler(saved, previous);
+  if (saved && previous) {
+    previous.onHandoff?.();
+    for (const handler of closeHandlers) handler(saved, previous);
+  }
 }
 
 export function sourceLoginOptions(source: BrowseSource) {
