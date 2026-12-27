@@ -572,8 +572,8 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
 }
 
 /**
- * Removes the cookies of source [sourceId]'s sites and their subdomains, and so its sign-in: the site it is on now and
- * its other mirrors ([SourceWeb.mirrorSites]). Other sites keep theirs; a source sharing one of those sites loses its
+ * Signs out [sourceId] on all [SourceWeb.sessionSites] and their subdomains, including recognized
+ * login aliases omitted by the extension. A source sharing one of those sites loses its
  * session there too, as the browser would. The store's [DesktopCookieStore.sessionDomains]
  * changes with it, which republishes the window's state. Returns how many cookies were removed.
  */
@@ -581,7 +581,7 @@ internal fun clearSourceCookies(sources: List<BrowseSource>, store: DesktopCooki
     val source = sources.firstOrNull { it.sourceId == sourceId } ?: error("Source not found")
     val web = source.web ?: error("This source has no website")
     // Its mirrors' sign-ins too, or the signed-in mark would stay.
-    return store.clearSite(web.site) + web.mirrorSites.sumOf { site -> runCatching { store.clearSite(site) }.getOrDefault(0) }
+    return store.clearSite(web.site) + web.sessionSites.drop(1).sumOf { site -> store.clearSite(site) }
 }
 
 /**
@@ -593,7 +593,7 @@ internal fun sourcesJson(sources: List<BrowseSource>, hasSessionCookies: (String
         JSONObject().put("sourceId", s.sourceId.toString()).put("name", s.name).put("lang", s.lang).put("adult", s.adult)
             .put("web", s.web?.toJson() ?: JSONObject.NULL)
             // Signed in on the mirror the source is on now, or on another of its mirrors.
-            .put("hasSessionCookies", s.web?.sites?.any(hasSessionCookies) ?: false)
+            .put("hasSessionCookies", s.web?.sessionSites?.any(hasSessionCookies) ?: false)
             .put("pkg", s.pkg ?: JSONObject.NULL).put("configurable", s.configurable)
             .put("epub", s.epub)
     })
@@ -1591,14 +1591,36 @@ internal class CoverProxyServer(
 ) {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
+        // Dispatcher limits apply to enqueued calls. Synchronous reads below already run on
+        // independent proxy threads, so their concurrency depends on the per-image locks.
+        .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 12 })
         .addNetworkInterceptor { chain ->
             val request = chain.request()
-            chain.proceed(request.newBuilder().header("User-Agent", userAgent(request.url)).build())
+            val builder = request.newBuilder().header("User-Agent", userAgent(request.url))
+            // Hotlink-protected images need their own origin on each hop, never the previous URL.
+            if (request.header("Referer") == null) {
+                val url = request.url
+                val origin = okhttp3.HttpUrl.Builder().scheme(url.scheme).host(url.host).port(url.port).build()
+                builder.header("Referer", origin.toString())
+            }
+            chain.proceed(builder.build())
         }
         .build()
     private val sessionClient = client.newBuilder().cookieJar(sessionCookies).build()
     private var server: HttpServer? = null
-    private val locks = Array(32) { Any() }
+    private class ImageLock(var users: Int = 0)
+    private val locks = mutableMapOf<String, ImageLock>()
+
+    // Count waiters as well as the owner. Only the per-image monitor spans disk or network I/O.
+    private fun <T> withImageLock(hash: String, action: () -> T): T {
+        val lock = synchronized(locks) { locks.getOrPut(hash) { ImageLock() }.also { it.users++ } }
+        try {
+            return synchronized(lock, action)
+        } finally {
+            synchronized(locks) { if (--lock.users == 0) locks.remove(hash) }
+        }
+    }
+
     private val inFlightHashes = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     private data class Image(val bytes: ByteArray, val mime: String)
@@ -1655,15 +1677,15 @@ internal class CoverProxyServer(
         var failed = 0
         for (hash in hashes) {
             if (hash in protectedHashes || inFlightHashes.containsKey(hash)) continue
-            synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
-                if (inFlightHashes.containsKey(hash)) return@synchronized
+            withImageLock(hash) {
+                if (inFlightHashes.containsKey(hash)) return@withImageLock
                 try {
                     val binFile = cacheDir.resolve("$hash.bin")
                     val mimeFile = cacheDir.resolve("$hash.mime")
                     if (notModifiedAfter != null) {
                         val binRecent = Files.exists(binFile) && Files.getLastModifiedTime(binFile).toInstant().isAfter(notModifiedAfter)
                         val mimeRecent = Files.exists(mimeFile) && Files.getLastModifiedTime(mimeFile).toInstant().isAfter(notModifiedAfter)
-                        if (binRecent || mimeRecent) return@synchronized
+                        if (binRecent || mimeRecent) return@withImageLock
                     }
                     Files.deleteIfExists(binFile)
                     Files.deleteIfExists(mimeFile)
@@ -1678,8 +1700,8 @@ internal class CoverProxyServer(
     /** Removes the stored copies of [urls], except any being stored right now. */
     fun removeImages(urls: Set<String>) {
         for (hash in urls.map(::sha256)) {
-            synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
-                if (inFlightHashes.containsKey(hash)) return@synchronized
+            withImageLock(hash) {
+                if (inFlightHashes.containsKey(hash)) return@withImageLock
                 try {
                     Files.deleteIfExists(cacheDir.resolve("$hash.bin"))
                     Files.deleteIfExists(cacheDir.resolve("$hash.mime"))
@@ -1693,14 +1715,14 @@ internal class CoverProxyServer(
 
     private fun readImage(url: String, fetch: Boolean = true, withSession: Boolean = false): Image {
         val hash = sha256(url)
-        return synchronized(locks[(hash.hashCode() and Int.MAX_VALUE) % locks.size]) {
+        return withImageLock(hash) {
             val bodyFile = cacheDir.resolve("$hash.bin")
             val mimeFile = cacheDir.resolve("$hash.mime")
             if (Files.isRegularFile(bodyFile)) {
                 require(Files.size(bodyFile) in 1..MAX_CACHED_IMAGE_BYTES.toLong()) { "Cached image is invalid" }
                 val mime = runCatching { Files.readString(mimeFile).trim() }.getOrNull()
                     ?.takeIf(String::isNotEmpty) ?: "image/jpeg"
-                return@synchronized Image(Files.readAllBytes(bodyFile), mime)
+                return@withImageLock Image(Files.readAllBytes(bodyFile), mime)
             }
             if (!fetch || !networkEnabled.get()) throw ImageUnavailable(503)
             if (!url.startsWith("http://") && !url.startsWith("https://")) throw ImageUnavailable(400)
@@ -1708,7 +1730,7 @@ internal class CoverProxyServer(
             val image = (if (withSession) sessionClient else client).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw ImageUnavailable(response.code)
                 val body = response.body ?: throw ImageUnavailable(502)
-                val mime = body.contentType()?.toString() ?: "image/jpeg"
+                val mime = body.contentType()?.toString()?.substringBefore(';')?.trim()?.lowercase() ?: "image/jpeg"
                 if (!mime.startsWith("image/") && mime != "application/octet-stream") throw ImageUnavailable(502)
                 val bytes = body.byteStream().readNBytes(MAX_CACHED_IMAGE_BYTES + 1)
                 if (bytes.isEmpty() || bytes.size > MAX_CACHED_IMAGE_BYTES) throw ImageUnavailable(502)

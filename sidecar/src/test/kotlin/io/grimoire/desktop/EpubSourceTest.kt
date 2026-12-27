@@ -52,6 +52,7 @@ class EpubSourceTest {
     }
 
     private fun opened(test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+        System.getProperties()[DETAILS] = AtomicInteger()
         System.getProperties()[CALLS] = AtomicInteger()
         serve(book())
         try {
@@ -66,6 +67,8 @@ class EpubSourceTest {
                 }
             }
         } finally {
+            System.getProperties().remove(DETAILS)
+            System.getProperties().remove(LISTING)
             System.getProperties().remove(CALLS)
             System.getProperties().remove(BYTES)
             System.getProperties().remove(ASKED)
@@ -187,6 +190,23 @@ class EpubSourceTest {
         val back = model.await { !it.busy && it.book?.downloaded?.contains("/book/2") == true }
         assertNull(back.error)
         assertEquals(2, calls())
+    }
+
+    @Test
+    fun fileListingKeepsItsCoverAndDownloadsWithoutAnotherDetailsRequest() = opened { model, _ ->
+        val url = "/edition.php?id=123&md5=0123456789abcdef0123456789abcdef"
+        val key = NovelKey(sourceId, url)
+        System.setProperty(LISTING, url)
+        model.selectSource(sourceId)
+        val listing = model.await { !it.busy && it.novels.isNotEmpty() }.novels.single()
+        model.details(listing)
+        val opened = model.await { it.view == View.BOOK && !it.busy && it.book?.key == key }
+        assertEquals("https://example.test/cover.png", opened.book!!.novel.thumbnailUrl)
+        model.listChapters(key, retry = true)
+        model.await { it.book?.chapters?.size == 3 && key !in it.chapterListing }
+        assertEquals(1, (System.getProperties()[DETAILS] as AtomicInteger).get())
+        assertEquals(1, calls())
+        assertEquals(url, System.getProperties()[ASKED])
     }
 
     @Test
@@ -365,6 +385,8 @@ class EpubSourceTest {
     }
 
     internal companion object {
+        const val DETAILS = "epubsource.test.details"
+        const val LISTING = "epubsource.test.listing"
         const val CALLS = "epubsource.test.calls"
         const val BYTES = "epubsource.test.bytes"
         const val ASKED = "epubsource.test.asked"
@@ -427,9 +449,12 @@ class EpubSourceTest {
                 public String getName() { return "Book Fixture"; }
                 public Language getLang() { return Language.EN; }
                 public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) {
+                    if (page == 1 && System.getProperty("$LISTING") != null)
+                        return List.of(new Novel(System.getProperty("$LISTING"), "Listed", Language.EN, "https://example.test/cover.png", "Them", "About", List.of(), NovelStatus.COMPLETED));
                     return page == 1 ? List.of(new Novel("/book", "Listed", Language.EN)) : List.of();
                 }
                 public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) {
+                    ((AtomicInteger) System.getProperties().get("$DETAILS")).incrementAndGet();
                     String url = novel.getUrl().startsWith("https://") ? novel.getUrl() : "https://example.test" + novel.getUrl();
                     return new Novel(url, "Listed", Language.EN, null, "Them", "About", List.of(), NovelStatus.COMPLETED);
                 }

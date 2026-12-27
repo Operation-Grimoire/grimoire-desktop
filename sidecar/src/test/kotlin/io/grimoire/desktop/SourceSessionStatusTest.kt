@@ -101,6 +101,20 @@ class SourceSessionStatusTest {
     }
 
     @Test
+    fun signOutIncludesRecognizedLoginMirrorsEvenWhenTheExtensionOmitsThem() {
+        val sources = listOf(source(1, "z-lib.gd"), source(2, "example.com"))
+        store().use { store ->
+            store.importBrowserCookies(listOf(
+                cookie("a", "1", "personal.1lib.sk"), cookie("b", "2", "z-library.sk"), cookie("c", "3", "example.com"),
+            ), null)
+            assertTrue(sourcesJson(sources, store::hasSessionCookies).getJSONObject(0).getBoolean("hasSessionCookies"))
+            assertEquals(2, clearSourceCookies(sources, store, 1))
+            assertFalse(sourcesJson(sources, store::hasSessionCookies).getJSONObject(0).getBoolean("hasSessionCookies"))
+            assertTrue(store.hasSessionCookies("example.com"))
+        }
+    }
+
+    @Test
     fun clearingASourceRemovesOnlyItsSitesCookies() {
         val sources = listOf(source(1, "example.com"), source(2, "other.org"), source(3, null))
         store().use { store ->

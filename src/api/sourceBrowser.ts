@@ -66,8 +66,9 @@ export async function openSourceBrowser(options: {
   // Set first: a window closed before invoke resolves must still clear this session.
   const previous = session;
   setSession({ title: options.title, sites: options.sites, purpose: options.purpose, label: options.label, retries: options.retries });
+  let saved: SourceBrowserClosed | null;
   try {
-    await invoke<void>("open_source_browser", {
+    saved = await invoke<SourceBrowserClosed | null>("open_source_browser", {
       request: {
         url: options.url,
         title: options.title,
@@ -85,6 +86,9 @@ export async function openSourceBrowser(options: {
     setSession(previous);
     throw err;
   }
+  // Reusing the window saved the previous visit. Its browser check may now be resolved,
+  // while actions waiting for the window to close stay pending until the final Done.
+  if (saved && previous) for (const handler of closeHandlers) handler(saved, previous);
 }
 
 export function sourceLoginOptions(source: BrowseSource) {

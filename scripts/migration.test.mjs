@@ -249,6 +249,14 @@ test("a match that does not load offers the same fixes, and another match's comp
   assert.equal(previewOf(migration({ preview: { ...preview, targetNovel: novel("/y", "The Count") } }), match), null);
 });
 
+test("comparison offers the chosen source’s settings for failures except browser checks", () => {
+  const props = { preview: null, failure: { ...down, kind: "FAILED" }, onSignIn: noop, onSettings: noop };
+  assert.deepEqual(buttons(compare({}, props)), ["Source settings", "Try again", "Sign in"]);
+  assert.deepEqual(buttons(compare({}, { ...props, onSettings: undefined })), ["Try again", "Sign in"]);
+  assert.deepEqual(buttons(compare({}, { ...props, failure: check, onSignIn: undefined })), ["Verify in browser"]);
+  assert.match(read("src/components/MigrateModal.tsx"), /onSettings=\{target\?\.configurable \? \(\) => openSettings\(chosen\.sourceId\) : undefined\}/);
+});
+
 test("two copies on one source are current and new, and the source is not repeated", () => {
   const same = compare({ targetSourceId: "9" }, { match: { sourceId: "9", sourceName: "Old Source", novel: novel("/z", "The Count") } });
   assert.doesNotMatch(same, /Old Source/);

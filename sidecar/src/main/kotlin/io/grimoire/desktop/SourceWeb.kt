@@ -29,6 +29,16 @@ data class SourceWeb(
 ) {
     /** [site] first, then [mirrorSites]: every site whose cookies belong to this source. */
     val sites: List<String> get() = listOf(site) + mirrorSites
+
+    /** Include the browser's recognized sign-in aliases for session status and sign-out only. */
+    val sessionSites: List<String> get() = sites.let { declared ->
+        if (declared.any { it in loginMirrors }) (declared + loginMirrors).distinct() else declared
+    }
+
+    private companion object {
+        val loginMirrors = checkNotNull(SourceWeb::class.java.getResourceAsStream("/zlibrary-mirrors.txt"))
+            .bufferedReader().useLines { lines -> lines.filter(String::isNotBlank).toSet() }
+    }
 }
 
 /** At most this many sites per source, the source browser's own cap (`MAX_SITES` in `source_browser.rs`). */

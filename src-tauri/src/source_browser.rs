@@ -16,9 +16,8 @@
 //!
 //! A sign-in on a mirrored source ends on yet another host (Z-Library sends `z-library.sk` through
 //! `singlelogin.re` to the account's own mirror), which sets the session there. A login visit
-//! therefore also saves the cookies the browser sends to the page the window rests on when
-//! the visit is saved: that final top-level host only, never the hops before it, and never when it
-//! is a sign-in provider (see [`IDENTITY_PROVIDERS`]), so a Google or Apple account stays in the
+//! saves recognized top-level mirrors and the final host when it signs in there. It excludes
+//! sign-in providers (see [`IDENTITY_PROVIDERS`]), so a Google or Apple account stays in the
 //! browser. A browse visit does not: the user may follow any link away from the source, and its
 //! end says nothing about the source.
 //!
@@ -38,7 +37,7 @@ pub const LABEL: &str = "source-browser";
 const CLEANUP_LABEL: &str = "source-browser-cleanup";
 const CLOSED_EVENT: &str = "source-browser://closed";
 const MAX_SITES: usize = 8;
-/// Top-level hosts a verify visit may follow (redirects to another mirror, a gateway).
+/// Maximum top-level hosts followed beyond the declared sites.
 const MAX_HOSTS: usize = 16;
 /// Sites of single sign-on and OAuth providers. A sign-in may pass through them, but their cookies are
 /// the user's account with that provider and never a source's: a final page on one of them (or a
@@ -81,7 +80,7 @@ const COOKIE_READ_ATTEMPTS: usize = 3;
 struct Session {
     /// Registrable domains whose cookies are handed to the sidecar.
     sites: Vec<String>,
-    /// Top-level hosts the window reached during a verify visit; their cookies are saved too.
+    /// Top-level verify hosts or recognized login mirrors reached during this visit.
     hosts: Vec<String>,
     /// A verify visit: follow the window's top-level navigation (see [`Scope`]).
     follow_navigation: bool,
@@ -142,7 +141,7 @@ impl OpenRequest {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ClosedPayload {
+pub struct ClosedPayload {
     sites: Vec<String>,
     /// Hosts the visit followed beyond `sites` (a redirect to another mirror), for messages.
     hosts: Vec<String>,
@@ -195,8 +194,8 @@ fn is_identity_provider(host: &str) -> bool {
 }
 
 /// The cookies a visit saves: those of the source's sites and their subdomains, those the browser
-/// would send to a top-level page a verify visit reached, and for a login visit those it would send
-/// to the page the window ends on. Never other sites' cookies, so a third-party frame,
+/// would send to a top-level page a verify visit reached, and for a login visit those of
+/// recognized mirror hops and the final sign-in page. Never other sites' cookies, so a third-party frame,
 /// a sign-in provider passed on the way, or a site the profile visited earlier, stays out.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Scope {
@@ -212,7 +211,8 @@ impl Scope {
             .final_host
             .clone()
             .filter(|host| session.capture_final_host && !is_identity_provider(host) && !in_sites(host, &session.sites));
-        Scope { sites: session.sites.clone(), hosts: session.hosts.clone(), final_host }
+        let hosts = session.hosts.iter().filter(|h| Some(*h) != final_host.as_ref()).cloned().collect();
+        Scope { sites: session.sites.clone(), hosts, final_host }
     }
 
     fn contains(&self, domain: &str) -> bool {
@@ -232,22 +232,41 @@ impl Scope {
     }
 }
 
-/// `scope` without its final host unless the visit set or changed a cookie the browser sends to
-/// that host itself (not one of the source's sites). A sign-in that ends on the account's mirror
-/// sets its session there; a login window the user then took to some other site (a forum, an ad)
-/// set nothing of its own there, so that site's cookies stay in the browser. Without a readable
-/// start every cookie counts as new, so a sign-in is not lost to a WKWebView timeout.
-fn signed_in_scope(mut scope: Scope, start: Option<&HashMap<CookieId, String>>, cookies: &[Cookie<'_>]) -> Scope {
-    let Some(host) = scope.final_host.as_deref() else { return scope };
-    let set_there = cookies.iter().any(|c| {
-        let domain = c.domain().unwrap_or_default();
-        sent_to_host(domain, host)
-            && !in_sites(domain, &scope.sites)
-            && start.is_none_or(|start| start.get(&cookie_id(c)).map(String::as_str) != Some(c.value()))
-    });
-    if !set_there {
-        scope.final_host = None;
+// The sidecar uses this same list for the signed-in mark and Clear cookies.
+const LOGIN_MIRRORS: &str = include_str!("../../sidecar/src/main/resources/zlibrary-mirrors.txt");
+
+fn sites_to_clear(site: String) -> Vec<String> {
+    if LOGIN_MIRRORS.lines().any(|domain| domain == site) {
+        LOGIN_MIRRORS.lines().map(str::to_owned).collect()
+    } else {
+        vec![site]
     }
+}
+
+/// Some source versions omit the landing site and personal mirror domain from their declared
+/// sites. Only trust these aliases for a login to the same service. Visiting a forum or an ad
+/// during sign-in must never import its pre-existing session.
+fn login_mirror(sites: &[String], host: &str) -> bool {
+    let recognized = |name: &str| LOGIN_MIRRORS.lines().any(|domain| sent_to_host(domain, name));
+    sites.iter().any(|site| recognized(site)) && recognized(host)
+}
+
+/// A recognized mirror can already be signed in. Elsewhere keep requiring evidence of a
+/// sign-in on the final page, just as before. Never log cookie names, values or page URLs.
+fn signed_in_scope(mut scope: Scope, start: Option<&HashMap<CookieId, String>>, cookies: &[Cookie<'_>]) -> Scope {
+    let include = |host: &str| {
+        let mirror = login_mirror(&scope.sites, host);
+        let keep = !is_identity_provider(host) && cookies.iter().any(|c| {
+            let domain = c.domain().unwrap_or_default();
+            sent_to_host(domain, host)
+                && !in_sites(domain, &scope.sites)
+                && (mirror || start.is_none_or(|start| start.get(&cookie_id(c)).map(String::as_str) != Some(c.value())))
+        });
+        eprintln!("[SourceBrowser] login host={host} recognized_mirror={mirror} included={keep}");
+        keep
+    };
+    scope.hosts.retain(|host| include(host));
+    scope.final_host = scope.final_host.filter(|host| include(host));
     scope
 }
 
@@ -260,10 +279,10 @@ fn page_host(url: &Url) -> Option<String> {
     valid_site(&host).then_some(host)
 }
 
-/// Adds `host` to the hosts a verify visit follows. False when it was known, covered by the
-/// sites already, or over the cap.
+/// Follow top-level verify pages and recognized mirrors during explicit sign-in.
 fn follow_host(session: &mut Session, host: String) -> bool {
-    if !session.follow_navigation
+    if is_identity_provider(&host)
+        || !(session.follow_navigation || session.capture_final_host && login_mirror(&session.sites, &host))
         || in_sites(&host, &session.sites)
         || session.hosts.contains(&host)
         || session.hosts.len() >= MAX_HOSTS
@@ -433,18 +452,22 @@ fn with_profile<'a, R: Runtime, M: Manager<R>>(
     }
 }
 
-#[tauri::command]
-pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result<(), String> {
-    let url = parse_web_url(&request.url)?;
-    let capture_final_host = request.captures_final_host();
-    let mut sites: Vec<String> = request
-        .sites
+fn source_sites(requested: &[String]) -> Vec<String> {
+    let mut sites: Vec<String> = requested
         .iter()
         .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
-        .filter(|s| valid_site(s))
+        .filter(|s| valid_site(s) && !is_identity_provider(s))
         .collect();
     sites.sort();
     sites.dedup();
+    sites
+}
+
+#[tauri::command]
+pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result<Option<ClosedPayload>, String> {
+    let url = parse_web_url(&request.url)?;
+    let capture_final_host = request.captures_final_host();
+    let sites = source_sites(&request.sites);
     if sites.is_empty() || sites.len() > MAX_SITES {
         return Err("This source has no website to open.".into());
     }
@@ -460,7 +483,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
     let mut session = Session {
         sites,
         hosts: Vec::new(),
-        follow_navigation: request.follow_navigation,
+        follow_navigation: request.follow_navigation && !capture_final_host,
         capture_final_host,
         final_host: None,
         user_agent: user_agent.clone(),
@@ -479,45 +502,48 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
     }
 
     if let Some(window) = app.get_webview_window(LABEL) {
-        // Reuse the open window: its user agent and profile stay the same.
-        if let Ok(mut guard) = state.session.lock() {
+        // Finish the previous visit under its own scope before navigating. Several sources may
+        // be waiting for this window to close, and merging sites would also mix login scopes.
+        let previous = {
+            let mut guard = state.session.lock().map_err(|_| "The source browser is unavailable.")?;
             if let Some(current) = guard.as_mut() {
                 if current.capturing || current.closing {
                     return Err("The source browser is saving its session. Try again in a moment.".into());
                 }
-                // A new visit: an earlier failed save must not let this one close unsaved.
-                current.save_failed = false;
-                current.reported = false;
-                // The newly opened source's sites come first, so the cap never drops them.
-                let mut sites = session.sites.clone();
-                for site in &current.sites {
-                    if !sites.contains(site) {
-                        sites.push(site.clone());
-                    }
-                }
-                sites.truncate(MAX_SITES);
-                current.sites = sites;
-                current.login_url = session.login_url.clone();
-                current.success_url = session.success_url.clone();
-                // A verify visit follows the window from here on; earlier followed hosts stay, as
-                // their cookies are not saved yet.
-                current.follow_navigation = session.follow_navigation;
-                // The new visit's own final page counts, not the one the window was on.
-                current.capture_final_host = session.capture_final_host;
-                current.final_host = None;
-                for host in session.hosts.iter().cloned() {
-                    follow_host(current, host);
-                }
-            } else {
-                *guard = Some(session);
+                current.capturing = true;
+                session.user_agent.clone_from(&current.user_agent);
             }
-        }
+            guard.clone()
+        };
+        let prior_save = if let Some(previous) = previous {
+            let saved = import(&app, window.clone(), &previous).await;
+            let mut guard = state.session.lock().map_err(|_| "The source browser is unavailable.")?;
+            let current = guard.as_mut().ok_or("The source browser closed.")?;
+            current.capturing = false;
+            let (imported, changed, _, scope) = saved.map_err(|error| {
+                format!("Could not save the previous visit. The new page did not open. Choose Done on the source browser card in Grimoire’s main window, then try again. {error}")
+            })?;
+            *current = session;
+            // Report the previous scope separately so its pending check can retry without
+            // attributing any of this visit's cookies to it.
+            Some(ClosedPayload {
+                sites: previous.sites,
+                hosts: scope.extra_hosts(),
+                imported,
+                changed,
+                closed: false,
+                error: None,
+            })
+        } else {
+            *state.session.lock().map_err(|_| "The source browser is unavailable.")? = Some(session);
+            None
+        };
         start_visit(&app, window.clone()).await;
         let _ = window.set_title(&title);
         window.navigate(url).map_err(|e| format!("Could not open the page: {e}"))?;
         let _ = window.unminimize();
         let _ = window.set_focus();
-        return Ok(());
+        return Ok(prior_save);
     }
 
     if let Ok(mut guard) = state.session.lock() {
@@ -572,7 +598,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         let _ = window.destroy();
         return Err(format!("Could not open the page: {e}"));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Saves the session now. With `close`, the window closes afterwards (the app's Done button).
@@ -581,12 +607,16 @@ pub async fn capture_source_browser(app: AppHandle, close: bool) -> Result<(), S
     if app.get_webview_window(LABEL).is_none() {
         return Err("The source browser is not open.".into());
     }
-    capture(app, close);
+    // A handoff saves the old visit without a window-close event. Reject Done during
+    // that transition so the main window can re-enable it instead of waiting forever.
+    let state = app.state::<SourceBrowser>();
+    let _opening = state.open_lock.try_lock().map_err(|_| "The source browser is opening a page. Try again in a moment.")?;
+    capture(app.clone(), close);
     Ok(())
 }
 
-/// Deletes the site's cookies from the source browser's profile too, so the next visit starts
-/// signed out. Opens a hidden window on that profile when the browser is closed.
+/// Clears the site and its recognized login aliases from the browser profile, including
+/// mirrors omitted by the extension. Uses a hidden window when the browser is closed.
 #[tauri::command]
 pub async fn clear_source_browser_site(app: AppHandle, site: String) -> Result<usize, String> {
     let site = site.trim().trim_start_matches('.').to_ascii_lowercase();
@@ -606,7 +636,7 @@ pub async fn clear_source_browser_site(app: AppHandle, site: String) -> Result<u
             (window, true)
         }
     };
-    let sites = vec![site];
+    let sites = sites_to_clear(site);
     let target = window.clone();
     // WebView2 deadlocks when cookies are read on the event-loop thread.
     let removed = tauri::async_runtime::spawn_blocking(move || -> Result<usize, String> {
@@ -768,8 +798,11 @@ async fn import(
 ) -> Result<(usize, Option<usize>, HashSet<CookieId>, Scope), String> {
     let wide = Scope::of(session);
     let cookies = scoped_cookies(window, &wide).await?;
-    // The final host only counts when the visit signed in there.
-    let scope = signed_in_scope(wide, session.visit_start.as_ref(), &cookies);
+    let scope = if session.capture_final_host {
+        signed_in_scope(wide, session.visit_start.as_ref(), &cookies)
+    } else {
+        wide
+    };
     let cookies: Vec<Cookie<'static>> = cookies.into_iter().filter(|c| scope.contains(c.domain().unwrap_or_default())).collect();
     let now: HashSet<CookieId> = cookies.iter().map(cookie_id).collect();
     let removed = dropped(&session.known, &now, &scope);
@@ -886,7 +919,18 @@ mod tests {
     }
 
     #[test]
-    fn only_verify_visits_follow_navigation() {
+    fn verify_excludes_identity_providers_from_declared_sites_and_redirects() {
+        let sites = source_sites(&["example.com".into(), ".Accounts.Google.com".into(), "apple.com".into()]);
+        assert_eq!(sites, ["example.com"]);
+        let mut verify = session(&["example.com"], true);
+        assert!(!follow_host(&mut verify, "accounts.google.com".into()));
+        page_loaded(&mut verify, &Url::parse("https://appleid.apple.com/auth").unwrap());
+        assert!(!Scope::of(&verify).contains(".apple.com"));
+        assert!(verify.hosts.is_empty());
+    }
+
+    #[test]
+    fn only_verify_visits_follow_arbitrary_navigation() {
         // Signing in may pass through an identity provider; its cookies stay in the browser.
         let mut login = session(&["example.com"], false);
         assert!(!follow_host(&mut login, "accounts.google.com".into()));
@@ -908,7 +952,7 @@ mod tests {
     /// `remix_userkey`. The visit opened with `z-library.sk` only; the final host's cookies must still
     /// be saved.
     #[test]
-    fn a_login_saves_the_mirror_it_ends_on_but_never_the_hops_before_it() {
+    fn a_login_excludes_unrelated_gateways_and_providers() {
         let mut login = session(&["z-library.sk"], false);
         for url in [
             "https://z-library.sk/login",
@@ -943,6 +987,45 @@ mod tests {
         ];
         let saved: Vec<&str> = jar.iter().filter(|c| scope.contains(c.domain().unwrap_or_default())).map(|c| c.name()).collect();
         assert_eq!(saved, vec!["remix_userid", "remix_userkey"]);
+    }
+
+    #[test]
+    fn login_keeps_persistent_mirrors_but_excludes_providers_frames_and_unrelated_pages() {
+        let mut login = session(&["z-lib.gd"], false);
+        for host in ["z-library.sk", "accounts.google.com", "forum.example", "personal.1lib.sk"] {
+            page_loaded(&mut login, &Url::parse(&format!("https://{host}/")).unwrap());
+        }
+        let cookies = ["z-library.sk", "google.com", "forum.example", "1lib.sk", "frame.example"]
+            .map(|domain| Cookie::build(("sid", "existing")).domain(domain).build());
+        let start = cookies.iter().map(|c| (cookie_id(c), c.value().to_owned())).collect();
+        let scope = signed_in_scope(Scope::of(&login), Some(&start), &cookies);
+        assert_eq!(scope.extra_hosts(), ["z-library.sk", "personal.1lib.sk"]);
+        assert!(scope.contains(".1lib.sk"));
+        assert!(!scope.contains("google.com"));
+        assert!(!scope.contains("forum.example"));
+        assert!(!scope.contains("frame.example"));
+        assert!(!login_mirror(&login.sites, "z-library.sk.example"));
+        assert!(!login_mirror(&["forum.example".into()], "z-library.sk"));
+    }
+
+    #[test]
+    fn clearing_a_source_includes_its_login_aliases_only() {
+        let sites = sites_to_clear("z-lib.gd".into());
+        assert!(in_sites("personal.1lib.sk", &sites));
+        assert!(in_sites("z-library.sk", &sites));
+        assert!(!in_sites("example.com", &sites));
+        assert_eq!(sites_to_clear("example.com".into()), ["example.com"]);
+    }
+
+    #[test]
+    fn an_unknown_login_destination_still_needs_a_new_or_changed_session() {
+        let mut login = session(&["example.com"], false);
+        page_loaded(&mut login, &Url::parse("https://account.example.net/").unwrap());
+        let cookies = [Cookie::build(("sid", "current")).domain("account.example.net").build()];
+        let start = HashMap::from([(cookie_id(&cookies[0]), "previous".to_string())]);
+        for before in [Some(&start), Some(&HashMap::new()), None] {
+            assert!(signed_in_scope(Scope::of(&login), before, &cookies).contains("account.example.net"));
+        }
     }
 
     /// After signing in, the user followed a link to a forum and pressed Done there. The forum set
@@ -987,9 +1070,10 @@ mod tests {
             let mut login = session(&["z-library.sk"], false);
             page_loaded(&mut login, &Url::parse("https://personal-mirror.1lib.sk/").unwrap());
             page_loaded(&mut login, &Url::parse(last).unwrap());
-            let scope = Scope::of(&login);
+            let provider = Cookie::build(("sid", "existing")).domain("accounts.google.com").build();
+            let scope = signed_in_scope(Scope::of(&login), None, &[provider]);
             assert_eq!(scope.final_host, None, "{last}");
-            assert!(!scope.contains("personal-mirror.1lib.sk"), "{last}: an earlier page is not the final one");
+            assert!(!scope.contains("personal-mirror.1lib.sk"), "{last}: the earlier mirror has no cookies");
             assert!(scope.contains("z-library.sk"));
         }
         assert!(is_identity_provider("Accounts.Google.com."));

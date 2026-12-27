@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createServer } from "vite";
-import { BrowserVisits, forgetUnsaved, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
+import { BrowserVisits, forgetUnsaved, loginNotice, verifyBrowserOptions, verifyOutcome } from "../src/utils/browserCheck.ts";
 import { shouldRetryAfterBrowser } from "../src/utils/chapterListing.ts";
 import { en } from "../src/i18n/en.ts";
 
@@ -16,6 +16,13 @@ test("Verify in browser opens the page that showed the check and follows its red
   assert.deepEqual(options.sites, ["z-library.ec"]);
   assert.equal(options.purpose, "verify");
   assert.equal(options.followNavigation, true);
+});
+
+test("login distinguishes a reused session from an empty save or a new sign-in", () => {
+  assert.equal(loginNotice({ imported: 2, changed: 0 }), "sourceBrowser.sessionSaved");
+  assert.equal(loginNotice({ imported: 2, changed: null }), "sourceBrowser.sessionSaved");
+  assert.equal(loginNotice({ imported: 0, changed: 0 }), "sourceBrowser.nothingSaved");
+  assert.equal(loginNotice({ imported: 2, changed: 1 }), "sourceBrowser.signInSaved");
 });
 
 test("a closed verify visit always repeats the failed action, whatever it changed", () => {
@@ -70,7 +77,7 @@ test("a session discarded after a failed save asks nothing again", () => {
 });
 
 /** Tauri's side of `invoke` and `listen`, as the app's window has it. */
-function tauriWindow() {
+function tauriWindow(previousSave = null) {
   const callbacks = new Map();
   const calls = [];
   let next = 1;
@@ -80,6 +87,7 @@ function tauriWindow() {
     transformCallback: (callback) => (callbacks.set(next, callback), next++),
     invoke: async (command, args) => {
       calls.push([command, args]);
+      if (command === "open_source_browser") return previousSave;
       if (command === "plugin:event|listen") listener = args;
       return 1;
     },
@@ -116,6 +124,26 @@ test("a source opens its browser, and closing it reaches the source with nothing
     assert.deepEqual(asked, ["7"]);
     assert.deepEqual(seen, [true, true]);
     assert.equal(browser.getSourceBrowserSession(), null);
+  } finally {
+    delete globalThis.__TAURI_INTERNALS__;
+    delete globalThis.window;
+    await server.close();
+  }
+});
+
+test("switching pages reports the previous verification without closing the new visit", async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+  const saved = { sites: ["first.example"], imported: 1, changed: 0, closed: false, error: null };
+  tauriWindow(saved);
+  try {
+    const browser = await server.ssrLoadModule("/src/api/sourceBrowser.ts");
+    const seen = [];
+    browser.onSourceBrowserClosed((event, visit) => seen.push([event, visit.label]));
+    const verify = verifyBrowserOptions({ url: "https://first.example", site: "first.example" }, "First", "Verify");
+    await browser.openSourceBrowser(verify);
+    await browser.openSourceBrowser({ url: "https://second.example", sites: ["second.example"], label: "Second", title: "Sign in", purpose: "login" });
+    assert.deepEqual(seen, [[saved, "First"]]);
+    assert.equal(browser.getSourceBrowserSession().label, "Second");
   } finally {
     delete globalThis.__TAURI_INTERNALS__;
     delete globalThis.window;

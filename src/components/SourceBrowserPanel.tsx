@@ -10,7 +10,7 @@ import {
   subscribeSourceBrowser,
 } from "../api/sourceBrowser";
 import { toastCard, useToast } from "./Toast";
-import { verifyBrowserOptions, verifyOutcome } from "../utils/browserCheck";
+import { loginNotice, verifyBrowserOptions, verifyOutcome } from "../utils/browserCheck";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { t as translate, useI18n } from "../i18n";
@@ -70,8 +70,7 @@ export function SourceBrowserPanel({ state }: { state: ReaderState }) {
       }
       if (quiet) return;
       if (closed?.purpose === "login") {
-        const saved = event.changed === null ? event.imported > 0 : event.changed > 0;
-        showToast(t(saved ? "sourceBrowser.signInSaved" : "sourceBrowser.nothingSaved", { source: label }), saved ? "success" : "info");
+        showToast(t(loginNotice(event), { source: label }), event.imported > 0 ? "success" : "info");
       } else if (event.imported > 0) {
         showToast(t("sourceBrowser.sessionSaved", { source: label }), "success");
       }
