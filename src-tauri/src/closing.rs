@@ -60,8 +60,10 @@ impl Closing {
         if quitting {
             self.reopen.store(true, Ordering::SeqCst);
             let forwarded: Vec<String> = args.iter().skip(1).cloned().collect();
-            if let Ok(mut slot) = self.reopen_args.lock() {
-                *slot = Some(forwarded);
+            if !forwarded.is_empty() {
+                if let Ok(mut slot) = self.reopen_args.lock() {
+                    *slot = Some(forwarded);
+                }
             }
         }
         quitting
@@ -143,10 +145,15 @@ pub fn quit(app: &AppHandle) {
         tauri_plugin_single_instance::destroy(&app);
         let closing = app.state::<Closing>();
         if closing.reopen.load(Ordering::SeqCst) {
-            // If the relaunch arrived via single-instance, spawn with the second launch's arguments
-            // rather than replaying the original process's arguments.
+            // If the relaunch arrived via single-instance with CLI arguments (e.g. a `grimoire://` link),
+            // spawn with those arguments rather than replaying the original process's arguments.
+            // Prefer `$APPIMAGE` on Linux AppImage builds so the relaunch goes through AppRun.
             if let Some(forwarded_args) = closing.take_reopen_args() {
-                if let Ok(exe) = std::env::current_exe() {
+                let target = std::env::var_os("APPIMAGE")
+                    .filter(|v| !v.is_empty())
+                    .map(std::path::PathBuf::from)
+                    .or_else(|| std::env::current_exe().ok());
+                if let Some(exe) = target {
                     if std::process::Command::new(exe).args(&forwarded_args).spawn().is_ok() {
                         app.exit(0);
                         return;
@@ -204,6 +211,8 @@ mod tests {
         assert!(closing.take_reopen_args().is_none());
 
         closing.begin();
+        assert!(closing.reopen_with_args(&["grimoire-desktop".to_string()]));
+        assert!(closing.take_reopen_args().is_none());
         assert!(closing.reopen_with_args(&args));
         assert_eq!(
             closing.take_reopen_args(),

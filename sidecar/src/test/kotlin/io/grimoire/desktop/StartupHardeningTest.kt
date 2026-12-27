@@ -21,7 +21,6 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.system.exitProcess
 
 class StartupHardeningTest {
     @get:Rule val temp = TemporaryFolder()
@@ -92,9 +91,9 @@ class StartupHardeningTest {
         }
         val output = outputFile.readText()
         assertTrue("JVM hung as a zombie instead of exiting after startup failure:\n$output", finished)
-        assertEquals("Expected exit code 1 after startup failure:\n$output", 1, process.exitValue())
-        assertTrue("Expected redacted failure output:\n$output", output.contains("Uncaught JVM failure"))
-        assertFalse("Raw exception message must not leak:\n$output", output.contains("secret-startup-path"))
+        assertEquals("Expected non-zero exit code after uncaught startup failure:\n$output", 1, process.exitValue())
+        assertTrue("Expected uncaught failure output:\n$output", output.contains("IllegalStateException"))
+        assertTrue("Expected startup crash recorded in diagnostics.json", Files.exists(Paths.get(dir, "diagnostics.json")))
     }
 
     @Test
@@ -180,7 +179,7 @@ class StartupHardeningTest {
                 db.execute("DELETE FROM settings WHERE name='txt_split'")
             }
 
-            // While the book is open, resplitTxtBooks skips it and leaves txt_split unset for next start.
+            // While the book is open before parsing, resplitTxtBooks skips it and leaves txt_split unset.
             assertEquals(0, library.resplitTxtBooks(open = { key }))
             assertNull(
                 library.extensionRead { db ->
@@ -188,13 +187,33 @@ class StartupHardeningTest {
                 },
             )
 
-            // Once closed, resplitTxtBooks completes and records the TXT_SPLIT version.
-            library.resplitTxtBooks(open = { null })
+            // If the book becomes open while parsing outside the lock, the post-parse recheck skips it too.
+            var currentlyOpen: io.grimoire.reading.NovelKey? = null
+            assertEquals(
+                0,
+                library.resplitTxtBooks(open = { currentlyOpen }) { file, name ->
+                    currentlyOpen = key
+                    parseLocalBook(file, name)
+                },
+            )
+            assertNull(
+                library.extensionRead { db ->
+                    db.query("SELECT value FROM settings WHERE name='txt_split'") { it.getString(1) }.singleOrNull()
+                },
+            )
+
+            // A pending position recorded while parsing outside the lock is flushed inside the write lock.
+            val firstChapter = saved.chapters.first()
+            library.resplitTxtBooks(open = { null }) { file, name ->
+                library.position(io.grimoire.reading.ChapterKey(key, firstChapter.url), 1, 20)
+                parseLocalBook(file, name)
+            }
             assertTrue(
                 library.extensionRead { db ->
                     db.query("SELECT value FROM settings WHERE name='txt_split'") { it.getString(1) }.isNotEmpty()
                 },
             )
+            assertEquals(firstChapter.url, library.book(key)?.position?.chapterUrl)
         }
     }
 
@@ -309,7 +328,10 @@ class StartupHardeningTest {
     }
 }
 
-/** Subprocess entry point verifying that a post-CoverProxy startup failure exits instead of hanging on HTTP-Dispatcher. */
+/**
+ * Subprocess entry point verifying that a post-CoverProxy startup failure exits the JVM naturally
+ * (without calling exitProcess), proving runDaemon's cleanup stopped the non-daemon HTTP-Dispatcher thread.
+ */
 internal object StartupFailureExitProbe {
     @JvmStatic
     fun main(args: Array<String>) {
@@ -318,27 +340,16 @@ internal object StartupFailureExitProbe {
             override fun write(payload: String) = Unit
             override fun clear() = Unit
         }
-        try {
-            runDaemon(
-                mapOf("--data" to args[0]),
-                readLine = { null },
-                writeLine = {},
-                sessionStore = store,
-                speechStore = store,
-                githubCredentials = store,
-                cookieKeys = ProcessCookieKeyStore(),
-                installProcessHooks = false,
-                afterCoverProxyStarted = { throw IllegalStateException("secret-startup-path") },
-                onFatal = {
-                    System.err.flush()
-                    exitProcess(1)
-                },
-            )
-            exitProcess(0)
-        } catch (failure: Throwable) {
-            System.err.println(formatRedactedJvmFailure(failure))
-            System.err.flush()
-            exitProcess(1)
-        }
+        runDaemon(
+            mapOf("--data" to args[0]),
+            readLine = { null },
+            writeLine = {},
+            sessionStore = store,
+            speechStore = store,
+            githubCredentials = store,
+            cookieKeys = ProcessCookieKeyStore(),
+            installProcessHooks = false,
+            afterCoverProxyStarted = { throw IllegalStateException("injected-startup-failure") },
+        )
     }
 }
