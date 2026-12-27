@@ -452,18 +452,22 @@ fn with_profile<'a, R: Runtime, M: Manager<R>>(
     }
 }
 
-#[tauri::command]
-pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result<(), String> {
-    let url = parse_web_url(&request.url)?;
-    let capture_final_host = request.captures_final_host();
-    let mut sites: Vec<String> = request
-        .sites
+fn source_sites(requested: &[String]) -> Vec<String> {
+    let mut sites: Vec<String> = requested
         .iter()
         .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
         .filter(|s| valid_site(s) && !is_identity_provider(s))
         .collect();
     sites.sort();
     sites.dedup();
+    sites
+}
+
+#[tauri::command]
+pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result<(), String> {
+    let url = parse_web_url(&request.url)?;
+    let capture_final_host = request.captures_final_host();
+    let sites = source_sites(&request.sites);
     if sites.is_empty() || sites.len() > MAX_SITES {
         return Err("This source has no website to open.".into());
     }
@@ -516,7 +520,9 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
             let mut guard = state.session.lock().map_err(|_| "The source browser is unavailable.")?;
             let current = guard.as_mut().ok_or("The source browser closed.")?;
             current.capturing = false;
-            saved?;
+            saved.map_err(|error| {
+                format!("Could not save the previous visit. The new page did not open. Try Done in the source browser, then open the page again. {error}")
+            })?;
             *current = session;
         } else {
             *state.session.lock().map_err(|_| "The source browser is unavailable.")? = Some(session);
@@ -594,8 +600,8 @@ pub async fn capture_source_browser(app: AppHandle, close: bool) -> Result<(), S
     Ok(())
 }
 
-/// Deletes the site's cookies from the source browser's profile too, so the next visit starts
-/// signed out. Opens a hidden window on that profile when the browser is closed.
+/// Clears the site and its recognized login aliases from the browser profile, including
+/// mirrors omitted by the extension. Uses a hidden window when the browser is closed.
 #[tauri::command]
 pub async fn clear_source_browser_site(app: AppHandle, site: String) -> Result<usize, String> {
     let site = site.trim().trim_start_matches('.').to_ascii_lowercase();
@@ -895,6 +901,17 @@ mod tests {
         let mut login = session(&["foxaholic.com"], false);
         login.visit_start = start(&[]);
         assert!(!check_passed(&login, &[cookie(CLEARANCE_COOKIE, "new", ".foxaholic.com")]));
+    }
+
+    #[test]
+    fn verify_excludes_identity_providers_from_declared_sites_and_redirects() {
+        let sites = source_sites(&["example.com".into(), ".Accounts.Google.com".into(), "apple.com".into()]);
+        assert_eq!(sites, ["example.com"]);
+        let mut verify = session(&["example.com"], true);
+        assert!(!follow_host(&mut verify, "accounts.google.com".into()));
+        page_loaded(&mut verify, &Url::parse("https://appleid.apple.com/auth").unwrap());
+        assert!(!Scope::of(&verify).contains(".apple.com"));
+        assert!(verify.hosts.is_empty());
     }
 
     #[test]

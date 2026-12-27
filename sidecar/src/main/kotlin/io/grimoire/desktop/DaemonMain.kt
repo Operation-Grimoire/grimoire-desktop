@@ -572,8 +572,8 @@ private fun dispatchSourceSession(method: String, params: JSONObject, model: Rea
 }
 
 /**
- * Removes the cookies of source [sourceId]'s sites and their subdomains, and so its sign-in: the site it is on now and
- * its other mirrors ([SourceWeb.mirrorSites]). Other sites keep theirs; a source sharing one of those sites loses its
+ * Signs out [sourceId] on all [SourceWeb.sessionSites] and their subdomains, including recognized
+ * login aliases omitted by the extension. A source sharing one of those sites loses its
  * session there too, as the browser would. The store's [DesktopCookieStore.sessionDomains]
  * changes with it, which republishes the window's state. Returns how many cookies were removed.
  */
@@ -1591,6 +1591,8 @@ internal class CoverProxyServer(
 ) {
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
+        // Dispatcher limits apply to enqueued calls. Synchronous reads below already run on
+        // independent proxy threads, so their concurrency depends on the per-image locks.
         .dispatcher(okhttp3.Dispatcher().apply { maxRequestsPerHost = 12 })
         .addNetworkInterceptor { chain ->
             val request = chain.request()
