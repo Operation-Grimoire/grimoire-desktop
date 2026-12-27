@@ -141,7 +141,7 @@ impl OpenRequest {
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ClosedPayload {
+pub struct ClosedPayload {
     sites: Vec<String>,
     /// Hosts the visit followed beyond `sites` (a redirect to another mirror), for messages.
     hosts: Vec<String>,
@@ -464,7 +464,7 @@ fn source_sites(requested: &[String]) -> Vec<String> {
 }
 
 #[tauri::command]
-pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result<(), String> {
+pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result<Option<ClosedPayload>, String> {
     let url = parse_web_url(&request.url)?;
     let capture_final_host = request.captures_final_host();
     let sites = source_sites(&request.sites);
@@ -515,24 +515,35 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
             }
             guard.clone()
         };
-        if let Some(previous) = previous {
+        let prior_save = if let Some(previous) = previous {
             let saved = import(&app, window.clone(), &previous).await;
             let mut guard = state.session.lock().map_err(|_| "The source browser is unavailable.")?;
             let current = guard.as_mut().ok_or("The source browser closed.")?;
             current.capturing = false;
-            saved.map_err(|error| {
-                format!("Could not save the previous visit. The new page did not open. Try Done in the source browser, then open the page again. {error}")
+            let (imported, changed, _, scope) = saved.map_err(|error| {
+                format!("Could not save the previous visit. The new page did not open. Choose Done on the source browser card in Grimoire’s main window, then try again. {error}")
             })?;
             *current = session;
+            // Report the previous scope separately so its pending check can retry without
+            // attributing any of this visit's cookies to it.
+            Some(ClosedPayload {
+                sites: previous.sites,
+                hosts: scope.extra_hosts(),
+                imported,
+                changed,
+                closed: false,
+                error: None,
+            })
         } else {
             *state.session.lock().map_err(|_| "The source browser is unavailable.")? = Some(session);
-        }
+            None
+        };
         start_visit(&app, window.clone()).await;
         let _ = window.set_title(&title);
         window.navigate(url).map_err(|e| format!("Could not open the page: {e}"))?;
         let _ = window.unminimize();
         let _ = window.set_focus();
-        return Ok(());
+        return Ok(prior_save);
     }
 
     if let Ok(mut guard) = state.session.lock() {
@@ -587,7 +598,7 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         let _ = window.destroy();
         return Err(format!("Could not open the page: {e}"));
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Saves the session now. With `close`, the window closes afterwards (the app's Done button).
@@ -596,7 +607,11 @@ pub async fn capture_source_browser(app: AppHandle, close: bool) -> Result<(), S
     if app.get_webview_window(LABEL).is_none() {
         return Err("The source browser is not open.".into());
     }
-    capture(app, close);
+    // A handoff saves the old visit without a window-close event. Reject Done during
+    // that transition so the main window can re-enable it instead of waiting forever.
+    let state = app.state::<SourceBrowser>();
+    let _opening = state.open_lock.try_lock().map_err(|_| "The source browser is opening a page. Try again in a moment.")?;
+    capture(app.clone(), close);
     Ok(())
 }
 
