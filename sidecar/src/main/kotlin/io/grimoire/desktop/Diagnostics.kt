@@ -46,10 +46,11 @@ internal fun startupErrorMarker(failure: Throwable): String? {
         if (message.contains(".library.lock") || message.contains("already open") || message.contains("another instance")) {
             return ERR_LIBRARY_LOCKED
         }
-        if (message.contains("unsupported desktop database") || message.contains("unsupported desktop library format")) {
+        if (message.contains("unsupported desktop database")) {
             return ERR_UNSUPPORTED_DB_VERSION
         }
-        if (message.contains("storage handoff changed") ||
+        if (message.contains("unsupported desktop library format") ||
+            message.contains("storage handoff changed") ||
             message.contains("invalid desktop migration phase") ||
             message.contains("sqlite_corrupt") ||
             message.contains("sqlite_notadb") ||

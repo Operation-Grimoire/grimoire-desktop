@@ -168,6 +168,9 @@ mod windows_job {
     use std::process::Child;
 
     const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: u32 = 9;
+    /// Allow child processes spawned by the JVM (such as a browser launched via rundll32 for Cloud sign-in)
+    /// to break away automatically so closing/restarting Grimoire only terminates the sidecar JVM itself.
+    const JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK: u32 = 0x0000_1000;
     const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 
     #[allow(dead_code)]
@@ -253,7 +256,8 @@ mod windows_job {
             let job = Self { handle };
             let info = JobObjectExtendedLimitInformation {
                 basic_limit_information: JobObjectBasicLimitInformation {
-                    limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+                    limit_flags: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                        | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK,
                     ..JobObjectBasicLimitInformation::default()
                 },
                 ..JobObjectExtendedLimitInformation::default()

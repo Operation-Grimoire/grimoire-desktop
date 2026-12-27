@@ -153,6 +153,49 @@ class StartupHardeningTest {
             LocalLibrary(corruptDir)
         }
         assertEquals(ERR_LIBRARY_CORRUPT, startupErrorMarker(corruptErr))
+
+        // A zero-byte / truncated library.sqlite has application_id=0 and user_version=0;
+        // it must be classified as corrupt, NOT as a newer schema version.
+        val truncatedDir = temp.newFolder("truncated-sqlite").toPath()
+        LocalLibrary(truncatedDir).use { }
+        Files.write(truncatedDir.resolve("library.sqlite"), ByteArray(0))
+        val truncatedErr = assertThrows(IOException::class.java) {
+            LocalLibrary(truncatedDir)
+        }
+        assertEquals(ERR_LIBRARY_CORRUPT, startupErrorMarker(truncatedErr))
+    }
+
+    @Test
+    fun resplitTxtBooksSkipsCurrentlyOpenBookAndFlushesPendingPositionsBeforeRekey() {
+        val dir = temp.newFolder("resplit-open-book").toPath()
+        val txtFile = temp.newFile("sample.txt").toPath()
+        Files.writeString(txtFile, "Chapter 1\nHello world\n\nChapter 2\nSecond chapter\n")
+        val imported = parseLocalBook(txtFile)
+
+        LocalLibrary(dir).use { library ->
+            val saved = library.importLocalBook(imported, 1L)
+            val key = saved.key
+            // Clear TXT_SPLIT so resplitTxtBooks will attempt to process the imported TXT book.
+            library.extensionWrite { db ->
+                db.execute("DELETE FROM settings WHERE name='txt_split'")
+            }
+
+            // While the book is open, resplitTxtBooks skips it and leaves txt_split unset for next start.
+            assertEquals(0, library.resplitTxtBooks(open = { key }))
+            assertNull(
+                library.extensionRead { db ->
+                    db.query("SELECT value FROM settings WHERE name='txt_split'") { it.getString(1) }.singleOrNull()
+                },
+            )
+
+            // Once closed, resplitTxtBooks completes and records the TXT_SPLIT version.
+            library.resplitTxtBooks(open = { null })
+            assertTrue(
+                library.extensionRead { db ->
+                    db.query("SELECT value FROM settings WHERE name='txt_split'") { it.getString(1) }.isNotEmpty()
+                },
+            )
+        }
     }
 
     @Test
@@ -232,10 +275,10 @@ class StartupHardeningTest {
                 githubCredentials = store,
                 cookieKeys = ProcessCookieKeyStore(),
                 installProcessHooks = false,
-                resplitTxt = { library ->
+                resplitTxt = { library, openBook ->
                     resplitStarted.countDown()
                     allowResplitFinish.await(10, TimeUnit.SECONDS)
-                    val count = library.resplitTxtBooks()
+                    val count = library.resplitTxtBooks(open = openBook)
                     resplitFinished.set(true)
                     count
                 },

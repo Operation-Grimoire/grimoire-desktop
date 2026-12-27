@@ -277,7 +277,7 @@ pub fn run() {
     // library anyway. An app with a data folder of its own (development, smoke tests) runs beside the installed one.
     if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            if app.try_state::<closing::Closing>().is_some_and(|c| c.reopen()) {
+            if app.try_state::<closing::Closing>().is_some_and(|c| c.reopen_with_args(&args)) {
                 return;
             }
             tray::show_main_window(app);

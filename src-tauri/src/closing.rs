@@ -28,6 +28,8 @@ pub struct Closing {
     quitting: AtomicBool,
     /// Someone opened the app again while it was quitting.
     reopen: AtomicBool,
+    /// Forwarded CLI arguments from a second launch intercepted while quitting (e.g. a `grimoire://` link).
+    reopen_args: Mutex<Option<Vec<String>>>,
     flush: Mutex<(u64, Option<oneshot::Sender<()>>)>,
 }
 
@@ -43,12 +45,33 @@ impl Closing {
     }
 
     /// The app was opened again. Returns whether it is quitting, and then starts again once it has.
+    #[cfg(any(target_os = "macos", test))]
     pub fn reopen(&self) -> bool {
         let quitting = self.quitting.load(Ordering::SeqCst);
         if quitting {
             self.reopen.store(true, Ordering::SeqCst);
         }
         quitting
+    }
+
+    /// Records a second launch (and its forwarded CLI arguments, if any) while the app is quitting.
+    pub fn reopen_with_args(&self, args: &[String]) -> bool {
+        let quitting = self.quitting.load(Ordering::SeqCst);
+        if quitting {
+            self.reopen.store(true, Ordering::SeqCst);
+            let forwarded: Vec<String> = args.iter().skip(1).cloned().collect();
+            if let Ok(mut slot) = self.reopen_args.lock() {
+                *slot = Some(forwarded);
+            }
+        }
+        quitting
+    }
+
+    fn take_reopen_args(&self) -> Option<Vec<String>> {
+        self.reopen_args
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 
     fn ask(&self) -> (u64, oneshot::Receiver<()>) {
@@ -118,7 +141,18 @@ pub fn quit(app: &AppHandle) {
         // Keep single-instance alive until the engine has fully stopped and released `.library.lock`
         // so a rapid relaunch during shutdown triggers `reopen()` instead of racing the exiting JVM.
         tauri_plugin_single_instance::destroy(&app);
-        if app.state::<Closing>().reopen.load(Ordering::SeqCst) {
+        let closing = app.state::<Closing>();
+        if closing.reopen.load(Ordering::SeqCst) {
+            // If the relaunch arrived via single-instance, spawn with the second launch's arguments
+            // rather than replaying the original process's arguments.
+            if let Some(forwarded_args) = closing.take_reopen_args() {
+                if let Ok(exe) = std::env::current_exe() {
+                    if std::process::Command::new(exe).args(&forwarded_args).spawn().is_ok() {
+                        app.exit(0);
+                        return;
+                    }
+                }
+            }
             app.request_restart();
         } else {
             app.exit(0);
@@ -157,6 +191,24 @@ mod tests {
         closing.begin();
         assert!(closing.reopen());
         assert!(closing.reopen.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn relaunch_with_link_while_quitting_preserves_second_launch_args() {
+        let closing = Closing::default();
+        let args = vec![
+            "grimoire-desktop".to_string(),
+            "grimoire://repo/example".to_string(),
+        ];
+        assert!(!closing.reopen_with_args(&args));
+        assert!(closing.take_reopen_args().is_none());
+
+        closing.begin();
+        assert!(closing.reopen_with_args(&args));
+        assert_eq!(
+            closing.take_reopen_args(),
+            Some(vec!["grimoire://repo/example".to_string()])
+        );
     }
 
     #[test]

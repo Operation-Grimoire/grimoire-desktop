@@ -196,6 +196,16 @@ function AppShell() {
   const currentChapterUrlRef = useRef<string | null>(null);
   currentChapterUrlRef.current = state?.chapter?.url ?? null;
   const generationRef = useRef<number>(0);
+  const mountedRef = useRef<boolean>(true);
+  const startupAttemptRef = useRef<number>(0);
+  startupAttemptRef.current = startupAttempt;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const beginChapterSwitch = useCallback(() => {
     sawChapterSwitchBusyRef.current = false;
@@ -534,13 +544,16 @@ function AppShell() {
         const gen = info.generation ?? 0;
         if (gen > 0 && gen < generationRef.current) return;
         if (gen > generationRef.current) generationRef.current = gen;
-        if (stateRef.current) return;
         setStartupPhase(info.phase ?? "timed_out");
         if (info.stderrTail) setStderrTail(info.stderrTail);
         if (info.details) setErrorDetails(info.details);
+        setRestarting(false);
+        if (stateRef.current) {
+          setEngineExited(tRef.current("engine.startTimedOut"));
+          return;
+        }
         setStartupSlow(true);
         setStartupTimedOut(true);
-        setRestarting(false);
       },
       onSnapshot: (snap) => {
         const snapGen = typeof snap.generation === "number" ? snap.generation : 0;
@@ -574,18 +587,21 @@ function AppShell() {
   // 0-10s stays on the clean splash, 10s reveals recovery actions, 30s moves to the timeout screen.
   useEffect(() => {
     if (state || startupError || engineExited || startupTimedOut) return;
-    let active = true;
+    const attempt = startupAttempt;
     const slowTimer = window.setTimeout(() => {
-      if (active) setStartupSlow(true);
+      if (!mountedRef.current || startupAttemptRef.current !== attempt) return;
+      setStartupSlow(true);
     }, STARTUP_SLOW_MS);
     const timeoutTimer = window.setTimeout(() => {
-      if (!active) return;
+      if (!mountedRef.current || startupAttemptRef.current !== attempt) return;
       setStartupSlow(true);
       setStartupTimedOut(true);
       setRestarting(false);
+      // Do not gate this async fallback on an effect-local flag: calling `setStartupTimedOut(true)`
+      // triggers effect cleanup before the IPC reply resolves.
       void getInitialState()
         .then((snap) => {
-          if (!active) return;
+          if (!mountedRef.current || startupAttemptRef.current !== attempt) return;
           if (snap.state) {
             setState(snap.state);
             setStartupPhase("running");
@@ -602,7 +618,6 @@ function AppShell() {
         .catch(() => {});
     }, STARTUP_TIMEOUT_MS);
     return () => {
-      active = false;
       window.clearTimeout(slowTimer);
       window.clearTimeout(timeoutTimer);
     };

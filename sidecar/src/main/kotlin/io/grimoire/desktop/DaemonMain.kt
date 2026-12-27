@@ -103,7 +103,7 @@ internal fun runDaemon(
     onFatal: (Throwable) -> Unit = {},
     afterCoverProxyStarted: () -> Unit = {},
     stateTransformer: (JSONObject) -> JSONObject = { it },
-    resplitTxt: (LocalLibrary) -> Int = { it.resplitTxtBooks() },
+    resplitTxt: ((LocalLibrary, () -> NovelKey?) -> Int)? = null,
 ) {
     val data = options["--data"]?.let(Paths::get) ?: Paths.get(
         System.getenv("APPDATA") ?: System.getProperty("user.home"),
@@ -290,8 +290,10 @@ internal fun runDaemon(
         syncJob = daemonScope.launch {
             firstStateEmitted.await()
             // Before sync starts, so no read state goes out under an old TXT split, without blocking startup.
-            runCatching { resplitTxt(activeLibrary) }
-                .onFailure { stderr.println("Splitting TXT books again failed (${it.javaClass.simpleName})") }
+            val openBook: () -> NovelKey? = { activeModel.state.value.book?.key }
+            runCatching {
+                resplitTxt?.invoke(activeLibrary, openBook) ?: activeLibrary.resplitTxtBooks(open = openBook)
+            }.onFailure { stderr.println("Splitting TXT books again failed (${it.javaClass.simpleName})") }
             sync.run()
         }
         // A wake from sleep that the shell could not report: the nudge socket is likely dead.

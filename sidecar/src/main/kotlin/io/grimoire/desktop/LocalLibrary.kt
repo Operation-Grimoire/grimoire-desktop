@@ -747,6 +747,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     internal fun resplitTxtBooks(
         /** Takes the kind of a failure, never a title or a path. */
         log: (String) -> Unit = { System.err.println("Reading a TXT book again failed ($it)") },
+        open: () -> NovelKey? = { null },
         parse: (Path, String) -> ImportedBook = { file, name -> parseLocalBook(file, name) },
     ): Int {
         val (urls, splitBefore) = synchronized(this) {
@@ -765,6 +766,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val key = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
             val (title, original) = synchronized(this) {
                 if (closed) return changed
+                if (open() == key) {
+                    left = true
+                    return@synchronized null
+                }
                 val book = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: return@synchronized null
                 val file = importedOriginal(key) ?: return@synchronized null
                 book.novel.title to file
@@ -782,6 +787,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val named = if (splitBefore) 1 else 0
             val updated = synchronized(this) {
                 if (closed) return changed
+                if (open() == key) {
+                    left = true
+                    return@synchronized false
+                }
+                // Flush any position recorded while parsing outside the lock before rekeying chapter URLs.
+                if (pendingPositions.isNotEmpty()) flush()
                 val stored = book(key)?.takeIf { it.chapters.isNotEmpty() } ?: return@synchronized false
                 if (stored.chapters.map { it.url } == chapters.map { it.url } &&
                     stored.chapters.drop(named).map { it.name } == chapters.drop(named).map { it.name }) {

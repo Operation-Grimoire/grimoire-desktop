@@ -58,10 +58,13 @@ internal class DesktopDatabase(
             if (!Files.exists(database)) importLegacy()
             opened = DriverManager.getConnection("jdbc:sqlite:$database")
             connection = opened
-            if (connection.scalar("PRAGMA application_id") != APPLICATION_ID.toLong() ||
-                connection.scalar("PRAGMA user_version") !in 1L..DESKTOP_SCHEMA_VERSION
-            ) {
+            val appId = connection.scalar("PRAGMA application_id")
+            val userVersion = connection.scalar("PRAGMA user_version")
+            if (appId == APPLICATION_ID.toLong() && userVersion > DESKTOP_SCHEMA_VERSION) {
                 throw UnsupportedDesktopDatabaseException("Unsupported desktop database")
+            }
+            if (appId != APPLICATION_ID.toLong() || userVersion < 1L) {
+                throw CorruptLibraryException("Unrecognized or empty desktop database")
             }
             id = connection.query("SELECT value FROM settings WHERE name='id'") { it.getString(1) }.single()
             val phase = connection.query("SELECT value FROM settings WHERE name='phase'") { it.getString(1) }.single()
