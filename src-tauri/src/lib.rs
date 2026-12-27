@@ -80,12 +80,16 @@ fn compute_storage_info(data_dir: &Path) -> StorageInfo {
     }
 }
 
-fn resolve_data_dir(sidecar: &SidecarManager) -> Result<PathBuf, String> {
-    let dir = sidecar
+fn resolve_data_dir(sidecar: &SidecarManager, create_if_missing: bool) -> Result<PathBuf, String> {
+    let path = sidecar
         .snapshot()
         .data_dir
-        .ok_or_else(|| "Grimoire data folder is not ready yet.".to_string())?;
-    let path = PathBuf::from(dir);
+        .map(PathBuf::from)
+        .or_else(sidecar::default_data_dir)
+        .ok_or_else(|| "Grimoire data folder is unavailable.".to_string())?;
+    if create_if_missing && !path.exists() {
+        let _ = fs::create_dir_all(&path);
+    }
     if !path.is_dir() {
         return Err("Grimoire data folder does not exist.".into());
     }
@@ -94,7 +98,7 @@ fn resolve_data_dir(sidecar: &SidecarManager) -> Result<PathBuf, String> {
 
 #[tauri::command]
 async fn get_storage_info(sidecar: State<'_, Arc<SidecarManager>>) -> Result<StorageInfo, String> {
-    let data_dir = resolve_data_dir(&sidecar)?;
+    let data_dir = resolve_data_dir(&sidecar, false)?;
     tokio::task::spawn_blocking(move || compute_storage_info(&data_dir))
         .await
         .map_err(|e| format!("Could not inspect storage: {e}"))
@@ -102,7 +106,7 @@ async fn get_storage_info(sidecar: State<'_, Arc<SidecarManager>>) -> Result<Sto
 
 #[tauri::command]
 fn open_data_folder(sidecar: State<'_, Arc<SidecarManager>>) -> Result<(), String> {
-    let data_dir = resolve_data_dir(&sidecar)?;
+    let data_dir = resolve_data_dir(&sidecar, true)?;
 
     #[cfg(target_os = "windows")]
     let status = Command::new("explorer.exe").arg(&data_dir).spawn();
@@ -273,6 +277,9 @@ pub fn run() {
     // library anyway. An app with a data folder of its own (development, smoke tests) runs beside the installed one.
     if std::env::var_os("GRIMOIRE_DATA_DIR").is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if app.try_state::<closing::Closing>().is_some_and(|c| c.reopen_with_args(&args)) {
+                return;
+            }
             tray::show_main_window(app);
             if !launch::is_quiet_launch_args(&args) {
                 launch::mark_non_quiet(app);

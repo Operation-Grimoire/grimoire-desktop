@@ -20,6 +20,61 @@ import kotlin.random.Random
 
 internal enum class Usage { APP_OPENED, EXTENSION_INSTALL_REQUESTED, READER_OPENED }
 
+internal const val ERR_LIBRARY_LOCKED = "GRIMOIRE_ERR_LIBRARY_LOCKED"
+internal const val ERR_UNSUPPORTED_DB_VERSION = "GRIMOIRE_ERR_UNSUPPORTED_DB_VERSION"
+internal const val ERR_LIBRARY_CORRUPT = "GRIMOIRE_ERR_LIBRARY_CORRUPT"
+
+/**
+ * Classifies known user-actionable startup failures into fixed safe marker tokens for the Rust shell.
+ * Never interpolates exception messages, filenames, or user data.
+ */
+internal fun startupErrorMarker(failure: Throwable): String? {
+    val chain = generateSequence(failure) { it.cause }.take(16).toList()
+    for (cause in chain) {
+        if (cause is LibraryLockedException || cause is java.nio.channels.OverlappingFileLockException) {
+            return ERR_LIBRARY_LOCKED
+        }
+        if (cause is UnsupportedDesktopDatabaseException) {
+            return ERR_UNSUPPORTED_DB_VERSION
+        }
+        if (cause is CorruptLibraryException) {
+            return ERR_LIBRARY_CORRUPT
+        }
+    }
+    for (cause in chain) {
+        val message = cause.message?.lowercase().orEmpty()
+        if (message.contains(".library.lock") || message.contains("already open") || message.contains("another instance")) {
+            return ERR_LIBRARY_LOCKED
+        }
+        if (message.contains("unsupported desktop database")) {
+            return ERR_UNSUPPORTED_DB_VERSION
+        }
+        if (message.contains("unsupported desktop library format") ||
+            message.contains("storage handoff changed") ||
+            message.contains("invalid desktop migration phase") ||
+            message.contains("sqlite_corrupt") ||
+            message.contains("sqlite_notadb") ||
+            message.contains("file is not a database") ||
+            message.contains("database disk image is malformed")
+        ) {
+            return ERR_LIBRARY_CORRUPT
+        }
+    }
+    return null
+}
+
+/** Formats a safe redacted JVM failure summary for stderr, never leaking raw exception messages or paths. */
+internal fun formatRedactedJvmFailure(
+    failure: Throwable,
+    trace: String = runCatching { safeTrace(failure) }.getOrDefault(""),
+): String {
+    val type = failure.javaClass.name.takeIf { it.startsWith("java.") || it.startsWith("kotlin.") }
+        ?: "Throwable"
+    val marker = startupErrorMarker(failure)
+    val head = if (marker != null) "$marker\nUncaught JVM failure ($type)" else "Uncaught JVM failure ($type)"
+    return if (trace.isNotEmpty()) "$head\n$trace" else head
+}
+
 /** Keep only application frames. Never interpolate exception messages, filenames or user data. */
 internal fun safeTrace(failure: Throwable): String = failure.stackTrace.asSequence()
     .filter { it.className.startsWith("io.grimoire.desktop.") }
@@ -86,17 +141,21 @@ internal class Diagnostics(
         Thread.setDefaultUncaughtExceptionHandler(handler(Thread.getDefaultUncaughtExceptionHandler()))
     }
 
+    internal fun recordJvmCrash(failure: Throwable): String {
+        val trace = runCatching { safeTrace(failure) }.getOrDefault("")
+        runCatching { crash("JVM", trace) }
+        return trace
+    }
+
     internal fun handler(previous: Thread.UncaughtExceptionHandler?, stderr: PrintStream = System.err) =
         Thread.UncaughtExceptionHandler { thread, failure ->
-            val trace = runCatching { safeTrace(failure) }.getOrDefault("")
-            runCatching { crash("JVM", trace) }
+            val trace = recordJvmCrash(failure)
             if (previous != null) {
                 previous.uncaughtException(thread, failure)
             } else {
                 // The shell retains stderr. Never print a raw exception message or arbitrary thread name.
-                val type = failure.javaClass.name.takeIf { it.startsWith("java.") || it.startsWith("kotlin.") }
-                    ?: "Throwable"
-                stderr.println("Uncaught JVM failure ($type)\n$trace")
+                stderr.println(formatRedactedJvmFailure(failure, trace))
+                stderr.flush()
             }
         }
 

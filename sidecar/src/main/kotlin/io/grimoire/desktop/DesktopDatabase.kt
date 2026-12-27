@@ -21,6 +21,12 @@ import java.util.UUID
 
 internal enum class StorageCheckpoint { BEFORE_COMMIT, AFTER_COMMIT, BEFORE_PUBLISH, BEFORE_BACKUP_PUBLISH, BEFORE_HANDOFF, AFTER_HANDOFF }
 
+internal class LibraryLockedException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+internal class UnsupportedDesktopDatabaseException(message: String) : IllegalArgumentException(message)
+
+internal class CorruptLibraryException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 /** One local desktop process owns the store. Every caller is serialized by LocalLibrary. */
 internal class DesktopDatabase(
     private val directory: Path,
@@ -40,10 +46,10 @@ internal class DesktopDatabase(
         Files.createDirectories(directory)
         leaseChannel = FileChannel.open(directory.resolve(".library.lock"), CREATE, WRITE)
         lease = try {
-            leaseWithin(leaseWait) ?: throw IOException("Desktop library is already open in another process")
+            leaseWithin(leaseWait) ?: throw LibraryLockedException("Desktop library is already open in another process")
         } catch (failure: Exception) {
             leaseChannel.close()
-            if (failure is OverlappingFileLockException) throw IOException("Desktop library is already open", failure)
+            if (failure is OverlappingFileLockException) throw LibraryLockedException("Desktop library is already open", failure)
             throw failure
         }
         var opened: Connection? = null
@@ -52,8 +58,14 @@ internal class DesktopDatabase(
             if (!Files.exists(database)) importLegacy()
             opened = DriverManager.getConnection("jdbc:sqlite:$database")
             connection = opened
-            require(connection.scalar("PRAGMA application_id") == APPLICATION_ID.toLong() &&
-                connection.scalar("PRAGMA user_version") in 1L..DESKTOP_SCHEMA_VERSION) { "Unsupported desktop database" }
+            val appId = connection.scalar("PRAGMA application_id")
+            val userVersion = connection.scalar("PRAGMA user_version")
+            if (appId == APPLICATION_ID.toLong() && userVersion > DESKTOP_SCHEMA_VERSION) {
+                throw UnsupportedDesktopDatabaseException("Unsupported desktop database")
+            }
+            if (appId != APPLICATION_ID.toLong() || userVersion < 1L) {
+                throw CorruptLibraryException("Unrecognized or empty desktop database")
+            }
             id = connection.query("SELECT value FROM settings WHERE name='id'") { it.getString(1) }.single()
             val phase = connection.query("SELECT value FROM settings WHERE name='phase'") { it.getString(1) }.single()
             require(phase == "active" || phase == "imported") { "Invalid desktop migration phase" }
@@ -147,10 +159,14 @@ internal class DesktopDatabase(
     fun verifyMarker() {
         check(!closed) { "Desktop library is closed" }
         // Old versions do not honor the lease. Refuse to overwrite their manifest if one is still running.
-        val root = JSONObject(Files.readString(marker))
+        val root = try {
+            JSONObject(Files.readString(marker))
+        } catch (failure: Exception) {
+            throw CorruptLibraryException("Desktop library marker is unreadable", failure)
+        }
         if (root.opt("schema") != 2 || root.optString("storage") != "sqlite" ||
             root.optString("database") != "library.sqlite" || root.optString("id") != id) {
-            throw IOException("Desktop storage handoff changed; close older readers and restore a coherent store copy")
+            throw CorruptLibraryException("Desktop storage handoff changed; close older readers and restore a coherent store copy")
         }
     }
 

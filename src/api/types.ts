@@ -794,14 +794,25 @@ export interface QuickView {
   error: string | null;
 }
 
+export type StartupPhase =
+  | "spawning"
+  | "waiting_ready"
+  | "waiting_initial_state"
+  | "running"
+  | "exited"
+  | "timed_out";
+
 export interface DaemonSnapshot {
   generation?: number;
   ready: boolean;
   coverBaseUrl: string | null;
   hostApi: string | null;
+  dataDir?: string | null;
   state: ReaderState | null;
   startupError: string | null;
   exited?: boolean;
   exitError?: string | null;
   errorDetails?: string | null;
+  startupPhase?: StartupPhase;
+  stderrTail?: string[];
 }
