@@ -61,6 +61,18 @@ export function savedTriState(value: unknown, legacy: TriState = "ANY"): TriStat
   return TRI_STATES.find((state) => state === value) ?? legacy;
 }
 
+/** Preserve 64-bit IDs as strings. Older views stored one source or the sentinel "ALL". */
+export function savedSourceIds(saved: { sourceIds?: unknown; sourceFilter?: unknown; sourceId?: unknown }): string[] {
+  const ids = Array.isArray(saved.sourceIds) ? saved.sourceIds : [saved.sourceFilter ?? saved.sourceId];
+  return [...new Set(ids.filter((id): id is string => typeof id === "string" && !!id.trim() && id !== "ALL"))];
+}
+
+/** Only choices present in the current library count or filter. Leave saved preferences intact. */
+export function availableSourceIds(selected: readonly string[], sources: readonly { id: string }[]): string[] {
+  const available = new Set(sources.map(({ id }) => id));
+  return selected.filter((id) => available.has(id));
+}
+
 function allows(state: TriState, matches: boolean): boolean {
   return state === "ANY" || matches === (state === "INCLUDE");
 }
@@ -112,7 +124,7 @@ export interface LibraryFilterOptions {
   /** These statuses never show. */
   statusExclude: readonly string[];
   type: LibraryTypeFilter;
-  source: string;
+  sourceIds: readonly string[];
   /** User rating range, 1–10 inclusive; the full range is off. */
   ratingMin: number;
   ratingMax: number;
@@ -137,6 +149,7 @@ export function inLibraryTab(
 }
 
 export function filterLibrary(books: readonly SavedBook[], o: LibraryFilterOptions): SavedBook[] {
+  const sources = new Set(o.sourceIds);
   const q = o.query.trim().toLowerCase();
   const list = books.filter((b) => {
     if (!inLibraryTab(b, o.tab, o.hiddenCategoryIds, o.includeHiddenInAll)) return false;
@@ -148,7 +161,7 @@ export function filterLibrary(books: readonly SavedBook[], o: LibraryFilterOptio
     if (o.statusInclude.length > 0 && !o.statusInclude.includes(status)) return false;
     if (o.statusExclude.includes(status)) return false;
     if (o.type !== "ALL" && bookType(b, o.epubSourceIds) !== o.type) return false;
-    if (o.source !== "ALL" && b.sourceId !== o.source) return false;
+    if (sources.size && !sources.has(b.sourceId)) return false;
     if (
       ratingRangeActive(o.ratingMin, o.ratingMax) &&
       (b.userRating == null || b.userRating < o.ratingMin || b.userRating > o.ratingMax)

@@ -702,6 +702,7 @@
   "library.ratingTo": "bis",
   "library.statusHint": "Klick: ein-, erneut: ausschließen",
   "library.allSources": "Alle Quellen",
+  "library.filterSourceName": "Nach Quellenname filtern…",
   "library.displayBadges": "Anzeige & Badges",
   "library.unreadBadge": "Badge für Ungelesenes anzeigen",
   "library.tabsTotals": "Tabs & Summen",

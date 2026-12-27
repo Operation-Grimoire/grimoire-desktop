@@ -1054,6 +1054,7 @@
   "library.statusHint": "คลิกเพื่อรวม คลิกอีกครั้งเพื่อยกเว้น",
   "library.source": "แหล่งที่มา",
   "library.allSources": "แหล่งที่มาทั้งหมด",
+  "library.filterSourceName": "กรองตามชื่อแหล่งที่มา…",
   "library.displayBadges": "การแสดงผลและป้าย",
   "library.unreadBadge": "ป้ายยังไม่อ่าน",
   "library.downloadBadge": "แสดงป้ายดาวน์โหลด",

@@ -91,15 +91,17 @@ export function groupUpdatesByDay(
   labelFor: (foundAt: number) => string,
 ): UpdateDayGroup[] {
   const out: UpdateDayGroup[] = [];
+  const groups = new Map<string, NovelUpdateGroup>();
   for (const entry of entries) {
     const label = labelFor(entry.foundAt);
     let day = out[out.length - 1];
     if (!day || day.label !== label) {
       day = { label, groups: [] };
       out.push(day);
+      groups.clear();
     }
     const key = updateNovelKey(entry.sourceId, entry.novelUrl);
-    let group = day.groups.find((g) => g.key === key);
+    let group = groups.get(key);
     if (!group) {
       group = {
         key,
@@ -109,9 +111,40 @@ export function groupUpdatesByDay(
         thumbnailUrl: entry.thumbnailUrl,
         entries: [],
       };
+      groups.set(key, group);
       day.groups.push(group);
     }
     group.entries.push(entry);
   }
   return out;
+}
+
+type UpdateRow =
+  | { kind: "day"; key: string; height: number; label: string }
+  | { kind: "novel"; key: string; height: number; group: NovelUpdateGroup; first: boolean }
+  | { kind: "chapter"; key: string; height: number; entry: UpdateEntry }
+  | { kind: "toggle"; key: string; height: number; expanded: boolean; remaining: number };
+
+const PREVIEW_COUNT = 3;
+
+/** Keep expansion independent across days. Actions still address the whole filtered group. */
+export function updateRows(days: readonly UpdateDayGroup[], expanded: ReadonlySet<string>) {
+  const rows: UpdateRow[] = [];
+  for (const day of days) {
+    rows.push({ kind: "day", key: `day:${day.label}`, height: rows.length ? 52 : 28, label: day.label });
+    for (const group of day.groups) {
+      const first = group === day.groups[0];
+      const key = `${day.label}:${group.key}`;
+      rows.push({ kind: "novel", key: `novel:${key}`, height: first ? 32 : 48, group, first });
+      const open = expanded.has(key);
+      const entries = open ? group.entries : group.entries.slice(0, PREVIEW_COUNT);
+      for (const entry of entries) {
+        rows.push({ kind: "chapter", key: `chapter:${entry.id}`, height: 32, entry });
+      }
+      if (group.entries.length > PREVIEW_COUNT) {
+        rows.push({ kind: "toggle", key, height: 28, expanded: open, remaining: group.entries.length - PREVIEW_COUNT });
+      }
+    }
+  }
+  return rows;
 }

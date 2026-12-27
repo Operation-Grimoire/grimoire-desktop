@@ -709,6 +709,7 @@
   "library.ratingTo": "à",
   "library.statusHint": "Cliquez pour inclure, à nouveau pour exclure",
   "library.allSources": "Toutes les sources",
+  "library.filterSourceName": "Filtrer par nom de source…",
   "library.displayBadges": "Affichage et badges",
   "library.unreadBadge": "Badge des non lus",
   "library.tabsTotals": "Onglets et totaux",

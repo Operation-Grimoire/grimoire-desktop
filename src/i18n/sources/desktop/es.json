@@ -709,6 +709,7 @@
   "library.ratingTo": "a",
   "library.statusHint": "Haz clic para incluir y otra vez para excluir",
   "library.allSources": "Todas las fuentes",
+  "library.filterSourceName": "Filtrar por nombre de fuente…",
   "library.displayBadges": "Vista e insignias",
   "library.unreadBadge": "Insignia de no leídos",
   "library.tabsTotals": "Pestañas y totales",

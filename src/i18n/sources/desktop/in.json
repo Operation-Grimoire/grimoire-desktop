@@ -681,6 +681,7 @@
   "library.ratingTo": "hingga",
   "library.statusHint": "Klik untuk menyertakan, klik lagi untuk mengecualikan",
   "library.allSources": "Semua sumber",
+  "library.filterSourceName": "Filter berdasarkan nama sumber…",
   "library.displayBadges": "Tampilan & lencana",
   "library.unreadBadge": "Lencana belum dibaca",
   "library.tabsTotals": "Tab & total",

@@ -1054,6 +1054,7 @@
   "library.statusHint": "Nhấp để bao gồm, nhấp lần nữa để loại trừ",
   "library.source": "Nguồn",
   "library.allSources": "Tất cả nguồn",
+  "library.filterSourceName": "Lọc theo tên nguồn…",
   "library.displayBadges": "Hiển thị và huy hiệu",
   "library.unreadBadge": "Huy hiệu chưa đọc",
   "library.downloadBadge": "Hiện huy hiệu đã tải",

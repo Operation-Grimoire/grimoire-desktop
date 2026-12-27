@@ -11,8 +11,11 @@ import { CoverThumb } from "../components/CoverThumb";
 import { PageToolbar } from "../components/PageToolbar";
 import { pageColumn, pageScroll } from "../components/page";
 import { ToggleSwitch } from "../components/ToggleSwitch";
-import { useScrollMemory } from "../utils/scrollMemory";
-import { t as translate, useI18n } from "../i18n";
+import { VirtualRows } from "./VirtualRows";
+import { useScrollContainer } from "../utils/scrollMemory";
+import { historyRows } from "../utils/virtualRows";
+import { createDayLabel } from "../utils/timeLabels";
+import { useI18n } from "../i18n";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -37,20 +40,10 @@ function readHistoryTab(): HistoryTab {
 
 /** Today, Yesterday, then dates, newest first as the input already is. */
 function groupByDay<T>(items: readonly T[], at: (item: T) => number, lang: string): [string, T[]][] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
+  const labelFor = createDayLabel(lang);
   const byLabel = new Map<string, T[]>();
   for (const item of items) {
-    const d = new Date(at(item));
-    d.setHours(0, 0, 0, 0);
-    const label =
-      d.getTime() === today.getTime()
-        ? translate("common.today")
-        : d.getTime() === yesterday.getTime()
-          ? translate("common.yesterday")
-          : d.toLocaleDateString(lang, { month: "short", day: "numeric", year: "numeric" });
+    const label = labelFor(at(item));
     const list = byLabel.get(label) ?? [];
     list.push(item);
     byLabel.set(label, list);
@@ -66,11 +59,11 @@ export function HistoryView({
   coverBaseUrl: string | null;
 }) {
   const { t, lang } = useI18n();
-  const scrollRef = useScrollMemory("history");
   const [query, setQuery] = useState("");
   const [collapsedDays, setCollapsedDays] = useState<Set<string>>(() => new Set());
   const [confirmClear, setConfirmClear] = useState(false);
   const [tab, setTab] = useState<HistoryTab>(readHistoryTab);
+  const { scrollRef, scroller } = useScrollContainer(`history:${tab}`);
   const [browsing, updateBrowsing] = useBrowsingHistory();
   const selectTab = (next: HistoryTab) => {
     setTab(next);
@@ -189,6 +182,7 @@ export function HistoryView({
 
         <TabsContent
           value={tab}
+          key={tab}
           forceMount
           ref={scrollRef}
           className={pageScroll}
@@ -196,6 +190,7 @@ export function HistoryView({
           <div className={pageColumn}>
             {tab === "BROWSING" ? (
               <BrowsingHistoryList
+                scroller={scroller}
                 entries={visibleBrowsing}
                 groups={browsingGroups}
                 coverBaseUrl={coverBaseUrl}
@@ -220,7 +215,7 @@ export function HistoryView({
                 onAction={() => setQuery("")}
               />
             ) : (
-              <DayGroups groups={groups} collapsedDays={collapsedDays} onToggleDay={toggleDay}>
+              <DayGroups scroller={scroller} entryKey={readingKey} groups={groups} collapsedDays={collapsedDays} onToggleDay={toggleDay}>
                 {(entry) => (
                   <HistoryRow
                     key={entry.id}
@@ -274,6 +269,7 @@ export function HistoryView({
 }
 
 function BrowsingHistoryList({
+  scroller,
   entries,
   groups,
   coverBaseUrl,
@@ -284,6 +280,7 @@ function BrowsingHistoryList({
   onClearQuery,
   onRemove,
 }: {
+  scroller: HTMLElement | null;
   entries: BrowsingEntry[];
   groups: [string, BrowsingEntry[]][];
   coverBaseUrl: string | null;
@@ -314,7 +311,7 @@ function BrowsingHistoryList({
     );
   }
   return (
-    <DayGroups groups={groups} collapsedDays={collapsedDays} onToggleDay={onToggleDay}>
+    <DayGroups scroller={scroller} entryKey={browsingKey} groups={groups} collapsedDays={collapsedDays} onToggleDay={onToggleDay}>
       {(entry) => (
         <HistoryRow
           key={browsingKey(entry)}
@@ -342,39 +339,44 @@ function BrowsingHistoryList({
   );
 }
 
+const readingKey = (entry: HistoryEntry) => entry.id;
+
 function DayGroups<T>({
+  scroller,
+  entryKey,
   groups,
   collapsedDays,
   onToggleDay,
   children,
 }: {
+  scroller: HTMLElement | null;
+  entryKey: (entry: T) => string | number;
   groups: [string, T[]][];
   collapsedDays: Set<string>;
   onToggleDay: (day: string) => void;
   children: (entry: T) => ReactNode;
 }) {
+  const rows = useMemo(() => historyRows(groups, collapsedDays, entryKey), [groups, collapsedDays, entryKey]);
   return (
-    <div className="flex flex-col gap-6">
-      {groups.map(([day, entries]) => {
-        const collapsed = collapsedDays.has(day);
+    <VirtualRows scroller={scroller} rows={rows}>
+      {(row, index) => {
+        if (row.kind === "entry") return children(row.entry);
+        const collapsed = collapsedDays.has(row.day);
         return (
-          <section key={day}>
-            <h2 className="mb-1">
-              <button
-                type="button"
-                aria-expanded={!collapsed}
-                onClick={() => onToggleDay(day)}
-                className="flex cursor-default items-center gap-1.5 text-title font-semibold text-foreground"
-              >
-                {day}
-                <ChevronDown className={cn("size-4 text-faint", collapsed && "-rotate-90 rtl:rotate-90")} />
-              </button>
-            </h2>
-            {!collapsed && entries.map(children)}
-          </section>
+          <h2 className={cn("pb-1", index > 0 && "pt-6")}>
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={() => onToggleDay(row.day)}
+              className="flex cursor-default items-center gap-1.5 text-title font-semibold text-foreground"
+            >
+              {row.day}
+              <ChevronDown className={cn("size-4 text-faint", collapsed && "-rotate-90 rtl:rotate-90")} />
+            </button>
+          </h2>
         );
-      })}
-    </div>
+      }}
+    </VirtualRows>
   );
 }
 

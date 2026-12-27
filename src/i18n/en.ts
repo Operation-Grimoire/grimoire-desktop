@@ -1025,6 +1025,7 @@ export const en = {
   "library.statusHint": "Click to include, again to exclude",
   "library.source": "Source",
   "library.allSources": "All sources",
+  "library.filterSourceName": "Filter by source name…",
   "library.displayBadges": "Display & badges",
   "library.unreadBadge": "Unread badge",
   "library.downloadBadge": "Download badge",

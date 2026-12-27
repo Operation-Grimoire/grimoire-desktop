@@ -1108,6 +1108,7 @@
   "library.statusHint": "Cliquez pour inclure, à nouveau pour exclure",
   "library.source": "Source",
   "library.allSources": "Toutes les sources",
+  "library.filterSourceName": "Filtrer par nom de source…",
   "library.displayBadges": "Affichage et badges",
   "library.unreadBadge": "Badge des non lus",
   "library.downloadBadge": "Afficher le badge des téléchargements",
