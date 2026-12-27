@@ -28,6 +28,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Sync for one signed-in account, as [SyncScheduler] uses it. */
 internal interface SyncClient : AutoCloseable {
+    suspend fun start() {}
+    suspend fun stop() {}
     /** One whole sync: it sends what changed here, then takes what changed elsewhere. */
     suspend fun sync(): SyncReport
 
@@ -363,6 +365,15 @@ internal class SyncScheduler(
         client.use {
             turning = true
             try {
+                try {
+                    client.start()
+                } catch (choice: AccountChoiceRequiredException) {
+                    shown.value = SyncStatus.ChoiceRequired(choice.switch)
+                    return
+                } catch (failure: SyncAccountException) {
+                    shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                    return
+                }
                 coroutineScope {
                     Turns(session, it, signals(this)).also { turns = it }.run()
                     coroutineContext.cancelChildren()
@@ -371,6 +382,7 @@ internal class SyncScheduler(
                 turning = false
                 turns = null
                 alive.value = null
+                withContext(NonCancellable) { client.stop() }
             }
         }
     }
@@ -662,7 +674,7 @@ internal class SyncScheduler(
                     else -> fetched
                 }
                 // Nothing moved, so this one left nothing to show.
-                if (!client.takeLibraryWritten() && report.copy(unsent = false) == SyncReport()) unpublished = owed
+                if (!client.takeLibraryWritten() && report.copy(unsent = false, completedPull = false) == SyncReport()) unpublished = owed
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -671,7 +683,7 @@ internal class SyncScheduler(
                     throttled = limit
                     val partial = limit.report ?: SyncReport(unsent = true)
                     report = fetchedBeforePromote?.let { mergeReports(it, partial) } ?: partial
-                    if (!client.takeLibraryWritten() && report.copy(unsent = false) == SyncReport()) unpublished = owed
+                    if (!client.takeLibraryWritten() && report.copy(unsent = false, completedPull = false) == SyncReport()) unpublished = owed
                     null
                 } else {
                     limit
@@ -718,6 +730,9 @@ internal class SyncScheduler(
                 return false
             }
             settle(failure, throttled, pushed)
+            if (failure == null) report.extensionRetryAtMillis?.let { deadline ->
+                due = minOf(due, sendable(clock() + (deadline - wallClock()).coerceAtLeast(1000)))
+            }
             shown.value = if (failure == null) {
                 val nowWall = wallClock()
                 val stillUnsent = hasUnsent()
@@ -737,7 +752,8 @@ internal class SyncScheduler(
             return true
         }
 
-        private fun mergeReports(first: SyncReport, second: SyncReport) = SyncReport(
+        private fun mergeReports(first: SyncReport, second: SyncReport) = second.copy(
+            completedPull = first.completedPull || second.completedPull,
             pushed = first.pushed + second.pushed,
             pulled = first.pulled + second.pulled,
             rejected = first.rejected + second.rejected,

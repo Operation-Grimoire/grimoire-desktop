@@ -186,6 +186,7 @@ internal fun foldedBook(old: SavedBook, kept: SavedBook): SavedBook {
         resumeChapterUrl = resumeOwner.resumeChapterUrl,
         resumeOpenedAt = resumeOwner.resumeOpenedAt,
         resumeAdopted = resumeOwner.resumeAdopted,
+        resumeServiceAt = resumeOwner.resumeServiceAt,
         portableProgress = (if (reader === old) kept.portableProgress + old.portableProgress else old.portableProgress + kept.portableProgress),
         lastReadAt = maxOf(old.lastReadAt, kept.lastReadAt),
         lastUpdated = maxOf(old.lastUpdated, kept.lastUpdated),

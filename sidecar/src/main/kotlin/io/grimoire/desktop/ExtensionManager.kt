@@ -2,6 +2,8 @@ package io.grimoire.desktop
 
 import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.supportsExtensionApi
+import io.grimoire.reading.sync.SyncRepoUrl
+import io.grimoire.reading.sync.SyncRepoUrls
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -28,6 +30,9 @@ fun interface ArtifactFetcher {
         fetch(url, limit).also { onProgress(it.size.toLong()) }
 }
 
+internal class ArtifactHttpError(val status: Int, url: String) :
+    IOException("HTTP $status for ${SyncRepoUrls.safeHostForLog(url)}")
+
 class HttpArtifactFetcher(
     private val networkEnabled: AtomicBoolean,
     github: okhttp3.Interceptor? = null,
@@ -35,17 +40,8 @@ class HttpArtifactFetcher(
 ) : ArtifactFetcher {
     private val client = builder
         .apply { if (github != null) addNetworkInterceptor(github) }
-        // Inspect each hop before OkHttp follows it. HTTP can upgrade, but even a chain
-        // starting on HTTP must never return to plaintext after reaching HTTPS.
-        .addNetworkInterceptor { chain ->
-            val response = chain.proceed(chain.request())
-            val from = response.request.url
-            if (from.isHttps && response.isRedirect && response.header("Location")?.let(from::resolve)?.isHttps == false) {
-                response.close()
-                throw java.net.ProtocolException("Extension download left HTTPS")
-            }
-            response
-        }
+        .followRedirects(false)
+        .followSslRedirects(false)
         .callTimeout(2, TimeUnit.MINUTES)
         .build()
 
@@ -53,24 +49,50 @@ class HttpArtifactFetcher(
 
     override fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray {
         if (!networkEnabled.get()) throw IOException("Offline mode is enabled")
-        require(URI(url).scheme?.lowercase() in setOf("http", "https")) { "Invalid download URL" }
-        val request = Request.Builder().url(url).header("User-Agent", "Grimoire-Desktop/0.1").build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code} for $url")
-            val output = java.io.ByteArrayOutputStream()
-            checkNotNull(response.body).byteStream().use { input ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    if (output.size() > limit) throw IOException("Download exceeds $limit bytes: $url")
-                    onProgress(output.size().toLong())
+        val host = SyncRepoUrls.safeHostForLog(url)
+        var target = runCatching { Request.Builder().url(url).build().url }
+            .getOrNull() ?: throw IllegalArgumentException("Invalid download address for $host")
+        if ((SyncRepoUrls.classify(url) as? SyncRepoUrl.Eligible)?.normalizedUrl == url) {
+            require(target.toString() == url) { "Unsupported repository address for $host" }
+        }
+        try {
+            repeat(10) {
+                if (!networkEnabled.get() || Thread.currentThread().isInterrupted) throw IOException()
+                if (target.username.isNotEmpty() || target.password.isNotEmpty()) throw java.net.ProtocolException()
+                // Rebuild every request so headers added for one origin cannot be forwarded to another.
+                val request = Request.Builder().url(target).header("User-Agent", "Grimoire-Desktop/0.1").build()
+                client.newCall(request).execute().use { response ->
+                    if (response.isRedirect) {
+                        val next = response.header("Location")?.let(target::resolve) ?: throw java.net.ProtocolException()
+                        if (target.isHttps && !next.isHttps) throw java.net.ProtocolException()
+                        target = next
+                        return@use
+                    }
+                    if (!response.isSuccessful) throw ArtifactHttpError(response.code, url)
+                    val output = java.io.ByteArrayOutputStream()
+                    checkNotNull(response.body).byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (output.size().toLong() + read > limit) throw IOException()
+                            output.write(buffer, 0, read)
+                            onProgress(output.size().toLong())
+                        }
+                    }
+                    return output.toByteArray()
                 }
             }
-            return output.toByteArray()
+            throw java.net.ProtocolException()
+        } catch (failure: ArtifactHttpError) {
+            throw failure
+        } catch (_: java.net.ProtocolException) {
+            throw java.net.ProtocolException("Invalid download response from $host")
+        } catch (_: IOException) {
+            throw IOException("Download failed for $host")
         }
     }
+
 }
 
 /** One installed artifact set. The digest is checked again before every load. */
@@ -167,6 +189,14 @@ class ExtensionManager(
     private val fetcher: ArtifactFetcher,
     builtins: List<RepositoryTrust>,
 ) {
+    @Volatile internal var sync: DesktopExtensionSync? = null
+
+    private fun edit(action: DesktopExtensionSync.Action?, edits: List<CatalogEdit>, write: (Connection) -> Unit) {
+        if (action != null) action.commit(edits, write) else library.extensionWrite(write)
+    }
+
+    internal fun compatible(catalog: ExtensionCatalog) = catalog.extensions.filter { catalog.compatibilityProblem(it, hostApi) == null }
+
     private val staging = library.extensionDirectory.resolve("staging")
     private val artifacts = library.extensionDirectory.resolve("artifacts")
 
@@ -243,16 +273,21 @@ class ExtensionManager(
     }
 
     /** Downloads and verifies a repository the user wants to add. Nothing is stored yet. */
-    fun check(indexUrl: String, publicKey: String = "", name: String? = null): PendingRepository {
+    fun check(indexUrl: String, publicKey: String = "", name: String? = null, verify: () -> Unit = {}): PendingRepository {
         val url = indexUrl.trim()
         val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { null }
         require(uri != null && uri.scheme?.lowercase() in setOf("http", "https") && uri.host != null &&
             uri.userInfo == null && uri.path.endsWith(".json", ignoreCase = true)) { "Expected an HTTP(S) JSON index URL" }
         require(uri.rawQuery == null && uri.rawFragment == null) { "Repository URL cannot contain a query or fragment" }
+        require(SyncRepoUrls.classify(url) != SyncRepoUrl.Official) { "Use the built-in official repository" }
         val key = publicKey.trim()
         if (key.isNotEmpty()) ExtensionIndex.publicKey(key)
+        verify()
         val bytes = fetcher.fetch(url, ExtensionIndex.MAX_INDEX_BYTES.toLong())
-        if (key.isNotEmpty()) ExtensionIndex.verifySignature(bytes, fetchSignature(url), key)
+        if (key.isNotEmpty()) {
+            verify()
+            ExtensionIndex.verifySignature(bytes, fetchSignature(url), key)
+        }
         val catalog = ExtensionIndex.parse(bytes)
         val claimed = catalog.repository
         val trust = RepositoryTrust(claimed, url, key)
@@ -271,7 +306,12 @@ class ExtensionManager(
         require(existing.isEmpty()) { "This index URL is already used by ${existing.first()}" }
     }
 
-    fun enroll(pending: PendingRepository, acceptUnsigned: Boolean = false) = library.extensionWrite { db ->
+    fun enroll(pending: PendingRepository, acceptUnsigned: Boolean = false) =
+        edit(sync?.Action(1), listOf(CatalogEdit.Repo(pending.trust, pending.name, true))) { db ->
+            enroll(db, pending, acceptUnsigned)
+        }
+
+    private fun enroll(db: Connection, pending: PendingRepository, acceptUnsigned: Boolean) {
         require(pending.verified || acceptUnsigned) { "Unsigned repository requires confirmation" }
         requireNewRepository(db, pending.trust)
         db.execute("""INSERT INTO extension_repositories(repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin,name)
@@ -279,21 +319,64 @@ class ExtensionManager(
             pending.catalog.sequence, sha256(pending.bytes), pending.bytes, pending.name)
     }
 
-    fun setEnabled(repository: String, enabled: Boolean) = library.extensionWrite { db ->
-        db.execute("UPDATE extension_repositories SET enabled=? WHERE repository=?", if (enabled) 1 else 0, repository)
+    fun setEnabled(repository: String, enabled: Boolean) {
+        library.extensionWrite { db ->
+            db.execute("UPDATE extension_repositories SET enabled=? WHERE repository=?", if (enabled) 1 else 0, repository)
+        }
+        sync?.changed(true)
     }
 
     /** Revokes trust. Installed extensions from it stop loading; library data is kept. */
-    fun removeRepository(repository: String) = library.extensionWrite { db ->
-        val builtin = db.query("SELECT builtin FROM extension_repositories WHERE repository=?", repository) { it.getInt(1) }.singleOrNull()
-        require(builtin != 1) { "The official repository can be disabled but not removed" }
-        db.execute("DELETE FROM extension_repositories WHERE repository=?", repository)
+    fun removeRepository(repository: String) {
+        val action = sync?.Action(1)
+        val record = repositories().find { it.trust.repository == repository } ?: return
+        edit(action, listOf(CatalogEdit.Repo(record.trust, record.name, false))) { db ->
+            require(!record.builtin) { "The official repository can be disabled but not removed" }
+            db.execute("DELETE FROM extension_repositories WHERE repository=? AND index_url=?", repository, record.trust.indexUrl)
+        }
     }
 
     /** Installs or updates [pkg]; the returned extension is active and the record committed. */
     /** [progress] gets the bytes downloaded so far and the total from the index (source plus library). */
     fun install(repository: String, pkg: String, progress: (read: Long, total: Long) -> Unit = { _, _ -> }): LocalExtension {
+        val action = sync?.Action(1)
         val record = repositories().firstOrNull { it.trust.repository == repository } ?: error("Repository $repository is not trusted")
+        return installSelected(record, null, setOf(pkg), action, {}, progress).single()
+    }
+
+    /** Stage content-addressed artifacts first. Until activation and the joint SQLite commit
+     * succeed, neither local enrollment nor installed ownership nor the outbox has changed. */
+    internal fun installSelected(
+        record: RepositoryRecord, pending: PendingRepository?, packages: Set<String>,
+        action: DesktopExtensionSync.Action?, verify: () -> Unit, progress: (Long, Long) -> Unit = { _, _ -> },
+    ): List<LocalExtension> {
+        val loaded = mutableListOf<LocalExtension>()
+        try {
+            val records = packages.map { pkg ->
+                verify()
+                val (item, extension) = stage(record, pkg, progress, verify)
+                loaded += extension
+                item
+            }
+            val edits = buildList {
+                if (pending != null) add(CatalogEdit.Repo(pending.trust, pending.name, true))
+                records.forEach { add(CatalogEdit.Source(it.pkg, record.trust, it.current)) }
+            }
+            edit(action, edits) { db ->
+                verify()
+                if (pending != null) enroll(db, pending, true)
+                else check(readRepositories(db).any { it.enabled && it.trust == record.trust && it.accepted == record.accepted })
+                records.forEach { save(db, it) }
+            }
+            return loaded
+        } catch (failure: Throwable) {
+            loaded.forEach { runCatching { it.close() } }
+            throw failure
+        }
+    }
+
+    private fun stage(record: RepositoryRecord, pkg: String, progress: (Long, Long) -> Unit, verify: () -> Unit): Pair<InstalledRecord, LocalExtension> {
+        val repository = record.trust.repository
         check(record.enabled) { "Repository $repository is disabled" }
         val catalog = record.catalog ?: error("Refresh $repository before installing")
         val entry = catalog.extensions.firstOrNull { it.pkg == pkg } ?: error("$pkg is not offered by $repository")
@@ -309,6 +392,7 @@ class ExtensionManager(
         val total = librarySize + entry.artifact.size
         progress(0L, total)
         val libraryBytes = libraryEntry?.let { download(record.trust, it.artifact) { read -> progress(read, total) } }
+        verify()
         val sourceBytes = download(record.trust, entry.artifact) { read -> progress(librarySize + read, total) }
         val libraryArtifact = libraryEntry?.let { LibraryArtifact(it.coordinate, libraryBytes!!) }
         LocalExtension.verify(sourceBytes, entry.metadata, libraryArtifact, hostApi)
@@ -317,20 +401,19 @@ class ExtensionManager(
 
         val artifact = InstalledArtifact(entry.metadata, entry.name, entry.lang, entry.artifact.sha256,
             libraryEntry?.coordinate, libraryEntry?.artifact?.sha256, entry.adultContent, entry.iconUrl)
-        commit(InstalledRecord(repository, record.trust.ownerKey, artifact, existing?.current))
-        val loaded = try {
-            LocalExtension.load(sourceBytes, entry.metadata, libraryArtifact, hostApi, expectedName = entry.name)
-        } catch (failure: Throwable) {
-            try { if (existing != null) commit(existing.copy(previous = null)) else delete(pkg) }
-            catch (rollback: Throwable) { failure.addSuppressed(rollback) }
-            throw failure
-        }
-        // The new version is active; a failure to forget the previous one is retried at the next startup.
-        runCatching { commit(InstalledRecord(repository, record.trust.ownerKey, artifact, null)) }
-        return loaded
+        verify()
+        val loaded = LocalExtension.load(sourceBytes, entry.metadata, libraryArtifact, hostApi, expectedName = entry.name)
+        return InstalledRecord(repository, record.trust.ownerKey, artifact, null) to loaded
     }
 
-    fun remove(pkg: String) = delete(pkg)
+    fun remove(pkg: String) {
+        val action = sync?.Action(1)
+        val installed = installed().find { it.pkg == pkg } ?: return
+        val owner = repositories().find { it.owns(installed) }
+        edit(action, listOf(CatalogEdit.Source(pkg, owner?.trust, null))) {
+            it.execute("DELETE FROM installed_extensions WHERE pkg=?", pkg)
+        }
+    }
 
     /**
      * Loads installed extensions from the local store. An update that was committed but never
@@ -468,7 +551,9 @@ class ExtensionManager(
         Files.list(artifacts).use { files -> files.filter { it.fileName.toString() !in referenced }.forEach(Files::deleteIfExists) }
     }
 
-    private fun commit(record: InstalledRecord) = library.extensionWrite { db ->
+    private fun commit(record: InstalledRecord) = library.extensionWrite { db -> save(db, record) }
+
+    private fun save(db: Connection, record: InstalledRecord) {
         db.execute("""INSERT INTO installed_extensions(pkg,repository,repository_key,metadata,sha256,previous,library_coordinate,library_sha256,installed_at)
             VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(pkg) DO UPDATE SET repository=excluded.repository, repository_key=excluded.repository_key,
             metadata=excluded.metadata, sha256=excluded.sha256, previous=excluded.previous, library_coordinate=excluded.library_coordinate,
@@ -477,8 +562,6 @@ class ExtensionManager(
             record.previous?.let { encode(it).toString() }, record.current.libraryCoordinate, record.current.librarySha256,
             System.currentTimeMillis())
     }
-
-    private fun delete(pkg: String) = library.extensionWrite { db -> db.execute("DELETE FROM installed_extensions WHERE pkg=?", pkg) }
 
     private fun readRepositories(db: Connection) = db.query(
         "SELECT repository,index_url,public_key,sequence,index_sha256,catalog,enabled,builtin,name FROM extension_repositories ORDER BY builtin DESC, repository",

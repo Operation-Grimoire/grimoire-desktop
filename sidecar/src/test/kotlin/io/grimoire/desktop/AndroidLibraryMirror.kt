@@ -1,7 +1,6 @@
-// Android's sync mirror, Operation-Grimoire/grimoire app/src/main/java/io/grimoire/app/data/sync/LibraryMirror.kt
-// at 2a9d4645, the reading-core build this sidecar pins. Copied unchanged but for three lines: this package, the
-// name of the local source id, and the name of the class. AndroidSyncParityTest checks that against a checkout.
-// Every line below the comment is Android's: do not edit it here, copy it again from Android.
+// Legacy Android peer at 2a9d4645, app/src/main/java/io/grimoire/app/data/sync/LibraryMirror.kt.
+// AndroidSyncParityTest checks the package, local source ID and class substitutions and the
+// extra no-op cases needed for the sealed record types introduced in reading-core 0.9.
 package io.grimoire.desktop
 
 import io.grimoire.desktop.ANDROID_LOCAL_SOURCE_ID as LOCAL_SOURCE_ID
@@ -251,7 +250,7 @@ class AndroidLibraryMirror(
             is SyncRecord.Category -> pass.show(record)
             is SyncRecord.ChapterState -> pass.show(record)
             // The reader opens a novel where this device left it.
-            is SyncRecord.Resume, is SyncRecord.Deleted, is SyncRecord.Other -> Unit
+            is SyncRecord.Resume, is SyncRecord.Deleted, is SyncRecord.Other, is SyncRecord.Repo, is SyncRecord.Source -> Unit
         }
     }
 
@@ -266,7 +265,7 @@ class AndroidLibraryMirror(
             is SyncRecord.Novel -> pass.show(record.copy(inLibrary = false))
             is SyncRecord.Category -> pass.remove(record)
             is SyncRecord.ChapterState -> pass.show(record.copy(read = false, firstReadAt = null))
-            is SyncRecord.Resume, is SyncRecord.Deleted, is SyncRecord.Other -> Unit
+            is SyncRecord.Resume, is SyncRecord.Deleted, is SyncRecord.Other, is SyncRecord.Repo, is SyncRecord.Source -> Unit
         }
     }
 

@@ -10,6 +10,10 @@ import java.sql.Connection
  */
 internal object DesktopSyncSchema {
     val statements: List<String> = SyncSchema.statements + listOf(
+        // These decisions belong to one account on this computer. A missing sibling is
+        // not a dismissal and stops mattering as soon as the actual Desktop slot arrives.
+        "CREATE TABLE IF NOT EXISTS local_extension_dismissals(kind TEXT, id TEXT, PRIMARY KEY(kind,id))",
+        "CREATE TABLE IF NOT EXISTS extension_sibling_probes(repo_id TEXT PRIMARY KEY NOT NULL)",
         // Library rows that changed and are not yet queued as edits. Triggers only insert; sync
         // deletes the rows it has queued. A row is named by its key, not a row id: `books` has a
         // composite key, and chapters live in its metadata.
@@ -85,7 +89,7 @@ internal object DesktopSyncSchema {
         """
         CREATE TABLE IF NOT EXISTS sync_history (
             id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, novel_url TEXT NOT NULL,
-            chapter_url TEXT NOT NULL, opened_at INTEGER NOT NULL, seq INTEGER NOT NULL,
+            chapter_url TEXT NOT NULL, opened_at INTEGER NOT NULL, seq INTEGER NOT NULL, service_at INTEGER NOT NULL,
             previous_last_read INTEGER NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0,
             UNIQUE(source_id, novel_url),
             FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE

@@ -26,6 +26,7 @@ import io.grimoire.reading.place.PlaceRule
 import io.grimoire.reading.place.TextPlaces
 import io.grimoire.reading.place.TopOfPage
 import io.grimoire.reading.place.effectivePlace
+import io.grimoire.reading.place.startsOver
 import io.grimoire.reading.place.shownPercent
 import io.grimoire.reading.place.storedPlace
 import io.grimoire.reading.state.ReadingCompletionInput
@@ -344,7 +345,7 @@ class ReaderModel(
     private val membership: LibraryRepository,
     checkpointDao: ReadingCheckpointDao = DesktopReadingCheckpointDao(library),
     operationDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val extensions: ExtensionManager? = null,
+    internal val extensions: ExtensionManager? = null,
     startScheduler: Boolean = false,
     private val cacheImages: suspend (List<NovelPage>) -> Unit = {},
     private val cachedImage: (String) -> EpubImage? = { null },
@@ -916,7 +917,56 @@ class ReaderModel(
         }
     }
 
-    private fun operateOnExtensions(action: suspend () -> Unit) = operate { catalogLock.withLock { action() } }
+    @Volatile private var extensionOperation: Job? = null
+
+    internal suspend fun stopExtensionWork() {
+        extensionOperation?.cancelAndJoin()
+        mutable.update { it.copy(pendingRepository = null) }
+    }
+
+    private fun operateOnExtensions(action: suspend () -> Unit) {
+        val owner = extensions?.sync?.active
+        operate {
+            val job = currentCoroutineContext().job
+            extensionOperation = job
+            try {
+                catalogLock.withLock {
+                    if (extensions?.sync?.active === owner) action()
+                }
+            } finally {
+                extensionOperation = null
+            }
+        }
+    }
+
+    internal val sessionPackage get() = sessionExtension?.packageName
+
+    internal fun syncedOffer(method: String, token: String, selected: Set<String>) = operateOnExtensions {
+        val manager = checkNotNull(extensions)
+        val offers = checkNotNull(manager.sync).offers
+        try {
+            when (method) {
+                "restoreSyncedOffers" -> offers.restore(token)
+                "dismissSyncedOffer" -> offers.dismiss(token)
+                "reviewSyncedOffer" -> runInterruptible { offers.review(token) }
+                "acceptSyncedOffer" -> {
+                    val activated = runInterruptible { offers.accept(token, selected) }
+                    val (reloaded, failed) = manager.loadInstalled { it.pkg !in installed && it.pkg !in selected }
+                    sourceSettings.locked {
+                        activated.forEach { installed[it.packageName] = configure(it) }
+                        installed.putAll(reloaded.onEach { (_, extension) -> configure(extension) })
+                    }
+                    extensionFailures = extensionFailures - selected - reloaded.keys + failed
+                    publishSources()
+                    publishExtensions()
+                }
+            }
+        } catch (failure: CancellationException) {
+            throw failure
+        } catch (_: Exception) {
+            error("Could not update extensions")
+        }
+    }
 
     fun installExtension(row: ExtensionRow) = operateOnExtensions {
         val manager = extensions ?: return@operateOnExtensions
@@ -1026,6 +1076,7 @@ class ReaderModel(
 
     fun setRepositoryEnabled(repository: String, enabled: Boolean) = operateOnExtensions {
         extensions?.setEnabled(repository, enabled) ?: return@operateOnExtensions
+        extensions.sync?.changed(true)
         publishExtensions()
     }
 
@@ -2109,16 +2160,21 @@ class ReaderModel(
 
     /** One transaction for all of [chapters], so a failure or a cancelled operation leaves none of them marked. */
     internal suspend fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long = System.currentTimeMillis(),
-        asked: Collection<ChapterKey> = chapters) =
+        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap = library.markTap(now)) =
         withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            library.markChapters(chapters, read, now, asked) { context.ensureActive() }
+            library.markChapters(chapters, read, tap.at, asked, tap) { context.ensureActive() }
         }
 
+    private fun markAction(block: suspend (ChapterMarkTap) -> Unit) {
+        val tap = library.markTap()
+        operate { block(tap) }
+    }
+
     /** [asked] are the chapters the command was about, also those that were as asked already. */
-    fun markChaptersRead(chapterUrls: List<String>, read: Boolean, asked: List<String> = chapterUrls) = operate {
+    fun markChaptersRead(chapterUrls: List<String>, read: Boolean, asked: List<String> = chapterUrls) = markAction { tap ->
         val book = state.value.book ?: error("Open a novel first")
-        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read, asked = asked.map { ChapterKey(book.key, it) })
+        markChapters(chapterUrls.map { ChapterKey(book.key, it) }, read, asked = asked.map { ChapterKey(book.key, it) }, tap = tap)
         val updated = library.book(book.key)
         val openNow = state.value.takeIf { it.view == View.READER }?.chapter
         val finishedResume = if (updated != null && openNow != null && (openNow.url in chapterUrls || state.value.placeOffer is PlaceOfferView.Finished)) {
@@ -2968,9 +3024,12 @@ class ReaderModel(
         publishUpdateResults(null)
     }
 
-    fun markUpdatesRead(ids: List<Long>, read: Boolean) = background("Could not update read state") {
-        markChapters(clientState().updates.filter { it.id in ids }.map { it.key }, read)
-        publishUpdateResults(null)
+    fun markUpdatesRead(ids: List<Long>, read: Boolean) {
+        val tap = library.markTap()
+        background("Could not update read state") {
+            markChapters(clientState().updates.filter { it.id in ids }.map { it.key }, read, tap = tap)
+            publishUpdateResults(null)
+        }
     }
 
     fun downloadUpdates(ids: List<Long>) = operate {
@@ -3340,14 +3399,14 @@ class ReaderModel(
     }
 
     /** Android's library "Mark as read/unread": every readable chapter of each novel. */
-    fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = operate {
+    fun bulkMarkBooksRead(keys: List<NovelKey>, read: Boolean) = markAction { tap ->
         keys.forEach(::requireVisible)
         val books = keys.distinct().mapNotNull(library::book)
         // Locked chapters cannot be read; unread still clears a read mark they carry.
         val asked = books.flatMap { book -> book.chapters.filter { !read || !it.locked }.map { ChapterKey(book.key, it.url) } }
         // Chapters already in the target state are left alone here.
         val already = books.associate { it.key to it.readChapters }
-        markChapters(asked.filter { (it.url in already.getValue(it.novel)) != read }, read, asked = asked)
+        markChapters(asked.filter { (it.url in already.getValue(it.novel)) != read }, read, asked = asked, tap = tap)
         val activeBook = state.value.book?.let { library.book(it.key) }
         mutable.update { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }
@@ -3856,7 +3915,7 @@ class ReaderModel(
     ): RestoreTarget {
         val places = TextPlaces.of(pages)
         val seq = restoreSeq.incrementAndGet()
-        if (forcedPlace != null) {
+        if (forcedPlace != null && !startsOver(forcedPlace)) {
             val top = places.topFor(forcedPlace) ?: TopOfPage.Start
             return RestoreTarget(top, forcedPlace.coerceIn(0.0, 1.0), seq)
         }
@@ -3866,14 +3925,14 @@ class ReaderModel(
         val hasPartialStoredPlace = rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace > 0.0 && rawStoredPlace < 1.0
         val vp = checkpoint.restore.viewport
         if (resetToStart ||
-            (!read && rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace >= 1.0) ||
-            (!read && !hasPartialStoredPlace && vp.end)
+            (rawStoredPlace != null && startsOver(rawStoredPlace)) ||
+            (!hasPartialStoredPlace && vp.end)
         ) {
             return RestoreTarget(TopOfPage.Start, 0.0, seq)
         }
         // Ignore a stale `end` checkpoint when an unread chapter now has partial progress (e.g. marked unread
         // and read to 42% on another device): fall through to restore the synced partial place instead.
-        if (checkpoint.restore.logical is AnchorResolution.Exact && (read || !vp.end)) {
+        if (checkpoint.restore.logical is AnchorResolution.Exact && !vp.end) {
             val fromPlace = effectiveStored?.let { places.topFor(it) }
             val top = when {
                 fromPlace is TopOfPage.Text && fromPlace.ordinal == vp.index -> fromPlace
@@ -3935,14 +3994,13 @@ class ReaderModel(
         check(hasReadableContent(pages)) { "The chapter has no readable content" }
         val projection = ReadingProjection.create(key, pages, pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
         val legacyBook = library.book(book.key)
-        val readAtOpen = chapter.url in (legacyBook?.readChapters ?: book.readChapters)
         val rawStoredPlace = legacyBook?.portableProgress?.get(chapter.url)?.fraction
         val hasPartialStoredPlace = rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace > 0.0 && rawStoredPlace < 1.0
-        val resetUnreadFinished = resetToStart || (!readAtOpen && rawStoredPlace != null && rawStoredPlace.isFinite() && rawStoredPlace >= 1.0)
+        val resetUnreadFinished = resetToStart || (rawStoredPlace != null && startsOver(rawStoredPlace))
         val legacy = if (resetUnreadFinished) null else legacyBook?.resumeViewport(chapter.url, pages)
         val observation = loaded.storageObservation.takeUnless { privateOpen || !state.value.historyRecording }
         val checkpoint = checkpoints.open(projection, observation, legacy)
-        val effectiveResetToStart = resetUnreadFinished || (!readAtOpen && !hasPartialStoredPlace && checkpoint.restore.viewport.end)
+        val effectiveResetToStart = resetUnreadFinished || (!hasPartialStoredPlace && checkpoint.restore.viewport.end)
         val restoreTarget = computeRestoreTarget(legacyBook, chapter, pages, checkpoint, forcedPlace, resetToStart = effectiveResetToStart)
         val restoredFromSyncedFraction = effectiveResetToStart || forcedPlace != null || (checkpoint.restore.logical == null &&
             legacyBook?.position?.takeIf { it.chapterUrl == chapter.url && !it.portableFallback } == null &&

@@ -131,6 +131,10 @@ internal class DesktopDatabase(
                     connection.execute("ALTER TABLE opened_history ADD COLUMN known_read INTEGER")
                 }
                 if (oldVersion < 24L) {
+                    SyncSchema.upgrade(JdbcSyncSql(connection))
+                    connection.execute("""INSERT OR IGNORE INTO settings(name,value)
+                        SELECT 'extension_sync','ask' WHERE EXISTS (SELECT 1 FROM sync_state)
+                        OR EXISTS (SELECT 1 FROM settings WHERE name='last_synced_account')""")
                     DesktopSyncSchema.create(connection)
                     // Only books already known to this account. Never seed an independent local draft.
                     connection.execute("""INSERT OR IGNORE INTO sync_reentry(source_id, novel_url, repair)

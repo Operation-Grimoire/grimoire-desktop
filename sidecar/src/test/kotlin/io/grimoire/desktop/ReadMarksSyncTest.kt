@@ -320,7 +320,7 @@ class ReadMarksSyncTest {
         b.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), later)
         for (at in listOf(later - 1, later, later + 1)) {
             service.insert(SyncRecord.ChapterState(resume.chapterId, resume.novelId, fourth.url, false,
-                progress = ChapterProgress(0.0), seq = 0L, hlc = Hlc(at, 0, "dev_phone")))
+                progress = null, seq = 0L, hlc = Hlc(at, 0, "dev_phone")))
             b.sync()
             val book = b.library.book(fourth.novel)!!
             assertEquals(if (at > later) "/c/1" else fourth.url, book.continueChapter()!!.url)

@@ -64,7 +64,9 @@ internal class LibraryAccount(private val sql: SyncSql) {
             "SELECT COUNT(*), COALESCE(SUM(source_id = $ANDROID_LOCAL_SOURCE_ID), 0) FROM books WHERE favorite = 1",
         ) { it.long(0)!!.toInt() to it.long(1)!!.toInt() }.single()
         // Shelves are synced too, so a library that has only those is not empty.
-        val empty = novels == 0 && sql.query("SELECT COUNT(*) FROM categories") { it.long(0) }.single() == 0L
+        val empty = novels == 0 && sql.query("""SELECT 1 WHERE EXISTS(SELECT 1 FROM categories)
+            OR EXISTS(SELECT 1 FROM extension_repositories WHERE builtin=0)
+            OR EXISTS(SELECT 1 FROM installed_extensions)""") { true }.isEmpty()
         return if (last != null && needsAccountChoice(empty, last, accountId)) AccountSwitch(last, accountId, novels, imported) else null
     }
 
@@ -74,7 +76,7 @@ internal class LibraryAccount(private val sql: SyncSql) {
      */
     suspend fun claim(accountId: String) {
         val syncing = syncing()
-        if (syncing != null && syncing != accountId) leave()
+        if ((syncing ?: lastSynced())?.let { it != accountId } == true) leave()
         sql.execute(
             "INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
             listOf(LAST_SYNCED, accountId),
@@ -88,6 +90,9 @@ internal class LibraryAccount(private val sql: SyncSql) {
     suspend fun leave() {
         val last = lastSynced()
         DesktopLibraryMirror().uninstall(sql)
+        sql.execute("DELETE FROM local_extension_dismissals")
+        sql.execute("DELETE FROM extension_sibling_probes")
+        sql.execute("DELETE FROM settings WHERE name IN ('extension_sync','extension_replace','sync_endpoint')")
         sql.execute("DELETE FROM sync_history")
         sql.execute("DELETE FROM sync_reentry")
         sql.execute("DELETE FROM sync_retractions")
@@ -103,8 +108,8 @@ internal class LibraryAccount(private val sql: SyncSql) {
         sql.execute("DELETE FROM kept_places")
         // Clear adopted-resume provenance so a subsequent sign-in never confuses it with a new account.
         sql.execute(
-            "UPDATE books SET metadata = json_remove(metadata, '$.resumeAdopted') " +
-                "WHERE json_extract(metadata, '$.resumeAdopted') = 1",
+            "UPDATE books SET metadata = json_remove(metadata, '$.resumeAdopted', '$.resumeServiceAt') " +
+                "WHERE json_extract(metadata, '$.resumeAdopted') = 1 OR json_extract(metadata, '$.resumeServiceAt') IS NOT NULL",
         )
     }
 
@@ -122,6 +127,7 @@ internal class LibraryAccount(private val sql: SyncSql) {
         sql.execute("DELETE FROM categories")
         sql.execute("DELETE FROM opened_history")
         claim(accountId)
+        sql.execute("INSERT OR REPLACE INTO settings VALUES('extension_replace','1')")
     }
 
     private companion object {

@@ -167,7 +167,7 @@ class ReadingProgressSyncTest {
         a.scroll(key, "/c/1", 0.009)
         assertNull(a.library.chapterProgress(ChapterKey(key, "/c/1")))
         assertNull(a.library.localChange())
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
         assertTrue(service.pushed.isEmpty())
 
         // Multiple meaningful scrolls coalesce into ONE note and ONE PutChapterState mutation.
@@ -191,7 +191,7 @@ class ReadingProgressSyncTest {
         service.pushed.clear()
         a.scroll(key, "/c/1", 0.555)
         assertNull(a.library.localChange())
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
         assertTrue(service.pushed.isEmpty())
 
         // Reaching exact bottom (1.0) pushes even from 0.98, and combines cleanly with read state.
@@ -244,7 +244,7 @@ class ReadingProgressSyncTest {
         assertNull(a.library.book(key)!!.portableProgress["/c/2"])
         assertNull(a.library.chapterProgress(ChapterKey(key, "/c/2")))
         assertNull(a.library.localChange())
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
         assertTrue(service.pushed.isEmpty())
 
         // Turning incognito OFF allows subsequent reading to sync cleanly.
@@ -445,7 +445,7 @@ class ReadingProgressSyncTest {
 
         // Subsequent sync sends nothing redundant.
         service.pushed.clear()
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
         assertTrue(service.pushed.isEmpty())
 
         // Later, another device reads a NEW chapter (/c/4) that Desktop hasn't listed yet.
@@ -636,7 +636,7 @@ class ReadingProgressSyncTest {
         assertEquals(chapterId(key, "/new/21"), resume.chapterId)
         assertTrue(resume.hlc > resumedAt)
         service.pushed.clear()
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
         assertTrue(service.pushed.isEmpty())
 
         // A computer that adds the novel now lists only the new URLs, and shows what was read once.
@@ -794,7 +794,8 @@ class ReadingProgressSyncTest {
             assertEquals(setOf(two), restored.readChapters)
             assertEquals(hourAgo, restored.firstReadAt[two])
             assertEquals(two, restored.resumeChapterUrl)
-            assertEquals(stamp.wallMillis, restored.lastReadAt)
+            assertEquals(a.library.openedHistory().first().openedAtMillis, restored.lastReadAt)
+            assertEquals(stamp.wallMillis, restored.resumeServiceAt)
             assertEquals(two, a.library.openedHistory().first().chapter.key.url)
             a.sync()
             if (i == 2) assertTrue(service.pushed.isEmpty()) else {
@@ -804,7 +805,7 @@ class ReadingProgressSyncTest {
                 assertNull(add.category)
                 assertNull(add.overrides)
             }
-            assertEquals(SyncReport(), a.sync())
+            assertEquals(SyncReport(completedPull = true), a.sync())
             assertEquals(0L, a.rows.long("SELECT COUNT(*) FROM sync_outbox"))
         }
     }
@@ -893,12 +894,59 @@ class ReadingProgressSyncTest {
         }
     }
 
+    @Test fun serviceTimeOrdersTwoPhonePositionsDespiteChangedSkew() = runBlocking {
+        val peer = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        peer.saveChapters(key, 1..3)
+        peer.sync()
+        suspend fun receive(chapter: Int, at: Long, skew: Long) {
+            peer.store.transaction {
+                saveState(state()!!.copy(serverTime = hourAgo, wallAtServerTime = hourAgo + skew))
+                put(phoneOpen(key, "/c/$chapter", at).copy(seq = 100L + chapter), 1)
+            }
+        }
+        receive(2, hourAgo, 10_000)
+        receive(3, hourAgo + 100, -10_000)
+        val book = peer.library.book(key)!!
+        assertEquals("/c/3", book.resumeChapterUrl)
+        assertEquals(hourAgo + 100, book.resumeServiceAt)
+        assertEquals(hourAgo - 9900, book.lastReadAt)
+        assertEquals(book.lastReadAt, peer.library.openedHistory().single().openedAtMillis)
+    }
+
+    @Test fun returningBookWaitsForTheLastPageBeforeRecoveringMissingLocalMarks() = runBlocking {
+        val peer = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        peer.saveChapters(key, 1..2)
+        peer.sync()
+        peer.library.favorite(key, false)
+        peer.sync()
+        peer.library.markChapters(listOf(ChapterKey(key, "/c/1"), ChapterKey(key, "/c/2")), true, hourAgo)
+        val book = peer.confirmedNovel(key).copy(inLibrary = true, membershipRevision = 3)
+        peer.store.transaction {
+            saveState(state()!!.copy(scanDirty = true))
+            put(book, 1)
+        }
+        assertTrue(peer.store.transaction { queued(0, 10) }.isEmpty())
+        assertEquals(2, peer.library.book(key)!!.readChapters.size)
+        peer.store.transaction {
+            put(place(key, "/c/2", 0.42, Hlc(hourAgo + 1000, 0, "dev_phone")), 1)
+            saveState(state()!!.copy(scanDirty = false))
+            pulled()
+        }
+        val recovered = peer.store.transaction { queued(0, 10) }.map { it.edit }.filterIsInstance<SyncEdit.PutChapterState>()
+        assertEquals(listOf("/c/1"), recovered.map { it.chapterUrl })
+        assertEquals(setOf("/c/1"), peer.library.book(key)!!.readChapters)
+    }
+
     @Test fun phoneHistoryIsOneReversibleOverlayAndNeverALocalOpen() = runBlocking {
         val a = DesktopPeer(FakeSyncService())
         val key = novelKey()
         a.saveChapters(key, 1..3)
         a.open(key, "/c/1", hourAgo)
         a.sync()
+        // The assertions below intentionally distinguish timestamps just 1 ms apart.
+        a.rows.exec("UPDATE sync_state SET wallAtServerTime=serverTime")
         val original = a.library.openedHistory().single()
         val known = a.rows.long("SELECT known_read FROM opened_history")
         fun history() = a.library.openedHistory()

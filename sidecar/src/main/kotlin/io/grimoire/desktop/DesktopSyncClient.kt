@@ -33,7 +33,7 @@ import kotlin.coroutines.resumeWithException
 /** Sync for one signed-in account: the library and its mirror, the engine, and the service over HTTP. */
 internal class DesktopSyncClient(
     library: LocalLibrary,
-    session: SyncSession,
+    private val session: SyncSession,
     device: SyncDevice,
     /** False in offline mode: then nothing is sent, and no token is asked for. */
     online: () -> Boolean,
@@ -50,6 +50,7 @@ internal class DesktopSyncClient(
     open: () -> ChapterKey? = { null },
     /** Display name of a non-local source by 64-bit source id, for [NovelSnapshot.sourceName]. */
     sourceName: (Long) -> String? = { null },
+    private val extensions: DesktopExtensionSync? = null,
 ) : SyncClient {
     private val accountId = session.accountId
     private val connection = CloudConnection(session, online)
@@ -58,13 +59,24 @@ internal class DesktopSyncClient(
         clock = clock, anchor = { engine.monotonicAnchor }, open = open, sourceName = sourceName,
     )
     private val store = SqlSyncStore(database, mirror)
-    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock)
-    private val locker = ObservingBookLocker(connection.session, connection, files)
+    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock,
+        extensionsEnabled = { extensions?.active?.session === session && extensions.active?.enabled == true })
+    private val locker = io.grimoire.reading.sync.HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
 
     /** The account behind this sync, over the same connection. */
     val account = DesktopAccountClient(connection, device) { database.transaction { LibraryAccount(it).deviceId(accountId) } }
+
+    override suspend fun start() {
+        extensions?.bind(session, engine)
+    }
+
+    override suspend fun stop() {
+        extensions?.unbind(engine)
+    }
+
+    private suspend fun completed(report: SyncReport) = extensions?.afterPull(engine, report) ?: report
 
     private suspend fun ensurePrepared() {
         preparing.withLock {
@@ -98,7 +110,12 @@ internal class DesktopSyncClient(
      */
     override suspend fun sync(): SyncReport {
         ensurePrepared()
-        return syncWithBookFiles(engine, accountId, books, locker)
+        return try {
+            completed(syncWithBookFiles(engine, accountId, books, locker))
+        } catch (failure: SyncRemoteException) {
+            failure.report?.let { completed(it) }
+            throw failure
+        }
     }
 
     /**
@@ -109,7 +126,7 @@ internal class DesktopSyncClient(
         if (!prepared) return null
         val report = engine.fetch() ?: return null
         books?.let { applyPulledBookFiles(it, report, accountId, locker) }
-        return report
+        return completed(report)
     }
 
     override suspend fun deviceId(): String? = database.transaction { LibraryAccount(it).deviceId(accountId) }
@@ -185,12 +202,17 @@ internal suspend fun syncWithBookFiles(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        if (failure is SyncRemoteException) failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
+        if (failure is SyncRemoteException) {
+            if (failure.failure == io.grimoire.reading.sync.RemoteFailure.SIGNED_OUT ||
+                failure.failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED) throw failure
+            failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
+        }
         bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
         return report.copy(unsent = true)
     }
     applyPulledBookFiles(books, kept, account, locker)
-    return SyncReport(
+    return kept.copy(
+        completedPull = report.completedPull || kept.completedPull,
         pushed = report.pushed + kept.pushed,
         pulled = report.pulled + kept.pulled,
         rejected = report.rejected + kept.rejected,

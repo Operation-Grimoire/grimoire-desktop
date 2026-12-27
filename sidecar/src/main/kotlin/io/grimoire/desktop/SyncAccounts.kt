@@ -21,6 +21,9 @@ internal interface SyncAccounts : SyncSessionProvider {
 
     override suspend fun current(): SyncSession? = session.value
 
+    /** A saved outbox can only follow the same service, including its authenticated cell discovery. */
+    fun continuesEndpoint(current: SyncSession, previous: String): Boolean = current.endpoint == previous
+
     /**
      * The session of [accountId] is over: the user signed out, or the account is being deleted.
      * Sync has already let go of it. An implementation forgets what it stored of the session and sets

@@ -22,7 +22,6 @@ import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
-import io.grimoire.reading.sync.SyncTransport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -114,56 +113,11 @@ internal class OnlineBookFileTransport(
     }
 }
 
-/** Extracts whether a `GET /v1/account` payload reports an active trial (`billingStatus == "trialing"`). */
-internal fun parseAccountTrial(body: String): Boolean = runCatching {
-    val account = JSONObject(body).optJSONObject("account") ?: return false
-    account.optString("billingStatus").equals("trialing", ignoreCase = true)
-}.getOrDefault(false)
-
-private fun isAccountPath(url: String): Boolean = runCatching {
-    URI(url).path?.trimEnd('/') == "/v1/account"
-}.getOrDefault(false)
-
-/**
- * Wraps [HttpBookLocker] and observes `GET /v1/account` responses on the same transport so Desktop
- * knows whether the account is on a trial without adding any extra network request.
- */
-internal class ObservingBookLocker(
-    session: SyncSession,
-    transport: SyncTransport,
-    files: BookFileTransport,
-) : BookLockerRemote {
-    @Volatile var trial: Boolean? = null
-        private set
-
-    private val observing = SyncTransport { request ->
-        transport.send(request).also { response ->
-            if (request.method.equals("GET", ignoreCase = true) && response.status in 200..299 && isAccountPath(request.url)) {
-                trial = parseAccountTrial(response.body)
-            }
-        }
-    }
-
-    private val delegate = HttpBookLocker(session, observing, files)
-
-    override suspend fun status(): BookLockerStatus = delegate.status()
-
-    override suspend fun prepareUpload(file: NovelFile) = delegate.prepareUpload(file)
-
-    override suspend fun upload(file: NovelFile, open: () -> InputStream) = delegate.upload(file, open)
-
-    override suspend fun prepareDownload(novelId: String) = delegate.prepareDownload(novelId)
-
-    override suspend fun download(novelId: String, target: File, expected: NovelFile?) =
-        delegate.download(novelId, target, expected)
-
-    override suspend fun deleteFile(novelId: String) = delegate.deleteFile(novelId)
-}
 
 /** The Book Locker over HTTP, on a [CloudConnection] of its own for each request. */
 internal fun httpBookLockers(online: () -> Boolean, files: BookFileTransport = OnlineBookFileTransport(online)) = object : BookLockers {
     override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T =
-        CloudConnection(session, online).use { connection -> block(ObservingBookLocker(connection.session, connection, files)) }
+        CloudConnection(session, online).use { connection -> block(HttpBookLocker(connection.session, connection, files)) }
 }
 
 /**
@@ -425,7 +379,7 @@ internal class DesktopBookLocker(
         locker.status().also {
             lastFilesFingerprint = currentFingerprint
             statusDirty = false
-            val trial = (locker as? ObservingBookLocker)?.trial ?: false
+            val trial = it.trial
             remember(account, it, trial)
         }
     } catch (cancelled: CancellationException) {

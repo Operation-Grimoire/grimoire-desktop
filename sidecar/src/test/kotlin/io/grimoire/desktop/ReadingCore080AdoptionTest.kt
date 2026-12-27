@@ -591,7 +591,7 @@ class ReadingCore080AdoptionTest {
         b.sync()
         a.sync()
         assertNull(a.library.syncedSourceName(key2))
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
         now.addAndGet(1_000)
         a.library.updateBookMetadata(key2) { it.copy(userRating = 8) }
         a.sync()
@@ -601,14 +601,14 @@ class ReadingCore080AdoptionTest {
         // Device C has a different label ("RoyalRoad"): editing never overwrites "Royal Road" or ping-pongs.
         c.sync()
         assertEquals("Royal Road", c.library.syncedSourceName(key1))
-        assertEquals(SyncReport(), c.sync())
+        assertEquals(SyncReport(completedPull = true), c.sync())
         now.addAndGet(1_000)
         c.library.updateBookMetadata(key1) { it.copy(userRating = 9) }
         c.sync()
         a.sync()
         assertEquals("Royal Road", a.library.syncedSourceName(key1))
-        assertEquals(SyncReport(), c.sync())
-        assertEquals(SyncReport(), a.sync())
+        assertEquals(SyncReport(completedPull = true), c.sync())
+        assertEquals(SyncReport(completedPull = true), a.sync())
     }
 
     @Test fun signOutClearsResumeAdoptedFlag() = runBlocking {

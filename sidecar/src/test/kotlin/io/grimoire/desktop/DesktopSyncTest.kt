@@ -168,8 +168,8 @@ class DesktopSyncTest {
         val install = Install()
         val key = install.rows.save(Book(1, chapters = listOf(1)))
         install.rows.exec(
-            """INSERT INTO sync_history(source_id,novel_url,chapter_url,opened_at,seq,previous_last_read)
-               VALUES(?,?,'/c/1',1000,7,0)""", key.sourceId, key.url,
+            """INSERT INTO sync_history(source_id,novel_url,chapter_url,opened_at,seq,service_at,previous_last_read)
+               VALUES(?,?,'/c/1',1000,7,1000,0)""", key.sourceId, key.url,
         )
         install.running {
             install.model.showHistory()

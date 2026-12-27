@@ -119,6 +119,9 @@ data class SavedBook(
     val portableProgress: Map<String, PortableChapterProgress> = emptyMap(),
     /** Keep an older, genuine History entry from becoming Continue again after Mark unread. */
     val unreadResetAt: Long? = null,
+    /** Derived from account records on read, never persisted as a local tap. */
+    val markedUnreadAt: Long? = null,
+    val resumeServiceAt: Long? = null,
 ) {
     /** Effective novel metadata with user overrides winning over source fields. */
     fun effectiveNovel(): Novel = novel.copy(
@@ -193,12 +196,13 @@ internal fun SavedBook.continueChapter(): Chapter? {
         )
     }
     val openedAt = (resumeOpenedAt ?: lastReadAt).takeIf { it > 0L }
-    return ContinueRule.select(states, lastOpened, openedAt)?.let(sorted::get)
+    return ContinueRule.select(states, lastOpened, openedAt, markedUnreadAt = markedUnreadAt ?: unreadResetAt)?.let(sorted::get)
 }
 
 /** Whether any chapter was ever opened or read, here or on a synced device: [resumeChapter] also names one before that. */
 internal fun SavedBook.isStarted(): Boolean =
-    readChapters.isNotEmpty() || position != null || resumeChapterUrl != null ||
+    readChapters.isNotEmpty() || ((position != null || resumeChapterUrl != null) &&
+        (markedUnreadAt ?: unreadResetAt ?: 0L) <= (resumeOpenedAt ?: lastReadAt)) ||
         portableProgress.any { (url, p) -> effectivePlace(url in readChapters, p.fraction) > 0.0 }
 
 /** Desktop facade; SQL owns committed state, pending positions stay off the UI's disk path. */
@@ -240,7 +244,19 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val firstReadAt = states.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
         val marks = db.incognitoReadMarks(key).filterKeys { url -> url in readChapters }
         return readBookRow(row, downloaded).let {
-            it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters,
+            val sql = JdbcSyncSql(db)
+            val unread = if (it.favorite && readChapters.isEmpty() && it.resumeChapterUrl != null) {
+                DesktopLibraryMirror.syncNovelId(key)?.let { id ->
+                    io.grimoire.reading.sync.SyncRecords(sql).lastUnreadAt(id)?.let(sql::deviceTime)?.takeIf { at ->
+                        db.query("SELECT MAX(opened_at) FROM opened_history WHERE source_id=? AND novel_url=?",
+                            key.sourceId, key.url) { r -> r.getLong(1) }.single() < at
+                    }
+                }
+            } else null
+            val reset = unread != null && unread > (it.resumeOpenedAt ?: it.lastReadAt) &&
+                it.portableProgress.values.none { progress -> effectivePlace(false, progress.fraction) > 0.0 }
+            it.copy(position = pendingPositions[key] ?: it.position.takeUnless { reset }, readChapters = readChapters,
+                markedUnreadAt = listOfNotNull(unread, it.unreadResetAt).maxOrNull(),
                 incognitoRead = marks.keys.toHashSet(), incognitoMarks = marks.mapValues { (_, m) -> m.firstReadAt }, firstReadAt = firstReadAt)
         }
     }
@@ -385,6 +401,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             resumeChapterUrl = old?.resumeChapterUrl,
             resumeOpenedAt = old?.resumeOpenedAt,
             resumeAdopted = old?.resumeAdopted ?: false,
+            resumeServiceAt = old?.resumeServiceAt,
             unreadResetAt = old?.unreadResetAt,
             categoryId = old?.categoryId,
             lastReadAt = old?.lastReadAt ?: 0L,
@@ -1479,6 +1496,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             position = position,
             resumeChapterUrl = resume,
             resumeOpenedAt = if (incomingIsNewer) entry.lastReadAt.takeIf { it > 0L } else old?.resumeOpenedAt,
+            resumeServiceAt = if (incomingIsNewer) null else old?.resumeServiceAt,
             resumeAdopted = if (incomingIsNewer) false else (old?.resumeAdopted ?: false),
             categoryId = targetCategory,
             lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
@@ -1625,7 +1643,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         require(eligibility(key) == null) { "Chapter is unavailable or locked" }
         val current = requireNotNull(book(key.novel))
         val now = System.currentTimeMillis()
-        val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = now, resumeOpenedAt = now, resumeAdopted = false)
+        val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = now, resumeOpenedAt = now, resumeAdopted = false, resumeServiceAt = null)
         db.putBook(updated)
         requireNotNull(book(key.novel))
     }
@@ -1946,13 +1964,20 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * device made before now and sends later does not undo it.
      */
     @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
-        asked: Collection<ChapterKey> = chapters, beforeCommit: () -> Unit = {}) {
+        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null, beforeCommit: () -> Unit = {}) {
         if (closed || chapters.isEmpty() && asked.isEmpty()) return
         // Make a pending scroll part of the decision, so a later autosave cannot undo the reset.
         if (!read && asked.any { it.novel in pendingPositions }) flush()
         write(beforeCommit) {
+            val captured = mutableSetOf<NovelKey>()
+            val before = db.query("SELECT COALESCE(MAX(id),0) FROM sync_changes") { it.getLong(1) }.single()
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
-                val listed = book(novel)?.takeIf { it.favorite }?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
+                val original = book(novel)?.takeIf { it.favorite } ?: return@forEach
+                if (db.queueMarks(original, keys, read, tap ?: markTap(now))) {
+                    captured += novel
+                    return@forEach
+                }
+                val listed = original.chapters.mapTo(HashSet()) { it.url }
                 keys.filter { it.url in listed }.forEach { key ->
                     db.execute("INSERT OR REPLACE INTO sync_read_requests VALUES(?,?,?,?,?)",
                         novel.sourceId, novel.url, key.url, if (read) 1 else 0, now)
@@ -2002,7 +2027,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 val resume = book.resumeChapterUrl ?: book.position?.chapterUrl
                 if (all) {
                     // A deliberate restart may have no changed flags or fractions to notify peers.
-                    if (resume != null && resume in urls) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume), now)
+                    if (key !in captured && resume != null && resume in urls) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume), now)
                     // A completed fraction is effectively zero after marking unread.
                     db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0",
                         key.sourceId, key.url)
@@ -2013,11 +2038,14 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.execute("DELETE FROM sync_held_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
                 }
                 db.putBook(book.copy(
-                    resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, position = null,
+                    resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, resumeServiceAt = null, position = null,
                     unreadResetAt = if (resume != null) now else book.unreadResetAt,
                     portableProgress = if (all) emptyMap() else book.portableProgress,
                 ))
             }
+            // Only the read triggers from this command are redundant. Preserve separate progress and label notes.
+            for (key in captured) db.execute("""DELETE FROM sync_changes WHERE id>? AND source_id=? AND novel_url=?
+                AND kind='chapter' AND field='read'""", before, key.sourceId, key.url)
         }
     }
 
@@ -2066,6 +2094,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     resumeOpenedAt = if (carriedResume != null) {
                         from.resumeOpenedAt ?: from.lastReadAt.takeIf { it > 0L }
                     } else stored.resumeOpenedAt,
+                    resumeServiceAt = if (carriedResume != null) from.resumeServiceAt else stored.resumeServiceAt,
                     resumeAdopted = if (carriedResume != null) from.resumeAdopted else stored.resumeAdopted,
                 )
             }
@@ -2636,7 +2665,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     checkpointState(chapter)?.takeIf { it.anchor != null }?.let {
                         putCheckpoint(it.copy(sequence = 0L, anchor = null))
                     }
-                    book.copy(resumeChapterUrl = chapter.url, resumeOpenedAt = now, lastReadAt = now, resumeAdopted = false)
+                    book.copy(resumeChapterUrl = chapter.url, resumeOpenedAt = now, lastReadAt = now, resumeAdopted = false, resumeServiceAt = null)
                 } else book
                 val updated = if (progress == null) resumed else resumed.copy(
                     portableProgress = resumed.portableProgress + (chapter.url to progress))

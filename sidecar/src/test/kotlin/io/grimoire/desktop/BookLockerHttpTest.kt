@@ -324,11 +324,6 @@ class BookLockerHttpTest {
     }
 
     @Test fun observingBookLockerTracksTrialBillingStatusWithoutExtraRequests() {
-        assertTrue(parseAccountTrial("""{"account":{"billingStatus":"trialing"}}"""))
-        assertTrue(parseAccountTrial("""{"account":{"billingStatus":"TRIALING"}}"""))
-        assertFalse(parseAccountTrial("""{"account":{"billingStatus":"active"}}"""))
-        assertFalse(parseAccountTrial("""{"account":{"status":"active"}}"""))
-        assertFalse(parseAccountTrial("not-json"))
 
         var billingStatus: String? = "trialing"
         server.dispatcher = object : Dispatcher() {
@@ -352,7 +347,7 @@ class BookLockerHttpTest {
             }
         }
 
-        val observingLocker = ObservingBookLocker(session, OkHttpSyncTransport(http), OnlineBookFileTransport({ true }, JdkBookFileTransport()))
+        val observingLocker = io.grimoire.reading.sync.HttpBookLocker(session, OkHttpSyncTransport(http), OnlineBookFileTransport({ true }, JdkBookFileTransport()))
         val observingBooks = DesktopBookLocker(database, library, object : BookLockers {
             override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T = block(observingLocker)
         }, session = { session })

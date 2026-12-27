@@ -41,6 +41,11 @@ internal class DesktopSync(
     private val device = syncDevice(appVersion)
     private val link = NudgeLink()
     private val database = DesktopSyncDatabase(library)
+    val extensions = DesktopExtensionSync(library, model, accounts)
+    suspend fun setExtensions(enabled: Boolean, answering: Boolean) {
+        extensions.switch(enabled, answering)
+        if (enabled) scheduler.nudged()
+    }
 
     /** Imported books' files in the Book Locker: uploaded after each sync, downloaded and deleted when asked. */
     val books: DesktopBookLocker = DesktopBookLocker(
@@ -57,12 +62,12 @@ internal class DesktopSync(
                 library, session, device, networkEnabled::get,
                 books = books,
                 open = { openChapter(model.state.value) },
-                sourceName = model::resolveSourceName,
+                sourceName = model::resolveSourceName, extensions = extensions,
             )
         },
         online = model.state.map { !it.offline }.distinctUntilChanged(),
-        writes = library.writes,
-        waiting = { withContext(Dispatchers.IO) { library.localChange() } },
+        writes = kotlinx.coroutines.flow.combine(library.writes, extensions.revision) { a, b -> a + b },
+        waiting = { withContext(Dispatchers.IO) { library.localChange() } ?: LocalChange.EDIT.takeIf { extensions.actionable() } },
         publish = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
         deleting = { session -> leave(session) },
         times = times,
@@ -116,7 +121,7 @@ internal class DesktopSync(
             val resume = io.grimoire.reading.sync.SyncRecords(sql).resume(novelId) ?: return@transaction null
             if (resume.hlc.deviceId == here) return@transaction null
             val url = DesktopLibraryMirror.resolveResumeUrl(sql, key, resume) ?: return@transaction null
-            url to resume.hlc.wallMillis
+            url to sql.deviceTime(resume.hlc.wallMillis)
         }
     }
 
@@ -124,8 +129,12 @@ internal class DesktopSync(
     val liveUpdatesOff: Flow<Boolean> = link.off()
 
     init {
+        model.extensions?.sync = extensions
         // A PIN set or removed here goes at once.
-        model.hiddenLock.requestSync = scheduler::syncNow
+        model.hiddenLock.requestSync = {
+            extensions.active?.engine?.signalLibraryWork()
+            scheduler.nudged()
+        }
         model.syncHook = object : ReaderSyncHook {
             override val canFetch: Boolean get() = this@DesktopSync.canFetch
             override val sinceFetch: Long? get() = this@DesktopSync.sinceFetch
@@ -141,6 +150,15 @@ internal class DesktopSync(
         releaseHeldPlaces(openChapter(model.state.value))
         // At the start and after every sync that went through, a nudged one too: the PIN here and the account's
         // lock are brought in line, and another device's newer lock locks the hidden shelves at once.
+        launch {
+            library.writes.collect {
+                if (library.localChange() != null) extensions.active?.engine?.signalLibraryWork()
+            }
+        }
+        launch {
+            model.state.map { it.hiddenShelvesUnlocked to it.hiddenShelfPinConfigured }
+                .distinctUntilChanged().collect { extensions.changed(true) }
+        }
         launch { scheduler.synced.collect { reconcileHiddenLock() } }
         nudges?.let {
             launch { it.run() }

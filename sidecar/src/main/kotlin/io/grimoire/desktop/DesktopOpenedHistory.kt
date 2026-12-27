@@ -39,37 +39,41 @@ internal class DesktopOpenedHistoryDao(private val library: LocalLibrary) : Open
 
 /** Remote opens have negative UI ids. Replacing one allocates a new id, so a stale click
  * cannot dismiss a newer resume. Replaying the same version preserves its dismissal. */
+internal fun SyncSql.deviceTime(serviceTime: Long): Long =
+    serviceTime + (query("SELECT wallAtServerTime - serverTime FROM sync_state WHERE id=1") { it.long(0) }.firstOrNull() ?: 0L)
+
 internal object SyncedHistory {
     fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume) {
         if (sql.query("SELECT 1 FROM settings WHERE name='record_opened_history' AND value='0'") { true }.isNotEmpty()) return
         val device = sql.query("SELECT deviceId FROM sync_state WHERE id=1") { it.text(0) }.firstOrNull() ?: return
         val args = listOf(key.sourceId, key.url)
+        val openedAt = sql.deviceTime(resume.hlc.wallMillis)
         // ResumeRule can adopt Continue over a real local open. Replaying that decision
         // after a restart or leaving Incognito must still leave the local History alone.
         if (sql.query(
             """SELECT 1 FROM books WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeAdopted')=1
                AND json_extract(metadata,'$.resumeChapterUrl')=? AND json_extract(metadata,'$.resumeOpenedAt')=?""",
-            args + listOf(url, resume.hlc.wallMillis),
+            args + listOf(url, openedAt),
         ) { true }.isNotEmpty()) return
         val latest = sql.query(
             "SELECT opened_at FROM opened_history WHERE source_id=? AND novel_url=? ORDER BY opened_at DESC,id DESC LIMIT 1",
             args,
         ) { it.long(0)!! }.firstOrNull()
-        if (device == resume.hlc.deviceId || (latest != null && latest > resume.hlc.wallMillis)) {
+        if (device == resume.hlc.deviceId || (latest != null && latest > openedAt)) {
             remove(sql, key)
             return
         }
         // A restore may replace this version with an older one. Withdraw only our previous
         // contribution before the normal Continue writer takes the new timestamp.
-        val version = listOf(url, resume.hlc.wallMillis, resume.seq)
+        val version = listOf(url, openedAt, resume.seq, resume.hlc.wallMillis)
         val previous = sql.query(
-            "SELECT chapter_url,opened_at,seq FROM sync_history WHERE source_id=? AND novel_url=?", args,
+            "SELECT chapter_url,service_at,seq FROM sync_history WHERE source_id=? AND novel_url=?", args,
         ) { listOf(it.text(0), it.long(1), it.long(2)) }.firstOrNull()
-        if (previous == version) return
+        if (previous == listOf(url, resume.hlc.wallMillis, resume.seq)) return
         if (previous != null) remove(sql, key)
         sql.execute(
-            """INSERT INTO sync_history(source_id,novel_url,chapter_url,opened_at,seq,previous_last_read)
-               SELECT source_id,novel_url,?,?,?,COALESCE(json_extract(metadata,'$.lastReadAt'),0)
+            """INSERT INTO sync_history(source_id,novel_url,chapter_url,opened_at,seq,service_at,previous_last_read)
+               SELECT source_id,novel_url,?,?,?,?,COALESCE(json_extract(metadata,'$.lastReadAt'),0)
                FROM books WHERE source_id=? AND novel_url=?""",
             version + args,
         )

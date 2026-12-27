@@ -212,6 +212,7 @@ internal fun runDaemon(
         val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
             // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
             CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
+                maySync = { id -> DesktopSyncDatabase(activeLibrary).transaction { LibraryAccount(it).switchTo(id) == null } },
                 expired = { accountId ->
                     DesktopSyncDatabase(activeLibrary).leaveAccount(accountId)
                     activeModel.refreshHistory()
@@ -262,7 +263,9 @@ internal fun runDaemon(
                         client.toJson(activeCookieStore::hasSessionCookies)
                             .put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                             .put("novelUpdates", nu.toJson(client.lockedNovels))
-                            .put("cloud", account),
+                            .put("cloud", account)
+                            .put("extensionSync", if (client.view == View.EXTENSIONS && account?.has("email") == true)
+                                sync.extensions.offers.json() else null),
                     )
                     val payload = JSONObject().put("type", "state").put("state", json).toString()
                     if (payload != lastStatePayload) {
@@ -971,6 +974,10 @@ private fun dispatchMethod(
             positionFlushes.trySend(Unit)
         }
 
+        "restoreSyncedOffers", "reviewSyncedOffer", "dismissSyncedOffer", "acceptSyncedOffer" -> {
+            val pkgs = params.optJSONArray("pkgs") ?: JSONArray()
+            model.syncedOffer(method, params.getString("token"), (0 until pkgs.length()).mapTo(linkedSetOf(), pkgs::getString))
+        }
         "installExtension" -> {
             val pkg = params.getString("pkg")
             val repo = params.optString("repository", "")
@@ -1202,6 +1209,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
         JSONObject()
             .put("id", repo.id)
             .put("indexUrl", repo.indexUrl)
+            .put("localOnly", io.grimoire.reading.sync.SyncRepoUrls.classify(repo.indexUrl) == io.grimoire.reading.sync.SyncRepoUrl.LocalOnly)
             .put("enabled", repo.enabled)
             .put("builtin", repo.builtin)
             .put("refreshed", repo.refreshed)

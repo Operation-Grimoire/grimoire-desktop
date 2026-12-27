@@ -148,7 +148,7 @@ class DesktopSyncClientTest {
     @Test fun theComputerIsRegisteredAsWhatItIsBeforeAnythingElse() {
         serve { error("Nothing to push") }
         val rows = library()
-        assertEquals(SyncReport(), runBlocking { client(rows).sync() }.copy(fullResync = false))
+        assertEquals(SyncReport(completedPull = true), runBlocking { client(rows).sync() }.copy(fullResync = false))
         val registration = taken()
         val deviceId = rows.text("SELECT deviceId FROM sync_state")
         assertEquals("PUT /v1/devices/$deviceId HTTP/1.1", registration.requestLine)

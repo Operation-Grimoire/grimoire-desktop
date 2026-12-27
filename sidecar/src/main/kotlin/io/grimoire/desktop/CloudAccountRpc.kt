@@ -17,7 +17,7 @@ internal class CloudAccountRpc(
     libraryWrites: Flow<Long> = flowOf(0L),
     identity: Flow<CloudIdentity> = auth?.identity ?: flowOf(CloudIdentity()),
 ) {
-    val state = combine(identity, sync.status, sync.books.version, libraryWrites, sync.liveUpdatesOff) { identity, status, _, _, liveOff ->
+    val state = combine(identity, sync.status, sync.books.version, combine(libraryWrites, sync.extensions.revision, ::Pair), sync.liveUpdatesOff) { identity, status, _, _, liveOff ->
         val failure = (status as? SyncStatus.Failed)?.failure
         val signedIn = identity.email != null
         val choice = (status as? SyncStatus.ChoiceRequired)?.takeIf { signedIn }
@@ -46,7 +46,8 @@ internal class CloudAccountRpc(
             .put("accountMismatch", choice?.let {
                 JSONObject().put("id", it.id).put("novels", it.switch.novels).put("importedBooks", it.switch.importedBooks)
             })
-            .put("bookLocker", bookLocker(signedIn))
+            .put("bookLocker", bookLocker(signedIn && choice == null))
+            .also { if (signedIn && choice == null) sync.extensions.accountJson(it) }
     }
 
     /** The next look at the service starts with the same wait, so it stays known while that sync runs. */
@@ -87,6 +88,8 @@ internal class CloudAccountRpc(
 
     suspend fun dispatch(method: String, params: JSONObject) {
         when (method) {
+            "answerExtensionSyncUpgrade", "setSyncExtensionsEnabled" ->
+                sync.setExtensions(params.getBoolean("enabled"), method == "answerExtensionSyncUpgrade")
             "startCloudSignIn" -> auth?.start()
             "cancelCloudSignIn" -> auth?.cancel()
             // The account forgets this computer too, if the service answers within a few seconds:
@@ -102,7 +105,7 @@ internal class CloudAccountRpc(
     }
 
     companion object {
-        val methods = setOf("startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
+        val methods = setOf("answerExtensionSyncUpgrade", "setSyncExtensionsEnabled", "startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
         val bookMethods = setOf("bookLockerDownload", "bookLockerDelete", "bookLockerUploadAgain")
     }
 }

@@ -33,7 +33,7 @@ class AndroidSyncParityTest {
 
     /**
      * The copy of Android's mirror and tables is Android's own. Runs where `GRIMOIRE_ANDROID_CHECKOUT`
-     * names a checkout of Operation-Grimoire/grimoire at the reading-core build this sidecar pins.
+     * names a checkout of Operation-Grimoire/grimoire at 2a9d4645, the legacy peer exercised by AndroidDesktopConvergence.
      */
     @Test fun theAndroidMirrorAndTablesAreAndroidsOwn() {
         val checkout = System.getenv("GRIMOIRE_ANDROID_CHECKOUT")?.takeIf { it.isNotBlank() }?.let(::File)
@@ -46,6 +46,7 @@ class AndroidSyncParityTest {
                 "import io.grimoire.desktop.ANDROID_LOCAL_SOURCE_ID as LOCAL_SOURCE_ID\n",
             )
             .replaceFirst("class LibraryMirror(", "class AndroidLibraryMirror(")
+            .replace("is SyncRecord.Other -> Unit", "is SyncRecord.Other, is SyncRecord.Repo, is SyncRecord.Source -> Unit")
         val copy = File("src/test/kotlin/io/grimoire/desktop/AndroidLibraryMirror.kt").readLines().dropWhile { it.startsWith("//") }
         assertEquals(android, copy.joinToString("\n", postfix = "\n"))
 

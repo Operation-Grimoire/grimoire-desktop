@@ -68,6 +68,7 @@ class DesktopLibraryMirrorTest {
 
     private fun answer(edit: SyncEdit, hlc: Hlc): SyncRecord {
         val record = when (edit) {
+            is SyncEdit.PutRepo, is SyncEdit.PutSource, is SyncEdit.PutChapterMarks -> error("Not advertised by this fixture")
             is SyncEdit.PutNovel -> {
                 val old = service[edit.target] as? SyncRecord.Novel
                     ?: SyncRecord.Novel(edit.novelId, edit.sourceId, edit.novelUrl, false, 0, seq = 0, hlc = hlc)
@@ -298,7 +299,7 @@ class DesktopLibraryMirrorTest {
     @Test fun nothingIsSeededWithoutASyncState() {
         val a = Device(install = false, state = false).apply { fill(); install() }
         val notes = a.notes()
-        assertEquals(1, a.seed(5))
+        assertEquals(0, a.seed(5))
         assertEquals(notes, a.notes())
     }
 
@@ -1601,7 +1602,7 @@ class DesktopLibraryMirrorTest {
         assertTrue(!a.mirror.takeWritten())
         // A library update lists it, and the next sync gives it its read state.
         a.chapter(1, 3)
-        assertEquals(SyncReport(), a.engine.sync())
+        assertEquals(SyncReport(completedPull = true), a.engine.sync())
         assertEquals(setOf("/c/3"), a.library.book(a.key(1))!!.readChapters)
         assertTrue(a.mirror.takeWritten())
     }
@@ -1956,8 +1957,8 @@ class DesktopLibraryMirrorTest {
         a.save(Book(3, favorite = false))
         a.install()
         b.install()
-        assertEquals(SyncReport(pushed = 4, pulled = 4, fullResync = true), a.engine.sync())
-        assertEquals(SyncReport(pulled = 4, fullResync = true), b.engine.sync())
+        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 4, fullResync = true), a.engine.sync())
+        assertEquals(SyncReport(completedPull = true, pulled = 4, fullResync = true), b.engine.sync())
         assertEquals(
             listOf("novel /n/1|Fantasy|8|Mine|null|Novel 1", "novel /n/2|null|null|null|null|Novel 2", "category Fantasy|1|0"),
             b.library(),
@@ -1997,7 +1998,7 @@ class DesktopLibraryMirrorTest {
 
         // Nothing either device wrote for sync comes back as a change of its own.
         for (device in listOf(a, b)) {
-            assertEquals(SyncReport(), device.engine.sync())
+            assertEquals(SyncReport(completedPull = true), device.engine.sync())
             device.assertQuiet()
         }
         assertEquals(3, a.library.allBooks().size)

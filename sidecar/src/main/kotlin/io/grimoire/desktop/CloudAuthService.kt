@@ -58,6 +58,8 @@ internal class CloudAuthService(
     private val signOutPending: Path? = null,
     /** Takes fixed texts and failure codes only, never a token. */
     private val log: (String) -> Unit = { System.getLogger("CloudAuth").log(System.Logger.Level.WARNING, it) },
+    /** Account choice also gates cell discovery. */
+    private val maySync: suspend (String) -> Boolean = { true },
     /**
      * Asks `GET /v1/bootstrap` at [endpoint], the default API, where the account lives. Its failures are
      * [io.grimoire.reading.sync.SyncRemoteException]s and network errors, which leave the cell unknown.
@@ -124,7 +126,7 @@ internal class CloudAuthService(
             }
             // Where the account lives, with the token just given. Offline or failing, sync starts at the
             // default API and asks again after it next goes through (locate).
-            val located = result.withCell(cellOf(result))
+            val located = if (maySync(result.sub)) result.withCell(cellOf(result)) else result
             lock.withLock {
                 ensureActive()
                 pending = null
@@ -190,7 +192,7 @@ internal class CloudAuthService(
         if (!locating.tryLock()) return
         try {
             val session = signedIn.value as? NativeSession ?: return
-            if (session.credentials.cell != null) return
+            if (session.credentials.cell != null || !maySync(session.accountId)) return
             val cell = try {
                 withContext(Dispatchers.IO) { bootstrap(endpoint, session::idToken) }
             } catch (cancelled: CancellationException) {
@@ -210,7 +212,7 @@ internal class CloudAuthService(
                         // Used all the same; the next start asks again.
                         log("Cloud sync could not keep the account's cell")
                     }
-                    install(located)
+                    install(located, discoveredFrom = session.endpoint)
                 }
             }
         } finally {
@@ -218,12 +220,19 @@ internal class CloudAuthService(
         }
     }
 
-    private fun install(credentials: CloudCredentials) {
-        signedIn.value = NativeSession(credentials)
+    override fun continuesEndpoint(current: SyncSession, previous: String): Boolean =
+        current.endpoint == previous || (current === signedIn.value && current is NativeSession &&
+            current.discoveredFrom == previous && previous == endpoint)
+
+    private fun install(credentials: CloudCredentials, discoveredFrom: String? = null) {
+        signedIn.value = NativeSession(credentials, discoveredFrom)
         shown.value = CloudIdentity(credentials.email, credentials.name)
     }
 
-    private inner class NativeSession(@Volatile var credentials: CloudCredentials) : SyncSession {
+    private inner class NativeSession(
+        @Volatile var credentials: CloudCredentials,
+        val discoveredFrom: String?,
+    ) : SyncSession {
         override val accountId = credentials.sub
         override val email = credentials.email
         override val displayName = credentials.name
@@ -249,10 +258,14 @@ internal class CloudAuthService(
                         if (failure.reason != "expired") throw failure
                         // Dropping this session cancels the very sync asking for a token.
                         withContext(NonCancellable) {
-                            try {
-                                expired(accountId)
-                            } finally {
-                                clear("expired")
+                            if (forceRefresh) {
+                                clear("disconnected")
+                            } else {
+                                try {
+                                    expired(accountId)
+                                } finally {
+                                    clear("expired")
+                                }
                             }
                         }
                         return@withLock null
@@ -291,11 +304,8 @@ internal class CloudAuthService(
     override suspend fun disconnected(refused: SyncSession) = withContext(Dispatchers.IO) {
         lock.withLock {
             if (signedIn.value !== refused) return@withLock
-            try {
-                expired(refused.accountId)
-            } finally {
-                clear("disconnected")
-            }
+            // Keep the owner's device id, frozen requests and local notes for reauthentication.
+            clear("disconnected")
         }
     }
 

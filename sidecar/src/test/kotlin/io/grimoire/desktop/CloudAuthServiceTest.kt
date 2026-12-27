@@ -73,7 +73,7 @@ class CloudAuthServiceTest {
     }
 
     private suspend fun CoroutineScope.auth() = CloudAuthService(this, store, client, online::get,
-        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), { expiredAccounts += it }, pending, logged::add, bootstrap).also { it.restore() }
+        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), { expiredAccounts += it }, pending, logged::add, bootstrap = bootstrap).also { it.restore() }
 
     private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     private fun encode(text: String) = encode(text.toByteArray())
@@ -226,7 +226,7 @@ class CloudAuthServiceTest {
         assertNull(session.idToken(true))
         assertNull(auth.current())
         assertNull(store.saved)
-        assertEquals("expired", auth.identity.value.error)
+        assertEquals("disconnected", auth.identity.value.error)
     }
 
     @Test fun disconnectedDeviceAfterSuccessfulRefreshCanSignInAgainWithoutLosingItsLibrary() = runBlocking {
@@ -236,7 +236,7 @@ class CloudAuthServiceTest {
         val before = rows.library.saved()
         val model = desktopReaderModel(rows.library, "test", online)
         val auth = CloudAuthService(this, store, client, online::get, { opened.complete(it.toHttpUrl()) },
-            base.dropLast(1), { DesktopSyncDatabase(rows.library).leaveAccount(it) }, pending, logged::add, bootstrap)
+            base.dropLast(1), { DesktopSyncDatabase(rows.library).leaveAccount(it) }, pending, logged::add, bootstrap = bootstrap)
         auth.restore()
         val refused = auth.current()!!
         val sync = DesktopSync(auth, rows.library, model, online, "test")
@@ -371,7 +371,7 @@ class CloudAuthServiceTest {
             val state = withTimeout(5000) { rpc.state.first { it.has("accountMismatch") } }
             assertEquals("Reader", state.getString("name"))
             assertEquals("reader@example.org", state.getString("email"))
-            assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "bookLocker", "liveUpdatesOff"), state.keySet())
+            assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "liveUpdatesOff"), state.keySet())
             val question = state.getJSONObject("accountMismatch")
             assertEquals(setOf("novels", "importedBooks", "id"), question.keySet())
             assertEquals(1, question.getInt("novels"))
@@ -629,6 +629,9 @@ class CloudAuthServiceTest {
         // The session that sync held at the default API is over: sync starts again at the cell.
         assertNull(first.idToken(false))
         assertEquals(id, moved.idToken(false))
+        assertTrue(auth.continuesEndpoint(moved, first.endpoint))
+        assertFalse(auth.continuesEndpoint(moved, "https://other.example.org"))
+        assertFalse(auth.continuesEndpoint(first, moved.endpoint))
         // Known now: nothing more is asked.
         auth.locate()
         assertEquals(2, bootstraps.size)

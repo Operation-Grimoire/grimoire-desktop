@@ -399,13 +399,13 @@ class SourceSettingsTest {
     }
 }
 
-private const val CONFIG_FIXTURE_PKG = "io.grimoire.extension.configfixture"
+internal const val CONFIG_FIXTURE_PKG = "io.grimoire.extension.configfixture"
 
 /**
  * A ConfigurableSource built from Java, as a real extension JAR is loaded: its mirror setting's summary
  * shows the last values the host pushed, it refuses the mirror "reject", and its test reports the mirror.
  */
-private fun configurableFixtureManifest(directory: Path): Path {
+internal fun configurableFixtureManifest(directory: Path): Path {
     val pkg = CONFIG_FIXTURE_PKG
     val className = "$pkg.ConfigSource"
     val classEntry = className.replace('.', '/') + ".class"
