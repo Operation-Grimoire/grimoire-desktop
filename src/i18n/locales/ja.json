@@ -878,6 +878,7 @@
   "cloud.syncPin": "非表示カテゴリの PIN",
   "cloud.syncReading": "既読の章と読書位置",
   "cloud.syncHistory": "履歴には各本で最後に開いた章とその日時が表示されます。その他の履歴はこの端末にのみ保存されます。",
+  "cloud.syncExtensions": "拡張機能の公開リポジトリとインストール済みの拡張機能（リポジトリの信頼や拡張機能のインストールには端末ごとに確認が必要です）",
   "cloud.introTitle": "前回の続きからすぐ読める",
   "cloud.introSubtitle": "Grimoire Cloudは、すべての端末で読書状況を同期します。",
   "cloud.introBenefitPlace": "読書位置と既読の章を他の端末へ引き継ぎます",

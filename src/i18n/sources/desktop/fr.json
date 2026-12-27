@@ -601,6 +601,7 @@
   "cloud.limited": "Trop de tentatives. Réessayez plus tard.",
   "cloud.unavailable": "Service de connexion indisponible. Réessayez plus tard.",
   "cloud.syncHistory": "L’historique indique le dernier chapitre ouvert dans chaque livre et l’heure d’ouverture. Le reste de l’historique reste sur cet appareil.",
+  "cloud.syncExtensions": "Dépôts publics d’extensions et extensions installées (chaque appareil demande votre accord avant de faire confiance à un dépôt ou d’installer une extension)",
   "cloud.introFindLater": "Retrouvez ceci à tout moment dans {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "Dans votre Book Locker",

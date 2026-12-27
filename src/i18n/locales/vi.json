@@ -878,6 +878,7 @@
   "cloud.syncPin": "Mã PIN của danh mục ẩn",
   "cloud.syncReading": "Chương đã đọc và vị trí đọc",
   "cloud.syncHistory": "Lịch sử hiển thị chương bạn mở gần nhất trong mỗi cuốn sách và thời điểm mở. Phần lịch sử còn lại chỉ lưu trên thiết bị này.",
+  "cloud.syncExtensions": "Kho tiện ích công khai và tiện ích đã cài đặt (mỗi thiết bị sẽ hỏi ý bạn trước khi tin cậy một kho hoặc cài tiện ích)",
   "cloud.introTitle": "Đọc tiếp từ chỗ bạn dừng lại",
   "cloud.introSubtitle": "Grimoire Cloud đồng bộ việc đọc trên mọi thiết bị của bạn.",
   "cloud.introBenefitPlace": "Vị trí đọc và các chương đã đọc luôn theo bạn",

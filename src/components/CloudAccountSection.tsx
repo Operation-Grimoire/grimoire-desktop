@@ -149,7 +149,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             [LockKeyhole, "cloud.syncPin"],
             [BookOpen, "cloud.syncReading"],
             [History, "cloud.syncHistory"],
-            [Package, "extSync.intro"],
+            [Package, "cloud.syncExtensions"],
             [Cloud, "cloud.introBenefitLocker"],
           ] as const).map(([Icon, key]) => (
             <li key={key} className="flex items-start gap-3">

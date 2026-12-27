@@ -848,6 +848,7 @@ export const en = {
   "cloud.syncPin": "Hidden-categories PIN",
   "cloud.syncReading": "Read chapters and reading position",
   "cloud.syncHistory": "History shows the last chapter you opened in each book and when. The rest of your history stays on this device.",
+  "cloud.syncExtensions": "Public extension repositories and installed extensions (each device asks before trusting or installing)",
   "cloud.introTitle": "Pick up where you left off",
   "cloud.introSubtitle": "Grimoire Cloud keeps your reading in sync on all your devices.",
   "cloud.introBenefitPlace": "Your reading place and read chapters follow you",

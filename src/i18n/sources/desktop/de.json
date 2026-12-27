@@ -594,6 +594,7 @@
   "cloud.limited": "Zu viele Versuche. Versuche es später erneut.",
   "cloud.unavailable": "Anmeldedienst nicht verfügbar. Versuche es später erneut.",
   "cloud.syncHistory": "Der Verlauf zeigt für jedes Buch, welches Kapitel du zuletzt geöffnet hast und wann. Der übrige Verlauf bleibt auf diesem Gerät.",
+  "cloud.syncExtensions": "Öffentliche Erweiterungsrepositorys und installierte Erweiterungen (jedes Gerät fragt nach, bevor es einem Repository vertraut oder eine Erweiterung installiert)",
   "cloud.introFindLater": "Jederzeit unter {settings} › {account}",
   "bookLocker.title": "Book Locker",
   "bookLocker.cloudOnlyTitle": "In deinem Book Locker",

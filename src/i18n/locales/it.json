@@ -931,6 +931,7 @@
   "cloud.syncPin": "PIN delle categorie nascoste",
   "cloud.syncReading": "Capitoli letti e posizione di lettura",
   "cloud.syncHistory": "La cronologia mostra l’ultimo capitolo aperto in ogni libro e l’ora di apertura. Il resto della cronologia rimane su questo dispositivo.",
+  "cloud.syncExtensions": "Repository pubblici di estensioni ed estensioni installate (ogni dispositivo chiede conferma prima di considerare attendibile un repository o installare un’estensione)",
   "cloud.introTitle": "Riprendi da dove avevi lasciato",
   "cloud.introSubtitle": "Grimoire Cloud mantiene sincronizzata la tua lettura su tutti i tuoi dispositivi.",
   "cloud.introBenefitPlace": "Il punto di lettura e i capitoli letti ti seguono ovunque",

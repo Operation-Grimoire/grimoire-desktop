@@ -878,6 +878,7 @@
   "cloud.syncPin": "隱藏分類的 PIN",
   "cloud.syncReading": "已讀章節和閱讀位置",
   "cloud.syncHistory": "歷史紀錄會顯示每本書最後開啟的章節和時間。其餘歷史紀錄只保留在此裝置上。",
+  "cloud.syncExtensions": "公開的擴充功能儲存庫和已安裝的擴充功能（每台裝置都會在信任儲存庫或安裝擴充功能前徵求你的同意）",
   "cloud.introTitle": "從上次讀到的地方繼續",
   "cloud.introSubtitle": "Grimoire Cloud 讓你的閱讀進度在所有裝置上保持同步。",
   "cloud.introBenefitPlace": "閱讀位置與已讀章節隨你跨裝置同步",

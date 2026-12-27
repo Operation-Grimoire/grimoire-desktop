@@ -322,8 +322,8 @@ test("What syncs and History render the account scope and remote opens alongside
     for (const word of ["What syncs", "categories and ratings", "PIN", "reading position", "last chapter", "Book Locker"]) {
       assert.ok(html.includes(word), word);
     }
-    assert.match(html, /public extension repositories and installed extensions/i);
-    assert.match(html, /asks before trusting a repository or installing an extension/i);
+    assert.ok(html.includes("Public extension repositories and installed extensions (each device asks before trusting or installing)"));
+    assert.doesNotMatch(html, /Grimoire Cloud can now sync/);
   }
   const history = [-1, 2].map((id) => ({
     id, novelTitle: "Story", sourceId: "1", novelUrl: "/n", chapterUrl: String(id),
