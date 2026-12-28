@@ -220,6 +220,7 @@ class IncognitoReadMarksTest {
         a.model.markCurrentChapterRead(afterScroll = true)
         a.incognito(false)
         a.model.markCurrentChapterRead()
+        a.model.drainSettings()
         assertTrue(a.read().isEmpty())
         a.model.markCurrentChapterRead(afterScroll = true)
         a.await { "/c/1" in it.book!!.readChapters }

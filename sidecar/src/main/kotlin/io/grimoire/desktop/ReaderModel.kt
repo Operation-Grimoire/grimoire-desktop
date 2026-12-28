@@ -946,6 +946,9 @@ class ReaderModel(
         mutable.update { if (it.pendingRepository?.offerToken == null) it else it.copy(pendingRepository = null) }
     }
 
+    /** Test hook: waits for already launched settings work (history gate, completion, reader settings). */
+    internal suspend fun drainSettings() = withContext(settingsScope.coroutineContext) { }
+
     private fun operateOnExtensions(count: Int = 1, action: suspend (DesktopExtensionSync.Action?) -> Unit) {
         val owner = extensions?.sync?.active
         val ticket = extensions?.sync?.Action(count)
@@ -1009,7 +1012,7 @@ class ReaderModel(
      * Installs [row] while publishing its download progress, as Android's per-row install state. A failure
      * stays on the row with its message, for Retry, instead of becoming the app-wide error; null then.
      */
-    private fun installTracked(manager: ExtensionManager, row: ExtensionRow, ticket: DesktopExtensionSync.Action?): LocalExtension? {
+    private suspend fun installTracked(manager: ExtensionManager, row: ExtensionRow, ticket: DesktopExtensionSync.Action?): LocalExtension? {
         fun publish(bytesRead: Long, totalBytes: Long, error: String? = null, done: Boolean = false) = mutable.update {
             val others = it.extensionInstalls.filterNot { install -> install.isFor(row) }
             it.copy(extensionInstalls = if (done) others
@@ -1018,12 +1021,14 @@ class ReaderModel(
         var shownPercent = -1
         publish(0, 0)
         return try {
-            manager.install(row.repository, row.pkg, ticket) { read, total ->
-                // One update per percent keeps a fast download from flooding the client with states.
-                val percent = if (total > 0) (read * 100 / total).toInt() else 0
-                if (percent != shownPercent) {
-                    shownPercent = percent
-                    publish(read, total)
+            runInterruptible {
+                manager.install(row.repository, row.pkg, ticket) { read, total ->
+                    // One update per percent keeps a fast download from flooding the client with states.
+                    val percent = if (total > 0) (read * 100 / total).toInt() else 0
+                    if (percent != shownPercent) {
+                        shownPercent = percent
+                        publish(read, total)
+                    }
                 }
             }.also { publish(0, 0, done = true) }
         } catch (fatal: VirtualMachineError) {
@@ -1050,11 +1055,13 @@ class ReaderModel(
             var updatedCount = 0
             val failedNames = mutableListOf<String>()
             for ((index, row) in pending.withIndex()) {
+                currentCoroutineContext().ensureActive()
                 val loaded = installTracked(manager, row, tickets[index])
                 if (loaded == null) {
                     failedNames += row.name
                     continue
                 }
+                currentCoroutineContext().ensureActive()
                 val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
                 extensionFailures = extensionFailures - row.pkg
                 runCatching { replaced?.close() }
@@ -3718,13 +3725,13 @@ class ReaderModel(
         }
     }
 
-    /** Opens [chapter]. [finished] is the chapter that going on to this one completes, once this one has loaded. */
     /** Capture privacy before navigation suspends to flush the outgoing chapter. */
     private fun navigateChapter(action: suspend (Boolean) -> Unit) {
         val privateOpen = !state.value.historyRecording
         navigate { action(privateOpen || !state.value.historyRecording) }
     }
 
+    /** Opens [chapter]. [finished] is the chapter that going on to this one completes, once this one has loaded. */
     private suspend fun readChapter(
         book: SavedBook,
         chapter: Chapter,

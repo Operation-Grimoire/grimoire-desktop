@@ -117,6 +117,39 @@ class ExtensionInstallProgressTest {
     }
 
     @Test
+    fun stoppingExtensionWorkInterruptsAnInFlightInstall() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val started = java.util.concurrent.CountDownLatch(1)
+            val interrupted = java.util.concurrent.CountDownLatch(1)
+            val blocking = object : ArtifactFetcher {
+                override fun fetch(url: String, limit: Long) = fetch(url, limit) {}
+                override fun fetch(url: String, limit: Long, onProgress: (Long) -> Unit): ByteArray {
+                    started.countDown()
+                    try {
+                        java.util.concurrent.CountDownLatch(1).await()
+                        return ByteArray(0)
+                    } catch (failure: InterruptedException) {
+                        interrupted.countDown()
+                        throw java.io.IOException("interrupted")
+                    }
+                }
+            }
+            val model = desktopReaderModel(library, HostRuntime.apiVersion, AtomicBoolean(true), manager(library, blocking))
+            try {
+                model.showExtensions()
+                val row = withTimeout(5_000) { model.state.first { !it.busy && it.extensionRows.isNotEmpty() } }
+                    .extensionRows.single()
+                model.installExtension(row)
+                assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                withTimeout(5_000) { model.stopExtensionWork() }
+                assertTrue(interrupted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun updateAllKeepsEachFailureOnItsRow() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val packages = listOf(pkg, pkg2)

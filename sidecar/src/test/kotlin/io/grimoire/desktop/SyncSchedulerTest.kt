@@ -366,6 +366,37 @@ class SyncSchedulerTest {
         assertEquals(listOf(0L, 0L), run.syncs)
     }
 
+    @Test fun aBookLockerRefusalStopsOnlyTheSameSessionAndRestartsOnRequestSync() = runTest {
+        val run = Run(this)
+        runCurrent()
+        val session = run.session.value!!
+        val firstSyncs = run.syncs.toList()
+        val stale = Session("a")
+        run.scheduler.refusedByLocker(stale, SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "quota", quotaCode = "devices"))
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertEquals(emptyList<String>(), run.logged)
+
+        run.scheduler.refusedByLocker(session, SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "quota", quotaCode = "devices"))
+        runCurrent()
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "devices"), null), run.scheduler.status.value)
+        assertTrue(run.logged.contains("QUOTA_EXCEEDED"))
+        run.until(600)
+        assertEquals(firstSyncs, run.syncs)
+        run.scheduler.requestSync()
+        runCurrent()
+        assertEquals(firstSyncs + 600L, run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+
+        val signOut = Run(this)
+        runCurrent()
+        val active = signOut.session.value!!
+        signOut.scheduler.refusedByLocker(active, SyncRemoteException(RemoteFailure.SIGNED_OUT, "signed out"))
+        runCurrent()
+        assertNull(signOut.session.value)
+        assertTrue(signOut.logged.contains("SIGNED_OUT"))
+    }
+
     @Test fun noLiveSessionWithoutADeviceOrWhileAChoiceIsOpen() = runTest {
         val run = Run(this)
         assertNotNull(run.scheduler.live.value)
