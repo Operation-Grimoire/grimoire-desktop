@@ -3,7 +3,13 @@ package io.grimoire.desktop
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.ChapterProgress
+import io.grimoire.reading.sync.DesktopRepoTarget
+import io.grimoire.reading.sync.SyncEdit
+import io.grimoire.reading.sync.SyncRepoUrls
+import io.grimoire.reading.sync.SyncRepoUrl
 import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncIds
@@ -221,7 +227,8 @@ class SyncSchemaMigrationTest {
     private fun assertSyncTables(db: Connection) {
         val tables = db.query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet()
         val expected = SyncSchema.statements.mapNotNull { Regex("CREATE TABLE IF NOT EXISTS (\\w+)").find(it)?.groupValues?.get(1) } +
-            listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places")
+            listOf("sync_changes", "sync_category_rows", "book_locker_files", "sync_read_requests", "sync_held_places",
+                "sync_history", "sync_reentry", "sync_retractions")
         assertTrue("$tables", tables.containsAll(expected))
         val categories = db.query("SELECT sql FROM sqlite_master WHERE name='categories'") { it.getString(1) }.single()
         assertFalse(categories, categories.contains("UNIQUE"))
@@ -423,6 +430,111 @@ class SyncSchemaMigrationTest {
             val entries = library.openedHistory()
             assertEquals(1, entries.size)
             assertEquals("/c/1", entries.single().chapter.key.url)
+        }
+    }
+
+    @Test fun versionTwentyThreeRepairsOnlySettledPublicProgressOnceAndKeepsDismissals() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val id = SyncIds.novelId(first.sourceId, first.url)
+        val chapter = ChapterKey(first, chapters.first().url)
+        val cid = SyncIds.chapterId(id, chapter.url)
+        val stamp = Hlc(1_700_000_000_000, 0, "dev_other")
+        val resume = SyncRecord.Resume(id, cid, null, 3, stamp)
+        LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+            library.position(chapter, 1, 0, portable = PortableChapterProgress(0.2, 2, 0))
+            library.flush()
+            val db = DesktopSyncDatabase(library)
+            // The old app has a confirmed account record but missed its projection.
+            SqlSyncStore(db).transaction {
+                saveState(SyncState("owner", "dev_local", cursor = "c", fullResync = false))
+                put(SyncRecord.Novel(id, first.sourceId, first.url, true, 3, rating = 7, seq = 1, hlc = stamp), 1)
+                put(SyncRecord.ChapterState(cid, id, chapter.url, false, null,
+                    progress = ChapterProgress(0.648), seq = 2, hlc = stamp), 1)
+                put(resume, 1)
+            }
+            db.transaction { DesktopLibraryMirror().install(it); it.execute("DELETE FROM sync_changes") }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            for (table in listOf("sync_reentry", "sync_retractions", "sync_history")) db.execute("DROP TABLE $table")
+            db.execute("PRAGMA user_version=23")
+        }
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertSyncTables(db)
+                assertEquals(24L, db.scalar("PRAGMA user_version"))
+                assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_reentry WHERE repair=1"))
+            }
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            assertTrue(store.transaction { queued(0, 10) }.isEmpty())
+            assertEquals(0.648, library.chapterProgress(chapter)!!, 1e-6)
+            assertEquals(0.648, library.book(first)!!.portableProgress.getValue(chapter.url).fraction, 1e-6)
+            assertNull(library.book(first)!!.userRating)
+            assertEquals(0L, library.extensionRead { it.scalar("SELECT count(*) FROM sync_reentry") })
+            library.deleteOpenedHistory(listOf(library.openedHistory().single().id))
+        }
+        LocalLibrary(dir).use { library ->
+            val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
+            store.transaction { put(resume, 1) }
+            assertTrue(library.openedHistory().isEmpty())
+            assertTrue(store.transaction { queued(0, 10) }.isEmpty())
+            assertEquals(0L, library.extensionRead { it.scalar("SELECT count(*) FROM sync_reentry") })
+        }
+    }
+
+    @Test fun version23PreservesEpochAndPendingEditAndAsksOnlyOnce() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val stamp = Hlc(1_700_000_000_000, 0, "dev_local")
+        val novel = DesktopLibraryMirror.syncNovelId(first)!!
+        val edit = SyncEdit.PutResume(novel, SyncIds.chapterId(novel, "/c/2"))
+        val target = "https://catalog.example.org/jar-index.json"
+        val id = (SyncRepoUrls.classify(target) as SyncRepoUrl.Eligible).repoId
+        val repo = SyncRecord.Repo(id, true, "Books", desktop = DesktopRepoTarget(target), seq = 7, hlc = stamp)
+        LocalLibrary(dir).use { library ->
+            SqlSyncStore(DesktopSyncDatabase(library)).transaction {
+                saveState(SyncState("owner", "dev_local", cursor = "c1.4.9", fullResync = false))
+                enqueue(edit, stamp, null)
+            }
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            for (table in listOf("sync_reentry", "sync_retractions", "sync_history", "local_extension_dismissals",
+                "extension_sibling_probes", "sync_repos", "sync_sources", "sync_pending_reconcile",
+                "sync_extension_attempt", "sync_extension_answers", "sync_extension_outbox", "sync_extension_tombstones")) {
+                db.execute("DROP TABLE $table")
+            }
+            for (column in listOf("features", "extensionsSeeded", "extensionsSeedInFlight", "extensionsAccepted",
+                "extensionsSeedSuppressed", "previousCursor", "pullFirst", "scanDirty", "extensionsActive")) {
+                db.execute("ALTER TABLE sync_state DROP COLUMN $column")
+            }
+            for (column in listOf("fallback", "batchStart", "batchSize", "rejectionDetail", "rejectionQuotaCode",
+                "queuedWallMillis", "requestEpoch", "unchangedIndices")) db.execute("ALTER TABLE sync_outbox DROP COLUMN $column")
+            db.execute("PRAGMA user_version=23")
+        }
+        LocalLibrary(dir).use { library ->
+            SqlSyncStore(DesktopSyncDatabase(library)).transactionWithSql { sql, tx ->
+                val upgraded = tx.state()!!
+                assertTrue(upgraded.pullFirst && upgraded.fullResync)
+                assertEquals("c1.4.9", upgraded.previousCursor)
+                assertEquals(edit, tx.queued(0, 2).single().edit)
+                assertEquals("ask", sql.setting("extension_sync"))
+                sql.execute("UPDATE settings SET value='off' WHERE name='extension_sync'")
+                sql.dismiss("repo", id)
+                sql.execute("INSERT INTO extension_sibling_probes VALUES(?)", listOf(id))
+                tx.put(repo, upgraded.generation)
+            }
+        }
+        LocalLibrary(dir).use { library ->
+            DesktopSyncDatabase(library).transaction { sql ->
+                assertEquals(repo, SyncRecords(sql).repo(id))
+                assertEquals("off", sql.setting("extension_sync"))
+                assertEquals(listOf(id), sql.query("SELECT id FROM local_extension_dismissals") { it.text(0) })
+                assertEquals(listOf(id), sql.query("SELECT repo_id FROM extension_sibling_probes") { it.text(0) })
+                LibraryAccount(sql).leave()
+                assertNull(sql.setting("extension_sync"))
+                assertTrue(sql.query("SELECT id FROM local_extension_dismissals") { true }.isEmpty())
+                assertTrue(sql.query("SELECT repo_id FROM extension_sibling_probes") { true }.isEmpty())
+            }
         }
     }
 

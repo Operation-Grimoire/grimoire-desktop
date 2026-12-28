@@ -22,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -139,7 +140,7 @@ class ExtensionRowsTest {
             release.countDown()
             val state = withTimeout(5_000) { model.state.first { !it.busy } }
             assertEquals(1, calls.get())
-            if (fail) assertEquals("owner: temporary failure", state.extensionNotice)
+            if (fail) assertEquals("Could not refresh repository at example.invalid: temporary failure", state.extensionNotice)
             else assertEquals(ExtensionStatus.UPDATE, state.extensionRows.single().status)
         } finally {
             release.countDown()
@@ -249,6 +250,26 @@ class ExtensionRowsTest {
     }
 
     @Test
+    fun repositoryControlledErrorsNeverEchoAddresses() {
+        val sentinel = "https://example.org/private-sentinel/index.json"
+        val item = entry(pkg, 1, "NONE")
+        val inputs = listOf(catalog(sentinel, item), catalog("community", item.put("pkg", sentinel)),
+            catalog("community", entry(pkg, 1, "NONE").put("file", sentinel)),
+            """{"format":1,"repository":"community","sequence":"$sentinel"}""".toByteArray())
+        for (input in inputs) {
+            val error = assertThrows(ExtensionIndexException::class.java) { ExtensionIndex.parse(input) }
+            assertTrue("private-sentinel" !in error.stackTraceToString())
+            assertTrue("private-sentinel" !in formatRedactedJvmFailure(error))
+            assertTrue("private-sentinel" !in safeTrace(error))
+        }
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val manager = ExtensionManager(library, HostRuntime.apiVersion, { _, _ -> error(sentinel) },
+                listOf(owner.copy(indexUrl = sentinel)))
+            assertEquals(listOf("Could not refresh repository at example.org"), manager.refresh())
+        }
+    }
+
+    @Test
     fun unsignedCatalogRejectsTraversalAndArtifactSubstitution() {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val item = entry(pkg, 1, "NONE")
@@ -260,7 +281,7 @@ class ExtensionRowsTest {
             item.put("file", "sample.jar")
             manager.enroll(manager.check(owner.indexUrl), acceptUnsigned = true)
             val failure = assertThrows(java.io.IOException::class.java) { manager.install("community", pkg) }
-            assertEquals("sample.jar: digest does not match the index", failure.message)
+            assertEquals("Artifact digest does not match the index", failure.message)
             assertEquals(0, manager.installed().size)
         }
     }

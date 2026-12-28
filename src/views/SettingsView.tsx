@@ -475,7 +475,7 @@ function formatBytes(bytes: number): string {
   return `${formatCount(Number(value.toFixed(value >= 10 || idx === 0 ? 0 : 1)))} ${units[idx]}`;
 }
 
-function DataStorageSection() {
+export function DataStorageSection() {
   const { t } = useI18n();
   const { showToast } = useToast();
   const [info, setInfo] = useState<StorageInfo | null>(null);
@@ -518,7 +518,7 @@ function DataStorageSection() {
 
   const size = (bytes: number | undefined) => (
     <span className="text-body text-muted-foreground tabular-nums">
-      {bytes == null ? (loadError ? t("settings.unavailable") : "…") : <bdi dir="ltr">{formatBytes(bytes)}</bdi>}
+      {bytes == null ? (loadError ? t("settings.unavailable") : "…") : <bdi dir="ltr" title={`${formatCount(bytes)} B`}>{formatBytes(bytes)}</bdi>}
     </span>
   );
 
@@ -534,6 +534,7 @@ function DataStorageSection() {
           </div>
         )}
         <SettingRow title={t("nav.library")}>{size(info?.databaseBytes)}</SettingRow>
+        <SettingRow title={t("settings.importedBooks")}>{size(info?.importedBooksBytes)}</SettingRow>
         <SettingRow title={t("settings.extensions")}>{size(info?.extensionsBytes)}</SettingRow>
         <SettingRow title={t("settings.coverCache")}>
           <div className="flex items-center gap-3">
@@ -543,6 +544,9 @@ function DataStorageSection() {
             </Button>
           </div>
         </SettingRow>
+        {info && info.otherBytes > 0 && (
+          <SettingRow title={t("settings.otherData")}>{size(info.otherBytes)}</SettingRow>
+        )}
         <SettingRow title={t("settings.storageUsed")}>{size(info?.totalBytes)}</SettingRow>
         <SettingRow
           title={t("settings.dataFolder")}

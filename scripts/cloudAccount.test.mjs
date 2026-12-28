@@ -105,6 +105,15 @@ test("CloudAccountSection renders dedicated alerts and Manage account CTA for de
   const render = (account, offline = false) =>
     renderToStaticMarkup(createElement(I18nProvider, null, createElement(CloudAccountSection, { account, offline })));
 
+  const disconnected = { error: "disconnected", loading: false, signingIn: false, syncStatus: "off" };
+  const disconnectedHtml = render(disconnected);
+  assert.equal(cloudError("disconnected"), "cloud.refused");
+  assert.ok(disconnectedHtml.includes(en["cloud.refused"]));
+  assert.match(disconnectedHtml, /role="status"/);
+  assert.match(disconnectedHtml, /<button[^>]*>Sign in<\/button>/);
+  assert.doesNotMatch(disconnectedHtml, /Sync now|Sign out|Manage account|disabled=""/);
+  assert.match(render(disconnected, true), /<button[^>]*disabled=""[^>]*>Sign in<\/button>/);
+
   const deviceLimitHtml = render({
     email: "reader@example.org",
     name: "Reader",
@@ -243,4 +252,13 @@ test("each shipped translation covers every account action and error", () => {
     const catalog = JSON.parse(readFileSync(new URL(file, dir), "utf8"));
     for (const key of Object.keys(en).filter(k => k.startsWith("cloud."))) assert.ok(catalog[key], file + " " + key);
   }
+});
+
+test("account switch text matches the offered actions and mentions local extensions only when present", () => {
+  const section = readFileSync(new URL("../src/components/CloudAccountSection.tsx", import.meta.url), "utf8");
+  assert.match(section, /mismatch\.novels === 0 && <p[^>]*>\{t\("cloud\.emptyChoice"\)\}/);
+  assert.match(section, /mismatch\.localExtensions && <p[^>]*>\{t\("extSync\.switch"\)\}/);
+  assert.doesNotMatch(section, /account\.extensionSyncAvailable \?/);
+  assert.match(en["cloud.emptyChoice"], /Replacing removes the local library, categories and reading history/);
+  assert.match(en["extSync.switch"], /Replacing keeps them on this computer without uploading them/);
 });

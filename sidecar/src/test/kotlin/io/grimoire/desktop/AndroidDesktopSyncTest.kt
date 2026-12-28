@@ -43,6 +43,7 @@ class AndroidDesktopSyncTest : AndroidDesktopConvergence() {
         desktop.synced()
         val sent = service.pushed.map {
             when (it) {
+                is SyncEdit.PutRepo, is SyncEdit.PutSource, is SyncEdit.PutChapterMarks -> error("Not advertised by this fixture")
                 is SyncEdit.PutNovel -> "novel ${it.sourceId} ${it.novelUrl}"
                 is SyncEdit.PutChapterState -> "chapter ${it.novelId} ${it.chapterUrl}"
                 is SyncEdit.PutCategory, is SyncEdit.DeleteCategory -> "category"

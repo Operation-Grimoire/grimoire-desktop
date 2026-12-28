@@ -243,7 +243,8 @@ function StatusToggle({
           type="button"
           role="switch"
           aria-checked={on}
-          aria-label={compact ? label : undefined}
+          aria-label={label}
+          aria-description={tooltip}
           data-tour={`nav-${tourId}`}
           onClick={onClick}
           className={cn(

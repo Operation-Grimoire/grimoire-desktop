@@ -1,7 +1,8 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Cloud } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { ColorTheme, ReaderState, ThemeMode } from "../api/types";
+import { cloudError, cloudStatus } from "../utils/cloudAccount";
 import { rpc } from "../api/client";
 import { useDesktopPrefs } from "../utils/desktopPrefs";
 import { languageLabel, toggleContentLanguage } from "../utils/extensionFilters";
@@ -43,17 +44,31 @@ const THEME_MODES: { id: ThemeMode; label: MessageKey }[] = [
 export function WelcomeModal({
   state,
   resolvedDark,
-  onDismiss,
+  online,
+  onOfferShown,
+  onAccount,
+  onDismiss: finish,
 }: {
   state: ReaderState;
   resolvedDark: boolean;
+  online: boolean;
+  onOfferShown: () => void;
+  onAccount: () => void;
   /** Ends onboarding for good, whether finished or skipped. */
-  onDismiss: () => void;
+  onDismiss: (offered: boolean) => void;
 }) {
   const { t } = useI18n();
   const [index, setIndex] = useState(0);
   const step = ONBOARDING_STEPS[index];
   const last = isLastOnboardingStep(index);
+  const offered = useRef(false);
+  const onDismiss = () => finish(offered.current);
+  useEffect(() => {
+    if (step === "welcome" && state.cloud && !offered.current) {
+      offered.current = true;
+      onOfferShown();
+    }
+  }, [step, state.cloud, onOfferShown]);
   const stepRef = useRef<HTMLDivElement>(null);
   const firstRender = useRef(true);
 
@@ -122,7 +137,7 @@ export function WelcomeModal({
       }
     >
       <div ref={stepRef} tabIndex={-1} aria-live="polite" className="outline-none">
-        {step === "welcome" && <WelcomeStep state={state} onDismiss={onDismiss} />}
+        {step === "welcome" && <WelcomeStep state={state} online={online} onAccount={onAccount} onDismiss={onDismiss} />}
         {step === "languages" && <LanguagesStep state={state} />}
         {step === "appearance" && <AppearanceStep state={state} resolvedDark={resolvedDark} />}
       </div>
@@ -130,7 +145,12 @@ export function WelcomeModal({
   );
 }
 
-function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () => void }) {
+function WelcomeStep({ state, online, onAccount, onDismiss }: {
+  state: ReaderState;
+  online: boolean;
+  onAccount: () => void;
+  onDismiss: () => void;
+}) {
   const { t } = useI18n();
   const handleRestoreBackup = async () => {
     if (state.busy) return;
@@ -167,7 +187,17 @@ function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () =
       <SettingRow title={t("onboarding.appLanguage")}>
         <AppLanguageSelect />
       </SettingRow>
-      <div className="mt-3">
+      <section className="my-3 rounded-lg border border-border px-3 py-2">
+        <h3 className="mb-1 text-body font-semibold">{t("onboarding.returning")}</h3>
+        {state.cloud && <SetupCloud state={state} online={online} onAccount={onAccount} />}
+        <ActionRow
+          title={t("onboarding.restoreBackup")}
+          detail={t("onboarding.restoreHint")}
+          disabled={state.busy || state.cloud?.signingIn === true}
+          onClick={() => void handleRestoreBackup()}
+        />
+      </section>
+      <div>
         <ActionRow
           title={t("onboarding.addSources")}
           detail={t("onboarding.addSourcesHint")}
@@ -183,14 +213,51 @@ function WelcomeStep({ state, onDismiss }: { state: ReaderState; onDismiss: () =
           disabled={state.busy}
           onClick={() => void handleImportBook()}
         />
-        <ActionRow
-          title={t("onboarding.restoreBackup")}
-          detail={t("onboarding.restoreHint")}
-          disabled={state.busy}
-          onClick={() => void handleRestoreBackup()}
-        />
       </div>
     </>
+  );
+}
+
+/** Keep navigation available during browser auth. Account choices belong to Settings. */
+export function SetupCloud({ state, online, onAccount }: {
+  state: ReaderState;
+  online: boolean;
+  onAccount: () => void;
+}) {
+  const { t, lang } = useI18n();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const account = state.cloud;
+  if (!account) return null;
+  const { loading, signingIn, email, error, accountMismatch } = account;
+  const manage = !signingIn && (accountMismatch || email || error === "restore" || error === "clear");
+  const detail = failed && !email && !signingIn ? t("cloud.failed")
+    : error && !signingIn ? t(cloudError(error))
+    : !online && !loading && !signingIn ? t("nav.offline")
+    : email && !accountMismatch ? email : cloudStatus(account, !online, lang, t);
+  const act = async () => {
+    if (manage) return onAccount();
+    setPending(true);
+    setFailed(false);
+    try {
+      await rpc(signingIn ? "cancelCloudSignIn" : "startCloudSignIn");
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  };
+  return (
+    <div className="flex items-center gap-3 border-b border-border py-2">
+      <Cloud aria-hidden className="size-5 shrink-0 text-accent" />
+      <div className="min-w-0 flex-1">
+        <div className="text-body font-medium">Grimoire Cloud</div>
+        <div role="status" className="wrap-anywhere text-meta text-muted-foreground">{detail}</div>
+      </div>
+      <Button disabled={pending || loading || state.busy || (!online && !manage && !signingIn)} onClick={() => void act()}>
+        {t(signingIn ? "common.cancel" : accountMismatch ? "cloud.chooseSync" : manage ? "cloud.title" : "cloud.signIn")}
+      </Button>
+    </div>
   );
 }
 

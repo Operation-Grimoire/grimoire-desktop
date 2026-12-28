@@ -212,7 +212,7 @@ internal fun runDaemon(
         val auth = if (System.getenv(LocalSyncAccount.ENDPOINT).isNullOrBlank()) {
             // A library in a folder of its own (GRIMOIRE_DATA_DIR) never shares the installed app's session.
             CloudAuthService(daemonScope, sessionStore, CloudAuthClient(online = networkEnabled::get), networkEnabled::get,
-                expired = { accountId -> DesktopSyncDatabase(activeLibrary).leaveAccount(accountId) },
+                maySync = { id -> DesktopSyncDatabase(activeLibrary).transaction { LibraryAccount(it).switchTo(id) == null } },
                 signOutPending = data.resolve(CloudAuthService.SIGN_OUT_PENDING))
         } else null
         val activeNudgeConnector = OkHttpNudgeConnector()
@@ -259,7 +259,9 @@ internal fun runDaemon(
                         client.toJson(activeCookieStore::hasSessionCookies)
                             .put("browserChallenge", challenge?.toJson() ?: JSONObject.NULL)
                             .put("novelUpdates", nu.toJson(client.lockedNovels))
-                            .put("cloud", account),
+                            .put("cloud", account)
+                            .put("extensionSync", if (client.view == View.EXTENSIONS && account?.has("email") == true)
+                                sync.extensions.offers.json() else null),
                     )
                     val payload = JSONObject().put("type", "state").put("state", json).toString()
                     if (payload != lastStatePayload) {
@@ -379,6 +381,22 @@ internal fun runDaemon(
 
             if (method == "pageLost") {
                 activeModel.pageLost()
+                continue
+            }
+
+            if (method == "extensionPromptVisible" || method == "windowClosing") {
+                try {
+                    runBlocking {
+                        if (method == "windowClosing") sync.extensions.closePrompt()
+                        else sync.extensions.promptVisible(params.getString("promptId"), params.getBoolean("visible"))
+                    }
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", false)
+                        .put("error", "Settings operation failed"))
+                }
                 continue
             }
 
@@ -718,7 +736,7 @@ private fun dispatchMethod(
         "listChapters" -> model.listChapters(NovelKey(params.sourceId(), params.getString("novelUrl")), params.optBoolean("retry"))
         "markCurrentChapterRead" -> {
             val current = model.state.value
-            if (params.matchesCurrentChapter(current)) model.markCurrentChapterRead()
+            if (params.matchesCurrentChapter(current)) model.markCurrentChapterRead(params.optBoolean("afterScroll", false))
         }
 
         "markChaptersRead" -> {
@@ -968,6 +986,10 @@ private fun dispatchMethod(
             positionFlushes.trySend(Unit)
         }
 
+        "restoreSyncedOffers", "reviewSyncedOffer", "dismissSyncedOffer", "acceptSyncedOffer" -> {
+            val pkgs = params.optJSONArray("pkgs") ?: JSONArray()
+            model.syncedOffer(method, params.getString("token"), (0 until pkgs.length()).mapTo(linkedSetOf(), pkgs::getString))
+        }
         "installExtension" -> {
             val pkg = params.getString("pkg")
             val repo = params.optString("repository", "")
@@ -985,7 +1007,7 @@ private fun dispatchMethod(
         }
 
         "checkRepository" -> model.checkRepository(params.getString("indexUrl"),
-            params.optString("publicKey", ""), params.optString("name", ""))
+            params.optString("publicKey", ""), params.optString("name", ""), params.optString("offerToken").ifEmpty { null })
         "setRepositoryEnabled" -> model.setRepositoryEnabled(params.getString("repository"), params.getBoolean("enabled"))
         "removeRepository" -> model.removeRepository(params.getString("repository"))
         "loadLocalExtension" -> model.load(Paths.get(params.getString("manifestPath")))
@@ -1199,6 +1221,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
         JSONObject()
             .put("id", repo.id)
             .put("indexUrl", repo.indexUrl)
+            .put("localOnly", io.grimoire.reading.sync.SyncRepoUrls.classify(repo.indexUrl) == io.grimoire.reading.sync.SyncRepoUrl.LocalOnly)
             .put("enabled", repo.enabled)
             .put("builtin", repo.builtin)
             .put("refreshed", repo.refreshed)
@@ -1210,6 +1233,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     }))
     .put("pendingRepository", pendingRepository?.let { p ->
         JSONObject()
+            .put("offerToken", p.offerToken)
             .put("id", p.trust.repository)
             .put("indexUrl", p.trust.indexUrl)
             .put("name", p.name ?: JSONObject.NULL)

@@ -11,10 +11,12 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** SQL-backed adapters implement the shared contracts; source access stays in the host. */
-class DesktopSavedChapterDao(private val library: LocalLibrary) : SavedChapterDao {
+class DesktopSavedChapterDao(private val library: LocalLibrary, private val readOnly: Boolean = false) : SavedChapterDao {
     override suspend fun readObserved(key: ChapterKey): ObservedSavedChapter = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()
-        library.readObserved(key) { context.ensureActive() }
+        // A private open must not allocate a content revision or a checkpoint session.
+        if (readOnly) library.readPrivate(key)
+        else library.readObserved(key) { context.ensureActive() }
     }
     override suspend fun isObservationCurrent(observation: ChapterStorageObservation): Boolean = withContext(Dispatchers.IO) {
         val context = kotlinx.coroutines.currentCoroutineContext()

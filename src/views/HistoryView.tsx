@@ -114,6 +114,7 @@ export function HistoryView({
     [filteredHistory, lang],
   );
 
+  const incognitoHint = state.historyRecording ? t("nav.incognitoOffTooltip") : t("nav.incognitoOnTooltip");
   const hasItems = (tab === "READING" ? state.history.length : visibleBrowsing.length) > 0;
 
   const toggleDay = (day: string) => {
@@ -145,10 +146,11 @@ export function HistoryView({
           ) : undefined
         }
         actions={
-          <label className="flex h-8 cursor-default items-center gap-2 rounded-control px-2 text-meta text-muted-foreground">
+          <label title={incognitoHint} className="flex h-8 cursor-default items-center gap-2 rounded-control px-2 text-meta text-muted-foreground">
             {t("history.recordShort")}
             <ToggleSwitch
               label={t("history.record")}
+              description={incognitoHint}
               checked={state.historyRecording}
               onChange={(checked) => void rpc("setHistoryRecording", { enabled: checked }).catch(() => {})}
             />

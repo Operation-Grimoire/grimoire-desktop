@@ -20,14 +20,23 @@ export interface CloudAccount {
   syncHeldAll?: boolean;
   /** The connection that says at once what changed elsewhere is down. Sync then looks every minute. */
   liveUpdatesOff?: boolean;
-  accountMismatch?: { id: string; novels: number; importedBooks: number };
+  accountMismatch?: { id: string; novels: number; importedBooks: number; localExtensions?: boolean };
   /** The account's Book Locker and each imported book's file; absent while signed out. */
   bookLocker?: BookLocker;
+  /** Local per-device toggle for syncing extension repositories & installed extensions. */
+  extensionSyncAvailable?: boolean;
+  extensionPromptId?: string;
+  syncExtensionsEnabled?: boolean;
+  /** One-time prompt for already signed-in devices upgrading to extension sync; uploads nothing until answered. */
+  extensionSyncUpgradePrompt?: boolean;
+  /** Quiet non-blocking sync limit notice for custom repos or installed extensions (never halts library sync). */
+  extensionSyncLimit?: { kind: "repos" | "sources"; limit: number } | null;
 }
 
 export function cloudError(reason: string): MessageKey {
   switch (reason) {
     case "expired": return "cloud.expired";
+    case "disconnected": return "cloud.refused";
     case "offline": return "nav.offline";
     case "browser": return "cloud.browser";
     case "storage": return "cloud.storage";
@@ -78,6 +87,7 @@ export interface CloudAlert {
 
 /** Everything that stops this account from syncing or storing books, each said once. */
 export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translate, lang = currentLang()): CloudAlert[] {
+  if (account.error === "disconnected") return [{ title: t("cloud.refused"), notice: true }];
   const alerts: CloudAlert[] = account.error ? [{ title: t(cloudError(account.error)) }] : [];
   if (account.loading || account.signingIn) return alerts;
   // The session ends when the account is being deleted, and this still says why.

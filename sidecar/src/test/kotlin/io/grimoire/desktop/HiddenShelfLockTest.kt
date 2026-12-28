@@ -415,7 +415,8 @@ class HiddenShelfLockTest {
         runBlocking { device.lock.change("2468") }
         assertEquals(requests, device.requests)
         assertNull(runBlocking { device.database.transaction { db -> view(db) } })
-        device.sync()
+        // A device identity is bound to its engine for its lifetime. Sign in afresh.
+        Device(service, device.library).sync()
         assertEquals(1, service.lockPushes.size)
     }
 

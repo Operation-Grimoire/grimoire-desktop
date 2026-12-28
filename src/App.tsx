@@ -57,6 +57,7 @@ import { useI18n } from "./i18n";
 import { AppLogo } from "./components/AppLogo";
 import { AppUpdateButton } from "./components/AppUpdateButton";
 import { CloudIntroDialog } from "./components/CloudIntroDialog";
+import { ExtensionSyncUpgradeDialog } from "./components/ExtensionSyncUpgradeDialog";
 import { CoverRetryProvider } from "./components/CoverImage";
 import { ReadAloudBar } from "./components/ReadAloudBar";
 import { IncognitoBanner } from "./components/IncognitoBanner";
@@ -260,6 +261,14 @@ function AppShell() {
       setSettingsSectionRequest((prev) => (prev?.seq === seq ? null : prev));
     }
   }, []);
+
+  const shownSwitch = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const id = state?.cloud?.accountMismatch?.id;
+    if (!id || shownSwitch.current === id || state?.busy || state?.view === "READER") return;
+    shownSwitch.current = id;
+    void openSettingsSection("account");
+  }, [state?.cloud?.accountMismatch?.id, state?.busy, state?.view, openSettingsSection]);
 
   // Only discard an unconsumed Settings section request if an engine busy cycle completed without
   // reaching Settings (meaning `showSettings` was declined). Unrelated idle snapshots in the old
@@ -901,9 +910,9 @@ function AppShell() {
       !desktopPrefs.onboardingDismissed &&
       !showShortcuts &&
       state.view === "LIBRARY" &&
-      !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked) &&
-      state.library.length === 0 &&
-      state.history.length === 0 &&
+      (welcomeShownThisSession || !(state.hasHiddenShelves && !state.hiddenShelvesUnlocked)) &&
+      // The first pull can populate both lists while the user is still in setup.
+      (welcomeShownThisSession || (state.library.length === 0 && state.history.length === 0)) &&
       !state.backupPreview &&
       !state.bookImportPreview,
   );
@@ -1157,7 +1166,11 @@ function AppShell() {
     void rpc("showExtensions").catch(() => {});
   };
 
-  const setIncognito = (on: boolean) => void rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
+  const setIncognito = async (on: boolean) => {
+    // Submit the debounced public scroll before the sidecar closes the recording gate.
+    if (on) await flushReaderBeforeNavigate().catch(() => {});
+    await rpc("setHistoryRecording", { enabled: !on }).catch(() => {});
+  };
 
   const visibleView = resolveVisibleView(state.view, desktopPrefs.showNovelUpdates);
   const activeSection: ViewName = resolveVisibleView(
@@ -1301,7 +1314,16 @@ function AppShell() {
         <WelcomeModal
           state={state}
           resolvedDark={resolvedDark}
-          onDismiss={() => updateDesktopPrefs({ onboardingDismissed: true })}
+          online={!state.offline && navigatorOnline}
+          onOfferShown={handleCloudIntroShown}
+          onAccount={() => {
+            updateDesktopPrefs({ onboardingDismissed: true, cloudIntroSeen: true });
+            void openSettingsSection("account");
+          }}
+          onDismiss={(offered) => updateDesktopPrefs({
+            onboardingDismissed: true,
+            ...(offered && { cloudIntroSeen: true }),
+          })}
         />
       )}
 
@@ -1311,6 +1333,15 @@ function AppShell() {
           onSignIn={handleCloudIntroSignIn}
           onDismiss={handleCloudIntroDismiss}
           onShown={handleCloudIntroShown}
+        />
+      )}
+
+      {/* One-time extension-sync prompt for existing signed-in devices */}
+      {state.cloud?.email && state.cloud.extensionSyncAvailable && state.cloud.extensionPromptId && state.cloud.extensionSyncUpgradePrompt && visibleView !== "READER" && !welcomeModalOpen && (
+        <ExtensionSyncUpgradeDialog
+          promptId={state.cloud.extensionPromptId}
+          onTurnOn={() => void rpc("answerExtensionSyncUpgrade", { promptId: state.cloud?.extensionPromptId, enabled: true }).catch(() => {})}
+          onKeepOff={() => void rpc("answerExtensionSyncUpgrade", { promptId: state.cloud?.extensionPromptId, enabled: false }).catch(() => {})}
         />
       )}
 

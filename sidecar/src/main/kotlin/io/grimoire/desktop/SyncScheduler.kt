@@ -28,6 +28,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Sync for one signed-in account, as [SyncScheduler] uses it. */
 internal interface SyncClient : AutoCloseable {
+    suspend fun start() {}
+    suspend fun stop() {}
     /** One whole sync: it sends what changed here, then takes what changed elsewhere. */
     suspend fun sync(): SyncReport
 
@@ -299,12 +301,25 @@ internal class SyncScheduler(
     /** The syncs under way for the session, or null. */
     @Volatile private var turns: Turns? = null
 
+    @Volatile private var lockerRefusal: Pair<SyncSession, SyncRemoteException>? = null
+
+    /** A user-initiated transfer runs outside Turns. Stop the same session as a failed poll would. */
+    suspend fun refusedByLocker(session: SyncSession, failure: SyncRemoteException) {
+        if (accounts.session.value !== session) return
+        log(name(failure))
+        if (failure.failure == RemoteFailure.SIGNED_OUT) accounts.disconnected(session)
+        else paused {
+            if (accounts.session.value === session) lockerRefusal = session to failure
+        }
+    }
+
     /**
      * The user asked for a sync. When no syncs are under way for the session, because a choice is
      * open, the last sync failed in a way only another session settles, or no client could be made,
      * sync starts over for it: [syncNow] alone would reach nobody.
      */
     suspend fun requestSync() {
+        lockerRefusal = null
         if (turning || accounts.session.value == null) syncNow() else paused {}
     }
 
@@ -339,6 +354,14 @@ internal class SyncScheduler(
     private suspend fun run(session: SyncSession?) {
         // The last account's sync was cut short: what it had written is in the library all the same.
         if (unpublished) show()
+        lockerRefusal?.let { (owner, failure) ->
+            if (session === owner) {
+                alive.value = null
+                shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                return
+            }
+            lockerRefusal = null
+        }
         if (session == null) {
             alive.value = null
             // That its account is being deleted is why nobody is signed in.
@@ -363,6 +386,33 @@ internal class SyncScheduler(
         client.use {
             turning = true
             try {
+                try {
+                    client.start()
+                } catch (choice: AccountChoiceRequiredException) {
+                    shown.value = SyncStatus.ChoiceRequired(choice.switch)
+                    return
+                } catch (failure: SyncAccountException) {
+                    log(name(failure))
+                    // A restored session may still be at the default API with an old cell URL saved. Ask
+                    // where the account lives; a moved session restarts this run with the right endpoint.
+                    try {
+                        accounts.locate()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (other: Exception) {
+                        log(name(other))
+                    }
+                    if (accounts.session.value !== session) return
+                    shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                    return
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // Such as a database error while binding the extension lane: report it like connect().
+                    log(name(failure))
+                    shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                    return
+                }
                 coroutineScope {
                     Turns(session, it, signals(this)).also { turns = it }.run()
                     coroutineContext.cancelChildren()
@@ -371,6 +421,7 @@ internal class SyncScheduler(
                 turning = false
                 turns = null
                 alive.value = null
+                withContext(NonCancellable) { client.stop() }
             }
         }
     }
@@ -427,7 +478,7 @@ internal class SyncScheduler(
         @Volatile private var failed = false
 
         /** It failed in a way that coming back to the window, or online, does not settle either. */
-        private var refused = false
+        @Volatile private var refused = false
 
         /** The service asked to be left alone until then, whatever happens here. */
         @Volatile private var heldUntil = Long.MIN_VALUE
@@ -558,7 +609,7 @@ internal class SyncScheduler(
         private fun soonest() = maxOf(clock(), heldUntil)
 
         /** Whether the service still wants to be left alone, or sent nothing. */
-        fun mustWait() = clock().let { it < heldUntil || it < sendingHeldUntil }
+        fun mustWait() = refused || accounts.session.value !== session || lockerRefusal != null || clock().let { it < heldUntil || it < sendingHeldUntil }
 
         /** The first moment from [at] on that what changed here may be sent. */
         private fun sendable(at: Long) = maxOf(at, sendingHeldUntil)
@@ -662,7 +713,7 @@ internal class SyncScheduler(
                     else -> fetched
                 }
                 // Nothing moved, so this one left nothing to show.
-                if (!client.takeLibraryWritten() && report.copy(unsent = false) == SyncReport()) unpublished = owed
+                if (!client.takeLibraryWritten() && report.copy(unsent = false, completedPull = false) == SyncReport()) unpublished = owed
                 null
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -671,7 +722,7 @@ internal class SyncScheduler(
                     throttled = limit
                     val partial = limit.report ?: SyncReport(unsent = true)
                     report = fetchedBeforePromote?.let { mergeReports(it, partial) } ?: partial
-                    if (!client.takeLibraryWritten() && report.copy(unsent = false) == SyncReport()) unpublished = owed
+                    if (!client.takeLibraryWritten() && report.copy(unsent = false, completedPull = false) == SyncReport()) unpublished = owed
                     null
                 } else {
                     limit
@@ -699,17 +750,29 @@ internal class SyncScheduler(
             }
             // A sync that failed can have stored answers before it did.
             if (unpublished) show()
-            if ((failure as? SyncRemoteException)?.failure == RemoteFailure.ACCOUNT_DELETING) {
+            // reading-core already retried with a renewed token. A final SIGNED_OUT ends
+            // this session, including periodic polls, manual syncs and the nudge socket.
+            if (failure is SyncRemoteException &&
+                (failure.failure == RemoteFailure.ACCOUNT_DELETING || failure.failure == RemoteFailure.SIGNED_OUT)) {
+                refused = true
                 syncing.report(failure)
                 ready = false
                 shown.value = SyncStatus.Failed(SyncFailure(failure), null)
                 // Ending the session cancels this very call, which must not stop half way.
                 withContext(NonCancellable) {
-                    try { deleting(session) } catch (failed: Exception) { log(name(failed)) }
+                    try {
+                        if (failure.failure == RemoteFailure.SIGNED_OUT) accounts.disconnected(session)
+                        else deleting(session)
+                    } catch (failed: Exception) {
+                        log(name(failed))
+                    }
                 }
                 return false
             }
             settle(failure, throttled, pushed)
+            if (failure == null) report.extensionRetryAtMillis?.let { deadline ->
+                due = minOf(due, sendable(clock() + (deadline - wallClock()).coerceAtLeast(1000)))
+            }
             shown.value = if (failure == null) {
                 val nowWall = wallClock()
                 val stillUnsent = hasUnsent()
@@ -729,7 +792,8 @@ internal class SyncScheduler(
             return true
         }
 
-        private fun mergeReports(first: SyncReport, second: SyncReport) = SyncReport(
+        private fun mergeReports(first: SyncReport, second: SyncReport) = second.copy(
+            completedPull = first.completedPull || second.completedPull,
             pushed = first.pushed + second.pushed,
             pulled = first.pulled + second.pulled,
             rejected = first.rejected + second.rejected,
@@ -793,8 +857,6 @@ internal class SyncScheduler(
             }
             ready = false
             due = when ((failure as? SyncRemoteException)?.failure) {
-                // Sign-in may yet renew the session, or end it.
-                RemoteFailure.SIGNED_OUT -> now + times.ordinary
                 // Plan and quota limits need the user to free space, remove a device or upgrade, then select Sync now.
                 RemoteFailure.QUOTA_EXCEEDED -> {
                     refused = true

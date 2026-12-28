@@ -117,6 +117,11 @@ data class SavedBook(
     val chaptersIncomplete: Boolean = false,
     val alerts: NewChapterAlerts = NewChapterAlerts(),
     val portableProgress: Map<String, PortableChapterProgress> = emptyMap(),
+    /** Keep an older, genuine History entry from becoming Continue again after Mark unread. */
+    val unreadResetAt: Long? = null,
+    /** Derived from account records on read, never persisted as a local tap. */
+    val markedUnreadAt: Long? = null,
+    val resumeServiceAt: Long? = null,
 ) {
     /** Effective novel metadata with user overrides winning over source fields. */
     fun effectiveNovel(): Novel = novel.copy(
@@ -191,12 +196,13 @@ internal fun SavedBook.continueChapter(): Chapter? {
         )
     }
     val openedAt = (resumeOpenedAt ?: lastReadAt).takeIf { it > 0L }
-    return ContinueRule.select(states, lastOpened, openedAt)?.let(sorted::get)
+    return ContinueRule.select(states, lastOpened, openedAt, markedUnreadAt = markedUnreadAt ?: unreadResetAt)?.let(sorted::get)
 }
 
 /** Whether any chapter was ever opened or read, here or on a synced device: [resumeChapter] also names one before that. */
 internal fun SavedBook.isStarted(): Boolean =
-    readChapters.isNotEmpty() || position != null || resumeChapterUrl != null ||
+    readChapters.isNotEmpty() || ((position != null || resumeChapterUrl != null) &&
+        (markedUnreadAt ?: unreadResetAt ?: 0L) <= (resumeOpenedAt ?: lastReadAt)) ||
         portableProgress.any { (url, p) -> effectivePlace(url in readChapters, p.fraction) > 0.0 }
 
 /** Desktop facade; SQL owns committed state, pending positions stay off the UI's disk path. */
@@ -206,10 +212,11 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private val db get() = database.connection
     private val owner = UUID.randomUUID().toString()
     private val pendingPositions = linkedMapOf<NovelKey, ReadPosition>()
+    private val pendingObservations = mutableMapOf<NovelKey, ChapterStorageObservation>()
     private val pendingPositionOwners = mutableMapOf<NovelKey, Any?>()
     private val pendingPortableProgress = mutableMapOf<NovelKey, PortableChapterProgress>()
-    /** How far a chapter was read outside incognito, which is what sync may know. */
-    private val pendingRecordedProgress = mutableMapOf<NovelKey, Pair<ChapterKey, Double>>()
+    /** A private open had no checkpoint session. Only a subsequent public scroll can take over. */
+    private val pendingAfterPrivate = mutableSetOf<NovelKey>()
     /** Novels whose pending position should bypass scrolling micro-delta suppression on flush. */
     private val pendingForceSync = mutableSetOf<NovelKey>()
     private var positionBooks = emptyMap<NovelKey, SavedBook>()
@@ -238,7 +245,19 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val firstReadAt = states.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
         val marks = db.incognitoReadMarks(key).filterKeys { url -> url in readChapters }
         return readBookRow(row, downloaded).let {
-            it.copy(position = pendingPositions[key] ?: it.position, readChapters = readChapters,
+            val sql = JdbcSyncSql(db)
+            val unread = if (it.favorite && readChapters.isEmpty() && it.resumeChapterUrl != null) {
+                DesktopLibraryMirror.syncNovelId(key)?.let { id ->
+                    io.grimoire.reading.sync.SyncRecords(sql).lastUnreadAt(id)?.let(sql::deviceTime)?.takeIf { at ->
+                        db.query("SELECT MAX(opened_at) FROM opened_history WHERE source_id=? AND novel_url=?",
+                            key.sourceId, key.url) { r -> r.getLong(1) }.single() < at
+                    }
+                }
+            } else null
+            val reset = unread != null && unread > (it.resumeOpenedAt ?: it.lastReadAt) &&
+                it.portableProgress.values.none { progress -> effectivePlace(false, progress.fraction) > 0.0 }
+            it.copy(position = pendingPositions[key] ?: it.position.takeUnless { reset }, readChapters = readChapters,
+                markedUnreadAt = listOfNotNull(unread, it.unreadResetAt).maxOrNull(),
                 incognitoRead = marks.keys.toHashSet(), incognitoMarks = marks.mapValues { (_, m) -> m.firstReadAt }, firstReadAt = firstReadAt)
         }
     }
@@ -275,9 +294,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     /** The library was emptied for another account: unsaved reading positions belong to books that are gone. */
     @Synchronized internal fun forgetPositions() {
         pendingPositions.clear()
+        pendingObservations.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
-        pendingRecordedProgress.clear()
+        pendingAfterPrivate.clear()
         pendingForceSync.clear()
         positionBooks = emptyMap()
     }
@@ -383,6 +403,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             resumeChapterUrl = old?.resumeChapterUrl,
             resumeOpenedAt = old?.resumeOpenedAt,
             resumeAdopted = old?.resumeAdopted ?: false,
+            resumeServiceAt = old?.resumeServiceAt,
+            unreadResetAt = old?.unreadResetAt,
             categoryId = old?.categoryId,
             lastReadAt = old?.lastReadAt ?: 0L,
             lastUpdated = lastUpdated,
@@ -1476,6 +1498,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             position = position,
             resumeChapterUrl = resume,
             resumeOpenedAt = if (incomingIsNewer) entry.lastReadAt.takeIf { it > 0L } else old?.resumeOpenedAt,
+            resumeServiceAt = if (incomingIsNewer) null else old?.resumeServiceAt,
             resumeAdopted = if (incomingIsNewer) false else (old?.resumeAdopted ?: false),
             categoryId = targetCategory,
             lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
@@ -1520,6 +1543,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         write {
             db.execute("INSERT INTO settings VALUES('record_opened_history',?) ON CONFLICT(name) DO UPDATE SET value=excluded.value",
                 if (enabled) "1" else "0")
+            if (enabled) SyncedHistory.catchUp(JdbcSyncSql(db))
         }
     }
 
@@ -1563,15 +1587,15 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     @Synchronized internal fun openedHistory(): List<DesktopHistoryEntry> {
         database.verifyMarker()
-        val entries = db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at
+        val local = db.query("""SELECT id,source_id,novel_url,chapter_url,novel_title,chapter_title,opened_at
             FROM opened_history ORDER BY opened_at DESC,id DESC""") { row ->
             DesktopHistoryEntry(row.getLong(1),
                 DesktopOpenedChapter(ChapterKey(NovelKey(row.getLong(2), row.getString(3)), row.getString(4)),
                     row.getString(5), row.getString(6)), row.getLong(7))
         }
-        if (entries.isEmpty()) return entries
         // The numbers come from the books already in memory; writing clears that copy, so it is read again when empty.
         val books = positionBooks.ifEmpty { refresh(); positionBooks }
+        val entries = SyncedHistory.merge(db, local, books)
         val numbers = entries.groupBy({ it.chapter.key.novel }, { it.chapter.key.url }).flatMap { (novel, urls) ->
             val wanted = urls.toHashSet()
             books[novel]?.chapters.orEmpty().filter { it.url in wanted && it.chapterNumber >= 0f }
@@ -1592,12 +1616,28 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         }
     }
 
+    /** Clear only what the user could see, including a local entry covered by a remote one. */
+    @Synchronized internal fun visibleHistoryIds(entries: List<DesktopHistoryEntry>): List<Long> {
+        val covered = entries.filter { it.id < 0 }.mapTo(HashSet()) { it.chapter.key }
+        if (covered.isEmpty()) return entries.map { it.id }
+        val underneath = db.query("SELECT id,source_id,novel_url,chapter_url FROM opened_history") { row ->
+            row.getLong(1).takeIf { ChapterKey(NovelKey(row.getLong(2), row.getString(3)), row.getString(4)) in covered }
+        }
+        return entries.map { it.id } + underneath.filterNotNull()
+    }
+
     @Synchronized internal fun deleteOpenedHistory(ids: List<Long>) = write {
-        ids.forEach { db.execute("DELETE FROM opened_history WHERE id=?", it) }
+        ids.forEach { id ->
+            if (id < 0) db.execute("UPDATE sync_history SET dismissed=1 WHERE id=?", -id)
+            else db.execute("DELETE FROM opened_history WHERE id=?", id)
+        }
     }
 
     @Synchronized internal fun clearOpenedHistory() {
-        write { db.execute("DELETE FROM opened_history") }
+        write {
+            db.execute("DELETE FROM opened_history")
+            db.execute("UPDATE sync_history SET dismissed=1")
+        }
     }
 
     /** Navigation selects a chapter without inventing a position or altering a delayed checkpoint. */
@@ -1605,7 +1645,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         require(eligibility(key) == null) { "Chapter is unavailable or locked" }
         val current = requireNotNull(book(key.novel))
         val now = System.currentTimeMillis()
-        val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = now, resumeOpenedAt = now, resumeAdopted = false)
+        val updated = current.copy(resumeChapterUrl = key.url, lastReadAt = now, resumeOpenedAt = now, resumeAdopted = false, resumeServiceAt = null)
         db.putBook(updated)
         requireNotNull(book(key.novel))
     }
@@ -1625,7 +1665,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
     private fun setMemberships(keys: Collection<NovelKey>, favorite: Boolean) {
         write {
-            for (key in keys.distinct()) db.putBook(checkNotNull(book(key)) { "Novel is no longer stored" }.copy(favorite = favorite))
+            for (key in keys.distinct()) storeMembership(checkNotNull(book(key)) { "Novel is no longer stored" }, favorite, undo = true)
         }
         keys.forEach(::book)
     }
@@ -1635,10 +1675,15 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             it.getLong(1)
         }.singleOrNull()
 
-    private fun storeMembership(book: SavedBook, favorite: Boolean) {
-        val addedAt = if (favorite && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
-        val categoryId = if (favorite && book.categoryId == null) defaultCategoryId() else book.categoryId
+    private fun storeMembership(book: SavedBook, favorite: Boolean, undo: Boolean = false) {
+        val sql = JdbcSyncSql(db)
+        val key = book.key
+        if (book.favorite && !favorite) DesktopLibraryMirror.rememberRemoval(sql, key)
+        val returning = favorite && !book.favorite && DesktopLibraryMirror.returning(sql, key)
+        val addedAt = if (favorite && !undo && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
+        val categoryId = if (favorite && !undo && !returning && book.categoryId == null) defaultCategoryId() else book.categoryId
         db.putBook(book.copy(favorite = favorite, addedAt = addedAt, categoryId = categoryId))
+        if (returning) DesktopLibraryMirror.restoreMembership(sql, key, pendingPositions[key]?.let { ChapterKey(key, it.chapterUrl) })
     }
 
     @Synchronized internal fun updateBookMetadata(key: NovelKey, transform: (SavedBook) -> SavedBook): SavedBook? {
@@ -1819,6 +1864,27 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return SavedChapterSnapshot(row.validBody(), row.revision)
     }
 
+    /** Inspect an existing generation without creating one, even for an absent chapter. */
+    @Synchronized internal fun readPrivate(key: ChapterKey): ObservedSavedChapter {
+        val snapshot = readSnapshot(key)
+        val observation = content(key)?.let { row ->
+            ChapterStorageObservation(key, owner, row.revision,
+                if (row.hasContent) ChapterContentPresence.SAVED else ChapterContentPresence.ABSENT)
+        }
+        return ObservedSavedChapter(snapshot, observation)
+    }
+
+    @Synchronized internal fun bindPublic(key: ChapterKey, previous: ChapterStorageObservation?): ChapterStorageObservation? {
+        if (closed || eligibility(key) != null || (if (previous == null) content(key) != null else !observationCurrent(previous))) return null
+        return previous ?: readObserved(key).observation
+    }
+
+    @Synchronized internal fun completeIfCurrent(input: ReadingCompletionInput, observation: ChapterStorageObservation): Boolean {
+        if (closed || input.key != observation.key || !observationCurrent(observation)) return false
+        write { storeCompletion(input) }
+        return true
+    }
+
     /** Seed only protocol identity; the body, receipt, legacy position and membership stay untouched. */
     @Synchronized internal fun readObserved(key: ChapterKey, beforeCommit: () -> Unit = {}): ObservedSavedChapter = write(beforeCommit) {
         val saved = readSnapshot(key)
@@ -1921,11 +1987,32 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * device made before now and sends later does not undo it.
      */
     @Synchronized internal fun markChapters(chapters: Collection<ChapterKey>, read: Boolean, now: Long,
-        asked: Collection<ChapterKey> = chapters, beforeCommit: () -> Unit = {}) {
+        asked: Collection<ChapterKey> = chapters, tap: ChapterMarkTap? = null, beforeCommit: () -> Unit = {}) {
         if (closed || chapters.isEmpty() && asked.isEmpty()) return
+        val request = tap ?: markTap((asked + chapters).map { it.novel }, now)
+        val requested = asked
+        val changes = chapters
+        // Make a pending scroll part of the decision, so a later autosave cannot undo the reset.
+        if (!read && asked.any { it.novel in pendingPositions }) flush()
         write(beforeCommit) {
+            val targets = (requested + changes).distinct().groupBy { it.novel }.flatMap { (key, candidates) ->
+                book(key)?.let { db.targets(request, it, candidates, read) }.orEmpty()
+            }.toHashSet()
+            val asked = requested.filter { it in targets }
+            val chapters = changes.filter { it in targets }
+            val captured = mutableSetOf<NovelKey>()
+            val before = db.query("SELECT COALESCE(MAX(id),0) FROM sync_changes") { it.getLong(1) }.single()
             if (db.query("SELECT 1 FROM sync_state") { true }.isNotEmpty()) asked.distinct().groupBy { it.novel }.forEach { (novel, keys) ->
-                val listed = book(novel)?.takeIf { it.favorite }?.chapters?.mapTo(HashSet()) { it.url } ?: return@forEach
+                val original = request.books.getValue(novel)
+                if (book(novel)?.favorite != true) {
+                    db.rememberAbsent(request, novel, keys, read)
+                    return@forEach
+                }
+                if (db.queueMarks(original, keys, read, request)) {
+                    captured += novel
+                    return@forEach
+                }
+                val listed = original.chapters.mapTo(HashSet()) { it.url }
                 keys.filter { it.url in listed }.forEach { key ->
                     db.execute("INSERT OR REPLACE INTO sync_read_requests VALUES(?,?,?,?,?)",
                         novel.sourceId, novel.url, key.url, if (read) 1 else 0, now)
@@ -1965,6 +2052,37 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.putBook(stored.copy(portableProgress = updatedProgress))
                 }
             }
+            if (!read) asked.groupBy { it.novel }.forEach { (key, targets) ->
+                val book = book(key) ?: return@forEach
+                val urls = targets.mapTo(HashSet()) { it.url }
+                if (book.readChapters.isNotEmpty() || book.chapters.none { it.url in urls }) return@forEach
+                val all = book.chapters.all { it.url in urls }
+                val sql = JdbcSyncSql(db)
+                if (!DesktopLibraryMirror.canRestartUnread(sql, key, now, book.resumeOpenedAt ?: book.lastReadAt)) return@forEach
+                val resume = book.resumeChapterUrl ?: book.position?.chapterUrl
+                val includesResume = resume != null && resume in urls
+                if (all) {
+                    // A deliberate restart may have no changed flags or fractions to notify peers.
+                    if (key !in captured && includesResume) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume!!), now)
+                    // A completed fraction is effectively zero after marking unread.
+                    db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0",
+                        key.sourceId, key.url)
+                    db.query("SELECT state FROM reading_checkpoints WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
+                        decodeReadingCheckpoint(it.getString(1))
+                    }.filter { it.anchor != null }.forEach { putCheckpoint(it.copy(sequence = 0, anchor = null)) }
+                    db.execute("DELETE FROM kept_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
+                    db.execute("DELETE FROM sync_held_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
+                }
+                val resetResume = all || includesResume
+                db.putBook(if (!resetResume) book else book.copy(
+                    resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, resumeServiceAt = null, position = null,
+                    unreadResetAt = if (resume != null) now else book.unreadResetAt,
+                    portableProgress = if (all) emptyMap() else book.portableProgress,
+                ))
+            }
+            // Only the read triggers from this command are redundant. Preserve separate progress and label notes.
+            for (key in captured) db.execute("""DELETE FROM sync_changes WHERE id>? AND source_id=? AND novel_url=?
+                AND kind='chapter' AND field='read'""", before, key.sourceId, key.url)
         }
     }
 
@@ -2013,6 +2131,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     resumeOpenedAt = if (carriedResume != null) {
                         from.resumeOpenedAt ?: from.lastReadAt.takeIf { it > 0L }
                     } else stored.resumeOpenedAt,
+                    resumeServiceAt = if (carriedResume != null) from.resumeServiceAt else stored.resumeServiceAt,
                     resumeAdopted = if (carriedResume != null) from.resumeAdopted else stored.resumeAdopted,
                 )
             }
@@ -2454,44 +2573,37 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * have been turned on or off by the time [flush] saves the place.
      */
     @Synchronized fun position(key: ChapterKey, paragraph: Int, offset: Int, owner: Any? = null, portable: PortableChapterProgress? = null,
-        recording: Boolean = historyRecording(), forceSync: Boolean = false) {
+        recording: Boolean = historyRecording(), forceSync: Boolean = false, resumeAfterPrivate: Boolean = false, observation: ChapterStorageObservation? = null) {
+        if (!recording) return
         check(!closed) { "Desktop library is closed" }
         require(paragraph >= 0 && offset >= 0)
         val book = positionBooks[key.novel] ?: return
         require(book.chapters.any { it.url == key.url && !it.locked })
         pendingPositions[key.novel] = ReadPosition(key.url, paragraph, offset)
         pendingPositionOwners[key.novel] = owner
+        if (observation == null) pendingObservations.remove(key.novel) else pendingObservations[key.novel] = observation
+        if (resumeAfterPrivate) pendingAfterPrivate += key.novel else pendingAfterPrivate -= key.novel
         if (portable != null) {
-            pendingPortableProgress[key.novel] = portable.copy(privatePlace = !recording)
+            pendingPortableProgress[key.novel] = portable.copy(privatePlace = false)
+            if (forceSync) pendingForceSync += key.novel
         } else {
             pendingPortableProgress.remove(key.novel)
-        }
-        // Reading on in incognito leaves what was recorded before it to be saved.
-        if (recording) {
-            if (portable != null) {
-                pendingRecordedProgress[key.novel] = key to portable.fraction
-                if (forceSync) pendingForceSync += key.novel
-            } else {
-                pendingRecordedProgress.remove(key.novel)
-                pendingForceSync -= key.novel
-            }
+            pendingForceSync -= key.novel
         }
     }
 
     /** Records a chapter finished at exact place `1.0`, e.g. when advancing with Next chapter. */
     @Synchronized internal fun finishChapter(key: ChapterKey, recording: Boolean) {
-        if (closed) return
+        if (closed || !recording) return
         write {
             val current = book(key.novel) ?: return@write
             if (current.chapters.none { it.url == key.url && !it.locked }) return@write
             val existing = current.portableProgress[key.url]
-            val updated = existing?.copy(fraction = 1.0, privatePlace = !recording)
-                ?: PortableChapterProgress(1.0, null, null, privatePlace = !recording)
+            val updated = existing?.copy(fraction = 1.0, privatePlace = false)
+                ?: PortableChapterProgress(1.0, null, null, privatePlace = false)
             db.putBook(current.copy(portableProgress = current.portableProgress + (key.url to updated)))
-            if (recording) {
-                writeSyncedChapterProgress(key, 1.0, forceSync = true)
-                reconcileKeptPlaceInTransaction(key, place = 1.0, read = true, now = System.currentTimeMillis())
-            }
+            writeSyncedChapterProgress(key, 1.0, forceSync = true)
+            reconcileKeptPlaceInTransaction(key, place = 1.0, read = true, now = System.currentTimeMillis())
         }
     }
 
@@ -2500,7 +2612,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      * promotes its stored place to exact `1.0` so finished chapters consistently end at `1.0`.
      */
     @Synchronized internal fun promoteEndPlaceIfAtEnd(key: ChapterKey, recording: Boolean, reachedEnd: Boolean = false) {
-        if (closed) return
+        if (closed || !recording) return
         val pending = pendingPortableProgress[key.novel]?.takeIf { pendingPositions[key.novel]?.chapterUrl == key.url }
         val pendingAtEnd = pending != null && pending.fraction >= TextPlaces.UNFINISHED_END - 1e-6
         val storedBook = book(key.novel) ?: return
@@ -2509,11 +2621,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val syncedAtEnd = (chapterProgress(key) ?: 0.0) >= TextPlaces.UNFINISHED_END - 1e-6
         if (!reachedEnd && !pendingAtEnd && !storedAtEnd && !syncedAtEnd) return
         if (pendingAtEnd) {
-            pendingPortableProgress[key.novel] = pending!!.copy(fraction = 1.0, privatePlace = !recording)
-            if (recording) {
-                pendingRecordedProgress[key.novel] = key to 1.0
-                pendingForceSync += key.novel
-            }
+            pendingPortableProgress[key.novel] = pending!!.copy(fraction = 1.0, privatePlace = false)
+            pendingForceSync += key.novel
         }
         finishChapter(key, recording = recording)
     }
@@ -2521,9 +2630,9 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     /** A retired flush cannot discard a newer view's legacy resume selection, even for the same chapter. */
     @Synchronized internal fun discardPendingPosition(key: ChapterKey, owner: Any) {
         if (pendingPositionOwners[key.novel] === owner && pendingPositions[key.novel]?.chapterUrl == key.url) {
-            pendingPositions.remove(key.novel); pendingPositionOwners.remove(key.novel)
+            pendingPositions.remove(key.novel); pendingPositionOwners.remove(key.novel); pendingObservations.remove(key.novel)
             pendingPortableProgress.remove(key.novel)
-            pendingRecordedProgress.remove(key.novel)
+            pendingAfterPrivate.remove(key.novel)
             pendingForceSync.remove(key.novel)
         }
     }
@@ -2582,29 +2691,36 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val now = System.currentTimeMillis()
         write {
             pending.forEach { (key, position) ->
+                if (pendingObservations[key]?.let { !observationCurrent(it) } == true) return@forEach
                 val book = book(key) ?: return@forEach
                 val chapterRead = position.chapterUrl in book.readChapters
                 val progress = pendingPortableProgress[key]?.let { p ->
                     val stored = storedPlace(chapterRead, p.fraction)
                     if (stored == p.fraction) p else p.copy(fraction = stored)
                 }
-                val updated = if (progress == null) book else book.copy(
-                    portableProgress = book.portableProgress + (position.chapterUrl to progress))
+                val chapter = ChapterKey(key, position.chapterUrl)
+                val resumed = if (key in pendingAfterPrivate) {
+                    // The new public viewport supersedes an anchor from before the private open.
+                    checkpointState(chapter)?.takeIf { it.anchor != null }?.let {
+                        putCheckpoint(it.copy(sequence = 0L, anchor = null))
+                    }
+                    book.copy(resumeChapterUrl = chapter.url, resumeOpenedAt = now, lastReadAt = now, resumeAdopted = false, resumeServiceAt = null)
+                } else book
+                val updated = if (progress == null) resumed else resumed.copy(
+                    portableProgress = resumed.portableProgress + (chapter.url to progress))
                 db.putBook(updated)
-                pendingRecordedProgress[key]?.let { (chapter, rawFraction) ->
-                    val recordedRead = chapter.url in updated.readChapters
-                    val fraction = storedPlace(recordedRead, rawFraction)
-                    val forced = key in pendingForceSync
-                    writeSyncedChapterProgress(chapter, fraction, forceSync = forced)
-                    reconcileKeptPlaceInTransaction(chapter, fraction, recordedRead, now)
+                if (progress != null) {
+                    writeSyncedChapterProgress(chapter, progress.fraction, forceSync = key in pendingForceSync)
+                    reconcileKeptPlaceInTransaction(chapter, progress.fraction, chapterRead, now)
                 }
                 positionBooks = positionBooks + (key to updated)
             }
         }
         pendingPositions.clear()
+        pendingObservations.clear()
         pendingPositionOwners.clear()
         pendingPortableProgress.clear()
-        pendingRecordedProgress.clear()
+        pendingAfterPrivate.clear()
         pendingForceSync.clear()
     }
 

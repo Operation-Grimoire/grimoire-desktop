@@ -1,95 +1,12 @@
 import assert from "node:assert/strict";
+import { currentHooks, find, mount, reactShim, textOf } from "./componentHarness.mjs";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-/** Runs one component's hooks without a DOM, so a test can press its buttons and drive its effects. */
-let hooks = null;
-/** What read-aloud reports, or null while it is closed. */
 let speech = null;
-const reactShim = {
-  name: "reader-test-react",
-  enforce: "pre",
-  resolveId: (source) => (source === "virtual:reader-test-react" ? "\0reader-test-react" : null),
-  transform: (code, id) =>
-    id.includes("/src/") ? code.replace(/from\s+["']react["']/g, 'from "virtual:reader-test-react"') : null,
-  load: (id) =>
-    id !== "\0reader-test-react"
-      ? null
-      : `import * as React from "react";
-         export * from "react";
-         export default React;
-         const h = globalThis.__readerTestHooks;
-         ${["useState", "useRef", "useMemo", "useCallback", "useEffect", "useContext", "useSyncExternalStore"]
-           .map((name) => `export const ${name} = (...args) => h().${name}(...args);`)
-           .join("\n")}`,
-};
-
-function mount(Component, props, attach) {
-  const slots = [];
-  let at = 0;
-  let tree = null;
-  let effects = [];
-  const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
-  const slot = (init) => (slots[at++] ??= init());
-  const runner = {
-    useState(init) {
-      const s = slot(() => ({ value: typeof init === "function" ? init() : init }));
-      return [s.value, (next) => { s.value = typeof next === "function" ? next(s.value) : next; }];
-    },
-    useRef: (init) => slot(() => ({ current: init })),
-    useMemo(fn, deps) {
-      const s = slot(() => ({}));
-      if (!same(s.deps, deps)) Object.assign(s, { value: fn(), deps });
-      return s.value;
-    },
-    useCallback: (fn, deps) => runner.useMemo(() => fn, deps),
-    useEffect(fn, deps) {
-      const s = slot(() => ({}));
-      if (same(s.deps, deps)) return;
-      s.deps = deps;
-      effects.push({ cleanup: () => s.cleanup?.(), setup: () => { s.cleanup = fn(); } });
-    },
-    useContext: (context) => context._currentValue,
-    useSyncExternalStore: (_subscribe, snapshot) => snapshot() ?? speech,
-  };
-  const render = (next = props) => {
-    props = next;
-    at = 0;
-    hooks = runner;
-    try { tree = Component(props); } finally { hooks = null; }
-    attach(tree);
-    const run = effects;
-    effects = [];
-    // Mirror React's two-phase effect order: all cleanups run before any new effect setup.
-    run.forEach((effect) => effect.cleanup());
-    run.forEach((effect) => effect.setup());
-    return tree;
-  };
-  render();
-  return { render, unmount: () => slots.forEach((s) => s.cleanup?.()) };
-}
-
-function find(node, matches) {
-  if (Array.isArray(node)) {
-    for (const child of node) {
-      const found = find(child, matches);
-      if (found) return found;
-    }
-    return null;
-  }
-  if (!node || typeof node !== "object") return null;
-  return matches(node) ? node : find(node.props?.children, matches);
-}
-
-function textOf(node) {
-  if (Array.isArray(node)) return node.map(textOf).join("");
-  if (node && typeof node === "object") return textOf(node.props?.children);
-  return typeof node === "string" || typeof node === "number" ? String(node) : "";
-}
-
 let server;
 let ReaderView;
 let rpcs = [];
@@ -97,11 +14,12 @@ const globals = ["window", "document", "localStorage", "ResizeObserver", "reques
 const saved = globals.map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]);
 
 before(async () => {
-  globalThis.__readerTestHooks = () => hooks;
+  globalThis.__componentTestHooks = currentHooks;
   const events = { addEventListener() {}, removeEventListener() {} };
   const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
   define("window", {
     ...events,
+    dispatchEvent() {},
     setTimeout: (...args) => setTimeout(...args),
     clearTimeout: (id) => clearTimeout(id),
     matchMedia: () => ({ matches: false, ...events }),
@@ -128,7 +46,7 @@ before(async () => {
 
 after(async () => {
   await server?.close();
-  delete globalThis.__readerTestHooks;
+  delete globalThis.__componentTestHooks;
   for (const [name, descriptor] of saved) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
     else delete globalThis[name];
@@ -203,7 +121,7 @@ function openReader(t, state, { scrollHeight = 800, images = [], speaking = null
     tree = rendered;
     const surface = find(rendered, (el) => el.props?.onScroll);
     if (surface) surface.props.ref.current = page;
-  });
+  }, () => speech);
   t.after(() => {
     view.unmount();
     speech = null;
@@ -305,7 +223,7 @@ test("a chapter read in incognito only is reported again when it is finished aga
   }
 });
 
-test("a reading place says whether history was recorded when the reader scrolled there", async (t) => {
+test("a private scroll is discarded when history resumes and only later scrolling is saved", async (t) => {
   const state = { ...readerState(), historyRecording: false };
   const reader = openReader(t, state, { scrollHeight: 5800 });
   await reader.settle();
@@ -314,7 +232,51 @@ test("a reading place says whether history was recorded when the reader scrolled
   // Incognito ends before the place is saved.
   reader.show({ ...state, historyRecording: true });
   await reader.settle();
-  assert.deepEqual(reader.sent("position").map((p) => p.recording), [false]);
+  assert.deepEqual(reader.sent("position"), []);
+  assert.deepEqual(reader.sent("markCurrentChapterRead"), []);
+  reader.page.scrollTop = 2700;
+  reader.find((el) => el.props?.onScroll).props.onScroll();
+  await reader.settle();
+  assert.deepEqual(reader.sent("position").map((p) => p.recording), [true]);
+});
+
+test("a one-screen chapter in Incognito never sends automatic completion or a place", async (t) => {
+  const reader = openReader(t, { ...readerState(), historyRecording: false });
+  await reader.settle(4000);
+  reader.unmount();
+  assert.deepEqual(reader.sent("position"), []);
+  assert.deepEqual(reader.sent("markCurrentChapterRead"), []);
+});
+
+test("layout after leaving Incognito cannot complete a private chapter, but a new scroll can", async (t) => {
+  const state = readerState();
+  const reader = openReader(t, { ...state, historyRecording: false });
+  await reader.settle();
+  reader.show(state);
+  reader.resize();
+  await reader.settle(4000);
+  assert.deepEqual(reader.sent("markCurrentChapterRead"), []);
+  reader.page.scrollHeight = 5800;
+  reader.page.scrollTop = 5000;
+  reader.find((el) => el.props?.onScroll).props.onScroll();
+  await reader.settle();
+  assert.deepEqual(reader.sent("markCurrentChapterRead").map((p) => p.afterScroll), [true]);
+  assert.equal(reader.sent("position")[0].progress, 1);
+});
+
+test("leaving Incognito in the reader does not add the private book to browsing history", async (t) => {
+  const { useBrowsingRecorder } = await server.ssrLoadModule("/src/utils/browsingHistory.ts");
+  const writes = t.mock.method(localStorage, "setItem");
+  const book = readerState({ view: "BOOK", bookOrigin: "BROWSE" });
+  const view = mount(useBrowsingRecorder, { ...book, historyRecording: false });
+  view.render({ ...book, view: "READER", historyRecording: false });
+  view.render({ ...book, view: "READER" });
+  view.render(book);
+  assert.equal(writes.mock.callCount(), 0);
+  view.render({ ...book, view: "BROWSE", book: null });
+  view.render(book);
+  assert.equal(writes.mock.callCount(), 1);
+  view.unmount();
 });
 
 test("a chapter of several screens stays at 0% and unread until it is scrolled", async (t) => {
@@ -557,4 +519,31 @@ test("unbroken strings wrap inside the reading column", (t) => {
   const reader = openReader(t, readerState({ pages: [paragraph("=".repeat(200), 0)] }));
   assert.match(reader.find((el) => el.type === "article").props.className, /\breader-prose\b/);
   assert.match(read("src/index.css"), /\.reader-prose \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("a Read aloud utterance started in Incognito cannot save a late completion", async (t) => {
+  let utterance;
+  rpcs = [];
+  window.speechSynthesis = { getVoices: () => [], speak: (value) => { utterance = value; } };
+  globalThis.SpeechSynthesisUtterance = class {};
+  t.after(() => {
+    delete window.speechSynthesis;
+    delete globalThis.SpeechSynthesisUtterance;
+  });
+  // Load the runtime with a voice available, independently of ReaderView's default test window.
+  const { readAloud, useReadAloudSync } = await server.ssrLoadModule("/src/utils/readAloudRuntime.ts?privatePlayback");
+  const state = readerState({ pages: [paragraph("One sentence.", 0)], offline: true });
+  const view = mount((s) => useReadAloudSync(s, null, () => {}, () => {}), { ...state, historyRecording: false });
+  readAloud.play();
+  assert.ok(utterance);
+  view.render(state);
+  utterance.onend();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rpcs, []);
+  readAloud.play();
+  utterance.onend();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rpcs.map(([method]) => method), ["position", "markCurrentChapterRead", "position"]);
+  readAloud.close();
+  view.unmount();
 });

@@ -84,6 +84,8 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             is SyncRecord.ChapterState -> record.copy(seq = ++seq)
             is SyncRecord.Resume -> record.copy(seq = ++seq)
             is SyncRecord.Deleted -> record.copy(seq = ++seq)
+            is SyncRecord.Repo -> record.copy(seq = ++seq)
+            is SyncRecord.Source -> record.copy(seq = ++seq)
             is SyncRecord.Other -> record.copy(seq = ++seq)
         }
     }
@@ -183,6 +185,7 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
         }
 
         val after: SyncRecord = when (edit) {
+            is SyncEdit.PutRepo, is SyncEdit.PutSource, is SyncEdit.PutChapterMarks -> error("Not advertised by this fixture")
             is SyncEdit.PutNovel -> {
                 var novel = before as? SyncRecord.Novel
                     ?: SyncRecord.Novel(edit.novelId, edit.sourceId, edit.novelUrl, false, 0, seq = 0, hlc = stamp)
@@ -277,6 +280,8 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
         is SyncRecord.ChapterState -> copy(seq = seq, hlc = hlc)
         is SyncRecord.Resume -> copy(seq = seq, hlc = hlc)
         is SyncRecord.Deleted -> copy(seq = seq, hlc = hlc)
+        is SyncRecord.Repo -> copy(seq = seq, hlc = hlc)
+        is SyncRecord.Source -> copy(seq = seq, hlc = hlc)
         is SyncRecord.Other -> copy(seq = seq, hlc = hlc)
     }
 }

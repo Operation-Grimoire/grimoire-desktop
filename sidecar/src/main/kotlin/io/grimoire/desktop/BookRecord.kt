@@ -25,7 +25,9 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
         .put("paragraph", it.paragraph).put("offset", it.offset)
         .apply { if (it.portableFallback) put("portableFallback", true) }) } }
     .apply { book.resumeChapterUrl?.let { put("resumeChapterUrl", it) } }
+    .apply { book.resumeServiceAt?.let { put("resumeServiceAt", it) } }
     .apply { book.resumeOpenedAt?.let { put("resumeOpenedAt", it) } }
+    .apply { book.unreadResetAt?.let { put("unreadResetAt", it) } }
     .apply { if (book.resumeAdopted) put("resumeAdopted", true) }
     .apply {
         if (book.portableProgress.isNotEmpty()) put("portableProgress", JSONObject().apply {
@@ -97,6 +99,8 @@ internal fun decodeBook(root: JSONObject): SavedBook {
         position = position,
         resumeChapterUrl = if (root.isNull("resumeChapterUrl")) null else root.getString("resumeChapterUrl"),
         resumeOpenedAt = if (root.has("resumeOpenedAt") && !root.isNull("resumeOpenedAt")) root.getLong("resumeOpenedAt") else null,
+        unreadResetAt = if (root.isNull("unreadResetAt")) null else root.getLong("unreadResetAt"),
+        resumeServiceAt = if (root.isNull("resumeServiceAt")) null else root.getLong("resumeServiceAt"),
         resumeAdopted = root.optBoolean("resumeAdopted", false),
         categoryId = if (root.has("categoryId") && !root.isNull("categoryId")) root.getLong("categoryId") else null,
         lastReadAt = root.optLong("lastReadAt", 0L),

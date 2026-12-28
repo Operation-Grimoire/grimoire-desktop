@@ -94,9 +94,9 @@ class DesktopSyncServiceTest {
         b.save(Book(4))
 
         // The first sync of each merges its library into the account.
-        assertEquals(SyncReport(pushed = 4, pulled = 4, fullResync = true), a.synced())
-        assertEquals(SyncReport(pushed = 4, pulled = 7, fullResync = true), b.synced())
-        assertEquals(SyncReport(pulled = 4), a.synced())
+        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 4, fullResync = true), a.synced())
+        assertEquals(SyncReport(completedPull = true, pushed = 4, pulled = 7, fullResync = true), b.synced())
+        assertEquals(SyncReport(completedPull = true, pulled = 4), a.synced())
         val merged = listOf(
             "novel /n/1|Fantasy|8|Mine|null|$cut", "novel /n/2|Later|3|null|null|Novel 2", "novel /n/4|null|null|null|null|Novel 4",
             "category Fantasy|1|0", "category Later|0|1",
@@ -136,7 +136,7 @@ class DesktopSyncServiceTest {
 
         // Nothing either wrote for sync comes back as a change of its own.
         for (install in listOf(a, b)) {
-            assertEquals(SyncReport(), install.synced())
+            assertEquals(SyncReport(completedPull = true), install.synced())
             install.assertQuiet()
         }
     }

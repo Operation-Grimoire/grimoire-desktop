@@ -2,8 +2,13 @@ package io.grimoire.desktop
 
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.sync.ChapterProgress
+import io.grimoire.reading.sync.Hlc
 import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncClock
+import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncEngine
+import io.grimoire.reading.sync.SyncRecord
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -20,12 +25,16 @@ class ReadMarksSyncTest {
     @get:Rule val temp = TemporaryFolder()
 
     private val opened = ArrayList<AutoCloseable>()
-    private val service = FakeSyncService()
+    // One clock per exchange. Host scheduling between the fake reply and its receipt must
+    // not skew the two peers' clocks past the few milliseconds separating manual commands.
+    private var now = System.currentTimeMillis()
+    private val clock = SyncClock.wallOnly { now }
+    private val service = FakeSyncService { now }
     private var seed = 0L
 
     @After fun closeAll() = opened.asReversed().forEach { it.close() }
 
-    private inner class Computer {
+    private inner class Computer(count: Int = 6) {
         private val dir = temp.newFolder().toPath()
         private val owner = "owner"
         var open: ChapterKey? = null
@@ -35,7 +44,7 @@ class ReadMarksSyncTest {
 
         init {
             start()
-            LibraryRows(library).save(Book(1, chapters = (1..6).toList()))
+            LibraryRows(library).save(Book(1, chapters = (1..count).toList()))
             library.setHistoryRecording(true)
             sync()
             library.saved()
@@ -44,8 +53,8 @@ class ReadMarksSyncTest {
         fun start() {
             library = LocalLibrary(dir).also { opened += it }
             database = DesktopSyncDatabase(library)
-            val mirror = DesktopLibraryMirror(Random(++seed), open = { open })
-            engine = SyncEngine(owner, syncDevice("1.0"), SqlSyncStore(database, mirror), service.remote, random = Random(++seed))
+            val mirror = DesktopLibraryMirror(Random(++seed), clock = clock, open = { open })
+            engine = SyncEngine(owner, syncDevice("1.0"), SqlSyncStore(database, mirror), service.remote, clock = clock, random = Random(++seed))
             runBlocking { database.transaction { mirror.install(it) } }
         }
 
@@ -55,7 +64,10 @@ class ReadMarksSyncTest {
             start()
         }
 
-        fun sync() = runBlocking { assertEquals(0, engine.sync().rejected) }
+        fun sync() = runBlocking {
+            now = System.currentTimeMillis()
+            assertEquals(0, engine.sync().rejected)
+        }
         fun key(c: Int) = ChapterKey(LibraryRows(library).key(1), "/c/$c")
 
         /** The command for [chapters], which changes only those of them that are not so yet, as the window does. */
@@ -226,5 +238,166 @@ class ReadMarksSyncTest {
         assertEquals(0.7, b.place(1)!!, 1e-6)
         assertFalse(b.library.localChange() == LocalChange.EDIT)
         assertTrue(LibraryRows(b.library).long("SELECT COUNT(*) FROM sync_held_places") == 0L)
+    }
+
+    @Test fun directOpenAtChapter500IsNotAWholeBookRestartEvenWithZeroProgress() {
+        val a = Computer(500)
+        val b = Computer(500)
+        val last = a.key(500)
+        a.library.selectResumeChapter(last)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(last, "Story", "Five hundred"), System.currentTimeMillis())
+        settle(a, b)
+        val resume = service.live().values.filterIsInstance<SyncRecord.Resume>().single()
+        fun checkContinue(device: Computer) {
+            val book = device.library.book(last.novel)!!
+            assertTrue(book.readChapters.isEmpty())
+            assertTrue(book.portableProgress.values.all { it.fraction == 0.0 })
+            assertEquals(last.url, book.continueChapter()!!.url)
+            assertTrue(book.isStarted())
+            assertNull(book.unreadResetAt)
+        }
+        checkContinue(a)
+        checkContinue(b)
+        // An older or simultaneous zero-place state arriving later is not a newer unread mark.
+        for (stamp in listOf(resume.hlc.wallMillis - 1, resume.hlc.wallMillis)) {
+            service.insert(SyncRecord.ChapterState(resume.chapterId, resume.novelId, last.url, false,
+                progress = ChapterProgress(0.0), seq = 0L, hlc = Hlc(stamp, 1, "dev_phone")))
+            b.sync()
+            checkContinue(b)
+        }
+        a.restart()
+        b.restart()
+        settle(a, b)
+        listOf(a, b, Computer(500)).forEach(::checkContinue)
+    }
+
+    @Test fun onlyAnUnreadCommandStrictlyAfterTheLastOpenCanResetAnUnscrolledBook() {
+        val a = Computer()
+        val b = Computer()
+        val fourth = a.key(4)
+        for (device in listOf(a, b)) {
+            device.library.updateBookMetadata(fourth.novel) { book ->
+                book.copy(chapters = book.chapters.mapIndexed { i, ch -> ch.copy(locked = i == 0) })
+            }
+        }
+        val opened = a.library.selectResumeChapter(fourth).resumeOpenedAt!!
+        // History can land later than the selected chapter timestamp.
+        val history = opened + 3
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), history)
+        val all = (1..6).map(a::key)
+        for (at in listOf(opened - 1, opened, history - 1, history)) {
+            a.library.markChapters(emptyList(), false, at, asked = all)
+            val book = a.library.book(fourth.novel)!!
+            assertEquals(fourth.url, book.continueChapter()!!.url)
+            assertNull(book.unreadResetAt)
+        }
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.continueChapter()!!.url)
+        // Already unread and unscrolled, so this explicit command changes no flags.
+        service.pushed.clear()
+        a.mark(1..6, false)
+        settle(a, b)
+        assertTrue(service.pushed.none { it is SyncEdit.PutResume })
+        for (device in listOf(a, b)) {
+            device.restart()
+            device.sync()
+            val book = device.library.book(fourth.novel)!!
+            assertEquals("/c/2", book.continueChapter()!!.url)
+            assertFalse(book.isStarted())
+            assertEquals(fourth, device.library.openedHistory().single().chapter.key)
+        }
+    }
+
+    @Test fun laterHistoryProtectsAnOlderResumeAgainstAnArrivingUnreadMark() {
+        val a = Computer()
+        val b = Computer()
+        val fourth = a.key(4)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        settle(a, b)
+        val resume = service.live().values.filterIsInstance<SyncRecord.Resume>().single()
+        val later = resume.hlc.wallMillis + 100
+        b.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), later)
+        for (at in listOf(later - 1, later, later + 1)) {
+            service.insert(SyncRecord.ChapterState(resume.chapterId, resume.novelId, fourth.url, false,
+                progress = null, seq = 0L, hlc = Hlc(at, 0, "dev_phone")))
+            b.sync()
+            val book = b.library.book(fourth.novel)!!
+            assertEquals(if (at > later) "/c/1" else fourth.url, book.continueChapter()!!.url)
+        }
+    }
+
+    @Test fun wholeBookUnreadRetiresChapterFourOnBothDevicesWithoutInventingAHistoryEntry() {
+        val a = Computer()
+        val b = Computer()
+        val fourth = a.key(4)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        a.mark(1..6, true)
+        a.read(4, 1.0)
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.resumeChapterUrl)
+        service.pushed.clear()
+        b.mark(1..6, false)
+        settle(b, a)
+        assertTrue(service.pushed.none { it is SyncEdit.PutResume })
+        a.restart()
+        b.restart()
+        settle(a, b)
+        val fresh = Computer()
+        for (device in listOf(a, b, fresh)) {
+            val book = device.library.book(fourth.novel)!!
+            assertEquals("/c/1", book.continueChapter()!!.url)
+            assertFalse(book.isStarted())
+            assertNull(book.position)
+            assertEquals(0.0, device.place(4)!!, 0.0)
+            assertEquals(fourth, device.library.openedHistory().single().chapter.key)
+        }
+        Thread.sleep(5)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.continueChapter()!!.url)
+    }
+
+    @Test fun lastUnreadMarkResetsOnlyWhenThereIsNoOtherReading() {
+        val a = Computer()
+        val b = Computer()
+        val fourth = a.key(4)
+        a.library.selectResumeChapter(fourth)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), System.currentTimeMillis())
+        a.mark(3..4, true)
+        settle(a, b)
+        a.mark(3..3, false)
+        settle(a, b)
+        assertEquals(fourth.url, b.library.book(fourth.novel)!!.resumeChapterUrl)
+        a.mark(4..4, false)
+        settle(a, b)
+        assertFalse(a.library.book(fourth.novel)!!.isStarted())
+        assertFalse(b.library.book(fourth.novel)!!.isStarted())
+    }
+
+    @Test fun wholeBookUnreadFromAnOlderClientCannotDiscardPartialProgress() {
+        val a = Computer()
+        val chapter = a.key(4)
+        a.library.selectResumeChapter(chapter)
+        a.library.recordOpenedChapter(DesktopOpenedChapter(chapter, "Story", "Four"), System.currentTimeMillis())
+        a.read(4, 0.2)
+        a.mark(1..6, true)
+        a.sync()
+        val stamp = Hlc(System.currentTimeMillis() + 100, 0, "dev_android")
+        service.live().values.filterIsInstance<SyncRecord.ChapterState>().forEach {
+            service.insert(it.copy(read = false, hlc = stamp))
+        }
+        service.pushed.clear()
+        a.sync()
+        a.restart()
+        a.sync()
+        val book = a.library.book(chapter.novel)!!
+        assertEquals(chapter.url, book.continueChapter()!!.url)
+        assertEquals(0.2, book.portableProgress.getValue(chapter.url).fraction, 1e-6)
+        assertTrue(book.isStarted())
+        assertEquals(chapter, a.library.openedHistory().single().chapter.key)
+        assertTrue(service.pushed.isEmpty())
     }
 }

@@ -37,6 +37,7 @@ const INTERNAL_ERROR_PATTERNS = [
 export function userError(err: unknown): string {
   const raw = (err instanceof Error ? err.message : String(err ?? "")).trim();
   if (!raw) return t("errors.generic");
+  if (raw === "Could not update extensions") return t("errors.actionFailed");
   if (/lock poisoned|failed to write to sidecar|closed before replying|exited unexpectedly/i.test(raw)) {
     return t("errors.engineUnavailable");
   }
@@ -69,6 +70,8 @@ export async function restartSidecar(): Promise<void> {
 export interface StorageInfo {
   dataDir: string;
   databaseBytes: number;
+  importedBooksBytes: number;
+  otherBytes: number;
   coverCacheBytes: number;
   coverCacheFiles: number;
   extensionsBytes: number;

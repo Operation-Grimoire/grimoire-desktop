@@ -63,6 +63,7 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null } });
   t.after(() => server.close());
   const { Sidebar } = await server.ssrLoadModule("/src/components/Sidebar.tsx");
+  const { IncognitoBanner } = await server.ssrLoadModule("/src/components/IncognitoBanner.tsx");
   const { PrivacySection } = await server.ssrLoadModule("/src/components/SystemSettings.tsx");
   const { UiProviders } = await server.ssrLoadModule("/src/components/ui/providers.tsx");
   const { I18nProvider } = await server.ssrLoadModule("/src/i18n");
@@ -77,9 +78,10 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const expandedHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
     h(Sidebar, { state, compact: false, appUpdate: {}, activeSection: "LIBRARY" }))));
   const expandedIncog = expandedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
+  assert.match(expandedIncog, /aria-description="Not recording history this session"/);
+  assert.equal(expandedIncog.replace(/<[^>]+>/g, ""), "Incognito");
   assert.match(expandedIncog, /role="switch"/);
   assert.match(expandedIncog, /aria-checked="true"/);
-  assert.ok(expandedIncog.includes(">Incognito<"), "expanded sidebar should display visible Incognito label");
   const expandedOffline = expandedHtml.match(/<button[^>]*data-tour="nav-offline".*?<\/button>/s)[0];
   assert.match(expandedOffline, /role="switch"/);
   assert.match(expandedOffline, /aria-checked="false"/);
@@ -90,9 +92,15 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const collapsedIncog = collapsedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
   assert.match(collapsedIncog, /role="switch"/);
   assert.match(collapsedIncog, /aria-label="Incognito"/);
+  assert.match(collapsedIncog, /aria-description="Not recording history this session"/);
+
+  const banner = renderToStaticMarkup(h(I18nProvider, null, h(IncognitoBanner)));
+  assert.match(banner, /Incognito mode active/);
+  assert.match(banner, /Nothing you read is saved or synced\./);
+  assert.doesNotMatch(banner, /·/);
 
   const privacyHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
     h(PrivacySection, { state }))));
   assert.ok(privacyHtml.includes("Incognito"));
-  assert.ok(privacyHtml.includes("Pause reading and browsing history for this session."));
+  assert.ok(privacyHtml.includes("Nothing you read is saved or synced."));
 });

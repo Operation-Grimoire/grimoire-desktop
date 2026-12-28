@@ -34,7 +34,7 @@ internal class DesktopSyncDatabase(private val library: LocalLibrary) : SyncSqlD
 }
 
 /** Statements on one JDBC connection, inside the transaction that holds it. */
-internal class JdbcSyncSql(private val connection: Connection) : SyncSql {
+internal class JdbcSyncSql(internal val connection: Connection) : SyncSql {
     override fun execute(sql: String, args: List<Any?>) {
         connection.prepareStatement(sql).use { statement ->
             args.forEachIndexed { at, arg -> statement.setObject(at + 1, arg) }

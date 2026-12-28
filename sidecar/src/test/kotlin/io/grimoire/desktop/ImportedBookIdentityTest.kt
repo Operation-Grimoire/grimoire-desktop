@@ -426,6 +426,7 @@ class ImportedBookIdentityTest {
                 facade.prepareExplicit(ReadingCompletionInput.MarkRead(ChapterKey(current, numbered[2]), 10L))?.let { facade.submit(it) }
             }
             // A reader's position not yet saved when the chapters are renamed follows them.
+            library.setHistoryRecording(true) // Upgrades from version 9 default to Incognito.
             library.position(ChapterKey(current, numbered[0]), paragraph = 1, offset = 0)
             // Progress in a listing that does not keep its rows still follows the document.
             val progress = PortableChapterProgress(0.5, 1, 0)
@@ -663,6 +664,21 @@ class ImportedBookIdentityTest {
             assertEquals("${saved.key.url}/2", novel.resumeChapterUrl)
             assertFalse(ImportedBookIdentity.isLegacy(novel.key.url))
             assertTrue(ImportedBookIdentity.isLegacy(legacyUrl))
+        }
+    }
+
+    @Test fun storageCountsEachKeptEpubAndTxtOriginalOnceIncludingRemovedBooks() {
+        val dir = temp.newFolder().toPath()
+        val epub = navEpub()
+        val txt = temp.newFile("Story.txt").toPath().also { Files.writeString(it, "Example text.") }
+        LocalLibrary(dir).use { library ->
+            val saved = library.importLocalBook(parseLocalBook(epub), 1L)
+            library.importLocalBook(parseLocalBook(txt), 2L)
+            library.importLocalBook(parseLocalBook(txt), 3L)
+            library.removeFromLibrary(listOf(saved.key))
+            val originals = Files.list(dir.resolve("books")).use { it.toList() }
+            assertEquals(listOf("epub", "txt"), originals.map { it.fileName.toString().substringAfterLast('.') }.sorted())
+            assertEquals(Files.size(epub) + Files.size(txt), originals.sumOf { Files.size(it) })
         }
     }
 }

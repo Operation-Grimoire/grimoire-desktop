@@ -59,7 +59,6 @@ class CloudAuthServiceTest {
     }
     private val logged = java.util.concurrent.CopyOnWriteArrayList<String>()
     private val pending by lazy { temp.root.toPath().resolve(CloudAuthService.SIGN_OUT_PENDING) }
-    private val expiredAccounts = java.util.concurrent.CopyOnWriteArrayList<String>()
 
     /** The test service's own address: what a cell on this computer answers. */
     private val here by lazy { SyncBootstrap("test-1", base, base.replaceFirst("http", "ws")) }
@@ -73,7 +72,7 @@ class CloudAuthServiceTest {
     }
 
     private suspend fun CoroutineScope.auth() = CloudAuthService(this, store, client, online::get,
-        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), { expiredAccounts += it }, pending, logged::add, bootstrap).also { it.restore() }
+        { opened.complete(it.toHttpUrl()) }, base.dropLast(1), pending, logged::add, bootstrap = bootstrap).also { it.restore() }
 
     private fun encode(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     private fun encode(text: String) = encode(text.toByteArray())
@@ -226,7 +225,68 @@ class CloudAuthServiceTest {
         assertNull(session.idToken(true))
         assertNull(auth.current())
         assertNull(store.saved)
-        assertEquals("expired", auth.identity.value.error)
+        assertEquals("disconnected", auth.identity.value.error)
+    }
+
+    @Test fun nearExpiryCredentialLossKeepsFrozenEditsAndOwnership() = runBlocking {
+        seed()
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        val auth = auth()
+        try {
+            rows.exec("INSERT INTO sync_state(id,account,deviceId,fullResync,generation) VALUES(1,'reader','dev_reader',0,1)")
+            rows.exec("INSERT INTO settings VALUES('sync_endpoint',?)", base.dropLast(1))
+            rows.exec("INSERT INTO sync_outbox(kind,record,edit,hlc,batch) VALUES('NOVEL','novel','edit','stamp','frozen')")
+            rows.exec("INSERT INTO sync_extension_outbox(kind,record,edit,hlc,batch,automatic) VALUES('REPO','repo','edit','stamp','frozen',0)")
+            enqueue("""{"__type":"NotAuthorizedException"}""", 400)
+            assertNull(auth.current()!!.idToken(false))
+            assertEquals("disconnected", auth.identity.value.error)
+            assertEquals("dev_reader", rows.text("SELECT deviceId FROM sync_state WHERE account='reader'"))
+            assertEquals(base.dropLast(1), rows.text("SELECT value FROM settings WHERE name='sync_endpoint'"))
+            for (table in listOf("sync_outbox", "sync_extension_outbox")) {
+                assertEquals("frozen", rows.text("SELECT batch FROM $table WHERE edit='edit'"))
+            }
+        } finally { rows.library.close() }
+    }
+
+    @Test fun disconnectedDeviceAfterSuccessfulRefreshCanSignInAgainWithoutLosingItsLibrary() = runBlocking {
+        seed(lifetime = 3600)
+        val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
+        rows.save(Book(1, rating = 8, chapters = listOf(1)))
+        val before = rows.library.saved()
+        val model = desktopReaderModel(rows.library, "test", online)
+        val auth = CloudAuthService(this, store, client, online::get, { opened.complete(it.toHttpUrl()) },
+            base.dropLast(1), pending, logged::add, bootstrap = bootstrap)
+        auth.restore()
+        val refused = auth.current()!!
+        val sync = DesktopSync(auth, rows.library, model, online, "test")
+        val rpc = CloudAccountRpc(auth, sync)
+        val denied = """{"__type":"AccessDeniedException","reason":"unauthenticated"}"""
+        enqueue(denied, 403)
+        enqueue("""{"AuthenticationResult":{"IdToken":"${token()}"}}""")
+        jwks()
+        enqueue(denied, 403)
+        val job = launch(Dispatchers.Default) { sync.run() }
+        try {
+            val stopped = withTimeout(10_000) { rpc.state.first { it.optString("error") == "disconnected" } }
+            assertFalse(stopped.has("email"))
+            assertEquals("off", stopped.getString("syncStatus"))
+            assertNull(store.saved)
+            assertNull(auth.current())
+            assertEquals(before, rows.library.saved())
+            assertEquals(4, server.requestCount)
+            job.cancelAndJoin()
+            exchange(token())
+            rpc.dispatch("startCloudSignIn", JSONObject())
+            callback(withTimeout(5000) { opened.await() })
+            withTimeout(5000) { auth.identity.first { it.email != null } }
+            val fresh = auth.current()!!
+            auth.disconnected(refused)
+            assertTrue(auth.current() === fresh)
+            assertNull(auth.identity.value.error)
+        } finally {
+            job.cancelAndJoin()
+            model.close()
+        }
     }
 
     @Test fun revokeAlwaysClearsLocalCredentials() = runBlocking {
@@ -277,7 +337,6 @@ class CloudAuthServiceTest {
         assertSame(session, auth.current())
         assertEquals(saved, store.saved)
         assertEquals(CloudIdentity("reader@example.org", "Reader"), auth.identity.value)
-        assertTrue(expiredAccounts.isEmpty())
         assertEquals("REFRESH_TOKEN_AUTH", cognito("InitiateAuth").getString("AuthFlow"))
     }
 
@@ -314,14 +373,14 @@ class CloudAuthServiceTest {
         assertEquals(0, server.requestCount)
     }
 
-    @Test fun accountSwitchWaitsForTheRightDialogAndExpiryRemovesTriggers() = runBlocking {
+    @Test fun accountSwitchWaitsForTheRightDialogAndExpiryPreservesTriggers() = runBlocking {
         seed()
         val rows = LibraryRows(LocalLibrary(temp.newFolder().toPath()))
         rows.save(Book(1))
         rows.exec("INSERT INTO settings(name, value) VALUES ('last_synced_account', 'previous')")
         val model = desktopReaderModel(rows.library, "1.6.0", online)
         val auth = CloudAuthService(this, store, client, online::get, endpoint = base.dropLast(1),
-            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) }, bootstrap = bootstrap)
+            bootstrap = bootstrap)
         auth.restore()
         val sync = DesktopSync(auth, rows.library, model, online, "test")
         val rpc = CloudAccountRpc(auth, sync)
@@ -330,9 +389,9 @@ class CloudAuthServiceTest {
             val state = withTimeout(5000) { rpc.state.first { it.has("accountMismatch") } }
             assertEquals("Reader", state.getString("name"))
             assertEquals("reader@example.org", state.getString("email"))
-            assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "bookLocker", "liveUpdatesOff"), state.keySet())
+            assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "liveUpdatesOff"), state.keySet())
             val question = state.getJSONObject("accountMismatch")
-            assertEquals(setOf("novels", "importedBooks", "id"), question.keySet())
+            assertEquals(setOf("novels", "importedBooks", "id", "localExtensions"), question.keySet())
             assertEquals(1, question.getInt("novels"))
             val answer = JSONObject().put("id", "stale").put("choice", "REPLACE_LOCAL_LIBRARY")
             rpc.dispatch("resolveCloudAccountSwitch", answer)
@@ -341,11 +400,11 @@ class CloudAuthServiceTest {
             enqueue("""{"__type":"NotAuthorizedException"}""", 400)
             answer.put("id", question.getString("id")).put("choice", "MERGE_INTO_NEW_ACCOUNT")
             rpc.dispatch("resolveCloudAccountSwitch", answer)
-            withTimeout(5000) { auth.identity.first { it.error == "expired" } }
+            withTimeout(5000) { auth.identity.first { it.error == "disconnected" } }
             assertNull(store.saved)
             assertEquals(1, rows.novels().size)
             assertEquals("reader", rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'"))
-            assertEquals(0L, rows.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%sync_changes%'"))
+            assertTrue(rows.long("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND sql LIKE '%sync_changes%'")!! > 0)
             assertEquals(1, server.requestCount)
         } finally {
             job.cancelAndJoin()
@@ -386,7 +445,7 @@ class CloudAuthServiceTest {
         rows.exec("INSERT INTO settings(name, value) VALUES ('last_synced_account', 'previous')")
         val model = desktopReaderModel(rows.library, "1.6.0", online)
         val auth = CloudAuthService(this, store, client, online::get, endpoint = base.dropLast(1),
-            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) }, bootstrap = bootstrap)
+            bootstrap = bootstrap)
         auth.restore()
         val sync = DesktopSync(auth, rows.library, model, online, "test")
         val rpc = CloudAccountRpc(auth, sync)
@@ -416,7 +475,7 @@ class CloudAuthServiceTest {
             enqueue("""{"__type":"NotAuthorizedException"}""", 400)
             rpc.dispatch("resolveCloudAccountSwitch", JSONObject().put("id", current.getString("id")).put("choice", "REPLACE_LOCAL_LIBRARY"))
             assertTrue(rows.novels().isEmpty())
-            withTimeout(5000) { auth.identity.first { it.error == "expired" } }
+            withTimeout(5000) { auth.identity.first { it.error == "disconnected" } }
             assertEquals("reader", rows.text("SELECT value FROM settings WHERE name = 'last_synced_account'"))
             assertEquals(1, server.requestCount)
             assertEquals("REFRESH_TOKEN_AUTH", cognito("InitiateAuth").getString("AuthFlow"))
@@ -452,7 +511,7 @@ class CloudAuthServiceTest {
         seed(lifetime = 3600, cell = cell)
         val auth = CloudAuthService(
             this, store, client, online::get, endpoint = syncEndpoint,
-            expired = { DesktopSyncDatabase(rows.library).leaveAccount(it) }, bootstrap = bootstrap,
+            bootstrap = bootstrap,
         )
         auth.restore()
         val sync = DesktopSync(auth, rows.library, model, online, "test")
@@ -588,6 +647,9 @@ class CloudAuthServiceTest {
         // The session that sync held at the default API is over: sync starts again at the cell.
         assertNull(first.idToken(false))
         assertEquals(id, moved.idToken(false))
+        assertTrue(auth.continuesEndpoint(moved, first.endpoint))
+        assertFalse(auth.continuesEndpoint(moved, "https://other.example.org"))
+        assertFalse(auth.continuesEndpoint(first, moved.endpoint))
         // Known now: nothing more is asked.
         auth.locate()
         assertEquals(2, bootstraps.size)

@@ -208,4 +208,63 @@ class LibraryBulkActionsTest {
             }
         }
     }
+
+    @Test fun markingOnlyOtherChaptersUnreadKeepsTheResumeChapterUntilItIsIncludedOrWholeBook() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.add(first)
+            val resume = ChapterKey(first, "/first/c/2")
+            lib.selectResumeChapter(resume)
+            val openedAt = lib.book(first)!!.resumeOpenedAt!!
+            val other = ChapterKey(first, "/first/c/1")
+            lib.markChapters(listOf(other), false, openedAt + 1000, asked = listOf(other))
+            val kept = lib.book(first)!!
+            assertEquals(resume.url, kept.resumeChapterUrl)
+            assertNull(kept.unreadResetAt)
+            val asked = lib.book(first)!!.chapters.map { ChapterKey(first, it.url) }
+            lib.markChapters(asked, false, openedAt + 2000, asked = asked)
+            val reset = lib.book(first)!!
+            assertNull(reset.resumeChapterUrl)
+            assertNotNull(reset.unreadResetAt)
+        }
+    }
+
+    @Test fun libraryAndDetailPreserveAPendingPartialPlaceUntilTheBookIsReallyUnread() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).use { lib ->
+            lib.add(first)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                val chapter = ChapterKey(first, "/first/c/2")
+                lib.selectResumeChapter(chapter)
+                lib.position(chapter, 7, 3, portable = PortableChapterProgress(0.42, 8, 3))
+                assertNull(model.settle { bulkMarkBooksRead(listOf(first), false) }.error)
+                val partial = lib.book(first)!!
+                assertTrue(partial.isStarted())
+                assertEquals(chapter.url, partial.position?.chapterUrl)
+                assertEquals(chapter.url, partial.continueChapter()!!.url)
+                assertEquals(0.42, lib.chapterProgress(chapter)!!, 1e-6)
+                lib.selectResumeChapter(chapter)
+                lib.position(chapter, 9, 1, portable = PortableChapterProgress(0.2, 10, 1))
+                lib.flush()
+                lib.markChapters(listOf(ChapterKey(first, "/first/c/1")), true, 123L)
+                model.openSaved(lib.book(first)!!)
+                withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+                val single = model.settle { markChaptersRead(listOf("/first/c/1"), false) }.book!!
+                assertEquals(chapter.url, single.continueChapter()!!.url)
+                assertEquals(0.2, single.portableProgress.getValue(chapter.url).fraction, 1e-6)
+                val kept = model.settle { markChaptersRead(single.chapters.map { it.url }, false) }.book!!
+                assertEquals(chapter.url, kept.continueChapter()!!.url)
+                assertEquals(0.2, kept.portableProgress.getValue(chapter.url).fraction, 1e-6)
+                lib.finishChapter(chapter, recording = true)
+                val all = model.settle { markChaptersRead(single.chapters.map { it.url }, false) }.book!!
+                assertFalse(all.isStarted())
+                assertNull(all.resumeChapterUrl)
+                assertNull(all.resumeOpenedAt)
+                assertEquals("/first/c/1", all.continueChapter()!!.url)
+            } finally {
+                model.close()
+            }
+        }
+        LocalLibrary(dir).use { assertFalse(it.book(first)!!.isStarted()) }
+    }
 }

@@ -409,3 +409,13 @@ test("reader place offers, chapter-match refusal, and category naming are transl
     assert.deepEqual(present, expectedOrder, `${code} keys must follow en.ts order`);
   }
 });
+
+test("Cloud setup, account scope and all Incognito controls ship directly in every locale", () => {
+  for (const { code } of LOCALES) {
+    const strings = code === "en" ? en : readJson(join(i18nDir, "locales", code + ".json"));
+    for (const key of [
+      "privacy.incognitoHint", "incognito.turnOff", "history.record", "history.incognitoActive",
+      "onboarding.returning", "cloud.whatSyncs", "cloud.syncLibrary", "cloud.syncPin", "cloud.syncReading", "cloud.syncHistory",
+    ]) assert.ok(strings[key]?.trim(), code + " " + key);
+  }
+});

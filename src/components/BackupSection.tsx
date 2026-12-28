@@ -55,7 +55,10 @@ export function BackupSection({ state }: { state: ReaderState }) {
 
       {state.backupNotice && (
         <div role="status" className="mt-3 text-body whitespace-pre-line text-muted-foreground">
-          {state.backupNotice}
+          {/* Older engines may still supply a full address in the restore summary. */}
+          {state.backupNotice.replace(/https?:\/\/[^\s]+/giu, (address) => {
+            try { return new URL(address).hostname; } catch { return ""; }
+          })}
         </div>
       )}
 

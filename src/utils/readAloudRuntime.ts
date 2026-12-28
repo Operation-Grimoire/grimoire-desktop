@@ -116,6 +116,10 @@ const chapterIdentity = (chapter: ReadAloudChapter) => ({
   chapterUrl: chapter.url,
 });
 
+// The controller outlives ReaderView. A private utterance can finish after recording resumes.
+let recording = false;
+let publicUtterance = false;
+
 function createReadAloud(): ReadAloudController {
   const controller = new ReadAloudController({
     engine: switchableSpeech(
@@ -139,6 +143,8 @@ function createReadAloud(): ReadAloudController {
       return utteranceIndexForPlace(currentPagePlace.pages, chapter.utterances, currentPagePlace.place());
     },
     savePosition(chapter, ordinal, progress, letter = 0) {
+      publicUtterance = recording;
+      if (!recording) return;
       void rpc("position", {
         ...chapterIdentity(chapter),
         paragraph: ordinal,
@@ -150,11 +156,13 @@ function createReadAloud(): ReadAloudController {
       }).catch(() => {});
     },
     markRead(chapter) {
+      if (!recording || !publicUtterance) return;
       const lastOrdinal = chapter.utterances.at(-1)?.ordinal ?? 0;
       const identity = chapterIdentity(chapter);
       void rpc("markCurrentChapterRead", identity)
         .catch(() => {})
         .finally(() => {
+          if (!recording || !publicUtterance) return;
           void rpc("position", {
             ...identity,
             paragraph: lastOrdinal,
@@ -296,6 +304,8 @@ export function useReadAloudSync(
   }, [onSwitchStart, onSwitchFail]);
 
   useEffect(() => {
+    recording = state?.historyRecording ?? false;
+    if (!recording) publicUtterance = false;
     if (!state) return;
     readAloud?.observe({ chapter, switching: state.view === "BOOK" && state.busy, busy: state.busy });
   }, [state, chapter]);

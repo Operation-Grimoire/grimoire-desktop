@@ -85,6 +85,7 @@ class SyncSchedulerTest {
         /** Whether the next sync wrote to the library by itself, beyond what its report counts. */
         var wrote = false
         var connect: (SyncSession) -> Unit = {}
+        var start: suspend (SyncSession) -> Unit = {}
 
         /** What the library says this computer is called, once registered. */
         var deviceId: String? = "dev_here"
@@ -108,6 +109,7 @@ class SyncSchedulerTest {
                 connect(on)
                 events += "open ${on.accountId}"
                 object : SyncClient {
+                    override suspend fun start() = this@Run.start(on)
                     override suspend fun sync(): SyncReport {
                         val second = scope.currentTime / 1000
                         syncs += second
@@ -267,6 +269,9 @@ class SyncSchedulerTest {
         assertNull(run.scheduler.live.value)
         run.sync = { SyncReport() }
         run.nudge()
+        assertNull(run.scheduler.live.value)
+        run.session.value = Session("a")
+        runCurrent()
         assertNotNull(run.scheduler.live.value)
         run.session.value = null
         runCurrent()
@@ -327,6 +332,69 @@ class SyncSchedulerTest {
         run.nudge()
         assertEquals(asked + 1, run.located)
         assertEquals(listOf("open a", "close a", "open a"), run.events)
+    }
+
+    @Test fun endpointChangeAsksWhereTheAccountLivesAndRestartsWithTheMovedSession() = runTest {
+        val run = Run(this, session = null)
+        val old = object : SyncSession {
+            override val accountId = "a"
+            override val endpoint = "https://old.test"
+            override suspend fun idToken(forceRefresh: Boolean): String? = error("Only a real client asks")
+        }
+        val moved = Session("a")
+        run.locate = { if (run.session.value === old) run.session.value = moved }
+        run.start = { session -> if (session === old) throw SyncAccountException("Sync endpoint changed") }
+        run.session.value = old
+        runCurrent()
+        assertTrue(run.logged.contains("SyncAccountException"))
+        assertEquals(listOf("open a", "close a", "open a"), run.events)
+        assertEquals(listOf(0L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun aStartFailureIsReportedAndAnotherSessionCanStillSync() = runTest {
+        val run = Run(this)
+        run.start = { throw IOException("disk full") }
+        run.session.value = Session("b")
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+        assertTrue(run.logged.contains("IOException"))
+        run.start = {}
+        run.session.value = Session("c")
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertEquals(listOf(0L, 0L), run.syncs)
+    }
+
+    @Test fun aBookLockerRefusalStopsOnlyTheSameSessionAndRestartsOnRequestSync() = runTest {
+        val run = Run(this)
+        runCurrent()
+        val session = run.session.value!!
+        val firstSyncs = run.syncs.toList()
+        val stale = Session("a")
+        run.scheduler.refusedByLocker(stale, SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "quota", quotaCode = "devices"))
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertEquals(emptyList<String>(), run.logged)
+
+        run.scheduler.refusedByLocker(session, SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "quota", quotaCode = "devices"))
+        runCurrent()
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "devices"), null), run.scheduler.status.value)
+        assertTrue(run.logged.contains("QUOTA_EXCEEDED"))
+        run.until(600)
+        assertEquals(firstSyncs, run.syncs)
+        run.scheduler.requestSync()
+        runCurrent()
+        assertEquals(firstSyncs + 600L, run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+
+        val signOut = Run(this)
+        runCurrent()
+        val active = signOut.session.value!!
+        signOut.scheduler.refusedByLocker(active, SyncRemoteException(RemoteFailure.SIGNED_OUT, "signed out"))
+        runCurrent()
+        assertNull(signOut.session.value)
+        assertTrue(signOut.logged.contains("SIGNED_OUT"))
     }
 
     @Test fun noLiveSessionWithoutADeviceOrWhileAChoiceIsOpen() = runTest {
@@ -824,15 +892,28 @@ class SyncSchedulerTest {
         }
     }
 
-    @Test fun aSessionThatIsOverIsAskedAgainAtTheOrdinaryTime() = runTest {
+    @Test fun finalSignedOutStopsPollingAndNewLoginSyncsImmediately() = runTest {
         val run = Run(this)
         run.fail(RemoteFailure.SIGNED_OUT)
         run.until(300)
+        assertNull(run.session.value)
+        assertNull(run.scheduler.live.value)
+        assertEquals(listOf("open a", "close a"), run.events)
         run.write(LocalChange.EDIT)
-        run.until(599)
+        run.focus()
+        run.nudge()
+        run.scheduler.requestSync()
+        run.online.value = false
+        runCurrent()
+        run.online.value = true
+        run.until(3600)
         assertEquals(listOf(0L, 300L), run.syncs)
-        run.until(600)
-        assertEquals(listOf(0L, 300L, 600L), run.syncs)
+        run.sync = { SyncReport() }
+        val replacement = Session("a")
+        run.session.value = replacement
+        runCurrent()
+        assertEquals(3600L, run.fullSyncs.last())
+        assertSame(replacement, run.scheduler.live.value!!.session)
     }
 
     @Test fun aRefusalWaitsHalfAnHourWhateverHappens() = runTest {

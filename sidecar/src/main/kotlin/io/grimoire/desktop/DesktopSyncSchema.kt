@@ -9,7 +9,16 @@ import java.sql.Connection
  * Every statement is `IF NOT EXISTS`, so running them again changes nothing.
  */
 internal object DesktopSyncSchema {
+    const val ABSENT_MARKS = """CREATE TABLE IF NOT EXISTS sync_absent_marks(
+        novel_id TEXT NOT NULL, chapter_url TEXT NOT NULL, at INTEGER NOT NULL, epoch TEXT,
+        wall INTEGER NOT NULL, counter INTEGER NOT NULL, device TEXT NOT NULL,
+        PRIMARY KEY(novel_id,chapter_url))"""
     val statements: List<String> = SyncSchema.statements + listOf(
+        ABSENT_MARKS,
+        // These decisions belong to one account on this computer. A missing sibling is
+        // not a dismissal and stops mattering as soon as the actual Desktop slot arrives.
+        "CREATE TABLE IF NOT EXISTS local_extension_dismissals(kind TEXT, id TEXT, PRIMARY KEY(kind,id))",
+        "CREATE TABLE IF NOT EXISTS extension_sibling_probes(repo_id TEXT PRIMARY KEY NOT NULL)",
         // Library rows that changed and are not yet queued as edits. Triggers only insert; sync
         // deletes the rows it has queued. A row is named by its key, not a row id: `books` has a
         // composite key, and chapters live in its metadata.
@@ -64,6 +73,31 @@ internal object DesktopSyncSchema {
             novel_url TEXT NOT NULL,
             chapter_url TEXT NOT NULL,
             PRIMARY KEY (source_id, novel_url, chapter_url)
+        )
+        """,
+        // One account owns the mirror at a time. A previously mirrored book returning to the
+        // library must not seed its retained values as though this were its first sign-in.
+        """
+        CREATE TABLE IF NOT EXISTS sync_reentry (
+            source_id INTEGER NOT NULL, novel_url TEXT NOT NULL, repair INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (source_id, novel_url),
+            FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
+        )
+        """,
+        // A restore can retract a record while its book is absent. An empty URL denotes the resume.
+        """
+        CREATE TABLE IF NOT EXISTS sync_retractions (
+            novel_id TEXT NOT NULL, chapter_url TEXT NOT NULL, chapter_id TEXT NOT NULL, PRIMARY KEY(novel_id, chapter_url)
+        )
+        """,
+        // Never insert a remote open into opened_history. Its triggers and backup readers are local only.
+        """
+        CREATE TABLE IF NOT EXISTS sync_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, source_id INTEGER NOT NULL, novel_url TEXT NOT NULL,
+            chapter_url TEXT NOT NULL, opened_at INTEGER NOT NULL, seq INTEGER NOT NULL, service_at INTEGER NOT NULL,
+            previous_last_read INTEGER NOT NULL, dismissed INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(source_id, novel_url),
+            FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
         )
         """,
     ).map { it.trimIndent() }

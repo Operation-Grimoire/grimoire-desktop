@@ -1,3 +1,4 @@
+import { BookOpen, Cloud, ExternalLink, History, Package, Library, LockKeyhole } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -8,7 +9,7 @@ import { bookLockerUsage, formatBytes } from "../utils/bookLocker";
 import { isolateLtr } from "../utils/format";
 import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { SettingGroup, SettingRow, SettingsPage } from "./SettingRow";
+import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "./SettingRow";
 
 export function CloudAccountSection({ account, offline }: { account: CloudAccount; offline: boolean }) {
   const { t } = useI18n();
@@ -90,7 +91,19 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             </Button>
           </SettingRow>
           {usage && (
-            <SettingRow title={t("bookLocker.title")}>
+            <SettingRow
+              title={t("bookLocker.title")}
+              subtitle={
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-sm text-start text-accent hover:underline"
+                  onClick={() => void openExternalUrl("https://cloud.grimoireapp.org/account").catch(() => {})}
+                >
+                  {t("bookLocker.manageFiles")}
+                  <ExternalLink aria-hidden className="size-3 shrink-0" />
+                </button>
+              }
+            >
               <span className="text-body text-muted-foreground tabular-nums">
                 {t(account.bookLocker?.trial ? "bookLocker.usageTrial" : "bookLocker.usage", {
                   used: size(usage.used),
@@ -99,10 +112,21 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               </span>
             </SettingRow>
           )}
+          {account.extensionSyncAvailable && account.syncExtensionsEnabled !== undefined && (
+            <SwitchRow
+              title={t("extSync.title")}
+              subtitle={t("extSync.privacy")}
+              checked={account.syncExtensionsEnabled}
+              disabled={busy || !!account.extensionSyncUpgradePrompt}
+              onChange={(enabled) => void act("setSyncExtensionsEnabled", { enabled })}
+            />
+          )}
         </SettingGroup>
       ) : (
         <div className="mt-4 flex flex-col items-start gap-4 text-body">
-          <p role="status" className="text-muted-foreground">{cloudStatus(account, offline, lang, t)}</p>
+          {account.error !== "disconnected" && (
+            <p role="status" className="text-muted-foreground">{cloudStatus(account, offline, lang, t)}</p>
+          )}
           {account.signingIn ? (
             <Button disabled={busy} onClick={() => void act("cancelCloudSignIn")}>
               {t("common.cancel")}
@@ -118,6 +142,23 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           )}
         </div>
       )}
+      <SettingGroup title={t("cloud.whatSyncs")}>
+        <ul className="space-y-3 pt-2 text-body">
+          {([
+            [Library, "cloud.syncLibrary"],
+            [LockKeyhole, "cloud.syncPin"],
+            [BookOpen, "cloud.syncReading"],
+            [History, "cloud.syncHistory"],
+            [Package, "cloud.syncExtensions"],
+            [Cloud, "cloud.introBenefitLocker"],
+          ] as const).filter(([, key]) => key !== "cloud.syncExtensions" || account.extensionSyncAvailable).map(([Icon, key]) => (
+            <li key={key} className="flex items-start gap-3">
+              <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+              <span>{t(key)}</span>
+            </li>
+          ))}
+        </ul>
+      </SettingGroup>
       {mismatch && dismissed !== mismatch.id && (replacing === mismatch.id ? (
         <ConfirmDialog title={t("cloud.replace")} message={t("cloud.warning", { novels: mismatch.novels, imported: mismatch.importedBooks })}
           confirmLabel={t("cloud.replace")} onCancel={() => setReplacing(undefined)}
@@ -127,7 +168,9 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           }} />
       ) : (
         <ModalDialog title={t("cloud.mismatch")} onClose={() => setDismissed(mismatch.id)}>
-          <p className="mb-4 text-body">{t("cloud.choice")}</p>
+          {mismatch.novels > 0 && <p className="mb-3 text-body">{t("cloud.choice")}</p>}
+          {mismatch.novels === 0 && <p className="mb-3 text-body">{t("cloud.emptyChoice")}</p>}
+          {mismatch.localExtensions && <p className="mb-4 text-body">{t("extSync.switch")}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={() => void act("signOutCloud")}>
               {t("cloud.signOut")}

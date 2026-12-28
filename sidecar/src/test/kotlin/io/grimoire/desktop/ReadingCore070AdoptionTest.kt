@@ -553,21 +553,10 @@ class ReadingCore070AdoptionTest {
         }
 
         val (libA, _) = peer()
-        val modelA = desktopReaderModel(libA, "1.0", AtomicBoolean(false)).also {
-            opened += AutoCloseable { runBlocking { it.close() } }
-        }
-        // Ch 1: public read; Ch 2: finished in Incognito (privateMark = 2); Ch 3: partial place in Incognito (privatePlace = true);
-        // Ch 4: public partial place (privatePlace = false).
+        // Simulate a backup from a release that kept private read marks and places.
         libA.markChapters(listOf(ChapterKey(key, "/c/1")), true, 1000L)
-        modelA.setHistoryRecording(false)
-        modelA.openSaved(libA.book(key)!!)
-        withTimeout(5_000) { modelA.state.first { it.view == View.BOOK && !it.busy } }
-        modelA.read(libA.book(key)!!.chapters[1])
-        withTimeout(5_000) { modelA.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/2" } }
-        modelA.markCurrentChapterRead()
-        withTimeout(5_000) { modelA.state.first { "/c/2" in it.book!!.readChapters } }
-        libA.position(ChapterKey(key, "/c/3"), 0, 0, portable = PortableChapterProgress(0.65, 1, 0), recording = false, forceSync = true)
-        libA.flush()
+        libA.seedLegacyPrivateRead(ChapterKey(key, "/c/2"))
+        libA.seedLegacyPrivatePlace(ChapterKey(key, "/c/3"), PortableChapterProgress(0.65, 1, 0))
         libA.position(ChapterKey(key, "/c/4"), 0, 0, portable = PortableChapterProgress(0.45, 1, 0), recording = true, forceSync = true)
         libA.flush()
 
@@ -658,7 +647,7 @@ class ReadingCore070AdoptionTest {
         model.read(chapters[1])
         withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/2" } }
         model.markCurrentChapterRead()
-        withTimeout(5_000) { model.state.first { "/c/2" in it.book!!.readChapters } }
+        assertFalse("/c/2" in lib.book(key)!!.readChapters)
 
         // Turn Incognito OFF and mark ch2 UNREAD outside Incognito -> inspect ALL pushed edits!
         model.setHistoryRecording(true)
@@ -797,16 +786,7 @@ class ReadingCore070AdoptionTest {
         libA.setHistoryRecording(true)
         libA.markChapters(listOf(ChapterKey(key, "/c/1")), read = true, now = priorFirstRead)
         libA.markChapters(listOf(ChapterKey(key, "/c/1")), read = false, now = priorFirstRead + 10)
-        val modelA = desktopReaderModel(libA, "1.0", AtomicBoolean(false)).also {
-            opened += AutoCloseable { runBlocking { it.close() } }
-        }
-        modelA.setHistoryRecording(false)
-        modelA.openSaved(libA.book(key)!!)
-        withTimeout(5_000) { modelA.state.first { it.view == View.BOOK && !it.busy } }
-        modelA.read(chapters[0])
-        withTimeout(5_000) { modelA.state.first { it.view == View.READER && !it.busy } }
-        modelA.markCurrentChapterRead()
-        withTimeout(5_000) { modelA.state.first { "/c/1" in it.book!!.readChapters } }
+        libA.seedLegacyPrivateRead(ChapterKey(key, "/c/1"))
 
         val snapA = libA.backupSnapshot()
         val backup1 = temp.newFolder().toPath().resolve("pm1.json.gz")
@@ -904,9 +884,9 @@ class ReadingCore070AdoptionTest {
         lib.remember(key, Novel(key.url, "Story", Language.EN, initialized = true), chapters)
         lib.favorite(key, true)
         lib.setHistoryRecording(false)
-        lib.position(ChapterKey(key, "/c/1"), 8, 0, portable = PortableChapterProgress(0.90, 9, 0), recording = false, forceSync = true)
+        lib.seedLegacyPrivatePlace(ChapterKey(key, "/c/1"), PortableChapterProgress(0.90, 9, 0))
         lib.flush()
-        lib.position(ChapterKey(key, "/c/2"), 7, 0, portable = PortableChapterProgress(0.85, 8, 0), recording = false, forceSync = true)
+        lib.seedLegacyPrivatePlace(ChapterKey(key, "/c/2"), PortableChapterProgress(0.85, 8, 0))
         lib.flush()
         lib.setHistoryRecording(true)
         eng.sync()

@@ -81,7 +81,7 @@ test("cloud PIN recovery guidance is shown only when sync is active and (on unlo
   assert.equal(canRecoverPinInCloud(active, true, "unlock"), true);
 });
 
-test("Library toolbar shows a dedicated lock/unlock padlock button whenever hidden categories are active", async (t) => {
+test("Library toolbar offers one-click re-lock only while hidden categories are visible", async (t) => {
   const { createElement: h } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { createServer } = await import("vite");
@@ -110,23 +110,17 @@ test("Library toolbar shows a dedicated lock/unlock padlock button whenever hidd
     extensionRows: [],
     globalSearch: { query: "", pending: 0, skipped: 0, languages: [], results: [] },
   };
-  const renderLibrary = (state, hiddenShelves) =>
-    renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null, h(LibraryView, { state, hiddenShelves }))));
+  const renderLibrary = (state) =>
+    renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null, h(LibraryView, { state }))));
 
-  const lockedHtml = renderLibrary(baseState, { available: true, unlocked: false, toggle: () => {} });
-  assert.match(lockedHtml, /data-hidden-lock="locked"/);
-  assert.match(lockedHtml, /aria-label="Unlock hidden categories"/);
+  const lockedHtml = renderLibrary(baseState);
+  assert.doesNotMatch(lockedHtml, /data-hidden-lock=|aria-label="Unlock hidden categories"/);
+  assert.match(lockedHtml, /data-tour="library-import"/, "overflow remains available even with no public books");
 
-  const unlockedHtml = renderLibrary(
-    { ...baseState, hiddenShelvesUnlocked: true },
-    { available: true, unlocked: true, toggle: () => {} },
-  );
+  const unlockedHtml = renderLibrary({ ...baseState, hiddenShelvesUnlocked: true });
   assert.match(unlockedHtml, /data-hidden-lock="unlocked"/);
   assert.match(unlockedHtml, /aria-label="Lock hidden categories"/);
 
-  const noneHtml = renderLibrary(
-    { ...baseState, hasHiddenShelves: false, hasHiddenShelfPin: false, categories: [] },
-    { available: false, unlocked: false, toggle: () => {} },
-  );
+  const noneHtml = renderLibrary({ ...baseState, hasHiddenShelves: false, categories: [] });
   assert.doesNotMatch(noneHtml, /data-hidden-lock=/);
 });

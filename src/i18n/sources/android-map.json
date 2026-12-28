@@ -64,7 +64,6 @@
   "cloud.mismatch": "account_library_choice_title",
   "cloud.provisioning": "sync_status_not_provisioned",
   "cloud.quota": "sync_status_quota",
-  "cloud.refused": "sync_status_not_accepted",
   "cloud.rejected": [
     "sync_status_rejected",
     "count"
@@ -74,7 +73,10 @@
   "cloud.signOut": "account_sign_out",
   "cloud.storage": "account_problem_storage",
   "cloud.syncFailed": "sync_status_failed",
+  "cloud.syncLibrary": "account_what_syncs_library",
   "cloud.syncNow": "account_sync_now",
+  "cloud.syncPin": "account_what_syncs_pin",
+  "cloud.syncReading": "account_what_syncs_reading",
   "cloud.synced": [
     "sync_status_synced",
     "time"
@@ -82,6 +84,7 @@
   "cloud.syncing": "sync_status_syncing",
   "cloud.title": "settings_account_title",
   "cloud.waiting": "account_signing_in",
+  "cloud.whatSyncs": "account_what_syncs",
   "common.all": "filter_all",
   "common.apply": "action_apply",
   "common.back": "action_back",
@@ -273,8 +276,6 @@
   "nav.extensions": "extensions_title",
   "nav.history": "more_history",
   "nav.incognito": "more_incognito",
-  "nav.incognitoOffTooltip": "more_incognito_disabled",
-  "nav.incognitoOnTooltip": "more_incognito_enabled",
   "nav.library": "nav_library",
   "nav.settings": "settings_title",
   "nav.updates": "more_updates",
@@ -332,6 +333,7 @@
   "onboarding.importBook": "library_import_epub",
   "onboarding.languagesTitle": "onboarding_reading_title",
   "onboarding.restoreBackup": "onboarding_restore_action",
+  "onboarding.returning": "onboarding_restore_title",
   "onboarding.startReading": "tour_step_novel_read_title",
   "onboarding.stepProgress": [
     "onboarding_step_progress",

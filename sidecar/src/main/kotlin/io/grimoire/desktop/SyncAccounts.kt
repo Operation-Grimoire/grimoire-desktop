@@ -21,12 +21,20 @@ internal interface SyncAccounts : SyncSessionProvider {
 
     override suspend fun current(): SyncSession? = session.value
 
+    /** A saved outbox can only follow the same service, including its authenticated cell discovery. */
+    fun continuesEndpoint(current: SyncSession, previous: String): Boolean = current.endpoint == previous
+
     /**
      * The session of [accountId] is over: the user signed out, or the account is being deleted.
      * Sync has already let go of it. An implementation forgets what it stored of the session and sets
      * [session] to null, unless someone else has signed in since.
      */
     suspend fun end(accountId: String)
+
+    /** A final service refusal belongs to this session, even if the next login uses the same account. */
+    suspend fun disconnected(refused: SyncSession) {
+        if (session.value === refused) end(refused.accountId)
+    }
 
     /**
      * Asks where the signed-in account lives (`GET /v1/bootstrap`) when its session does not know yet, and

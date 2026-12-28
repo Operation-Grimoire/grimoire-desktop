@@ -130,8 +130,22 @@ internal class DesktopDatabase(
                 if (oldVersion < 23L && "known_read" !in connection.query("PRAGMA table_info(opened_history)") { it.getString(2) }) {
                     connection.execute("ALTER TABLE opened_history ADD COLUMN known_read INTEGER")
                 }
+                if (oldVersion < 24L) {
+                    SyncSchema.upgrade(JdbcSyncSql(connection))
+                    connection.execute("""INSERT OR IGNORE INTO settings(name,value)
+                        SELECT 'extension_sync','ask' WHERE EXISTS (SELECT 1 FROM sync_state)
+                        OR EXISTS (SELECT 1 FROM settings WHERE name='last_synced_account')""")
+                    DesktopSyncSchema.create(connection)
+                    // Only books already known to this account. Never seed an independent local draft.
+                    connection.execute("""INSERT OR IGNORE INTO sync_reentry(source_id, novel_url, repair)
+                        SELECT b.source_id, b.novel_url, b.favorite FROM books b JOIN sync_novels n
+                        ON n.url=b.novel_url AND n.sourceId=CASE WHEN b.source_id=0 THEN -1 ELSE b.source_id END
+                        WHERE EXISTS (SELECT 1 FROM sync_state)""")
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
+            // Also support databases created by earlier local SQL24 builds.
+            if (oldVersion == 24L) connection.execute(DesktopSyncSchema.ABSENT_MARKS)
             // The exclusive lease proves the previous process cannot still complete a callback.
             connection.execute("UPDATE contents SET active_attempt=NULL, active_owner=NULL, base_revision=NULL")
         } catch (failure: Throwable) {
@@ -408,7 +422,7 @@ internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_place
     PRIMARY KEY(source_id,novel_url,chapter_url),
     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
 
-internal const val DESKTOP_SCHEMA_VERSION = 23L
+internal const val DESKTOP_SCHEMA_VERSION = 24L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

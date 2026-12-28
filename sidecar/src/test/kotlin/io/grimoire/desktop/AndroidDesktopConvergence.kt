@@ -116,7 +116,7 @@ abstract class AndroidDesktopConvergence {
     ) { "chapter ${it.text(0)}${it.text(1)}|${it.long(2)}|${it.long(3)}" }.sorted()
 
     internal fun AndroidInstall.assertQuietAfterSync() {
-        assertEquals(SyncReport(), synced())
+        assertEquals(SyncReport(completedPull = true), synced())
         assertQuiet()
     }
 
@@ -137,7 +137,7 @@ abstract class AndroidDesktopConvergence {
     ) {
         assertEquals(expected, desktop.view().map(desktopText))
         assertEquals(expected, android.view())
-        assertEquals(SyncReport(), desktop.synced())
+        assertEquals(SyncReport(completedPull = true), desktop.synced())
         desktop.assertQuiet()
         android.assertQuietAfterSync()
     }
@@ -587,7 +587,7 @@ abstract class AndroidDesktopConvergence {
         }.let { it.filter { row -> row.startsWith("chapter") }.sorted() + it.filter { row -> row.startsWith("resume") }.sorted() }
         assertEquals(renamed, desktop.syncLabels())
         assertEquals(renamed, android.syncLabels())
-        assertEquals(SyncReport(), desktop.synced())
+        assertEquals(SyncReport(completedPull = true), desktop.synced())
         desktop.assertQuiet()
         android.assertQuietAfterSync()
     }

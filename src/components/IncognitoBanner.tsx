@@ -12,9 +12,12 @@ export function IncognitoBanner({ onTurnOff }: { onTurnOff: () => void }) {
     <div
       role="status"
       {...windowDragProps}
-      className="relative z-30 flex h-8 shrink-0 items-center justify-center gap-2 bg-accent-soft px-4 text-meta text-foreground"
+      className="relative z-30 flex min-h-8 shrink-0 items-center justify-center gap-2 bg-accent-soft px-4 text-meta text-foreground"
     >
-      <span className="pointer-events-none truncate">{t("history.incognitoActive")}</span>
+      <span className="pointer-events-none flex flex-wrap justify-center gap-x-2.5 py-1 text-center">
+        <span className="font-medium">{t("history.incognitoActive")}</span>
+        <span className="text-muted-foreground">{t("privacy.incognitoHint")}</span>
+      </span>
       <Button variant="ghost" size="sm" className="text-accent hover:text-accent" onClick={onTurnOff}>
         {t("incognito.turnOff")}
       </Button>

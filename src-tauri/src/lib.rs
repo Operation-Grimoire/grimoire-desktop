@@ -27,57 +27,95 @@ use tauri::{Manager, RunEvent, State, WindowEvent};
 struct StorageInfo {
     data_dir: String,
     database_bytes: u64,
+    imported_books_bytes: u64,
+    other_bytes: u64,
     cover_cache_bytes: u64,
     cover_cache_files: u64,
     extensions_bytes: u64,
     total_bytes: u64,
 }
 
-fn dir_stats(path: &Path) -> (u64, u64) {
-    let mut bytes = 0u64;
-    let mut files = 0u64;
+fn visit_files(path: &Path, visit: &mut impl FnMut(&Path, u64)) {
     let Ok(entries) = fs::read_dir(path) else {
-        return (0, 0);
+        return;
     };
     for entry in entries.flatten() {
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             continue;
         };
-        if meta.file_type().is_symlink() {
-            continue;
-        }
         if meta.is_file() {
-            bytes = bytes.saturating_add(meta.len());
-            files = files.saturating_add(1);
+            visit(&path, meta.len());
         } else if meta.is_dir() {
-            let (sub_bytes, sub_files) = dir_stats(&entry.path());
-            bytes = bytes.saturating_add(sub_bytes);
-            files = files.saturating_add(sub_files);
+            visit_files(&path, visit);
         }
     }
-    (bytes, files)
 }
 
 fn compute_storage_info(data_dir: &Path) -> StorageInfo {
-    let mut db_bytes = 0u64;
-    for name in ["library.sqlite", "library.sqlite-wal", "library.sqlite-shm", "library.db", "library.db-wal", "library.db-shm"] {
-        if let Ok(meta) = fs::symlink_metadata(data_dir.join(name)) {
-            if meta.is_file() {
-                db_bytes = db_bytes.saturating_add(meta.len());
-            }
-        }
-    }
-    let (cover_bytes, cover_files) = dir_stats(&data_dir.join("cover-cache"));
-    let (ext_bytes, _) = dir_stats(&data_dir.join("extensions"));
-    let (total_bytes, _) = dir_stats(data_dir);
-    StorageInfo {
+    let mut info = StorageInfo {
         data_dir: data_dir.to_string_lossy().to_string(),
-        database_bytes: db_bytes,
-        cover_cache_bytes: cover_bytes,
-        cover_cache_files: cover_files,
-        extensions_bytes: ext_bytes,
-        total_bytes,
+        ..Default::default()
+    };
+    // Count each file once, even while imports, downloads or the SQLite WAL are changing.
+    visit_files(data_dir, &mut |path, bytes| {
+        let relative = path.strip_prefix(data_dir).expect("file under data directory");
+        let bucket = if relative.starts_with("cover-cache") {
+            info.cover_cache_files += 1;
+            &mut info.cover_cache_bytes
+        } else if relative.starts_with("extensions") {
+            &mut info.extensions_bytes
+        } else if relative.starts_with("books")
+            && matches!(relative.extension().and_then(|s| s.to_str()), Some("epub" | "txt"))
+        {
+            &mut info.imported_books_bytes
+        } else if matches!(
+            relative.to_str(),
+            Some(
+                "library.sqlite" | "library.sqlite-wal" | "library.sqlite-shm"
+                    | "library.db" | "library.db-wal" | "library.db-shm"
+            )
+        ) {
+            &mut info.database_bytes
+        } else {
+            &mut info.other_bytes
+        };
+        *bucket = bucket.saturating_add(bytes);
+        info.total_bytes = info.total_bytes.saturating_add(bytes);
+    });
+    info
+}
+
+#[test]
+fn storage_counts_imported_originals_once_and_accounts_for_every_byte() {
+    let dir = std::env::temp_dir().join(format!("grimoire-storage-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    assert_eq!(compute_storage_info(&dir).total_bytes, 0);
+    for (file, size) in [
+        ("library.sqlite", 10),
+        ("library.sqlite-wal", 3),
+        ("books/a.epub", 7),
+        ("books/b.txt", 11),
+        ("books/.download.part", 2),
+        ("cover-cache/01/a", 8),
+        ("extensions/source.jar", 9),
+        ("logs/activity", 4),
+    ] {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![0u8; size]).unwrap();
     }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join("books"), dir.join("link")).unwrap();
+    let info = compute_storage_info(&dir);
+    fs::remove_dir_all(dir).unwrap();
+    assert_eq!(info.database_bytes, 13);
+    assert_eq!(info.imported_books_bytes, 18);
+    assert_eq!(info.cover_cache_bytes, 8);
+    assert_eq!(info.cover_cache_files, 1);
+    assert_eq!(info.extensions_bytes, 9);
+    assert_eq!(info.other_bytes, 6);
+    assert_eq!(info.total_bytes, 54);
 }
 
 fn resolve_data_dir(sidecar: &SidecarManager, create_if_missing: bool) -> Result<PathBuf, String> {
@@ -219,10 +257,7 @@ fn main_window_event(window: &tauri::Window, event: &WindowEvent) {
         WindowEvent::CloseRequested { api, .. } => {
             // The window is hidden instead, now or while the app quits.
             api.prevent_close();
-            let app = window.app_handle();
-            if !tray::hide(app) {
-                closing::quit(app);
-            }
+            closing::close_window(window.app_handle());
         }
         WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
             let app = window.app_handle();
