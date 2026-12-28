@@ -939,7 +939,7 @@
   "bookLocker.deleteTitle": "Aus der Cloud löschen?",
   "bookLocker.deleteText": "Die Kopie in deinem Book Locker wird gelöscht. Dieses Gerät und deine anderen Geräte behalten ihre Kopien, und das Buch bleibt in deiner Bibliothek.",
   "bookLocker.badge": "Nur in der Cloud",
-  "bookLocker.manageFiles": "Book Locker-Dateien verwalten",
+  "bookLocker.manageFiles": "Book-Locker-Dateien verwalten",
   "bookLocker.usage": "{used} von {limit}",
   "bookLocker.usageTrial": "{used} von {limit} (Testphase)",
   "bookLocker.fullHint": "Lösche Bücher aus der Cloud, um Platz zu schaffen, oder verwalte dein Konto.",

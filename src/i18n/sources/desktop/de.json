@@ -606,7 +606,7 @@
   "bookLocker.delete": "Aus der Cloud löschen",
   "bookLocker.deleteTitle": "Aus der Cloud löschen?",
   "bookLocker.badge": "Nur in der Cloud",
-  "bookLocker.manageFiles": "Book Locker-Dateien verwalten",
+  "bookLocker.manageFiles": "Book-Locker-Dateien verwalten",
   "bookLocker.usage": "{used} von {limit}",
   "bookLocker.usageTrial": "{used} von {limit} (Testphase)",
   "bookLocker.fullHint": "Lösche Bücher aus der Cloud, um Platz zu schaffen, oder verwalte dein Konto.",

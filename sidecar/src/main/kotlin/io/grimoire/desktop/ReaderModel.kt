@@ -1036,6 +1036,12 @@ class ReaderModel(
         } catch (failure: Throwable) {
             // A cancelled install clears its row; anything else stays on it for Retry.
             if (failure is CancellationException) { publish(0, 0, done = true); throw failure }
+            try {
+                currentCoroutineContext().ensureActive()
+            } catch (cancelled: CancellationException) {
+                publish(0, 0, done = true)
+                throw cancelled
+            }
             System.getLogger("Extensions").log(System.Logger.Level.WARNING,
                 "Extension install failed (${failure.javaClass.simpleName})")
             publish(0, 0, extensionFailureMessage(failure, "Could not update extensions"))
@@ -2057,11 +2063,13 @@ class ReaderModel(
                     }
                 }
                 try {
+                    // A later toggle owns the gate: never let this older flush overwrite it.
+                    if (historyRecordingGeneration.get() != gen) return@launch
                     // The Incognito gate is always written, even when the last public place could not be saved.
                     library.setHistoryRecording(enabled)
                     if (enabled && state.value.view == View.HISTORY) refreshHistory()
                     val placeFailure = flushFailure
-                    if (placeFailure != null) {
+                    if (placeFailure != null && historyRecordingGeneration.get() == gen) {
                         System.getLogger("Reader").log(System.Logger.Level.WARNING,
                             "Saving reading place before Incognito failed (${placeFailure.javaClass.simpleName})")
                         mutable.update { current ->
@@ -2069,10 +2077,11 @@ class ReaderModel(
                         }
                     }
                 } catch (failure: Exception) {
+                    if (historyRecordingGeneration.get() != gen) return@launch
                     val stored = runCatching { library.historyRecording() }.getOrElse { !enabled }
                     mutable.update { current ->
                         current.copy(
-                            historyRecording = if (historyRecordingGeneration.get() == gen) stored else current.historyRecording,
+                            historyRecording = stored,
                             error = "Could not save history setting: ${failure.message ?: failure.javaClass.simpleName}",
                         )
                     }
@@ -2171,11 +2180,13 @@ class ReaderModel(
         check(current.view == View.READER) { "Open a chapter first" }
         val book = current.book ?: error("Open a novel first")
         val chapter = current.chapter ?: error("Open a chapter first")
-        if (finish) privatePage?.takeIf { it.load === current.checkpointLoad }?.let { if (bindPublicPage(it) == null) return }
+        val finished = if (finish) {
+            val page = privatePage?.takeIf { it.load === current.checkpointLoad }
+            if (page == null || bindPublicPage(page) != null) ChapterKey(book.key, chapter.url) else null
+        } else null
         val target = adjacentChapter(book.chapters, chapter, step) ?: error(if (step < 0) "This is the first chapter" else "This is the last chapter")
         val refreshedBook = library.book(book.key) ?: book
-        readChapter(refreshedBook, target, current.bookOrigin,
-            finished = ChapterKey(book.key, chapter.url).takeIf { finish }, privateOpen = privateOpen)
+        readChapter(refreshedBook, target, current.bookOrigin, finished = finished, privateOpen = privateOpen)
     }
 
     /** Marks the active chapter in Reader read (e.g. after scrolling past threshold) without interrupting reading. */

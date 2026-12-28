@@ -143,6 +143,9 @@ class ExtensionInstallProgressTest {
                 assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 withTimeout(5_000) { model.stopExtensionWork() }
                 assertTrue(interrupted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                val stopped = withTimeout(5_000) { model.state.first { !it.busy && it.extensionInstalls.isEmpty() } }
+                assertNull(stopped.error)
+                assertNull(stopped.extensionNotice)
             } finally {
                 model.close()
             }
