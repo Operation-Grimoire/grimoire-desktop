@@ -149,9 +149,11 @@ class RepositoryEnrollmentTest {
             bytes = index("other")
             val duplicate = assertThrows(IllegalArgumentException::class.java) { manager.check(url) }
             assertEquals("This index URL is already used", duplicate.message)
-            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
+            assertEquals("Could not refresh repository at example.org: The index belongs to another repository",
+                manager.refresh().single())
             bytes = index(sequence = 1)
-            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
+            assertEquals("Could not refresh repository at example.org: The index is older than the one already accepted",
+                manager.refresh().single())
             signed = false
             bytes = index(sequence = 3)
             assertEquals(1, manager.refresh().size)
@@ -181,9 +183,11 @@ class RepositoryEnrollmentTest {
             assertNull(view.fingerprint)
             assertTrue(manager.refresh().isEmpty())
             bytes = index("different")
-            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
+            assertEquals("Could not refresh repository at example.org: The index belongs to another repository",
+                manager.refresh().single())
             bytes = index(sequence = 1)
-            assertEquals("Could not refresh repository at example.org", manager.refresh().single())
+            assertEquals("Could not refresh repository at example.org: The index is older than the one already accepted",
+                manager.refresh().single())
         }
     }
 

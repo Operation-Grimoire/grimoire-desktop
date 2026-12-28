@@ -385,11 +385,18 @@ internal fun runDaemon(
             }
 
             if (method == "extensionPromptVisible" || method == "windowClosing") {
-                runBlocking {
-                    if (method == "windowClosing") sync.extensions.closePrompt()
-                    else sync.extensions.promptVisible(params.getString("promptId"), params.getBoolean("visible"))
+                try {
+                    runBlocking {
+                        if (method == "windowClosing") sync.extensions.closePrompt()
+                        else sync.extensions.promptVisible(params.getString("promptId"), params.getBoolean("visible"))
+                    }
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", false)
+                        .put("error", "Settings operation failed"))
                 }
-                if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true))
                 continue
             }
 

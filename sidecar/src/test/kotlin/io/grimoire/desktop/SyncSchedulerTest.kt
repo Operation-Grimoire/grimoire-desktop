@@ -85,6 +85,7 @@ class SyncSchedulerTest {
         /** Whether the next sync wrote to the library by itself, beyond what its report counts. */
         var wrote = false
         var connect: (SyncSession) -> Unit = {}
+        var start: suspend (SyncSession) -> Unit = {}
 
         /** What the library says this computer is called, once registered. */
         var deviceId: String? = "dev_here"
@@ -108,6 +109,7 @@ class SyncSchedulerTest {
                 connect(on)
                 events += "open ${on.accountId}"
                 object : SyncClient {
+                    override suspend fun start() = this@Run.start(on)
                     override suspend fun sync(): SyncReport {
                         val second = scope.currentTime / 1000
                         syncs += second
@@ -330,6 +332,38 @@ class SyncSchedulerTest {
         run.nudge()
         assertEquals(asked + 1, run.located)
         assertEquals(listOf("open a", "close a", "open a"), run.events)
+    }
+
+    @Test fun endpointChangeAsksWhereTheAccountLivesAndRestartsWithTheMovedSession() = runTest {
+        val run = Run(this, session = null)
+        val old = object : SyncSession {
+            override val accountId = "a"
+            override val endpoint = "https://old.test"
+            override suspend fun idToken(forceRefresh: Boolean): String? = error("Only a real client asks")
+        }
+        val moved = Session("a")
+        run.locate = { if (run.session.value === old) run.session.value = moved }
+        run.start = { session -> if (session === old) throw SyncAccountException("Sync endpoint changed") }
+        run.session.value = old
+        runCurrent()
+        assertTrue(run.logged.contains("SyncAccountException"))
+        assertEquals(listOf("open a", "close a", "open a"), run.events)
+        assertEquals(listOf(0L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun aStartFailureIsReportedAndAnotherSessionCanStillSync() = runTest {
+        val run = Run(this)
+        run.start = { throw IOException("disk full") }
+        run.session.value = Session("b")
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+        assertTrue(run.logged.contains("IOException"))
+        run.start = {}
+        run.session.value = Session("c")
+        runCurrent()
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertEquals(listOf(0L, 0L), run.syncs)
     }
 
     @Test fun noLiveSessionWithoutADeviceOrWhileAChoiceIsOpen() = runTest {

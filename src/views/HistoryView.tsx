@@ -114,7 +114,7 @@ export function HistoryView({
     [filteredHistory, lang],
   );
 
-  const incognitoHint = `${t("nav.incognito")} · ${t("privacy.incognitoHint")}`;
+  const incognitoHint = state.historyRecording ? t("nav.incognitoOffTooltip") : t("nav.incognitoOnTooltip");
   const hasItems = (tab === "READING" ? state.history.length : visibleBrowsing.length) > 0;
 
   const toggleDay = (day: string) => {

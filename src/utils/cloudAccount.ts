@@ -20,7 +20,7 @@ export interface CloudAccount {
   syncHeldAll?: boolean;
   /** The connection that says at once what changed elsewhere is down. Sync then looks every minute. */
   liveUpdatesOff?: boolean;
-  accountMismatch?: { id: string; novels: number; importedBooks: number };
+  accountMismatch?: { id: string; novels: number; importedBooks: number; localExtensions?: boolean };
   /** The account's Book Locker and each imported book's file; absent while signed out. */
   bookLocker?: BookLocker;
   /** Local per-device toggle for syncing extension repositories & installed extensions. */

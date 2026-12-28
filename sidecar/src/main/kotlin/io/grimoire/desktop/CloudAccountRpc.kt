@@ -45,6 +45,7 @@ internal class CloudAccountRpc(
             .put("rejected", (status as? SyncStatus.Synced)?.report?.rejected)
             .put("accountMismatch", choice?.let {
                 JSONObject().put("id", it.id).put("novels", it.switch.novels).put("importedBooks", it.switch.importedBooks)
+                    .put("localExtensions", it.switch.localExtensions)
             })
             .put("bookLocker", bookLocker(signedIn && choice == null))
             .also { if (signedIn && choice == null) sync.extensions.accountJson(it) }

@@ -349,7 +349,7 @@ test("What syncs and History render the account scope and remote opens alongside
   }));
   const html = render(HistoryView, { state: { history, historyRecording: true, library: [], sources: [], knownSourceNames: {} }, coverBaseUrl: null });
   assert.match(html, /Today.*On phone.*Yesterday.*On desktop/s);
-  assert.match(html, /Nothing you read is saved or synced\./);
+  assert.match(html, /Pause reading &amp; browsing history/);
 });
 
 test("upgrade dismissals share Keep off and native close waits for the bound prompt", () => {

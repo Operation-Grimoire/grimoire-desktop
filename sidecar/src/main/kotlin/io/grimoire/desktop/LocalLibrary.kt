@@ -2060,9 +2060,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 val sql = JdbcSyncSql(db)
                 if (!DesktopLibraryMirror.canRestartUnread(sql, key, now, book.resumeOpenedAt ?: book.lastReadAt)) return@forEach
                 val resume = book.resumeChapterUrl ?: book.position?.chapterUrl
+                val includesResume = resume != null && resume in urls
                 if (all) {
                     // A deliberate restart may have no changed flags or fractions to notify peers.
-                    if (key !in captured && resume != null && resume in urls) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume), now)
+                    if (key !in captured && includesResume) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume!!), now)
                     // A completed fraction is effectively zero after marking unread.
                     db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0",
                         key.sourceId, key.url)
@@ -2072,7 +2073,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     db.execute("DELETE FROM kept_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
                     db.execute("DELETE FROM sync_held_places WHERE source_id=? AND novel_url=?", key.sourceId, key.url)
                 }
-                db.putBook(book.copy(
+                val resetResume = all || includesResume
+                db.putBook(if (!resetResume) book else book.copy(
                     resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, resumeServiceAt = null, position = null,
                     unreadResetAt = if (resume != null) now else book.unreadResetAt,
                     portableProgress = if (all) emptyMap() else book.portableProgress,

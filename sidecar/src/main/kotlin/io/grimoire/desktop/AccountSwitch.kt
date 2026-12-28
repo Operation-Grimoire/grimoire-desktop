@@ -24,6 +24,8 @@ internal data class AccountSwitch(
     val novels: Int,
     /** The imported EPUB and TXT books among them. No account has these: replacing the library removes them. */
     val importedBooks: Int,
+    /** This computer has custom repositories or installed extensions that may sync with the new account. */
+    val localExtensions: Boolean = false,
 )
 
 /** Thrown before anything is read from or written to the library for the new account. */
@@ -64,10 +66,13 @@ internal class LibraryAccount(private val sql: SyncSql) {
             "SELECT COUNT(*), COALESCE(SUM(source_id = $ANDROID_LOCAL_SOURCE_ID), 0) FROM books WHERE favorite = 1",
         ) { it.long(0)!!.toInt() to it.long(1)!!.toInt() }.single()
         // Shelves are synced too, so a library that has only those is not empty.
-        val empty = novels == 0 && sql.query("""SELECT 1 WHERE EXISTS(SELECT 1 FROM categories)
-            OR EXISTS(SELECT 1 FROM extension_repositories WHERE builtin=0)
-            OR EXISTS(SELECT 1 FROM installed_extensions)""") { true }.isEmpty()
-        return if (last != null && needsAccountChoice(empty, last, accountId)) AccountSwitch(last, accountId, novels, imported) else null
+        val localExtensions = sql.query(
+            "SELECT (SELECT COUNT(*) FROM extension_repositories WHERE builtin=0) + (SELECT COUNT(*) FROM installed_extensions)",
+        ) { it.long(0)!! > 0 }.single()
+        val empty = novels == 0 && !localExtensions && sql.query("SELECT 1 FROM categories LIMIT 1") { true }.isEmpty()
+        return if (last != null && needsAccountChoice(empty, last, accountId)) {
+            AccountSwitch(last, accountId, novels, imported, localExtensions)
+        } else null
     }
 
     /**

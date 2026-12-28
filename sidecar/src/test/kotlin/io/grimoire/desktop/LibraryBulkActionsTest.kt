@@ -209,6 +209,25 @@ class LibraryBulkActionsTest {
         }
     }
 
+    @Test fun markingOnlyOtherChaptersUnreadKeepsTheResumeChapterUntilItIsIncludedOrWholeBook() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { lib ->
+            lib.add(first)
+            val resume = ChapterKey(first, "/first/c/2")
+            lib.selectResumeChapter(resume)
+            val openedAt = lib.book(first)!!.resumeOpenedAt!!
+            val other = ChapterKey(first, "/first/c/1")
+            lib.markChapters(listOf(other), false, openedAt + 1000, asked = listOf(other))
+            val kept = lib.book(first)!!
+            assertEquals(resume.url, kept.resumeChapterUrl)
+            assertNull(kept.unreadResetAt)
+            val asked = lib.book(first)!!.chapters.map { ChapterKey(first, it.url) }
+            lib.markChapters(asked, false, openedAt + 2000, asked = asked)
+            val reset = lib.book(first)!!
+            assertNull(reset.resumeChapterUrl)
+            assertNotNull(reset.unreadResetAt)
+        }
+    }
+
     @Test fun libraryAndDetailPreserveAPendingPartialPlaceUntilTheBookIsReallyUnread() = runBlocking {
         val dir = temp.newFolder().toPath()
         LocalLibrary(dir).use { lib ->

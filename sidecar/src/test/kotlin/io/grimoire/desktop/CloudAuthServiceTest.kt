@@ -391,7 +391,7 @@ class CloudAuthServiceTest {
             assertEquals("reader@example.org", state.getString("email"))
             assertEquals(setOf("name", "email", "syncStatus", "accountMismatch", "loading", "signingIn", "liveUpdatesOff"), state.keySet())
             val question = state.getJSONObject("accountMismatch")
-            assertEquals(setOf("novels", "importedBooks", "id"), question.keySet())
+            assertEquals(setOf("novels", "importedBooks", "id", "localExtensions"), question.keySet())
             assertEquals(1, question.getInt("novels"))
             val answer = JSONObject().put("id", "stale").put("choice", "REPLACE_LOCAL_LIBRARY")
             rpc.dispatch("resolveCloudAccountSwitch", answer)

@@ -169,11 +169,8 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
       ) : (
         <ModalDialog title={t("cloud.mismatch")} onClose={() => setDismissed(mismatch.id)}>
           {mismatch.novels > 0 && <p className="mb-3 text-body">{t("cloud.choice")}</p>}
-          {account.extensionSyncAvailable ? (
-            <p className="mb-4 text-body">{t("extSync.switch")}</p>
-          ) : mismatch.novels === 0 && (
-            <p className="mb-4 text-body">{t("cloud.emptyChoice")}</p>
-          )}
+          {mismatch.novels === 0 && <p className="mb-3 text-body">{t("cloud.emptyChoice")}</p>}
+          {mismatch.localExtensions && <p className="mb-4 text-body">{t("extSync.switch")}</p>}
           <div className="flex flex-wrap justify-end gap-2">
             <Button disabled={busy} onClick={() => void act("signOutCloud")}>
               {t("cloud.signOut")}

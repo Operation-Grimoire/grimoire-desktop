@@ -155,7 +155,7 @@ export function Sidebar({
           icon={VenetianMask}
           tourId="incognito"
           label={t("nav.incognito")}
-          tooltip={t("privacy.incognitoHint")}
+          tooltip={state.historyRecording ? t("nav.incognitoOffTooltip") : t("nav.incognitoOnTooltip")}
           on={!state.historyRecording}
           compact={compact}
           side={tipSide}

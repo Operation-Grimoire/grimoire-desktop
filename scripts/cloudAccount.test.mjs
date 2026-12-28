@@ -253,3 +253,12 @@ test("each shipped translation covers every account action and error", () => {
     for (const key of Object.keys(en).filter(k => k.startsWith("cloud."))) assert.ok(catalog[key], file + " " + key);
   }
 });
+
+test("account switch text matches the offered actions and mentions local extensions only when present", () => {
+  const section = readFileSync(new URL("../src/components/CloudAccountSection.tsx", import.meta.url), "utf8");
+  assert.match(section, /mismatch\.novels === 0 && <p[^>]*>\{t\("cloud\.emptyChoice"\)\}/);
+  assert.match(section, /mismatch\.localExtensions && <p[^>]*>\{t\("extSync\.switch"\)\}/);
+  assert.doesNotMatch(section, /account\.extensionSyncAvailable \?/);
+  assert.match(en["cloud.emptyChoice"], /Replacing removes the local library, categories and reading history/);
+  assert.match(en["extSync.switch"], /Replacing keeps them on this computer without uploading them/);
+});

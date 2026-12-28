@@ -1149,6 +1149,27 @@ class ReadingProgressSyncTest {
         assertEquals(0L, a.rows.long("SELECT count(*) FROM sync_history"))
     }
 
+    @Test fun removingARemoteHistoryRowAlsoRemovesTheHiddenLocalOpenUnderIt() = runBlocking {
+        val a = DesktopPeer(FakeSyncService())
+        val key = novelKey()
+        a.saveChapters(key, 1..2)
+        a.open(key, "/c/1", hourAgo)
+        a.sync()
+        a.rows.exec("UPDATE sync_state SET wallAtServerTime=serverTime")
+        a.store.transaction { put(phoneOpen(key, "/c/1", hourAgo + 1), 1) }
+        val overlay = a.library.openedHistory().single()
+        assertTrue(overlay.id < 0)
+        val model = desktopReaderModel(a.library, "test", AtomicBoolean(false))
+        opened += AutoCloseable { runBlocking { model.close() } }
+        model.showHistory()
+        withTimeout(5_000) { model.state.first { it.view == View.HISTORY && !it.busy } }
+        assertEquals(1, model.state.value.history.size)
+        model.removeHistory(overlay.id)
+        withTimeout(5_000) { model.state.first { !it.busy && it.history.isEmpty() } }
+        assertTrue(a.library.openedHistory().isEmpty())
+        assertEquals(0L, a.rows.long("SELECT COUNT(*) FROM opened_history"))
+    }
+
     @Test fun remoteOnlyHistoryRefreshesLiveRespectsLockedShelvesAndClearsVisibleVersions() = runBlocking {
         val a = DesktopPeer(FakeSyncService())
         val key = novelKey()

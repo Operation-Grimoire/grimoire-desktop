@@ -21,6 +21,22 @@ import java.sql.Connection
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+private val extensionLog: System.Logger = System.getLogger("Extensions")
+
+/** A failure message that is safe to show and does not echo addresses, paths or parser data. */
+internal fun safeExtensionFailureReason(failure: Throwable): String? {
+    val allowed = failure is IllegalArgumentException || failure is IllegalStateException || failure is IOException
+    if (!allowed) return null
+    val message = failure.message?.trim().orEmpty()
+    if (message.isEmpty() || message.length > 200) return null
+    if (message.any { it == '\n' || it == '\r' || it == '/' || it == '\\' || it == '\u0000' }) return null
+    if (listOf("http:", "https:", "file:", "JSONObject", "JSONArray").any { message.contains(it, ignoreCase = true) }) return null
+    return message
+}
+
+internal fun extensionFailureMessage(failure: Throwable, fallback: String): String =
+    safeExtensionFailureReason(failure) ?: fallback
+
 /** Downloads at most [limit] bytes; implementations must refuse non-HTTP(S) URLs and HTTPS downgrades. */
 fun interface ArtifactFetcher {
     fun fetch(url: String, limit: Long): ByteArray
@@ -269,7 +285,11 @@ class ExtensionManager(
             }
             null
         } catch (failure: Exception) {
-            "Could not refresh repository at ${SyncRepoUrls.safeHostForLog(record.trust.indexUrl)}"
+            extensionLog.log(System.Logger.Level.WARNING, "Repository refresh failed (${failure.javaClass.simpleName})")
+            val host = SyncRepoUrls.safeHostForLog(record.trust.indexUrl)
+            val reason = safeExtensionFailureReason(failure)
+            if (reason == null) "Could not refresh repository at $host"
+            else "Could not refresh repository at $host: $reason"
         }
     }
 
@@ -442,7 +462,8 @@ class ExtensionManager(
                 runCatching { commit(record.copy(current = restored.first, previous = null)) }
             } else {
                 val failure = current.exceptionOrNull()!!
-                failures[record.pkg] = "Could not load extension"
+                extensionLog.log(System.Logger.Level.WARNING, "Installed extension failed to load (${failure.javaClass.simpleName})")
+                failures[record.pkg] = extensionFailureMessage(failure, "Could not load extension")
             }
         }
         return loaded to failures

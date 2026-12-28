@@ -958,8 +958,10 @@ class ReaderModel(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                error("Could not update extensions")
+            } catch (failure: Exception) {
+                System.getLogger("Extensions").log(System.Logger.Level.WARNING,
+                    "Extension action failed (${failure.javaClass.simpleName})")
+                throw IllegalStateException(extensionFailureMessage(failure, "Could not update extensions"))
             } finally {
                 extensionOperation = null
             }
@@ -971,27 +973,21 @@ class ReaderModel(
     internal fun syncedOffer(method: String, token: String, selected: Set<String>) = operateOnExtensions(selected.size + 1) { ticket ->
         val manager = checkNotNull(extensions)
         val offers = checkNotNull(manager.sync).offers
-        try {
-            when (method) {
-                "restoreSyncedOffers" -> offers.restore(token)
-                "dismissSyncedOffer" -> offers.dismiss(token)
-                "reviewSyncedOffer" -> runInterruptible { offers.review(token) }
-                "acceptSyncedOffer" -> {
-                    val activated = runInterruptible { offers.accept(token, selected, checkNotNull(ticket)) }
-                    val (reloaded, failed) = manager.loadInstalled { it.pkg !in installed && it.pkg !in selected }
-                    sourceSettings.locked {
-                        activated.forEach { installed[it.packageName] = configure(it) }
-                        installed.putAll(reloaded.onEach { (_, extension) -> configure(extension) })
-                    }
-                    extensionFailures = extensionFailures - selected - reloaded.keys + failed
-                    publishSources()
-                    publishExtensions()
+        when (method) {
+            "restoreSyncedOffers" -> offers.restore(token)
+            "dismissSyncedOffer" -> offers.dismiss(token)
+            "reviewSyncedOffer" -> runInterruptible { offers.review(token) }
+            "acceptSyncedOffer" -> {
+                val activated = runInterruptible { offers.accept(token, selected, checkNotNull(ticket)) }
+                val (reloaded, failed) = manager.loadInstalled { it.pkg !in installed && it.pkg !in selected }
+                sourceSettings.locked {
+                    activated.forEach { installed[it.packageName] = configure(it) }
+                    installed.putAll(reloaded.onEach { (_, extension) -> configure(extension) })
                 }
+                extensionFailures = extensionFailures - selected - reloaded.keys + failed
+                publishSources()
+                publishExtensions()
             }
-        } catch (failure: CancellationException) {
-            throw failure
-        } catch (_: Exception) {
-            error("Could not update extensions")
         }
     }
 
@@ -1035,7 +1031,9 @@ class ReaderModel(
         } catch (failure: Throwable) {
             // A cancelled install clears its row; anything else stays on it for Retry.
             if (failure is CancellationException) { publish(0, 0, done = true); throw failure }
-            publish(0, 0, "Could not update extensions")
+            System.getLogger("Extensions").log(System.Logger.Level.WARNING,
+                "Extension install failed (${failure.javaClass.simpleName})")
+            publish(0, 0, extensionFailureMessage(failure, "Could not update extensions"))
             null
         }
     }
@@ -1050,16 +1048,25 @@ class ReaderModel(
         operateOnExtensions(0) {
             check(!state.value.offline) { "Go online to update extensions" }
             var updatedCount = 0
+            val failedNames = mutableListOf<String>()
             for ((index, row) in pending.withIndex()) {
-                val loaded = installTracked(manager, row, tickets[index]) ?: continue
+                val loaded = installTracked(manager, row, tickets[index])
+                if (loaded == null) {
+                    failedNames += row.name
+                    continue
+                }
                 val replaced = sourceSettings.locked { installed.put(row.pkg, configure(loaded)) }
                 extensionFailures = extensionFailures - row.pkg
                 runCatching { replaced?.close() }
                 updatedCount++
             }
             publishSources()
-            publishExtensions(if (updatedCount == pending.size) "Updated $updatedCount extension${if (updatedCount == 1) "" else "s"}"
-                else "Could not update extensions")
+            val notice = when {
+                failedNames.isEmpty() -> "Updated $updatedCount extension${if (updatedCount == 1) "" else "s"}"
+                updatedCount == 0 -> "Could not update ${failedNames.joinToString(", ")}"
+                else -> "Updated $updatedCount; failed: ${failedNames.joinToString(", ")}"
+            }
+            publishExtensions(notice)
         }
     }
 
@@ -2031,10 +2038,26 @@ class ReaderModel(
                 )
             }
             settingsScope.launch {
+                var flushFailure: Exception? = null
+                if (!enabled) {
+                    try {
+                        flushStoredPositions()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        flushFailure = failure
+                    }
+                }
                 try {
-                    if (!enabled) flushStoredPositions()
+                    // The Incognito gate is always written, even when the last public place could not be saved.
                     library.setHistoryRecording(enabled)
                     if (enabled && state.value.view == View.HISTORY) refreshHistory()
+                    val placeFailure = flushFailure
+                    if (placeFailure != null) {
+                        mutable.update { current ->
+                            current.copy(error = "Could not save reading place: ${placeFailure.message ?: placeFailure.javaClass.simpleName}")
+                        }
+                    }
                 } catch (failure: Exception) {
                     val stored = runCatching { library.historyRecording() }.getOrElse { !enabled }
                     mutable.update { current ->
@@ -3524,8 +3547,10 @@ class ReaderModel(
     }
 
     fun removeHistory(id: Long) = changeHistory {
-        check(clientState().history.any { it.id == id }) { "History entry not found" }
-        historyWrites.delete(listOf(id))!!.await().getOrThrow()
+        val entry = clientState().history.firstOrNull { it.id == id } ?: error("History entry not found")
+        // A remote row may cover an older local open of the same chapter; remove both so it does not reappear.
+        val visible = library.visibleHistoryIds(listOf(entry))
+        historyWrites.delete(visible)!!.await().getOrThrow()
     }
 
     fun clearHistory() = changeHistory {

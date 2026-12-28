@@ -78,7 +78,7 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const expandedHtml = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
     h(Sidebar, { state, compact: false, appUpdate: {}, activeSection: "LIBRARY" }))));
   const expandedIncog = expandedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
-  assert.match(expandedIncog, /aria-description="Nothing you read is saved or synced\."/);
+  assert.match(expandedIncog, /aria-description="Not recording history this session"/);
   assert.equal(expandedIncog.replace(/<[^>]+>/g, ""), "Incognito");
   assert.match(expandedIncog, /role="switch"/);
   assert.match(expandedIncog, /aria-checked="true"/);
@@ -92,7 +92,7 @@ test("Sidebar renders labeled Incognito and Offline switches when expanded, icon
   const collapsedIncog = collapsedHtml.match(/<button[^>]*data-tour="nav-incognito".*?<\/button>/s)[0];
   assert.match(collapsedIncog, /role="switch"/);
   assert.match(collapsedIncog, /aria-label="Incognito"/);
-  assert.match(collapsedIncog, /aria-description="Nothing you read is saved or synced\."/);
+  assert.match(collapsedIncog, /aria-description="Not recording history this session"/);
 
   const banner = renderToStaticMarkup(h(I18nProvider, null, h(IncognitoBanner)));
   assert.match(banner, /Incognito mode active/);

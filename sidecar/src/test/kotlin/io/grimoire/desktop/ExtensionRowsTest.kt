@@ -140,7 +140,7 @@ class ExtensionRowsTest {
             release.countDown()
             val state = withTimeout(5_000) { model.state.first { !it.busy } }
             assertEquals(1, calls.get())
-            if (fail) assertEquals("Could not refresh repository at example.invalid", state.extensionNotice)
+            if (fail) assertEquals("Could not refresh repository at example.invalid: temporary failure", state.extensionNotice)
             else assertEquals(ExtensionStatus.UPDATE, state.extensionRows.single().status)
         } finally {
             release.countDown()

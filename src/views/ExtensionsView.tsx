@@ -364,10 +364,7 @@ export function ExtensionsView({
         <div className={cn(pageColumn, "flex flex-col gap-6")}>
           {state.extensionNotice && state.extensionNotice !== dismissedNotice && (
             <div className="flex items-start gap-2 rounded-surface bg-accent-soft py-1.5 ps-4 pe-1.5 text-body text-foreground">
-              <p role="status" className="min-w-0 flex-1 py-1 whitespace-pre-line wrap-anywhere">{state.extensionNotice.split("\n").map((line) => {
-                const prefix = "Could not refresh repository at ";
-                return line.startsWith(prefix) ? userError("Could not update extensions") + " (" + line.slice(prefix.length) + ")" : userError(line);
-              }).join("\n")}</p>
+              <p role="status" className="min-w-0 flex-1 py-1 whitespace-pre-line wrap-anywhere">{state.extensionNotice.split("\n").map((line) => userError(line)).join("\n")}</p>
               <IconButton size="sm" label={t("controls.dismissNotification")} onClick={() => setDismissedNotice(state.extensionNotice)}>
                 <X />
               </IconButton>

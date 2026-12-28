@@ -391,6 +391,24 @@ internal class SyncScheduler(
                     shown.value = SyncStatus.ChoiceRequired(choice.switch)
                     return
                 } catch (failure: SyncAccountException) {
+                    log(name(failure))
+                    // A restored session may still be at the default API with an old cell URL saved. Ask
+                    // where the account lives; a moved session restarts this run with the right endpoint.
+                    try {
+                        accounts.locate()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (other: Exception) {
+                        log(name(other))
+                    }
+                    if (accounts.session.value !== session) return
+                    shown.value = SyncStatus.Failed(SyncFailure(failure), null)
+                    return
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
+                    // Such as a database error while binding the extension lane: report it like connect().
+                    log(name(failure))
                     shown.value = SyncStatus.Failed(SyncFailure(failure), null)
                     return
                 }

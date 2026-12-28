@@ -609,6 +609,9 @@ class DesktopSyncTest {
         rows.category("Shelf")
         assertEquals(AccountSwitch("a", "b", 0, 0), switch("b"))
         assertNull(switch("a"))
+        // Custom repositories and installed extensions are local data a merge can upload.
+        rows.exec("INSERT INTO extension_repositories(repository,index_url,public_key) VALUES('community','https://example.org/index.json','key')")
+        assertEquals(AccountSwitch("a", "b", 0, 0, localExtensions = true), switch("b"))
         // A library that synced before this was kept says it in its sync state.
         rows.exec("DELETE FROM settings WHERE name = 'last_synced_account'")
         assertNull(switch("b"))
