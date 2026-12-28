@@ -2030,9 +2030,10 @@ class ReaderModel(
             mutable.update {
                 it.copy(
                     historyRecording = enabled,
-                    seenAt = null,
-                    reopenedAt = null,
-                    observedAnchor = null,
+                    // Keep the in-memory recovery position while in Incognito; drop it when leaving Incognito.
+                    seenAt = if (enabled) null else it.seenAt,
+                    reopenedAt = if (enabled) null else it.reopenedAt,
+                    observedAnchor = if (enabled) null else it.observedAnchor,
                     placeOffer = if (!enabled) null else it.placeOffer,
                     error = null,
                 )
@@ -2054,8 +2055,10 @@ class ReaderModel(
                     if (enabled && state.value.view == View.HISTORY) refreshHistory()
                     val placeFailure = flushFailure
                     if (placeFailure != null) {
+                        System.getLogger("Reader").log(System.Logger.Level.WARNING,
+                            "Saving reading place before Incognito failed (${placeFailure.javaClass.simpleName})")
                         mutable.update { current ->
-                            current.copy(error = "Could not save reading place: ${placeFailure.message ?: placeFailure.javaClass.simpleName}")
+                            current.copy(error = "Could not save your reading place. Turn Incognito off and on again to retry.")
                         }
                     }
                 } catch (failure: Exception) {
@@ -4141,7 +4144,12 @@ class ReaderModel(
             if (current.view != View.READER || current.projection !== observed ||
                 key != ChapterKey(book.key, chapter.url) || paragraph !in 0 until observed.itemCount) return
             val checkpoint = current.checkpointLoad ?: return
-            if (!recording || !current.historyRecording || !checkpoints.canObserve(checkpoint)) return
+            if (!recording || !checkpoints.canObserve(checkpoint)) return
+            if (!current.historyRecording) {
+                // Incognito writes nothing, but page recovery still needs where the reader is in memory.
+                mutable.update { it.copy(seenAt = SeenPlace(checkpoint, paragraph, offset, top)) }
+                return
+            }
             val page = privatePage?.takeIf { it.load === checkpoint }
             if (awaitingPublicMovement && !userInitiated) return
             val binding = if (page != null) bindPublicPage(page) ?: return else null

@@ -178,6 +178,22 @@ class IncognitoReadMarksTest {
         assertTrue(a.read().isEmpty())
     }
 
+    @Test fun pageLostInIncognitoRestoresThePrivateViewportWithoutWritingAnything() = runBlocking {
+        val a = Computer()
+        a.open(1)
+        val chapter = ChapterKey(key, "/c/1")
+        val projection = a.model.state.value.projection!!
+        a.incognito(true)
+        val before = a.snapshot()
+        a.model.position(chapter, 1, 7, projection, progress = 0.42)
+        a.model.pageLost()
+        val viewport = a.model.state.value.toJson { false }.getJSONObject("restoreViewport")
+        assertEquals(1, viewport.getInt("index"))
+        assertEquals(7, viewport.getInt("offset"))
+        a.model.flushPosition()
+        assertEquals(before, a.snapshot())
+    }
+
     @Test fun replacedChapterCannotBePublishedByAnOldPrivatePage() = runBlocking {
         val a = Computer()
         a.incognito(true)

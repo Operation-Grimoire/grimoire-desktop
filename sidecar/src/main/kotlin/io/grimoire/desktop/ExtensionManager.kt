@@ -407,7 +407,9 @@ class ExtensionManager(
             require(record.owns(existing)) { "Extension was installed under another key. Remove it first." }
             require(entry.versionCode > existing.current.metadata.versionCode) { "No newer version is available" }
         }
-        catalog.compatibilityProblem(entry, hostApi)?.let { throw IllegalArgumentException("Incompatible extension") }
+        catalog.compatibilityProblem(entry, hostApi)?.let { problem ->
+            throw IllegalArgumentException("Incompatible extension: $problem")
+        }
         val libraryEntry = entry.hostLibraries.firstOrNull { it != HostRuntime.jsonCoordinate }?.let { checkNotNull(catalog.library(it)) }
 
         val librarySize = libraryEntry?.artifact?.size ?: 0L

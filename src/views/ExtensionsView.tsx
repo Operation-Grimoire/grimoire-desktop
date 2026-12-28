@@ -132,6 +132,7 @@ export function ExtensionsView({
 
   // Checking or trusting a repository can fail only in its own form, so the reason belongs there.
   const [repoError, setRepoError] = useState<string | null>(null);
+  const [confirmingRepo, setConfirmingRepo] = useState(false);
   const awaitingRepo = useRef(false);
   // Every message from the engine carries a new copy of the repository; only its address tells that the step changed.
   useEffect(() => {
@@ -140,9 +141,21 @@ export function ExtensionsView({
   useLayoutEffect(() => {
     if (!awaitingRepo.current || !state.error) return;
     awaitingRepo.current = false;
+    setConfirmingRepo(false);
     setRepoError(userError(state.error));
     takeError(state.error);
   }, [state.error]);
+  // Clearing the prefill only after the trust operation succeeds keeps the form and avoids cancelling it while it waits.
+  useEffect(() => {
+    if (!confirmingRepo || state.busy || state.pendingRepository) return;
+    setConfirmingRepo(false);
+    setRepoName("");
+    setOfferToken(null);
+    setRepoUrl("");
+    setRepoKey("");
+    setAddingRepo(false);
+    awaitingRepo.current = false;
+  }, [confirmingRepo, state.busy, state.pendingRepository]);
   const sendRepo = (method: string, params: Record<string, unknown>) => {
     setRepoError(null);
     awaitingRepo.current = true;
@@ -153,6 +166,7 @@ export function ExtensionsView({
   );
 
   const clearPrefill = () => {
+    setConfirmingRepo(false);
     setOfferToken(null);
     setRepoName("");
     setRepoUrl("");
@@ -480,22 +494,19 @@ export function ExtensionsView({
                 {repoFailure}
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button
+                    disabled={state.busy || confirmingRepo}
                     onClick={() => {
+                      setConfirmingRepo(false);
                       setRepoError(null);
                       void rpc("cancelRepository").catch(() => {});
                     }}
                   >
                     {t("common.cancel")}
                   </Button>
-                  <Button variant="primary" disabled={state.busy}
+                  <Button variant="primary" disabled={state.busy || confirmingRepo}
                     onClick={() => {
-                      void sendRepo("confirmRepository", { acceptUnsigned: !review.verified }).then(() => {
-                        setRepoName("");
-                        setOfferToken(null);
-                        setRepoUrl("");
-                        setRepoKey("");
-                        setAddingRepo(false);
-                      }).catch(() => {});
+                      setConfirmingRepo(true);
+                      void sendRepo("confirmRepository", { acceptUnsigned: !review.verified }).catch(() => setConfirmingRepo(false));
                     }}>
                     {t("extensions.trustAndAdd")}
                   </Button>

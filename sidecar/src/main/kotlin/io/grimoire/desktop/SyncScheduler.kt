@@ -306,6 +306,7 @@ internal class SyncScheduler(
     /** A user-initiated transfer runs outside Turns. Stop the same session as a failed poll would. */
     suspend fun refusedByLocker(session: SyncSession, failure: SyncRemoteException) {
         if (accounts.session.value !== session) return
+        log(name(failure))
         if (failure.failure == RemoteFailure.SIGNED_OUT) accounts.disconnected(session)
         else paused {
             if (accounts.session.value === session) lockerRefusal = session to failure

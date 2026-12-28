@@ -859,7 +859,7 @@
   "extSync.title": "Repositorios y extensiones",
   "extSync.question": "¿Sincronizar repositorios y extensiones?",
   "extSync.intro": "Grimoire Cloud ya puede sincronizar tus repositorios públicos de extensiones y las extensiones instaladas entre tus dispositivos. Cada dispositivo te pedirá permiso antes de confiar en un repositorio o instalar una extensión.",
-  "extSync.controls": "No se subirá nada hasta que actives esta opción. Puedes cambiarla cuando quieras en Ajustes › Cuenta y sincronización.",
+  "extSync.controls": "No se subirá nada hasta que actives esta opción. Puedes cambiarla cuando quieras en Configuración › Cuenta y sincronización.",
   "extSync.privacy": "Se guardan en tu cuenta las direcciones completas de los repositorios. Si alguna es secreta, deja esta opción desactivada.",
   "extSync.off": "Mantener desactivada",
   "extSync.on": "Activar",
