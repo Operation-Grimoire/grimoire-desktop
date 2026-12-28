@@ -41,7 +41,8 @@ import java.nio.file.Path
 internal fun Exception.rethrowAccountFailure() {
     if (this is io.grimoire.reading.sync.SyncRemoteException &&
         (failure == io.grimoire.reading.sync.RemoteFailure.SIGNED_OUT ||
-            failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED && quotaCode == "devices")) throw this
+            // A paused account stops sync, whatever the reason: the account says why, and a person settles it.
+            failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED && (pause != null || quotaCode == "devices"))) throw this
 }
 
 /** Why a book's file is not in the Book Locker, or could not come from it. As Android's `BookFileProblem`. */
@@ -51,6 +52,9 @@ enum class BookFileProblem(val wire: String) {
 
     /** The account's Book Locker is full. */
     STORAGE_FULL("storageFull"),
+
+    /** The plan or trial ended: the Book Locker takes nothing new until a plan is chosen. Not a full Book Locker. */
+    PLAN_ENDED("planEnded"),
 
     /** Removed under a takedown notice: it cannot be stored again. */
     BLOCKED("blocked"),
@@ -260,7 +264,8 @@ internal class DesktopBookLocker(
             val problem = when (refusal.reason) {
                 BookFileRefusal.Reason.STORAGE_EXCEEDED -> {
                     storageFull = true
-                    BookFileProblem.STORAGE_FULL
+                    // A limit of zero is a plan that ended, and no full Book Locker.
+                    if (_status.value?.status?.bookStorageLimitBytes == 0L) BookFileProblem.PLAN_ENDED else BookFileProblem.STORAGE_FULL
                 }
                 BookFileRefusal.Reason.FILE_BLOCKED -> BookFileProblem.BLOCKED
                 BookFileRefusal.Reason.LOCKER_UNAVAILABLE -> BookFileProblem.UNAVAILABLE
@@ -304,7 +309,8 @@ internal class DesktopBookLocker(
         val waiting = waiting(account).filter { book ->
             // What failed waits for a person, or for the next start of the app, before it is tried again.
             val transfer = _transfers.value[book.novelUrl]
-            (transfer !is BookTransfer.Failed || !transfer.upload) && original(book.novelUrl) != null
+            // An ended plan is the exception: the book goes by itself once the account has room again (see storageFull).
+            (transfer !is BookTransfer.Failed || !transfer.upload || transfer.problem == BookFileProblem.PLAN_ENDED) && original(book.novelUrl) != null
         }
         val known = _status.value?.takeIf { it.account == account }
         val fingerprint = cloudFilesFingerprint()
@@ -358,7 +364,7 @@ internal class DesktopBookLocker(
                 // Kept once the service answers the push that follows.
                 set(book.novelUrl, null)
             } else {
-                if (outcome.problem == BookFileProblem.STORAGE_FULL) {
+                if (outcome.problem == BookFileProblem.STORAGE_FULL || outcome.problem == BookFileProblem.PLAN_ENDED) {
                     storageFull = true
                 }
                 set(book.novelUrl, outcome)
@@ -593,7 +599,8 @@ internal class DesktopBookLocker(
             } else if (full.bookBytes != null && full.bookStorageLimitBytes != null) {
                 remember(account, BookLockerStatus(true, full.bookBytes, full.bookStorageLimitBytes))
             }
-            BookFileProblem.STORAGE_FULL
+            // A limit of zero is no full Book Locker: the account's plan or trial ended.
+            if (full.pause != null) BookFileProblem.PLAN_ENDED else BookFileProblem.STORAGE_FULL
         } catch (_: BookFileBlockedException) {
             BookFileProblem.BLOCKED
         } catch (_: BookLockerUnavailableException) {
@@ -634,7 +641,9 @@ internal class DesktopBookLocker(
         private const val STATUS_EVERY = 15 * 60_000L
 
         /** A problem of the locker or the network, not of one file. */
-        private val STOPPING = setOf(BookFileProblem.STORAGE_FULL, BookFileProblem.UNAVAILABLE, BookFileProblem.FAILED)
+        private val STOPPING = setOf(
+            BookFileProblem.STORAGE_FULL, BookFileProblem.PLAN_ENDED, BookFileProblem.UNAVAILABLE, BookFileProblem.FAILED,
+        )
     }
 }
 

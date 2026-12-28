@@ -96,6 +96,9 @@ test("the locker is full when the numbers say so or an upload was refused for sp
   assert.equal(bookLockerFull(locker({ bookBytes: 1_000_000_000 })), true);
   assert.equal(bookLockerFull(locker({ files: { "epub:sha256:a": file({ problem: "storageFull", upload: true }) } })), true);
   assert.equal(bookLockerFull(locker({ enabled: false, bookBytes: 2e9 })), false);
+  // A limit of zero is a plan or trial that ended. Nothing is full, and nothing says so.
+  assert.equal(bookLockerFull(locker({ bookBytes: 0, limitBytes: 0 })), false);
+  assert.equal(bookLockerFull(locker({ limitBytes: 0, files: { "epub:sha256:a": file({ problem: "storageFull", upload: true }) } })), false);
 });
 
 test("sizes use decimal units", () => {
@@ -108,4 +111,14 @@ test("sizes use decimal units", () => {
   assert.equal(formatBytes(999_499, "en"), "999 KB");
   assert.equal(formatBytes(999_500, "en"), "1 MB");
   assert.equal(formatBytes(1_500_000, "de"), "1,5 MB");
+});
+
+test("a refused upload on an ended plan is no full Book Locker and offers nothing to retry", () => {
+  const ended = file({ problem: "planEnded", upload: true });
+  const status = bookFileStatus(locker({ limitBytes: 0 }), ended);
+  assert.deepEqual(status, { kind: "failed", problem: "planEnded", upload: true });
+  assert.equal(bookFileAction(status, ended), null);
+  assert.equal(bookFileProblemKey("planEnded"), "cloud.pausedTitle");
+  assert.notEqual(bookFileStatusKey(status), "bookLocker.full");
+  assert.equal(en[bookFileStatusKey(status)], "Sync is paused");
 });

@@ -983,5 +983,7 @@
   "reader.moreActions": "更多章節操作",
   "reader.tabText": "文字",
   "reader.tabLayout": "版面",
-  "reader.tabBehavior": "行為"
+  "reader.tabBehavior": "行為",
+  "cloud.deviceLimit": "已達裝置數量上限",
+  "cloud.deviceLimitBody": "目前方案的同步裝置數量已滿。請在管理帳戶中移除舊裝置或升級方案，然後點擊立即同步。"
 }

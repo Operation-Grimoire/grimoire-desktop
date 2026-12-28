@@ -983,5 +983,7 @@
   "reader.moreActions": "Tindakan bab lainnya",
   "reader.tabText": "Teks",
   "reader.tabLayout": "Tata letak",
-  "reader.tabBehavior": "Perilaku"
+  "reader.tabBehavior": "Perilaku",
+  "cloud.deviceLimit": "Batas perangkat tercapai",
+  "cloud.deviceLimitBody": "Batas perangkat sinkronisasi paket Anda sudah penuh. Hapus perangkat lama atau tingkatkan paket di Kelola akun, lalu ketuk Sinkronkan sekarang."
 }

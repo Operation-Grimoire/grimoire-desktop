@@ -983,5 +983,7 @@
   "reader.moreActions": "Thao tác chương khác",
   "reader.tabText": "Văn bản",
   "reader.tabLayout": "Bố cục",
-  "reader.tabBehavior": "Hành vi"
+  "reader.tabBehavior": "Hành vi",
+  "cloud.deviceLimit": "Đã đạt giới hạn thiết bị",
+  "cloud.deviceLimitBody": "Đã đầy giới hạn thiết bị đồng bộ của gói dịch vụ. Hãy xóa thiết bị cũ hoặc nâng cấp trong Quản lý tài khoản, rồi nhấn Đồng bộ ngay."
 }

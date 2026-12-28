@@ -983,5 +983,7 @@
   "reader.moreActions": "更多章节操作",
   "reader.tabText": "文字",
   "reader.tabLayout": "布局",
-  "reader.tabBehavior": "行为"
+  "reader.tabBehavior": "行为",
+  "cloud.deviceLimit": "已达设备数量上限",
+  "cloud.deviceLimitBody": "当前套餐的同步设备数量已满。请在管理账户中移除旧设备或升级套餐，然后点击立即同步。"
 }

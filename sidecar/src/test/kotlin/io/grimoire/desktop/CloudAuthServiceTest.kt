@@ -521,12 +521,15 @@ class CloudAuthServiceTest {
             val failed = withTimeout(5000) { rpc.state.first { it.optString("syncStatus") == "failed" } }
             assertEquals("QUOTA_EXCEEDED", failed.getString("syncError"))
             assertEquals("device_limit", failed.getString("syncQuotaCode"))
+            // The refusal names the pause, so the screen never has to guess a device to remove.
+            assertEquals("UNKNOWN", failed.getString("syncPause"))
 
             limited = false
             rpc.dispatch("syncCloudNow", JSONObject())
             val synced = withTimeout(5000) { rpc.state.first { it.optString("syncStatus") == "synced" } }
             assertFalse(synced.has("syncError"))
             assertFalse(synced.has("syncQuotaCode"))
+            assertFalse(synced.has("syncPause"))
         } finally {
             job.cancelAndJoin()
             model.close()

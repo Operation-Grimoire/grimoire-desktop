@@ -983,5 +983,7 @@
   "reader.moreActions": "章のその他の操作",
   "reader.tabText": "テキスト",
   "reader.tabLayout": "レイアウト",
-  "reader.tabBehavior": "動作"
+  "reader.tabBehavior": "動作",
+  "cloud.deviceLimit": "デバイス数の上限に達しました",
+  "cloud.deviceLimitBody": "プランの同期デバイス数の上限に達しています。アカウントを管理で古いデバイスを削除するかプランをアップグレードしてから、今すぐ同期をタップしてください。"
 }

@@ -139,6 +139,9 @@ internal class DesktopSyncClient(
 
     override suspend fun unsent(): Boolean = engine.hasPending()
 
+    /** The plan allows devices again: the account says so, and that is all this reads. */
+    override suspend fun reactivated(): Boolean = (account.getAccount().entitledDevices ?: 0L) > 0L
+
     override fun close() = connection.close()
 }
 

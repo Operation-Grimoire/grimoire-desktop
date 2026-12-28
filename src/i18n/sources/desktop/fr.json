@@ -1020,5 +1020,7 @@
   "reader.moreActions": "Autres actions du chapitre",
   "reader.tabText": "Texte",
   "reader.tabLayout": "Mise en page",
-  "reader.tabBehavior": "Comportement"
+  "reader.tabBehavior": "Comportement",
+  "cloud.deviceLimit": "Limite d'appareils atteinte",
+  "cloud.deviceLimitBody": "La limite d'appareils synchronisés de votre offre est atteinte. Supprimez un ancien appareil ou changez d'offre dans Gérer le compte, puis appuyez sur Synchroniser maintenant."
 }

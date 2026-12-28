@@ -4,6 +4,8 @@ import type { MessageKey } from "../i18n/en.ts";
 export type BookFileProblem =
   | "tooLarge"
   | "storageFull"
+  /** The plan or trial ended, so the Book Locker takes nothing: not the same as a full one. */
+  | "planEnded"
   | "blocked"
   | "unavailable"
   | "notFound"
@@ -80,6 +82,7 @@ export function bookFileProblemKey(problem: BookFileProblem): MessageKey {
   switch (problem) {
     case "tooLarge": return "bookLocker.tooLarge";
     case "storageFull": return "bookLocker.full";
+    case "planEnded": return "cloud.pausedTitle";
     case "blocked": return "bookLocker.blocked";
     case "unavailable": return "bookLocker.unavailable";
     case "notFound": return "bookLocker.notFound";
@@ -115,6 +118,8 @@ export function bookFileAction(status: BookFileStatus, file: BookLockerFile): "d
     case "keptLocal": return "uploadAgain";
     case "failed":
       if (status.problem === "tooLarge" || status.problem === "blocked" || status.problem === "unreadable") return null;
+      // The plan ended: choosing one is what helps, and the upload goes by itself once the account allows it.
+      if (status.problem === "planEnded") return null;
       if (!status.upload && file.inCloud && !file.local) return "download";
       // A Delete from cloud that failed, never a download that did: the copy is still there.
       if (status.delete && file.inCloud) return "delete";
@@ -132,6 +137,8 @@ export function bookLockerUsage(locker: BookLocker | undefined | null): { used: 
 /** Whether the Book Locker is full: a refused upload said so, or the next book would not fit. */
 export function bookLockerFull(locker: BookLocker | undefined | null): boolean {
   if (!locker?.enabled) return false;
+  // A limit of zero is a plan or trial that ended: sync is paused, and nothing is full.
+  if (locker.limitBytes === 0) return false;
   if (Object.values(locker.files ?? {}).some((f) => f.problem === "storageFull")) return true;
   return locker.bookBytes != null && locker.limitBytes != null && locker.bookBytes >= locker.limitBytes;
 }

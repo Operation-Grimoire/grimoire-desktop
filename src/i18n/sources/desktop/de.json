@@ -1013,5 +1013,7 @@
   "reader.moreActions": "Weitere Kapitelaktionen",
   "reader.tabText": "Text",
   "reader.tabLayout": "Layout",
-  "reader.tabBehavior": "Verhalten"
+  "reader.tabBehavior": "Verhalten",
+  "cloud.deviceLimit": "Gerätelimit erreicht",
+  "cloud.deviceLimitBody": "Das Gerätelimit deines Tarifs ist erreicht. Entferne ein älteres Gerät oder führe unter Konto verwalten ein Upgrade durch und tippe dann auf Jetzt synchronisieren."
 }

@@ -618,6 +618,29 @@ class BookLockerTest {
         assertEquals(emptyMap<String, BookTransfer>(), desktop.books.transfers.value)
     }
 
+    @Test fun aRefusedUploadOnAnEndedPlanIsAPauseAndNeverAFullLocker() {
+        locker.enabled = true
+        val desktop = Desktop()
+        val tale = desktop.import(epub())
+        // A limit of zero is the plan or trial that ended: not a Book Locker that is full.
+        locker.limit = 0
+        assertEquals(0, desktop.sync().rejected)
+        assertEquals(BookTransfer.Failed(BookFileProblem.PLAN_ENDED, upload = true), desktop.view(tale.key.url)?.transfer)
+        assertEquals(0, locker.uploads)
+        assertEquals("planEnded", BookFileProblem.PLAN_ENDED.wire)
+        // The book waits, and after the plan is chosen again the next sync takes it without anyone asking again.
+        locker.limit = 1_000_000_000L
+        desktop.sync()
+        assertTrue(desktop.view(tale.key.url)!!.inCloud)
+        assertNull(desktop.view(tale.key.url)?.transfer)
+        assertEquals(1, locker.uploads)
+        // A positive limit is a full Book Locker, as before.
+        val notes = desktop.import(txt())
+        locker.limit = 10
+        desktop.sync()
+        assertEquals(BookTransfer.Failed(BookFileProblem.STORAGE_FULL, upload = true), desktop.view(notes.key.url)?.transfer)
+    }
+
     @Test fun storageFullLatchHoldsOnPushRefusalClearsOnDeleteFromCloudAndResetsOnAccountSwitch() {
         locker.enabled = true
         val desktop = Desktop()

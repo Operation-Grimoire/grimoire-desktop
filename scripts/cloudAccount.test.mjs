@@ -6,7 +6,17 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { en } from "../src/i18n/en.ts";
 import { tEnglish } from "../src/i18n/runtime.ts";
-import { cloudAlerts, cloudLiveOff, cloudPlanLimit, cloudStatus, cloudError, cloudSyncLabel } from "../src/utils/cloudAccount.ts";
+import {
+  bookFilePause,
+  cloudAlerts,
+  cloudLiveOff,
+  cloudNeedsManaging,
+  cloudPause,
+  cloudPlanLimit,
+  cloudStatus,
+  cloudError,
+  cloudSyncLabel,
+} from "../src/utils/cloudAccount.ts";
 
 test("account status distinguishes browser, offline, blocked, failed and successful sync", () => {
   const status = (fields, offline = false) => cloudStatus(fields, offline, "en-US", tEnglish);
@@ -261,4 +271,45 @@ test("account switch text matches the offered actions and mentions local extensi
   assert.doesNotMatch(section, /account\.extensionSyncAvailable \?/);
   assert.match(en["cloud.emptyChoice"], /Replacing removes the local library, categories and reading history/);
   assert.match(en["extSync.switch"], /Replacing keeps them on this computer without uploading them/);
+});
+
+test("a refusal that pauses sync says why, with the exact words of the Android app", () => {
+  const paused = { email: "reader@example.org", syncStatus: "failed", syncError: "QUOTA_EXCEEDED", syncQuotaCode: "devices" };
+  assert.equal(en["cloud.pausedTitle"], "Sync is paused");
+  assert.equal(en["cloud.pausedBody"], "Your trial or plan has ended. Choose a plan to sync again.");
+  assert.equal(en["cloud.deviceOffTitle"], "This device isn't syncing");
+  assert.equal(en["cloud.deviceOffBody"], "Choose which devices sync in your account.");
+  assert.equal(en["cloud.manage"], "Manage account");
+  const alerts = (fields, offline = false) => cloudAlerts({ ...paused, ...fields }, offline, tEnglish);
+  assert.deepEqual(alerts({ syncPause: "PLAN_ENDED" }), [{ title: "Sync is paused", body: en["cloud.pausedBody"] }]);
+  assert.deepEqual(alerts({ syncPause: "DEVICE" }), [{ title: "This device isn't syncing", body: en["cloud.deviceOffBody"] }]);
+  // An unknown reason is never guessed: no device to remove and no plan to choose, only the account.
+  assert.deepEqual(alerts({ syncPause: "UNKNOWN" }), [{ title: "Sync is paused", body: undefined }]);
+  // Nothing says "Device limit reached" or "full" for a pause, whatever the refusal was named.
+  for (const syncQuotaCode of ["devices", "device_limit", "book_storage"]) {
+    for (const syncPause of ["PLAN_ENDED", "DEVICE", "UNKNOWN"]) {
+      const shown = alerts({ syncQuotaCode, syncPause }).map((alert) => alert.title);
+      assert.ok(!shown.includes(en["cloud.deviceLimit"]) && !shown.includes(en["bookLocker.full"]) && !shown.includes(en["cloud.quota"]), `${syncQuotaCode} ${syncPause}`);
+      assert.equal(cloudPlanLimit({ ...paused, syncQuotaCode, syncPause }, false), null);
+      assert.equal(cloudNeedsManaging({ ...paused, syncQuotaCode, syncPause }, false), true);
+    }
+  }
+  // Without a pause a refusal for the devices of the plan still reads as the limit it is.
+  assert.deepEqual(alerts({}).map((alert) => alert.title), [en["cloud.deviceLimit"]]);
+  // A pause is a refusal of this account now: not offline, not while a choice is open, not after sync works again.
+  assert.equal(cloudPause({ ...paused, syncPause: "PLAN_ENDED" }, true), null);
+  assert.equal(cloudPause({ ...paused, syncPause: "PLAN_ENDED", accountMismatch: {} }, false), null);
+  assert.equal(cloudPause({ ...paused, syncPause: "PLAN_ENDED", syncStatus: "synced" }, false), null);
+  assert.equal(cloudPause({ ...paused, syncPause: "PLAN_ENDED", syncStatus: "syncing" }, false), null);
+  assert.equal(cloudPause({ ...paused, syncPause: "SOMETHING_ELSE" }, false), null);
+});
+
+test("a book waiting for upload shows the pause on its line, and a book kept here keeps its actions", () => {
+  assert.equal(bookFilePause({ kind: "waiting" }, "PLAN_ENDED"), "PLAN_ENDED");
+  assert.equal(bookFilePause({ kind: "waiting" }, "DEVICE"), "DEVICE");
+  assert.equal(bookFilePause({ kind: "waiting" }, null), null);
+  assert.equal(bookFilePause({ kind: "keptLocal" }, "PLAN_ENDED"), null);
+  assert.equal(bookFilePause({ kind: "saved" }, "PLAN_ENDED"), null);
+  assert.equal(bookFilePause({ kind: "failed", problem: "planEnded", upload: true }, null), "PLAN_ENDED");
+  assert.equal(bookFilePause({ kind: "failed", problem: "storageFull", upload: true }, "PLAN_ENDED"), null);
 });

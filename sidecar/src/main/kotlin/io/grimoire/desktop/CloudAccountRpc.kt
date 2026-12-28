@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.RemoteFailure
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -38,6 +39,8 @@ internal class CloudAccountRpc(
             })
             .put("syncError", failure?.reason?.name)
             .put("syncQuotaCode", failure?.quotaCode?.trim()?.ifEmpty { null })
+            // Why sync is paused: the plan ended, this device is not one that syncs, or the service did not say.
+            .put("syncPause", failure?.takeIf { it.reason == RemoteFailure.QUOTA_EXCEEDED }?.pause?.name)
             // The service asked for a wait: when what changed here goes, or with syncHeldAll the whole sync is tried again.
             .also { json -> heldUntil(status)?.let { json.put("syncHeldUntil", it.until).put("syncHeldAll", it.all) } }
             .put("liveUpdatesOff", signedIn && liveOff)

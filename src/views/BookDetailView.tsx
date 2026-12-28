@@ -35,6 +35,7 @@ import { formatChapterNumber, formatCount, formatPercent, formatProgress } from 
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
 import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
+import { bookFilePause, cloudPause, cloudPauseText, type CloudPause } from "../utils/cloudAccount";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -714,6 +715,7 @@ export function BookDetailView({
                     status={lockerStatus}
                     action={lockerAction}
                     offline={state.offline}
+                    pause={state.cloud ? bookFilePause(lockerStatus, cloudPause(state.cloud, state.offline)) : null}
                     onAction={() => {
                       // Deleting again asks first, as Delete from cloud in the menu does.
                       if (lockerAction === "delete") setConfirmCloudDelete(true);
@@ -1657,14 +1659,32 @@ function BookFileLine({
   status,
   action,
   offline,
+  pause,
   onAction,
 }: {
   status: BookFileStatus;
   action: "download" | "uploadAgain" | "delete" | null;
   offline: boolean;
+  /** Sync is paused: the line says so, and says only Manage account can help. */
+  pause?: CloudPause | null;
   onAction: () => void;
 }) {
   const { t } = useI18n();
+  if (pause) {
+    const text = cloudPauseText(pause);
+    return (
+      <div role="status" aria-live="polite" className="mt-1.5 flex flex-col items-start gap-1 text-meta">
+        <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+          <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+          {t(text.title)}
+        </span>
+        {text.body && <span className="text-muted-foreground">{t(text.body)}</span>}
+        <Button size="sm" onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}>
+          {t("cloud.manage")}
+        </Button>
+      </div>
+    );
+  }
   const key = bookFileStatusKey(status);
   if (!key) return null;
   const busy = status.kind === "uploading" || status.kind === "downloading" || status.kind === "deleting";

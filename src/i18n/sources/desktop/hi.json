@@ -1013,5 +1013,7 @@
   "reader.moreActions": "अध्याय की और कार्रवाइयाँ",
   "reader.tabText": "टेक्स्ट",
   "reader.tabLayout": "लेआउट",
-  "reader.tabBehavior": "व्यवहार"
+  "reader.tabBehavior": "व्यवहार",
+  "cloud.deviceLimit": "डिवाइस सीमा पूरी हो गई",
+  "cloud.deviceLimitBody": "आपके प्लान की सिंक होने वाले डिवाइस की सीमा भर गई है। खाता प्रबंधित करें में पुराना डिवाइस हटाएँ या प्लान अपग्रेड करें, फिर अभी सिंक करें पर टैप करें।"
 }

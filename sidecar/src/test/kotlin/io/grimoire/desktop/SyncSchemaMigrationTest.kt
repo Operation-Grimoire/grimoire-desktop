@@ -463,7 +463,7 @@ class SyncSchemaMigrationTest {
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
                 assertSyncTables(db)
-                assertEquals(24L, db.scalar("PRAGMA user_version"))
+                assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
                 assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_reentry WHERE repair=1"))
             }
             val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
@@ -534,6 +534,47 @@ class SyncSchemaMigrationTest {
                 assertNull(sql.setting("extension_sync"))
                 assertTrue(sql.query("SELECT id FROM local_extension_dismissals") { true }.isEmpty())
                 assertTrue(sql.query("SELECT repo_id FROM extension_sibling_probes") { true }.isEmpty())
+            }
+        }
+    }
+
+    @Test fun version24GainsReadingAtAndKeepsEveryStoredChapterState() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val novel = DesktopLibraryMirror.syncNovelId(first)!!
+        val id = SyncIds.chapterId(novel, "/c/1")
+        LocalLibrary(dir).use { library ->
+            DesktopSyncDatabase(library).transaction { sql ->
+                sql.execute(
+                    "INSERT INTO sync_chapter_states (id, novelId, chapterUrl, read, firstReadAt, progress, anchor, seq, hlc, generation, chapterTitle, chapterNumber) " +
+                        "VALUES (?, ?, '/c/1', 0, 1700000000000, 0.5, NULL, 4, '1700000005000:0:dev_other', 1, 'One', 1)",
+                    listOf(id, novel),
+                )
+            }
+        }
+        // The database the released 0.1.0-alpha.28 wrote: the same tables, with no `readingAt` yet.
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("ALTER TABLE sync_chapter_states DROP COLUMN readingAt")
+            db.execute("PRAGMA user_version=24")
+        }
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
+                assertEquals(listOf("readingAt"), db.query("SELECT name FROM pragma_table_info('sync_chapter_states') WHERE name = 'readingAt'") { it.getString(1) })
+                assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_chapter_states"))
+            }
+            // Opened and read before anything else touches the store: an unread chapter with a place counts from its stamp.
+            DesktopSyncDatabase(library).transaction { sql ->
+                assertEquals(1_700_000_005_000L, SyncRecords(sql).lastUnreadAt(novel))
+                assertEquals(1_700_000_005_000L, SyncRecords(sql).lastUnreadAt(novel) { true })
+                sql.execute("UPDATE sync_chapter_states SET readingAt = 1700000009000 WHERE id = ?", listOf(id))
+                assertEquals(1_700_000_009_000L, SyncRecords(sql).lastUnreadAt(novel))
+                assertEquals(null, SyncRecords(sql).lastUnreadAt(novel) { false })
+            }
+        }
+        // Once more: nothing is upgraded twice, and nothing is lost.
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_chapter_states WHERE readingAt = 1700000009000"))
             }
         }
     }

@@ -983,5 +983,7 @@
   "reader.moreActions": "การทำงานอื่นของตอน",
   "reader.tabText": "ข้อความ",
   "reader.tabLayout": "เค้าโครง",
-  "reader.tabBehavior": "การทำงาน"
+  "reader.tabBehavior": "การทำงาน",
+  "cloud.deviceLimit": "ครบจำนวนอุปกรณ์สูงสุดแล้ว",
+  "cloud.deviceLimitBody": "จำนวนอุปกรณ์ที่ซิงค์ได้ในแผนของคุณเต็มแล้ว ลบอุปกรณ์เก่าหรืออัปเกรดแผนในจัดการบัญชี แล้วแตะซิงค์ตอนนี้"
 }

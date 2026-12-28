@@ -1020,5 +1020,7 @@
   "reader.moreActions": "Mais ações do capítulo",
   "reader.tabText": "Texto",
   "reader.tabLayout": "Layout",
-  "reader.tabBehavior": "Comportamento"
+  "reader.tabBehavior": "Comportamento",
+  "cloud.deviceLimit": "Limite de dispositivos atingido",
+  "cloud.deviceLimitBody": "O limite de dispositivos sincronizados do seu plano foi atingido. Remova um dispositivo antigo ou faça upgrade em Gerenciar conta e toque em Sincronizar agora."
 }

@@ -7,6 +7,7 @@ import io.grimoire.api.source.sourceIdFor
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncAccountException
+import io.grimoire.reading.sync.SyncPause
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
@@ -76,6 +77,10 @@ class SyncSchedulerTest {
         var published = 0
         var show: () -> Unit = {}
 
+        /** What reading the account to see whether a pause is over answers, and how often it was read. */
+        var reactivated: suspend () -> Boolean = { false }
+        var accountReads = 0
+
         /** What a sync does, after its notes were taken. */
         var sync: suspend () -> SyncReport = { SyncReport() }
 
@@ -127,6 +132,7 @@ class SyncSchedulerTest {
                     override fun takeLibraryWritten() = wrote.also { wrote = false }
                     override fun sendingHeldFor() = this@Run.sendingHeldFor
                     override suspend fun unsent() = this@Run.unsent
+                    override suspend fun reactivated(): Boolean { accountReads++; return this@Run.reactivated() }
                     override fun close() { events += "close ${on.accountId}" }
                 }
             },
@@ -379,7 +385,7 @@ class SyncSchedulerTest {
 
         run.scheduler.refusedByLocker(session, SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "quota", quotaCode = "devices"))
         runCurrent()
-        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "devices"), null), run.scheduler.status.value)
+        assertEquals(SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "devices", pause = SyncPause.UNKNOWN), null), run.scheduler.status.value)
         assertTrue(run.logged.contains("QUOTA_EXCEEDED"))
         run.until(600)
         assertEquals(firstSyncs, run.syncs)
@@ -948,7 +954,7 @@ class SyncSchedulerTest {
         runCurrent()
 
         assertEquals(
-            SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit"), retryInMillis = null),
+            SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit", pause = SyncPause.UNKNOWN), retryInMillis = null),
             run.scheduler.status.value,
         )
         assertNull(run.scheduler.live.value)
@@ -991,6 +997,113 @@ class SyncSchedulerTest {
         assertEquals(listOf(0L, 10L, 14_400L, 14_410L, 14_420L), run.syncs)
         assertTrue(run.scheduler.status.value is SyncStatus.Synced)
         assertNotNull(run.scheduler.live.value)
+    }
+
+    /** A refusal the way reading-core makes it: the pause is set where the account was read, which a test cannot do. */
+    private fun refusal(pause: SyncPause?, code: String = "devices") = SyncRemoteException(RemoteFailure.QUOTA_EXCEEDED, "private words", quotaCode = code).also {
+        val set = SyncRemoteException::class.java.methods.single { method -> method.name.startsWith("setPause") }
+        set.invoke(it, pause)
+    }
+
+    @Test fun aPausedAccountKeepsItsSessionAndItsEditsAndTriesNothingByItself() = runTest {
+        for (pause in listOf(SyncPause.PLAN_ENDED, SyncPause.DEVICE, SyncPause.UNKNOWN)) {
+            // The clock runs on across the rounds of this test.
+            val base = currentTime / 1000
+            val run = Run(this)
+            run.sync = { throw refusal(pause) }
+            run.until(base + 10)
+            run.scheduler.syncNow()
+            runCurrent()
+            assertEquals(
+                SyncStatus.Failed(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, "devices", pause = pause), retryInMillis = null),
+                run.scheduler.status.value,
+            )
+            // Signed in, the library as it was: nothing ended the session or left the library.
+            assertEquals("a", run.session.value?.accountId)
+            assertEquals(listOf(base, base + 10), run.syncs)
+            // No tight loop, and not after hours: only the reader coming back reads the account, never a sync.
+            run.until(base + 100)
+            run.nudge()
+            run.write(LocalChange.EDIT)
+            run.pause()
+            run.leave()
+            run.until(base + 36_000)
+            assertEquals("$pause", listOf(base, base + 10), run.syncs)
+            run.job.cancel()
+            runCurrent()
+        }
+    }
+
+    @Test fun aPlanThatBecameActiveAgainSyncsWhenTheReaderComesBackWithoutAnyPolling() = runTest {
+        val run = Run(this)
+        run.sync = { throw refusal(SyncPause.PLAN_ENDED) }
+        run.until(10)
+        run.scheduler.syncNow()
+        runCurrent()
+        assertEquals(listOf(0L, 10L), run.syncs)
+        // Time alone reads nothing.
+        run.until(20_000)
+        assertEquals(0, run.accountReads)
+        // Back in the window while the plan is still over: the account is read, and nothing else happens.
+        run.focus()
+        assertEquals(1, run.accountReads)
+        assertEquals(listOf(0L, 10L), run.syncs)
+        // Not again within the gap, however often the window changes.
+        run.focus()
+        run.open()
+        assertEquals(1, run.accountReads)
+        // The plan was renewed: the next return syncs, clears the pause and brings the nudge socket back.
+        run.until(20_100)
+        run.reactivated = { true }
+        run.sync = { SyncReport() }
+        run.focus()
+        assertEquals(2, run.accountReads)
+        assertEquals(listOf(0L, 10L, 20_100L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+        assertNotNull(run.scheduler.live.value)
+        // It is an ordinary session again: a later refusal pauses it again.
+        run.sync = { throw refusal(SyncPause.PLAN_ENDED) }
+        run.until(20_500)
+        run.nudge()
+        assertEquals(SyncPause.PLAN_ENDED, ((run.scheduler.status.value as SyncStatus.Failed).failure).pause)
+    }
+
+    @Test fun aDeviceThatIsNotChosenWaitsForSyncNowInsteadOfReadingTheAccountEveryTime() = runTest {
+        val run = Run(this)
+        run.reactivated = { true }
+        run.sync = { throw refusal(SyncPause.DEVICE) }
+        run.until(10)
+        run.scheduler.syncNow()
+        runCurrent()
+        run.until(500)
+        run.focus()
+        assertEquals(0, run.accountReads)
+        assertEquals(listOf(0L, 10L), run.syncs)
+        run.sync = { SyncReport() }
+        run.scheduler.syncNow()
+        runCurrent()
+        assertEquals(listOf(0L, 10L, 500L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Synced)
+    }
+
+    @Test fun aFailedReadOfTheAccountIsNoReasonToSyncAndNoReasonToStop() = runTest {
+        val run = Run(this)
+        run.sync = { throw refusal(SyncPause.UNKNOWN) }
+        run.until(10)
+        run.scheduler.syncNow()
+        runCurrent()
+        run.reactivated = { throw SyncRemoteException(RemoteFailure.UNAVAILABLE, "private words") }
+        run.until(100)
+        run.focus()
+        assertEquals(1, run.accountReads)
+        assertEquals(listOf(0L, 10L), run.syncs)
+        assertTrue(run.scheduler.status.value is SyncStatus.Failed)
+        // Later, with the account readable and the plan active, the return syncs.
+        run.reactivated = { true }
+        run.sync = { SyncReport() }
+        run.until(200)
+        run.focus()
+        assertEquals(listOf(0L, 10L, 200L), run.syncs)
     }
 
     @Test fun anotherAccountsLibraryStopsItUntilTheSessionChanges() = runTest {
