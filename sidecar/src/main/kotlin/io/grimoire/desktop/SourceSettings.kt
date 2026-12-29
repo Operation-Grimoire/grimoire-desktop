@@ -5,6 +5,10 @@ import io.grimoire.api.model.pref.PrefValue
 import io.grimoire.api.model.pref.SourcePreference
 import io.grimoire.api.source.Source
 import io.grimoire.api.source.feature.ConfigurableSource
+import io.grimoire.api.source.feature.MultiHostSource
+import io.grimoire.api.source.feature.WebViewLoginSource
+import io.grimoire.sessions.SessionCookie
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /** How the settings screen draws a field; a password field never sends its value to the window. */
@@ -79,6 +83,43 @@ internal class SourceSettings(private val library: LocalLibrary) {
         return SourceSettingsPanel(sourceId, pkg, name, fields, canValidate = listed.isSuccess, validation = validation, problem = problem)
     }
 
+    /** A re-save of the current mirror is also a request to try it again, even during cooldown. */
+    fun edit(extension: LocalExtension, key: String?, change: (Source) -> Unit) = locked {
+        if (extension.source is MultiHostSource && (key == null || key == MIRROR_KEY)) {
+            extension.refreshMirror { fresh ->
+                apply(extension.packageName, fresh)
+                change(fresh)
+            }
+        } else change(extension.source)
+    }
+
+    /** Clear cooldowns after a browser visit or settings check. Keep the active mirror
+     * unless this visit signed in on a trusted alternative.
+     */
+    fun refreshMirror(
+        extension: LocalExtension,
+        origin: String? = null,
+        imported: Collection<SessionCookie> = emptyList(),
+    ) = locked {
+        val current = extension.source as? MultiHostSource ?: return@locked
+        val pkg = extension.packageName
+        extension.refreshMirror { fresh ->
+            val mirror = fresh as MultiHostSource
+            // Check the built-in family before applying any user-entered URL.
+            val target = if (fresh is WebViewLoginSource) signedInMirror(mirror, origin, imported) else null
+            apply(pkg, fresh)
+            val active = target ?: current.activeHost
+            if (active.trimEnd('/') != mirror.activeHost.trimEnd('/')) {
+                // Let the source refuse the origin before changing a stored preference.
+                mirror.setActiveHost(active)
+                if (target != null && fresh is ConfigurableSource &&
+                    declared(fresh).any { it.key == MIRROR_KEY && it is SourcePreference.EditText && !it.isPassword }) {
+                    set(pkg, fresh, MIRROR_KEY, target)
+                }
+            }
+        }
+    }
+
     /**
      * Stores [raw] for [key] and pushes the new settings into [source]. A value the declaration does not
      * accept is refused before anything is stored; if the source throws while taking the new settings,
@@ -128,6 +169,25 @@ internal class SourceSettings(private val library: LocalLibrary) {
     }
 
     companion object {
+        private const val MIRROR_KEY = "base_url"
+
+        /** Only Z-Library's known family and the same session evidence as its isLoggedIn.
+         * A clearance, a cookie on a sibling mirror or an arbitrary redirect is never enough.
+         */
+        fun signedInMirror(source: MultiHostSource, origin: String?, imported: Collection<SessionCookie>): String? {
+            val url = origin?.toHttpUrlOrNull() ?: return null
+            if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+                url.encodedPath != "/" || url.query != null || url.fragment != null ||
+                "singlelogin" in url.host.split('.') || siteOf(url) !in SourceWeb.loginMirrors ||
+                source.hosts.none { siteOf(it) in SourceWeb.loginMirrors }) return null
+            return url.toString().trimEnd('/').takeIf {
+                imported.any { cookie ->
+                    cookie.toCookie().matches(url) && cookie.value.isNotBlank() &&
+                        (cookie.name == "remix_userkey" || cookie.name == "remix_userid" && cookie.value != "0")
+                }
+            }
+        }
+
         /** Longer text is refused: no real setting (a domain, a login, a token) comes near it. */
         const val MAX_TEXT_LENGTH = 4096
 

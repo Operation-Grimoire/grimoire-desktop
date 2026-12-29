@@ -34,7 +34,7 @@ class LibraryArtifact(val coordinate: String, val bytes: ByteArray)
 
 /** Verified extension code in its own class loader. This is not a plugin sandbox. */
 class LocalExtension private constructor(
-    val source: Source,
+    source: Source,
     val packageName: String,
     val versionName: String,
     private val loader: URLClassLoader,
@@ -42,6 +42,22 @@ class LocalExtension private constructor(
     private val directory: Path,
 ) : Closeable {
     val sourceId: Long = sourceIdFor(packageName)
+
+    @Volatile var source: Source = source
+        private set
+
+    /**
+     * Mirror cooldowns live in the extension instance and the API has no reset hook. Reuse the
+     * verified class and loader, publishing only once configured. In-flight calls can finish on
+     * the old instance without cooling the new one. Caller holds the source settings lock.
+     */
+    internal fun refreshMirror(configure: (Source) -> Unit) {
+        val current = source
+        val fresh = current.javaClass.getDeclaredConstructor().newInstance()
+        require(fresh.name == current.name && fresh.lang == current.lang) { "Source identity changed" }
+        configure(fresh)
+        source = fresh
+    }
 
     override fun close() {
         try { loader.close() } finally {

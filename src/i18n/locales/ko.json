@@ -371,6 +371,7 @@
   "migrate.searching": {
     "other": "소스 {count}개 더 검색 중…"
   },
+  "migrate.searchAgain": "다시 검색",
   "migrate.searchingAgain": "다시 검색 중…",
   "migrate.noSources": "이 소설을 검색할 수 있는 소스가 없습니다. 다른 확장 기능을 설치하거나 확장 기능에서 콘텐츠 언어를 변경하세요.",
   "migrate.noMatchesHint": "이 소설의 다른 제목으로 검색해 보세요.",

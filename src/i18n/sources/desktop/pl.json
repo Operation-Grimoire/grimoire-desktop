@@ -258,6 +258,7 @@
     "many": "Pozostałe źródła do przeszukania: {count}…",
     "other": "Pozostałe źródła do przeszukania: {count}…"
   },
+  "migrate.searchAgain": "Wyszukaj ponownie",
   "migrate.searchingAgain": "Ponowne wyszukiwanie…",
   "migrate.noSources": "Żadne źródło nie pozwala wyszukać tej powieści. Zainstaluj kolejne rozszerzenie lub zmień języki treści w sekcji Rozszerzenia.",
   "migrate.noMatchesHint": "Spróbuj innego tytułu tej powieści.",

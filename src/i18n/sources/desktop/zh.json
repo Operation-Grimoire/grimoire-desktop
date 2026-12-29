@@ -222,6 +222,7 @@
   "migrate.searching": {
     "other": "还在搜索 {count} 个来源…"
   },
+  "migrate.searchAgain": "重新搜索",
   "migrate.searchingAgain": "正在重新搜索…",
   "migrate.noSources": "没有来源可以搜索这本小说。请安装其他扩展，或在“扩展”中更改内容语言。",
   "migrate.noMatchesHint": "试试这本小说的其他书名。",

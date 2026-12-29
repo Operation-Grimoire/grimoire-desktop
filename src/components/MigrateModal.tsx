@@ -224,6 +224,12 @@ export function MigrateModal({
     const failure = migration?.previewFailure ?? null;
     const downloading = Boolean(preview?.needsDownload && migration?.previewLoading);
     const reload = () => (preview?.needsDownload ? download() : loadPreview(chosen));
+    // A new session or mirror may return different book URLs. Keep the query and other
+    // sources, but let the reader choose from fresh results before spending a download.
+    const refreshMatches = () => {
+      back();
+      searchAgain(chosen.sourceId);
+    };
     const login = failure?.kind === "FAILED" && target?.web?.loginUrl ? sourceLoginOptions(target) : null;
     return (
       <ModalDialog
@@ -269,9 +275,10 @@ export function MigrateModal({
           offline={offline}
           onOptions={setOptions}
           onVerify={() => verify(chosen.sourceId, chosen.sourceName, failure!, reload)}
-          onSignIn={login ? () => visit(chosen.sourceId, login, reload) : undefined}
+          onSignIn={login ? () => visit(chosen.sourceId, login, refreshMatches) : undefined}
           onSettings={target?.configurable ? () => openSettings(chosen.sourceId) : undefined}
           onRetry={reload}
+          onSearchAgain={refreshMatches}
         />
       </ModalDialog>
     );

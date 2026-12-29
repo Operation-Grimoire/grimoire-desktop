@@ -35,7 +35,7 @@ data class SourceWeb(
         if (declared.any { it in loginMirrors }) (declared + loginMirrors).distinct() else declared
     }
 
-    private companion object {
+    internal companion object {
         val loginMirrors = checkNotNull(SourceWeb::class.java.getResourceAsStream("/zlibrary-mirrors.txt"))
             .bufferedReader().useLines { lines -> lines.filter(String::isNotBlank).toSet() }
     }

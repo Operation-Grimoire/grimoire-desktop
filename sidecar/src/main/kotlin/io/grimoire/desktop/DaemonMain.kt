@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -515,7 +516,7 @@ internal fun runDaemon(
             }
             if (method == "importBrowserCookies") {
                 // The window tells the user what was saved, so it needs the count of what the store took.
-                answer { importBrowserCookies(params, activeCookieStore) }
+                answer { importBrowserCookies(params, activeCookieStore, activeModel) }
                 continue
             }
             respond {
@@ -586,7 +587,7 @@ internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Uni
  * Stores the cookies the Tauri source browser hands over and returns how many. One line says what was stored and what
  * could not be, by name and reason, never by value.
  */
-internal fun importBrowserCookies(params: JSONObject, store: DesktopCookieStore): Int {
+internal fun importBrowserCookies(params: JSONObject, store: DesktopCookieStore, model: ReaderModel? = null): Int {
     val list = params.optJSONArray("cookies") ?: JSONArray()
     val dropped = params.optJSONArray("removed") ?: JSONArray()
     require(list.length() <= DesktopCookieStore.MAX_COOKIES && dropped.length() <= DesktopCookieStore.MAX_COOKIES) {
@@ -602,6 +603,12 @@ internal fun importBrowserCookies(params: JSONObject, store: DesktopCookieStore)
         BrowserCookieKey(it.optString("name", ""), it.optString("domain", ""), it.optString("path", "/"))
     }
     val stored = store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
+    params.optString("loginSourceId").toLongOrNull()?.let { id ->
+        val origin = params.optString("loginOrigin", "")
+        // Evidence must be both from this visit and live in the store after import.
+        val accepted = origin.toHttpUrlOrNull()?.let { store.snapshot(it).intersect(cookies.toSet()) }.orEmpty()
+        model?.finishSourceLogin(id, origin, accepted)
+    }
     val refusals = rejected.entries.joinToString("") { (reason, names) -> "; rejected ${names.size} (${reason}): ${loggedNames(names)}" }
     System.getLogger("Cookies").log(
         if (rejected.isEmpty()) System.Logger.Level.INFO else System.Logger.Level.WARNING,

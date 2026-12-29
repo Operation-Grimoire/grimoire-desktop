@@ -371,6 +371,7 @@
   "migrate.searching": {
     "other": "Đang tìm trên {count} nguồn nữa…"
   },
+  "migrate.searchAgain": "Tìm lại",
   "migrate.searchingAgain": "Đang tìm lại…",
   "migrate.noSources": "Không có nguồn nào để tìm truyện này. Hãy cài thêm tiện ích mở rộng hoặc đổi ngôn ngữ nội dung trong Tiện ích mở rộng.",
   "migrate.noMatchesHint": "Hãy thử một tên khác của truyện này.",

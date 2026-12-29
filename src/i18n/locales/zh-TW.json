@@ -371,6 +371,7 @@
   "migrate.searching": {
     "other": "還在搜尋 {count} 個來源…"
   },
+  "migrate.searchAgain": "重新搜尋",
   "migrate.searchingAgain": "正在重新搜尋…",
   "migrate.noSources": "沒有來源可以搜尋這本小說。請安裝其他擴充功能，或在「擴充功能」中變更內容語言。",
   "migrate.noMatchesHint": "試試這本小說的其他書名。",

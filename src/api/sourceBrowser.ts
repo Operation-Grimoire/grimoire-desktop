@@ -54,6 +54,7 @@ export function subscribeSourceBrowser(listener: () => void): () => void {
 }
 
 export async function openSourceBrowser(options: {
+  sourceId?: string;
   url: string;
   title: string;
   sites: string[];
@@ -77,6 +78,7 @@ export async function openSourceBrowser(options: {
     saved = await invoke<SourceBrowserClosed | null>("open_source_browser", {
       request: {
         url: options.url,
+        sourceId: options.sourceId,
         title: options.title,
         sites: options.sites,
         // The engine sends this user agent with the cookies; Cloudflare ties clearance to it.
@@ -105,6 +107,7 @@ export function sourceLoginOptions(source: BrowseSource) {
   if (!web) return null;
   const login = Boolean(web.loginUrl);
   return {
+    sourceId: source.sourceId,
     url: web.loginUrl ?? web.baseUrl,
     title: login ? t("browse.logInTo", { name: source.name }) : source.name,
     sites: sourceSites(web),

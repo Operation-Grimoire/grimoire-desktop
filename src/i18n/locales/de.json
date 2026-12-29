@@ -396,6 +396,7 @@
     "one": "Noch {count} Quelle wird durchsucht …",
     "other": "Noch {count} Quellen werden durchsucht …"
   },
+  "migrate.searchAgain": "Erneut suchen",
   "migrate.searchingAgain": "Wird erneut durchsucht …",
   "migrate.noSources": "Keine Quelle kann nach diesem Roman durchsucht werden. Installiere eine weitere Erweiterung oder ändere deine Inhaltssprachen unter „Erweiterungen“.",
   "migrate.noMatchesHint": "Versuche es mit einem anderen Titel dieses Romans.",

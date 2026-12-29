@@ -234,6 +234,7 @@
     "one": "{count} kaynakta daha aranıyor…",
     "other": "{count} kaynakta daha aranıyor…"
   },
+  "migrate.searchAgain": "Tekrar ara",
   "migrate.searchingAgain": "Yeniden aranıyor…",
   "migrate.noSources": "Bu romanın aranabileceği kaynak yok. Başka bir uzantı yükleyin veya Uzantılar bölümünde içerik dillerinizi değiştirin.",
   "migrate.noMatchesHint": "Bu romanın başka bir adını deneyin.",
