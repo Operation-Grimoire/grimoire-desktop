@@ -25,7 +25,7 @@ interface CoverCardProps {
   /** Book format badge (EPUB or TXT). */
   format?: "EPUB" | "TXT" | null;
   /** An imported book whose file is only in the account's Book Locker. */
-  cloudOnly?: boolean;
+  cloudOnly?: boolean | "downloading";
   selectable?: boolean;
   selected?: boolean;
   onClick: () => void;
@@ -125,7 +125,7 @@ export function CoverCard({
                 </span>
               )}
               {format && <span className={overlay}>{format}</span>}
-              {cloudOnly && <span className={overlay}>{t("bookLocker.badge")}</span>}
+              {cloudOnly && <span className={overlay}>{t(cloudOnly === "downloading" ? "bookLocker.badgeDownloading" : "bookLocker.badge")}</span>}
             </div>
           )}
 

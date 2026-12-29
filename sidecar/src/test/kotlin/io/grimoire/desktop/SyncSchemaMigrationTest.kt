@@ -41,6 +41,42 @@ class SyncSchemaMigrationTest {
     private val second = NovelKey(7L, "/novel/2")
     private val chapters = listOf(Chapter("/c/1", "One", 1L, 1f), Chapter("/c/2", "Two", 2L, 2f))
 
+    @Test fun version24PreservesEveryAccountWithoutASyncMirror() {
+        val dir = temp.newFolder().toPath()
+        val url = "epub:sha256:" + "e".repeat(64)
+        val before = LocalLibrary(dir).use { library ->
+            library.remember(first, Novel(first.url, "First", Language.EN), chapters)
+            library.favorite(first, true)
+            library.markChapters(listOf(ChapterKey(first, chapters.first().url)), true, 42)
+            library.book(first)
+        }
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("DROP TABLE novel_files")
+            db.execute("DROP TABLE source_file_requests")
+            db.execute("DROP TABLE book_locker_files")
+            db.execute("CREATE TABLE book_locker_files(account TEXT NOT NULL,url TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,url))")
+            db.execute("INSERT INTO book_locker_files VALUES('a',?,'local'),('b',?,'cloud')", url, url)
+            db.execute("PRAGMA user_version=24")
+        }
+        repeat(2) {
+            LocalLibrary(dir).use { library ->
+                assertEquals(before, library.book(first))
+                assertFalse(library.autoUploadSourceBooks())
+                library.extensionRead { db ->
+                    assertEquals(25L, db.scalar("PRAGMA user_version"))
+                    assertEquals(0L, db.scalar("SELECT count(*) FROM novel_files"))
+                    assertEquals(0L, db.scalar("SELECT count(*) FROM source_file_requests"))
+                    assertTrue(db.query("PRAGMA foreign_key_check") { true }.isEmpty())
+                    val id = SyncIds.novelId(-1L, url)
+                    assertEquals(listOf("a:$id:local", "b:$id:cloud"),
+                        db.query("SELECT account,novelId,state FROM book_locker_files ORDER BY account") {
+                            "${it.getString(1)}:${it.getString(2)}:${it.getString(3)}"
+                        })
+                }
+            }
+        }
+    }
+
     @Test
     fun versionEightMovesSyncedFieldsIntoColumnsAndKeepsEverythingElse() {
         val dir = temp.newFolder().toPath()
@@ -463,7 +499,7 @@ class SyncSchemaMigrationTest {
         LocalLibrary(dir).use { library ->
             library.extensionRead { db ->
                 assertSyncTables(db)
-                assertEquals(24L, db.scalar("PRAGMA user_version"))
+                assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
                 assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_reentry WHERE repair=1"))
             }
             val store = SqlSyncStore(DesktopSyncDatabase(library), DesktopLibraryMirror())
@@ -534,6 +570,69 @@ class SyncSchemaMigrationTest {
                 assertNull(sql.setting("extension_sync"))
                 assertTrue(sql.query("SELECT id FROM local_extension_dismissals") { true }.isEmpty())
                 assertTrue(sql.query("SELECT repo_id FROM extension_sibling_probes") { true }.isEmpty())
+            }
+        }
+    }
+
+    @Test fun version24GainsReadingAtAndKeepsEveryStoredChapterState() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        val novel = DesktopLibraryMirror.syncNovelId(first)!!
+        val id = SyncIds.chapterId(novel, "/c/1")
+        LocalLibrary(dir).use { library ->
+            DesktopSyncDatabase(library).transaction { sql ->
+                sql.execute(
+                    "INSERT INTO sync_chapter_states (id, novelId, chapterUrl, read, firstReadAt, progress, anchor, seq, hlc, generation, chapterTitle, chapterNumber) " +
+                        "VALUES (?, ?, '/c/1', 0, 1700000000000, 0.5, NULL, 4, '1700000005000:0:dev_other', 1, 'One', 1)",
+                    listOf(id, novel),
+                )
+            }
+        }
+        // The database the released 0.1.0-alpha.28 wrote: the same tables, with no `readingAt` yet.
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            db.execute("ALTER TABLE sync_chapter_states DROP COLUMN readingAt")
+            db.execute("PRAGMA user_version=24")
+        }
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
+                assertEquals(listOf("readingAt"), db.query("SELECT name FROM pragma_table_info('sync_chapter_states') WHERE name = 'readingAt'") { it.getString(1) })
+                assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_chapter_states"))
+            }
+            // Opened and read before anything else touches the store: an unread chapter with a place counts from its stamp.
+            DesktopSyncDatabase(library).transaction { sql ->
+                assertEquals(1_700_000_005_000L, SyncRecords(sql).lastUnreadAt(novel))
+                assertEquals(1_700_000_005_000L, SyncRecords(sql).lastUnreadAt(novel) { true })
+                sql.execute("UPDATE sync_chapter_states SET readingAt = 1700000009000 WHERE id = ?", listOf(id))
+                assertEquals(1_700_000_009_000L, SyncRecords(sql).lastUnreadAt(novel))
+                assertEquals(null, SyncRecords(sql).lastUnreadAt(novel) { false })
+            }
+        }
+        // Once more: nothing is upgraded twice, and nothing is lost.
+        LocalLibrary(dir).use { library ->
+            library.extensionRead { db ->
+                assertEquals(1L, db.scalar("SELECT COUNT(*) FROM sync_chapter_states WHERE readingAt = 1700000009000"))
+            }
+        }
+    }
+
+    @Test fun version24GainsSourceBookFilesAndChapterIdentities() {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).close()
+        // The database the released 0.1.0-alpha.28 wrote: none of the source book tables yet.
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            for (table in listOf("source_chapter_identities", "source_file_requests", "novel_files")) db.execute("DROP TABLE IF EXISTS $table")
+            db.execute("PRAGMA user_version=24")
+        }
+        repeat(2) {
+            LocalLibrary(dir).use { library ->
+                library.extensionRead { db ->
+                    assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
+                    for (table in listOf("source_chapter_identities", "source_file_requests", "novel_files")) {
+                        assertEquals(table, 1L, db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table'"))
+                    }
+                    assertEquals(1L, db.scalar("SELECT COUNT(*) FROM pragma_table_info('novel_files') WHERE name='storedAs'"))
+                    assertEquals(0L, db.scalar("SELECT COUNT(*) FROM source_chapter_identities"))
+                }
             }
         }
     }

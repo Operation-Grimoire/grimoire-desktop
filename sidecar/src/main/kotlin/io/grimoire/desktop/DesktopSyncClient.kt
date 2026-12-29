@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.sync.BookFileRefusal
 import io.grimoire.reading.sync.BookFileTransport
 import io.grimoire.reading.sync.BookLockerRemote
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
@@ -8,6 +9,7 @@ import io.grimoire.reading.sync.HttpSyncRemote
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice
+import io.grimoire.reading.sync.SourceFileConsent
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
@@ -59,8 +61,11 @@ internal class DesktopSyncClient(
         clock = clock, anchor = { engine.monotonicAnchor }, open = open, sourceName = sourceName,
     )
     private val store = SqlSyncStore(database, mirror)
-    private val engine: SyncEngine = SyncEngine(accountId, device, store, HttpSyncRemote(connection.session, connection), clock,
-        extensionsEnabled = { extensions?.active?.session === session && extensions.active?.enabled == true })
+    private val attachments = LockerSettlement(store, HttpSyncRemote(connection.session, connection))
+    private val engine: SyncEngine = SyncEngine(accountId, device, attachments, attachments, clock,
+        extensionsEnabled = { extensions?.active?.session === session && extensions.active?.enabled == true },
+        // Asked at every dispatch of an edit that carries a source file, replay and token refresh included.
+        sourceFileConsent = { edits -> books?.consent(accountId, edits.mapTo(HashSet()) { it.novelId }) ?: SourceFileConsent(emptySet()) })
     private val locker = io.grimoire.reading.sync.HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
@@ -139,6 +144,9 @@ internal class DesktopSyncClient(
 
     override suspend fun unsent(): Boolean = engine.hasPending()
 
+    /** The plan allows devices again: the account says so, and that is all this reads. */
+    override suspend fun reactivated(): Boolean = (account.getAccount().entitledDevices ?: 0L) > 0L
+
     override fun close() = connection.close()
 }
 
@@ -155,13 +163,14 @@ internal suspend fun applyPulledBookFiles(
     account: String? = null,
     locker: BookLockerRemote? = null,
 ) {
-    books.synced(report)
+    books.synced(report, account)
     // A file failing never fails the library's sync. The log has the name of a failure and nothing else about it.
     try {
         books.restoreKept()
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        failure.rethrowAccountFailure()
         bookFilesLog.log(System.Logger.Level.WARNING, "Opening kept book files failed (${failure.javaClass.simpleName})")
     }
     if (account != null && locker != null) {
@@ -187,8 +196,8 @@ internal suspend fun syncWithBookFiles(
         throw failure
     }
     books ?: return report
-    applyPulledBookFiles(books, report)
-    val queued = try {
+    applyPulledBookFiles(books, report, account)
+    suspend fun upload() = try {
         books.upload(account, locker) { engine.queue(it) }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -197,32 +206,37 @@ internal suspend fun syncWithBookFiles(
         bookFilesLog.log(System.Logger.Level.WARNING, "Book Locker uploads failed (${failure.javaClass.simpleName})")
         false
     }
-    if (!queued) return report
-    // The service keeps the uploaded files now, not at the next sync. What fails here waits in the queue for it.
-    val kept = try {
-        engine.sync()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        if (failure is SyncRemoteException) {
-            if (failure.failure == io.grimoire.reading.sync.RemoteFailure.SIGNED_OUT ||
-                failure.failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED) throw failure
-            failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
+    var result = report
+    // A missing object can be uploaded once more. Each new attachment gets a fresh edit.
+    repeat(2) {
+        if (!upload()) return result
+        val kept = try {
+            engine.sync()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if (failure is SyncRemoteException) {
+                failure.report?.let { applyPulledBookFiles(books, it, account, locker) }
+                if (failure.failure == io.grimoire.reading.sync.RemoteFailure.SIGNED_OUT ||
+                    failure.failure == io.grimoire.reading.sync.RemoteFailure.QUOTA_EXCEEDED) throw failure
+            }
+            bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
+            return result.copy(unsent = true)
         }
-        bookFilesLog.log(System.Logger.Level.WARNING, "Sync after Book Locker uploads failed (${failure.javaClass.simpleName})")
-        return report.copy(unsent = true)
+        applyPulledBookFiles(books, kept, account, locker)
+        result = kept.copy(
+            fileConflicts = result.fileConflicts + kept.fileConflicts,
+            completedPull = result.completedPull || kept.completedPull,
+            pushed = result.pushed + kept.pushed,
+            pulled = result.pulled + kept.pulled,
+            rejected = result.rejected + kept.rejected,
+            fullResync = result.fullResync || kept.fullResync,
+            hiddenLock = kept.hiddenLock ?: result.hiddenLock,
+            fileRefusals = result.fileRefusals + kept.fileRefusals,
+        )
+        if (kept.fileRefusals.none { it.reason == BookFileRefusal.Reason.FILE_MISSING }) return result
     }
-    applyPulledBookFiles(books, kept, account, locker)
-    return kept.copy(
-        completedPull = report.completedPull || kept.completedPull,
-        pushed = report.pushed + kept.pushed,
-        pulled = report.pulled + kept.pulled,
-        rejected = report.rejected + kept.rejected,
-        fullResync = report.fullResync || kept.fullResync,
-        hiddenLock = kept.hiddenLock ?: report.hiddenLock,
-        fileRefusals = report.fileRefusals + kept.fileRefusals,
-        unsent = kept.unsent,
-    )
+    return result
 }
 
 /** What this computer tells the service about itself. Its name is left out: the user has not been asked. */
@@ -245,10 +259,13 @@ internal fun syncDevice(appVersion: String, osName: String = System.getProperty(
 internal class OkHttpSyncTransport(client: OkHttpClient) : SyncTransport {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
+    /** A request that must go out once ([SyncHttpRequest.once]): it is not sent again after a fault, a 408 or a 503. */
+    private val once = this.client.sendingOnce()
+
     override suspend fun send(request: SyncHttpRequest): SyncHttpResponse {
         // With no media type of its own, the body goes out under the header the request names.
         val body = request.body?.toByteArray(Charsets.UTF_8)?.toRequestBody(null)
-        val call = client.newCall(
+        val call = (if (request.once) once else client).newCall(
             Request.Builder().url(request.url)
                 .apply { request.headers.forEach { (name, value) -> header(name, value) } }
                 .method(request.method, body)

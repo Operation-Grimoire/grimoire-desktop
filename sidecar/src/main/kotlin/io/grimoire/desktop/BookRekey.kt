@@ -6,13 +6,26 @@ import io.grimoire.reading.storage.decodeReadingCheckpoint
 import io.grimoire.reading.storage.decodeReadingStateRecord
 import io.grimoire.reading.storage.encodeReadingCheckpoint
 import io.grimoire.reading.storage.encodeReadingStateRecord
+import io.grimoire.reading.sync.RecordKind
+import io.grimoire.reading.sync.RecordRef
+import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncEdit
+import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncSql
+import io.grimoire.reading.sync.SyncSqlDatabase
+import kotlinx.coroutines.runBlocking
 import java.sql.Connection
+
+/** The tables of [CHAPTER_TABLES] this database has: a database being upgraded may not have them all yet. */
+private fun Connection.chapterTables(): List<String> =
+    query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet().let { present -> CHAPTER_TABLES.filter { it in present } }
 
 /** Marks a chapter URL in the middle of a move. No real URL holds a NUL. */
 private const val MOVING = "\u0000moving:"
 
 /** Tables with one row per chapter of a book, keyed (source_id, novel_url, chapter_url). */
-private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "kept_places", "opened_history", "library_updates", "download_queue")
+private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "kept_places", "opened_history", "library_updates", "download_queue",
+    "source_chapter_identities")
 
 /**
  * Moves a stored book, and every row keyed by it, from [from] to [to], and renames each chapter
@@ -36,6 +49,7 @@ internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String
     moveChapterRows(from, to, chapter)
     if (from != to) {
         execute("UPDATE update_issues SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", to.sourceId, to.url, from.sourceId, from.url)
+        moveSourceFile(from, to)
         execute("DELETE FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
         moveNuLink(from, to)
     }
@@ -56,7 +70,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
     }
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
     // Those that go do so first: a read state takes the mark at its URL along, which may be meant for the chapter that comes there.
-    for (table in CHAPTER_TABLES) {
+    for (table in chapterTables()) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
         for (url in urls) if (chapter(url) == null) execute("DELETE FROM $table $where", from.sourceId, from.url, url)
     }
@@ -67,7 +81,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
         putIncognitoReadMark(ChapterKey(to, target), mark)
         putIncognitoReadMark(ChapterKey(to, MOVING + target), mark)
     }
-    for (table in CHAPTER_TABLES) {
+    for (table in chapterTables()) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
         val kept = urls.mapNotNull { url -> chapter(url)?.let { url to it } }
         require(kept.map { it.second }.toSet().size == kept.size) { "Two chapters of a book would share one URL" }
@@ -110,7 +124,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
 internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, String>) {
     if (moved.isEmpty()) return
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
-    for (table in CHAPTER_TABLES) {
+    for (table in chapterTables()) {
         // How much there is to keep in a row: the one that says more stays, and the chapter's own when both say the same.
         val worth = when (table) {
             "contents" -> "has_content"
@@ -173,3 +187,38 @@ internal fun encodeImportedChapters(db: Connection) {
         db.rekeyBook(book.key, book.key) { url -> encoded[url] ?: ImportedBookIdentity.encoded(book.key.url, url) }
     }
 }
+
+/** Before deleting the old parent, carry the edition and its consent to the canonical key. */
+internal fun Connection.moveSourceFile(from: NovelKey, to: NovelKey) {
+    if (!hasSourceFile(from)) return
+    val old = SyncIds.novelId(from.sourceId, from.url)
+    val next = SyncIds.novelId(to.sourceId, to.url)
+    // The canonical copy wins if both spellings already have their own download.
+    execute("UPDATE OR IGNORE novel_files SET novelId=?,source_id=?,novel_url=? WHERE novelId=?", next, to.sourceId, to.url, old)
+    for (table in listOf("source_file_requests", "book_locker_files")) {
+        execute("UPDATE OR IGNORE $table SET novelId=? WHERE novelId=?", next, old)
+        execute("DELETE FROM $table WHERE novelId=?", old)
+    }
+    // A blob uploaded for the old identity cannot be attached under the new id. The moved
+    // consent will upload again there. Never rewrite a frozen push with an outstanding reply.
+    val sql = JdbcSyncSql(this)
+    val store = SqlSyncStore(object : SyncSqlDatabase {
+        override suspend fun <T> transaction(block: suspend (SyncSql) -> T) = block(sql)
+    })
+    runBlocking {
+        store.transaction {
+            for (row in queuedFor(RecordRef(RecordKind.NOVEL, old), 0)) {
+                val edit = row.edit as? SyncEdit.PutNovel ?: continue
+                if (row.batch != null || edit.file == null) continue
+                val rest = edit.copy(file = null)
+                if (rest == SyncEdit.PutNovel(old, from.sourceId, from.url)) dequeue(listOf(row.position))
+                else replace(row.copy(edit = rest))
+            }
+        }
+    }
+}
+
+// Folding also runs on old schemas, before the locker tables exist.
+internal fun Connection.hasSourceFile(key: NovelKey) =
+    query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='novel_files'") { true }.isNotEmpty() &&
+        query("SELECT 1 FROM novel_files WHERE source_id=? AND novel_url=?", key.sourceId, key.url) { true }.isNotEmpty()

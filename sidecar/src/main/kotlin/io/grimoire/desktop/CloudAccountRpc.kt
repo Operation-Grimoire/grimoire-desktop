@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.sync.RemoteFailure
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -38,6 +39,8 @@ internal class CloudAccountRpc(
             })
             .put("syncError", failure?.reason?.name)
             .put("syncQuotaCode", failure?.quotaCode?.trim()?.ifEmpty { null })
+            // Why sync is paused: the plan ended, this device is not one that syncs, or the service did not say.
+            .put("syncPause", failure?.takeIf { it.reason == RemoteFailure.QUOTA_EXCEEDED }?.pause?.name)
             // The service asked for a wait: when what changed here goes, or with syncHeldAll the whole sync is tried again.
             .also { json -> heldUntil(status)?.let { json.put("syncHeldUntil", it.until).put("syncHeldAll", it.all) } }
             .put("liveUpdatesOff", signedIn && liveOff)
@@ -71,17 +74,22 @@ internal class CloudAccountRpc(
         val views = runCatching { sync.books.views(account) }.getOrElse { return null }
         val lockerStatus = sync.books.status.value?.takeIf { it.account == account }
         return bookLockerJson(lockerStatus?.status, views, lockerStatus?.trial == true)
+            .put("autoUploadSourceBooks", sync.books.automatic)
+            .put("sourceBookFiles", sync.books.sourceEnabled())
     }
 
     /** Runs a Book Locker request for one book: a download can take minutes, so these never wait behind each other. */
-    suspend fun book(method: String, params: JSONObject): Boolean {
+    suspend fun book(method: String, params: JSONObject, tap: ReaderModel.LockerTap? = null): Boolean {
         val url = params.getString("novelUrl")
+        val source = params.optLong("sourceId", 0L)
         return sync.transfer {
             when (method) {
-                "bookLockerDownload" -> sync.books.download(url)
-                "bookLockerDelete" -> sync.books.deleteFromCloud(url)
+                "bookLockerDownload" -> if (params.optBoolean("open")) {
+                    sync.downloadAndRead(io.grimoire.reading.NovelKey(source, url), requireNotNull(tap))
+                } else sync.books.download(url, source)
+                "bookLockerDelete" -> sync.books.deleteFromCloud(url, source, params.optString("expectedSha256").ifEmpty { null })
                 "bookLockerUploadAgain" -> {
-                    sync.books.uploadAgain(url)
+                    sync.books.uploadAgain(url, source)
                     true
                 }
                 else -> false
@@ -94,6 +102,7 @@ internal class CloudAccountRpc(
             "answerExtensionSyncUpgrade", "setSyncExtensionsEnabled" ->
                 sync.setExtensions(params.getBoolean("enabled"), method == "answerExtensionSyncUpgrade",
                     if (method == "answerExtensionSyncUpgrade") params.getString("promptId") else null)
+            "setAutoUploadSourceBooks" -> sync.books.automatic(params.getBoolean("enabled"))
             "startCloudSignIn" -> auth?.start()
             "cancelCloudSignIn" -> auth?.cancel()
             // The account forgets this computer too, if the service answers within a few seconds:
@@ -109,7 +118,7 @@ internal class CloudAccountRpc(
     }
 
     companion object {
-        val methods = setOf("answerExtensionSyncUpgrade", "setSyncExtensionsEnabled", "startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
+        val methods = setOf("setAutoUploadSourceBooks", "answerExtensionSyncUpgrade", "setSyncExtensionsEnabled", "startCloudSignIn", "cancelCloudSignIn", "signOutCloud", "syncCloudNow", "resolveCloudAccountSwitch")
         val bookMethods = setOf("bookLockerDownload", "bookLockerDelete", "bookLockerUploadAgain")
     }
 }

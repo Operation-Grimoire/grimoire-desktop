@@ -112,6 +112,16 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               </span>
             </SettingRow>
           )}
+          {/* Only where the account takes source books, or while the choice is on: it can always be turned off. */}
+          {((usage && usage.limit > 0 && account.bookLocker?.sourceBookFiles) || account.bookLocker?.autoUploadSourceBooks) && (
+            <SwitchRow
+              title={t("bookLocker.automatic")}
+              subtitle={t(account.bookLocker?.autoUploadSourceBooks ? "bookLocker.newOnly" : "bookLocker.choose")}
+              checked={Boolean(account.bookLocker?.autoUploadSourceBooks)}
+              disabled={busy}
+              onChange={(enabled) => void act("setAutoUploadSourceBooks", { enabled })}
+            />
+          )}
           {account.extensionSyncAvailable && account.syncExtensionsEnabled !== undefined && (
             <SwitchRow
               title={t("extSync.title")}
@@ -150,7 +160,7 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
             [BookOpen, "cloud.syncReading"],
             [History, "cloud.syncHistory"],
             [Package, "cloud.syncExtensions"],
-            [Cloud, "cloud.introBenefitLocker"],
+            [Cloud, "cloud.syncLocker"],
           ] as const).filter(([, key]) => key !== "cloud.syncExtensions" || account.extensionSyncAvailable).map(([Icon, key]) => (
             <li key={key} className="flex items-start gap-3">
               <Icon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />

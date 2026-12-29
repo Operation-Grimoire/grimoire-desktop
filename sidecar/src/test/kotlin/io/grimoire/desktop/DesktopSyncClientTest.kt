@@ -2,12 +2,14 @@ package io.grimoire.desktop
 
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.sync.DEFAULT_SEED_CHUNK_SIZE
+import io.grimoire.reading.sync.BookStorageExceededException
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice.Platform
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
 import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncPause
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
@@ -223,7 +225,7 @@ class DesktopSyncClientTest {
         } catch (err: SyncRemoteException) {
             SyncFailure(err)
         }
-        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit"), registerFailure)
+        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit", pause = SyncPause.UNKNOWN), registerFailure)
 
         // Push failure (POST /v1/sync/push).
         serve { MockResponse().setResponseCode(402).setBody(body) }
@@ -236,7 +238,80 @@ class DesktopSyncClientTest {
         } catch (err: SyncRemoteException) {
             SyncFailure(err)
         }
-        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit"), pushFailure)
+        assertEquals(SyncFailure(RemoteFailure.QUOTA_EXCEEDED, quotaCode = "device_limit", pause = SyncPause.UNKNOWN), pushFailure)
+    }
+
+    /** A push the service refuses with a limit of devices, and the account read that explains it. */
+    private fun refusedForDevices(account: MockResponse?, code: String = "devices"): SyncFailure {
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when {
+                request.path == "/v1/account" -> { reads.incrementAndGet(); account ?: MockResponse().setResponseCode(500) }
+                request.method == "PUT" -> MockResponse().setBody("{}")
+                else -> MockResponse().setResponseCode(402).setBody("""{"__type":"ServiceQuotaExceededException","quotaCode":"$code"}""")
+            }
+        }
+        val rows = library()
+        rows.save(Book(1))
+        val failure = try {
+            runBlocking { client(rows).sync() }
+            throw AssertionError("The sync was not refused")
+        } catch (err: SyncRemoteException) {
+            SyncFailure(err)
+        }
+        // One read explains a refusal, whatever it answers, and the original refusal survives it.
+        assertTrue(reads.get() <= 1)
+        assertEquals(RemoteFailure.QUOTA_EXCEEDED, failure.reason)
+        assertEquals(code, failure.quotaCode)
+        return failure
+    }
+
+    private fun account(devices: String?) = MockResponse().setBody(
+        """{"account":{"status":"active","createdAt":"2026-01-01T00:00:00Z",""" +
+            """"usage":{"novels":0,"chapterStates":0,"categories":0,"sources":0,"devices":1}${devices?.let { ""","entitlements":{"devices":$it}""" } ?: ""}}}""",
+    )
+
+    @Test fun aRefusalForDevicesSaysWhetherThePlanEndedOrThisDeviceDoesNotSync() {
+        assertEquals(SyncPause.PLAN_ENDED, refusedForDevices(account("0")).pause)
+        assertEquals(SyncPause.DEVICE, refusedForDevices(account("3")).pause)
+        // The account could not say: nothing is guessed.
+        assertEquals(SyncPause.UNKNOWN, refusedForDevices(account(null)).pause)
+        assertEquals(SyncPause.UNKNOWN, refusedForDevices(null).pause)
+        // Another limit is no pause.
+        assertNull(refusedForDevices(account("0"), code = "novels").pause)
+    }
+
+    @Test fun anEndedPlanRefusingBookStorageIsAPauseAndAFullOneIsNot() {
+        val ended = BookStorageExceededException(0L, 0L, "Refused")
+        assertEquals(SyncPause.PLAN_ENDED, ended.pause)
+        assertNull(BookStorageExceededException(900L, 1_000L, "Refused").pause)
+        assertNull(BookStorageExceededException(null, null, "Refused").pause)
+    }
+
+    @Test fun theAccountIsReadOnceToSeeWhetherAPauseIsOver() {
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        var answer = account("0")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/v1/account") reads.incrementAndGet()
+                return answer
+            }
+        }
+        val client = client(library())
+        assertFalse(runBlocking { client.reactivated() })
+        answer = account("3")
+        assertTrue(runBlocking { client.reactivated() })
+        answer = account(null)
+        assertFalse(runBlocking { client.reactivated() })
+        answer = MockResponse().setResponseCode(500)
+        try {
+            runBlocking { client.reactivated() }
+            throw AssertionError("A failed read is a failure")
+        } catch (_: SyncRemoteException) {
+        }
+        // Only reads of the account: nothing syncs, nothing registers.
+        assertEquals(4, reads.get())
+        assertEquals(4, server.requestCount)
     }
 
     @Test fun whatTheServiceRefusedIsAskedAgainOnceInTheNextRun() {

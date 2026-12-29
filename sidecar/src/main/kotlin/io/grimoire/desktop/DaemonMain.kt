@@ -177,6 +177,7 @@ internal fun runDaemon(
         library = activeLibrary
         // What an import or a download from the Book Locker left half written.
         runCatching { activeLibrary.sweepOriginals() }.onFailure { stderr.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
+        runCatching { activeLibrary.sweepSourceOriginals() }.onFailure { stderr.println("Sweeping kept source files failed (${it.javaClass.simpleName})") }
         val verification = ShelfVerification(data.resolve("biometric"), activeLibrary::hiddenShelfPin)
         val extensions = ExtensionManager(activeLibrary, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
         val activeModel = desktopReaderModel(
@@ -454,10 +455,41 @@ internal fun runDaemon(
                 }
             }
             fun respond(action: () -> Unit) = answer { action(); null }
-            if (cloud != null && method in CloudAccountRpc.bookMethods) {
+            if (method == "deleteSourceDownload") {
                 daemonScope.launch {
-                    val done = runCatching { cloud.book(method, params) }.getOrDefault(false)
-                    // What went wrong is in the state the window shows: the reply only says whether it went through.
+                    val done = runCatching {
+                        val key = io.grimoire.reading.NovelKey(params.getLong("sourceId"), params.getString("novelUrl"))
+                        // The file the person was warned about, when they were: nothing else is deleted.
+                        val expected = params.optString("localSha256").takeIf { it.isNotEmpty() }?.let { it to params.getLong("localSize") }
+                        sync.books.deleteDownload(key, expected)
+                    }.getOrDefault(false)
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", done))
+                }
+                continue
+            }
+            if (method == "sourceLastCopy") {
+                daemonScope.launch {
+                    val answer = runCatching {
+                        val key = io.grimoire.reading.NovelKey(params.getLong("sourceId"), params.getString("novelUrl"))
+                        sync.books.lastCopy(key)
+                    }.getOrNull()
+                    val result = JSONObject().put("kind", answer?.first?.wire ?: "unknown")
+                        .put("sha256", answer?.second?.first).put("size", answer?.second?.second)
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", result))
+                }
+                continue
+            }
+            if (cloud != null && method in CloudAccountRpc.bookMethods) {
+                val tap = if (method == "bookLockerDownload" && params.optBoolean("open")) activeModel.lockerTap() else null
+                // Capture the session before yielding to another sign-in or sign-out command.
+                daemonScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    val done = try {
+                        cloud.book(method, params, tap)
+                    } catch (_: DesktopBookLocker.DismissedDownload) {
+                        JSONObject.NULL
+                    } catch (_: Exception) {
+                        false
+                    }
                     if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", done))
                 }
                 continue
@@ -1534,6 +1566,7 @@ private fun SavedBook.toJson(
         .put("chapterSortOrder", chapterSortOrder.name)
         .put("totalChapters", chapters.size)
         .put("downloadedCount", downloadedCount)
+        .put("sourceOriginal", sourceOriginal)
         .put("readCount", readCount)
         .put("unreadCount", unreadCount)
         .put("lockedCount", lockedCount)

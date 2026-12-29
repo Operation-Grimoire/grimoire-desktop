@@ -2,6 +2,7 @@ package io.grimoire.desktop
 
 import io.grimoire.reading.sync.RemoteFailure
 import io.grimoire.reading.sync.SyncAccountException
+import io.grimoire.reading.sync.SyncPause
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncReport
 import io.grimoire.reading.sync.SyncSession
@@ -56,6 +57,12 @@ internal interface SyncClient : AutoCloseable {
 
     /** Whether edits queued for the service have no answer yet. */
     suspend fun unsent(): Boolean = false
+
+    /**
+     * Whether the account allows sync again after a pause: one read of the account, never a sync. It is asked
+     * when the reader comes back to the window, and never on a timer.
+     */
+    suspend fun reactivated(): Boolean = false
 }
 
 /**
@@ -480,6 +487,12 @@ internal class SyncScheduler(
         /** It failed in a way that coming back to the window, or online, does not settle either. */
         @Volatile private var refused = false
 
+        /** Why the last sync was refused when the plan or the devices stop it, or null. Only a pause can end by itself. */
+        @Volatile private var pause: SyncPause? = null
+
+        /** When the account was last read to see whether a pause is over, or null. */
+        private var pauseCheckedAt: Long? = null
+
         /** The service asked to be left alone until then, whatever happens here. */
         @Volatile private var heldUntil = Long.MIN_VALUE
 
@@ -558,6 +571,12 @@ internal class SyncScheduler(
                         if (change.focus != seen.focus && !refused && (failed || ended.let { it == null || clock() - it >= times.focusGap })) {
                             due = soonest(); wantsSend = true
                         }
+                        // A paused account tries nothing by itself. Coming back to the window, say from the page where
+                        // a plan was renewed, reads the account once and starts sync again when it allows devices.
+                        if (change.focus != seen.focus && refused && reactivated()) {
+                            refused = false
+                            due = soonest(); wantsSend = true
+                        }
                         if (wantsSend) {
                             fetchOnly = false
                             explicitFetch = false
@@ -607,6 +626,27 @@ internal class SyncScheduler(
         }
 
         private fun soonest() = maxOf(clock(), heldUntil)
+
+        /**
+         * Whether the account allows sync again after the plan ended or the devices ran out. A device that
+         * is not among the ones to sync waits for "Sync now" instead: the account says nothing new about it.
+         * At most one read for each [SyncTimes.focusGap], and only on a return to the window.
+         */
+        private suspend fun reactivated(): Boolean {
+            val reason = pause ?: return false
+            if (reason == SyncPause.DEVICE) return false
+            val now = clock()
+            if (pauseCheckedAt?.let { now - it < times.focusGap } == true) return false
+            pauseCheckedAt = now
+            return try {
+                client.reactivated()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                log(name(failure))
+                false
+            }
+        }
 
         /** Whether the service still wants to be left alone, or sent nothing. */
         fun mustWait() = refused || accounts.session.value !== session || lockerRefusal != null || clock().let { it < heldUntil || it < sendingHeldUntil }
@@ -822,6 +862,7 @@ internal class SyncScheduler(
             ended = now
             failed = failure != null
             refused = false
+            pause = (failure as? SyncRemoteException)?.takeIf { it.failure == RemoteFailure.QUOTA_EXCEEDED }?.pause
             heldUntil = Long.MIN_VALUE
             when {
                 throttled != null -> {

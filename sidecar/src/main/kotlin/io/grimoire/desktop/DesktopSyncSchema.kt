@@ -13,8 +13,14 @@ internal object DesktopSyncSchema {
         novel_id TEXT NOT NULL, chapter_url TEXT NOT NULL, at INTEGER NOT NULL, epoch TEXT,
         wall INTEGER NOT NULL, counter INTEGER NOT NULL, device TEXT NOT NULL,
         PRIMARY KEY(novel_id,chapter_url))"""
+    // Kept across sign-out, scoped to the exact attachment requested by this account.
+    const val SOURCE_REQUESTS = """CREATE TABLE IF NOT EXISTS source_file_requests(
+        account TEXT NOT NULL, novelId TEXT NOT NULL, sha256 TEXT NOT NULL,
+        retries INTEGER NOT NULL DEFAULT 0, settled INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY(account,novelId,sha256))"""
     val statements: List<String> = SyncSchema.statements + listOf(
         ABSENT_MARKS,
+        SOURCE_REQUESTS,
         // These decisions belong to one account on this computer. A missing sibling is
         // not a dismissal and stops mattering as soon as the actual Desktop slot arrives.
         "CREATE TABLE IF NOT EXISTS local_extension_dismissals(kind TEXT, id TEXT, PRIMARY KEY(kind,id))",
@@ -49,9 +55,42 @@ internal object DesktopSyncSchema {
         """
         CREATE TABLE IF NOT EXISTS book_locker_files (
             account TEXT NOT NULL,
-            url TEXT NOT NULL,
+            novelId TEXT NOT NULL,
             state TEXT NOT NULL,
-            PRIMARY KEY (account, url)
+            PRIMARY KEY (account, novelId)
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS novel_files (
+            novelId TEXT PRIMARY KEY NOT NULL,
+            source_id INTEGER NOT NULL,
+            novel_url TEXT NOT NULL,
+            sha256 TEXT NOT NULL, size INTEGER NOT NULL,
+            format TEXT NOT NULL, mediaType TEXT NOT NULL, fileName TEXT,
+            autoUpload INTEGER NOT NULL DEFAULT 0,
+            uploadAccount TEXT,
+            manual INTEGER NOT NULL DEFAULT 0,
+            storedAs TEXT,
+            UNIQUE(source_id, novel_url),
+            FOREIGN KEY(source_id, novel_url) REFERENCES books(source_id, novel_url) ON DELETE CASCADE ON UPDATE CASCADE
+        )
+        """,
+        // What each chapter of a source EPUB is known by, so that another edition of the file finds the same chapters
+        // again: the hash of its letters and of its pictures, its titles one to a line, whether the book lists it, and
+        // what else is known of it (stamps of sync's records of it, "sent again", when the reader last decided).
+        // A chapter the file no longer has but was read keeps an `absent:` address and is not listed.
+        """
+        CREATE TABLE IF NOT EXISTS source_chapter_identities (
+            source_id INTEGER NOT NULL,
+            novel_url TEXT NOT NULL,
+            chapter_url TEXT NOT NULL,
+            text TEXT NOT NULL DEFAULT '',
+            pictures TEXT NOT NULL DEFAULT '',
+            titles TEXT NOT NULL DEFAULT '',
+            listed INTEGER NOT NULL DEFAULT 1,
+            others TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (source_id, novel_url, chapter_url),
+            FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
         )
         """,
         // The chapters the user marked read or unread by a command, and when: a mark another device made

@@ -308,7 +308,13 @@ class ReadMarksSyncTest {
         }
     }
 
-    @Test fun laterHistoryProtectsAnOlderResumeAgainstAnArrivingUnreadMark() {
+    // One test for each stamp: since reading-core 0.10.0 the same unread mark sent again keeps the time it was first
+    // seen, so a stamp after an identical earlier one is no new mark.
+    @Test fun laterHistoryProtectsAnOlderResumeAgainstAnArrivingUnreadMarkBefore() = unreadMarkArrives(-1L)
+    @Test fun laterHistoryProtectsAnOlderResumeAgainstAnArrivingUnreadMarkAtTheSameTime() = unreadMarkArrives(0L)
+    @Test fun anUnreadMarkAfterLaterHistoryRestartsTheBook() = unreadMarkArrives(1L)
+
+    private fun unreadMarkArrives(offset: Long) {
         val a = Computer()
         val b = Computer()
         val fourth = a.key(4)
@@ -318,13 +324,11 @@ class ReadMarksSyncTest {
         val resume = service.live().values.filterIsInstance<SyncRecord.Resume>().single()
         val later = resume.hlc.wallMillis + 100
         b.library.recordOpenedChapter(DesktopOpenedChapter(fourth, "Story", "Four"), later)
-        for (at in listOf(later - 1, later, later + 1)) {
-            service.insert(SyncRecord.ChapterState(resume.chapterId, resume.novelId, fourth.url, false,
-                progress = null, seq = 0L, hlc = Hlc(at, 0, "dev_phone")))
-            b.sync()
-            val book = b.library.book(fourth.novel)!!
-            assertEquals(if (at > later) "/c/1" else fourth.url, book.continueChapter()!!.url)
-        }
+        val at = later + offset
+        service.insert(SyncRecord.ChapterState(resume.chapterId, resume.novelId, fourth.url, false,
+            progress = null, seq = 0L, hlc = Hlc(at, 0, "dev_phone")))
+        b.sync()
+        assertEquals(if (at > later) "/c/1" else fourth.url, b.library.book(fourth.novel)!!.continueChapter()!!.url)
     }
 
     @Test fun wholeBookUnreadRetiresChapterFourOnBothDevicesWithoutInventingAHistoryEntry() {

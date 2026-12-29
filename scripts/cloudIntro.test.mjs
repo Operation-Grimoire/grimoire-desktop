@@ -215,7 +215,7 @@ test("CloudIntroIllustration renders theme-tokenized SVG with zero hardcoded hex
   assert.ok(contentHtml.includes("Grimoire Cloud keeps your reading in sync on all your devices."));
   assert.ok(contentHtml.includes("Your reading place and read chapters follow you"));
   assert.ok(contentHtml.includes("Your library, categories, and ratings stay in sync"));
-  assert.ok(contentHtml.includes("Keep imported EPUB and TXT books in Book Locker"));
+  assert.ok(contentHtml.includes("Keep EPUB and TXT books in your Book Locker"));
   assert.ok(contentHtml.includes(">Sign in<"));
   assert.ok(contentHtml.includes(">Not now<"));
   assert.ok(contentHtml.includes("Find this anytime in Settings › Account &amp; sync"));
@@ -241,7 +241,7 @@ test("all 7 CloudIntro strings are translated across all 19 locales with Desktop
   assert.equal(en["cloud.introSubtitle"], "Grimoire Cloud keeps your reading in sync on all your devices.");
   assert.equal(en["cloud.introBenefitPlace"], "Your reading place and read chapters follow you");
   assert.equal(en["cloud.introBenefitLibrary"], "Your library, categories, and ratings stay in sync");
-  assert.equal(en["cloud.introBenefitLocker"], "Keep imported EPUB and TXT books in Book Locker");
+  assert.equal(en["cloud.introBenefitLocker"], "Keep EPUB and TXT books in your Book Locker");
   assert.equal(en["cloud.introNotNow"], "Not now");
   assert.equal(
     formatMessage(en["cloud.introFindLater"], { settings: en["settings.title"], account: en["cloud.title"] }, "en"),
@@ -249,7 +249,7 @@ test("all 7 CloudIntro strings are translated across all 19 locales with Desktop
   );
 
   const androidMap = readJson("src/i18n/sources/android-map.json");
-  for (const shared of keys.slice(0, 6)) {
+  for (const shared of keys.slice(0, 6).filter((key) => key !== "cloud.introBenefitLocker")) {
     assert.ok(shared in androidMap, `${shared} should be mapped in android-map.json`);
   }
   assert.ok(!("cloud.introFindLater" in androidMap), "cloud.introFindLater is Desktop-specific (2 segments)");
@@ -273,6 +273,7 @@ test("all 7 CloudIntro strings are translated across all 19 locales with Desktop
     );
     if (code !== "en") {
       const desktopOnly = readJson(`src/i18n/sources/desktop/${code}.json`);
+      assert.equal(desktopOnly["cloud.introBenefitLocker"], catalog["cloud.introBenefitLocker"]);
       assert.equal(desktopOnly["cloud.introFindLater"], catalog["cloud.introFindLater"], `${code} sources/desktop mismatch`);
     }
   }

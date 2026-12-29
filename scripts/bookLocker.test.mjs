@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   bookFileAction,
+  bookLockerFile,
+  cloudReadLabel,
+  deleteMessageKey,
+  downloadFailureKey,
   bookFileProblemKey,
   bookFileStatus,
   bookFileStatusKey,
@@ -96,6 +100,9 @@ test("the locker is full when the numbers say so or an upload was refused for sp
   assert.equal(bookLockerFull(locker({ bookBytes: 1_000_000_000 })), true);
   assert.equal(bookLockerFull(locker({ files: { "epub:sha256:a": file({ problem: "storageFull", upload: true }) } })), true);
   assert.equal(bookLockerFull(locker({ enabled: false, bookBytes: 2e9 })), false);
+  // A limit of zero is a plan or trial that ended. Nothing is full, and nothing says so.
+  assert.equal(bookLockerFull(locker({ bookBytes: 0, limitBytes: 0 })), false);
+  assert.equal(bookLockerFull(locker({ limitBytes: 0, files: { "epub:sha256:a": file({ problem: "storageFull", upload: true }) } })), false);
 });
 
 test("sizes use decimal units", () => {
@@ -108,4 +115,56 @@ test("sizes use decimal units", () => {
   assert.equal(formatBytes(999_499, "en"), "999 KB");
   assert.equal(formatBytes(999_500, "en"), "1 MB");
   assert.equal(formatBytes(1_500_000, "de"), "1,5 MB");
+});
+
+test("a refused upload on an ended plan is no full Book Locker and offers nothing to retry", () => {
+  const ended = file({ problem: "planEnded", upload: true });
+  const status = bookFileStatus(locker({ limitBytes: 0 }), ended);
+  assert.deepEqual(status, { kind: "failed", problem: "planEnded", upload: true });
+  assert.equal(bookFileAction(status, ended), null);
+  assert.equal(bookFileProblemKey("planEnded"), "cloud.pausedTitle");
+  assert.notEqual(bookFileStatusKey(status), "bookLocker.full");
+  assert.equal(en[bookFileStatusKey(status)], "Sync is paused");
+});
+
+test("source identities are separate and Continue is the only cloud download action", () => {
+  const local = file({ keptLocal: true });
+  const remote = file({ inCloud: true, local: false });
+  const account = locker({ files: { "17:/book": local, "18:/book": remote } });
+  assert.equal(bookLockerFile(account, "/book", "17"), local);
+  assert.equal(bookLockerFile(account, "/book", "18"), remote);
+  const action = (f, limit = 500) => bookFileAction(bookFileStatus(account, f), f, true, limit);
+  assert.equal(action(remote), null);
+  assert.equal(action({ ...remote, problem: "failed" }), null);
+  assert.equal(action(local), "uploadAgain");
+  assert.equal(action(local, 0), null);
+  assert.equal(action({ ...local, canUpload: false }), null);
+  assert.equal(action({ ...local, inCloud: true }, 0), "delete");
+});
+
+test("an isolated mark does not predict the next chapter", () => {
+  assert.equal(cloudReadLabel(file({ read: 1 }), false), "detail.continueReading");
+  assert.equal(cloudReadLabel(file({ read: 0 }), false), "detail.startReading");
+  assert.equal(cloudReadLabel(file({ read: 14, chapter: 15 }), true), "detail.continueChapter");
+});
+
+test("the copy on this device is deleted with the warning that fits what the Book Locker holds", () => {
+  assert.equal(deleteMessageKey("only"), "bookLocker.deleteOnly");
+  assert.equal(deleteMessageKey("other"), "bookLocker.deleteOther");
+  assert.equal(deleteMessageKey("unknown"), "bookLocker.deleteUnknown");
+  // Signed out nobody looked: the general warning.
+  assert.equal(deleteMessageKey("local"), "detail.deleteDownloadsMessage");
+});
+
+test("a failed download says what the sidecar recorded, else the general reason", () => {
+  const file = { local: false, inCloud: true, keptLocal: false };
+  assert.equal(downloadFailureKey(null), "bookLocker.failed");
+  assert.equal(downloadFailureKey(file), "bookLocker.failed");
+  assert.equal(downloadFailureKey({ ...file, problem: "notFound" }), "bookLocker.notFound");
+  assert.equal(downloadFailureKey({ ...file, problem: "damaged" }), "bookLocker.damaged");
+  assert.equal(downloadFailureKey({ ...file, problem: "unreadable" }), "bookLocker.unreadable");
+  assert.equal(downloadFailureKey({ ...file, problem: "planEnded" }), "cloud.pausedTitle");
+  // A problem of an upload or a delete is not why this download did not happen.
+  assert.equal(downloadFailureKey({ ...file, problem: "storageFull", upload: true }), "bookLocker.failed");
+  assert.equal(downloadFailureKey({ ...file, problem: "unavailable", delete: true }), "bookLocker.failed");
 });

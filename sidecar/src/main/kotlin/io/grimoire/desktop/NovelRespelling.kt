@@ -72,6 +72,10 @@ internal fun foldRespelledBooks(db: Connection): Map<NovelKey, NovelKey> {
  */
 internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
     require(from != into && from.sourceId == into.sourceId) { "Only two spellings of one novel fold together" }
+    if (hasSourceFile(from)) {
+        // Source chapter URLs include the spelling of the parent URL.
+        rekeyBook(from, from) { url -> if (url.startsWith(from.url + "/")) into.url + url.removePrefix(from.url) else url }
+    }
     val old = storedBook(from) ?: return
     val kept = storedBook(into) ?: return rekeyBook(from, into) { it }
     execute("PRAGMA defer_foreign_keys=ON")
@@ -151,6 +155,7 @@ internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
     if (query("SELECT 1 FROM update_issues WHERE source_id=? AND novel_url=?", into.sourceId, into.url) { true }.isEmpty()) {
         execute("UPDATE update_issues SET source_id=?, novel_url=? WHERE source_id=? AND novel_url=?", into.sourceId, into.url, from.sourceId, from.url)
     }
+    moveSourceFile(from, into)
     execute("DELETE FROM books WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
     moveNuLink(from, into)
 }

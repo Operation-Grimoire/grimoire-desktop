@@ -180,7 +180,7 @@ class BookLockerHttpTest {
         // The service keeps it with the novel, in the same sync.
         val record = service.record(RecordRef(RecordKind.NOVEL, asked.getString("novelId"))) as SyncRecord.Novel
         assertEquals(NovelFile(sha, bytes.size.toLong(), "txt", "text/plain", "Notes.txt"), record.file)
-        assertEquals(BookFileView(local = true, inCloud = true, size = bytes.size.toLong()), runBlocking { books.views("owner") }[book.key.url])
+        assertEquals(BookFileView(local = true, inCloud = true, localMatchesCloud = true, size = bytes.size.toLong()), runBlocking { books.views("owner") }[book.key.url])
     }
 
     @Test fun aFullLockerAndATakenDownFileAreSaidAndTheLibrarySyncs() {

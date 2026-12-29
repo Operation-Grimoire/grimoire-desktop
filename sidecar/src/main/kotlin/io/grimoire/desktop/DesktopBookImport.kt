@@ -28,7 +28,6 @@ import java.io.InputStream
 import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
 import java.util.Base64
 import java.util.IdentityHashMap
 import java.util.Locale
@@ -65,7 +64,7 @@ internal class ImportedBook(
     val chapters: List<ImportedChapter>,
     val format: String,
     val sha256: String,
-    val original: ByteArray,
+    val original: Path,
     /** One entry per old number: the chapter id it names now, or null when that chapter has none now. */
     val numbering: List<String?>,
 ) {
@@ -174,7 +173,7 @@ internal object ImportedBookIdentity {
     fun sha256(novelUrl: String): String? = Regex("^(?:epub|txt):sha256:([0-9a-f]{64})$").matchEntire(novelUrl)?.groupValues?.get(1)
 }
 
-private const val MAX_BOOK_BYTES = 32 * 1024 * 1024
+private const val MAX_TXT_BYTES = 32 * 1024 * 1024
 private const val MAX_COVER_BYTES = 96 * 1024
 private const val MAX_INLINE_IMAGES_BYTES = 32 * 1024 * 1024
 
@@ -222,31 +221,25 @@ internal fun parseLocalBook(
     val fileName = path.fileName.toString()
     val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
     require(extension == "epub" || extension == "txt") { "Choose an EPUB or TXT file" }
-    require(Files.isRegularFile(path) && Files.size(path) in 1L..MAX_BOOK_BYTES.toLong()) {
-        "Book files must be between 1 byte and 32 MB"
+    val limit = if (extension == "epub") LocalBooks.MAX_FILE_SIZE else MAX_TXT_BYTES.toLong()
+    require(Files.isRegularFile(path) && Files.size(path) in 1L..limit) {
+        if (extension == "epub") "EPUB files must be between 1 byte and 100 MB" else "Book files must be between 1 byte and 32 MB"
     }
     val fallback = (originalName ?: fileName).substringAfterLast('/').substringAfterLast('\\')
         .substringBeforeLast('.').trim().ifBlank { "Imported book" }
-    val bytes = Files.newInputStream(path).use { it.readLimited(MAX_BOOK_BYTES) }
-    val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    val hash = Files.newInputStream(path).use(LocalBooks::sha256)
     val url = ImportedBookIdentity.novelUrl(extension, hash)
     val (novel, chapters, numbering) = if (extension == "txt") {
-        readTxt(bytes, url, fallback).let { (novel, chapters) -> Triple(novel, chapters, chapters.map<ImportedChapter, String?> { it.id }) }
+        readTxt(Files.newInputStream(path).use { it.readLimited(MAX_TXT_BYTES) }, url, fallback).let { (novel, chapters) -> Triple(novel, chapters, chapters.map<ImportedChapter, String?> { it.id }) }
     } else {
-        val staged = Files.createTempFile("grimoire-import-", ".epub")
         try {
-            Files.write(staged, bytes)
-            try {
-                readEpub(staged, url, fallback, limits)
-            } catch (damaged: IOException) {
-                throw IllegalArgumentException("This EPUB file is damaged or not a valid archive", damaged)
-            }
-        } finally {
-            Files.deleteIfExists(staged)
+            readEpub(path, url, fallback, limits)
+        } catch (damaged: IOException) {
+            throw IllegalArgumentException("This EPUB file is damaged or not a valid archive", damaged)
         }
     }
     require(chapters.isNotEmpty()) { "The book contains no readable chapters" }
-    return ImportedBook(novel, chapters, extension, hash, bytes, numbering)
+    return ImportedBook(novel, chapters, extension, hash, path, numbering)
 }
 
 /**
@@ -255,15 +248,27 @@ internal fun parseLocalBook(
  * while enforcing the same unpack safety caps.
  */
 internal fun parseSourceEpub(bytes: ByteArray, url: String, fallback: String): Pair<Novel, List<ImportedChapter>> {
-    require(bytes.size in 1..MAX_BOOK_BYTES) { "The source's EPUB must be between 1 byte and 32 MB" }
+    return withSourceFile(bytes) { parseSourceEpub(it, url, fallback) }
+}
+
+internal fun <T> withSourceFile(bytes: ByteArray, read: (Path) -> T): T {
+    require(bytes.isNotEmpty()) { "The source returned an empty EPUB" }
     val staged = Files.createTempFile("grimoire-source-", ".epub")
-    val (novel, chapters) = try {
+    return try {
         Files.write(staged, bytes)
-        readLegacySourceEpub(staged, url, fallback.ifBlank { "Untitled book" })
-    } catch (corrupt: ZipException) {
-        throw IllegalArgumentException("The source's file is not a valid EPUB", corrupt)
+        read(staged)
     } finally {
         Files.deleteIfExists(staged)
+    }
+}
+
+internal fun parseSourceEpub(
+    path: Path, url: String, fallback: String, limits: EpubUnpackLimits = EpubUnpackLimits(),
+): Pair<Novel, List<ImportedChapter>> {
+    val (novel, chapters) = try {
+        readLegacySourceEpub(path, url, fallback.ifBlank { "Untitled book" }, limits)
+    } catch (corrupt: ZipException) {
+        throw IllegalArgumentException("The source's file is not a valid EPUB", corrupt)
     }
     require(chapters.isNotEmpty()) { "The book contains no readable chapters" }
     return novel to chapters
@@ -633,6 +638,12 @@ private fun readEpub(
             zip.countImageReference(entry)
             return NON_RASTER_IMAGE_PLACEHOLDER
         }
+        inlineImages[entry.name]?.let { known ->
+            // Each reference stores its own copy: the budget counts references, not only the pictures.
+            imageBudget -= known.length
+            require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
+            return known
+        }
         val art = loadRaster(entry, mime)
         imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
         require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
@@ -788,6 +799,11 @@ private fun readLegacySourceEpub(
         val title = toc[entry]?.label?.takeIf(String::isNotEmpty) ?: heading?.text()?.takeIf(String::isNotBlank)
             ?: doc.title().ifBlank { "Chapter ${index + 1}" }
         val content = legacyEpubPages(doc, heading, title, entry) { imagePath ->
+            inlineImages[imagePath]?.let { known ->
+                imageBudget -= known.length
+                require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
+                return@legacyEpubPages PageContent.Image(known)
+            }
             val art = image(imagePath) ?: return@legacyEpubPages null
             imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
             require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }

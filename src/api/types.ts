@@ -202,6 +202,7 @@ export interface ReadPosition {
 }
 
 export interface SavedBook {
+  sourceOriginal?: boolean;
   /** 64-bit id; a string because it exceeds JavaScript's exact integer range. */
   sourceId: string;
   novelUrl: string;

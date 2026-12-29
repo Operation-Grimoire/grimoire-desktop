@@ -1,6 +1,6 @@
 import type { MessageKey } from "../i18n/en.ts";
 import { currentLang, type Translate } from "../i18n/runtime.ts";
-import { bookLockerFull, type BookLocker } from "./bookLocker.ts";
+import { bookLockerFull, type BookFileStatus, type BookLocker } from "./bookLocker.ts";
 import { formatDateTime, formatTime } from "./format.ts";
 
 export interface CloudAccount {
@@ -14,6 +14,8 @@ export interface CloudAccount {
   rejected?: number;
   syncError?: string;
   syncQuotaCode?: string;
+  /** Why sync is paused after the service refused it for the plan's devices: the plan ended, this device isn't one that syncs, or unknown. */
+  syncPause?: CloudPause;
   /** The service asked for a wait: when what changed here is sent, in epoch milliseconds. It stays queued until then. */
   syncHeldUntil?: number;
   /** The wait is for the whole sync: nothing comes from other devices until then either. */
@@ -61,7 +63,47 @@ export function cloudSyncLabel(account: CloudAccount): MessageKey {
 
 export type CloudPlanLimit = "device_limit" | "book_storage";
 
+/** What the account says about a refusal that pauses sync. The sign-in stays and what waits here stays queued. */
+export type CloudPause = "PLAN_ENDED" | "DEVICE" | "UNKNOWN";
+
+/** Why sync is paused now, or null: the account is not in the state where a refusal says so. */
+export function cloudPause(account: CloudAccount, offline: boolean): CloudPause | null {
+  if (
+    account.loading ||
+    account.signingIn ||
+    !account.email ||
+    account.accountMismatch ||
+    offline ||
+    account.syncStatus !== "failed" ||
+    account.syncError !== "QUOTA_EXCEEDED"
+  ) {
+    return null;
+  }
+  const pause = account.syncPause;
+  return pause === "PLAN_ENDED" || pause === "DEVICE" || pause === "UNKNOWN" ? pause : null;
+}
+
+/**
+ * Whether a book's Book Locker line shows a pause in place of its own status: its upload waits, or the
+ * refused upload said the plan ended. A book kept on this device by choice keeps its usual actions.
+ */
+export function bookFilePause(status: BookFileStatus, pause: CloudPause | null): CloudPause | null {
+  if (status.kind === "failed" && status.problem === "planEnded") return pause ?? "PLAN_ENDED";
+  return status.kind === "waiting" ? pause : null;
+}
+
+/** The headline and the line under it for a pause. An unknown reason has no line: it must not guess. */
+export function cloudPauseText(pause: CloudPause): { title: MessageKey; body?: MessageKey } {
+  switch (pause) {
+    case "PLAN_ENDED": return { title: "cloud.pausedTitle", body: "cloud.pausedBody" };
+    case "DEVICE": return { title: "cloud.deviceOffTitle", body: "cloud.deviceOffBody" };
+    case "UNKNOWN": return { title: "cloud.pausedTitle" };
+  }
+}
+
 export function cloudPlanLimit(account: CloudAccount, offline: boolean): CloudPlanLimit | null {
+  // A pause says why sync stopped. A limit of the devices or of the Book Locker is only what a refusal without one means.
+  if (cloudPause(account, offline)) return null;
   if (
     account.loading ||
     account.signingIn ||
@@ -93,6 +135,12 @@ export function cloudAlerts(account: CloudAccount, offline: boolean, t: Translat
   // The session ends when the account is being deleted, and this still says why.
   if (account.syncError === "ACCOUNT_DELETING") return [...alerts, { title: t("cloud.deleting") }];
   if (!account.email) return alerts;
+  const pause = cloudPause(account, offline);
+  if (pause) {
+    const text = cloudPauseText(pause);
+    alerts.push({ title: t(text.title), body: text.body && t(text.body) });
+    return alerts;
+  }
   const planLimit = cloudPlanLimit(account, offline);
   if (planLimit === "device_limit") {
     alerts.push({ title: t("cloud.deviceLimit"), body: t("cloud.deviceLimitBody") });
@@ -127,6 +175,7 @@ function syncFailure(syncError: string | undefined): MessageKey {
 /** Whether only Manage account can help: the plan or the Book Locker is full. */
 export function cloudNeedsManaging(account: CloudAccount, offline: boolean): boolean {
   if (!account.email) return false;
+  if (cloudPause(account, offline)) return true;
   return (
     bookLockerFull(account.bookLocker) ||
     (!offline && !account.accountMismatch && account.syncStatus === "failed" && account.syncError === "QUOTA_EXCEEDED")

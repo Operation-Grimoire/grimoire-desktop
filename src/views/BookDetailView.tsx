@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { open as openFileDialog, save } from "@tauri-apps/plugin-dialog";
-import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, MoreHorizontal, RefreshCw, SearchX, Star, TriangleAlert, X } from "lucide-react";
+import { ArrowLeft, ArrowUp, ChevronDown, Globe, Loader2, Monitor, Cloud, MoreHorizontal, RefreshCw, SearchX, Star, TriangleAlert, X } from "lucide-react";
 import type { Chapter, ReaderState } from "../api/types";
 import { coverUrl, openExternalUrl, rpc } from "../api/client";
 import { novelStatusLabel, uniqueGenres } from "../utils/novelMeta";
@@ -34,7 +34,8 @@ import { asksToSignIn, chapterFailureAction, chapterListEmpty, installableExtens
 import { formatChapterNumber, formatCount, formatPercent, formatProgress } from "../utils/format";
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
-import { bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
+import { cloudReadLabel, deleteMessageKey, downloadFailureKey, bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus, type LastCopy, type LocalDeletion } from "../utils/bookLocker";
+import { bookFilePause, cloudPause, cloudPauseText, type CloudPause } from "../utils/cloudAccount";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
@@ -109,7 +110,10 @@ export function BookDetailView({
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMigrateModal, setShowMigrateModal] = useState(false);
   const [showShareCard, setShowShareCard] = useState(false);
-  const [confirmCloudDelete, setConfirmCloudDelete] = useState(false);
+  const [confirmCloudDelete, setConfirmCloudDelete] = useState<string | null>(null);
+  // The deleted copy's warning: what the Book Locker holds of this file, looked at just before, and the file it was for.
+  const [deleteLocal, setDeleteLocal] = useState<LocalDeletion | null>(null);
+  const [checkingCopy, setCheckingCopy] = useState(false);
   const [chapterMenu, setChapterMenu] = useState<{
     x: number;
     y: number;
@@ -152,6 +156,8 @@ export function BookDetailView({
     setExpandedDesc(false);
     setShowMigrateModal(false);
     setShowShareCard(false);
+    setConfirmCloudDelete(null);
+    setDeleteLocal(null);
   }, [bookIdentity]);
 
   // Reset shift-range anchor whenever the visible chapter list order or membership changes.
@@ -271,17 +277,63 @@ export function BookDetailView({
   // An ask that fails before the engine answers offers Load chapters instead of waiting on nothing.
   const [listAskFailed, setListAskFailed] = useState<string | null>(null);
   const keptIssue = keptListIssue(state.updateIssues, book);
-  // An imported book's original file in the account's Book Locker, while someone is signed in.
+  // A source keeps its original identity, even when its extension isn't installed here.
   const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
-  const lockerFile = book && book.sourceId === "0" && locker ? bookLockerFile(locker, book.novelUrl) : null;
+  const lockerFile = book && locker ? bookLockerFile(locker, book.novelUrl, book.sourceId) : null;
+  // The reason a download failed arrives with the state, around the answer: the toast reads it a moment later.
+  const lockerFileRef = useRef(lockerFile);
+  lockerFileRef.current = lockerFile;
   const lockerStatus = locker && lockerFile ? bookFileStatus(locker, lockerFile) : null;
-  const lockerAction = lockerStatus && lockerFile ? bookFileAction(lockerStatus, lockerFile) : null;
-  const bookFileRequest = (method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain") => {
+  const sourceInfo = state.sources.find((s) => s.sourceId === book?.sourceId);
+  const numbered = book?.chapters?.length && book.chapters.every((ch, index) => ch.url === `${book.novelUrl}/${index}`);
+  const whole = Boolean(book && book.sourceId !== "0" &&
+    (book.sourceOriginal || lockerFile?.local || lockerFile?.inCloud || (sourceInfo ? sourceInfo.epub : numbered)));
+  const remote = whole && lockerFile?.inCloud && !lockerFile.local && !book?.downloadedCount;
+  const needsEpub = whole && !remote && !book?.downloadedCount;
+  const legacy = Boolean(whole && book?.downloadedCount && !book.sourceOriginal);
+  const lockerAction = lockerStatus && lockerFile && locker
+    ? bookFileAction(lockerStatus, lockerFile, whole, locker.limitBytes) : null;
+  const bookFileRequest = (
+    method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain" | "deleteSourceDownload",
+    deletion?: LocalDeletion | null,
+  ) => {
     if (!book) return;
-    rpc(method, { novelUrl: book.novelUrl }).catch((err) => showToast(String(err), "error"));
+    rpc<boolean | null>(method, {
+      sourceId: book.sourceId,
+      novelUrl: book.novelUrl,
+      expectedSha256: confirmCloudDelete,
+      open: Boolean(remote && method === "bookLockerDownload"),
+      // Only the file the person was told about is deleted.
+      localSha256: deletion?.sha256 ?? "",
+      localSize: deletion?.size ?? 0,
+    }).then((done) => {
+      if (done === false && method === "bookLockerDownload") {
+        window.setTimeout(() => showToast(t(downloadFailureKey(lockerFileRef.current)), "error"), 50);
+      }
+    }).catch((err) => showToast(String(err), "error"));
   };
+  // One fresh look at the Book Locker before the last copy of a book goes: nothing is lost when it holds the same file.
+  const askDeleteLocal = () => {
+    if (!book) return;
+    if (!locker || !lockerFile) {
+      setDeleteLocal({ kind: "local", book: bookIdentity });
+      return;
+    }
+    const identity = bookIdentity;
+    setCheckingCopy(true);
+    rpc<LastCopy>("sourceLastCopy", { sourceId: book.sourceId, novelUrl: book.novelUrl })
+      .catch((): LastCopy => ({ kind: "unknown" }))
+      .then((copy) => {
+        setCheckingCopy(false);
+        const deletion: LocalDeletion = { kind: copy.kind, sha256: copy.sha256 ?? undefined, size: copy.size ?? undefined, book: identity };
+        if (copy.kind === "same") bookFileRequest("deleteSourceDownload", deletion);
+        else setDeleteLocal(deletion);
+      });
+  };
+  // A download that fails or is cancelled changes nothing: the file and the chapters stay as they were.
+  const redownload = () => rpc("refreshBook").catch((err) => showToast(String(err), "error"));
   const knownSource = book ? (book.sourceName ?? state.knownSourceNames?.[book.sourceId] ?? null) : null;
-  const listInput = book && {
+  const listInput = book && !whole ? {
     sourceId: book.sourceId,
     totalChapters: book.totalChapters,
     installedSource: state.sources.find((s) => s.sourceId === book.sourceId)?.name ?? null,
@@ -290,7 +342,7 @@ export function BookDetailView({
     listing: book.chapterListing,
     askFailed: listAskFailed === bookIdentity,
     bookFile: lockerStatus && lockerFile ? { status: lockerStatus, inCloud: lockerFile.inCloud, local: lockerFile.local } : null,
-  };
+  } : null;
   const listEmpty = listInput ? chapterListEmpty(listInput) : null;
   const askForList = listInput ? shouldListChapters(listInput) : false;
   const askForChapters = (retry: boolean) => {
@@ -324,8 +376,10 @@ export function BookDetailView({
   // Sources often repeat genres, sometimes with different casing.
   const genres = uniqueGenres(book.novel.genres);
   const status = novelStatusLabel(book.novel.status);
-  const sourceInfo = state.sources.find((s) => s.sourceId === book.sourceId);
   const isLocal = book.sourceId === "0";
+  const singleFile = isLocal || whole;
+  const place = lockerFile?.chapter;
+  const showSummary = whole && (remote || needsEpub);
   const syncedSourceName = book.chapterListing?.sourceName ?? knownSource;
   const sourceName = isLocal
     ? (book.novelUrl.startsWith("txt:") ? "TXT" : "EPUB")
@@ -542,7 +596,7 @@ export function BookDetailView({
     ["ALL", t("detail.filterAll"), book.totalChapters],
     ["UNREAD", t("detail.filterUnread"), book.unreadCount],
     // Every chapter of an imported book is on this computer.
-    ...(isLocal ? [] : [["DOWNLOADED", t("detail.filterDownloaded"), book.downloadedCount] as const]),
+    ...(singleFile ? [] : [["DOWNLOADED", t("detail.filterDownloaded"), book.downloadedCount] as const]),
     ...(book.lockedCount > 0 ? [["LOCKED", t("detail.filterLocked"), book.lockedCount] as const] : []),
   ] as readonly (readonly [ChapterFilter, string, number])[];
 
@@ -565,7 +619,7 @@ export function BookDetailView({
           </>
         }
         actions={
-          !isLocal && (
+          !singleFile && (
             <>
               {webWindow && (
                 <IconButton label={t("detail.openInBrowserWindow")} disabled={state.offline} onClick={openWebWindow}>
@@ -614,13 +668,25 @@ export function BookDetailView({
               <DropdownMenuItem onSelect={() => setShowShareCard(true)}>
                 {t("detail.shareCard")}
               </DropdownMenuItem>
-              {lockerFile?.inCloud && lockerFile.local && (
+              {/* The source's file again, while the source is here and the file is on this device. */}
+              {whole && book.downloadedCount > 0 && book.sourceOriginal && sourceInfo && (
+                <DropdownMenuItem disabled={refreshing || state.offline || Boolean(lockerFile?.transfer)} onSelect={() => void redownload()}>
+                  {t(refreshing ? "detail.downloading" : "bookLocker.again")}
+                </DropdownMenuItem>
+              )}
+              {whole && book.downloadedCount > 0 && (
+                <DropdownMenuItem variant="destructive" disabled={state.busy || checkingCopy || Boolean(lockerFile?.transfer)}
+                  onSelect={askDeleteLocal}>
+                  {t("detail.deleteDownload")}
+                </DropdownMenuItem>
+              )}
+              {lockerFile?.inCloud && (whole ? remote : lockerFile.local) && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
                     disabled={state.offline || Boolean(lockerFile.transfer)}
-                    onSelect={() => setConfirmCloudDelete(true)}
+                    onSelect={() => setConfirmCloudDelete(lockerFile.cloudHash ?? "")}
                   >
                     {t("bookLocker.delete")}
                   </DropdownMenuItem>
@@ -709,14 +775,20 @@ export function BookDetailView({
                   {isLocal || sourceInfo ? <span>{sourceName}</span> : <Badge variant="warn">{sourceName}</Badge>}
                 </div>
 
+                {legacy && !remote && (
+                  <Button size="sm" className="mt-2 self-start" disabled={refreshing || state.offline || !sourceInfo}
+                    onClick={() => rpc("refreshBook")}>{t("bookLocker.again")}</Button>
+                )}
+                {whole && book.sourceOriginal && !locker && <BookFileLine status={{ kind: "keptLocal" }} action={null} offline onAction={() => {}} />}
                 {lockerStatus && lockerFile && listEmpty?.kind !== "cloudFile" && listEmpty?.kind !== "keptFile" && (
                   <BookFileLine
                     status={lockerStatus}
                     action={lockerAction}
                     offline={state.offline}
+                    pause={state.cloud ? bookFilePause(lockerStatus, cloudPause(state.cloud, state.offline)) : null}
                     onAction={() => {
                       // Deleting again asks first, as Delete from cloud in the menu does.
-                      if (lockerAction === "delete") setConfirmCloudDelete(true);
+                      if (lockerAction === "delete") setConfirmCloudDelete(lockerFile.cloudHash ?? "");
                       else bookFileRequest(lockerAction === "download" ? "bookLockerDownload" : "bookLockerUploadAgain");
                     }}
                   />
@@ -741,15 +813,22 @@ export function BookDetailView({
 
                 {/* One primary action, then the library, alerts and rating controls */}
                 <div className="mt-auto flex flex-wrap items-center gap-2 pt-4">
-                  {startChapter && (
+                  {(remote || needsEpub || startChapter) && (
                     <Button
                       variant="primary"
                       size="lg"
                       className="max-w-full"
-                      disabled={!canReadTarget}
-                      onClick={() => rpc("read", { chapterUrl: startChapter.url, fromContinue: true })}
+                      disabled={remote ? Boolean(lockerFile?.transfer) : needsEpub ? refreshing || state.offline || !sourceInfo : !canReadTarget}
+                      onClick={() => {
+                        if (remote) bookFileRequest("bookLockerDownload");
+                        else if (needsEpub) void rpc("refreshBook");
+                        else if (startChapter) void rpc("read", { chapterUrl: startChapter.url, fromContinue: true });
+                      }}
                     >
-                      <span className="truncate">{readLabel}</span>
+                      <span className="truncate">
+                        {remote ? t(cloudReadLabel(lockerFile, book.started), { number: place ?? 0 })
+                          : needsEpub ? t(refreshing ? "detail.downloading" : "bookLocker.epub") : readLabel}
+                      </span>
                     </Button>
                   )}
 
@@ -796,7 +875,7 @@ export function BookDetailView({
                     </Button>
                   )}
 
-                  {book.favorite && !isLocal && <NewChapterAlertsButton book={book} />}
+                  {book.favorite && !singleFile && <NewChapterAlertsButton book={book} />}
 
                   <Popover>
                     <PopoverTrigger asChild>
@@ -876,7 +955,12 @@ export function BookDetailView({
             )}
 
             {/* Chapters: one toolbar row over the list. Choosing several opens a bar below the page. */}
-            <section aria-labelledby="chapters-title" className="mt-6">
+            {showSummary ? (
+              <div className="mt-6 flex flex-wrap gap-x-5 gap-y-1 text-body text-muted-foreground">
+                {Boolean(lockerFile?.read) && <span>{t("migrate.readCount", { count: lockerFile!.read! })}</span>}
+                {place && <span>{t("bookLocker.chapter", { number: place })}</span>}
+              </div>
+            ) : <section aria-labelledby="chapters-title" className="mt-6">
               <div className="flex min-h-11 flex-wrap items-center justify-end gap-2 pb-1">
                 <h2 id="chapters-title" className="me-auto text-title font-semibold text-foreground">
                   {t("detail.chapters")}
@@ -979,7 +1063,7 @@ export function BookDetailView({
                             <DropdownMenuItem disabled={selectMode} onSelect={() => setSelectMode(true)}>
                               {t("detail.selectMultiple")}
                             </DropdownMenuItem>
-                            {!isLocal && (
+                            {!singleFile && (
                               <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
@@ -1009,7 +1093,7 @@ export function BookDetailView({
                             >
                               {t("detail.markAllUnread")}
                             </DropdownMenuItem>
-                            {!isLocal && allDownloadedUrls.length > 0 && (
+                            {!singleFile && allDownloadedUrls.length > 0 && (
                               <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls)}>
@@ -1141,7 +1225,7 @@ export function BookDetailView({
                       dated={dated}
                       current={book.started && ch.url === book.resumeChapterUrl}
                       readable={!ch.locked && (!state.offline || Boolean(ch.downloaded))}
-                      local={isLocal}
+                      local={Boolean(singleFile)}
                       canDownload={canDownload}
                       selecting={selectMode}
                       selected={selectMode && selectedUrls.has(ch.url)}
@@ -1167,7 +1251,7 @@ export function BookDetailView({
                   );
                 })}
               </div>
-            </section>
+            </section>}
           </div>
         </div>
         {showScrollTop && (
@@ -1206,7 +1290,7 @@ export function BookDetailView({
               </>
             )}
             <div className="ms-auto flex flex-wrap items-center gap-1">
-              {!isLocal && (
+              {!singleFile && (
                 <Button
                   variant="ghost"
                   disabled={!canDownload || selectedDownloadable.length === 0}
@@ -1243,7 +1327,7 @@ export function BookDetailView({
               >
                 {t("detail.markUnread")}
               </Button>
-              {!isLocal && selectedDownloaded.length > 0 && (
+              {!singleFile && selectedDownloaded.length > 0 && (
                 <Button
                   variant="ghost"
                   disabled={state.busy}
@@ -1286,7 +1370,7 @@ export function BookDetailView({
                 {t("detail.markPreviousRead")}
               </DropdownMenuItem>
             )}
-            {!isLocal &&
+            {!singleFile &&
               (chapterMenu.chapter.downloaded ? (
                 <DropdownMenuItem
                   variant="destructive"
@@ -1437,14 +1521,19 @@ export function BookDetailView({
         />
       )}
 
-      {confirmCloudDelete && (
+      {deleteLocal && deleteLocal.book === bookIdentity && (
+        <ConfirmDialog title={t("bookLocker.deleteDownload")} message={t(deleteMessageKey(deleteLocal.kind))}
+          confirmLabel={t("detail.deleteDownload")} onCancel={() => setDeleteLocal(null)}
+          onConfirm={() => { const deletion = deleteLocal; setDeleteLocal(null); bookFileRequest("deleteSourceDownload", deletion); }} />
+      )}
+      {confirmCloudDelete !== null && (
         <ConfirmDialog
           title={t("bookLocker.deleteTitle")}
           message={t("bookLocker.deleteText")}
           confirmLabel={t("bookLocker.delete")}
-          onCancel={() => setConfirmCloudDelete(false)}
+          onCancel={() => setConfirmCloudDelete(null)}
           onConfirm={() => {
-            setConfirmCloudDelete(false);
+            setConfirmCloudDelete(null);
             bookFileRequest("bookLockerDelete");
           }}
         />
@@ -1657,14 +1746,32 @@ function BookFileLine({
   status,
   action,
   offline,
+  pause,
   onAction,
 }: {
   status: BookFileStatus;
   action: "download" | "uploadAgain" | "delete" | null;
   offline: boolean;
+  /** Sync is paused: the line says so, and says only Manage account can help. */
+  pause?: CloudPause | null;
   onAction: () => void;
 }) {
   const { t } = useI18n();
+  if (pause) {
+    const text = cloudPauseText(pause);
+    return (
+      <div role="status" aria-live="polite" className="mt-1.5 flex flex-col items-start gap-1 text-meta">
+        <span className="inline-flex items-center gap-1.5 font-medium text-destructive">
+          <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
+          {t(text.title)}
+        </span>
+        {text.body && <span className="text-muted-foreground">{t(text.body)}</span>}
+        <Button size="sm" onClick={() => void openExternalUrl("https://cloud.grimoireapp.org").catch(() => {})}>
+          {t("cloud.manage")}
+        </Button>
+      </div>
+    );
+  }
   const key = bookFileStatusKey(status);
   if (!key) return null;
   const busy = status.kind === "uploading" || status.kind === "downloading" || status.kind === "deleting";
@@ -1676,12 +1783,15 @@ function BookFileLine({
       className={cn("mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta", failed ? "text-destructive" : "text-muted-foreground")}
     >
       <span className="inline-flex items-center gap-1.5">
+        {status.kind === "keptLocal" && <Monitor className="size-4 shrink-0" />}
+        {(status.kind === "saved" || status.kind === "cloudOnly") && <Cloud className="size-4 shrink-0" />}
         {busy && <Loader2 className="size-3.5 animate-spin" />}
         {t(key)}
       </span>
+      {busy && <progress className="h-1 w-28 max-w-full accent-accent" aria-label={t(key)} />}
       {action && (
         <Button size="sm" disabled={offline} onClick={onAction}>
-          {action === "download" ? t("bookLocker.download") : failed ? t("bookLocker.retry") : t("bookLocker.upload")}
+          {action === "delete" ? t("bookLocker.delete") : action === "download" ? t("bookLocker.download") : failed ? t("bookLocker.retry") : t("bookLocker.upload")}
         </Button>
       )}
     </div>

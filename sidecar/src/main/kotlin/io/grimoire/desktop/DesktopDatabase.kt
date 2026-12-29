@@ -142,6 +142,24 @@ internal class DesktopDatabase(
                         ON n.url=b.novel_url AND n.sourceId=CASE WHEN b.source_id=0 THEN -1 ELSE b.source_id END
                         WHERE EXISTS (SELECT 1 FROM sync_state)""")
                 }
+                // SQL25: reading-core 0.10.0 keeps when a chapter's mark or place was last changed (`readingAt`), so
+                // that a label-only change cannot displace an opening. Creating missing tables cannot add a column,
+                // so every existing database is upgraded here, before anything opens or queries the store.
+                if (oldVersion < 25L) SyncSchema.upgrade(JdbcSyncSql(connection))
+                if (oldVersion < 25L) {
+                    val legacy = "url" in connection.query("PRAGMA table_info(book_locker_files)") { it.getString(2) }
+                    if (legacy) connection.execute("ALTER TABLE book_locker_files RENAME TO imported_locker_files")
+                    DesktopSyncSchema.create(connection)
+                    if (legacy) {
+                        connection.query("SELECT account,url,state FROM imported_locker_files") {
+                            Triple(it.getString(1), it.getString(2), it.getString(3))
+                        }.forEach { (account, url, state) ->
+                            val id = io.grimoire.reading.sync.SyncIds.novelId(-1L, url)
+                            connection.execute("INSERT INTO book_locker_files VALUES(?,?,?)", account, id, state)
+                        }
+                        connection.execute("DROP TABLE imported_locker_files")
+                    }
+                }
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // Also support databases created by earlier local SQL24 builds.
@@ -422,7 +440,7 @@ internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_place
     PRIMARY KEY(source_id,novel_url,chapter_url),
     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
 
-internal const val DESKTOP_SCHEMA_VERSION = 24L
+internal const val DESKTOP_SCHEMA_VERSION = 25L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

@@ -453,6 +453,8 @@ class MigrationTest {
         model.confirmMigration(migrateChapters = true, migrateCategory = true, migrateRating = true, deleteOld = true)
         val moved = model.await { !it.busy && it.book?.key == other }.book!!
         assertEquals(1, calls.get())
+        assertFalse(java.nio.file.Files.exists(preview.file!!.path))
+        assertTrue(java.nio.file.Files.readAllBytes(library.sourceOriginal(other)!!).contentEquals(System.getProperties()[BYTES] as ByteArray))
         assertEquals("the same chapter, one place later", setOf("/book/2/2"), moved.readChapters)
         assertEquals(4, moved.downloaded.size)
         assertEquals("Words first.", (library.downloaded(ChapterKey(other, "/book/2/0"))!!.first().content as PageContent.Text).text)
@@ -477,6 +479,11 @@ class MigrationTest {
         model.downloadMigrationTarget()
         assertEquals(4, model.await { it.migration?.preview?.toDownload == null }.migration?.preview?.targetChapters?.size)
         assertEquals(3, calls.get())
+        val staged = model.state.value.migration!!.preview!!.file!!.path
+        assertTrue(java.nio.file.Files.exists(staged))
+        model.cancelMigration()
+        assertFalse(java.nio.file.Files.exists(staged))
+        assertNull(library.sourceOriginal(other))
     }
 
     @Test
@@ -510,17 +517,21 @@ class MigrationTest {
             // The target was here once, in an edition whose chapters sat elsewhere.
             library.remember(other, novel(other), listOf(chapter("/book/2/0", "Chapter 2", 1f)))
             library.markChapters(listOf(ChapterKey(other, "/book/2/0")), read = true, now = 6L)
-            val (epub, chapters) = parseSourceEpub(EpubSourceTest.book(listOf("Chapter 1" to "One.", "Chapter 2" to "Two.")), other.url, "Second")
+            val path = temp.newFile("preview.epub").toPath()
+            java.nio.file.Files.write(path, EpubSourceTest.book(listOf("Chapter 1" to "One.", "Chapter 2" to "Two.")))
+            val (epub, chapters) = parseSourceEpub(path, other.url, "Second")
             val listed = sourceEpubChapters(other.url, chapters)
             val move = BookMigration(old, other, novel(other), listed, matchCopies(oldChapters, false, listed, true), WHOLE,
-                carryProgress = true, carryShelf = true, carryDetails = true, removeOriginal = true, file = SourceBookFile(epub, chapters))
+                carryProgress = true, carryShelf = true, carryDetails = true, removeOriginal = true, file = SourceBookFile(epub, chapters, path, null))
             fail = true
             assertThrows(IllegalStateException::class.java) { library.migrateBook(move, 9L) }
             assertEquals(1, library.book(other)!!.chapters.size)
             assertTrue(library.book(old)!!.favorite)
 
             val moved = library.migrateBook(move, 9L)
-            assertEquals(setOf("/book/2/0", "/book/2/1"), moved.readChapters)
+            assertEquals(-1L, java.nio.file.Files.mismatch(path, library.sourceOriginal(other)!!))
+            // "Chapter 2" of the older copy only counts: nothing says it is the second chapter of this file. It stays beside the list.
+            assertEquals(setOf("/book/2/0"), moved.readChapters)
             assertEquals(2, moved.downloaded.size)
             assertEquals(shelf, moved.categoryId)
             assertEquals(8, moved.userRating)

@@ -117,9 +117,9 @@ export async function savePng(png: Blob, fileName: string): Promise<boolean> {
   });
 }
 
-export async function rpc(method: string, params?: Record<string, unknown>): Promise<void> {
+export async function rpc<T = void>(method: string, params?: Record<string, unknown>): Promise<T> {
   try {
-    await invoke<void>("rpc_call", { method, params: params ?? {} });
+    return await invoke<T>("rpc_call", { method, params: params ?? {} });
   } catch (err) {
     if (!SILENT_BACKGROUND_METHODS.has(method)) {
       notifyRpcError(err);

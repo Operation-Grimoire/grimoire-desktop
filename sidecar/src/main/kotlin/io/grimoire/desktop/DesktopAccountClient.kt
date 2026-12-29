@@ -9,6 +9,7 @@ import io.grimoire.reading.sync.SyncDevice
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
 import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncPause
 import io.grimoire.reading.sync.SyncRemoteException
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.SyncTransport
@@ -123,10 +124,16 @@ internal data class SyncFailure(
     val quotaCode: String? = null,
     /** How long the service asked to be left alone. */
     val retryAfterSeconds: Long? = null,
+    /**
+     * Why a refusal that says the devices of the plan are used up pauses sync, as reading-core read it from the account.
+     * Null for any other refusal, and for a limit of the plan itself.
+     */
+    val pause: SyncPause? = null,
 ) {
     constructor(failure: Exception) : this(
         (failure as? SyncRemoteException)?.failure,
         (failure as? SyncRemoteException)?.quotaCode,
         (failure as? SyncRemoteException)?.retryAfterSeconds,
+        (failure as? SyncRemoteException)?.pause,
     )
 }

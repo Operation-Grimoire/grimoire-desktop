@@ -164,7 +164,7 @@ class DesktopBookImportTest {
     }
 
     @Test
-    fun reusedIllustrationCountsEachReferenceAgainstTheImportBudget() {
+    fun reusedIllustrationIsChargedForEveryReferenceInBothParsers() {
         val file = temp.newFile("Repeated art.epub").toPath()
         ZipOutputStream(Files.newOutputStream(file)).use { zip ->
             zip.entry("META-INF/container.xml", """<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>""".toByteArray())
@@ -175,10 +175,23 @@ class DesktopBookImportTest {
             val chapter = """<p>Text</p><img src="art.png"/>""".toByteArray()
             zip.entry("one.xhtml", chapter)
             zip.entry("two.xhtml", chapter)
-            zip.entry("art.png", png(2_200, 2_100))
+            zip.entry("art.png", png(300, 300))
         }
-        val failure = assertThrows(IllegalArgumentException::class.java) { parseLocalBook(file) }
-        assertEquals("EPUB illustrations exceed 32 MB", failure.message)
+        val imported = parseLocalBook(file)
+        val source = parseSourceEpub(file, "/book", "Art").second
+        for (chapters in listOf(imported.chapters, source)) {
+            val images = chapters.flatMap { it.content }.filterIsInstance<PageContent.Image>()
+            assertEquals(2, images.size)
+            assertSame(images[0].url, images[1].url)
+        }
+        // Every reference stores a copy of the picture: room for one of them is not room for two.
+        val one = (imported.chapters.flatMap { it.content }.filterIsInstance<PageContent.Image>().first().url).length
+        val limits = EpubUnpackLimits(inlineImages = one + one / 2)
+        for (parse in listOf<() -> Unit>({ parseLocalBook(file, limits = limits) }, { parseSourceEpub(file, "/book", "Art", limits = limits) })) {
+            val failure = assertThrows(IllegalArgumentException::class.java) { parse() }
+            assertEquals("EPUB illustrations exceed 32 MB", failure.message)
+        }
+        parseLocalBook(file, limits = EpubUnpackLimits(inlineImages = 2 * one))
     }
 
     private fun ZipOutputStream.entry(name: String, bytes: ByteArray) {
