@@ -1,6 +1,6 @@
 # Grimoire on Rune
 
-This workspace builds independently of Tauri. Use Rust 1.99 or newer and Node 22.18 or newer. The workspace manifest owns the Rune revision and feature set. The six crates share one lockfile and Rune revision `30b37e7fd39c003c5ee60ae46ae835366ab80976`. Keep the existing client and JVM protocol unchanged.
+This workspace builds independently of Tauri. Use Rust 1.99 or newer and Node 22.18 or newer. The workspace manifest owns the Rune revision and feature set. On Linux, install the ALSA and WebKitGTK 4.1 development packages. The six crates share one lockfile and Rune revision `30b37e7fd39c003c5ee60ae46ae835366ab80976`. Keep the existing client and JVM protocol unchanged.
 
 ## Getting started
 
@@ -63,15 +63,15 @@ Use `s.send(Command)` from Rune handlers. For results, capture `s.rpc()` or clon
 
 The JVM owns appearance, typography and reading progress. `desktop-preferences.json` in the active data directory owns the UI language, content-language filters, optional NovelUpdates navigation, pagination, width, margins, local font and speech preferences. The reader keeps its document across pushes for the same route and restore sequence. The writer queues commands synchronously and handles their replies asynchronously, so a checkpoint and flush precede navigation.
 
-About and the optional sidebar update action use the platform updater. Alpha is the default channel. Set `GRIMOIRE_VERSION` at build time to the full release version, including the prerelease suffix. Development builds fall back to the workspace package version. Only the user-confirmed artifact passes through signature and signed-version verification. A verified installer runs after the event loop exits. Linux in-place installation requires an AppImage. See [packaging notes](crates/grimoire-platform/PACKAGING.md).
+About and the optional sidebar update action use the platform updater. A stored channel takes precedence over the packaged version’s channel. Automatic checks respect skipped versions, and manual checks show them. Set `GRIMOIRE_VERSION` at build time to the full release version, including the prerelease suffix. Development builds fall back to the workspace package version. Only the user-confirmed artifact passes through signature and signed-version verification. A verified installer runs after the event loop exits. Linux in-place installation requires an AppImage. See [packaging notes](crates/grimoire-platform/PACKAGING.md).
 
 ## Reader language and speech
 
 The app builds `ReaderStrings` from its active catalog and refreshes it on language changes. The UI locale controls the chrome direction. Book text and page turns follow the book direction independently. The catalog exporter combines the shared desktop translations with `scripts/reader-locales.json` for Rune-specific labels. Run `node scripts/export-i18n.mjs` after editing translations.
 
-Opening the Reader or Settings discovers installed voices once per engine generation on a blocking worker. Linux uses `espeak-ng --voices` with `espeak` as a fallback, macOS uses `say -v ?`, and Windows uses PowerShell and enabled System.Speech voices. The Reader and Settings share the saved voice. The system default is used until the user chooses a voice. The local engines receive one nonempty text page at a time over standard input. They receive no JVM credentials. The sidecar supplies the text, receives progress and handles chapter navigation. This path does not request cloud synthesis.
+Opening the Reader or Settings discovers installed voices once per engine generation on a blocking worker. Linux uses `espeak-ng --voices` with `espeak` as a fallback, macOS uses `say -v ?`, and Windows uses PowerShell and enabled System.Speech voices. The Reader and Settings share the saved voice. The system default is used until the user chooses a voice. The local engines receive one nonempty text page at a time over standard input. They receive no JVM credentials. The sidecar supplies the text, receives progress and handles chapter navigation. Cloud speech is a separate opt-in in Read aloud settings. The JVM stores the provider key and handles requests. Playback decodes audio in memory.
 
-Press R to start or stop, P to pause or resume, and comma or period to move between spoken paragraphs. The voice button opens the installed list. Resume and live voice changes restart the current paragraph. Navigating while paused preserves the pause. The moving word highlight estimates elapsed speech, while the engine exit signals completion. Settings controls speed and optional chapter advance. Pitch is available on Windows and Linux. macOS `say` uses the selected voice's pitch. Missing engines and unreadable chapters show localized errors.
+Press R to start or stop, P to pause or resume, and comma or period to move between spoken paragraphs. The voice button opens the installed list. Resume and live voice changes start near the most recent highlighted word. Navigating while paused preserves the pause. The moving word highlight estimates elapsed speech, while the engine exit signals completion. Settings controls speed and optional chapter advance. Pitch is available on Windows and Linux. macOS `say` uses the selected voice's pitch. Missing engines and unreadable chapters show localized errors.
 
 ## Live and release checks
 

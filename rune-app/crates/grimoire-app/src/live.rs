@@ -89,34 +89,29 @@ async fn open(rx: &mut watch::Receiver<StartupState>, s: &mut State, rpc: &grimo
     let m = s.startup.state.as_ref().unwrap();
     let b = &m.library[0];
     assert_eq!(b.novel.title, "The Glass Harbor");
-    rpc.call(Command::OpenSaved {
+    // OpenSaved publishes an eager detail preview before it claims the
+    // operation. ResumeSaved opens the stored book in one operation.
+    rpc.call(Command::ResumeSaved {
         source_id: b.source_id.clone(),
         novel_url: b.novel_url.clone(),
     })
     .await
     .unwrap();
-    wait(rx, s, "detail", |m| {
-        m.view == ViewName::Book && m.book.as_ref().is_some_and(|b| b.chapters.is_some())
+    wait(rx, s, "resume", |m| {
+        matches!(m.view, ViewName::Book | ViewName::Reader)
+            && m.book.as_ref().is_some_and(|b| b.chapters.is_some())
     })
     .await;
-    assert!(matches!(s.route, Route::BookDetail(_)));
-    let chapters = s
-        .startup
-        .state
-        .as_ref()
-        .unwrap()
-        .book
-        .as_ref()
-        .unwrap()
-        .chapters
-        .as_ref()
-        .unwrap();
+    let m = s.startup.state.as_ref().unwrap();
+    let chapters = m.book.as_ref().unwrap().chapters.as_ref().unwrap();
     assert_eq!(chapters.len(), 2);
-    rpc.call(Command::Read {
-        chapter_url: chapters[0].url.clone(),
-    })
-    .await
-    .unwrap();
+    if m.view == ViewName::Book {
+        rpc.call(Command::Read {
+            chapter_url: chapters[0].url.clone(),
+        })
+        .await
+        .unwrap();
+    }
     wait(rx, s, "read", |m| {
         m.view == ViewName::Reader && !m.pages.is_empty()
     })
@@ -146,6 +141,29 @@ async fn smoke(dir: &Path) {
     assert_eq!(s.route, Route::Library);
     let pid = manager.process_id().unwrap();
     let rpc = manager.rpc().unwrap();
+    for method in [
+        "windowFocused",
+        "windowFocused",
+        "userActive",
+        "systemSleeping",
+        "systemResumed",
+        "networkReturned",
+    ] {
+        rpc.notify(method).unwrap();
+    }
+    rpc.call(Command::PrepareBookImport {
+        path: dir.join("missing.epub").display().to_string(),
+    })
+    .await
+    .unwrap();
+    wait(&mut rx, &mut s, "ack then model error", |m| {
+        m.error.is_some()
+    })
+    .await;
+    assert!(s.failure.is_some());
+    s.dismiss_error();
+    rpc.call(Command::ClearError).await.unwrap();
+    wait(&mut rx, &mut s, "clear failure", |m| m.error.is_none()).await;
     rpc.call(Command::PrepareBookImport {
         path: dir.join("synthetic.epub").display().to_string(),
     })
@@ -174,6 +192,7 @@ async fn smoke(dir: &Path) {
         s.startup.state.as_ref().unwrap(),
         ProgressEvent::Save {
             checkpoint,
+            user_initiated: true,
             recording: true,
             final_save: true,
         },
@@ -183,6 +202,7 @@ async fn smoke(dir: &Path) {
     rpc.call(Command::FlushPosition).await.unwrap();
     rpc.call(Command::Back).await.unwrap();
     wait(&mut rx, &mut s, "back", |m| m.view == ViewName::Book).await;
+    assert!(matches!(s.route, Route::BookDetail(_)));
     rpc.call(Command::ShowSettings).await.unwrap();
     wait(&mut rx, &mut s, "settings", |m| {
         m.view == ViewName::Settings
@@ -229,6 +249,95 @@ async fn smoke(dir: &Path) {
     let rpc = manager.rpc().unwrap();
     open(&mut rx, &mut s, &rpc).await;
     assert_eq!(s.reader.model.top_of_page(), top);
+    rpc.call(Command::ShowLibrary).await.unwrap();
+    wait(&mut rx, &mut s, "library again", |m| {
+        m.view == ViewName::Library
+    })
+    .await;
+    for (idx, name) in ["First", "Second"].into_iter().enumerate() {
+        rpc.call(Command::CreateCategory { name: name.into() })
+            .await
+            .unwrap();
+        wait(&mut rx, &mut s, "create category", |m| {
+            m.categories.len() == idx + 1
+        })
+        .await;
+    }
+    let m = s.startup.state.as_ref().unwrap();
+    let (first, second) = (m.categories[0].id, m.categories[1].id);
+    let book = grimoire_core::BookRef::from(&m.library[0]);
+    rpc.call(Command::ReorderCategories {
+        ids: vec![second, first],
+    })
+    .await
+    .unwrap();
+    wait(&mut rx, &mut s, "reorder", |m| m.categories[0].id == second).await;
+    rpc.call(Command::RenameCategory {
+        id: first,
+        name: "Renamed".into(),
+    })
+    .await
+    .unwrap();
+    wait(&mut rx, &mut s, "rename", |m| {
+        m.categories.iter().any(|c| c.name == "Renamed")
+    })
+    .await;
+    rpc.call(Command::SetDefaultCategory { id: Some(second) })
+        .await
+        .unwrap();
+    wait(&mut rx, &mut s, "default", |m| m.categories[0].is_default).await;
+    rpc.call(Command::BulkSetBookCategory {
+        books: vec![book],
+        category_id: Some(first),
+    })
+    .await
+    .unwrap();
+    wait(&mut rx, &mut s, "move", |m| {
+        m.library[0].category_id == Some(first)
+    })
+    .await;
+    let unlock = |create| Command::UnlockHiddenShelves {
+        pin: "1234".to_owned().into(),
+        create,
+        category_id: create.then_some(first),
+        category_hidden: create.then_some(true),
+    };
+    rpc.call(unlock(true)).await.unwrap();
+    wait(&mut rx, &mut s, "hide", |m| {
+        m.categories.iter().any(|c| c.is_hidden)
+    })
+    .await;
+    manager.restart().unwrap();
+    assert_reaped(pid);
+    wait(&mut rx, &mut s, "locked after restart", |m| {
+        m.has_hidden_shelves && m.library.is_empty() && !m.hidden_shelves_unlocked
+    })
+    .await;
+    let rpc = manager.rpc().unwrap();
+    let pid = manager.process_id().unwrap();
+    rpc.call(unlock(false)).await.unwrap();
+    wait(&mut rx, &mut s, "unlock", |m| m.library.len() == 1).await;
+    rpc.call(Command::RemoveHiddenShelfPin).await.unwrap();
+    wait(&mut rx, &mut s, "pin removal preserves hiding", |m| {
+        !m.hidden_shelf_pin_configured && m.has_hidden_shelves && m.library.is_empty()
+    })
+    .await;
+    rpc.call(unlock(true)).await.unwrap();
+    wait(&mut rx, &mut s, "recreate", |m| m.hidden_shelves_unlocked).await;
+    rpc.call(Command::SetCategoryHidden {
+        id: first,
+        hidden: false,
+    })
+    .await
+    .unwrap();
+    wait(&mut rx, &mut s, "unhide", |m| !m.has_hidden_shelves).await;
+    rpc.call(Command::DeleteCategory { id: first })
+        .await
+        .unwrap();
+    wait(&mut rx, &mut s, "delete", |m| {
+        m.categories.len() == 1 && m.library[0].category_id.is_none()
+    })
+    .await;
     rpc.notify("windowClosing").unwrap();
     manager.shutdown();
     assert_reaped(pid);
@@ -237,7 +346,9 @@ async fn smoke(dir: &Path) {
             .unwrap()
             .contains("did not stop in time")
     );
-    eprintln!("EPUB checkpoint 22:5 restored after JVM restart. Both children reaped.");
+    eprintln!(
+        "EPUB checkpoint 22:5 restored after JVM restart. Category workflow verified and children reaped."
+    );
 }
 
 fn assert_reaped(pid: u32) {

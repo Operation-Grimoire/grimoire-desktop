@@ -420,11 +420,7 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                 actions = actions.child(
                     ActionButton::Secondary
                         .build(c, i.t("common.retry"), move |s: &mut State| {
-                            s.send(Command::BookLockerDownload {
-                                source_id: source_id.clone(),
-                                novel_url: novel_url.clone(),
-                                open: false,
-                            })
+                            super::book_detail::query_bool(s,"bookLockerDownload",serde_json::json!({"sourceId":source_id,"novelUrl":novel_url,"open":false}))
                         })
                         .disabled(m.offline),
                 );

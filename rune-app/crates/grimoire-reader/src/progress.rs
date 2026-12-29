@@ -605,11 +605,16 @@ fn snippet_at(texts: &ChapterText, ordinal: u32, letter: u32) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProgressEvent {
     /// Persist this position (`position` RPC). `recording` is false in Incognito.
-    Save { checkpoint: ReadingCheckpoint, recording: bool, final_save: bool },
+    Save {
+        checkpoint: ReadingCheckpoint,
+        recording: bool,
+        final_save: bool,
+        user_initiated: bool,
+    },
     /// The reader has stood still: tell the engine so sync can run (`readingPaused`).
     ReadingPaused,
     /// The chapter counts as read now (`markCurrentChapterRead`).
-    ChapterRead,
+    ChapterRead { after_scroll: bool },
 }
 
 /// Debounce, idle and completion rules for one open chapter. Time is passed in as milliseconds
@@ -651,6 +656,10 @@ impl ProgressTracker {
     }
 
     pub fn set_recording(&mut self, recording: bool) {
+        if self.recording != recording {
+            self.pending = None;
+            self.user_moved = false;
+        }
         self.recording = recording;
         if !recording {
             self.save_at = None;
@@ -688,7 +697,7 @@ impl ProgressTracker {
             return events;
         }
         if scroll_marks_read(view, self.rule) && self.completes() {
-            events.push(ProgressEvent::ChapterRead);
+            events.push(ProgressEvent::ChapterRead { after_scroll: true });
         }
         self.pending = Some(checkpoint);
         self.save_at = Some(now_ms + SAVE_DEBOUNCE_MS);
@@ -706,7 +715,7 @@ impl ProgressTracker {
             return events;
         }
         if opening_marks_read(view, self.rule) && !content_fits_viewport(view.scroll_height, view.client_height) && self.completes() {
-            events.push(ProgressEvent::ChapterRead);
+            events.push(ProgressEvent::ChapterRead { after_scroll: false });
         }
         if content_fits_viewport(view.scroll_height, view.client_height) && !self.user_moved && !self.marked_read {
             self.one_screen_at.get_or_insert(now_ms + ONE_SCREEN_READ_MS);
@@ -728,7 +737,12 @@ impl ProgressTracker {
             if let Some(cp) = self.pending.take() {
                 self.last_saved = Some(cp.top);
                 self.saved_since_idle = true;
-                events.push(ProgressEvent::Save { checkpoint: cp, recording: true, final_save: false });
+                events.push(ProgressEvent::Save {
+                    user_initiated: true,
+                    checkpoint: cp,
+                    recording: true,
+                    final_save: false,
+                });
                 self.idle_at = Some(now_ms + READING_IDLE_MS);
             }
         }
@@ -746,7 +760,9 @@ impl ProgressTracker {
         {
             self.one_screen_at = None;
             if !self.user_moved && self.completes() {
-                events.push(ProgressEvent::ChapterRead);
+                events.push(ProgressEvent::ChapterRead {
+                    after_scroll: false,
+                });
             }
         }
         events
@@ -759,7 +775,12 @@ impl ProgressTracker {
         self.save_at = None;
         if let Some(cp) = self.pending.take() {
             self.last_saved = Some(cp.top);
-            events.push(ProgressEvent::Save { checkpoint: cp, recording: self.recording, final_save: true });
+            events.push(ProgressEvent::Save {
+                user_initiated: true,
+                checkpoint: cp,
+                recording: self.recording,
+                final_save: true,
+            });
             if self.recording {
                 self.saved_since_idle = true;
             }
@@ -959,7 +980,9 @@ mod tests {
         assert!(t.tick(200).is_empty(), "debounce restarts on each scroll");
         let ev = t.tick(260);
         assert_eq!(ev.len(), 1);
-        assert!(matches!(&ev[0], ProgressEvent::Save { checkpoint, recording: true, final_save: false } if checkpoint.char_offset == 2));
+        assert!(
+            matches!(&ev[0], ProgressEvent::Save { user_initiated: true, checkpoint, recording: true, final_save: false } if checkpoint.char_offset == 2)
+        );
         assert!(t.tick(6000).is_empty());
         assert_eq!(t.tick(6260), vec![ProgressEvent::ReadingPaused]);
         assert!(t.tick(20_000).is_empty());
@@ -969,7 +992,7 @@ mod tests {
     fn tracker_completion_fires_once_and_respects_incognito() {
         let mut t = ProgressTracker::new(MarkAsReadRule::Percent { threshold: 95 }, true, false);
         let ev = t.scrolled(0, &view(3200.0), cp(9));
-        assert_eq!(ev, vec![ProgressEvent::ChapterRead]);
+        assert_eq!(ev, vec![ProgressEvent::ChapterRead { after_scroll: true }]);
         assert!(t.scrolled(10, &view(3200.0), cp(10)).is_empty(), "only once");
 
         let mut p = ProgressTracker::new(MarkAsReadRule::Percent { threshold: 95 }, false, false);
@@ -996,11 +1019,21 @@ mod tests {
         let fits = ReadingView { scroll_top: 0.0, scroll_height: 500.0, client_height: 800.0, paragraphs: vec![] };
         assert!(one.layout_settled(0, &fits).is_empty());
         assert!(one.tick(2999).is_empty());
-        assert_eq!(one.tick(3000), vec![ProgressEvent::ChapterRead]);
+        assert_eq!(
+            one.tick(3000),
+            vec![ProgressEvent::ChapterRead {
+                after_scroll: false
+            }]
+        );
 
         let mut moved = ProgressTracker::new(MarkAsReadRule::AtEnd, true, false);
         moved.layout_settled(0, &fits);
         moved.scrolled(100, &fits, cp(0));
-        assert!(moved.tick(4000).iter().all(|e| *e != ProgressEvent::ChapterRead));
+        assert!(
+            moved
+                .tick(4000)
+                .iter()
+                .all(|e| !matches!(e, ProgressEvent::ChapterRead { .. }))
+        );
     }
 }

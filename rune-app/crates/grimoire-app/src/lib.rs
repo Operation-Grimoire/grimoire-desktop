@@ -1,9 +1,11 @@
 //! The only owner of window state and the sidecar lifetime.
 mod browser;
+mod lifecycle;
 #[cfg(test)]
 mod live;
 #[cfg(target_os = "macos")]
 mod menu;
+mod verification;
 
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 pub fn start_clock() {
@@ -45,6 +47,8 @@ pub struct State {
     pub covers: Option<Arc<CoverCache>>,
     pub search: TextEdit,
     nu_query: TextEdit,
+    nu_filter: TextEdit,
+    nu_link: TextEdit,
     reader: views::reader::Session,
     browser_active: bool,
     library: views::library::Library,
@@ -60,6 +64,10 @@ pub struct State {
     downloads: views::downloads::Downloads,
     engine: Option<Engine>,
     error: bool,
+    failure: Option<String>,
+    alerts: lifecycle::Alerts,
+    focused: bool,
+    deletion_seq: u64,
     ids: HashMap<(String, String, Option<String>), i64>,
 }
 
@@ -74,6 +82,8 @@ impl Default for State {
             covers: None,
             search: TextEdit::new(""),
             nu_query: TextEdit::new(""),
+            nu_filter: Default::default(),
+            nu_link: Default::default(),
             reader: Default::default(),
             browser_active: false,
             library: Default::default(),
@@ -89,6 +99,10 @@ impl Default for State {
             downloads: Default::default(),
             engine: None,
             error: false,
+            failure: None,
+            alerts: Default::default(),
+            focused: true,
+            deletion_seq: 0,
             ids: HashMap::new(),
         }
     }
@@ -143,6 +157,10 @@ impl State {
         if snapshot.generation != self.startup.generation
             || snapshot.cover_base_url != self.startup.cover_base_url
         {
+            self.alerts = Default::default();
+            self.failure = None;
+            self.deletion_seq += 1;
+            self.migrate = Default::default();
             self.reader = Default::default();
             self.browser_active = false;
             self.library.reset_session();
@@ -154,6 +172,16 @@ impl State {
                 .map(Arc::new);
         }
         if let Some(model) = &snapshot.state {
+            if snapshot.failure_seq != self.startup.failure_seq
+                || self.startup.generation != snapshot.generation
+            {
+                self.failure.clone_from(&snapshot.last_failure);
+            } else if model.error.is_some()
+                && self.startup.state.as_ref().and_then(|m| m.error.as_ref())
+                    != model.error.as_ref()
+            {
+                self.failure.clone_from(&model.error);
+            }
             self.preview.clear();
             self.route = self.model_route(model);
             self.library.receive(model, self.route);
@@ -163,6 +191,7 @@ impl State {
         }
         self.startup = snapshot;
         if let Some(model) = self.startup.state.clone() {
+            self.deliver_alerts(&model.chapter_alerts);
             views::book_detail::on_state(self, &model);
             views::migrate::on_state(self, &model);
         }
@@ -208,6 +237,7 @@ impl State {
         if matches!(
             command,
             Command::Read { .. }
+                | Command::AcceptPlaceOffer
                 | Command::ReadNext
                 | Command::ReadPrevious
                 | Command::Back
@@ -221,29 +251,59 @@ impl State {
                 | Command::ShowBrowse { .. }
                 | Command::SetHistoryRecording { .. }
         ) {
+            if !matches!(command, Command::SetHistoryRecording { .. }) {
+                views::book_detail::cancel_deletion(self);
+            }
             views::reader::flush(self);
         }
-        self.error = false;
+        let confirmation =
+            matches!(command, Command::ConfirmMigration { .. }).then_some(self.migrate.request);
         let Some(engine) = &self.engine else {
             return;
         };
         // Capture this generation's writer before spawning the future.
         let Ok(rpc) = engine.manager.rpc() else {
-            self.error = true;
+            self.rejected(confirmation, self.i18n.t("errors.engineUnavailable"));
             return;
         };
-        let Ok(reply) = rpc.queue(command) else {
-            self.error = true;
-            return;
+        let reply = match rpc.queue(command) {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.rejected(confirmation, error);
+                return;
+            }
         };
-        self.background(reply, |s, reply| {
-            if reply.is_err() {
-                s.error = true;
+        self.background(reply, move |s, reply| {
+            if let Err(message) = reply {
+                s.rejected(confirmation, message);
                 if let Some(model) = s.startup.state.clone() {
                     s.route = s.model_route(&model);
                 }
             }
         });
+    }
+
+    fn rejected(&mut self, confirmation: Option<u64>, message: String) {
+        if let Some(id) = confirmation
+            && !self.migrate.reject(id)
+        {
+            return;
+        }
+        self.error = true;
+        self.failure = Some(message);
+    }
+
+    fn dismiss_error(&mut self) {
+        self.failure = None;
+        self.error = false;
+        if self
+            .startup
+            .state
+            .as_ref()
+            .is_some_and(|m| m.error.is_some())
+        {
+            self.send(Command::ClearError);
+        }
     }
 
     fn restart(&mut self) {
@@ -253,6 +313,44 @@ impl State {
             self.error = false;
             let manager = engine.manager.clone();
             engine.runtime.spawn_blocking(move || manager.restart());
+        }
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn menu_enabled(&self, id: &str) -> bool {
+        if id == "app.quit" {
+            return true;
+        }
+        if !self.focused
+            || self.browser_active
+            || self.migrate.open
+            || self.modals.dialog.is_some()
+            || self.book_detail.dialog().is_some()
+            || self.library.modal_open()
+        {
+            return false;
+        }
+        let Some(model) = &self.startup.state else {
+            return false;
+        };
+        if self.startup.startup_phase != StartupPhase::Running
+            || model.busy
+            || model.quick_view.is_some()
+            || model.source_settings.is_some()
+            || model.pending_repository.is_some()
+        {
+            return false;
+        }
+        match id {
+            "file.sync_now" => {
+                !model.offline
+                    && model.cloud.as_ref().is_some_and(|c| {
+                        c.email.is_some()
+                            && !c.loading
+                            && c.sync_status != grimoire_core::SyncStatus::Syncing
+                    })
+            }
+            "app.check_updates" | "help.check_updates" => !model.offline,
+            _ => true,
         }
     }
     pub fn dispatch(&mut self, action: ShellAction) {
@@ -314,6 +412,7 @@ fn start(handle: AppHandle<State>) {
         .build()
         .expect("desktop runtime");
     let manager = SidecarManager::spawn();
+    lifecycle::watch(&runtime, &manager);
     let mut events = manager.subscribe();
     let initial = events.borrow_and_update().clone();
     let task = runtime.handle().clone();
@@ -391,6 +490,7 @@ pub fn desktop() -> App<State> {
     .on_open_url(views::extensions::open_url)
     .on_close(State::stop)
     .on_quit(State::stop);
+    let app = lifecycle::observe(app);
     let handle = app.handle();
     #[cfg(target_os = "macos")]
     let mut menu = None;
@@ -429,6 +529,43 @@ impl State {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn action_failure_survives_idle_and_unrelated_commands_until_dismissed() {
+        let mut s = State::default();
+        s.scene("en", false);
+        let mut snap = s.startup.clone();
+        for (busy, error) in [(true, None), (false, Some("import failed")), (false, None)] {
+            let m = Arc::make_mut(snap.state.as_mut().unwrap());
+            m.busy = busy;
+            m.error = error.map(String::from);
+            s.receive(snap.clone());
+        }
+        s.send(Command::ShowLibrary);
+        assert_eq!(s.failure.as_deref(), Some("import failed"));
+        s.dismiss_error();
+        assert!(s.failure.is_none());
+        s.rejected(None, "rejected".into());
+        assert!(s.error);
+        s.dismiss_error();
+        assert!(!s.error);
+    }
+
+    #[test]
+    fn menu_requires_available_window_and_online_engine_for_sync() {
+        let mut s = State::default();
+        assert!(!s.menu_enabled("file.import_book"));
+        assert!(s.menu_enabled("app.quit"));
+        s.scene("en", false);
+        assert!(s.menu_enabled("file.import_book"));
+        assert!(!s.menu_enabled("file.sync_now"));
+        Arc::make_mut(s.startup.state.as_mut().unwrap()).offline = true;
+        assert!(!s.menu_enabled("app.check_updates"));
+        Arc::make_mut(s.startup.state.as_mut().unwrap()).busy = true;
+        assert!(!s.menu_enabled("file.import_book"));
+        s.focused = false;
+        assert!(!s.menu_enabled("view.library"));
+    }
 
     #[test]
     fn sidebar_mirrors_and_navigates() {

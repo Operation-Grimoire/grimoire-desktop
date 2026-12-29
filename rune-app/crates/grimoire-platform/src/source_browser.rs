@@ -38,7 +38,27 @@ pub struct SourceBrowserResult {
     pub visited_origins: Vec<String>,
     pub user_agent: Option<String>,
     pub cookies: Vec<BrowserCookie>,
+    #[serde(default)]
+    pub removed: Vec<RemovedCookie>,
     pub cancelled: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct RemovedCookie {
+    pub name: String,
+    pub domain: String,
+    pub path: String,
+}
+
+pub fn supported() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        objc2::available!(macos = 14.0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        true
+    }
 }
 
 /// Wire format consumed by the sidecar's importBrowserCookies.
@@ -104,6 +124,43 @@ pub fn launch_source_browser(req: SourceBrowserRequest) -> Result<SourceBrowserR
     Ok(serde_json::from_slice(&output)?)
 }
 
+#[derive(Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyUpdates {
+    pub update_channel: Option<String>,
+    pub skipped_update_version: String,
+}
+
+/// Called on a blocking worker on upgrade, before the automatic update check.
+pub fn legacy_updates() -> Option<LegacyUpdates> {
+    #[cfg(not(target_os = "macos"))]
+    let dir = dirs::data_local_dir()?.join("io.grimoire.desktop");
+    #[cfg(target_os = "macos")]
+    let dir = dirs::home_dir()?.join("Library/WebKit/io.grimoire.desktop");
+    if !dir.is_dir() {
+        return None;
+    }
+    let exe = std::env::current_exe().ok()?.with_file_name(format!(
+        "grimoire-source-browser{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let mut command = Command::new(exe);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let output = command
+        .arg("--upgrade-preferences")
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    serde_json::from_slice(&output.stdout).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,7 +176,7 @@ mod tests {
         let response = json!({"final_url":"https://example.org/home", "visited_origins":["https://example.org"],
             "user_agent":"Test", "cookies":[{"name":"a", "value":"b", "domain":"example.org",
             "path":"/", "hostOnly":false, "httpOnly":true, "secure":true, "expires":null, "sameSite":null}],
-            "cancelled":false});
+            "removed":[], "cancelled":false});
         let res: SourceBrowserResult = serde_json::from_value(response.clone()).unwrap();
         assert_eq!(serde_json::to_value(res).unwrap(), response);
     }

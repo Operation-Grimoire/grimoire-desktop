@@ -40,7 +40,9 @@ const UI_SMALL: TextStyle = TextStyle::new(12.0, 500.0);
 /// Builds the whole reader screen: top bar, text, bottom bar, drawers.
 pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El {
     let m = (lens.get)(s);
-    let (vw, vh) = cx.window_size();
+    let (vw, vh) = rune::memo::layout_size("reader")
+        .filter(|size| size[0] > 0. && size[1] > 0.)
+        .map_or_else(|| cx.window_size(), |size| (size[0], size[1]));
     m.set_viewport(vw, vh);
     let theme = if m.follow_system {
         crate::theme::resolve_theme(m.reader_theme, m.palette, cx.system_dark(), m.amoled)
@@ -837,18 +839,24 @@ fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw
 fn bottom_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -> El {
     let place = m.place();
     let chapter = m.strings.chapter(m.info.number, m.info.total);
-    let label = match m.settings.mode {
-        ReadingMode::Paginated => {
-            format!(
-                "{chapter} · {}",
-                m.strings.page(m.page.get() + 1, m.page_count())
-            )
-        }
-        ReadingMode::Continuous if m.settings.show_chapter_percent => {
-            format!("{chapter} · {}", m.strings.percent(m.percent()))
-        }
-        _ => chapter,
-    };
+    let mut parts = vec![chapter];
+    if m.settings.mode == ReadingMode::Paginated {
+        parts.push(m.strings.page(m.page.get() + 1, m.page_count()));
+    }
+    if m.settings.show_chapter_percent {
+        parts.push(m.strings.percent(m.percent()));
+    }
+    if m.settings.show_book_percent && m.info.total > 0 {
+        let percent = ((m.info.number.saturating_sub(1) as f64 * 100. + f64::from(m.percent()))
+            / m.info.total as f64)
+            .round();
+        parts.push(
+            m.strings
+                .book_progress
+                .replace("{percent}", &percent.to_string()),
+        );
+    }
+    let label = parts.join(" · ");
     let prev = bar_button(
         "bar-prev",
         &m.strings.previous_chapter,

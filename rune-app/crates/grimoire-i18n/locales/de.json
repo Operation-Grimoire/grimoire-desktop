@@ -62,7 +62,7 @@
   "nav.collapseSidebar": "Seitenleiste einklappen",
   "nav.expandSidebar": "Seitenleiste ausklappen",
   "nav.incognitoOffTooltip": "Lese- & Entdecken-Verlauf pausieren",
-  "nav.incognitoOnTooltip": "In dieser Sitzung wird kein Verlauf gespeichert",
+  "nav.incognitoOnTooltip": "Nichts, was du liest, wird gespeichert oder synchronisiert.",
   "nav.offlineTitle": "Offline-Modus. Klicke, um online zu gehen",
   "nav.offline": "Offline",
   "nav.updating": "Aktualisierung läuft",
@@ -1523,5 +1523,6 @@
   "reader.rightToLeft": "Rechts nach links",
   "reader.readingMode": "Lesemodus",
   "reader.scroll": "Scrollen",
-  "reader.pages": "Seiten"
+  "reader.pages": "Seiten",
+  "browser.requiresMac14": "Anmeldung und Überprüfung im Browser erfordern macOS 14 oder neuer."
 }

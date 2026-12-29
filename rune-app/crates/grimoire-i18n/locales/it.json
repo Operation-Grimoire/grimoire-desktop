@@ -64,7 +64,7 @@
   "nav.collapseSidebar": "Comprimi barra laterale",
   "nav.expandSidebar": "Espandi barra laterale",
   "nav.incognitoOffTooltip": "Sospendi la cronologia di lettura ed esplorazione",
-  "nav.incognitoOnTooltip": "Cronologia non registrata in questa sessione",
+  "nav.incognitoOnTooltip": "Nulla di ciò che leggi viene salvato o sincronizzato.",
   "nav.offlineTitle": "Modalità offline. Fai clic per tornare online",
   "nav.offline": "Offline",
   "nav.updating": "Aggiornamento in corso",
@@ -1545,5 +1545,6 @@
   "reader.rightToLeft": "Da destra a sinistra",
   "reader.readingMode": "Modalità di lettura",
   "reader.scroll": "Scorrimento",
-  "reader.pages": "Pagine"
+  "reader.pages": "Pagine",
+  "browser.requiresMac14": "Accesso e verifica nel browser richiedono macOS 14 o successivo."
 }

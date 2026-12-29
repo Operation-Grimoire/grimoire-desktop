@@ -23,6 +23,7 @@ use std::{
 pub struct Settings {
     pub prefs: DesktopPreferences,
     pub(crate) offer: Option<grimoire_platform::updater::Update>,
+    importing_updates: bool,
     checked: Option<(u64, &'static str)>,
     check_id: u64,
     font: Option<Vec<u8>>,
@@ -31,11 +32,34 @@ pub struct Settings {
     loaded_generation: Option<u64>,
     user_agent: TextEdit,
     github: GithubStatus,
+    privacy: Option<Privacy>,
+    cloud_key: TextEdit,
+    has_cloud_key: bool,
+    provider_busy: bool,
+    provider_state: Option<&'static str>,
+    cloud_voices: Vec<(String, String)>,
+    biometric: Option<bool>,
+    biometric_pin: Option<bool>,
+    saving_privacy: bool,
     github_request: u64,
     storage: Option<Storage>,
     pub(super) voices: Vec<String>,
     voices_generation: Option<u64>,
     pub(crate) languages_open: bool,
+}
+
+fn inherit_updates(
+    p: &mut DesktopPreferences,
+    old: grimoire_platform::source_browser::LegacyUpdates,
+) {
+    if p.update_channel.is_none() {
+        p.update_channel = old
+            .update_channel
+            .filter(|v| matches!(v.as_str(), "stable" | "alpha" | "beta"));
+    }
+    if p.skipped_version.is_empty() && semver::Version::parse(&old.skipped_update_version).is_ok() {
+        p.skipped_version = old.skipped_update_version;
+    }
 }
 
 pub(crate) fn receive(s: &mut State) {
@@ -52,16 +76,38 @@ pub(crate) fn receive(s: &mut State) {
         }
         s.settings = Settings {
             user_agent: TextEdit::new(&prefs.user_agent),
+            cloud_key: TextEdit::new("").secure(),
             directory: Some(dir.clone()),
             prefs,
             ..Default::default()
         };
+        if !dir.join("desktop-preferences.json").exists()
+            && s.engine.is_some()
+            && std::env::var_os("GRIMOIRE_DATA_DIR").is_none()
+        {
+            s.settings.importing_updates = true;
+            s.background(
+                async {
+                    tokio::task::spawn_blocking(grimoire_platform::source_browser::legacy_updates)
+                        .await
+                        .unwrap_or_default()
+                },
+                |s, old| {
+                    s.settings.importing_updates = false;
+                    if let Some(old) = old {
+                        save(s, |prefs| inherit_updates(prefs, old));
+                    }
+                    receive(s);
+                },
+            );
+        }
         if s.settings.prefs.custom_font.is_some() {
             load_font(s, dir.join("reader.font"), false);
         }
     }
     let channel = channel(s);
     if s.engine.is_some()
+        && !s.settings.importing_updates
         && s.settings.checked != Some((s.startup.generation, channel))
         && s.startup.state.as_ref().is_some_and(|m| !m.offline)
     {
@@ -80,6 +126,15 @@ pub(crate) fn receive(s: &mut State) {
             |s, voices| s.settings.voices = voices,
         );
     }
+    if let Some(m) = &s.startup.state
+        && s.settings.biometric_pin != Some(m.hidden_shelf_pin_configured)
+    {
+        s.settings.biometric_pin = Some(m.hidden_shelf_pin_configured);
+        s.settings.biometric = None;
+        if m.hidden_shelf_pin_configured {
+            biometric(s, None);
+        }
+    }
     // A search can land directly on these rows without a tab click. Defer
     // the directory walk until Settings opens.
     if !matches!(s.route, Route::Settings(_))
@@ -88,6 +143,10 @@ pub(crate) fn receive(s: &mut State) {
         return;
     }
     s.settings.loaded_generation = Some(s.startup.generation);
+    if s.settings.prefs.cloud_speech {
+        provider(s, "elevenLabsStatus");
+    }
+    privacy_query(s, "privacyStatus", serde_json::json!({}));
     github(s, "githubStatus");
     refresh_storage(s);
 }
@@ -1145,6 +1204,17 @@ pub(super) fn welcome_appearance(s: &State, m: &ReaderState, t: &Theme) -> El {
     col().w_full().children(rows.list)
 }
 
+/// The engine merges these keys with its latest state, including explicit nulls.
+pub(super) fn changes<T: serde::Serialize>(old: &T, next: &T) -> serde_json::Value {
+    let before = serde_json::json!(old);
+    let mut after = serde_json::json!(next);
+    after
+        .as_object_mut()
+        .expect("settings object")
+        .retain(|key, value| key != "nextAt" && before.get(key) != Some(value));
+    after
+}
+
 fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
     let d = &m.reader_settings;
     // Resolve the rest of the preferences at the time of the event.
@@ -1152,7 +1222,10 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         if let Some(m) = &s.startup.state {
             let mut settings = m.reader_settings.clone();
             patch(&mut settings);
-            s.send(Command::SetReaderSettings(settings));
+            s.send(Command::SetReaderSettings(changes(
+                &m.reader_settings,
+                &settings,
+            )));
         }
     }
     r.choices(
@@ -1256,9 +1329,6 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         p.paginated,
         |s, v| save(s, |p| p.paginated = v),
     );
-    r.switch("Keep screen on", "", p.keep_screen_on, |s| {
-        save(s, |p| p.keep_screen_on = !p.keep_screen_on)
-    });
     r.switch("Hide reader controls", "", p.hide_chrome, |s| {
         save(s, |p| p.hide_chrome = !p.hide_chrome)
     });
@@ -1301,15 +1371,163 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         |s| update(s, |d| d.hide_inline_images = !d.hide_inline_images),
     );
     r.switch(
-        "settings.shimmer",
-        "settings.shimmerHint",
-        d.grimoire_easter_egg,
-        |s| update(s, |d| d.grimoire_easter_egg = !d.grimoire_easter_egg),
+        "reader.showChapterPercent",
+        "",
+        d.show_chapter_percent,
+        |s| update(s, |d| d.show_chapter_percent = !d.show_chapter_percent),
     );
+    r.switch("reader.showBookPercent", "", d.show_book_percent, |s| {
+        update(s, |d| d.show_book_percent = !d.show_book_percent)
+    });
 }
 
+fn provider(s: &mut State, method: &'static str) {
+    if s.settings.provider_busy {
+        return;
+    }
+    let Some(rpc) = s.rpc() else {
+        return;
+    };
+    let params = if method == "elevenLabsSet" {
+        let input = std::mem::replace(&mut s.settings.cloud_key, TextEdit::new("").secure());
+        serde_json::json!({"key":input.text.trim()})
+    } else {
+        serde_json::json!({})
+    };
+    s.settings.provider_busy = true;
+    s.settings.provider_state = None;
+    s.background(
+        async move { rpc.query::<serde_json::Value>(method, params).await },
+        move |s, result| {
+            s.settings.provider_busy = false;
+            let Ok(value) = result else {
+                s.settings.provider_state = Some("readAloud.request");
+                return;
+            };
+            if value.get("error").is_some() {
+                s.settings.provider_state = Some(super::speech::provider_error(&value));
+                return;
+            }
+            if let Some(has) = value["hasElevenLabsApiKey"].as_bool() {
+                s.settings.has_cloud_key = has;
+                if !has || method == "elevenLabsSet" {
+                    s.settings.cloud_voices.clear();
+                    save(s, |p| p.cloud_voice = None);
+                }
+                if method == "elevenLabsSet" {
+                    provider(s, "elevenLabsTest");
+                }
+            }
+            if let Some(voices) = value["voices"].as_array() {
+                s.settings.cloud_voices = voices
+                    .iter()
+                    .filter_map(|voice| {
+                        Some((
+                            voice["voiceURI"].as_str()?.to_owned(),
+                            voice["name"].as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect();
+                s.settings.provider_state = Some(if s.settings.cloud_voices.is_empty() {
+                    "readAloud.emptyAccount"
+                } else {
+                    "readAloud.verified"
+                });
+            }
+        },
+    );
+}
 fn read_aloud(r: &mut Rows, settings: &Settings) {
     let p = &settings.prefs;
+    r.switch(
+        "readAloud.engine",
+        "readAloud.cloudSummary",
+        p.cloud_speech,
+        |s| {
+            save(s, |p| p.cloud_speech = !p.cloud_speech);
+            if s.settings.prefs.cloud_speech {
+                provider(s, "elevenLabsStatus");
+            } else {
+                s.settings.cloud_key = TextEdit::new("").secure();
+            }
+        },
+    );
+    if p.cloud_speech {
+        let mut buttons = row().gap(8.).flex_wrap().child(
+            ActionButton::Primary
+                .build(r.c, r.i.t("common.save"), |s: &mut State| {
+                    provider(s, "elevenLabsSet")
+                })
+                .disabled(settings.provider_busy || settings.cloud_key.text.trim().is_empty()),
+        );
+        if settings.has_cloud_key {
+            for (method, key) in [
+                ("elevenLabsTest", "readAloud.test"),
+                ("elevenLabsClear", "common.clear"),
+            ] {
+                buttons = buttons.child(
+                    ActionButton::Secondary
+                        .build(r.c, r.i.t(key), move |s: &mut State| provider(s, method))
+                        .disabled(settings.provider_busy),
+                );
+            }
+        }
+        let mut body = col()
+            .gap(8.)
+            .child(
+                text_input(&settings.cloud_key, BODY)
+                    .single_line()
+                    .secure()
+                    .key("cloud-voice-key")
+                    .on_edit(|s: &mut State| &mut s.settings.cloud_key)
+                    .color(r.c.text_primary)
+                    .fill(r.c.bg_surface)
+                    .w_full()
+                    .padding(10.)
+                    .radius(6.)
+                    .label(r.i.t("readAloud.apiKey")),
+            )
+            .child(buttons);
+        if let Some(key) = settings.provider_state {
+            body = body.child(text(r.i.t(key)).color(r.c.text_secondary).wrap());
+        }
+        r.group("readAloud.apiKey", "ElevenLabs", body);
+        let models = [
+            ("eleven_multilingual_v2", "Multilingual v2"),
+            ("eleven_flash_v2_5", "Flash v2.5"),
+            ("eleven_turbo_v2_5", "Turbo v2.5"),
+        ];
+        let selected = models
+            .iter()
+            .find(|(id, _)| Some(*id) == p.cloud_model.as_deref())
+            .unwrap_or(&models[0])
+            .0;
+        r.choices("readAloud.model", &models, selected, |s, id| {
+            save(s, |p| p.cloud_model = Some(id.to_owned()))
+        });
+        let mut voices = row().flex_wrap().gap(6.);
+        for (id, name) in &settings.cloud_voices {
+            let value = id.clone();
+            voices = voices.child(choice(
+                r.c,
+                id,
+                name.clone(),
+                p.cloud_voice.as_ref() == Some(id),
+                move |s| save(s, |p| p.cloud_voice = Some(value.clone())),
+            ));
+        }
+        if settings.cloud_voices.is_empty() {
+            let label = p.cloud_voice.clone().unwrap_or_else(|| {
+                r.i.t(if settings.has_cloud_key {
+                    "readAloud.test"
+                } else {
+                    "readAloud.missing"
+                })
+            });
+            voices = text(label).w_full().color(r.c.text_secondary).wrap();
+        }
+        r.group("readAloud.voice", "", voices);
+    }
     let mut list = row().w_full().flex_wrap().gap(5.).child(choice(
         r.c,
         "default",
@@ -1334,31 +1552,38 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
         "readAloud.speed",
         format!("{:.1}×", speed as f32 / 10.),
         speed,
-        5..=30,
+        if p.cloud_speech { 7..=12 } else { 5..=30 },
         1,
         |s, v| save(s, |p| p.rate = Some(v)),
     );
     #[cfg(not(target_os = "macos"))]
-    r.step(
-        "readAloud.pitch",
-        format!("{:.1}", pitch as f32 / 10.),
-        pitch,
-        1..=20,
-        1,
-        |s, v| save(s, |p| p.pitch = Some(v)),
-    );
+    if !p.cloud_speech {
+        r.step(
+            "readAloud.pitch",
+            format!("{:.1}", pitch as f32 / 10.),
+            pitch,
+            1..=20,
+            1,
+            |s, v| save(s, |p| p.pitch = Some(v)),
+        );
+    }
     r.switch("readAloud.autoAdvance", "", p.auto_advance, |s| {
         save(s, |p| p.auto_advance = !p.auto_advance)
     });
-    r.group("readAloud.voice", &settings.voices.join(" "), list);
+    if !p.cloud_speech {
+        r.group("readAloud.voice", &settings.voices.join(" "), list);
+    }
 }
 
-fn library(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
+fn library(r: &mut Rows, m: &ReaderState) {
     fn update(s: &mut State, patch: impl FnOnce(&mut grimoire_core::LibraryUpdateSettings)) {
         if let Some(m) = &s.startup.state {
             let mut settings = m.library_update_settings.clone();
             patch(&mut settings);
-            s.send(Command::SetLibraryUpdateSettings(settings));
+            s.send(Command::SetLibraryUpdateSettings(changes(
+                &m.library_update_settings,
+                &settings,
+            )));
         }
     }
     let l = &m.library_update_settings;
@@ -1403,49 +1628,12 @@ fn library(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
     r.switch("settings.skipCompleted", "", l.skip_completed, |s| {
         update(s, |l| l.skip_completed = !l.skip_completed)
     });
-    r.switch("Skip unread novels", "", p.skip_unread, |s| {
-        save(s, |p| p.skip_unread = !p.skip_unread)
-    });
-    r.switch("Skip started novels", "", p.skip_started, |s| {
-        save(s, |p| p.skip_started = !p.skip_started)
-    });
     r.choices(
         "settings.parallelChecks",
         &[(1, "1"), (2, "2"), (4, "4"), (6, "6"), (8, "8")],
         l.concurrency,
         |s, v| update(s, |l| l.concurrency = v),
     );
-    let mut categories = row().w_full().flex_wrap().gap(6.).child(choice(
-        r.c,
-        "all",
-        "All categories".into(),
-        p.update_categories.is_empty(),
-        |s| save(s, |p| p.update_categories.clear()),
-    ));
-    for category in m
-        .categories
-        .iter()
-        .filter(|c| !c.is_hidden || m.hidden_shelves_unlocked)
-    {
-        let id = category.id;
-        let selected = p.update_categories.contains(&id);
-        categories = categories.child(choice(
-            r.c,
-            &format!("category-{id}"),
-            category.name.clone(),
-            selected,
-            move |s| {
-                save(s, |p| {
-                    if selected {
-                        p.update_categories.retain(|k| *k != id)
-                    } else {
-                        p.update_categories.push(id)
-                    }
-                })
-            },
-        ));
-    }
-    r.group("Global update categories", "", categories);
     if let Some(last) = &m.last_library_update {
         r.setting("settings.lastUpdate", &timestamp(last.finished_at), el());
     }
@@ -1481,7 +1669,7 @@ pub(crate) fn choose_file(s: &mut State, _: &mut Tx, action: FileAction) {
             let mut settings = m.auto_backup.clone();
             settings.enabled |= settings.folder.is_empty();
             settings.folder = path;
-            Command::SetAutoBackupSettings(settings)
+            Command::SetAutoBackupSettings(changes(&m.auto_backup, &settings))
         }
     };
     s.send(cmd);
@@ -1549,7 +1737,7 @@ fn backup(r: &mut Rows, m: &ReaderState) {
                         return choose_file(s, tx, FileAction::Folder);
                     }
                     b.enabled = !b.enabled;
-                    s.send(Command::SetAutoBackupSettings(b));
+                    s.send(Command::SetAutoBackupSettings(changes(&m.auto_backup, &b)));
                 }
             },
         ),
@@ -1575,7 +1763,7 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             if let Some(m) = &s.startup.state {
                 let mut b = m.auto_backup.clone();
                 b.interval_hours = v;
-                s.send(Command::SetAutoBackupSettings(b))
+                s.send(Command::SetAutoBackupSettings(changes(&m.auto_backup, &b)))
             }
         },
     );
@@ -1598,7 +1786,161 @@ fn backup(r: &mut Rows, m: &ReaderState) {
     );
 }
 
-fn privacy(r: &mut Rows, m: &ReaderState) {
+#[derive(serde::Deserialize)]
+struct Privacy {
+    configured: bool,
+    crashes: bool,
+    analytics: bool,
+    reports: Vec<String>,
+}
+
+fn privacy_query(s: &mut State, method: &'static str, params: serde_json::Value) {
+    let Some(rpc) = s.rpc() else {
+        return;
+    };
+    if s.settings.saving_privacy {
+        return;
+    }
+    s.settings.saving_privacy = true;
+    s.background(
+        async move { rpc.query::<Privacy>(method, params).await },
+        |s, result| {
+            s.settings.saving_privacy = false;
+            match result {
+                Ok(p) => s.settings.privacy = Some(p),
+                Err(e) => s.failure = Some(e),
+            }
+        },
+    );
+}
+fn biometric(s: &mut State, enabled: Option<bool>) {
+    let Some(rpc) = s.rpc() else {
+        return;
+    };
+    let window = crate::verification::window();
+    s.background(
+        async move {
+            if !crate::verification::verify(window, None).await {
+                return None;
+            }
+            Some(
+                rpc.query::<bool>(
+                    if enabled.is_some() {
+                        "biometricSet"
+                    } else {
+                        "biometricStatus"
+                    },
+                    serde_json::json!({"enabled":enabled}),
+                )
+                .await,
+            )
+        },
+        |s, result| match result {
+            Some(Ok(on)) => s.settings.biometric = Some(on),
+            Some(Err(e)) => s.failure = Some(e),
+            None => s.settings.biometric = None,
+        },
+    );
+}
+pub(super) fn biometric_button(s: &State, c: &Colors) -> Option<El> {
+    if s.settings.biometric != Some(true) {
+        return None;
+    }
+    Some(
+        ActionButton::Secondary.build(c, s.i18n.t("hidden.biometric"), |s: &mut State| {
+            let Some(rpc) = s.rpc() else {
+                return;
+            };
+            let reason = s.i18n.t("hidden.unlock");
+            let window = crate::verification::window();
+            s.background(
+                async move {
+                    let challenge = rpc.query::<String>("shelfChallenge", ()).await.ok()?;
+                    if !crate::verification::verify(window, Some(reason)).await {
+                        return None;
+                    }
+                    rpc.query::<()>(
+                        "verifiedShelfUnlock",
+                        serde_json::json!({"challenge":challenge}),
+                    )
+                    .await
+                    .ok()
+                },
+                |s, ok| {
+                    if ok.is_none() {
+                        s.failure = Some(s.i18n.t("hidden.biometricFallback"));
+                    }
+                },
+            );
+        }),
+    )
+}
+
+fn privacy(r: &mut Rows, m: &ReaderState, s: &State) {
+    let settings = &s.settings;
+    if let Some(p) = &settings.privacy {
+        if p.configured {
+            for (field, value, key, hint) in [
+                (
+                    "crashes",
+                    p.crashes,
+                    "privacy.crashes",
+                    "privacy.crashesHint",
+                ),
+                (
+                    "analytics",
+                    p.analytics,
+                    "privacy.analytics",
+                    "privacy.analyticsHint",
+                ),
+            ] {
+                r.switch(key, hint, value, move |s| {
+                    privacy_query(
+                        s,
+                        "privacySet",
+                        serde_json::json!({"field":field,"enabled":!value}),
+                    )
+                });
+            }
+        }
+        if !p.reports.is_empty() {
+            r.setting(
+                "privacy.reports",
+                &p.reports.len().to_string(),
+                ActionButton::Secondary
+                    .build(r.c, r.i.t("common.clear"), |s: &mut State| {
+                        privacy_query(s, "clearReports", serde_json::json!({}))
+                    })
+                    .disabled(settings.saving_privacy),
+            );
+            for report in p.reports.iter().rev() {
+                r.group(
+                    "privacy.reports",
+                    "",
+                    text(report.clone())
+                        .font(META)
+                        .color(r.c.text_secondary)
+                        .wrap(),
+                );
+            }
+        }
+    }
+    if let Some(on) = settings.biometric
+        && m.hidden_shelf_pin_configured
+    {
+        r.setting(
+            "hidden.biometric",
+            if !on && !m.hidden_shelves_unlocked {
+                "hidden.biometricLockedHint"
+            } else {
+                ""
+            },
+            switch(r.c, r.i.t("hidden.biometric"), on, move |s: &mut State| {
+                biometric(s, Some(!on))
+            })
+            .disabled(!on && !m.hidden_shelves_unlocked),
+        );
+    }
     let c = r.c;
     let i = r.i;
     let enabled = m.history_recording;
@@ -1608,9 +1950,6 @@ fn privacy(r: &mut Rows, m: &ReaderState) {
         !enabled,
         move |s| s.send(Command::SetHistoryRecording { enabled: !enabled }),
     );
-    r.switch("Record reading history", "", enabled, move |s| {
-        s.send(Command::SetHistoryRecording { enabled: !enabled })
-    });
     let mut actions = row().w_full().flex_wrap().gap(8.);
     let modes: &[(Pin, &str)] = if !m.hidden_shelf_pin_configured {
         &[(Pin::Create, "hidden.setPinAndUnlock")]
@@ -1631,6 +1970,12 @@ fn privacy(r: &mut Rows, m: &ReaderState) {
                 .key(key)
                 .disabled(m.busy),
         );
+    }
+    if m.hidden_shelf_pin_configured
+        && !m.hidden_shelves_unlocked
+        && let Some(button) = biometric_button(s, c)
+    {
+        actions = actions.child(button);
     }
     if m.hidden_shelves_unlocked {
         actions = actions.child(
@@ -1715,6 +2060,11 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
                     && (offline || matches!(g.status.as_str(), "" | "loading" | "disabled")),
             ),
     );
+    if g.status == "connected"
+        && let Some(quota) = &g.quota
+    {
+        r.setting("github.hint", quota, el());
+    }
     if g.status == "waiting"
         && let Some(code) = g.user_code.clone()
     {
@@ -1751,7 +2101,6 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
 fn network(r: &mut Rows, s: &State, m: &ReaderState) {
     let i = r.i;
     let c = r.c;
-    let p = &s.settings.prefs;
     let offline = m.offline;
     r.switch(
         "settings.offlineMode",
@@ -1793,27 +2142,29 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
                 .disabled(true),
         );
     }
-    r.group("User-Agent","",col().gap(8.).child(text("Custom network preferences are saved locally. This engine uses its own network defaults.").font(META).color(c.text_secondary).wrap())
-        .child(text_input(&s.settings.user_agent,BODY).key("user-agent").single_line().on_edit(|s:&mut State|&mut s.settings.user_agent)
-            .color(c.text_primary).fill(c.bg_surface).w_full().padding(10.).radius(6.).label("User-Agent"))
-        .child(ActionButton::Secondary.build(c,i.t("common.save"),|s:&mut State|{
-            let agent=s.settings.user_agent.text.trim().to_owned();
-            save(s,|p|p.user_agent=agent);
-        })));
-    r.switch("DNS over HTTPS (DoH)", "", p.doh, |s| {
-        save(s, |p| p.doh = !p.doh)
-    });
-    r.switch("Use system proxy", "", p.system_proxy, |s| {
-        save(s, |p| p.system_proxy = !p.system_proxy)
-    });
-    let timeout = p.timeout_seconds.unwrap_or(30);
-    r.step(
-        "Request timeout",
-        format!("{timeout} s"),
-        timeout,
-        5..=120,
-        5,
-        |s, v| save(s, |p| p.timeout_seconds = Some(v)),
+    r.group(
+        "User-Agent",
+        "",
+        col()
+            .gap(8.)
+            .child(
+                text_input(&s.settings.user_agent, BODY)
+                    .key("user-agent")
+                    .single_line()
+                    .on_edit(|s: &mut State| &mut s.settings.user_agent)
+                    .color(c.text_primary)
+                    .fill(c.bg_surface)
+                    .w_full()
+                    .padding(10.)
+                    .radius(6.)
+                    .label("User-Agent"),
+            )
+            .child(
+                ActionButton::Secondary.build(c, i.t("common.save"), |s: &mut State| {
+                    let agent = s.settings.user_agent.text.trim().to_owned();
+                    save(s, |p| p.user_agent = agent);
+                }),
+            ),
     );
 }
 
@@ -2005,7 +2356,7 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
     let (channel, label) = channels
         .iter()
         .copied()
-        .find(|v| Some(v.0) == p.update_channel.as_deref())
+        .find(|v| v.0 == effective_channel(p.update_channel.as_deref(), grimoire_core::APP_VERSION))
         .unwrap_or(channels[2]);
     r.choices("settings.updateChannel", &channels, channel, |s, v| {
         save(s, |p| p.update_channel = Some(v.into()));
@@ -2103,10 +2454,25 @@ pub(super) fn register_font(s: &mut State, tx: &mut Tx) {
 }
 
 fn channel(s: &State) -> &'static str {
-    match s.settings.prefs.update_channel.as_deref() {
+    effective_channel(
+        s.settings.prefs.update_channel.as_deref(),
+        grimoire_core::APP_VERSION,
+    )
+}
+fn effective_channel(choice: Option<&str>, version: &str) -> &'static str {
+    match choice {
         Some("stable") => "stable",
         Some("beta") => "beta",
-        _ => "alpha",
+        Some("alpha") => "alpha",
+        _ => match semver::Version::parse(version)
+            .ok()
+            .as_ref()
+            .map(|v| v.pre.as_str().split('.').next().unwrap_or_default())
+        {
+            Some("") => "stable",
+            Some("rc" | "beta") => "beta",
+            _ => "alpha",
+        },
     }
 }
 
@@ -2132,7 +2498,11 @@ fn check_updates(s: &mut State, name: &'static str, manual: bool) {
         _ => Channel::Alpha,
     };
     let current = Version::parse(grimoire_core::APP_VERSION).expect("Cargo version");
-    let skip = Version::parse(&s.settings.prefs.skipped_version).ok();
+    let skip = if manual {
+        None
+    } else {
+        Version::parse(&s.settings.prefs.skipped_version).ok()
+    };
     s.settings.checked = Some((s.startup.generation, name));
     s.settings.check_id += 1;
     let id = s.settings.check_id;
@@ -2205,9 +2575,9 @@ fn populate(r: &mut Rows, tab: Tab, s: &State, m: &ReaderState) {
         Tab::Appearance => appearance(r, s, m, false),
         Tab::Reader => reader(r, m, p),
         Tab::ReadAloud => read_aloud(r, &s.settings),
-        Tab::Library => library(r, m, p),
+        Tab::Library => library(r, m),
         Tab::Backup => backup(r, m),
-        Tab::Privacy => privacy(r, m),
+        Tab::Privacy => privacy(r, m, s),
         Tab::Github => github_view(r, &s.settings.github, m.offline),
         Tab::Network => network(r, s, m),
         Tab::Storage => storage(r, s),
@@ -2247,6 +2617,17 @@ fn scene(s: &mut State, tab: Tab, paused: bool, locale: &str) {
         ..Default::default()
     });
 }
+#[cfg(test)]
+pub(super) fn hardening_scene(s: &mut State, tab: Tab, locale: &str) {
+    scene(s, tab, true, locale);
+    s.settings.prefs.cloud_speech = true;
+    s.settings.privacy = Some(Privacy {
+        configured: true,
+        analytics: false,
+        crashes: false,
+        reports: vec![],
+    });
+}
 pub(crate) fn paused_scene(s: &mut State) {
     scene(s, Tab::Account, true, "en")
 }
@@ -2265,6 +2646,61 @@ pub(crate) fn arabic_scene(s: &mut State) {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn update_channel_tracks_build_unless_explicit() {
+        let old = || {
+            serde_json::from_value(
+                serde_json::json!({"updateChannel":"beta","skippedUpdateVersion":"0.1.0-beta.7"}),
+            )
+            .unwrap()
+        };
+        let mut prefs = DesktopPreferences::default();
+        inherit_updates(&mut prefs, old());
+        assert_eq!(prefs.update_channel.as_deref(), Some("beta"));
+        assert_eq!(prefs.skipped_version, "0.1.0-beta.7");
+        prefs.update_channel = Some("stable".into());
+        inherit_updates(&mut prefs, old());
+        assert_eq!(prefs.update_channel.as_deref(), Some("stable"));
+        for (version, channel) in [
+            ("1.0.0", "stable"),
+            ("1.0.0-beta.5", "beta"),
+            ("1.0.0-rc.1", "beta"),
+            ("1.0.0-alpha.4", "alpha"),
+        ] {
+            assert_eq!(effective_channel(None, version), channel);
+            assert_eq!(effective_channel(Some("alpha"), version), "alpha");
+        }
+    }
+    #[test]
+    fn patches_do_not_replay_an_unrelated_edit() {
+        let base = grimoire_core::DesktopReaderSettings::default();
+        let mut a = base.clone();
+        let mut b = base.clone();
+        a.font_size = 28;
+        b.line_height_times10 = 18;
+        assert_eq!(changes(&base, &a), serde_json::json!({"fontSize":28}));
+        assert_eq!(
+            changes(&base, &b),
+            serde_json::json!({"lineHeightTimes10":18})
+        );
+    }
+    #[test]
+    fn quota_is_optional_and_source_entitlement_does_not_require_a_limit() {
+        for limit in [None, Some(0)] {
+            assert!(auto_visible(&BookLockerState {
+                limit_bytes: limit,
+                source_book_files: Some(true),
+                ..Default::default()
+            }));
+        }
+        for quota in [None, Some("1 / 10")] {
+            let g: GithubStatus =
+                serde_json::from_value(serde_json::json!({"status":"connected","quota":quota}))
+                    .unwrap();
+            assert_eq!(g.quota.as_deref(), quota);
+        }
+    }
 
     #[test]
     fn automatic_upload_search_uses_visible_rows_even_after_entitlement_loss() {

@@ -62,7 +62,7 @@
   "nav.collapseSidebar": "साइडबार छोटा करें",
   "nav.expandSidebar": "साइडबार बड़ा करें",
   "nav.incognitoOffTooltip": "पढ़ने और ब्राउज़िंग का इतिहास रोकें",
-  "nav.incognitoOnTooltip": "इस सत्र में इतिहास सेव नहीं हो रहा",
+  "nav.incognitoOnTooltip": "आप जो भी पढ़ते हैं, वह न सेव होता है और न ही सिंक होता है।",
   "nav.offlineTitle": "ऑफ़लाइन मोड। ऑनलाइन होने के लिए क्लिक करें",
   "nav.offline": "ऑफ़लाइन",
   "nav.updating": "अपडेट हो रहा है",
@@ -1523,5 +1523,6 @@
   "reader.rightToLeft": "दाएँ से बाएँ",
   "reader.readingMode": "पठन मोड",
   "reader.scroll": "स्क्रॉल",
-  "reader.pages": "पृष्ठ"
+  "reader.pages": "पृष्ठ",
+  "browser.requiresMac14": "ब्राउज़र में साइन इन और सत्यापन के लिए macOS 14 या नया संस्करण चाहिए।"
 }

@@ -78,7 +78,7 @@
   "nav.collapseSidebar": "طي الشريط الجانبي",
   "nav.expandSidebar": "توسيع الشريط الجانبي",
   "nav.incognitoOffTooltip": "إيقاف سجل القراءة والتصفّح مؤقتًا",
-  "nav.incognitoOnTooltip": "لا يُسجَّل السجل في هذه الجلسة",
+  "nav.incognitoOnTooltip": "لا يُحفظ أو يُزامَن أي شيء تقرؤه.",
   "nav.offlineTitle": "وضع عدم الاتصال. انقر للاتصال بالإنترنت",
   "nav.offline": "غير متصل",
   "nav.updating": "جارٍ التحديث",
@@ -1703,5 +1703,6 @@
   "reader.rightToLeft": "من اليمين إلى اليسار",
   "reader.readingMode": "وضع القراءة",
   "reader.scroll": "تمرير",
-  "reader.pages": "صفحات"
+  "reader.pages": "صفحات",
+  "browser.requiresMac14": "يتطلب تسجيل الدخول والتحقق عبر المتصفح macOS 14 أو أحدث."
 }

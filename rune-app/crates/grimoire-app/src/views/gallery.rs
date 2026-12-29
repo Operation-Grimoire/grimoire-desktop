@@ -2,12 +2,113 @@
 use super::*;
 use std::fs;
 
+fn alert_scene(s: &mut State, locale: &str) {
+    book_detail::scene_remote(s);
+    s.i18n.set_locale(locale);
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.cloud = None;
+    m.sources[0].epub = Some(false);
+    m.book.as_mut().unwrap().alerts.notify = true;
+}
+
+fn offer(s: &mut State, ar: bool) {
+    reader::scene(s, ar);
+    s.reader.model.settings.show_book_percent = true;
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.history_recording = false;
+    m.place_offer = Some(grimoire_core::PlaceOffer::Further {
+        fraction: 0.65,
+        percent: 65.,
+    });
+    m.browser_challenge = Some(grimoire_core::BrowserChallenge {
+        site: "example.org".into(),
+        url: "https://example.org/".into(),
+        retryable: true,
+        error: None,
+    });
+}
+fn quick(s: &mut State, locale: &str) {
+    browse::scene(s, locale);
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.quick_view = Some(grimoire_core::QuickView {
+        source_name: "Harbour Reads".into(),
+        novel: grimoire_core::Novel {
+            title: "The Lantern Road".into(),
+            ..Default::default()
+        },
+        chapter_count: Some(42),
+        ..Default::default()
+    });
+}
+fn series(s: &mut State, locale: &str) {
+    s.scene(locale, false);
+    s.settings.prefs.show_novel_updates = true;
+    s.route = Route::NovelUpdates;
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.view = ViewName::NovelUpdates;
+    m.novel_updates = Some(grimoire_core::NovelUpdatesState {
+        series: Some(grimoire_core::SeriesPanel {
+            series: Some(grimoire_core::NuSeries {
+                title: "The Lantern Road".into(),
+                genres: vec!["Adventure".into()],
+                rating: Some(4.5),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+}
+
 #[test]
 fn integrated_gallery() {
     let root = std::env::temp_dir().join("rune-integrated-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
-    let scenes: [Scene; 15] = [
+    let scenes: [Scene; 33] = [
+        ("18-alerts-en", false, 1280, |s| alert_scene(s, "en")),
+        ("18-alerts-ar", true, 960, |s| alert_scene(s, "ar")),
+        (
+            "19-delete-en",
+            false,
+            1280,
+            book_detail::scene_delete_warning,
+        ),
+        ("19-delete-ar", true, 960, |s| {
+            book_detail::scene_delete_warning(s);
+            s.i18n.set_locale("ar");
+        }),
+        ("10-categories-en", false, 1280, |s| {
+            library::editor_scene(s, false)
+        }),
+        ("10-categories-ar", true, 960, |s| {
+            library::editor_scene(s, true)
+        }),
+        ("11-offer-en", false, 1280, |s| offer(s, false)),
+        ("11-offer-ar", true, 960, |s| offer(s, true)),
+        ("12-quick-en", false, 1280, |s| quick(s, "en")),
+        ("12-quick-ar", true, 960, |s| quick(s, "ar")),
+        ("13-series-en", false, 1280, |s| series(s, "en")),
+        ("13-series-ar", true, 960, |s| series(s, "ar")),
+        ("14-speech-en", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::ReadAloud, "en")
+        }),
+        ("14-speech-ar", true, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::ReadAloud, "ar")
+        }),
+        ("15-privacy-en", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::Privacy, "en")
+        }),
+        ("15-privacy-ar", true, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::Privacy, "ar")
+        }),
+        ("16-migration-ar", true, 960, |s| {
+            book_detail::scene_migrate_recovery(s);
+            s.i18n.set_locale("ar");
+        }),
+        ("17-downloads-ar", true, 960, |s| {
+            *s = updates::tests::scene(downloads::tests::sample(), "ar")
+        }),
         ("01-library-grid-light", false, 1280, library::grid_scene),
         (
             "02-book-detail-menu-dark",
@@ -105,6 +206,15 @@ fn integrated_gallery() {
         assert_eq!(tree["warnings"], serde_json::json!([]), "{name}");
         let nodes = tree["elements"].as_array().unwrap();
         assert!(nodes.len() > 10, "{name}");
+        if name.starts_with("18-alerts") {
+            for n in 0..3 {
+                let key = format!("bd-alerts-{n}");
+                assert!(
+                    nodes.iter().any(|node| node["key"] == key),
+                    "{name} missing {key}"
+                );
+            }
+        }
         if name.contains("reader-ar") {
             let visible = nodes
                 .iter()

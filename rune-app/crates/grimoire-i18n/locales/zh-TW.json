@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "收合側邊欄",
   "nav.expandSidebar": "展開側邊欄",
   "nav.incognitoOffTooltip": "暫停記錄閱讀與瀏覽紀錄",
-  "nav.incognitoOnTooltip": "本次工作階段不會記錄歷史紀錄",
+  "nav.incognitoOnTooltip": "你閱讀的內容不會儲存或同步。",
   "nav.offlineTitle": "離線模式。點選連線",
   "nav.offline": "離線",
   "nav.updating": "正在更新",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "從右到左",
   "reader.readingMode": "閱讀模式",
   "reader.scroll": "捲動",
-  "reader.pages": "分頁"
+  "reader.pages": "分頁",
+  "browser.requiresMac14": "瀏覽器登入和驗證需要 macOS 14 或更新版本。"
 }

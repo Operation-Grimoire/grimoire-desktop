@@ -9,7 +9,8 @@ fn payload(req: &SourceBrowserRequest, res: SourceBrowserResult) -> Option<Value
     if res.cancelled {
         return None;
     }
-    let mut params = json!({"cookies":res.cookies,"userAgent":res.user_agent});
+    let mut params =
+        json!({"cookies":res.cookies,"removed":res.removed,"userAgent":res.user_agent});
     if req.purpose == Purpose::Login
         && let Some(url) = res.final_url.as_ref().and_then(|s| Url::parse(s).ok())
         && url.scheme() == "https"
@@ -27,6 +28,19 @@ pub(crate) fn by_id<'a>(m: &'a ReaderState, id: &str) -> Option<&'a BrowseSource
 
 impl State {
     pub(crate) fn open_source(&mut self, source: &BrowseSource, verify: Option<&str>, retry: bool) {
+        self.launch_visit(source, verify, retry, None);
+    }
+    pub(crate) fn launch_visit(
+        &mut self,
+        source: &BrowseSource,
+        verify: Option<&str>,
+        retry: bool,
+        visit: Option<crate::views::migrate::Visit>,
+    ) {
+        if !grimoire_platform::source_browser::supported() {
+            self.failure = Some(self.i18n.t("browser.requiresMac14"));
+            return;
+        }
         let Some(web) = &source.web else {
             self.error = true;
             return;
@@ -57,6 +71,8 @@ impl State {
         if self.browser_active || self.startup.state.as_ref().is_none_or(|m| m.offline) {
             return;
         }
+        let name = source.name.clone();
+        let challenge = verify.map(str::to_owned);
         self.browser_active = true;
         self.background(
             async move {
@@ -67,21 +83,42 @@ impl State {
                 })
                 .await
                 .map_err(|_| ())??;
-                if let Some(params) = result {
-                    rpc.query::<usize>("importBrowserCookies", params)
+                match result {
+                    Some(params) => rpc
+                        .query::<usize>("importBrowserCookies", params)
                         .await
-                        .map_err(|_| ())?;
-                    if retry {
-                        rpc.call(Command::RetryBrowserChallenge)
-                            .await
-                            .map_err(|_| ())?;
-                    }
+                        .map(Some)
+                        .map_err(|_| ()),
+                    None => Ok(None),
                 }
-                Ok::<_, ()>(())
             },
-            |s, result| {
+            move |s, result| {
                 s.browser_active = false;
-                s.error = result.is_err();
+                let accepted = match result {
+                    Ok(None) => return,
+                    Err(()) => {
+                        s.failure = Some(s.i18n.t("sourceBrowser.notSaved"));
+                        return;
+                    }
+                    Ok(Some(count)) => count,
+                };
+                if let Some(visit) = visit {
+                    visit.complete(s, accepted);
+                } else if accepted == 0 {
+                    s.failure = Some(
+                        s.i18n
+                            .t_args("sourceBrowser.nothingSaved", &[("source", &name)]),
+                    );
+                } else if retry
+                    && s.startup.state.as_ref().is_some_and(|m| {
+                        !m.offline
+                            && m.browser_challenge
+                                .as_ref()
+                                .is_some_and(|c| Some(&c.url) == challenge.as_ref())
+                    })
+                {
+                    s.send(Command::RetryBrowserChallenge);
+                }
             },
         );
     }

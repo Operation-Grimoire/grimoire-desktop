@@ -70,7 +70,7 @@
   "nav.collapseSidebar": "Zwiń pasek boczny",
   "nav.expandSidebar": "Rozwiń pasek boczny",
   "nav.incognitoOffTooltip": "Wstrzymaj historię czytania i przeglądania",
-  "nav.incognitoOnTooltip": "Historia nie jest zapisywana w tej sesji",
+  "nav.incognitoOnTooltip": "Nic z tego, co czytasz, nie jest zapisywane ani synchronizowane.",
   "nav.offlineTitle": "Tryb offline. Kliknij, aby przejść online",
   "nav.offline": "Offline",
   "nav.updating": "Aktualizowanie",
@@ -1613,5 +1613,6 @@
   "reader.rightToLeft": "Od prawej do lewej",
   "reader.readingMode": "Tryb czytania",
   "reader.scroll": "Przewijanie",
-  "reader.pages": "Strony"
+  "reader.pages": "Strony",
+  "browser.requiresMac14": "Logowanie i weryfikacja w przeglądarce wymagają macOS 14 lub nowszego."
 }

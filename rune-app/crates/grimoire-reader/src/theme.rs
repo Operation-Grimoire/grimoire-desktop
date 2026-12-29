@@ -249,6 +249,8 @@ pub struct ReaderSettings {
     /// Right-to-left layout for the whole book; `None` detects it from the chapter text.
     pub rtl: Option<bool>,
     pub hide_inline_images: bool,
+    #[serde(default)]
+    pub show_book_percent: bool,
     pub show_chapter_percent: bool,
 }
 
@@ -265,6 +267,7 @@ impl Default for ReaderSettings {
             mode: ReadingMode::Continuous,
             rtl: None,
             hide_inline_images: false,
+            show_book_percent: false,
             show_chapter_percent: true,
         }
     }

@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "ยุบแถบด้านข้าง",
   "nav.expandSidebar": "ขยายแถบด้านข้าง",
   "nav.incognitoOffTooltip": "หยุดบันทึกประวัติการอ่านและการเรียกดูชั่วคราว",
-  "nav.incognitoOnTooltip": "ไม่บันทึกประวัติในเซสชันนี้",
+  "nav.incognitoOnTooltip": "สิ่งที่คุณอ่านจะไม่ถูกบันทึกหรือซิงค์",
   "nav.offlineTitle": "โหมดออฟไลน์ คลิกเพื่อออนไลน์",
   "nav.offline": "ออฟไลน์",
   "nav.updating": "กำลังอัปเดต",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "ขวาไปซ้าย",
   "reader.readingMode": "โหมดการอ่าน",
   "reader.scroll": "เลื่อน",
-  "reader.pages": "หน้า"
+  "reader.pages": "หน้า",
+  "browser.requiresMac14": "การลงชื่อเข้าใช้และยืนยันในเบราว์เซอร์ต้องใช้ macOS 14 ขึ้นไป"
 }

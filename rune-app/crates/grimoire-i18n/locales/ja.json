@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "サイドバーを折りたたむ",
   "nav.expandSidebar": "サイドバーを展開",
   "nav.incognitoOffTooltip": "読書と閲覧の履歴を一時停止",
-  "nav.incognitoOnTooltip": "このセッションでは履歴を記録しません",
+  "nav.incognitoOnTooltip": "読んだ内容は一切保存も同期もされません。",
   "nav.offlineTitle": "オフラインモード。クリックでオンラインに切り替え",
   "nav.offline": "オフライン",
   "nav.updating": "更新中",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "右から左",
   "reader.readingMode": "読書モード",
   "reader.scroll": "スクロール",
-  "reader.pages": "ページ"
+  "reader.pages": "ページ",
+  "browser.requiresMac14": "ブラウザでのログインと認証には macOS 14 以降が必要です。"
 }

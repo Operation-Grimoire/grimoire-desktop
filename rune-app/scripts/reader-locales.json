@@ -22,5 +22,8 @@
   },
   "reader.pages": {
     "en": "Pages", "ar": "صفحات", "de": "Seiten", "es": "Páginas", "fr": "Pages", "hi": "पृष्ठ", "id": "Halaman", "it": "Pagine", "ja": "ページ", "ko": "페이지", "pl": "Strony", "pt": "Páginas", "ru": "Страницы", "th": "หน้า", "tr": "Sayfalar", "uk": "Сторінки", "vi": "Trang", "zh-CN": "分页", "zh-TW": "分頁"
+  },
+  "browser.requiresMac14": {
+    "en": "Browser sign-in and verification require macOS 14 or later.", "ar": "يتطلب تسجيل الدخول والتحقق عبر المتصفح macOS 14 أو أحدث.", "de": "Anmeldung und Überprüfung im Browser erfordern macOS 14 oder neuer.", "es": "El inicio de sesión y la verificación en el navegador requieren macOS 14 o posterior.", "fr": "La connexion et la vérification dans le navigateur nécessitent macOS 14 ou une version ultérieure.", "hi": "ब्राउज़र में साइन इन और सत्यापन के लिए macOS 14 या नया संस्करण चाहिए।", "id": "Masuk dan verifikasi di peramban memerlukan macOS 14 atau lebih baru.", "it": "Accesso e verifica nel browser richiedono macOS 14 o successivo.", "ja": "ブラウザでのログインと認証には macOS 14 以降が必要です。", "ko": "브라우저 로그인 및 인증에는 macOS 14 이상이 필요합니다.", "pl": "Logowanie i weryfikacja w przeglądarce wymagają macOS 14 lub nowszego.", "pt": "O login e a verificação pelo navegador exigem o macOS 14 ou posterior.", "ru": "Для входа и проверки в браузере нужна macOS 14 или новее.", "th": "การลงชื่อเข้าใช้และยืนยันในเบราว์เซอร์ต้องใช้ macOS 14 ขึ้นไป", "tr": "Tarayıcıda oturum açmak ve doğrulama için macOS 14 veya üstü gerekir.", "uk": "Для входу й перевірки в браузері потрібна macOS 14 або новіша.", "vi": "Đăng nhập và xác minh trong trình duyệt yêu cầu macOS 14 trở lên.", "zh-CN": "浏览器登录和验证需要 macOS 14 或更高版本。", "zh-TW": "瀏覽器登入和驗證需要 macOS 14 或更新版本。"
   }
 }

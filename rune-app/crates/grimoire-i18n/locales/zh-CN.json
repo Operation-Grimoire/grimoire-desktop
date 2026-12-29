@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "收起侧边栏",
   "nav.expandSidebar": "展开侧边栏",
   "nav.incognitoOffTooltip": "暂停记录阅读与浏览历史",
-  "nav.incognitoOnTooltip": "本次使用期间不会记录历史",
+  "nav.incognitoOnTooltip": "你阅读的内容不会被保存或同步。",
   "nav.offlineTitle": "离线模式。点击联网",
   "nav.offline": "离线",
   "nav.updating": "正在更新",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "从右到左",
   "reader.readingMode": "阅读模式",
   "reader.scroll": "滚动",
-  "reader.pages": "分页"
+  "reader.pages": "分页",
+  "browser.requiresMac14": "浏览器登录和验证需要 macOS 14 或更高版本。"
 }

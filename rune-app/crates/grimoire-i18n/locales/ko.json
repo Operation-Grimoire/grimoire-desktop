@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "사이드바 접기",
   "nav.expandSidebar": "사이드바 펼치기",
   "nav.incognitoOffTooltip": "읽기 및 탐색 기록 일시정지",
-  "nav.incognitoOnTooltip": "이번 세션에서는 기록이 남지 않아요",
+  "nav.incognitoOnTooltip": "읽은 내용은 저장되거나 동기화되지 않아요.",
   "nav.offlineTitle": "오프라인 모드입니다. 클릭하여 온라인으로 전환",
   "nav.offline": "오프라인",
   "nav.updating": "업데이트 중",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "오른쪽에서 왼쪽",
   "reader.readingMode": "읽기 모드",
   "reader.scroll": "스크롤",
-  "reader.pages": "페이지"
+  "reader.pages": "페이지",
+  "browser.requiresMac14": "브라우저 로그인 및 인증에는 macOS 14 이상이 필요합니다."
 }

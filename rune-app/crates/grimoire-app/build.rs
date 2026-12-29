@@ -1,4 +1,16 @@
 fn main() {
+    #[cfg(target_os = "macos")]
+    {
+        const AUTH: &str = "../../../src-tauri/src/touch_id.m";
+        println!("cargo:rerun-if-changed={AUTH}");
+        cc::Build::new()
+            .file(AUTH)
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("touch_id");
+        println!("cargo:rustc-link-lib=framework=LocalAuthentication");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+    }
     #[cfg(windows)]
     {
         const ICON: &str = "../../../src-tauri/icons/icon.ico";

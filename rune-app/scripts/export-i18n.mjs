@@ -14,7 +14,7 @@ for (const { code, htmlLang } of LOCALES) {
   const catalog = code === "en" ? en : JSON.parse(readFileSync(source, "utf8"));
   if (Object.keys(catalog).length !== keys.length) throw Error(`Unexpected key count in ${code}`);
   const entries = keys.map(key => {
-    const text = catalog[key];
+    const text = key === "nav.incognitoOnTooltip" ? catalog["privacy.incognitoHint"] : catalog[key];
     const forms = typeof text === "string" ? [text] : Object.values(text ?? {});
     if (!forms.length || forms.some(t => !t.trim()) ||
         placeholdersOf(en[key]).join() !== placeholdersOf(text).join()) {

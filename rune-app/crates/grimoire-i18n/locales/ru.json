@@ -70,7 +70,7 @@
   "nav.collapseSidebar": "Свернуть боковую панель",
   "nav.expandSidebar": "Развернуть боковую панель",
   "nav.incognitoOffTooltip": "Приостановить историю чтения и обзора",
-  "nav.incognitoOnTooltip": "История в этом сеансе не записывается",
+  "nav.incognitoOnTooltip": "Ничто из прочитанного не сохраняется и не синхронизируется.",
   "nav.offlineTitle": "Офлайн-режим. Нажмите, чтобы выйти в сеть",
   "nav.offline": "Офлайн",
   "nav.updating": "Обновление",
@@ -1613,5 +1613,6 @@
   "reader.rightToLeft": "Справа налево",
   "reader.readingMode": "Режим чтения",
   "reader.scroll": "Прокрутка",
-  "reader.pages": "Страницы"
+  "reader.pages": "Страницы",
+  "browser.requiresMac14": "Для входа и проверки в браузере нужна macOS 14 или новее."
 }

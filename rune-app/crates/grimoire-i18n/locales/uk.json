@@ -70,7 +70,7 @@
   "nav.collapseSidebar": "Згорнути бічну панель",
   "nav.expandSidebar": "Розгорнути бічну панель",
   "nav.incognitoOffTooltip": "Призупинити історію читання й перегляду",
-  "nav.incognitoOnTooltip": "Історія цього сеансу не записується",
+  "nav.incognitoOnTooltip": "Нічого з прочитаного не зберігається й не синхронізується.",
   "nav.offlineTitle": "Офлайн-режим. Натисніть, щоб увійти в мережу",
   "nav.offline": "Офлайн",
   "nav.updating": "Оновлення",
@@ -1613,5 +1613,6 @@
   "reader.rightToLeft": "Справа наліво",
   "reader.readingMode": "Режим читання",
   "reader.scroll": "Прокручування",
-  "reader.pages": "Сторінки"
+  "reader.pages": "Сторінки",
+  "browser.requiresMac14": "Для входу й перевірки в браузері потрібна macOS 14 або новіша."
 }

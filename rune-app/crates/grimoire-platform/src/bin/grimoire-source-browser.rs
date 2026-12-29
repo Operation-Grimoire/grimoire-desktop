@@ -190,7 +190,77 @@ fn run(mut visit: Visit) -> Result<SourceBrowserResult> {
     result.context("browser exited before completing the visit")?
 }
 
+// One local page, in a separate invocation with no source visit. The old webview
+// owns its storage format. Only the two updater preferences leave this page.
+fn upgrade_preferences() -> Result<()> {
+    const PAGE: &str = r#"<!doctype html><meta charset="utf-8"><script>
+    let p = {};
+    try { p = JSON.parse(localStorage.getItem('grimoire.desktop-prefs')) || {}; } catch {}
+    window.ipc.postMessage(JSON.stringify({
+        updateChannel: ['stable','beta','alpha'].includes(p.updateChannel) ? p.updateChannel : null,
+        skippedUpdateVersion: typeof p.skippedUpdateVersion === 'string' ? p.skippedUpdateVersion.slice(0,128) : ''
+    }));
+    </script>"#;
+    let root = dirs::data_local_dir()
+        .context("application data")?
+        .join("io.grimoire.desktop");
+    let mut events = EventLoopBuilder::<String>::with_user_event().build();
+    let window = WindowBuilder::new().with_visible(false).build(&events)?;
+    let mut context = WebContext::new(Some(root));
+    let proxy = events.create_proxy();
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_devtools(false)
+        .with_custom_protocol("tauri".into(), |_, _| {
+            wry::http::Response::builder()
+                .header("Content-Type", "text/html")
+                .header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; script-src 'unsafe-inline'",
+                )
+                .body(std::borrow::Cow::Borrowed(PAGE.as_bytes()))
+                .unwrap()
+        })
+        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+        .with_navigation_handler(|url| {
+            matches!(
+                url.as_str(),
+                "tauri://localhost/" | "http://tauri.localhost/" | "about:blank"
+            )
+        })
+        .with_ipc_handler(move |request| {
+            let _ = proxy.send_event(request.into_body());
+        })
+        .with_url("tauri://localhost/");
+    #[cfg(not(target_os = "linux"))]
+    let _view = builder.build(&window)?;
+    #[cfg(target_os = "linux")]
+    let _view = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().context("GTK container")?)?
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut response = None;
+    events.run_return(|event, _, flow| {
+        if let Event::UserEvent(body) = event {
+            response = Some(body);
+        }
+        *flow = if response.is_some() || std::time::Instant::now() >= deadline {
+            ControlFlow::Exit
+        } else {
+            ControlFlow::WaitUntil(deadline)
+        };
+    });
+    let result: grimoire_platform::source_browser::LegacyUpdates =
+        serde_json::from_str(&response.context("preferences unavailable")?)?;
+    serde_json::to_writer(io::stdout().lock(), &result)?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--upgrade-preferences") {
+        return upgrade_preferences();
+    }
     let input: SourceBrowserRequest = serde_json::from_reader(io::stdin().lock())?;
     let visit = Visit::new(input)?;
     #[cfg(target_os = "macos")]

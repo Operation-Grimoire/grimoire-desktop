@@ -309,6 +309,17 @@ mod tests {
         for platform in ["windows-x86_64", "linux-x86_64", "darwin-aarch64"] {
             let offer = select(&bytes, platform, &old, None).unwrap().unwrap();
             assert_eq!(offer.version(), &new);
+            let mut next: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            next["version"] = json!("0.1.0-alpha.31");
+            let second = select(
+                &serde_json::to_vec(&next).unwrap(),
+                platform,
+                offer.version(),
+                None,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(second.version(), &version("0.1.0-alpha.31").unwrap());
             assert!(platform.starts_with(&offer.artifact.signature));
             assert!(
                 select(&bytes, platform, &old, Some(&new))

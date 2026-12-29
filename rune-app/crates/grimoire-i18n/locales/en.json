@@ -62,7 +62,7 @@
   "nav.collapseSidebar": "Collapse sidebar",
   "nav.expandSidebar": "Expand sidebar",
   "nav.incognitoOffTooltip": "Pause reading & browsing history",
-  "nav.incognitoOnTooltip": "Not recording history this session",
+  "nav.incognitoOnTooltip": "Nothing you read is saved or synced.",
   "nav.offlineTitle": "Offline mode. Click to go online",
   "nav.offline": "Offline",
   "nav.updating": "Updating",
@@ -1523,5 +1523,6 @@
   "reader.rightToLeft": "Right to left",
   "reader.readingMode": "Reading mode",
   "reader.scroll": "Scroll",
-  "reader.pages": "Pages"
+  "reader.pages": "Pages",
+  "browser.requiresMac14": "Browser sign-in and verification require macOS 14 or later."
 }

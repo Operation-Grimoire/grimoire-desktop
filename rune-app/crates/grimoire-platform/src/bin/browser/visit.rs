@@ -221,7 +221,25 @@ impl Visit {
             !cancelled
                 && (declared(&c.domain) || hosts.iter().any(|host| matches_domain(host, &c.domain)))
         });
+        let removed = self
+            .before
+            .keys()
+            .filter(|key| {
+                !cancelled
+                    && !excluded(&key.1)
+                    && declared(&key.1)
+                    && !cookies.iter().any(|c| id(c) == **key)
+            })
+            .map(
+                |(name, domain, path)| grimoire_platform::source_browser::RemovedCookie {
+                    name: name.clone(),
+                    domain: domain.clone(),
+                    path: path.clone(),
+                },
+            )
+            .collect();
         SourceBrowserResult {
+            removed,
             final_url: self.final_url.as_ref().map(ToString::to_string),
             visited_origins: self.origins.clone(),
             user_agent: self.req.user_agent.clone(),

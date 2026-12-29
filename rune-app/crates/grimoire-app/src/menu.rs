@@ -6,7 +6,13 @@ pub(super) fn install(ui: AppHandle<State>) -> impl Sized {
     install_menu(move |id| ui.update(move |s, tx| action(s, tx, &id))).expect("desktop menu")
 }
 
+pub(super) fn refresh(s: &State) {
+    grimoire_platform::desktop::refresh_menu(|id| s.menu_enabled(id));
+}
 fn action(s: &mut State, tx: &mut rune::Tx, id: &str) {
+    if !s.menu_enabled(id) {
+        return;
+    }
     let route = match id {
         "app.quit" => return tx.quit(),
         "app.about" => Route::Settings(SettingsTab::About),

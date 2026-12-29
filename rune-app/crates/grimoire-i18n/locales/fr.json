@@ -64,7 +64,7 @@
   "nav.collapseSidebar": "Réduire la barre latérale",
   "nav.expandSidebar": "Développer la barre latérale",
   "nav.incognitoOffTooltip": "Mettre en pause l’historique de lecture et de navigation",
-  "nav.incognitoOnTooltip": "Historique non enregistré pendant cette session",
+  "nav.incognitoOnTooltip": "Rien de ce que vous lisez n’est enregistré ni synchronisé.",
   "nav.offlineTitle": "Mode hors ligne. Cliquez pour vous connecter",
   "nav.offline": "Hors ligne",
   "nav.updating": "Mise à jour en cours",
@@ -1545,5 +1545,6 @@
   "reader.rightToLeft": "De droite à gauche",
   "reader.readingMode": "Mode de lecture",
   "reader.scroll": "Défilement",
-  "reader.pages": "Pages"
+  "reader.pages": "Pages",
+  "browser.requiresMac14": "La connexion et la vérification dans le navigateur nécessitent macOS 14 ou une version ultérieure."
 }

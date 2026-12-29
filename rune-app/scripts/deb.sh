@@ -12,7 +12,7 @@ Architecture: amd64
 Maintainer: Operation Grimoire <noreply@github.com>
 Section: text
 Priority: optional
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libxkbcommon0, libwayland-client0, libx11-6
+Depends: libasound2 | libasound2t64, libgtk-3-0, libwebkit2gtk-4.1-0, libxkbcommon0, libwayland-client0, libx11-6
 Recommends: espeak-ng, xdg-desktop-portal
 Description: Grimoire desktop novel reader
 CONTROL

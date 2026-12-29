@@ -1,6 +1,6 @@
 //! Grimoire's line-delimited protocol. Commands generally acknowledge with no result.
 //! The authoritative model arrives independently in a state push.
-use crate::{ColorTheme, DesktopReaderSettings, ReaderState, ThemeMode};
+use crate::{ColorTheme, ReaderState, ThemeMode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{
@@ -66,6 +66,47 @@ pub type NovelRef = crate::BookRef;
     rename_all_fields = "camelCase"
 )]
 pub enum Command {
+    ClearError,
+    SaveImage {
+        path: String,
+        url: String,
+    },
+    AckChapterAlerts {
+        ids: Vec<i64>,
+    },
+    ResumeSaved {
+        source_id: String,
+        novel_url: String,
+    },
+    RestoreToLibrary {
+        books: Vec<NovelRef>,
+    },
+    OpenQuickView {
+        source_id: String,
+        novel_url: String,
+    },
+    CloseQuickView,
+    SetQuickViewLibrary {
+        in_library: bool,
+    },
+    OpenQuickViewDetails,
+    SetBookTextAlign {
+        source_id: String,
+        novel_url: String,
+        text_align: crate::ReaderTextAlign,
+    },
+    AcceptPlaceOffer,
+    DismissPlaceOffer,
+    SetDefaultCategory {
+        id: Option<i64>,
+    },
+    SetCategoryHidden {
+        id: i64,
+        hidden: bool,
+    },
+    ReorderCategories {
+        ids: Vec<i64>,
+    },
     ShowLibrary,
     ShowUpdates,
     ShowHistory,
@@ -92,6 +133,36 @@ pub enum Command {
     },
     FlushPosition,
     ShowNovelUpdates,
+    #[serde(rename = "showNovelUpdates")]
+    NuTab {
+        tab: crate::NuTab,
+    },
+    NuOpenSeries {
+        slug: String,
+    },
+    NuCloseSeries,
+    NuSaveBookmark {
+        slug: String,
+        url: String,
+        title: String,
+        cover_url: Option<String>,
+    },
+    NuRemoveBookmark {
+        slug: String,
+    },
+    NuLink {
+        source_id: String,
+        novel_url: String,
+        slug: String,
+        title: String,
+    },
+    NuUnlink {
+        source_id: String,
+        novel_url: String,
+    },
+    NuSearchForLink {
+        query: String,
+    },
     NuSearch {
         query: String,
     },
@@ -111,6 +182,7 @@ pub enum Command {
         paragraph: i64,
         offset: i64,
         progress: f64,
+        user_initiated: bool,
         recording: bool,
         top: crate::TopOfPage,
         #[serde(rename = "final")]
@@ -119,6 +191,10 @@ pub enum Command {
     LockHiddenShelves,
     UnlockHiddenShelves {
         pin: HiddenPin,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        category_id: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        category_hidden: Option<bool>,
         create: bool,
     },
     BulkMarkBooksRead {
@@ -244,8 +320,8 @@ pub enum Command {
     DeleteDownloaded {
         targets: Vec<crate::DownloadTarget>,
     },
-    SetLibraryUpdateSettings(crate::LibraryUpdateSettings),
-    SetAutoBackupSettings(crate::AutoBackupSettings),
+    SetLibraryUpdateSettings(Value),
+    SetAutoBackupSettings(Value),
     CreateBackup {
         path: String,
     },
@@ -351,7 +427,7 @@ pub enum Command {
     SetColorTheme {
         color_theme: ColorTheme,
     },
-    SetReaderSettings(DesktopReaderSettings),
+    SetReaderSettings(Value),
     SyncCloudNow,
     StartCloudSignIn,
     CancelCloudSignIn,
@@ -398,7 +474,12 @@ pub enum Command {
     SetNewChapterAlerts {
         source_id: String,
         novel_url: String,
-        notify: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notify: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        notify_locked: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        auto_download: Option<bool>,
     },
     DeleteSourceDownload {
         source_id: String,

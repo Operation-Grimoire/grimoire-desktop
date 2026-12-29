@@ -99,7 +99,7 @@ fn paginated_keys_click_zones_and_indicator() {
     assert_eq!(rt.state.reader.page.get(), 0);
     key(&mut rt, Key::Right);
     let label = rt.elements().into_iter().find(|e| e.path.ends_with("progress-label")).and_then(|e| e.text).expect("indicator");
-    assert!(label.ends_with(&format!("Page 2 / {pages}")), "{label}");
+    assert!(label.contains(&format!("Page 2 / {pages}")) && label.ends_with('%'), "{label}");
 }
 
 #[test]

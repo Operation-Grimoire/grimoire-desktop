@@ -23,6 +23,26 @@ pub fn export_epub(suggested_name: &str) -> Option<PathBuf> {
         .save_file()
 }
 
+pub fn save_illustration(url: &str) -> Option<PathBuf> {
+    let ext = match url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .rsplit('.')
+        .next()
+    {
+        Some("jpg" | "jpeg") => "jpg",
+        Some("webp") => "webp",
+        Some("gif") => "gif",
+        _ if url.starts_with("data:image/jpeg;") => "jpg",
+        _ if url.starts_with("data:image/webp;") => "webp",
+        _ => "png",
+    };
+    FileDialog::new()
+        .set_file_name(format!("illustration.{ext}"))
+        .save_file()
+}
+
 pub fn pick_folder() -> Option<PathBuf> {
     FileDialog::new().pick_folder()
 }
@@ -68,6 +88,22 @@ pub fn open_external(input: &str) -> Result<()> {
     let url = external_url(input)?;
     open::that_detached(url.as_str())?;
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+thread_local! {
+    static COMMANDS: std::cell::RefCell<Vec<muda::MenuItem>>=const{std::cell::RefCell::new(Vec::new())};
+}
+#[cfg(target_os = "macos")]
+pub fn refresh_menu(enabled: impl Fn(&str) -> bool) {
+    COMMANDS.with_borrow(|items| {
+        for item in items {
+            let next = enabled(&item.id().0);
+            if item.is_enabled() != next {
+                item.set_enabled(next);
+            }
+        }
+    });
 }
 
 /// Install once on the main thread after NSApplication starts. Retain the menu
@@ -168,10 +204,62 @@ pub fn install_menu(dispatch: impl Fn(String) + Send + Sync + 'static) -> muda::
     )?;
     let menu = Menu::with_items(&[&app, &file, &edit, &view, &window, &help])?;
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| dispatch(event.id.0)));
+    COMMANDS.with_borrow_mut(|items| {
+        for submenu in [&app, &file, &view, &window, &help] {
+            for item in submenu.items() {
+                if let muda::MenuItemKind::MenuItem(item) = item {
+                    item.set_enabled(item.id().0 == "app.quit");
+                    items.push(item);
+                }
+            }
+        }
+    });
     menu.init_for_nsapp();
     window.set_as_windows_menu_for_nsapp();
     help.set_as_help_menu_for_nsapp();
     Ok(menu)
+}
+
+pub fn notify(title: &str, body: &str) -> bool {
+    let mut notice = notify_rust::Notification::new();
+    #[cfg(windows)]
+    notice.app_id("io.grimoire.desktop");
+    notice
+        .appname("Grimoire")
+        .summary(title)
+        .body(body)
+        .show()
+        .is_ok()
+}
+
+// Other platforms use the scheduler's built-in wall clock wake detection.
+#[cfg(not(target_os = "linux"))]
+pub fn watch_power(_: impl Fn(bool) + Send + 'static) {}
+
+#[cfg(target_os = "linux")]
+pub fn watch_power(event: impl Fn(bool) + Send + 'static) {
+    std::thread::spawn(move || {
+        let context = gio::glib::MainContext::new();
+        let _ = context.with_thread_default(|| {
+            let Ok(bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) else {
+                return;
+            };
+            let _subscription = bus.signal_subscribe(
+                Some("org.freedesktop.login1"),
+                Some("org.freedesktop.login1.Manager"),
+                Some("PrepareForSleep"),
+                Some("/org/freedesktop/login1"),
+                None,
+                gio::DBusSignalFlags::NONE,
+                move |_, _, _, _, _, params| {
+                    if let Some((sleeping,)) = params.get::<(bool,)>() {
+                        event(sleeping);
+                    }
+                },
+            );
+            gio::glib::MainLoop::new(Some(&context), false).run();
+        });
+    });
 }
 
 #[cfg(test)]

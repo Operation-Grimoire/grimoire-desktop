@@ -68,13 +68,14 @@ reader_strings! {
     paragraph_spacing => "settings.paragraphSpacing",
     typeface => "settings.typeface",
     reading_width => "settings.readingWidth",
-    alignment => "settings.alignment",
+    alignment => "reader.alignmentNovel",
     direction => "reader.direction",
     reading_mode => "reader.readingMode",
     reader_theme => "settings.readerTheme",
     color_palette => "settings.colorPalette",
     chapter_position => "reader.chapterPosition",
     page_position => "reader.pagePosition",
+    book_progress => "reader.bookProgress",
     chapter_progress => "reader.chapterProgress",
 }
 

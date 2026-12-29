@@ -793,6 +793,23 @@ enum Open {
     Source,
 }
 
+impl Open {
+    fn command(&self, id: &str, url: &str, title: &str) -> Command {
+        let (source_id, novel_url) = (id.to_owned(), url.to_owned());
+        match self {
+            Self::Recent => Command::OpenBrowsedNovel {
+                source_id,
+                novel_url,
+                title: title.to_owned(),
+            },
+            Self::Global | Self::Source => Command::OpenQuickView {
+                source_id,
+                novel_url,
+            },
+        }
+    }
+}
+
 fn book(s: &State, m: &ReaderState, t: &Theme, source: &str, n: &Novel, kind: Open) -> El {
     let c = &t.colors;
     let saved = m
@@ -861,21 +878,7 @@ fn book(s: &State, m: &ReaderState, t: &Theme, source: &str, n: &Novel, kind: Op
         .focus_ring(2., 2., c.accent)
         .hover_fill(c.row_hover)
         .radius(8.)
-        .on_press(move |s: &mut State| {
-            let (source_id, novel_url) = (id.clone(), url.clone());
-            s.send(match kind {
-                Open::Recent => Command::OpenBrowsedNovel {
-                    source_id,
-                    novel_url,
-                    title: title.clone(),
-                },
-                Open::Global => Command::OpenSearchResult {
-                    source_id,
-                    novel_url,
-                },
-                Open::Source => Command::Details { novel_url },
-            })
-        })
+        .on_press(move |s: &mut State| s.send(kind.command(&id, &url, &title)))
 }
 
 fn directory(s: &State, m: &ReaderState, t: &Theme) -> El {
@@ -1419,6 +1422,72 @@ pub fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 )
                 .child(drawer.key("filter-drawer")),
         );
+    }
+    if let Some(q) = &m.quick_view {
+        let id = q.id;
+        let saved = m
+            .library
+            .iter()
+            .any(|b| b.favorite && b.source_id == q.source_id && b.novel_url == q.novel_url);
+        let c = &t.colors;
+        let mut body = col()
+            .gap(10.)
+            .child(heading(t, q.novel.title.clone()))
+            .child(note(t, q.source_name.clone()));
+        if let Some(description) = &q.novel.description {
+            body = body.child(note(t, description.clone()));
+        }
+        if q.loading {
+            body = body.child(note(t, i.t("quickView.loadingDetails")));
+        }
+        if let Some(n) = q.chapter_count {
+            body = body.child(note(
+                t,
+                i.t_args("common.chapterCount", &[("count", &n.to_string())]),
+            ));
+        }
+        if let Some(message) = &q.error {
+            body = body.child(note(t, message.clone()));
+        }
+        dialog(s, "quick-view", i.t("quickView.title"))
+            .on_close(|s: &mut State| s.send(Command::CloseQuickView))
+            .child(body)
+            .footer(
+                row()
+                    .gap(8.)
+                    .flex_wrap()
+                    .child(
+                        ActionButton::Secondary
+                            .build(
+                                c,
+                                i.t(if saved {
+                                    "quickView.removeFromLibrary"
+                                } else {
+                                    "quickView.addToLibrary"
+                                }),
+                                move |s: &mut State| {
+                                    if s.startup
+                                        .state
+                                        .as_ref()
+                                        .and_then(|m| m.quick_view.as_ref())
+                                        .is_some_and(|v| v.id == id)
+                                    {
+                                        s.send(Command::SetQuickViewLibrary { in_library: !saved });
+                                    }
+                                },
+                            )
+                            .disabled(m.busy || q.loading)
+                            .key("quick-toggle"),
+                    )
+                    .child(
+                        ActionButton::Primary
+                            .build(c, i.t("quickView.openDetails"), |s: &mut State| {
+                                s.send(Command::OpenQuickViewDetails)
+                            })
+                            .disabled(m.busy),
+                    ),
+            )
+            .build(&t.kit, &mut layer);
     }
     settings_dialog(s, m, t, &mut layer);
     page.children(layer)
@@ -2100,6 +2169,23 @@ mod tests {
         assert!(rt.find("novel-10:book-0").is_none());
         assert!(rt.find("novel-404:book-1").is_none());
         assert!(rt.find("novel-10:book-2").is_some());
+    }
+
+    #[test]
+    fn browse_results_keep_search_open_for_quick_add() {
+        for kind in [Open::Global, Open::Source] {
+            let cmd = serde_json::to_value(kind.command("11", "book", "Title")).unwrap();
+            assert_eq!(
+                cmd,
+                serde_json::json!({"method":"openQuickView", "params":{"sourceId":"11","novelUrl":"book"}})
+            );
+        }
+        assert!(matches!(
+            Open::Recent.command("11", "book", "Title"),
+            Command::OpenBrowsedNovel { .. }
+        ));
+        let add = serde_json::to_value(Command::SetQuickViewLibrary { in_library: true }).unwrap();
+        assert_eq!(add["params"]["inLibrary"], true);
     }
 
     #[test]

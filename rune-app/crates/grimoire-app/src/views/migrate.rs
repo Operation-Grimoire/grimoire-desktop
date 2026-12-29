@@ -56,6 +56,10 @@ pub struct MigrateUi {
     draft: TextEdit,
     /// The match being migrated to, until the engine switches to it.
     pending: Option<Match>,
+    pub(crate) request: u64,
+    generation: u64,
+    baseline: (u64, u64, Option<String>),
+    saw_busy: bool,
     /// Sources whose page was opened for a check or a sign-in; asking again can help now.
     visited: HashSet<String>,
 }
@@ -70,6 +74,10 @@ impl Default for MigrateUi {
             options: Options::default(),
             draft: TextEdit::new(""),
             pending: None,
+            request: 0,
+            generation: 0,
+            baseline: Default::default(),
+            saw_busy: false,
             visited: HashSet::new(),
         }
     }
@@ -240,6 +248,8 @@ pub fn open(s: &mut State) {
         .map(|b| b.novel.title.clone())
         .unwrap_or_default();
     s.migrate = MigrateUi {
+        generation: s.migrate.generation + 1,
+        request: s.migrate.request,
         open: true,
         draft: TextEdit::new(title.clone()),
         ..Default::default()
@@ -252,6 +262,7 @@ fn start(s: &mut State, query: String) {
     if query.is_empty() || s.startup.state.as_ref().is_some_and(|m| m.offline) {
         return;
     }
+    s.migrate.generation += 1;
     s.migrate.sources_open = false;
     s.migrate.visited.clear();
     s.migrate.draft = TextEdit::new(query.clone());
@@ -319,6 +330,16 @@ fn confirm(s: &mut State) {
         .and_then(|m| m.book.as_ref())
         .is_some_and(|b| b.downloaded_count > 0);
     let o = s.migrate.options;
+    if s.migrate.pending.is_some() {
+        return;
+    }
+    s.migrate.request += 1;
+    s.migrate.baseline = (
+        s.startup.busy_seq,
+        s.startup.failure_seq,
+        s.startup.state.as_ref().and_then(|m| m.error.clone()),
+    );
+    s.migrate.saw_busy = false;
     s.migrate.pending = Some(choice);
     s.send(Command::ConfirmMigration {
         migrate_chapters: o.chapters,
@@ -331,6 +352,12 @@ fn confirm(s: &mut State) {
 
 /// Called after every state push: once the engine shows the new copy, the window is done.
 pub fn on_state(s: &mut State, model: &ReaderState) {
+    if model.view != grimoire_core::ViewName::Book && s.migrate.open {
+        s.migrate.open = false;
+        s.migrate.pending = None;
+        s.migrate.generation += 1;
+        return;
+    }
     let Some(pending) = &s.migrate.pending else {
         return;
     };
@@ -340,13 +367,70 @@ pub fn on_state(s: &mut State, model: &ReaderState) {
     {
         s.migrate.pending = None;
         s.migrate.open = false;
+    } else {
+        let ui = &mut s.migrate;
+        ui.saw_busy |= model.busy || ui.baseline.0 != s.startup.busy_seq;
+        if (ui.saw_busy && !model.busy)
+            || ui.baseline.1 != s.startup.failure_seq
+            || (model.error.is_some() && model.error != ui.baseline.2)
+        {
+            ui.pending = None;
+        }
+    }
+}
+impl MigrateUi {
+    pub(crate) fn reject(&mut self, id: u64) -> bool {
+        self.request == id && self.pending.take().is_some()
     }
 }
 
 /// Open a failed source's page for a browser check or a sign in; asking again can help afterwards.
 fn visit(s: &mut State, source_id: &str, verify: Option<&str>) {
-    s.migrate.visited.insert(source_id.to_owned());
-    s.open_source_id(source_id, verify, false);
+    let Some(model) = s.startup.state.clone() else {
+        return;
+    };
+    let Some(source) = crate::browser::by_id(&model, source_id) else {
+        return;
+    };
+    let visit = Visit {
+        generation: s.migrate.generation,
+        original: current(s),
+        source: source_id.to_owned(),
+        login: verify.is_none(),
+        preview: s.migrate.chosen.as_ref().map(|c| c.novel.url.clone()),
+    };
+    s.launch_visit(source, verify, false, Some(visit));
+}
+
+pub(crate) struct Visit {
+    generation: u64,
+    original: Option<(String, String)>,
+    source: String,
+    login: bool,
+    preview: Option<String>,
+}
+impl Visit {
+    pub(crate) fn complete(self, s: &mut State, accepted: usize) {
+        if !s.migrate.open
+            || self.generation != s.migrate.generation
+            || self.original != current(s)
+            || self.preview.as_deref() != s.migrate.chosen.as_ref().map(|c| c.novel.url.as_str())
+            || s.startup.state.as_ref().is_none_or(|m| m.offline)
+        {
+            return;
+        }
+        if accepted > 0 {
+            if self.login || self.preview.is_none() {
+                if self.preview.is_some() {
+                    back(s);
+                }
+                search_again(s, &self.source);
+            } else {
+                reload(s);
+            }
+        }
+        s.migrate.visited.insert(self.source);
+    }
 }
 
 // ---------------------------------------------------------------- failure actions
@@ -356,7 +440,6 @@ struct Recovery<'a> {
     source: Option<&'a BrowseSource>,
     source_id: String,
     busy: bool,
-    visited: bool,
     offline: bool,
     /// What asking again does for this failure.
     retry: fn(&mut State, &str),
@@ -396,7 +479,7 @@ fn recovery(s: &State, c: &Colors, r: Recovery, key: &str) -> Vec<El> {
         ));
     }
     let retry = r.retry;
-    if visit_url.is_some() && (r.visited || !check) && !r.busy {
+    if visit_url.is_some() && !r.busy {
         let id = r.source_id.clone();
         out.push(small_button(
             c,
@@ -483,6 +566,24 @@ pub fn dialog(
             true,
             back,
         ));
+    }
+    if let Some(message) = &s.failure {
+        dialog = dialog.child(
+            row()
+                .gap(8.)
+                .center_y()
+                .px(16.)
+                .child(
+                    text(message.clone())
+                        .font(BODY)
+                        .color(c.danger)
+                        .role("alert")
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
+                )
+                .child(ActionButton::Ghost.build(c, i.t("common.close"), State::dismiss_error)),
+        );
     }
     dialog = dialog.child(body);
     if let Some(footer) = footer {
@@ -822,7 +923,7 @@ fn sources_footer(
                     source,
                     source_id: r.source_id.clone(),
                     busy: again,
-                    visited,
+
                     offline: model.offline,
                     retry: search_again as fn(&mut State, &str),
                     sign_in: true,
@@ -1157,7 +1258,7 @@ fn comparison(
                 source: target_info,
                 source_id: choice.source_id.clone(),
                 busy,
-                visited,
+
                 offline: model.offline,
                 retry: (|s, _| reload(s)) as fn(&mut State, &str),
                 sign_in: failure.kind == SourceFailureKind::Failed,
@@ -1434,6 +1535,58 @@ mod tests {
             ],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn decline_busy_failure_then_success_preserve_options() {
+        let mut s = State::default();
+        crate::views::book_detail::scene_migrate_recovery(&mut s);
+        s.migrate.options.category = false;
+        confirm(&mut s);
+        let first = s.migrate.request;
+        assert!(s.migrate.reject(first));
+        confirm(&mut s);
+        assert!(!s.migrate.reject(first));
+        let mut model = (**s.startup.state.as_ref().unwrap()).clone();
+        model.busy = true;
+        on_state(&mut s, &model);
+        assert!(s.migrate.pending.is_some());
+        model.busy = false;
+        model.error = Some("failed".into());
+        on_state(&mut s, &model);
+        assert!(s.migrate.pending.is_none() && s.migrate.open && !s.migrate.options.category);
+        confirm(&mut s);
+        let target = s.migrate.chosen.as_ref().unwrap();
+        let b = model.book.as_mut().unwrap();
+        b.source_id.clone_from(&target.source_id);
+        b.novel_url.clone_from(&target.novel.url);
+        on_state(&mut s, &model);
+        assert!(!s.migrate.open && s.migrate.pending.is_none());
+    }
+    #[test]
+    fn login_refreshes_search_only_in_the_originating_migration() {
+        let mut s = State::default();
+        crate::views::book_detail::scene_migrate_recovery(&mut s);
+        let visit = |s: &State| Visit {
+            generation: s.migrate.generation,
+            original: current(s),
+            source: "2002".into(),
+            login: true,
+            preview: s.migrate.chosen.as_ref().map(|v| v.novel.url.clone()),
+        };
+        visit(&s).complete(&mut s, 0);
+        assert!(s.migrate.chosen.is_some());
+        let old = visit(&s);
+        s.migrate.generation += 1;
+        old.complete(&mut s, 1);
+        assert!(s.migrate.chosen.is_some());
+        let mut verify = visit(&s);
+        verify.login = false;
+        verify.complete(&mut s, 2);
+        assert!(s.migrate.chosen.is_some());
+        visit(&s).complete(&mut s, 2);
+        assert!(s.migrate.chosen.is_none());
+        assert!(s.migrate.visited.contains("2002"));
     }
 
     #[test]

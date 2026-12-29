@@ -107,13 +107,13 @@ pub struct LocalDeletion {
     pub sha256: Option<String>,
     pub size: Option<i64>,
     /// The book it was for: an answer is no answer for another book.
-    pub book: String,
+    pub book: (String, String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BookDialog {
     DeleteLocal(LocalDeletion),
-    DeleteCloud(String),
+    DeleteCloud((String, String), String),
     DeleteChapters(Vec<String>),
     RemoveImported,
     Edit,
@@ -329,6 +329,16 @@ impl BookDetailUi {
 /// Called after every state push: reset per-book state, fetch the cover, ask for a first chapter list.
 pub fn on_state(s: &mut State, model: &ReaderState) {
     s.book_detail.cache.get_mut().take();
+    if model.view != grimoire_core::ViewName::Book
+        || model
+            .book
+            .as_ref()
+            .is_none_or(|b| book_id(b) != s.book_detail.scope)
+    {
+        s.deletion_seq += 1;
+        s.book_detail.checking_copy = false;
+        s.book_detail.dialog = None;
+    }
     let Some(book) = &model.book else {
         return;
     };
@@ -964,6 +974,13 @@ fn chapters(s: &State) -> &[Chapter] {
         .and_then(|b| b.chapters.as_deref())
         .unwrap_or_default()
 }
+fn readable_urls(chapters: &[Chapter]) -> Vec<String> {
+    chapters
+        .iter()
+        .filter(|c| !c.locked)
+        .map(|c| c.url.clone())
+        .collect()
+}
 fn urls(s: &State, keep: impl Fn(&Chapter) -> bool) -> Vec<String> {
     chapters(s)
         .iter()
@@ -973,13 +990,24 @@ fn urls(s: &State, keep: impl Fn(&Chapter) -> bool) -> Vec<String> {
 }
 
 /// Bookkeeping calls whose answer matters: the engine replies with a flag.
-fn query_bool(s: &mut State, method: &'static str, params: serde_json::Value) {
+fn locker_failed(result: Result<Option<bool>, String>) -> bool {
+    !matches!(result, Ok(Some(true) | None))
+}
+pub(super) fn query_bool(s: &mut State, method: &'static str, params: serde_json::Value) {
     let Some(rpc) = s.rpc() else {
         return;
     };
     s.background(
         async move { rpc.query::<Option<bool>>(method, params).await },
-        |s, result| s.error = result.is_err() || result == Ok(Some(false)),
+        move |s, result| {
+            if locker_failed(result) {
+                s.failure = Some(if method == "bookLockerDownload" {
+                    s.i18n.t("queue.downloadFailed") + " · " + &s.i18n.t("common.retry")
+                } else {
+                    s.i18n.t("errors.generic")
+                });
+            }
+        },
     );
 }
 
@@ -993,6 +1021,14 @@ fn locker_request(
     let Some((source_id, novel_url)) = ident(s) else {
         return;
     };
+    if let Some(d) = deletion
+        && !deletion_current(s, s.deletion_seq, &d.book)
+    {
+        return;
+    }
+    let (source_id, novel_url) = deletion
+        .map(|d| d.book.clone())
+        .unwrap_or((source_id, novel_url));
     let params = serde_json::json!({
         "sourceId": source_id,
         "novelUrl": novel_url,
@@ -1004,12 +1040,27 @@ fn locker_request(
     query_bool(s, method, params);
 }
 
+pub(crate) fn cancel_deletion(s: &mut State) {
+    s.deletion_seq += 1;
+    s.book_detail.checking_copy = false;
+    if matches!(s.book_detail.dialog, Some(BookDialog::DeleteLocal(_))) {
+        s.book_detail.dialog = None;
+    }
+}
+
 /// One fresh look at the Book Locker before the last copy of a book goes.
+fn deletion_current(s: &State, seq: u64, key: &(String, String)) -> bool {
+    matches!(s.route, grimoire_core::Route::BookDetail(_))
+        && s.deletion_seq == seq
+        && ident(s).as_ref() == Some(key)
+}
 fn ask_delete_local(s: &mut State) {
     let Some((source_id, novel_url)) = ident(s) else {
         return;
     };
-    let id = format!("{source_id}:{novel_url}");
+    let id = (source_id.clone(), novel_url.clone());
+    s.deletion_seq += 1;
+    let request = s.deletion_seq;
     let signed_in = s
         .startup
         .state
@@ -1054,6 +1105,9 @@ fn ask_delete_local(s: &mut State) {
             })
         },
         move |s, copy| {
+            if !deletion_current(s, request, &id) {
+                return;
+            }
             s.book_detail.checking_copy = false;
             let deletion = LocalDeletion {
                 kind: copy.kind,
@@ -1061,7 +1115,13 @@ fn ask_delete_local(s: &mut State) {
                 size: copy.size,
                 book: id,
             };
-            if deletion.kind == "same" {
+            if deletion.kind == "same"
+                && deletion
+                    .sha256
+                    .as_ref()
+                    .is_some_and(|hash| !hash.is_empty())
+                && deletion.size.is_some_and(|size| size > 0)
+            {
                 locker_request(s, "deleteSourceDownload", Some(&deletion), false, "");
             } else {
                 s.book_detail.dialog = Some(BookDialog::DeleteLocal(deletion));
@@ -1492,7 +1552,8 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
                 .aria_disabled(model.offline || busy)
                 .on_select(move |s: &mut State| {
                     close_menu(s);
-                    s.book_detail.dialog = Some(BookDialog::DeleteCloud(hash.clone()))
+                    s.book_detail.dialog =
+                        ident(s).map(|book| BookDialog::DeleteCloud(book, hash.clone()))
                 }),
         );
     }
@@ -1852,7 +1913,8 @@ fn file_line(
             offline,
             move |s: &mut State| match action {
                 FileAction::Delete => {
-                    s.book_detail.dialog = Some(BookDialog::DeleteCloud(hash.clone()))
+                    s.book_detail.dialog =
+                        ident(s).map(|book| BookDialog::DeleteCloud(book, hash.clone()))
                 }
                 FileAction::Download => locker_request(s, "bookLockerDownload", None, false, ""),
                 FileAction::UploadAgain => {
@@ -1969,21 +2031,31 @@ fn actions(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
         ));
     }
     if book.favorite && !f.single_file {
-        let on = book.alerts.notify;
-        line = line.child(chip(
-            c,
-            "bd-alerts",
-            i.t("alerts.notify"),
-            Some((&BELL, if on { c.accent } else { c.text_secondary })),
-            false,
-            move |s: &mut State| {
-                book_cmd(s, |a, b| Command::SetNewChapterAlerts {
-                    source_id: a,
-                    novel_url: b,
-                    notify: !on,
-                })
-            },
-        ));
+        for (index, key, on) in [
+            (0, "alerts.notify", book.alerts.notify),
+            (1, "alerts.notifyLocked", book.alerts.notify_locked),
+            (2, "alerts.autoDownload", book.alerts.auto_download),
+        ] {
+            if index == 1 && !book.alerts.notify {
+                continue;
+            }
+            line = line.child(chip(
+                c,
+                &format!("bd-alerts-{index}"),
+                i.t(key),
+                Some((&BELL, if on { c.accent } else { c.text_secondary })),
+                false,
+                move |s: &mut State| {
+                    book_cmd(s, |a, b| Command::SetNewChapterAlerts {
+                        source_id: a,
+                        novel_url: b,
+                        notify: (index == 0).then_some(!on),
+                        notify_locked: (index == 1).then_some(!on),
+                        auto_download: (index == 2).then_some(!on),
+                    })
+                },
+            ));
+        }
     }
     // Rate: ten points, one tap each.
     let rating = book.user_rating;
@@ -2220,6 +2292,64 @@ fn novel_updates(s: &State, model: &ReaderState, book: &SavedBook, theme: &Theme
     if open {
         let mut body = col().key("bd-nu-body").px(8.).pb(8.).gap(4.);
         body = body.child(muted(c, line).wrap());
+        if let Some(link) = link {
+            body = body.child(super::novel_updates::link(
+                theme,
+                book.into(),
+                &link.slug,
+                "",
+                i.t("nu.unlink"),
+                true,
+            ));
+        }
+        let search = |s: &mut State, _: &mut Tx| {
+            let query = s.nu_link.text.trim().to_owned();
+            if !query.is_empty() {
+                s.send(Command::NuSearchForLink { query });
+            }
+        };
+        body = body.child(
+            row()
+                .gap(8.)
+                .child(
+                    grimoire_theme::components::SearchInput::field(
+                        &s.nu_link,
+                        &i.t("nu.seriesTitle"),
+                    )
+                    .on_edit(|s: &mut State| &mut s.nu_link)
+                    .on_submit(search)
+                    .build(&theme.kit)
+                    .min_w(0.)
+                    .grow(1.),
+                )
+                .child(
+                    ActionButton::Secondary
+                        .build(c, i.t("nu.linkManually"), search)
+                        .disabled(model.offline),
+                ),
+        );
+        if let Some(n) = nu {
+            let candidates = if !s.nu_link.text.trim().is_empty()
+                && n.link_search.query == s.nu_link.text.trim()
+            {
+                if let Some(error) = &n.link_search.error {
+                    body = body.child(muted(c, error.clone()).wrap());
+                }
+                &n.link_search.results[..]
+            } else {
+                info.map(|b| b.candidates.as_slice()).unwrap_or_default()
+            };
+            for candidate in candidates {
+                body = body.child(super::novel_updates::link(
+                    theme,
+                    book.into(),
+                    &candidate.slug,
+                    &candidate.title,
+                    candidate.title.clone(),
+                    false,
+                ));
+            }
+        }
         if let Some(sr) = series {
             let mut facts = Vec::new();
             if let Some(r) = sr.rating {
@@ -2237,6 +2367,14 @@ fn novel_updates(s: &State, model: &ReaderState, book: &SavedBook, theme: &Theme
             if !sr.genres.is_empty() {
                 body = body.child(muted(c, sr.genres.join(", ")).wrap());
             }
+            let slug = sr.slug.clone();
+            body = body.child(
+                ActionButton::Secondary
+                    .build(c, i.t("nu.openSeries"), move |s: &mut State| {
+                        s.send(Command::NuOpenSeries { slug: slug.clone() })
+                    })
+                    .disabled(model.offline),
+            );
             let url = sr.url.clone();
             body = body.child(row().mt(4.).child(small_button(
                 c,
@@ -2817,7 +2955,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
                 .aria_disabled(unread.is_empty())
                 .on_select(|s: &mut State| {
                     close_menu(s);
-                    let u = urls(s, |c| !c.locked && !c.read.unwrap_or(false));
+                    let u = readable_urls(self::chapters(s));
                     s.send(Command::MarkChaptersRead {
                         chapter_urls: u,
                         read: true,
@@ -3310,7 +3448,9 @@ fn accept_delete_local(s: &mut State) {
     }
 }
 fn accept_delete_cloud(s: &mut State) {
-    if let Some(BookDialog::DeleteCloud(hash)) = s.book_detail.dialog.take() {
+    if let Some(BookDialog::DeleteCloud(book, hash)) = s.book_detail.dialog.take()
+        && deletion_current(s, s.deletion_seq, &book)
+    {
         locker_request(s, "bookLockerDelete", None, false, &hash);
     }
 }
@@ -3384,7 +3524,7 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
             .build(&theme.kit, layer);
     }
     match &ui.dialog {
-        Some(BookDialog::DeleteLocal(d)) if d.book == id => confirm(
+        Some(BookDialog::DeleteLocal(d)) if format!("{}:{}", d.book.0, d.book.1) == id => confirm(
             theme,
             "bd-delete-local",
             i.t("bookLocker.deleteDownload"),
@@ -3396,7 +3536,7 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
             layer,
             cancel,
         ),
-        Some(BookDialog::DeleteCloud(_)) => confirm(
+        Some(BookDialog::DeleteCloud(..)) => confirm(
             theme,
             "bd-delete-cloud",
             i.t("bookLocker.deleteTitle"),
@@ -3835,7 +3975,7 @@ pub fn scene_delete_warning(s: &mut State) {
         kind: "other".into(),
         sha256: Some("6f2c".into()),
         size: Some(1_800_000),
-        book: "1001:/treasure-island".into(),
+        book: ("1001".into(), "/treasure-island".into()),
     }));
 }
 pub fn scene_migrate_recovery(s: &mut State) {
@@ -3867,6 +4007,74 @@ mod tests {
     }
     fn y(rt: &rune::Runtime<State>, key: &str) -> f32 {
         rt.find(key).unwrap_or_else(|| panic!("missing {key}")).1
+    }
+
+    #[test]
+    fn delayed_last_copy_never_changes_book_or_survives_navigation() {
+        let mut s = State::default();
+        scene_delete_warning(&mut s);
+        let key = ident(&s).unwrap();
+        let seq = s.deletion_seq;
+        assert!(deletion_current(&s, seq, &key));
+        let mut model = (**s.startup.state.as_ref().unwrap()).clone();
+        model.book.as_mut().unwrap().novel_url = "second".into();
+        let mut snap = s.startup.clone();
+        snap.state = Some(std::sync::Arc::new(model));
+        s.receive(snap);
+        assert!(!deletion_current(&s, seq, &key));
+        assert!(s.book_detail.dialog.is_none());
+        scene_delete_warning(&mut s);
+        assert!(!deletion_current(&s, seq, &key));
+        let seq = s.deletion_seq;
+        s.send(Command::Back);
+        assert!(!deletion_current(&s, seq, &key));
+        assert!(s.book_detail.dialog.is_none());
+        s.route = Route::Library;
+        assert!(!deletion_current(&s, s.deletion_seq, &key));
+    }
+    #[test]
+    fn mark_all_keeps_full_readable_scope() {
+        let mut chapters = fixture::chapters(4);
+        for (idx, ch) in chapters.iter_mut().enumerate() {
+            ch.locked = idx == 3;
+            ch.read = Some(idx != 1);
+        }
+        let all = readable_urls(&chapters);
+        assert_eq!(all.len(), 3);
+        assert!(all.contains(&chapters[1].url));
+        assert!(!all.contains(&chapters[3].url));
+        let single = Command::MarkChaptersRead {
+            chapter_urls: vec![chapters[1].url.clone()],
+            read: true,
+        };
+        assert_eq!(
+            serde_json::json!(single)["params"]["chapterUrls"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+    #[test]
+    fn download_refusal_and_transport_are_failures_but_cancel_is_not() {
+        assert!(!locker_failed(Ok(None)));
+        assert!(!locker_failed(Ok(Some(true))));
+        assert!(locker_failed(Ok(Some(false))));
+        assert!(locker_failed(Err("offline".into())));
+    }
+    #[test]
+    fn alert_patch_omits_unchanged_fields() {
+        let cmd = Command::SetNewChapterAlerts {
+            source_id: "1".into(),
+            novel_url: "novel".into(),
+            notify: None,
+            notify_locked: Some(true),
+            auto_download: None,
+        };
+        assert_eq!(
+            serde_json::json!(cmd)["params"],
+            serde_json::json!({"sourceId":"1","novelUrl":"novel","notifyLocked":true})
+        );
     }
 
     #[test]

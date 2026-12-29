@@ -13,6 +13,10 @@ use std::{
 #[derive(Default)]
 pub(super) struct Speech {
     process: Option<Child>,
+    offset: usize,
+    cloud_text: Option<String>,
+    playing: Option<CloudPlayback>,
+    next_chunk: Option<usize>,
     page: usize,
     started: Option<Instant>,
     words: Vec<(usize, usize)>,
@@ -77,6 +81,9 @@ impl Speech {
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.cloud_text = None;
+        self.playing = None;
+        self.next_chunk = None;
         self.paused = false;
         self.error = None;
         self.choosing_voice = false;
@@ -84,7 +91,11 @@ impl Speech {
         self.started = None;
     }
     pub fn toggle(&mut self, r: &mut ReaderModel, p: &DesktopPreferences) {
-        if self.process.is_some() {
+        if self.process.is_some() || self.playing.is_some() || self.cloud_text.is_some() {
+            self.offset = r
+                .speech
+                .and_then(|range| range.chars)
+                .map_or(self.offset, |word| word.0);
             self.stop();
             self.paused = true;
         } else if self.paused {
@@ -114,6 +125,7 @@ impl Speech {
                     let paused = self.paused;
                     self.stop();
                     self.page = index;
+                    self.offset = 0;
                     if paused {
                         self.paused = true;
                         r.set_speech(Some(SpokenRange {
@@ -131,7 +143,11 @@ impl Speech {
     }
     pub fn voice_changed(&mut self, r: &mut ReaderModel, p: &DesktopPreferences) {
         self.choosing_voice = false;
-        if self.process.is_some() {
+        if self.process.is_some() || self.playing.is_some() || self.cloud_text.is_some() {
+            self.offset = r
+                .speech
+                .and_then(|range| range.chars)
+                .map_or(self.offset, |word| word.0);
             self.stop();
             self.play(r, p);
         }
@@ -140,7 +156,8 @@ impl Speech {
         self.paused
     }
     pub fn start(&mut self, r: &mut ReaderModel, p: &DesktopPreferences) {
-        let pos = r.checkpoint().paragraph_index;
+        let cp = r.checkpoint();
+        let pos = cp.paragraph_index;
         self.stop();
         let pages = r.chapter_text().pages();
         let start = pages.partition_point(|(o, _)| *o < pos);
@@ -150,6 +167,11 @@ impl Speech {
             return;
         };
         self.page = index;
+        self.offset = if pages[index].0 == pos {
+            start_offset(&pages[index].1, cp.char_offset)
+        } else {
+            0
+        };
         self.play(r, p);
     }
     fn play(&mut self, r: &mut ReaderModel, p: &DesktopPreferences) {
@@ -164,40 +186,62 @@ impl Speech {
             }
             return;
         };
-        let mut cmd = engine(p);
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let child = cmd.spawn();
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-        let child = if child
-            .as_ref()
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-        {
-            Command::new("espeak")
-                .args(cmd.get_args())
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
+        let first = text
+            .char_indices()
+            .nth(self.offset)
+            .map_or(0, |(idx, _)| idx);
+        let remaining = &text[first..];
+        let spoken = if p.cloud_speech {
+            cloud_chunk(remaining)
         } else {
-            child
+            remaining
         };
-        let Ok(mut child) = child else {
-            self.error = Some("readAloud.unavailable");
-            r.set_speech(None);
-            return;
-        };
-        let mut stdin = child.stdin.take().expect("piped voice input");
-        let bytes = text.as_bytes().to_vec();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(&bytes);
-        });
-        self.process = Some(child);
-        self.started = Some(Instant::now());
+        self.next_chunk =
+            (spoken.len() < remaining.len()).then(|| self.offset + spoken.chars().count());
+        if p.cloud_speech {
+            if p.cloud_voice.is_none() {
+                self.error = Some("readAloud.noVoice");
+                r.set_speech(None);
+                return;
+            }
+            self.cloud_text = Some(spoken.to_owned());
+        } else {
+            let mut cmd = engine(p);
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            let child = cmd.spawn();
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            let child = if child
+                .as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            {
+                Command::new("espeak")
+                    .args(cmd.get_args())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+            } else {
+                child
+            };
+            let Ok(mut child) = child else {
+                self.error = Some("readAloud.unavailable");
+                r.set_speech(None);
+                return;
+            };
+            let mut stdin = child.stdin.take().expect("piped voice input");
+            let bytes = spoken.as_bytes().to_vec();
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(&bytes);
+            });
+            self.process = Some(child);
+            self.started = Some(Instant::now());
+        }
         self.words.clear();
         let mut start = None;
-        for (i, ch) in text.chars().chain([' ']).enumerate() {
+        for (index, ch) in spoken.chars().chain([' ']).enumerate() {
+            let i = self.offset + index;
             if ch.is_whitespace() {
                 if let Some(from) = start.take() {
                     self.words.push((from, i));
@@ -212,13 +256,37 @@ impl Speech {
         }));
     }
     pub fn poll(&mut self, r: &mut ReaderModel, p: &DesktopPreferences, tx: &mut rune::Tx) -> bool {
-        let Some(child) = self.process.as_mut() else {
+        if self.cloud_text.is_some() {
+            tx.wake_after(Duration::from_millis(1));
             return false;
-        };
+        }
+        if self.process.is_none() && self.playing.is_none() {
+            return false;
+        }
         tx.wake_after(Duration::from_millis(70));
-        match child.try_wait() {
+        let status = if let Some(child) = self.process.as_mut() {
+            child
+                .try_wait()
+                .map(|status| status.map(|s| s.success()))
+                .map_err(|_| "readAloud.systemVoiceFailed")
+        } else {
+            match self.playing.as_ref().unwrap().events.try_recv() {
+                Ok(Ok(false)) => {
+                    self.started.get_or_insert_with(Instant::now);
+                    Ok(None)
+                }
+                Ok(Ok(true)) => Ok(Some(true)),
+                Ok(Err(msg)) => Err(msg),
+                Err(std::sync::mpsc::TryRecvError::Empty) => Ok(None),
+                _ => Err("readAloud.playError"),
+            }
+        };
+        match status {
             Ok(None) => {
-                let elapsed = self.started.unwrap().elapsed().as_secs_f32();
+                let Some(start) = self.started else {
+                    return false;
+                };
+                let elapsed = start.elapsed().as_secs_f32();
                 let index =
                     (elapsed * p.rate.unwrap_or(10).clamp(5, 30) as f32 * 17. / 60.) as usize;
                 if let Some(mut range) = r.speech
@@ -231,8 +299,16 @@ impl Speech {
                 }
                 false
             }
-            Ok(Some(status)) if status.success() => {
+            Ok(Some(true)) => {
                 self.process = None;
+                self.playing = None;
+                self.started = None;
+                if let Some(next) = self.next_chunk.take() {
+                    self.offset = next;
+                    self.play(r, p);
+                    return true;
+                }
+                self.offset = 0;
                 let pages = r.chapter_text().pages();
                 self.page = readable_from(pages, self.page + 1).unwrap_or(pages.len());
                 let top = r.chapter_text().pages().get(self.page).map_or(
@@ -245,12 +321,15 @@ impl Speech {
                 let checkpoint =
                     ReadingCheckpoint::capture(r.flow().places(), r.chapter_text(), top);
                 r.push_event(ReaderEvent::Progress(ProgressEvent::Save {
+                    user_initiated: false,
                     checkpoint,
                     recording: !r.info.incognito,
                     final_save: top == TopOfPage::End,
                 }));
                 if top == TopOfPage::End && !r.info.incognito {
-                    r.push_event(ReaderEvent::Progress(ProgressEvent::ChapterRead));
+                    r.push_event(ReaderEvent::Progress(ProgressEvent::ChapterRead {
+                        after_scroll: false,
+                    }));
                     r.push_event(ReaderEvent::Progress(ProgressEvent::ReadingPaused));
                 }
                 self.play(r, p);
@@ -258,11 +337,127 @@ impl Speech {
             }
             _ => {
                 self.stop();
-                self.error = Some("readAloud.systemVoiceFailed");
+                self.error = Some(status.err().unwrap_or("readAloud.systemVoiceFailed"));
                 r.set_speech(None);
                 true
             }
         }
+    }
+}
+
+fn start_offset(text: &str, letter: u32) -> usize {
+    let byte = grimoire_reader::progress::byte_offset_of_letter(text, letter);
+    let prefix = &text[..byte];
+    let inside = text[byte..]
+        .chars()
+        .next()
+        .is_some_and(|ch| !ch.is_whitespace());
+    if inside {
+        prefix
+            .rsplit_once(char::is_whitespace)
+            .map_or(0, |(prev, _)| prev.chars().count() + 1)
+    } else {
+        prefix.chars().count()
+    }
+}
+
+// The provider counts UTF-16 code units, including both halves of astral characters.
+fn cloud_chunk(text: &str) -> &str {
+    let mut units = 0;
+    let mut boundary = None;
+    for (index, ch) in text.char_indices() {
+        units += ch.len_utf16();
+        if units > 3500 {
+            return &text[..boundary.unwrap_or(index)];
+        }
+        if ch.is_whitespace() && units >= 1700 {
+            boundary = Some(index + ch.len_utf8());
+        }
+    }
+    text
+}
+struct CloudPlayback {
+    events: std::sync::mpsc::Receiver<Result<bool, &'static str>>,
+    task: tokio::task::JoinHandle<()>,
+    rpc: std::sync::Arc<grimoire_core::Rpc>,
+}
+impl Drop for CloudPlayback {
+    fn drop(&mut self) {
+        self.task.abort();
+        let _ = self.rpc.notify("elevenLabsCancel");
+    }
+}
+
+pub(super) fn dispatch_cloud(s: &mut crate::State) {
+    let Some(text) = s.reader.speech.cloud_text.take() else {
+        return;
+    };
+    let p = &s.settings.prefs;
+    let Some((engine, rpc)) = s
+        .engine
+        .as_ref()
+        .zip(s.rpc())
+        .filter(|_| p.cloud_speech && s.startup.state.as_ref().is_some_and(|m| !m.offline))
+    else {
+        s.reader.speech.error = Some("readAloud.unavailable");
+        s.reader.model.set_speech(None);
+        return;
+    };
+    let request = serde_json::json!({"text":text,"voice":p.cloud_voice,"model":p.cloud_model.as_deref().unwrap_or("eleven_multilingual_v2"),
+        "rate":(p.rate.unwrap_or(10) as f64/10.).clamp(0.7,1.2)});
+    let (tx, events) = std::sync::mpsc::sync_channel(1);
+    let client = rpc.clone();
+    let task = engine.runtime.spawn(async move {
+        use base64::Engine;
+        let reply = client
+            .query::<serde_json::Value>("elevenLabsSynthesize", request)
+            .await;
+        let result = match reply {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = tx.send(Err("readAloud.request"));
+                return;
+            }
+        };
+        let Some(bytes) = result["audio"]
+            .as_str()
+            .and_then(|v| base64::engine::general_purpose::STANDARD.decode(v).ok())
+        else {
+            let _ = tx.send(Err(provider_error(&result)));
+            return;
+        };
+        tokio::task::spawn_blocking(move || {
+            let play = || -> Option<()> {
+                let stream = rodio::OutputStreamBuilder::open_default_stream().ok()?;
+                let source = rodio::Decoder::try_from(std::io::Cursor::new(bytes)).ok()?;
+                let sink = rodio::Sink::connect_new(stream.mixer());
+                sink.append(source);
+                // Closing the session drops the receiver and stops playback within one tick.
+                while !sink.empty() {
+                    // Coalesce playback ticks if the window is idle.
+                    if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) =
+                        tx.try_send(Ok(false))
+                    {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                Some(())
+            };
+            let status = play().map(|_| true).ok_or("readAloud.playError");
+            let _ = tx.send(status);
+        });
+    });
+    s.reader.speech.playing = Some(CloudPlayback { events, task, rpc });
+}
+pub(super) fn provider_error(value: &serde_json::Value) -> &'static str {
+    match value["error"].as_str() {
+        Some("auth") => "readAloud.auth",
+        Some("plan") => "readAloud.plan",
+        Some("limit") => "readAloud.limit",
+        Some("missing") => "readAloud.missing",
+        Some("storage") => "readAloud.storage",
+        _ => "readAloud.request",
     }
 }
 
@@ -348,6 +543,33 @@ fn parse_voices(os: &str, list: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_boundaries_respect_emoji_and_provider_limit() {
+        assert_eq!(start_offset("Hi 🌍 world", 5), 5);
+        let text = "🎉".repeat(2000);
+        assert_eq!(cloud_chunk(&text).chars().count(), 1750);
+        let mut r = grimoire_reader::samples::model(
+            "<p>One two three</p>",
+            "Book",
+            1,
+            1,
+            Default::default(),
+        );
+        let p = DesktopPreferences {
+            cloud_speech: true,
+            cloud_voice: Some("sample".into()),
+            ..Default::default()
+        };
+        let mut voice = Speech::default();
+        voice.start(&mut r, &p);
+        r.speech.as_mut().unwrap().chars = Some((4, 7));
+        voice.toggle(&mut r, &p);
+        assert!(voice.paused());
+        voice.toggle(&mut r, &p);
+        assert_eq!(voice.cloud_text.as_deref(), Some("two three"));
+        voice.stop();
+    }
 
     #[test]
     fn voice_names_match_engine_selectors() {

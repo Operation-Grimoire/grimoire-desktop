@@ -1368,6 +1368,9 @@ pub struct DesktopPreferences {
     pub keep_screen_on: bool,
     pub hide_chrome: bool,
     pub voice: Option<String>,
+    pub cloud_speech: bool,
+    pub cloud_voice: Option<String>,
+    pub cloud_model: Option<String>,
     pub rate: Option<i64>,
     pub pitch: Option<i64>,
     pub auto_advance: bool,
@@ -1405,6 +1408,7 @@ pub struct HiddenPinRequest {
 pub struct GithubStatus {
     pub status: String,
     pub username: Option<String>,
+    pub quota: Option<String>,
     pub verification_uri: Option<String>,
     pub user_code: Option<String>,
 }

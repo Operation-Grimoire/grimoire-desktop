@@ -45,23 +45,35 @@ fn top(value: &core::TopOfPage) -> TopOfPage {
     }
 }
 
-fn restore(m: &ReaderState) -> Option<ReadingCheckpoint> {
+fn restore(m: &ReaderState, doc: &ChapterDocument, read: bool) -> Option<ReadingCheckpoint> {
     let v = m.restore_viewport.as_ref()?;
-    let paragraph_index = v.index.max(0) as u32;
-    let char_offset = v.offset.max(0) as u32;
-    Some(ReadingCheckpoint {
-        paragraph_index,
-        char_offset,
-        fraction: v.place.or(v.fraction).unwrap_or_default(),
-        snippet: String::new(),
-        top: v.top.as_ref().map(top).unwrap_or(if v.end {
+    let places = reader::progress::TextPlaces::from_document(doc);
+    let fraction = v
+        .place
+        .filter(|p| (0.0..=1.0).contains(p))
+        .or_else(|| v.fraction.filter(|p| (0.0..=1.0).contains(p)));
+    let anchor = if let Some(t) = v.top.as_ref() {
+        let t = top(t);
+        if !read && v.place.is_some() && (t == TopOfPage::End || v.place == Some(1.)) {
+            TopOfPage::Start
+        } else {
+            t
+        }
+    } else if v.end {
+        if read {
             TopOfPage::End
         } else {
-            TopOfPage::Text {
-                ordinal: paragraph_index,
-                letter: char_offset,
-            }
-        }),
+            TopOfPage::Start
+        }
+    } else {
+        places.top_for(reader::progress::effective_place(read, fraction?))?
+    };
+    Some(ReadingCheckpoint {
+        paragraph_index: v.index.max(0) as u32,
+        char_offset: 0,
+        fraction: fraction.unwrap_or_else(|| places.place_at(anchor)),
+        snippet: String::new(),
+        top: anchor,
     })
 }
 
@@ -142,7 +154,13 @@ fn configure(r: &mut ReaderModel, m: &ReaderState, p: &core::DesktopPreferences)
                 F::Serif => ReaderFont::Serif,
                 F::Monospace => ReaderFont::Monospace,
             }),
-        align: match d.text_align {
+        align: match m
+            .book
+            .as_ref()
+            .map(|b| b.reader_text_align)
+            .filter(|a| *a != A::Auto)
+            .unwrap_or(d.text_align)
+        {
             A::Auto => TextAlign::Auto,
             A::Left => TextAlign::Left,
             A::Right => TextAlign::Right,
@@ -164,6 +182,7 @@ fn configure(r: &mut ReaderModel, m: &ReaderState, p: &core::DesktopPreferences)
             ReadingMode::Continuous
         },
         hide_inline_images: d.hide_inline_images,
+        show_book_percent: d.show_book_percent,
         show_chapter_percent: d.show_chapter_percent,
     }
     .sanitized();
@@ -211,7 +230,8 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         total: chapters.len(),
         has_previous: index > 0,
         has_next: index + 1 < chapters.len(),
-        read: chapters.get(index).and_then(|c| c.read).unwrap_or(false),
+        read: chapters.get(index).unwrap_or(ch).read == Some(true)
+            && chapters.get(index).unwrap_or(ch).incognito_read != Some(true),
         incognito: !m.history_recording,
         book_title: book.novel.title.clone(),
     };
@@ -224,7 +244,15 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
     s.reader.picking = false;
     s.reader.requested.clear();
     r.chrome_visible = !s.settings.prefs.hide_chrome;
-    r.open_chapter(document(m), info, restore(m).as_ref());
+    let doc = document(m);
+    let cp = restore(m, &doc, info.read);
+    r.open_chapter(doc, info, cp.as_ref());
+    if cp.is_none()
+        && let Some(v) = &m.restore_viewport
+        && (v.index > 0 || v.offset > 0)
+    {
+        r.restore_legacy(v.index.max(0) as u32, v.offset);
+    }
     // A flush from the old document may never be attributed to its successor.
     r.take_events();
     if auto {
@@ -238,7 +266,8 @@ fn save_settings(s: &mut State, st: reader::ReaderSettings) {
     let Some(m) = s.startup.state.as_ref() else {
         return;
     };
-    let mut d = m.reader_settings.clone();
+    let original = m.reader_settings.clone();
+    let mut d = original.clone();
     d.font_size = st.font_size as i64;
     d.line_height_times10 = st.line_height_times10.into();
     d.paragraph_spacing = st.paragraph_spacing as i64;
@@ -248,7 +277,7 @@ fn save_settings(s: &mut State, st: reader::ReaderSettings) {
         ReaderFont::Serif => F::Serif,
         ReaderFont::Monospace => F::Monospace,
     };
-    d.text_align = match st.align {
+    let text_align = match st.align {
         TextAlign::Auto => A::Auto,
         TextAlign::Left => A::Left,
         TextAlign::Right => A::Right,
@@ -261,6 +290,16 @@ fn save_settings(s: &mut State, st: reader::ReaderSettings) {
         ReaderColorTheme::Sepia => T::Sepia,
         ReaderColorTheme::Black => T::Black,
     });
+    if let Some(book) = &m.book
+        && text_align != book.reader_text_align
+        && !(book.reader_text_align == A::Auto && text_align == d.text_align)
+    {
+        s.send(Command::SetBookTextAlign {
+            source_id: book.source_id.clone(),
+            novel_url: book.novel_url.clone(),
+            text_align,
+        });
+    }
     settings::save(s, |p| {
         if !matches!(st.font, ReaderFont::Custom(_)) {
             p.custom_font = None;
@@ -278,7 +317,7 @@ fn save_settings(s: &mut State, st: reader::ReaderSettings) {
         p.paginated = st.mode == ReadingMode::Paginated;
         p.reader_rtl = st.rtl;
     });
-    s.send(Command::SetReaderSettings(d));
+    s.send(Command::SetReaderSettings(settings::changes(&original, &d)));
 }
 
 pub fn progress(m: &ReaderState, event: ProgressEvent) -> Option<Command> {
@@ -288,6 +327,7 @@ pub fn progress(m: &ReaderState, event: ProgressEvent) -> Option<Command> {
     let chapter_url = m.chapter.as_ref()?.url.clone();
     Some(match event {
         ProgressEvent::Save {
+            user_initiated,
             checkpoint: c,
             recording,
             final_save,
@@ -296,7 +336,8 @@ pub fn progress(m: &ReaderState, event: ProgressEvent) -> Option<Command> {
             novel_url,
             chapter_url,
             paragraph: c.paragraph_index.into(),
-            offset: c.char_offset.into(),
+            offset: 0,
+            user_initiated,
             progress: c.fraction,
             recording: recording && m.history_recording,
             final_save,
@@ -317,11 +358,11 @@ pub fn progress(m: &ReaderState, event: ProgressEvent) -> Option<Command> {
             },
         },
         _ if !m.history_recording => return None,
-        ProgressEvent::ChapterRead => Command::MarkCurrentChapterRead {
+        ProgressEvent::ChapterRead { after_scroll } => Command::MarkCurrentChapterRead {
             source_id,
             novel_url,
             chapter_url,
-            after_scroll: true,
+            after_scroll,
         },
         ProgressEvent::ReadingPaused => Command::ReadingPaused,
     })
@@ -347,6 +388,7 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if !matches!(s.route, Route::Reader { .. }) {
         return false;
     }
+    super::speech::dispatch_cloud(s);
     let session = &mut s.reader;
     session.model.poll(t, tx);
     let changed = session
@@ -466,7 +508,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         && !s.reader.model.find.borrow().open
         && !s.reader.model.settings_open
     {
-        let (width, height) = cx.window_size();
+        let [width, height] = s.reader.model.viewport();
         let theme = s.reader.model.theme();
         let pause = if s.reader.speech.paused() {
             ("▶", "readAloud.resume")
@@ -522,10 +564,16 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
         let system = s.i18n.t("readAloud.systemVoice");
-        let selected = s.settings.prefs.voice.as_ref();
+        let cloud = s.settings.prefs.cloud_speech;
+        let selected = if cloud {
+            s.settings.prefs.cloud_voice.as_ref()
+        } else {
+            s.settings.prefs.voice.as_ref()
+        };
         let voice_label = s.i18n.t("readAloud.voice");
         let voice = rune::el()
             .key("speech-voice")
+            .disabled(cloud)
             .size(156., 35.)
             .center()
             .role("button")
@@ -590,12 +638,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             );
         }
     }
-    if let Some(key) = s
-        .reader
-        .speech
-        .error
-        .or(s.error.then_some("errors.actionFailed"))
-    {
+    if let Some(key) = s.reader.speech.error {
         root = root.child(
             rune::text(s.i18n.t(key))
                 .absolute(20., 68.)
@@ -689,10 +732,24 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             .height(h - 80.)
             .close_label(s.i18n.t("common.close"))
             .on_close(|s: &mut State| s.reader.lightbox = None)
+            .footer(grimoire_theme::components::ActionButton::Primary.build(
+                &t.colors,
+                s.i18n.t("lightbox.save"),
+                |s: &mut State| {
+                    if let Some((url, _)) = s.reader.lightbox.clone()
+                        && let Some(path) = grimoire_platform::desktop::save_illustration(&url)
+                    {
+                        s.send(Command::SaveImage {
+                            url,
+                            path: path.to_string_lossy().into_owned(),
+                        });
+                    }
+                },
+            ))
             .child(
                 rune::el()
                     .w_full()
-                    .h(h - 180.)
+                    .h(h - 230.)
                     .pixels_fit(&image.pixels, rune::SurfaceFit::Fit),
             )
             .build(&t.kit, &mut layer);
@@ -805,6 +862,149 @@ mod tests {
         m
     }
     #[test]
+    fn fraction_legacy_and_logical_positions_are_distinct() {
+        let mut m = projection();
+        let doc = document(&m);
+        m.restore_viewport = Some(core::RestoreViewport {
+            fraction: Some(0.6),
+            offset: 80,
+            ..Default::default()
+        });
+        let cp = restore(&m, &doc, false).unwrap();
+        assert!(
+            cp.paragraph_index == 0
+                && matches!(
+                    cp.top,
+                    TopOfPage::Text {
+                        ordinal: 50..=70,
+                        ..
+                    }
+                )
+        );
+        let vp = m.restore_viewport.as_mut().unwrap();
+        vp.fraction = None;
+        vp.index = 6;
+        assert!(restore(&m, &doc, false).is_none());
+        let mut r = ReaderModel::default();
+        r.open_chapter(doc.clone(), Default::default(), None);
+        r.restore_legacy(6, 0);
+        assert!(matches!(
+            r.top_of_page(),
+            TopOfPage::Text { ordinal: 6, .. }
+        ));
+        for top in [
+            core::TopOfPage::Image {
+                ordinal: 2,
+                scrolled_past: 0.5,
+            },
+            core::TopOfPage::Text {
+                ordinal: 7,
+                letter: 3,
+            },
+            core::TopOfPage::End,
+        ] {
+            let expected = super::top(&top);
+            m.restore_viewport.as_mut().unwrap().top = Some(top);
+            assert_eq!(restore(&m, &doc, true).unwrap().top, expected);
+        }
+    }
+    #[test]
+    fn offers_and_verification_are_visible_on_reader_even_in_incognito() {
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        for (offer, accept) in [
+            (core::PlaceOffer::Opened, false),
+            (
+                core::PlaceOffer::Further {
+                    fraction: 0.3,
+                    percent: 30.,
+                },
+                true,
+            ),
+            (
+                core::PlaceOffer::OtherChapter {
+                    chapter_url: "other".into(),
+                    name: "Other".into(),
+                },
+                true,
+            ),
+            (
+                core::PlaceOffer::Finished {
+                    has_next: true,
+                    is_immediate_next: Some(false),
+                },
+                true,
+            ),
+            (
+                core::PlaceOffer::Finished {
+                    has_next: false,
+                    is_immediate_next: None,
+                },
+                false,
+            ),
+        ] {
+            rt.update(move |s, _| {
+                s.scene("ar", false);
+                let mut snap = s.startup.clone();
+                let mut m = projection();
+                m.history_recording = false;
+                m.offline = true;
+                m.place_offer = Some(offer);
+                m.browser_challenge = Some(core::BrowserChallenge {
+                    site: "example.org".into(),
+                    url: "https://example.org/".into(),
+                    retryable: true,
+                    error: None,
+                });
+                snap.state = Some(Arc::new(m));
+                s.receive(snap);
+            });
+            rt.frame(0.);
+            for id in ["verify-source", "place-dismiss", "incognito-banner"] {
+                assert!(rt.find(id).is_some(), "{id}");
+            }
+            assert_eq!(rt.find("place-accept").is_some(), accept);
+        }
+        rt.update(|s, _| {
+            let mut snap = s.startup.clone();
+            let m = Arc::make_mut(snap.state.as_mut().unwrap());
+            m.history_recording = true;
+            m.browser_challenge = None;
+            m.place_offer = None;
+            s.receive(snap);
+        });
+        rt.frame(0.);
+        assert!(rt.find("verify-source").is_none() && rt.find("incognito-banner").is_none());
+    }
+    #[test]
+    fn book_alignment_and_private_only_read_are_scoped() {
+        let mut m = projection();
+        m.reader_settings.text_align = core::ReaderTextAlign::Left;
+        let b = m.book.as_mut().unwrap();
+        b.reader_text_align = core::ReaderTextAlign::Right;
+        let ch = &mut b.chapters.as_mut().unwrap()[0];
+        ch.read = Some(true);
+        ch.incognito_read = Some(true);
+        let mut s = State::default();
+        s.scene("en", false);
+        let mut snap = s.startup.clone();
+        snap.state = Some(Arc::new(m.clone()));
+        s.receive(snap);
+        assert!(!s.reader.model.info.read);
+        assert_eq!(s.reader.model.settings.align, reader::TextAlign::Right);
+        m.book.as_mut().unwrap().reader_text_align = core::ReaderTextAlign::Auto;
+        configure(&mut s.reader.model, &m, &s.settings.prefs);
+        assert_eq!(s.reader.model.settings.align, reader::TextAlign::Left);
+        let cmd = progress(
+            &m,
+            ProgressEvent::ChapterRead {
+                after_scroll: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(serde_json::json!(cmd)["params"]["afterScroll"], false);
+    }
+
+    #[test]
     fn reader_voice_selection_updates_preferences_and_stop_clears_controls() {
         let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(true, 1.));
         rt.update(|s, _| {
@@ -889,7 +1089,7 @@ mod tests {
     fn incognito_never_reports_completion_or_sync_and_keeps_private_position() {
         let mut m = projection();
         m.history_recording = false;
-        assert!(progress(&m, ProgressEvent::ChapterRead).is_none());
+        assert!(progress(&m, ProgressEvent::ChapterRead { after_scroll: true }).is_none());
         assert!(progress(&m, ProgressEvent::ReadingPaused).is_none());
         let checkpoint = ReadingCheckpoint {
             paragraph_index: 6,
@@ -906,6 +1106,7 @@ mod tests {
                 &m,
                 ProgressEvent::Save {
                     checkpoint,
+                    user_initiated: true,
                     recording: true,
                     final_save: true,
                 },
@@ -915,7 +1116,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             packet,
-            serde_json::json!({"method":"position","params":{"recording":false,"final":true,"sourceId":"-17","novelUrl":"volume","chapterUrl":"chapter/1","progress":0.25,"paragraph":6,"offset":1,"top":{"kind":"text","ordinal":6,"letter":1}}})
+            serde_json::json!({"method":"position","params":{"recording":false,"final":true,"sourceId":"-17","novelUrl":"volume","chapterUrl":"chapter/1","progress":0.25,"paragraph":6,"offset":0,"userInitiated":true,"top":{"kind":"text","ordinal":6,"letter":1}}})
         );
     }
 

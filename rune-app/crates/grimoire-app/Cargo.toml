@@ -8,6 +8,8 @@ rust-version.workspace = true
 grimoire-reader.workspace = true
 grimoire-platform = { workspace = true, default-features = false }
 semver = "1"
+rodio = { version = "0.21.1", default-features = false, features = ["playback","mp3"] }
+base64 = "0.22"
 url = "2"
 grimoire-core.workspace = true
 grimoire-i18n.workspace = true
@@ -24,3 +26,10 @@ tempfile = "3"
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-winres = "0.3.7"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Security_Credentials_UI","Win32_System_WinRT","Win32_UI_Input_KeyboardAndMouse"] }
+windows-future = "0.3"

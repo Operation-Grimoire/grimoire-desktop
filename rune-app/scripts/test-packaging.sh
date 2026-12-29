@@ -17,6 +17,8 @@ ln -s java "$work/jre/bin/java-link"
 for os in Linux macOS Windows; do
   bash "$scripts/stage.sh" "$os" "$work/bin" "$work" "$work/$os"
 done
+grep -Fq 'ie4uinit.exe" -show' "$scripts/windows.nsh"
+grep -Fq 'LSMinimumSystemVersion' "$scripts/macos.sh"
 mac=$work/macOS/Grimoire.app/Contents
 test -x "$mac/MacOS/grimoire-desktop"
 test -x "$mac/MacOS/grimoire-source-browser"

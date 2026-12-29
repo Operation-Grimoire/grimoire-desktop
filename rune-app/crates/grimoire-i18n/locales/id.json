@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "Ciutkan bilah samping",
   "nav.expandSidebar": "Luaskan bilah samping",
   "nav.incognitoOffTooltip": "Jeda riwayat baca & jelajah",
-  "nav.incognitoOnTooltip": "Riwayat tidak dicatat di sesi ini",
+  "nav.incognitoOnTooltip": "Apa pun yang kamu baca tidak disimpan atau disinkronkan.",
   "nav.offlineTitle": "Mode offline. Klik untuk online",
   "nav.offline": "Offline",
   "nav.updating": "Memperbarui",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "Kanan ke kiri",
   "reader.readingMode": "Mode baca",
   "reader.scroll": "Gulir",
-  "reader.pages": "Halaman"
+  "reader.pages": "Halaman",
+  "browser.requiresMac14": "Masuk dan verifikasi di peramban memerlukan macOS 14 atau lebih baru."
 }

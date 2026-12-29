@@ -70,6 +70,7 @@ const FILTERS: [(Filter, &str); 5] = [
 enum Panel {
     #[default]
     Closed,
+    Categories,
     Filters,
     Sort,
     Move,
@@ -114,6 +115,11 @@ pub(crate) struct Library {
     selected: HashSet<BookRef>,
     panel: Panel,
     pin: Pin,
+    category_name: TextEdit,
+    editing: Option<i64>,
+    deleting: Option<i64>,
+    hide: Option<i64>,
+    undo: Vec<BookRef>,
     picker: Option<Picker>,
     // The CLI scenes have no engine or network.
     samples: HashMap<String, Pixels>,
@@ -121,9 +127,17 @@ pub(crate) struct Library {
 }
 
 impl Library {
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn modal_open(&self) -> bool {
+        self.panel != Panel::Closed
+    }
     fn close(&mut self) {
         self.panel = Panel::Closed;
         self.pin = Pin::default();
+        self.category_name = TextEdit::new("");
+        self.editing = None;
+        self.deleting = None;
+        self.hide = None;
         self.picker = None;
     }
 
@@ -137,10 +151,12 @@ impl Library {
         self.finish_selection();
         self.tab = Tab::All;
         self.sources.clear();
+        self.undo.clear();
     }
 
     pub(crate) fn receive(&mut self, m: &ReaderState, route: Route) {
         if route != Route::Library {
+            self.undo.clear();
             if self.selecting || self.panel != Panel::Closed {
                 self.finish_selection();
             }
@@ -570,7 +586,12 @@ fn tabs(s: &State, m: &ReaderState, results: &Results, c: &Colors, width: f32) -
         .px(space::PAGE)
         .gap(8.)
         .pb(10.)
-        .child(strip);
+        .child(strip)
+        .child(
+            tool(c, i.t("library.manageCategories"), &LIST, false, false)
+                .key("manage-categories")
+                .on_press(|s: &mut State| s.library.panel = Panel::Categories),
+        );
     if m.has_hidden_shelves || m.hidden_shelves_unlocked {
         let open = m.hidden_shelves_unlocked;
         bar = bar.child(
@@ -820,6 +841,9 @@ fn bulk(s: &mut State, action: Bulk) {
     let result = project(s, m);
     if let Some(command) = bulk_command(m, &result.selected, action) {
         s.library.finish_selection();
+        if let Command::RemoveFromLibrary { books } = &command {
+            s.library.undo.clone_from(books);
+        }
         s.send(command);
     }
 }
@@ -1084,6 +1108,13 @@ fn checkbox(c: &Colors, selected: bool) -> El {
 const LIST_HEIGHT: f32 = 90.;
 const GAP: f32 = 16.;
 
+fn resume(key: &BookRef) -> Command {
+    Command::ResumeSaved {
+        source_id: key.source_id.clone(),
+        novel_url: key.novel_url.clone(),
+    }
+}
+
 fn tile(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El {
     let l = &s.library;
     let id = BookRef::from(b);
@@ -1164,6 +1195,23 @@ fn tile(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El
             .child(cover(s, b, c, width, h).child(overlay))
             .child(col().gap(2.).px(2.).child(title).child(author))
     };
+    if !l.selecting && b.started {
+        let key = id.clone();
+        let name = s.i18n.t("library.resumeReading");
+        face = face.child(
+            tool(c, name, &NEXT, true, false)
+                .absolute(
+                    6.,
+                    if l.list {
+                        18.
+                    } else {
+                        (width * 1.32).round() - 42.
+                    },
+                )
+                .key(format!("resume-{}", identity(b)))
+                .on_press(move |s: &mut State| s.send(resume(&key))),
+        );
+    }
     face = face
         .key(format!("library-book-{}", identity(b)))
         .label(b.novel.title.clone())
@@ -1323,12 +1371,35 @@ pub(super) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         } else {
             toolbar(s, m, t, width, !r.sources.is_empty())
         });
-    if !r.sources.is_empty()
-        || !r.categories.is_empty()
-        || m.has_hidden_shelves
-        || m.hidden_shelves_unlocked
+    page = page.child(tabs(s, m, &r, c, width));
+    if !l.undo.is_empty()
+        && !m.busy
+        && l.undo.iter().all(|key| {
+            !m.library
+                .iter()
+                .any(|b| b.favorite && BookRef::from(b) == *key)
+        })
     {
-        page = page.child(tabs(s, m, &r, c, width));
+        page = page.child(
+            row()
+                .px(space::PAGE)
+                .gap(10.)
+                .center_y()
+                .child(text(i.t("library.removed")).color(c.text_primary))
+                .child(
+                    ActionButton::Secondary
+                        .build(c, i.t("common.undo"), |s: &mut State| {
+                            let books = std::mem::take(&mut s.library.undo);
+                            s.send(Command::RestoreToLibrary { books });
+                        })
+                        .key("undo-removal"),
+                )
+                .child(
+                    ActionButton::Ghost.build(c, i.t("common.close"), |s: &mut State| {
+                        s.library.undo.clear()
+                    }),
+                ),
+        );
     }
     if !l.filters.is_empty() || r.sources.iter().any(|(id, _)| l.sources.contains(*id)) {
         page = page.child(
@@ -1378,6 +1449,8 @@ fn submit_pin(s: &mut State, _: &mut Tx) {
     }
     let command = Command::UnlockHiddenShelves {
         pin: digits.clone().into(),
+        category_id: s.library.hide,
+        category_hidden: s.library.hide.map(|_| true),
         create,
     };
     *pin = Pin {
@@ -1423,6 +1496,174 @@ fn dialog(s: &State, t: &Theme, title: String, body: El, confirm: El) -> ModalDi
         )
 }
 
+fn save_category(s: &mut State, _: &mut Tx) {
+    let name = s.library.category_name.text.trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let cmd = match s.library.editing.take() {
+        Some(id) => Command::RenameCategory { id, name },
+        None => Command::CreateCategory { name },
+    };
+    s.library.category_name = TextEdit::new("");
+    s.send(cmd);
+}
+fn move_category(s: &mut State, id: i64, up: bool) {
+    let Some(model) = s.startup.state.as_ref() else {
+        return;
+    };
+    let mut ids: Vec<_> = model.categories.iter().map(|c| c.id).collect();
+    let Some(index) = ids.iter().position(|&value| value == id) else {
+        return;
+    };
+    let neighbor = if up {
+        index.saturating_sub(1)
+    } else {
+        (index + 1).min(ids.len() - 1)
+    };
+    ids.swap(index, neighbor);
+    s.send(Command::ReorderCategories { ids });
+}
+fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
+    let (i, c, l) = (&s.i18n, &t.colors, &s.library);
+    if let Some(cat) = m.categories.iter().find(|cat| Some(cat.id) == l.deleting) {
+        let id = cat.id;
+        return dialog(
+            s,
+            t,
+            i.t_args("library.deleteCategoryTitle", &[("name", &cat.name)]),
+            text(i.t("library.deleteCategoryMessage"))
+                .color(c.text_secondary)
+                .wrap(),
+            ActionButton::Danger
+                .build(c, i.t("common.delete"), move |s: &mut State| {
+                    s.library.deleting = None;
+                    s.send(Command::DeleteCategory { id });
+                })
+                .disabled(m.busy),
+        );
+    }
+    let mut body = col().gap(12.).child(
+        row()
+            .gap(8.)
+            .child(
+                SearchInput::field(&l.category_name, &i.t("library.newCategory"))
+                    .on_edit(|s: &mut State| &mut s.library.category_name)
+                    .on_submit(save_category)
+                    .build(&t.kit)
+                    .grow(1.)
+                    .min_w(0.)
+                    .key("category-name"),
+            )
+            .child(
+                ActionButton::Primary
+                    .build(
+                        c,
+                        i.t(if l.editing.is_some() {
+                            "common.save"
+                        } else {
+                            "library.add"
+                        }),
+                        save_category,
+                    )
+                    .disabled(m.busy || l.category_name.text.trim().is_empty())
+                    .key("category-save"),
+            ),
+    );
+    for (idx, cat) in m.categories.iter().enumerate() {
+        let (id, name, hidden, default) = (cat.id, cat.name.clone(), cat.is_hidden, cat.is_default);
+        let mut line = row()
+            .center_y()
+            .flex_wrap()
+            .gap(4.)
+            .child(
+                text(name.clone())
+                    .font(BODY)
+                    .color(c.text_primary)
+                    .grow(1.)
+                    .min_w(100.)
+                    .truncate(),
+            )
+            .child(
+                tool(c, i.t("library.moveUp"), &SORT_UP, false, false)
+                    .disabled(m.busy || idx == 0)
+                    .on_press(move |s: &mut State| move_category(s, id, true)),
+            )
+            .child(
+                tool(c, i.t("library.moveDown"), &SORT_DOWN, false, false)
+                    .disabled(m.busy || idx + 1 == m.categories.len())
+                    .on_press(move |s: &mut State| move_category(s, id, false)),
+            );
+        line = line
+            .child(
+                control(c, i.t("library.default"), default)
+                    .checked(default)
+                    .role("checkbox")
+                    .disabled(hidden || m.busy)
+                    .child(text(i.t("library.default")).font(META).color(if default {
+                        c.accent
+                    } else {
+                        c.text_secondary
+                    }))
+                    .on_press(move |s: &mut State| {
+                        s.send(Command::SetDefaultCategory {
+                            id: (!default).then_some(id),
+                        })
+                    }),
+            )
+            .child(
+                tool(
+                    c,
+                    i.t("library.hidden"),
+                    if hidden { &LOCK } else { &UNLOCK },
+                    hidden,
+                    true,
+                )
+                .key(format!("category-hide-{id}"))
+                .disabled(m.busy)
+                .on_press(move |s: &mut State| {
+                    if s.startup
+                        .state
+                        .as_ref()
+                        .is_some_and(|m| m.hidden_shelves_unlocked)
+                    {
+                        s.send(Command::SetCategoryHidden {
+                            id,
+                            hidden: !hidden,
+                        });
+                    } else {
+                        s.library.hide = Some(id);
+                        s.library.panel = Panel::Pin;
+                    }
+                }),
+            )
+            .child(
+                ActionButton::Ghost.build(c, i.t("library.rename"), move |s: &mut State| {
+                    s.library.editing = Some(id);
+                    s.library.category_name = TextEdit::new(name.clone());
+                }),
+            )
+            .child(
+                ActionButton::Ghost.build(c, i.t("common.delete"), move |s: &mut State| {
+                    s.library.deleting = Some(id)
+                }),
+            );
+        body = body.child(line);
+    }
+    if let Some(error) = s.failure.as_ref() {
+        body = body.child(text(error.clone()).role("alert").color(c.danger).wrap());
+    }
+    ModalDialog::new("category-editor", i.t("library.manageCategories"))
+        .open(true)
+        .width(680.)
+        .body_scrollable(true)
+        .body_padded(true)
+        .fit()
+        .close_label(i.t("common.close"))
+        .on_close(dismiss)
+        .child(body)
+}
+
 fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     let (i, c, pin) = (&s.i18n, &t.colors, &s.library.pin);
     let create = !m.hidden_shelf_pin_configured;
@@ -1450,6 +1691,13 @@ fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
         .w_full()
         .key("library-pin"),
     );
+    if !create
+        && pin.first.text.is_empty()
+        && s.library.hide.is_none()
+        && let Some(button) = super::settings::biometric_button(s, c)
+    {
+        body = body.child(button);
+    }
     if create {
         body = body.child(
             SearchInput::field(&pin.confirm, &i.t("hidden.confirmPin"))
@@ -1752,6 +2000,7 @@ pub(super) fn dialogs(s: &State, m: &ReaderState, t: &Theme) -> Vec<El> {
         )
     } else {
         match s.library.panel {
+            Panel::Categories => categories(s, m, t),
             Panel::Pin => pin_dialog(s, m, t),
             Panel::Remove => removal(s, m, t),
             Panel::Import => import_dialog(s, s.library.picker.as_ref().unwrap(), t),
@@ -1957,6 +2206,11 @@ fn scene(s: &mut State, ar: bool, size: usize) {
     });
 }
 
+#[cfg(test)]
+pub(super) fn editor_scene(s: &mut State, ar: bool) {
+    scene(s, ar, 30);
+    s.library.panel = Panel::Categories;
+}
 pub(crate) fn grid_scene(s: &mut State) {
     scene(s, false, 24);
     s.library.filters.insert(Filter::Unread);
@@ -2000,6 +2254,8 @@ mod tests {
         assert!(inline_jacket("data:text/html;base64,iVBORw==").is_none());
         let command = Command::UnlockHiddenShelves {
             pin: "01234567".to_string().into(),
+            category_id: None,
+            category_hidden: None,
             create: true,
         };
         assert!(!format!("{command:?}").contains("01234567"));
@@ -2206,6 +2462,19 @@ mod tests {
         );
         assert_eq!(command(Bulk::Read(false))["params"]["read"], false);
         assert_eq!(command(Bulk::Remove)["method"], "removeFromLibrary");
+        let Command::RemoveFromLibrary { books } =
+            bulk_command(&m, &selected, Bulk::Remove).unwrap()
+        else {
+            panic!()
+        };
+        let read = serde_json::to_value(resume(&books[0])).unwrap();
+        assert_eq!(read["method"], "resumeSaved");
+        assert_eq!(read["params"], command(Bulk::Remove)["params"]["books"][0]);
+        let undo = serde_json::to_value(Command::RestoreToLibrary { books }).unwrap();
+        assert_eq!(
+            undo["params"]["books"],
+            command(Bulk::Remove)["params"]["books"]
+        );
         m.offline = true;
         assert!(bulk_command(&m, &project(&s, &m).selected, Bulk::Download).is_none());
     }

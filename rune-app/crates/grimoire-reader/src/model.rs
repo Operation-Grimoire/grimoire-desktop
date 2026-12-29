@@ -237,6 +237,19 @@ impl ReaderModel {
         }
     }
 
+    /// Old hosts stored a vertical layout offset from the paragraph box.
+    pub fn restore_legacy(&self, ordinal: u32, pixels: i64) {
+        let (flow, pages) = self.ensure_flow();
+        let Some(block) = flow.blocks[flow.page_blocks(ordinal)].first() else {
+            return;
+        };
+        let h = self.viewport.get()[1];
+        let y = (block.top + pixels as f32 - READER_TOP_EDGE_PX).clamp(0., flow.max_scroll(h));
+        self.top
+            .set(flow.top_at(y + READER_TOP_EDGE_PX, y, h, false));
+        self.apply_restore(&flow, &pages);
+    }
+
     /// Scrolls (or pages) so that the remembered top of page is at the reading edge again.
     fn apply_restore(&self, flow: &Flow, pages: &[(f32, f32)]) {
         let top = self.top.get();
@@ -412,7 +425,7 @@ impl ReaderModel {
         if (y - self.scroll_y.get()).abs() < 0.25 && self.has_moved.get() {
             return;
         }
-        let moved = (y - self.scroll_y.get()).abs() >= 0.25 || y > 0.0;
+        let moved = (y - self.scroll_y.get()).abs() >= 0.25;
         if !moved && !self.has_moved.get() {
             let events=self.tracker.borrow_mut().layout_settled(self.now_ms.get(),&self.reading_view(&flow,y,client_h));
             self.queue_progress(events);
@@ -578,7 +591,9 @@ impl ReaderModel {
                 let view_top = self.scroll_y.get();
                 let (lo, hi) = (view_top + READER_TOP_EDGE_PX + 20.0, view_top + vh - Self::BOTTOM_BAR_H - 60.0);
                 if y < lo || y > hi {
-                    tx.scroll_to_y(SCROLL_KEY, (y - vh * 0.38).max(0.0));
+                    let target = (y - vh * 0.38).clamp(0., flow.max_scroll(vh));
+                    self.pending_scroll.set(Some(target));
+                    tx.scroll_to_y(SCROLL_KEY, target);
                 }
             }
             ReadingMode::Paginated => {
@@ -789,6 +804,25 @@ mod tests {
         m.update_settings(|s| s.font_size = 80.0);
         let ev = m.take_events();
         assert_eq!(ev.iter().filter(|e| matches!(e, ReaderEvent::SettingsChanged(_))).count(), 1);
+    }
+
+    #[test]
+    fn illustration_retry_clears_failure_and_chapter_change_clears_cache() {
+        let mut m = model("<p>Test</p>");
+        m.image_failed("art".into());
+        assert!(m.failed_images.contains("art"));
+        assert!(m.image("art").is_none());
+        m.set_image("art", 1, 1, vec![255; 4]);
+        assert!(!m.failed_images.contains("art"));
+        assert!(m.image("art").is_some());
+        m.image_failed("next".into());
+        m.open_chapter(
+            parse_chapter_html("<p>Next</p>"),
+            ChapterInfo::default(),
+            None,
+        );
+        assert!(m.image("art").is_none());
+        assert!(m.failed_images.is_empty());
     }
 
     #[test]

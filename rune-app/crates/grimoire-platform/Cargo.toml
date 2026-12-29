@@ -7,7 +7,7 @@ publish = false
 
 [features]
 default = ["browser-helper"]
-browser-helper = ["dep:tao", "dep:wry", "dep:sha2", "dep:webkit2gtk", "dep:objc2"]
+browser-helper = ["dep:tao", "dep:wry", "dep:sha2", "dep:webkit2gtk"]
 
 [[bin]]
 name = "grimoire-source-browser"
@@ -16,6 +16,7 @@ required-features = ["browser-helper"]
 
 [dependencies]
 anyhow = "1"
+notify-rust = "4.19"
 base64 = "0.22"
 dirs = "7"
 minisign-verify = "0.3.2"
@@ -36,8 +37,9 @@ wry = { version = "=0.57.4", optional = true }
 flate2 = "1"
 libc = "0.2"
 muda = "0.20"
-objc2 = { version = "0.6", optional = true }
+objc2 = "0.6"
 tar = "0.4"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18"
 webkit2gtk = { version = "2", optional = true }

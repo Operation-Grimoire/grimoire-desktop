@@ -62,7 +62,7 @@
   "nav.collapseSidebar": "Kenar çubuğunu daralt",
   "nav.expandSidebar": "Kenar çubuğunu genişlet",
   "nav.incognitoOffTooltip": "Okuma ve göz atma geçmişini duraklat",
-  "nav.incognitoOnTooltip": "Bu oturumda geçmiş kaydedilmiyor",
+  "nav.incognitoOnTooltip": "Okuduklarınız kaydedilmez veya eşitlenmez.",
   "nav.offlineTitle": "Çevrimdışı mod. Çevrimiçi olmak için tıklayın",
   "nav.offline": "Çevrimdışı",
   "nav.updating": "Güncelleniyor",
@@ -1523,5 +1523,6 @@
   "reader.rightToLeft": "Sağdan sola",
   "reader.readingMode": "Okuma modu",
   "reader.scroll": "Kaydırma",
-  "reader.pages": "Sayfalar"
+  "reader.pages": "Sayfalar",
+  "browser.requiresMac14": "Tarayıcıda oturum açmak ve doğrulama için macOS 14 veya üstü gerekir."
 }

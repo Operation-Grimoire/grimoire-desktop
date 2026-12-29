@@ -16,6 +16,7 @@ pub struct Modals {
     pin: TextEdit,
     confirmation: TextEdit,
     pin_error: Option<String>,
+    pending_pin: Option<(Pin, u64, u64)>,
     intro_decided: bool,
     welcome_shown: bool,
     answered: Option<String>,
@@ -73,6 +74,19 @@ pub(crate) fn receive(s: &mut State) {
     let Some(m) = s.startup.state.clone() else {
         return;
     };
+    if let Some((kind, busy, failed)) = s.modals.pending_pin
+        && !m.busy
+    {
+        if failed != s.startup.failure_seq {
+            s.modals.pending_pin = None;
+            if s.modals.dialog.is_none() {
+                pin(s, kind);
+                s.modals.pin_error = s.failure.take();
+            }
+        } else if busy != s.startup.busy_seq {
+            s.modals.pending_pin = None;
+        }
+    }
     let cloud = m.cloud.as_ref();
     if s.route != Route::Library {
         s.modals.intro_decided = true
@@ -288,14 +302,19 @@ fn submit_pin(s: &mut State) {
     } else {
         "unlockHiddenShelves"
     };
+    let Some(rpc) = s.rpc() else {
+        s.modals.pin_error = Some(s.i18n.t("errors.engineUnavailable"));
+        return;
+    };
     reset(s);
-    let Some(rpc) = s.rpc() else { return };
+    s.modals.pending_pin = Some((kind, s.startup.busy_seq, s.startup.failure_seq));
     s.background(
         async move { rpc.query::<()>(method, params).await },
         move |s, result| {
             if let Err(error) = result
                 && s.modals.dialog.is_none()
             {
+                s.modals.pending_pin = None;
                 pin(s, kind);
                 s.modals.pin_error = Some(error);
             }

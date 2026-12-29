@@ -432,38 +432,6 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         .min_h(0.)
         .child(SectionHeader::build(c, i.t("history.title"), actions))
         .child(tabs);
-    if !m.history_recording {
-        page = page.child(
-            col().px(24.).pb(6.).child(
-                row()
-                    .key("history-incognito")
-                    .role("status")
-                    .gap(12.)
-                    .padding(14.)
-                    .radius(8.)
-                    .center_y()
-                    .fill(c.accent_soft)
-                    .child(icon(&icons::INCOGNITO, 22.).color(c.accent))
-                    .child(
-                        col()
-                            .grow(1.)
-                            .min_w(0.)
-                            .gap(2.)
-                            .child(
-                                text(i.t("history.incognitoActive"))
-                                    .font(TITLE)
-                                    .color(c.text_primary),
-                            )
-                            .child(
-                                text(i.t("privacy.incognitoHint"))
-                                    .font(BODY)
-                                    .color(c.text_secondary)
-                                    .wrap(),
-                            ),
-                    ),
-            ),
-        );
-    }
     if rows.is_empty() {
         page = page.child(
             EmptyState {
@@ -619,7 +587,13 @@ pub(super) mod tests {
             .count();
         eprintln!("History: {entries} entries, {} total nodes", nodes.len());
         assert!((5..=20).contains(&entries));
-        assert!(nodes.iter().any(|e| e["key"] == "history-incognito"));
+        assert_eq!(
+            nodes
+                .iter()
+                .filter(|e| e["key"] == "incognito-banner")
+                .count(),
+            1
+        );
         assert!(
             nodes
                 .iter()

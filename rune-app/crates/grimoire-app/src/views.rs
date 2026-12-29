@@ -42,20 +42,68 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let i = &s.i18n;
     cx.focus_ring(2., 1., c.accent);
     let insets = cx.chrome_insets();
-    let mut body = col().w_full().h_full();
-    if s.error {
+    let mut body = col().w_full().h_full().fill(c.bg_canvas);
+    #[cfg(target_os = "macos")]
+    crate::menu::refresh(s);
+    if s.startup.stale || s.error || s.failure.is_some() {
         body = body.child(
-            InlineAlert::new()
-                .variant(AlertKind::Danger)
-                .title(i.t("errors.actionFailed"))
-                .build(&theme.kit),
+            row()
+                .w_full()
+                .center_y()
+                .px(12.)
+                .gap(8.)
+                .fill(c.warn_soft)
+                .key("model-error")
+                .child(
+                    text(if s.startup.stale {
+                        i.t("errors.engineUnavailable")
+                    } else {
+                        s.failure
+                            .clone()
+                            .unwrap_or_else(|| i.t("errors.actionFailed"))
+                    })
+                    .role("alert")
+                    .font(BODY)
+                    .color(c.text_primary)
+                    .grow(1.)
+                    .min_w(0.)
+                    .wrap(),
+                )
+                .child(if s.startup.stale {
+                    ActionButton::Primary.build(c, i.t("engine.restart"), State::restart)
+                } else {
+                    ActionButton::Ghost
+                        .build(c, i.t("common.close"), State::dismiss_error)
+                        .key("model-error-dismiss")
+                }),
         );
     }
     if let Some(model) = s.startup.state.as_ref()
         && s.startup.startup_phase == StartupPhase::Running
     {
-        if matches!(s.route, Route::Reader { .. }) {
-            return modals::overlay(s, model, &theme, reader::view(s, cx));
+        if !model.history_recording {
+            body = body.child(
+                row()
+                    .key("incognito-banner")
+                    .center_y()
+                    .px(12.)
+                    .gap(8.)
+                    .fill(c.warn_soft)
+                    .child(
+                        text(i.t("privacy.incognitoHint"))
+                            .role("status")
+                            .font(BODY)
+                            .color(c.text_primary)
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap(),
+                    )
+                    .child(ActionButton::Ghost.build(
+                        c,
+                        i.t("incognito.turnOff"),
+                        |s: &mut State| s.send(Command::SetHistoryRecording { enabled: true }),
+                    )),
+            );
         }
         if let Some(check) = &model.browser_challenge {
             let source = model
@@ -113,9 +161,57 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ),
             );
         }
+        if matches!(s.route, Route::Reader { .. }) {
+            if let Some(offer) = &model.place_offer {
+                let (message, action) = place_offer(i, offer);
+                let mut bar = row()
+                    .key("place-offer")
+                    .center_y()
+                    .w_full()
+                    .px(12.)
+                    .gap(8.)
+                    .fill(c.bg_surface)
+                    .child(
+                        text(message)
+                            .role("status")
+                            .font(BODY)
+                            .color(c.text_primary)
+                            .grow(1.)
+                            .min_w(0.)
+                            .wrap(),
+                    );
+                if let Some(label) = action {
+                    bar = bar.child(
+                        ActionButton::Primary
+                            .build(c, i.t(label), |s: &mut State| {
+                                s.send(Command::AcceptPlaceOffer)
+                            })
+                            .disabled(model.busy)
+                            .key("place-accept"),
+                    );
+                }
+                body = body.child(
+                    bar.child(
+                        ActionButton::Ghost
+                            .build(c, i.t("updates.dismiss"), |s: &mut State| {
+                                s.send(Command::DismissPlaceOffer)
+                            })
+                            .key("place-dismiss"),
+                    ),
+                );
+            }
+            return modals::overlay(
+                s,
+                model,
+                &theme,
+                body.child(reader::view(s, cx).grow(1.).flex_basis(0.).min_h(0.)),
+            );
+        }
         let shell = AppShell {
             show_novel_updates: s.settings.prefs.show_novel_updates,
-            update_available: s.settings.offer.is_some(),
+            update_available: s.settings.offer.as_ref().is_some_and(|offer| {
+                offer.version().to_string() != s.settings.prefs.skipped_version
+            }),
             colors: c,
             i18n: i,
             route: s.route,
@@ -136,6 +232,32 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         return modals::overlay(s, model, &theme, root);
     }
     window(c, i, insets, startup(s, &theme))
+}
+
+fn place_offer(i: &I18n, offer: &grimoire_core::PlaceOffer) -> (String, Option<&'static str>) {
+    use grimoire_core::PlaceOffer::*;
+    match offer {
+        Opened => (i.t("reader.offerOpened"), None),
+        Finished {
+            has_next,
+            is_immediate_next,
+        } => (
+            i.t("reader.offerFinished"),
+            has_next.then_some(if *is_immediate_next == Some(false) {
+                "reader.continue"
+            } else {
+                "reader.nextChapter"
+            }),
+        ),
+        Further { percent, .. } => (
+            i.t_args("reader.offerFurther", &[("percent", &percent.to_string())]),
+            Some("reader.offerGoThere"),
+        ),
+        OtherChapter { name, .. } => (
+            i.t_args("reader.offerChapter", &[("name", name)]),
+            Some("reader.offerGoThere"),
+        ),
+    }
 }
 
 fn startup(s: &State, t: &Theme) -> El {

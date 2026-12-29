@@ -58,7 +58,7 @@
   "nav.collapseSidebar": "Thu gọn thanh bên",
   "nav.expandSidebar": "Mở rộng thanh bên",
   "nav.incognitoOffTooltip": "Tạm dừng lịch sử đọc & duyệt",
-  "nav.incognitoOnTooltip": "Không ghi lịch sử trong phiên này",
+  "nav.incognitoOnTooltip": "Những gì bạn đọc sẽ không được lưu hay đồng bộ.",
   "nav.offlineTitle": "Chế độ ngoại tuyến. Nhấp để kết nối mạng",
   "nav.offline": "Ngoại tuyến",
   "nav.updating": "Đang cập nhật",
@@ -1478,5 +1478,6 @@
   "reader.rightToLeft": "Từ phải sang trái",
   "reader.readingMode": "Chế độ đọc",
   "reader.scroll": "Cuộn",
-  "reader.pages": "Trang"
+  "reader.pages": "Trang",
+  "browser.requiresMac14": "Đăng nhập và xác minh trong trình duyệt yêu cầu macOS 14 trở lên."
 }

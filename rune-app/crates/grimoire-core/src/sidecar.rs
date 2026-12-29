@@ -78,6 +78,11 @@ pub struct StartupState {
     pub host_api: Option<String>,
     pub data_dir: Option<String>,
     pub state: Option<Arc<ReaderState>>,
+    /// Retain transitions that a coalescing watch receiver might otherwise miss.
+    pub last_failure: Option<String>,
+    pub failure_seq: u64,
+    pub busy_seq: u64,
+    pub stale: bool,
     pub slow: bool,
     pub startup_error: Option<String>,
     pub exited: bool,
@@ -528,7 +533,7 @@ impl SidecarManager {
                             if s.state.is_none() {
                                 append_log(&log, "[sidecar] first_state");
                             }
-                            s.state = Some(state);
+                            s.observe_state(state);
                             s.slow = false;
                             s.startup_phase = StartupPhase::Running;
                             s.error_details = None;
@@ -542,6 +547,15 @@ impl SidecarManager {
                         error,
                     }) => rpc.resolve(id, ok, result, error),
                     Err(e) => {
+                        if line.trim_start().starts_with('{') {
+                            events.send_if_modified(|s| {
+                                if s.generation != generation || s.stale {
+                                    return false;
+                                }
+                                s.stale = true;
+                                true
+                            });
+                        }
                         // A malformed snapshot may contain personal data. Log only the codec error.
                         let detail = if line.trim_start().starts_with('{') {
                             format!("Invalid sidecar packet: {e}")
@@ -625,6 +639,20 @@ fn append_log(log: &Mutex<Option<SidecarLog>>, line: &str) {
     }
 }
 impl StartupState {
+    fn observe_state(&mut self, state: Arc<ReaderState>) {
+        if state.busy && !self.state.as_ref().is_some_and(|m| m.busy) {
+            self.busy_seq += 1;
+        }
+        if let Some(message) = &state.error
+            && self.state.as_ref().and_then(|m| m.error.as_ref()) != Some(message)
+        {
+            self.last_failure = Some(message.clone());
+            self.failure_seq += 1;
+        }
+        self.stale = false;
+        self.state = Some(state);
+    }
+
     fn watchdog(&mut self, generation: u64, elapsed: Duration, tail: &Tail) -> bool {
         if self.generation != generation
             || self.exited
@@ -976,6 +1004,27 @@ fn resolve_sidecar_lib_dir(resource_dir: Option<&Path>) -> Result<PathBuf, Strin
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn coalescing_preserves_async_failure_and_busy_cycle() {
+        let mut s = StartupState::default();
+        for (busy, error) in [(true, None), (false, Some("failed")), (false, None)] {
+            s.observe_state(Arc::new(ReaderState {
+                busy,
+                error: error.map(String::from),
+                ..Default::default()
+            }));
+        }
+        assert_eq!((s.busy_seq, s.failure_seq), (1, 1));
+        assert_eq!(s.last_failure.as_deref(), Some("failed"));
+        assert!(
+            serde_json::from_str::<Incoming>(r#"{"type":"state","state":{"view":"INVALID"}}"#)
+                .is_err()
+        );
+        s.stale = true;
+        s.observe_state(Default::default());
+        assert!(!s.stale);
+    }
 
     #[test]
     fn the_engine_uses_the_systems_proxy_and_address_order() {
