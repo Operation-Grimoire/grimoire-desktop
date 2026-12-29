@@ -1,0 +1,107 @@
+//! Blocking JSON IPC. Never put the URL or the returned credentials on the command line.
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+
+#[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Purpose {
+    Login,
+    Verify,
+    #[default]
+    Browse,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceBrowserRequest {
+    /// Stable extension/source ID. This determines the isolated profile, even across mirrors.
+    pub source_id: String,
+    pub url: String,
+    pub title: String,
+    pub sites: Vec<String>,
+    pub user_agent: Option<String>,
+    pub success_url: Option<String>,
+    #[serde(default)]
+    pub follow_navigation: bool,
+    #[serde(default)]
+    pub purpose: Purpose,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SourceBrowserResult {
+    pub final_url: Option<String>,
+    pub visited_origins: Vec<String>,
+    pub user_agent: Option<String>,
+    pub cookies: Vec<BrowserCookie>,
+    pub cancelled: bool,
+}
+
+/// Wire format consumed by the sidecar's importBrowserCookies.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserCookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    pub host_only: bool,
+    pub secure: bool,
+    pub http_only: bool,
+    pub expires: Option<i64>,
+    pub same_site: Option<String>,
+}
+
+/// Run on a blocking worker. The installed helper lives beside the host executable.
+pub fn launch_source_browser(req: SourceBrowserRequest) -> Result<SourceBrowserResult> {
+    let helper = std::env::current_exe()?.with_file_name(format!(
+        "grimoire-source-browser{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let input = serde_json::to_vec(&req)?;
+    let mut command = Command::new(helper);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW, keep the standard pipes.
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("starting source browser")?;
+    let written = child.stdin.take().unwrap().write_all(&input);
+    let output = child.wait_with_output()?;
+    written?;
+    ensure!(
+        output.status.success(),
+        "source browser failed ({})",
+        output.status
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn round_trip_login_and_result() {
+        let request = json!({"sourceId":"source", "url":"https://example.org", "title":"Login",
+          "sites":["example.org"], "purpose":"login", "successUrl":"/home",
+          "followNavigation":false, "userAgent":null});
+        let req: SourceBrowserRequest = serde_json::from_value(request.clone()).unwrap();
+        assert_eq!(serde_json::to_value(req).unwrap(), request);
+        let response = json!({"final_url":"https://example.org/home", "visited_origins":["https://example.org"],
+            "user_agent":"Test", "cookies":[{"name":"a", "value":"b", "domain":"example.org",
+            "path":"/", "hostOnly":false, "httpOnly":true, "secure":true, "expires":null, "sameSite":null}],
+            "cancelled":false});
+        let res: SourceBrowserResult = serde_json::from_value(response.clone()).unwrap();
+        assert_eq!(serde_json::to_value(res).unwrap(), response);
+    }
+}

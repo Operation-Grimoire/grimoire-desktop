@@ -1,0 +1,43 @@
+[package]
+name = "grimoire-platform"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["browser-helper"]
+browser-helper = ["dep:tao", "dep:wry", "dep:sha2", "dep:webkit2gtk", "dep:objc2"]
+
+[[bin]]
+name = "grimoire-source-browser"
+path = "src/bin/grimoire-source-browser.rs"
+required-features = ["browser-helper"]
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+dirs = "7"
+minisign-verify = "0.3.2"
+open = "5"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rfd = "0.17"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = { version = "0.10", optional = true }
+tao = { version = "0.37.3", optional = true }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "net", "rt", "time", "macros"] }
+url = "2"
+wry = { version = "=0.57.4", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+flate2 = "1"
+libc = "0.2"
+muda = "0.20"
+objc2 = { version = "0.6", optional = true }
+tar = "0.4"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = { version = "2", optional = true }
