@@ -24,6 +24,7 @@ import io.grimoire.reading.sync.SyncIds
 import io.grimoire.reading.sync.SyncFeatures
 import io.grimoire.reading.sync.SyncEdit
 import io.grimoire.reading.sync.SyncReport
+import io.grimoire.reading.sync.SourceFileConsent
 import io.grimoire.reading.sync.SyncSession
 import io.grimoire.reading.sync.SyncSql
 import kotlinx.coroutines.CancellationException
@@ -118,7 +119,7 @@ internal interface BookLockers {
 /** A [BookFileTransport] that sends nothing in offline mode, as [CloudConnection] does not. */
 internal class OnlineBookFileTransport(
     private val online: () -> Boolean,
-    private val files: BookFileTransport = JdkBookFileTransport(),
+    private val files: BookFileTransport = OkHttpBookFileTransport(),
 ) : BookFileTransport {
     override suspend fun put(url: String, headers: Map<String, String>, length: Long, body: () -> InputStream): Int {
         if (!online()) throw IOException("Offline mode is on")
@@ -499,14 +500,19 @@ internal class DesktopBookLocker(
                 continue
             }
             set(book.slot, BookTransfer.Uploading)
+            var withdrawn = false
             val outcome = transfer(request, upload = true) {
                 // The name is the hash: a file that changed here is not the book's any more, and is not sent.
                 val hash = withContext(Dispatchers.IO) { Files.newInputStream(file).use(LocalBooks::sha256) }
                 if (hash != novelFile.sha256) throw BookFileMismatchException("The original here changed")
                 // The locker answers that it holds these bytes even at its limit; otherwise a full one refuses before any byte goes.
                 val sent = if (book.hash == null) locker.upload(novelFile) { Files.newInputStream(file) }
-                else locker.upload(book.source, book.key.url, novelFile, features) { Files.newInputStream(file) }
-                if (sent && request.active()) {
+                else locker.uploadIfAllowed(book.source, book.key.url, novelFile, features, { consent(account, setOf(book.id)) }) {
+                    Files.newInputStream(file)
+                }
+                // Null: the permission was taken back, or the book or the account left, before the request. Nothing is queued.
+                if (sent == null) withdrawn = true
+                if (sent == true && request.active()) {
                     // What it holds now, until the service next says.
                     _status.value?.takeIf { it.account == account }?.let { known ->
                         remember(account, known.status.copy(bookBytes = (known.status.bookBytes ?: 0L) + size), known.trial)
@@ -515,7 +521,7 @@ internal class DesktopBookLocker(
             }
             if (!request.active()) break
             if (outcome == null) {
-                if (book.hash == null || eligible(account, book)) {
+                if (!withdrawn && (book.hash == null || eligible(account, book))) {
                     try {
                         database.transaction(request::requireCurrent)
                         withContext(QueueLockerFile(request::requireCurrent)) {
@@ -538,6 +544,31 @@ internal class DesktopBookLocker(
             }
         }
         return queued
+    }
+
+    /**
+     * Which of the source books [ids] may have their file sent now, from one look. [SourceFileConsent.holds] asks again
+     * directly before the request, in one transaction: the shelf may be locked, the book removed, its permission taken
+     * back or the account left while the look or an access token took its time.
+     */
+    internal suspend fun consent(account: String, ids: Set<String>): SourceFileConsent {
+        val owner = session()?.takeIf { it.accountId == account } ?: return SourceFileConsent(emptySet())
+        val epoch = generation.get()
+        fun hidden() = if (unlocked()) emptySet() else library.hiddenBookKeys()
+        fun allowed(sql: SyncSql, hidden: Set<NovelKey>): Set<String> {
+            if (LibraryAccount(sql).syncing() != account) return emptySet()
+            return ids.filterTo(HashSet()) { id ->
+                sql.query("""SELECT b.source_id,b.novel_url FROM novel_files f JOIN books b USING(source_id,novel_url)
+                    WHERE f.novelId=? AND f.uploadAccount=? AND f.size BETWEEN 1 AND ${LocalBooks.MAX_FILE_SIZE}
+                    AND (f.autoUpload OR f.manual) AND b.favorite=1 AND b.source_id<>0""", listOf(id, account)) {
+                    NovelKey(it.long(0)!!, it.text(1)!!)
+                }.any { it !in hidden }
+            }
+        }
+        val first = hidden().let { shelf -> database.transaction { allowed(it, shelf) } }
+        return SourceFileConsent(first) {
+            session() === owner && epoch == generation.get() && database.transactionNow { allowed(it, hidden()) } == first
+        }
     }
 
     private suspend fun cloudFilesFingerprint(): String = database.transaction { sql ->
@@ -643,7 +674,7 @@ internal class DesktopBookLocker(
             failure = transfer(request, upload = false) {
                 val target = Files.createTempFile("locker-", ".epub")
                 try {
-                    lockers.use(running) { it.download(id, target.toFile(), expected = expected) }
+                    downloadWithOneRetry(request, running) { it.download(id, target.toFile(), expected = expected) }
                     if (!request.active()) throw StaleTransfer()
                     withContext(Dispatchers.IO) {
                         try {
@@ -670,11 +701,57 @@ internal class DesktopBookLocker(
         }
     }
 
-    suspend fun deleteDownload(key: NovelKey) {
+    /**
+     * Deletes the kept copy of a source book. When the person was warned of the Book Locker's state for a file
+     * ([lastCopy]), [expected] is that file: if the one here is another by now, nothing is deleted.
+     */
+    suspend fun deleteDownload(key: NovelKey, expected: Pair<String, Long>? = null): Boolean {
         check(visible(key))
+        if (expected != null && library.sourceFileIdentity(key) != expected) {
+            set(key.slot, null)
+            return false
+        }
         library.deleteSourceDownload(key)
         set(key.slot, null)
         published()
+        return true
+    }
+
+    /** What the Book Locker holds of a book whose kept copy is to be deleted, as it matters to that. */
+    enum class LastCopy(val wire: String) {
+        /** The same file is there: nothing is lost. */
+        SAME("same"),
+
+        /** The Book Locker has no file for the book: this is the only copy. */
+        ONLY("only"),
+
+        /** The Book Locker holds another edition of the book. */
+        OTHER("other"),
+
+        /** The answer did not come. */
+        UNKNOWN("unknown"),
+    }
+
+    /**
+     * One fresh look at the Book Locker for the file here, which does not wait long: what the account has now, and not
+     * what a sync once said. The caller keeps the file's hash and size with the answer: only that file is deleted.
+     */
+    suspend fun lastCopy(key: NovelKey): Pair<LastCopy, Pair<String, Long>?> {
+        check(visible(key))
+        val local = library.sourceFileIdentity(key)
+        val running = session() ?: return LastCopy.UNKNOWN to local
+        val id = SyncIds.novelId(key.sourceId, key.url)
+        val answer = try {
+            kotlinx.coroutines.withTimeoutOrNull(LAST_COPY_WAIT) { lockers.use(running) { it.prepareDownload(id) } }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: BookNotFoundException) {
+            return LastCopy.ONLY to local
+        } catch (_: Exception) {
+            null
+        } ?: return LastCopy.UNKNOWN to local
+        val same = local != null && answer.file.sha256 == local.first && answer.file.size == local.second
+        return (if (same) LastCopy.SAME else LastCopy.OTHER) to local
     }
 
     /**
@@ -705,7 +782,7 @@ internal class DesktopBookLocker(
         val outcome = try {
             transfer(request, upload = false) {
                 val file = if (hadFile) expected else {
-                    lockers.use(running) { it.download(key.novelId, staged.toFile(), expected?.takeIf { file -> file.sha256 == key.sha256 }) }
+                    downloadWithOneRetry(request, running) { it.download(key.novelId, staged.toFile(), expected?.takeIf { file -> file.sha256 == key.sha256 }) }
                 }
                 val name = file?.fileName ?: title?.let { "$it.${key.format.wire}" }
                 val book = withContext(Dispatchers.IO) {
@@ -851,6 +928,21 @@ internal class DesktopBookLocker(
         changed()
     }
 
+    /**
+     * A download, once more when no answer came at all (a connection fault) and never otherwise: a store that refused
+     * is not asked again. Everything is checked again first (the session, the book and the file it is about), because
+     * the person may have changed it while the first request was on its way.
+     */
+    private suspend fun <T> downloadWithOneRetry(request: Transfer, running: SyncSession, fetch: suspend (BookLockerRemote) -> T): T {
+        try {
+            return lockers.use(running, fetch)
+        } catch (fault: io.grimoire.reading.sync.BookTransferException) {
+            if (fault.status != null || !request.active()) throw fault
+            database.transaction(request::requireCurrent)
+            return lockers.use(running, fetch)
+        }
+    }
+
     /** Runs [block], and says what went wrong in it, or null when nothing did. */
     private suspend fun transfer(request: Transfer, upload: Boolean, delete: Boolean = false, block: suspend () -> Unit): BookTransfer.Failed? {
         val account = request.owner.accountId
@@ -909,6 +1001,9 @@ internal class DesktopBookLocker(
             val name = title?.replace('/', '-')?.replace('\\', '-')?.trim()?.ifEmpty { null } ?: return null
             return LocalBooks.fileName("$name.${format.wire}")
         }
+
+        /** How long the look at the Book Locker before a deletion may take. */
+        private const val LAST_COPY_WAIT = 5_000L
 
         private const val IN_CLOUD = "cloud"
         private const val KEPT_LOCAL = "local"

@@ -52,13 +52,8 @@ internal class LockerSettlement(
                     val edit = entry.edit as? SyncEdit.PutNovel ?: continue
                     val file = edit.file ?: continue
                     if (edit.sourceId == LocalBooks.SOURCE_ID) continue
-                    when (outcome) {
-                        is EditResult.Accepted -> sql.recordSourceAnswer(account, edit.novelId, file.sha256)
-                        is EditResult.Rejected -> if (BookFileRefusal.of(edit.novelId, file, outcome)?.reason ==
-                            BookFileRefusal.Reason.FILE_MISSING) {
-                            sql.recordSourceAnswer(account, edit.novelId, file.sha256, missing = true)
-                        }
-                    }
+                    // A refusal is the mirror's: it is written in the transaction that dropped the edit ([DesktopLibraryMirror.fileRefused]).
+                    if (outcome is EditResult.Accepted) sql.recordSourceAnswer(account, edit.novelId, file.sha256)
                 }
                 consumed = true
             }

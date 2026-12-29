@@ -24,33 +24,3 @@ internal fun withEpubDetails(novel: Novel, epub: Novel): Novel = novel.copy(
     language = epub.language.takeIf { it != Language.UNKNOWN } ?: novel.language,
     thumbnailUrl = novel.thumbnailUrl?.takeIf(String::isNotBlank) ?: epub.thumbnailUrl,
 )
-
-/**
- * Android's `matchPreviousBookChapters`: for each chapter of a book downloaded again ([titles], in reading
- * order), the stored chapter it takes its state from, or null. Its URL is only its place, and a new edition
- * shifts places, so a title that is unique on both sides matches first; place matches only when the book has
- * as many chapters as before. Each stored chapter is taken at most once.
- */
-internal fun matchPreviousBookChapters(previous: List<Chapter>, titles: List<String>): List<Chapter?> {
-    if (previous.isEmpty()) return List(titles.size) { null }
-    val ordered = previous.sortedBy { it.chapterNumber }
-    val result = arrayOfNulls<Chapter>(titles.size)
-    val claimed = BooleanArray(ordered.size)
-    val byTitle = ordered.indices.filter { ordered[it].name.isNotBlank() }
-        .groupBy { ordered[it].name.trim() }.filterValues { it.size == 1 }.mapValues { it.value.single() }
-    val titleCounts = titles.groupingBy { it.trim() }.eachCount()
-    titles.forEachIndexed { i, raw ->
-        val title = raw.trim()
-        if (title.isEmpty() || titleCounts[title] != 1) return@forEachIndexed
-        val at = byTitle[title]?.takeUnless { claimed[it] } ?: return@forEachIndexed
-        result[i] = ordered[at]
-        claimed[at] = true
-    }
-    if (ordered.size == titles.size) {
-        for (i in titles.indices) if (result[i] == null && !claimed[i]) {
-            result[i] = ordered[i]
-            claimed[i] = true
-        }
-    }
-    return result.toList()
-}

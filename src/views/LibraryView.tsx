@@ -549,7 +549,9 @@ export function LibraryView({
       ))}
     </>
   );
-  const webSelection = selectedBooks.filter((b) => b.sourceId !== "0");
+  // A book that is one file (an import, or an EPUB from a source) has no chapters to queue: it is skipped, not counted.
+  const wholeSourceIds = new Set(state.sources.filter((source) => source.epub).map((source) => source.sourceId));
+  const webSelection = selectedBooks.filter((b) => b.sourceId !== "0" && !b.sourceOriginal && !wholeSourceIds.has(b.sourceId));
   const selectionActions: SelectionAction[] = [
     {
       label: t("library.markRead"),

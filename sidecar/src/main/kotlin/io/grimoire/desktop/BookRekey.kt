@@ -16,11 +16,16 @@ import io.grimoire.reading.sync.SyncSqlDatabase
 import kotlinx.coroutines.runBlocking
 import java.sql.Connection
 
+/** The tables of [CHAPTER_TABLES] this database has: a database being upgraded may not have them all yet. */
+private fun Connection.chapterTables(): List<String> =
+    query("SELECT name FROM sqlite_master WHERE type='table'") { it.getString(1) }.toSet().let { present -> CHAPTER_TABLES.filter { it in present } }
+
 /** Marks a chapter URL in the middle of a move. No real URL holds a NUL. */
 private const val MOVING = "\u0000moving:"
 
 /** Tables with one row per chapter of a book, keyed (source_id, novel_url, chapter_url). */
-private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "kept_places", "opened_history", "library_updates", "download_queue")
+private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_states", "chapter_progress", "kept_places", "opened_history", "library_updates", "download_queue",
+    "source_chapter_identities")
 
 /**
  * Moves a stored book, and every row keyed by it, from [from] to [to], and renames each chapter
@@ -65,7 +70,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
     }
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
     // Those that go do so first: a read state takes the mark at its URL along, which may be meant for the chapter that comes there.
-    for (table in CHAPTER_TABLES) {
+    for (table in chapterTables()) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
         for (url in urls) if (chapter(url) == null) execute("DELETE FROM $table $where", from.sourceId, from.url, url)
     }
@@ -76,7 +81,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
         putIncognitoReadMark(ChapterKey(to, target), mark)
         putIncognitoReadMark(ChapterKey(to, MOVING + target), mark)
     }
-    for (table in CHAPTER_TABLES) {
+    for (table in chapterTables()) {
         val urls = query("SELECT chapter_url FROM $table WHERE source_id=? AND novel_url=?", from.sourceId, from.url) { it.getString(1) }
         val kept = urls.mapNotNull { url -> chapter(url)?.let { url to it } }
         require(kept.map { it.second }.toSet().size == kept.size) { "Two chapters of a book would share one URL" }
@@ -119,7 +124,7 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
 internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, String>) {
     if (moved.isEmpty()) return
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
-    for (table in CHAPTER_TABLES) {
+    for (table in chapterTables()) {
         // How much there is to keep in a row: the one that says more stays, and the chapter's own when both say the same.
         val worth = when (table) {
             "contents" -> "has_content"

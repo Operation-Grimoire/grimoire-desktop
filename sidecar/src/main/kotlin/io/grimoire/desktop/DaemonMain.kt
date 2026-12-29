@@ -177,6 +177,7 @@ internal fun runDaemon(
         library = activeLibrary
         // What an import or a download from the Book Locker left half written.
         runCatching { activeLibrary.sweepOriginals() }.onFailure { stderr.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
+        runCatching { activeLibrary.sweepSourceOriginals() }.onFailure { stderr.println("Sweeping kept source files failed (${it.javaClass.simpleName})") }
         val verification = ShelfVerification(data.resolve("biometric"), activeLibrary::hiddenShelfPin)
         val extensions = ExtensionManager(activeLibrary, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
         val activeModel = desktopReaderModel(
@@ -457,9 +458,24 @@ internal fun runDaemon(
             if (method == "deleteSourceDownload") {
                 daemonScope.launch {
                     val done = runCatching {
-                        sync.books.deleteDownload(io.grimoire.reading.NovelKey(params.getLong("sourceId"), params.getString("novelUrl")))
-                    }.isSuccess
+                        val key = io.grimoire.reading.NovelKey(params.getLong("sourceId"), params.getString("novelUrl"))
+                        // The file the person was warned about, when they were: nothing else is deleted.
+                        val expected = params.optString("localSha256").takeIf { it.isNotEmpty() }?.let { it to params.getLong("localSize") }
+                        sync.books.deleteDownload(key, expected)
+                    }.getOrDefault(false)
                     if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", done))
+                }
+                continue
+            }
+            if (method == "sourceLastCopy") {
+                daemonScope.launch {
+                    val answer = runCatching {
+                        val key = io.grimoire.reading.NovelKey(params.getLong("sourceId"), params.getString("novelUrl"))
+                        sync.books.lastCopy(key)
+                    }.getOrNull()
+                    val result = JSONObject().put("kind", answer?.first?.wire ?: "unknown")
+                        .put("sha256", answer?.second?.first).put("size", answer?.second?.second)
+                    if (id != null) emit(JSONObject().put("type", "response").put("id", id).put("ok", true).put("result", result))
                 }
                 continue
             }

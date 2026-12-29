@@ -615,6 +615,28 @@ class SyncSchemaMigrationTest {
         }
     }
 
+    @Test fun version24GainsSourceBookFilesAndChapterIdentities() {
+        val dir = temp.newFolder().toPath()
+        LocalLibrary(dir).close()
+        // The database the released 0.1.0-alpha.28 wrote: none of the source book tables yet.
+        DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
+            for (table in listOf("source_chapter_identities", "source_file_requests", "novel_files")) db.execute("DROP TABLE IF EXISTS $table")
+            db.execute("PRAGMA user_version=24")
+        }
+        repeat(2) {
+            LocalLibrary(dir).use { library ->
+                library.extensionRead { db ->
+                    assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
+                    for (table in listOf("source_chapter_identities", "source_file_requests", "novel_files")) {
+                        assertEquals(table, 1L, db.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='$table'"))
+                    }
+                    assertEquals(1L, db.scalar("SELECT COUNT(*) FROM pragma_table_info('novel_files') WHERE name='storedAs'"))
+                    assertEquals(0L, db.scalar("SELECT COUNT(*) FROM source_chapter_identities"))
+                }
+            }
+        }
+    }
+
     private fun downgradeToVersionTwelve(dir: Path) {
         DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
             db.execute("DROP TABLE sync_resumes")

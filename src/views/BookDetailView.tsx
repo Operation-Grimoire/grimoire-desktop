@@ -34,7 +34,7 @@ import { asksToSignIn, chapterFailureAction, chapterListEmpty, installableExtens
 import { formatChapterNumber, formatCount, formatPercent, formatProgress } from "../utils/format";
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
-import { cloudReadLabel, confirmLocalDeletion, bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus } from "../utils/bookLocker";
+import { cloudReadLabel, deleteMessageKey, bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus, type LastCopy, type LocalDeletion } from "../utils/bookLocker";
 import { bookFilePause, cloudPause, cloudPauseText, type CloudPause } from "../utils/cloudAccount";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -111,7 +111,9 @@ export function BookDetailView({
   const [showMigrateModal, setShowMigrateModal] = useState(false);
   const [showShareCard, setShowShareCard] = useState(false);
   const [confirmCloudDelete, setConfirmCloudDelete] = useState<string | null>(null);
-  const [deleteLocal, setDeleteLocal] = useState(false);
+  // The deleted copy's warning: what the Book Locker holds of this file, looked at just before, and the file it was for.
+  const [deleteLocal, setDeleteLocal] = useState<LocalDeletion | null>(null);
+  const [checkingCopy, setCheckingCopy] = useState(false);
   const [chapterMenu, setChapterMenu] = useState<{
     x: number;
     y: number;
@@ -155,7 +157,7 @@ export function BookDetailView({
     setShowMigrateModal(false);
     setShowShareCard(false);
     setConfirmCloudDelete(null);
-    setDeleteLocal(false);
+    setDeleteLocal(null);
   }, [bookIdentity]);
 
   // Reset shift-range anchor whenever the visible chapter list order or membership changes.
@@ -288,17 +290,43 @@ export function BookDetailView({
   const legacy = Boolean(whole && book?.downloadedCount && !book.sourceOriginal);
   const lockerAction = lockerStatus && lockerFile && locker
     ? bookFileAction(lockerStatus, lockerFile, whole, locker.limitBytes) : null;
-  const bookFileRequest = (method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain" | "deleteSourceDownload") => {
+  const bookFileRequest = (
+    method: "bookLockerDownload" | "bookLockerDelete" | "bookLockerUploadAgain" | "deleteSourceDownload",
+    deletion?: LocalDeletion | null,
+  ) => {
     if (!book) return;
     rpc<boolean | null>(method, {
       sourceId: book.sourceId,
       novelUrl: book.novelUrl,
       expectedSha256: confirmCloudDelete,
       open: Boolean(remote && method === "bookLockerDownload"),
+      // Only the file the person was told about is deleted.
+      localSha256: deletion?.sha256 ?? "",
+      localSize: deletion?.size ?? 0,
     }).then((done) => {
       if (done === false && method === "bookLockerDownload") showToast(t("bookLocker.failed"), "error");
     }).catch((err) => showToast(String(err), "error"));
   };
+  // One fresh look at the Book Locker before the last copy of a book goes: nothing is lost when it holds the same file.
+  const askDeleteLocal = () => {
+    if (!book) return;
+    if (!locker || !lockerFile) {
+      setDeleteLocal({ kind: "local", book: bookIdentity });
+      return;
+    }
+    const identity = bookIdentity;
+    setCheckingCopy(true);
+    rpc<LastCopy>("sourceLastCopy", { sourceId: book.sourceId, novelUrl: book.novelUrl })
+      .catch((): LastCopy => ({ kind: "unknown" }))
+      .then((copy) => {
+        setCheckingCopy(false);
+        const deletion: LocalDeletion = { kind: copy.kind, sha256: copy.sha256 ?? undefined, size: copy.size ?? undefined, book: identity };
+        if (copy.kind === "same") bookFileRequest("deleteSourceDownload", deletion);
+        else setDeleteLocal(deletion);
+      });
+  };
+  // A download that fails or is cancelled changes nothing: the file and the chapters stay as they were.
+  const redownload = () => rpc("refreshBook").catch((err) => showToast(String(err), "error"));
   const knownSource = book ? (book.sourceName ?? state.knownSourceNames?.[book.sourceId] ?? null) : null;
   const listInput = book && !whole ? {
     sourceId: book.sourceId,
@@ -635,9 +663,15 @@ export function BookDetailView({
               <DropdownMenuItem onSelect={() => setShowShareCard(true)}>
                 {t("detail.shareCard")}
               </DropdownMenuItem>
+              {/* The source's file again, while the source is here and the file is on this device. */}
+              {whole && book.downloadedCount > 0 && book.sourceOriginal && sourceInfo && (
+                <DropdownMenuItem disabled={refreshing || state.offline || Boolean(lockerFile?.transfer)} onSelect={() => void redownload()}>
+                  {t(refreshing ? "detail.downloading" : "bookLocker.again")}
+                </DropdownMenuItem>
+              )}
               {whole && book.downloadedCount > 0 && (
-                <DropdownMenuItem variant="destructive" disabled={state.busy || Boolean(lockerFile?.transfer)}
-                  onSelect={() => confirmLocalDeletion(lockerFile) ? setDeleteLocal(true) : bookFileRequest("deleteSourceDownload")}>
+                <DropdownMenuItem variant="destructive" disabled={state.busy || checkingCopy || Boolean(lockerFile?.transfer)}
+                  onSelect={askDeleteLocal}>
                   {t("detail.deleteDownload")}
                 </DropdownMenuItem>
               )}
@@ -1482,10 +1516,10 @@ export function BookDetailView({
         />
       )}
 
-      {deleteLocal && (
-        <ConfirmDialog title={t("bookLocker.deleteDownload")} message={t("detail.deleteDownloadsMessage")}
-          confirmLabel={t("detail.deleteDownload")} onCancel={() => setDeleteLocal(false)}
-          onConfirm={() => { setDeleteLocal(false); bookFileRequest("deleteSourceDownload"); }} />
+      {deleteLocal && deleteLocal.book === bookIdentity && (
+        <ConfirmDialog title={t("bookLocker.deleteDownload")} message={t(deleteMessageKey(deleteLocal.kind))}
+          confirmLabel={t("detail.deleteDownload")} onCancel={() => setDeleteLocal(null)}
+          onConfirm={() => { const deletion = deleteLocal; setDeleteLocal(null); bookFileRequest("deleteSourceDownload", deletion); }} />
       )}
       {confirmCloudDelete !== null && (
         <ConfirmDialog

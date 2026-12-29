@@ -112,11 +112,12 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
               </span>
             </SettingRow>
           )}
-          {usage && usage.limit > 0 && account.bookLocker?.sourceBookFiles && (
+          {/* Only where the account takes source books, or while the choice is on: it can always be turned off. */}
+          {((usage && usage.limit > 0 && account.bookLocker?.sourceBookFiles) || account.bookLocker?.autoUploadSourceBooks) && (
             <SwitchRow
               title={t("bookLocker.automatic")}
-              subtitle={t(account.bookLocker.autoUploadSourceBooks ? "bookLocker.newOnly" : "bookLocker.choose")}
-              checked={Boolean(account.bookLocker.autoUploadSourceBooks)}
+              subtitle={t(account.bookLocker?.autoUploadSourceBooks ? "bookLocker.newOnly" : "bookLocker.choose")}
+              checked={Boolean(account.bookLocker?.autoUploadSourceBooks)}
               disabled={busy}
               onChange={(enabled) => void act("setAutoUploadSourceBooks", { enabled })}
             />

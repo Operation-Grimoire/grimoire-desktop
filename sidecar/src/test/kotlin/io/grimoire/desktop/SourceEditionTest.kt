@@ -1,0 +1,295 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.novel.PageContent
+import io.grimoire.reading.ChapterKey
+import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.QueuedEdit
+import io.grimoire.reading.sync.SqlSyncStore
+import io.grimoire.reading.sync.SyncDevice
+import io.grimoire.reading.sync.SyncEdit
+import io.grimoire.reading.sync.SyncIds
+import io.grimoire.reading.sync.SyncRecord
+import io.grimoire.reading.sync.SyncState
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+
+/**
+ * Another edition of the same EPUB from a source. Its chapters have the addresses `<novel>/<position>`; what the
+ * reader has follows the chapter, and what is in doubt stays beside the list. Android's `SourceEditionTest`.
+ */
+class SourceEditionTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private val open = ArrayList<LocalLibrary>()
+
+    @After fun close() = open.forEach { it.close() }
+
+    private fun chapter(title: String, body: String, id: String = title) =
+        ImportedChapter(title, listOf(PageContent.Text(body)), id)
+
+    private fun names(vararg titles: String) = titles.map { chapter(it, "Text of $it, which is long enough to say something.") }
+
+    private fun matched(
+        previous: List<ImportedChapter>, next: List<ImportedChapter>, url: String = "/n/1",
+        identities: List<SourceIdentity?> = previous.map { null },
+    ): List<String?> {
+        val rows = previous.mapIndexed { index, chapter ->
+            val edition = EditionChapter(chapter)
+            EditionRow("$url/$index", chapter.title, identities[index] ?: SourceIdentity.of(edition, edition.titles, ""))
+        }
+        return matchEdition(url, rows, next).map { it.row?.url }
+    }
+
+    // ---- Which chapter is which ----
+
+    @Test fun aChapterWithTheSameTextIsTheSameWhereverItIsNow() {
+        val before = names("Alpha", "Beta", "Gamma")
+        val after = listOf(chapter("Prologue", "Another beginning, quite different.")) + before
+        assertEquals(listOf(null, "/n/1/0", "/n/1/1", "/n/1/2"), matched(before, after))
+    }
+
+    @Test fun aCorrectedChapterIsKnownByItsTitleWhenThatIsAllThereIs() {
+        val before = names("Alpha", "Beta", "Gamma")
+        val after = listOf(
+            chapter("Alpha", "Alpha was corrected here and says more now."),
+            chapter("Beta", "Beta was corrected too, in another way."),
+            chapter("Gamma", "And Gamma also differs."),
+        )
+        assertEquals(listOf("/n/1/0", "/n/1/1", "/n/1/2"), matched(before, after))
+    }
+
+    @Test fun titlesThatOnlyCountSayNothingOnceAChapterComesBefore() {
+        val before = (1..3).map { chapter("Chapter $it", "Text number $it, long enough to be known by.") }
+        // The text moved, the titles did not: by text, "Chapter 2" is where "Chapter 1" was.
+        val after = listOf(chapter("Chapter 1", "A new first chapter says other things.")) +
+            before.mapIndexed { index, c -> chapter("Chapter ${index + 2}", c.content.filterIsInstance<PageContent.Text>().single().text) }
+        assertEquals(listOf(null, "/n/1/0", "/n/1/1", "/n/1/2"), matched(before, after))
+    }
+
+    @Test fun aCountingTitleNeverMatchesWithoutItsText() {
+        val before = (1..3).map { chapter("Chapter $it", "Text number $it, long enough to be known by.") }
+        val after = listOf(chapter("Prologue", "A new first chapter says other things.")) +
+            (1..3).map { chapter("Chapter $it", "Rewritten body for $it, quite different.") }
+        // Every title now stands where another one stood, and no text is the same: nothing is the same chapter.
+        assertEquals(listOf<String?>(null, null, null, null), matched(before, after))
+    }
+
+    @Test fun aTitleOfTwoChaptersIsNoProof() {
+        val before = listOf(chapter("Interlude", "First interlude, with its own words."),
+            chapter("Interlude", "Second interlude, with other words."), chapter("Coda", "The end, as it was told once."))
+        val after = listOf(chapter("Prologue", "How it begins, in other words."), chapter("Interlude", "A third one, with new words."),
+            chapter("Interlude", "A fourth one, with newer words."), chapter("Coda", "The end, as it is told now."))
+        // Only "Coda" is one chapter by its title.
+        assertEquals(listOf<String?>(null, null, null, "/n/1/2"), matched(before, after))
+    }
+
+    @Test fun theListThatIsTheSameButCorrectedKeepsEveryChapterWhereItIs() {
+        val before = (1..3).map { chapter("Chapter $it", "Old text of $it, long enough to count.") }
+        val after = (1..4).map { chapter("Chapter $it", "New text of $it, corrected and quite different.") }
+        assertEquals(listOf("/n/1/0", "/n/1/1", "/n/1/2", null), matched(before, after))
+    }
+
+    @Test fun picturesTellChaptersWithNoWordsApart() {
+        fun art(vararg urls: String) = ImportedChapter("Plate", urls.map { PageContent.Image(it) }, "plate-${urls.joinToString()}")
+        val before = listOf(art("data:image/png;base64,AAAA"), art("data:image/png;base64,BBBB"))
+        val after = listOf(art("data:image/png;base64,BBBB"), art("data:image/png;base64,AAAA"))
+        assertEquals(listOf("/n/1/1", "/n/1/0"), matched(before, after))
+    }
+
+    @Test fun aRecordIsOfAChapterByItsTitleAndSyncCutsLongOnes() {
+        assertTrue(isTitleOf(listOf("Beta"), "Beta"))
+        assertFalse(isTitleOf(listOf("Beta"), "Gamma"))
+        assertTrue(isTitleOf(listOf("x".repeat(400)), "x".repeat(400)))
+        assertEquals(1, chapterNamed(listOf(listOf("Alpha"), listOf("Beta")), "Beta"))
+        // Only a number: no chapter is meant by it.
+        assertNull(chapterNamed(listOf(listOf("Chapter 1"), listOf("Chapter 2")), "Chapter 2"))
+        assertTrue(isEarlierTitleOf("Part 1 · Beta", emptyList(), "Beta"))
+        assertTrue(isEarlierTitleOf("Beta", listOf("Gamma", "Delta"), "Delta"))
+        assertFalse(isEarlierTitleOf("Beta", listOf("Gamma"), "Delta"))
+    }
+
+    @Test fun anAbsentAddressIsNeverSynced() {
+        val away = absentChapterAddress()
+        assertTrue(isAbsentChapter(away))
+        assertNull(syncedChapterUrl(away))
+        assertEquals("/n/1/3", syncedChapterUrl("/n/1/3"))
+        assertEquals(3, sourceChapterPlace("/n/1", "/n/1/3"))
+        assertNull(sourceChapterPlace("/n/1", away))
+    }
+
+    // ---- What the library keeps ----
+
+    private val key = NovelKey(SOURCE, "/n/1")
+
+    private fun library(): LocalLibrary = LocalLibrary(temp.newFolder().toPath()).also { open += it }
+
+    private fun LocalLibrary.store(chapters: List<ImportedChapter>, now: Long = 1L, account: String? = null): SavedBook {
+        val file = temp.newFile().toPath()
+        Files.write(file, EpubSourceTest.book(chapters.map { it.title to (it.content.single() as PageContent.Text).text }))
+        if (book(key) == null) remember(key, io.grimoire.api.model.novel.Novel("/n/1", "Treasure Island", io.grimoire.api.model.lang.Language.EN), emptyList())
+        favorite(key, true)
+        return checkNotNull(keepSourceEpub(key, file, "Treasure Island", now, account))
+    }
+
+    @Test fun aChapterThatMovedTakesWhatWasReadAlong() {
+        val library = library()
+        library.store(names("Alpha", "Beta", "Gamma"))
+        library.markChapters(listOf(ChapterKey(key, "/n/1/1")), read = true, now = 5L)
+        val moved = library.store(listOf(chapter("Prologue", "Something else entirely, to begin with.")) + names("Alpha", "Beta", "Gamma"), 6L)
+        assertEquals(setOf("/n/1/2"), moved.readChapters)
+        assertEquals(listOf("Prologue", "Alpha", "Beta", "Gamma"), moved.chapters.map { it.name })
+    }
+
+    @Test fun aReadChapterTheFileDoesNotHaveStaysBesideTheListAndComesBack() {
+        val library = library()
+        library.store(names("Alpha", "Beta", "Gamma"))
+        library.markChapters(listOf(ChapterKey(key, "/n/1/1"), ChapterKey(key, "/n/1/2")), read = true, now = 5L)
+        val without = library.store(names("Alpha", "Gamma"), 6L)
+        // Gamma follows its text. Beta is read, and not in the file: it is kept, and is nothing the book counts.
+        assertEquals(listOf("Alpha", "Gamma"), without.chapters.map { it.name })
+        assertEquals(setOf("/n/1/1"), without.readChapters)
+        val kept = library.extensionRead { db ->
+            db.query("SELECT chapter_url, listed FROM source_chapter_identities WHERE listed = 0") { it.getString(1) to it.getLong(2) }
+        }
+        assertEquals(1, kept.size)
+        assertTrue(isAbsentChapter(kept.single().first))
+        assertEquals(1, library.extensionRead { db -> db.query("SELECT 1 FROM reading_states WHERE chapter_url GLOB 'absent:*'") { 1 } }.size)
+        val back = library.store(names("Alpha", "Beta", "Gamma"), 7L)
+        assertEquals(setOf("/n/1/1", "/n/1/2"), back.readChapters)
+        assertEquals(0, library.extensionRead { db -> db.query("SELECT 1 FROM source_chapter_identities WHERE listed = 0") { 1 } }.size)
+    }
+
+    @Test fun aChapterNobodyReadLeavesWithTheEditionItWasIn() {
+        val library = library()
+        library.store(names("Alpha", "Beta", "Gamma"))
+        library.store(names("Alpha", "Gamma"), 2L)
+        assertEquals(0, library.extensionRead { db -> db.query("SELECT 1 FROM source_chapter_identities WHERE listed = 0") { 1 } }.size)
+        assertEquals(0, library.extensionRead { db -> db.query("SELECT 1 FROM contents WHERE chapter_url NOT GLOB '/n/1/[01]'") { 1 } }.size)
+    }
+
+    // ---- The file each book keeps ----
+
+    @Test fun twoBooksWithTheSameBytesKeepAFileOfTheirOwn() {
+        val library = library()
+        val other = NovelKey(SOURCE + 1, "/n/2")
+        library.remember(key, io.grimoire.api.model.novel.Novel("/n/1", "Treasure Island", io.grimoire.api.model.lang.Language.EN), emptyList())
+        library.remember(other, io.grimoire.api.model.novel.Novel("/n/2", "Treasure Island", io.grimoire.api.model.lang.Language.EN), emptyList())
+        val file = temp.newFile().toPath()
+        Files.write(file, EpubSourceTest.book(listOf("Alpha" to "Text of Alpha, long enough.")))
+        library.keepSourceEpub(key, file, "Treasure Island", 1L)
+        library.keepSourceEpub(other, file, "Treasure Island", 1L)
+        val first = checkNotNull(library.sourceOriginal(key))
+        val second = checkNotNull(library.sourceOriginal(other))
+        assertNotEquals(first, second)
+        assertEquals(-1L, Files.mismatch(first, second))
+        library.deleteSourceDownload(key)
+        assertNull(library.sourceOriginal(key))
+        assertTrue(Files.isRegularFile(second))
+        assertNotNull(library.sourceOriginal(other))
+    }
+
+    @Test fun aFileThatIsKeptAgainReplacesTheOneBeforeAndLeavesNoOther() {
+        val library = library()
+        library.store(names("Alpha"))
+        val first = checkNotNull(library.sourceOriginal(key))
+        library.store(names("Alpha", "Beta"), 2L)
+        val second = checkNotNull(library.sourceOriginal(key))
+        assertNotEquals(first, second)
+        assertFalse(Files.exists(first))
+        assertEquals(1, Files.list(second.parent).use { it.filter { f -> f.fileName.toString().endsWith(".epub") }.count() }.toInt())
+    }
+
+    @Test fun onlyAFileOfTheNameWeGiveWithNoBookIsSweptAtAStart() {
+        val library = library()
+        library.store(names("Alpha"))
+        val kept = checkNotNull(library.sourceOriginal(key))
+        val folder = kept.parent
+        val orphan = Files.write(folder.resolve("${java.util.UUID.randomUUID()}.epub"), byteArrayOf(1))
+        val users = Files.write(folder.resolve("Treasure Island.epub"), byteArrayOf(2))
+        assertEquals(1, library.sweepSourceOriginals())
+        assertFalse(Files.exists(orphan))
+        assertTrue(Files.exists(users))
+        assertTrue(Files.exists(kept))
+    }
+
+    // ---- What sync holds and waits to send ----
+
+    private class Sync(val library: LocalLibrary) {
+        val database = DesktopSyncDatabase(library)
+        val mirror = DesktopLibraryMirror(java.util.Random(7))
+        val store = SqlSyncStore(database, mirror)
+
+        init {
+            runBlocking {
+                database.transaction { mirror.install(it) }
+                store.transaction { saveState(SyncState("owner", "dev_a", cursor = "c", fullResync = false)) }
+            }
+        }
+
+        fun <T> run(block: suspend io.grimoire.reading.sync.SyncTransaction.() -> T): T = runBlocking { store.transaction(block) }
+        fun queue(): List<QueuedEdit> = run { queued(0, 10_000) }
+        fun states(): List<SyncEdit.PutChapterState> = queue().mapNotNull { it.edit as? SyncEdit.PutChapterState }
+        fun looksFirst(edit: SyncEdit): Boolean = runBlocking { store.transactionWithSql { sql, tx -> mirror.looksFirst(sql, tx, edit) } }
+    }
+
+    private val novelId = SyncIds.novelId(SOURCE, "/n/1")
+    private fun id(index: Int) = SyncIds.chapterId(novelId, "/n/1/$index")
+
+    @Test fun aChapterThatMovedIsSaidCompletelyAtItsNewAddressAndNeverAtTheOldOne() {
+        val library = library()
+        val sync = Sync(library)
+        library.store(names("Alpha", "Beta", "Gamma"))
+        library.markChapters(listOf(ChapterKey(key, "/n/1/1")), read = true, now = 5L)
+        sync.queue()
+        library.store(listOf(chapter("Prologue", "Something else entirely, to begin with.")) + names("Alpha", "Beta", "Gamma"), 6L)
+        val said = sync.states().filter { it.chapterTitle == "Beta" }
+        assertTrue(said.toString(), said.isNotEmpty())
+        assertTrue(said.all { it.chapterUrl == "/n/1/2" && it.chapterId == id(2) })
+        val last = said.last()
+        assertEquals(true, last.read?.read)
+        assertNotNull("a whole record says its place too", last.progress)
+        // Nothing is said of the address the chapter left, under the title of the chapter that is there now.
+        assertTrue(sync.states().none { it.chapterUrl == "/n/1/1" && it.chapterTitle == "Beta" })
+    }
+
+    @Test fun aRecordOfAnotherEditionsChapterIsNotApplied() {
+        val library = library()
+        val sync = Sync(library)
+        library.store(names("Alpha", "Beta", "Gamma"))
+        sync.queue()
+        val other = SyncRecord.ChapterState(
+            id(0), novelId, "/n/1/0", read = true, firstReadAt = 1_700_000_000_000L, seq = 1,
+            hlc = Hlc(1_700_000_000_000L, 0, "dev_b"), chapterTitle = "Zeta", chapterNumber = 1.0,
+        )
+        sync.run { put(other, 1) }
+        assertFalse(library.book(key)!!.readChapters.contains("/n/1/0"))
+        val same = other.copy(chapterTitle = "Alpha", seq = 2, hlc = Hlc(1_700_000_000_001L, 0, "dev_b"))
+        sync.run { put(same, 2) }
+        assertTrue(library.book(key)!!.readChapters.contains("/n/1/0"))
+    }
+
+    @Test fun anEditSentOfAChapterOfASourceEpubLooksAtWhatIsThereFirst() {
+        val library = library()
+        val sync = Sync(library)
+        library.store(names("Alpha", "Beta"))
+        val edit = SyncEdit.PutChapterState(id(0), novelId, "/n/1/0", chapterTitle = "Alpha")
+        assertTrue(sync.looksFirst(edit))
+        val elsewhere = SyncEdit.PutChapterState(SyncIds.chapterId(novelId, "/x/0"), novelId, "/x/0")
+        assertFalse(sync.looksFirst(elsewhere))
+    }
+
+    private companion object {
+        const val SOURCE = 77L
+    }
+}

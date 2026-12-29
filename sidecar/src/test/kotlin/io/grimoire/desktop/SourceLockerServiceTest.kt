@@ -313,4 +313,23 @@ class SourceLockerServiceTest {
         assertNotNull(a.library.sourceOriginal(key))
         assertNotNull(a.library.sourceOriginal(a.key(3)))
     }
+
+    @Test fun anEndedPlanPausesSyncAndReactivationResumesIt() = runBlocking {
+        val a = Install()
+        a.save(Book(1))
+        a.pull()
+        restart(true, "ended")
+        a.save(Book(2))
+        val refused = runCatching { a.client.sync() }.exceptionOrNull()
+        assertTrue("$refused", refused is SyncRemoteException)
+        refused as SyncRemoteException
+        assertEquals(RemoteFailure.QUOTA_EXCEEDED, refused.failure)
+        assertEquals(SyncPause.PLAN_ENDED, refused.pause)
+        assertFalse(a.client.reactivated())
+        // Nothing was lost on the way: the edit waits, and the next sync sends it.
+        restart(true, "paid")
+        assertTrue(a.client.reactivated())
+        assertEquals(0, a.client.sync().rejected)
+        assertFalse(a.client.unsent())
+    }
 }

@@ -530,7 +530,8 @@ class MigrationTest {
 
             val moved = library.migrateBook(move, 9L)
             assertEquals(-1L, java.nio.file.Files.mismatch(path, library.sourceOriginal(other)!!))
-            assertEquals(setOf("/book/2/0", "/book/2/1"), moved.readChapters)
+            // "Chapter 2" of the older copy only counts: nothing says it is the second chapter of this file. It stays beside the list.
+            assertEquals(setOf("/book/2/0"), moved.readChapters)
             assertEquals(2, moved.downloaded.size)
             assertEquals(shelf, moved.categoryId)
             assertEquals(8, moved.userRating)

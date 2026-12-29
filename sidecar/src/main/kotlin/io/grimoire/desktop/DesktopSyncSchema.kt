@@ -70,8 +70,27 @@ internal object DesktopSyncSchema {
             autoUpload INTEGER NOT NULL DEFAULT 0,
             uploadAccount TEXT,
             manual INTEGER NOT NULL DEFAULT 0,
+            storedAs TEXT,
             UNIQUE(source_id, novel_url),
             FOREIGN KEY(source_id, novel_url) REFERENCES books(source_id, novel_url) ON DELETE CASCADE ON UPDATE CASCADE
+        )
+        """,
+        // What each chapter of a source EPUB is known by, so that another edition of the file finds the same chapters
+        // again: the hash of its letters and of its pictures, its titles one to a line, whether the book lists it, and
+        // what else is known of it (stamps of sync's records of it, "sent again", when the reader last decided).
+        // A chapter the file no longer has but was read keeps an `absent:` address and is not listed.
+        """
+        CREATE TABLE IF NOT EXISTS source_chapter_identities (
+            source_id INTEGER NOT NULL,
+            novel_url TEXT NOT NULL,
+            chapter_url TEXT NOT NULL,
+            text TEXT NOT NULL DEFAULT '',
+            pictures TEXT NOT NULL DEFAULT '',
+            titles TEXT NOT NULL DEFAULT '',
+            listed INTEGER NOT NULL DEFAULT 1,
+            others TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (source_id, novel_url, chapter_url),
+            FOREIGN KEY (source_id, novel_url) REFERENCES books(source_id, novel_url) ON UPDATE CASCADE ON DELETE CASCADE
         )
         """,
         // The chapters the user marked read or unread by a command, and when: a mark another device made

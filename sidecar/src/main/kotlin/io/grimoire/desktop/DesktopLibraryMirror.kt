@@ -1,7 +1,9 @@
 package io.grimoire.desktop
 
 import io.grimoire.reading.sync.Hlc
+import io.grimoire.reading.sync.decodeHlc
 import io.grimoire.reading.sync.queueWithRequestOrigin
+import io.grimoire.reading.sync.queueAt
 import io.grimoire.api.model.lang.Language
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
@@ -170,6 +172,8 @@ class DesktopLibraryMirror(
     }
 
     private fun forget() {
+        sourceChapters = null
+        pulledEditions.clear()
         resumes.clear()
         reconciling = false
         chapterLists.clear()
@@ -338,6 +342,12 @@ class DesktopLibraryMirror(
      */
     private suspend fun settled(sync: SyncTransaction): Boolean = sync.state()?.let { it.cursor != null && !it.fullResync && !it.scanDirty } == true
 
+    /** The chapters of source EPUBs, with what records are theirs. For one transaction. */
+    private var sourceChapters: SourceChapters? = null
+
+    /** The source EPUBs of which this pull brought chapter records, by sync id. */
+    private val pulledEditions = HashSet<String>()
+
     private fun lastNote(sql: SyncSql): Long = sql.query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.long(0)!! }.single()
 
     override suspend fun stored(sql: SyncSql, sync: SyncTransaction, record: SyncRecord) =
@@ -350,7 +360,9 @@ class DesktopLibraryMirror(
             is SyncRecord.Category -> pass.show(record)
             is SyncRecord.ChapterState -> {
                 forgetRetraction(sql, record.novelId, record.chapterUrl)
+                if (previous != null) pass.replaced(previous, record)
                 pass.show(record, previous)
+                if (pass.isSourceBook(record.novelId)) pulledEditions += record.novelId
             }
             is SyncRecord.Resume -> {
                 forgetRetraction(sql, record.novelId, "")
@@ -394,6 +406,30 @@ class DesktopLibraryMirror(
         Pass(sql, sync, emptySet()).show(record, previous = record, replay = true)
     }
 
+    /**
+     * The service refused the file of a source book, and it left the queue in this transaction. A missing object
+     * is sent once more; anything else waits for a person. The app can stop right after: nothing counts again.
+     */
+    override suspend fun fileRefused(
+        sql: SyncSql, sync: SyncTransaction, refusal: io.grimoire.reading.sync.BookFileRefusal,
+        features: io.grimoire.reading.sync.SyncFeatures,
+    ) {
+        val account = sync.state()?.account ?: return
+        if (!refusal.source ||
+            !features.sourceBookFiles && refusal.reason == io.grimoire.reading.sync.BookFileRefusal.Reason.INVALID_FILE) return
+        if (refusal.reason == io.grimoire.reading.sync.BookFileRefusal.Reason.FILE_MISSING) {
+            sql.execute(
+                "INSERT OR IGNORE INTO source_file_requests(account,novelId,sha256,retries) VALUES(?,?,?,1)",
+                listOf(account, refusal.novelId, refusal.file.sha256),
+            )
+            if (sql.query("SELECT changes()") { it.long(0) }.single() == 1L) return
+        }
+        sql.execute(
+            "UPDATE novel_files SET autoUpload=0,manual=0 WHERE uploadAccount=? AND novelId=? AND sha256=?",
+            listOf(account, refusal.novelId, refusal.file.sha256),
+        )
+    }
+
     override suspend fun accountReset(sql: SyncSql, sync: SyncTransaction) {
         sql.execute("DELETE FROM sync_read_requests")
         sql.execute("DELETE FROM sync_absent_marks")
@@ -404,8 +440,27 @@ class DesktopLibraryMirror(
         val pass = Pass(sql, sync, emptySet())
         projectResumes(sql)
         pass.reconcileResumes()
+        pass.completeEdits()
+        pass.sendOvertaken(pulledEditions.toSet())
+        pulledEditions.clear()
         if (settled(sync)) pass.projectPending(afterPull = true)
     }
+
+    /**
+     * What a chapter of a source EPUB says depends on what is at its address: another edition can have another chapter
+     * there. The device looks at what is there before it sends.
+     */
+    override suspend fun looksFirst(sql: SyncSql, sync: SyncTransaction, edit: SyncEdit): Boolean {
+        val (novelId, url) = when (edit) {
+            is SyncEdit.PutChapterState -> edit.novelId to edit.chapterUrl
+            is SyncEdit.PutChapterMarks -> edit.novelId to edit.chapters.first().chapterUrl
+            else -> return false
+        }
+        val key = Pass(sql, sync, emptySet()).libraryKey(novelId) ?: return false
+        return sourceChapters(sql).has(key, url)
+    }
+
+    private fun sourceChapters(sql: SyncSql): SourceChapters = sourceChapters ?: SourceChapters(sql).also { sourceChapters = it }
 
     override suspend fun settle(sql: SyncSql) {
         projectResumes(sql)
@@ -565,6 +620,113 @@ class DesktopLibraryMirror(
             sync.queue(edit, at, clock.monotonicMillis()?.let { it - ago }, clock.generation(), anchor())
             queued++
         }
+
+        val sources: SourceChapters get() = sourceChapters(sql)
+
+        fun libraryKey(novelId: String): NovelKey? = libraryRow(novelId)
+
+        /** Whether the book with this sync id is a source EPUB of this library. */
+        fun isSourceBook(novelId: String): Boolean = libraryRow(novelId)?.let { sources.hasNovel(it) } == true
+
+        /** Whether a record or an unsent edit with this [title] and stamp, at the address [url], is about another chapter. */
+        private fun isOfAnother(key: NovelKey, url: String, title: String?, hlc: Hlc?): Boolean =
+            sources.has(key, url) && sources.isOfAnother(key, url, chapterList(key)[url]?.title, title, hlc)
+
+        /** Another edition's chapter took the place of [previous]. That one was the last to say when its chapter was read here. */
+        fun replaced(previous: SyncRecord.ChapterState, record: SyncRecord.ChapterState) {
+            val key = libraryRow(record.novelId) ?: return
+            if (!sources.has(key, record.chapterUrl)) return
+            if (isOfAnother(key, record.chapterUrl, record.chapterTitle, record.hlc) &&
+                !isOfAnother(key, record.chapterUrl, previous.chapterTitle, previous.hlc)) {
+                sources.decided(key, record.chapterUrl, SourceChapters.Decision.of(previous))
+            }
+        }
+
+        /**
+         * What waits here was written before the pull brought another chapter's record to its address. It is said
+         * completely then, and after that record: no mark or place of that chapter may stay under the title of this one.
+         */
+        suspend fun completeEdits() {
+            val seen = LinkedHashSet<Pair<String, String>>()
+            var after = 0L
+            while (true) {
+                val page = sync.queued(after, 200)
+                for (entry in page) {
+                    if (entry.rejection != null || entry.batch != null) continue
+                    when (val edit = entry.edit) {
+                        is SyncEdit.PutChapterState -> seen += edit.novelId to edit.chapterUrl
+                        is SyncEdit.PutChapterMarks -> edit.chapters.forEach { seen += edit.novelId to it.chapterUrl }
+                        else -> Unit
+                    }
+                }
+                if (page.size < 200) break
+                after = page.last().position
+            }
+            for ((novelId, url) in seen) {
+                val key = libraryRow(novelId) ?: continue
+                if (!sources.has(key, url) || url !in chapterList(key)) continue
+                val id = SyncIds.chapterId(novelId, url)
+                val other = records.chapterState(id)?.takeIf { isOfAnother(key, url, it.chapterTitle, it.hlc) } ?: continue
+                val mine = records.queuedChapters(novelId, setOf(url)).filter { (edit, hlc) -> !isOfAnother(key, url, edit.chapterTitle, hlc) }
+                if (mine.isEmpty()) continue
+                // One that already says all there is to say, after that record, stays.
+                if (mine.any { (edit, hlc) -> edit.read != null && edit.progress != null && hlc > other.hlc }) continue
+                val device = sync.state()?.deviceId ?: return
+                sayAll(novelId, chapterRow(ChapterKey(key, url)), checkNotNull(Hlc.newest(mine.maxOf { it.second }, other.hlc)).after(device))
+            }
+        }
+
+        /**
+         * A device with another edition can have put its record in the place of one from here. Once that device has
+         * this edition too, its chapter has a newer record at the address it has here. The old one says nothing any
+         * more then, and what was read here of the chapter at its address goes out again, once for each edition.
+         */
+        suspend fun sendOvertaken(novelIds: Set<String>) {
+            for (novelId in novelIds) {
+                val key = libraryRow(novelId) ?: continue
+                val urls = chapterList(key).keys.filter { syncedChapterUrl(it) != null && sources.has(key, it) }
+                val held = records.chapterStatesByIds(urls.map { SyncIds.chapterId(novelId, it) })
+                val (own, other) = urls.mapNotNull { url -> held[SyncIds.chapterId(novelId, url)]?.let { url to it } }
+                    .partition { (url, record) -> !isOfAnother(key, url, record.chapterTitle, record.hlc) }
+                val stamps = own.groupBy({ it.second.chapterTitle }, { it.second.hlc })
+                for ((url, record) in other) {
+                    val row = chapterRow(ChapterKey(key, url))
+                    if (!row.read && (row.progress ?: 0.0) <= 0.0) continue
+                    if (record.chapterTitle == null || stamps[record.chapterTitle]?.singleOrNull()?.let { it > record.hlc } != true) continue
+                    if (sources.sendsAgain(key, url)) chapterChanged(novelId, row, setOf(NEW), clock.wallMillis())
+                }
+            }
+        }
+
+        /** All there is to say of a chapter, taking the place of what waits: its mark, its place, its name and number. */
+        private suspend fun sayAll(novelId: String, row: ChapterRow, stamp: Hlc?, place: Hlc? = null) {
+            val url = row.key.url
+            val id = SyncIds.chapterId(novelId, url)
+            val private = isIncognitoMark(row.key)
+            val edit = SyncEdit.PutChapterState(
+                id, novelId, url,
+                read = ReadIntent(row.read && !private, ReadCause.EXPLICIT),
+                firstReadAt = row.firstReadAt?.takeIf { !private && it >= EARLIEST_FIRST_READ },
+                progress = ChapterProgress(row.progress ?: 0.0),
+                chapterTitle = row.label.title, chapterNumber = row.label.number,
+            )
+            sync.dequeue(sync.queuedFor(RecordRef(RecordKind.CHAPTER_STATE, id), 0).filter { it.batch == null && it.rejection == null }.map { it.position })
+            if (stamp != null) {
+                sync.queueAt(edit, stamp, clock.wallMillis())
+                val device = sync.state()?.deviceId
+                // Where the reader was later than they marked it, that place goes as of then.
+                if (place != null && device != null && place > stamp && (row.progress ?: 0.0) > 0.0) {
+                    sync.queueAt(edit.copy(read = null, firstReadAt = null), place.after(device), clock.wallMillis())
+                }
+            } else queue(edit, clock.wallMillis())
+            queued++
+            forgetRequest(row.key)
+        }
+
+        private fun isIncognitoMark(key: ChapterKey): Boolean = sql.query(
+            "SELECT 1 FROM incognito_read_marks WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+            listOf(key.novel.sourceId, key.novel.url, key.url),
+        ) { true }.isNotEmpty()
 
         suspend fun take(note: Note) = when {
             note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at)
@@ -1055,12 +1217,23 @@ class DesktopLibraryMirror(
         private suspend fun chapterChanged(novelId: String, row: ChapterRow, fields: Set<String>, at: Long) {
             if (SyncLimits.url(row.key.url) == null || !ImportedBookIdentity.syncsChapter(row.key.novel, row.key.url)) return
             val id = SyncIds.chapterId(novelId, row.key.url)
-            val record = records.chapterState(id)
+            val bookKey = row.key.novel
+            val url = row.key.url
+            val held = records.chapterState(id)
+            // The record of another edition's chapter says nothing about this one. What goes out then says all there is
+            // to say, so that no mark or place of that chapter stays under the title of this one.
+            val ofAnother = isOfAnother(bookKey, url, held?.chapterTitle, held?.hlc)
+            val record = held?.takeUnless { ofAnother }
             var read = record?.read ?: false
             var firstReadAt = record?.firstReadAt
             var fraction = normalizeProgressFraction(record?.progress?.fraction)
             var label = Label(record?.chapterTitle, record?.chapterNumber)
-            val (waiting, refused) = queued(RecordRef(RecordKind.CHAPTER_STATE, id), weighing = true, novelId = novelId)
+            val (waitingAll, refused) = queued(RecordRef(RecordKind.CHAPTER_STATE, id), weighing = true, novelId = novelId)
+            // What waits to be sent of a chapter that was at this address before is not about this one.
+            val waiting = waitingAll.filterNot { it is SyncEdit.PutChapterState && isOfAnother(bookKey, url, it.chapterTitle, null) }
+            // This chapter came here from another position of the file: what it says counts from when the reader did it.
+            val decision = if (NEW in fields) sources.decision(bookKey, url) else null
+            val came = decision != null && !ofAnother
             for (edit in waiting) {
                 if (edit !is SyncEdit.PutChapterState) continue
                 edit.read?.let { read = it.read }
@@ -1113,6 +1286,14 @@ class DesktopLibraryMirror(
             val sendFirstReadAt = if (deferRead || !changed && !row.read && row.firstReadAt == null) null else {
                 // The service keeps the earliest first read, and refuses one before the app existed.
                 row.firstReadAt?.takeIf { it >= EARLIEST_FIRST_READ && (earliest == null || it < earliest) }
+            }
+            // A chapter that came here, or replaces another edition's record, says all there is to say.
+            val mark = row.read || row.firstReadAt != null || (row.progress ?: 0.0) > 0.0
+            if (ofAnother || came && mark) {
+                val stamp = if (ofAnother) null else Hlc.newest(decision?.mark, decision?.place)
+                    ?.let { newest -> sync.state()?.let { newest.after(it.deviceId) } }
+                sayAll(novelId, row, stamp, decision?.place)
+                return
             }
             val hasOtherChanges = readIntent != null || sendFirstReadAt != null || relabelled
             val sendProgress = when {
@@ -1250,8 +1431,12 @@ class DesktopLibraryMirror(
                 val entry = group.last()
                 val edit = entry.edit as SyncEdit.PutResume
                 // Never treat this device's own older stored resume as an arriving remote resume.
-                val arriving = records.resume(edit.novelId)?.takeUnless { it.hlc.deviceId == deviceId }
                 val key = libraryRow(edit.novelId) ?: continue
+                // A resume of another edition's chapter says nothing about where this one is.
+                val arriving = records.resume(edit.novelId)?.takeUnless { it.hlc.deviceId == deviceId }?.takeUnless { remote ->
+                    resolveChapterUrl(sql, edit.novelId, key, remote.chapterId, chapterList(key).keys)
+                        ?.let { isOfAnother(key, it, remote.chapterTitle, remote.hlc) } == true
+                }
                 val chapters = orderedChapters(key)
                 val waitingIndex = chapters.indexOfFirst {
                     SyncLimits.url(it.url) != null && ImportedBookIdentity.syncsChapter(key, it.url) &&
@@ -1602,6 +1787,8 @@ class DesktopLibraryMirror(
             // Outside the library a novel's chapters are not sync's to write. They are weighed when it enters.
             val key = libraryRow(record.novelId)?.takeIf { it !in entering } ?: return
             if (record.chapterUrl !in chapterList(key)) return
+            // A chapter this computer never had at this address: the record is of another edition's.
+            if (isOfAnother(key, record.chapterUrl, record.chapterTitle, record.hlc)) return
             val chapter = ChapterKey(key, record.chapterUrl)
             val row = chapterRow(chapter)
             val waiting = queued(record.ref, novelId = record.novelId).first.filterIsInstance<SyncEdit.PutChapterState>()
@@ -1647,7 +1834,7 @@ class DesktopLibraryMirror(
         suspend fun show(record: SyncRecord.Resume) {
             val key = libraryRow(record.novelId)?.takeIf { it !in entering } ?: return
             if (waiting(record.ref).any { it is SyncEdit.PutResume }) return
-            val url = resolveChapterUrl(sql, record.novelId, key, record.chapterId, chapterList(key).keys) ?: return
+            val url = resumeUrl(record, key) ?: return
             val state = currentResumeState(sql, key) ?: return
             val isOwn = record.hlc.deviceId == sync.state()?.deviceId
             SyncedHistory.project(sql, key, url, record)
@@ -1665,6 +1852,17 @@ class DesktopLibraryMirror(
             if (writeResumeChapter(sql, key, url, sql.deviceTime(record.hlc.wallMillis), serviceAt = record.hlc.wallMillis, adopted = false)) written = true
         }
 
+        /**
+         * The chapter a resume names here. One of another edition's is not that chapter: Continue follows the one chapter
+         * here that has its title, when that is more than a number.
+         */
+        private fun resumeUrl(record: SyncRecord.Resume, key: NovelKey): String? {
+            val list = chapterList(key)
+            val at = resolveChapterUrl(sql, record.novelId, key, record.chapterId, list.keys)
+                ?.takeUnless { isOfAnother(key, it, record.chapterTitle, record.hlc) }
+            return at ?: sources.named(key, list.mapValues { it.value.title.orEmpty() }, record.chapterTitle)
+        }
+
         suspend fun remove(record: SyncRecord.Resume) {
             val key = libraryRow(record.novelId)?.takeIf { it !in entering } ?: return
             if (waiting(record.ref).any { it is SyncEdit.PutResume }) return
@@ -1677,6 +1875,12 @@ class DesktopLibraryMirror(
 
     internal companion object {
         const val PREFIX = "sync_capture_"
+
+        /** Has the chapter at [url] weighed again against what sync holds: its record may have been about another chapter. */
+        internal fun noteNew(sql: SyncSql, key: NovelKey, url: String) = sql.execute(
+            "$NOTE SELECT '$CHAPTER', '$NEW', $NOW, ?, ?, ?, NULL WHERE EXISTS (SELECT 1 FROM books WHERE source_id = ? AND novel_url = ? AND favorite = 1)",
+            listOf(key.sourceId, key.url, url, key.sourceId, key.url),
+        )
 
         internal fun rememberRemoval(sql: SyncSql, key: NovelKey) {
             val id = syncNovelId(key) ?: return
@@ -2300,14 +2504,16 @@ class DesktopLibraryMirror(
             val novelId = syncNovelId(key)!!
             val urls = moved.values.toHashSet()
             sql.query(
-                "SELECT s.chapterUrl, s.progress FROM sync_chapter_states s JOIN chapter_progress p " +
+                "SELECT s.chapterUrl, s.progress, s.chapterTitle, s.hlc FROM sync_chapter_states s JOIN chapter_progress p " +
                     "ON p.source_id = ? AND p.novel_url = ? AND p.chapter_url = s.chapterUrl " +
                     "WHERE s.novelId = ? AND s.progress > p.fraction AND NOT EXISTS (SELECT 1 FROM sync_changes c " +
                     "WHERE c.kind = '$CHAPTER' AND c.field = '$PROGRESS' AND c.source_id = p.source_id " +
                     "AND c.novel_url = p.novel_url AND c.chapter_url = p.chapter_url)",
                 book + novelId,
-            ) { row -> row.text(0)!! to normalizeProgressFraction(row.double(1)) }.forEach { (url, fraction) ->
-                if (url in urls && fraction != null) writeChapterProgress(sql, ChapterKey(key, url), fraction)
+            ) { row -> listOf(row.text(0)!!, normalizeProgressFraction(row.double(1)), row.text(2), row.text(3)) }.forEach { (url, fraction, title, hlc) ->
+                // A record at an address the chapter just took can be of the chapter that was there: no place of its own.
+                val of = SourceChapters(sql).isOfAnother(key, url as String, null, title as String?, (hlc as String?)?.let(::decodeHlc))
+                if (url in urls && fraction != null && !of) writeChapterProgress(sql, ChapterKey(key, url), fraction as Double)
             }
             val openedSince = sql.query(
                 "SELECT 1 FROM sync_changes WHERE kind = '$RESUME' AND field = '$OPENED' AND source_id = ? AND novel_url = ? LIMIT 1", book,

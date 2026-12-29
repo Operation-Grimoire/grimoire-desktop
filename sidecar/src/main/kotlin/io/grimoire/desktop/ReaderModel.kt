@@ -3509,7 +3509,9 @@ class ReaderModel(
     /** Queues every unlocked chapter not yet saved, for each novel; imported books are skipped. */
     fun bulkDownloadBooks(keys: List<NovelKey>) = operate {
         keys.forEach(::requireVisible)
-        enqueueDownloads(keys.distinct().associateWith { key -> library.book(key)?.chapters?.map { it.url }.orEmpty() })
+        // A book that is one file (from an EPUB source, or with its file kept) has no chapters to fetch one by one.
+        val queued = keys.distinct().filter { key -> extensionFor(key.sourceId)?.source !is EpubSource && library.sourceOriginal(key) == null }
+        enqueueDownloads(queued.associateWith { key -> library.book(key)?.chapters?.map { it.url }.orEmpty() })
     }
 
     fun setBookCategory(key: NovelKey, categoryId: Long?) {

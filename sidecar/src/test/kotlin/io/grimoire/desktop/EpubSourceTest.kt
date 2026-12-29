@@ -412,18 +412,6 @@ class EpubSourceTest {
         }
     }
 
-    @Test
-    fun matchingKeepsUniqueTitlesThenPlacesOfABookOfTheSameLength() {
-        fun chapters(vararg names: String) = names.mapIndexed { i, name -> io.grimoire.api.model.novel.Chapter("/b/$i", name, 0L, i + 1f) }
-        val previous = chapters("One", "Two", "Three")
-        assertEquals(listOf(null, "/b/0", "/b/1", "/b/2"),
-            matchPreviousBookChapters(previous, listOf("Zero", "One", "Two", "Three")).map { it?.url })
-        // Same length, titles changed: by place.
-        assertEquals(listOf("/b/0", "/b/1", "/b/2"), matchPreviousBookChapters(previous, listOf("I", "II", "III")).map { it?.url })
-        // Repeated titles never match by title, and a different length never by place.
-        assertEquals(listOf(null, null), matchPreviousBookChapters(chapters("Same", "Same", "X"), listOf("Same", "Same")).map { it?.url })
-    }
-
     internal companion object {
         const val DETAILS = "epubsource.test.details"
         const val LISTING = "epubsource.test.listing"

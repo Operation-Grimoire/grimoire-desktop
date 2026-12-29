@@ -70,8 +70,31 @@ export function cloudReadLabel(file: BookLockerFile, started: boolean): MessageK
   return file.read || started ? "detail.continueReading" : "detail.startReading";
 }
 
-export function confirmLocalDeletion(file?: BookLockerFile | null): boolean {
-  return !file?.inCloud || !file.localMatchesCloud;
+/** What the Book Locker holds of the book whose last copy is to be deleted, from one look just before. */
+export interface LastCopy {
+  kind: "same" | "only" | "other" | "unknown";
+  /** The file here that the answer is about. Only that one is deleted. */
+  sha256?: string | null;
+  size?: number | null;
+}
+
+/** A deletion the person was asked about: for which book, and which file. `local`: nobody looked, as when signed out. */
+export interface LocalDeletion {
+  kind: LastCopy["kind"] | "local";
+  sha256?: string;
+  size?: number;
+  /** The book it was for: an answer is no answer for another book. */
+  book: string;
+}
+
+/** The warning of a deletion of the copy on this device. */
+export function deleteMessageKey(kind: LocalDeletion["kind"]): MessageKey {
+  switch (kind) {
+    case "only": return "bookLocker.deleteOnly";
+    case "other": return "bookLocker.deleteOther";
+    case "unknown": return "bookLocker.deleteUnknown";
+    default: return "detail.deleteDownloadsMessage";
+  }
 }
 
 export function bookFileStatus(locker: BookLocker, file: BookLockerFile): BookFileStatus {

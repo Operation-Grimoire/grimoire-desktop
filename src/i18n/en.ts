@@ -871,6 +871,9 @@ export const en = {
   "bookLocker.again": "Download EPUB again",
   "bookLocker.chapter": "Chapter {number}",
   "bookLocker.deleteDownload": "Delete download?",
+  "bookLocker.deleteOnly": "This is the only copy of the book. Your reading place and marks will stay.",
+  "bookLocker.deleteOther": "Your Book Locker has another edition of this book. Your reading place and marks will stay.",
+  "bookLocker.deleteUnknown": "Couldn't check your Book Locker. This may be the only copy of the book. Your reading place and marks will stay.",
   "bookLocker.badgeDownloading": "Downloading",
   "bookLocker.title": "Book Locker",
   // Book Locker: imported books' original files in the cloud (Android's book_locker_* strings)

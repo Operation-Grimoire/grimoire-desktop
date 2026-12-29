@@ -9,6 +9,7 @@ import io.grimoire.reading.sync.HttpSyncRemote
 import io.grimoire.reading.sync.SqlSyncStore
 import io.grimoire.reading.sync.SyncClock
 import io.grimoire.reading.sync.SyncDevice
+import io.grimoire.reading.sync.SourceFileConsent
 import io.grimoire.reading.sync.SyncEngine
 import io.grimoire.reading.sync.SyncHttpRequest
 import io.grimoire.reading.sync.SyncHttpResponse
@@ -62,7 +63,9 @@ internal class DesktopSyncClient(
     private val store = SqlSyncStore(database, mirror)
     private val attachments = LockerSettlement(store, HttpSyncRemote(connection.session, connection))
     private val engine: SyncEngine = SyncEngine(accountId, device, attachments, attachments, clock,
-        extensionsEnabled = { extensions?.active?.session === session && extensions.active?.enabled == true })
+        extensionsEnabled = { extensions?.active?.session === session && extensions.active?.enabled == true },
+        // Asked at every dispatch of an edit that carries a source file, replay and token refresh included.
+        sourceFileConsent = { edits -> books?.consent(accountId, edits.mapTo(HashSet()) { it.novelId }) ?: SourceFileConsent(emptySet()) })
     private val locker = io.grimoire.reading.sync.HttpBookLocker(connection.session, connection, files)
     private val preparing = Mutex()
     private var prepared = false
@@ -256,10 +259,13 @@ internal fun syncDevice(appVersion: String, osName: String = System.getProperty(
 internal class OkHttpSyncTransport(client: OkHttpClient) : SyncTransport {
     private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
+    /** A request that must go out once ([SyncHttpRequest.once]): it is not sent again after a fault, a 408 or a 503. */
+    private val once = this.client.sendingOnce()
+
     override suspend fun send(request: SyncHttpRequest): SyncHttpResponse {
         // With no media type of its own, the body goes out under the header the request names.
         val body = request.body?.toByteArray(Charsets.UTF_8)?.toRequestBody(null)
-        val call = client.newCall(
+        val call = (if (request.once) once else client).newCall(
             Request.Builder().url(request.url)
                 .apply { request.headers.forEach { (name, value) -> header(name, value) } }
                 .method(request.method, body)

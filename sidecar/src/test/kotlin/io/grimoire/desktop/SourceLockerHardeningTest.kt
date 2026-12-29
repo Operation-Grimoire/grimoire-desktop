@@ -46,7 +46,7 @@ class SourceLockerHardeningTest {
         withTimeout(10_000) { release.await() }
     }
     private val fake = BookLockerTest.FakeLocker(FakeSyncService()).apply { enabled = true }
-    private val remote = object : BookLockerRemote by fake {
+    private inner class Remote : BookLockerRemote by fake {
         override suspend fun download(novelId: String, target: File, expected: NovelFile?): NovelFile {
             assertEquals(file, expected)
             Files.copy(path, target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
@@ -63,14 +63,26 @@ class SourceLockerHardeningTest {
             hold()
             return true
         }
+        var preparing: (suspend () -> BookDownload)? = null
+        override suspend fun prepareDownload(novelId: String): BookDownload =
+            preparing?.invoke() ?: BookDownload("https://store.test/$novelId", "2026-12-01T00:15:00Z", file)
+        // As the real locker: the permission is asked directly before the request, and null says it was taken back.
+        override suspend fun uploadIfAllowed(sourceId: Long, novelUrl: String, file: NovelFile, features: SyncFeatures,
+            consent: suspend () -> SourceFileConsent, open: () -> InputStream): Boolean? {
+            val answer = consent()
+            if (!answer.holds() || SyncIds.novelId(sourceId, novelUrl) !in answer.novelIds) return null
+            return upload(sourceId, novelUrl, file, features, open)
+        }
     }
+    private val remote = Remote()
     private val lockers = object : BookLockers {
         override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T = block(remote)
     }
 
     private inner class Device : LibraryRows(LocalLibrary(dir)), AutoCloseable {
         val db = DesktopSyncDatabase(library)
-        val store = SqlSyncStore(db)
+        // The mirror writes what a refused file leaves, in the transaction that drops the edit.
+        val store = SqlSyncStore(db, DesktopLibraryMirror())
         val books = DesktopBookLocker(db, library, lockers, { accounts.session.value })
         suspend fun seed(held: NovelFile? = file, account: String = "A") {
             accounts.session.value = Session(account)
@@ -229,13 +241,18 @@ class SourceLockerHardeningTest {
             assertTrue(d.view().local && d.view().inCloud && !d.view().canUpload && !d.view().localMatchesCloud)
             assertFalse(d.books.download(key.url, key.sourceId))
             assertFalse(reached.isCompleted)
+            // Another edition without the chapter that was read: what was read stays beside the list, not in it.
             val other = Files.write(temp.newFile("changed.epub").toPath(), EpubSourceTest.book(listOf("One" to "Here")))
-            assertThrows(IllegalArgumentException::class.java) { d.library.keepSourceEpub(key, other, "Book", 4L) }
-            assertEquals(before, d.library.book(key))
-            assertNull(d.library.sourceOriginal(key))
+            val replaced = d.library.keepSourceEpub(key, other, "Book", 4L)!!
+            assertEquals(listOf("/n/1/0"), replaced.chapters.map { it.url })
+            assertTrue(replaced.readChapters.isEmpty())
+            assertEquals(1L, d.long("SELECT count(*) FROM source_chapter_identities WHERE listed=0"))
+            assertEquals(1L, d.long("SELECT count(*) FROM reading_states WHERE chapter_url GLOB 'absent:*'"))
+            assertEquals(-1L, Files.mismatch(other, d.library.sourceOriginal(key)!!))
+            // The file with that chapter again lists it, and what was read of it is its own again.
             val again = d.library.keepSourceEpub(key, path, "Book", 5L)!!
             assertEquals(before.readChapters, again.readChapters)
-            assertEquals(before.resumeChapterUrl, again.resumeChapterUrl)
+            assertEquals(0L, d.long("SELECT count(*) FROM source_chapter_identities WHERE listed=0"))
             assertTrue(d.view().localMatchesCloud)
         }
     }
@@ -254,6 +271,7 @@ class SourceLockerHardeningTest {
         bridge.transaction {
             dequeue(listOf(pending.position))
             if (result is EditResult.Accepted) put(result.record, 1L)
+            else if (result is EditResult.Rejected) BookFileRefusal.of(id, file, result)?.let { fileRefused(it, features) }
         }
     }
 
@@ -387,6 +405,87 @@ class SourceLockerHardeningTest {
             assertFalse(books.download(key.url, key.sourceId))
             assertTrue(refreshed)
             assertEquals(BookTransfer.Failed(BookFileProblem.NOT_FOUND, false), books.transfers.value["${key.sourceId}:${key.url}"])
+        }
+    }
+
+    @Test fun consentHoldsOnlyWhileTheBookIsStillAllowed() = runBlocking {
+        Device().use { d ->
+            d.seed(null)
+            d.arm()
+            val ids = setOf(id)
+            val kept = d.books.consent("A", ids)
+            assertEquals(ids, kept.novelIds)
+            assertTrue(kept.holds())
+            // Taking the favorite back, the permission or the account away is seen at the request, not at the look.
+            d.exec("UPDATE books SET favorite=0")
+            assertFalse(kept.holds())
+            d.exec("UPDATE books SET favorite=1")
+            assertTrue(d.books.consent("A", ids).holds())
+            d.exec("UPDATE novel_files SET autoUpload=0, manual=0")
+            assertTrue(d.books.consent("A", ids).novelIds.isEmpty())
+            d.exec("UPDATE novel_files SET autoUpload=1")
+            val again = d.books.consent("A", ids)
+            assertTrue(again.holds())
+            d.books.reset()
+            assertFalse(again.holds())
+            assertTrue(d.books.consent("B", ids).novelIds.isEmpty())
+        }
+    }
+
+    @Test fun anUploadWithdrawnAtTheRequestIsNotQueued() = runBlocking {
+        Device().use { d ->
+            d.seed(null)
+            d.arm()
+            val consent = d.books.consent("A", setOf(id))
+            d.exec("UPDATE novel_files SET autoUpload=0, manual=0")
+            assertNull(remote.uploadIfAllowed(key.sourceId, key.url, file, features, { consent }) { fail("Sent a withdrawn file"); throw AssertionError() })
+        }
+    }
+
+    @Test fun lastCopyTellsTheFourStatesAndNeverWaitsForever() = runBlocking {
+        Device().use { d ->
+            d.seed()
+            d.arm()
+            val local = d.library.sourceFileIdentity(key)!!
+            remote.preparing = null
+            // The cloud holds another file than the stored `file` constant: judge by what is kept here.
+            remote.preparing = { BookDownload("https://store.test/x", "2026-12-01T00:15:00Z", file.copy(sha256 = local.first, size = local.second)) }
+            assertEquals(DesktopBookLocker.LastCopy.SAME to local, d.books.lastCopy(key))
+            remote.preparing = { BookDownload("https://store.test/x", "2026-12-01T00:15:00Z", file.copy(sha256 = "f".repeat(64))) }
+            assertEquals(DesktopBookLocker.LastCopy.OTHER, d.books.lastCopy(key).first)
+            remote.preparing = { throw BookNotFoundException(id, "None (HTTP 404)") }
+            assertEquals(DesktopBookLocker.LastCopy.ONLY, d.books.lastCopy(key).first)
+            remote.preparing = { throw java.io.IOException("offline") }
+            assertEquals(DesktopBookLocker.LastCopy.UNKNOWN, d.books.lastCopy(key).first)
+            remote.preparing = { awaitCancellation() }
+            assertEquals(DesktopBookLocker.LastCopy.UNKNOWN, d.books.lastCopy(key).first)
+        }
+    }
+
+    @Test fun deletingWhatWasWarnedAboutLeavesAnotherFileAlone() = runBlocking {
+        Device().use { d ->
+            d.seed()
+            d.arm()
+            val warned = d.library.sourceFileIdentity(key)!!
+            val other = Files.write(temp.newFile("other.epub").toPath(), EpubSourceTest.book(listOf("New" to "Here")))
+            d.library.keepSourceEpub(key, other, "Book", 7L)
+            assertFalse(d.books.deleteDownload(key, warned))
+            assertNotNull(d.library.sourceOriginal(key))
+            assertTrue(d.books.deleteDownload(key, d.library.sourceFileIdentity(key)))
+            assertNull(d.library.sourceOriginal(key))
+        }
+    }
+
+    @Test fun savingAutomaticallyOffForgetsUnsentChoicesButNotRequestedOnes() = runBlocking {
+        Device().use { d ->
+            d.seed(null)
+            d.arm()
+            assertEquals(1L, d.long("SELECT autoUpload FROM novel_files WHERE novelId=?", id))
+            d.library.setAutoUploadSourceBooks(false)
+            assertEquals(0L, d.long("SELECT autoUpload FROM novel_files WHERE novelId=?", id))
+            d.exec("UPDATE novel_files SET manual=1")
+            d.library.setAutoUploadSourceBooks(false)
+            assertEquals(1L, d.long("SELECT manual FROM novel_files WHERE novelId=?", id))
         }
     }
 }

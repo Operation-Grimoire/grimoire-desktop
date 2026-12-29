@@ -4,7 +4,7 @@ import {
   bookFileAction,
   bookLockerFile,
   cloudReadLabel,
-  confirmLocalDeletion,
+  deleteMessageKey,
   bookFileProblemKey,
   bookFileStatus,
   bookFileStatusKey,
@@ -147,9 +147,10 @@ test("an isolated mark does not predict the next chapter", () => {
   assert.equal(cloudReadLabel(file({ read: 14, chapter: 15 }), true), "detail.continueChapter");
 });
 
-test("only the exact cloud edition can replace a deleted local download", () => {
-  assert.equal(confirmLocalDeletion(null), true);
-  assert.equal(confirmLocalDeletion(file({ inCloud: true })), true);
-  assert.equal(confirmLocalDeletion(file({ inCloud: true, localMatchesCloud: false })), true);
-  assert.equal(confirmLocalDeletion(file({ inCloud: true, localMatchesCloud: true })), false);
+test("the copy on this device is deleted with the warning that fits what the Book Locker holds", () => {
+  assert.equal(deleteMessageKey("only"), "bookLocker.deleteOnly");
+  assert.equal(deleteMessageKey("other"), "bookLocker.deleteOther");
+  assert.equal(deleteMessageKey("unknown"), "bookLocker.deleteUnknown");
+  // Signed out nobody looked: the general warning.
+  assert.equal(deleteMessageKey("local"), "detail.deleteDownloadsMessage");
 });

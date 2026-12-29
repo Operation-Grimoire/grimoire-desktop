@@ -148,7 +148,7 @@ internal fun matchMigratedChapters(source: List<Chapter>, target: List<Chapter>)
 /**
  * [matchMigratedChapters] where either copy may be a whole book. A whole book numbers its chapters by their place in the
  * file, covers and forewords included, so only its chapter names count. Two books with as many chapters also match
- * by place what their names leave open, as a book downloaded again does ([matchPreviousBookChapters]).
+ * by place what their names leave open, as a book downloaded again does ([matchEdition]).
  */
 internal fun matchCopies(source: List<Chapter>, sourceIsBook: Boolean, target: List<Chapter>, targetIsBook: Boolean): Map<String, String> {
     fun List<Chapter>.numbered(book: Boolean) = if (book) map { it.copy(chapterNumber = -1f) } else this
