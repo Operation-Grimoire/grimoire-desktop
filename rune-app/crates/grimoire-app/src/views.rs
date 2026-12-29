@@ -1,7 +1,8 @@
+pub(crate) mod library;
 use super::*;
 use grimoire_core::{DesktopAppearance, ThemeMode};
 use grimoire_theme::{BODY, Theme, components::*, icons, space};
-use rune::{Cx, El, ScrollSpec, col, el, icon, row, text};
+use rune::{Cx, El, col, el, icon, row, text};
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let appearance = s
@@ -44,11 +45,16 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             incognito: !model.history_recording,
             offline: model.offline,
         };
-        return shell.build(
+        let root = shell.build(
             insets,
             body.child(slot(s, model, &theme).key(format!("view-{:?}", s.route))),
             State::dispatch,
         );
+        return if s.route == Route::Library {
+            root.children(library::dialogs(s, model, &theme))
+        } else {
+            root
+        };
     }
     window(c, i, insets, startup(s, &theme))
 }
@@ -169,7 +175,7 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
     let i = &s.i18n;
     let c = &theme.colors;
     let (heading, hint, glyph) = match s.route {
-        Route::Library => return library(s, model, theme),
+        Route::Library => return library::view(s, model, theme),
         Route::Updates => ("nav.updates", "tours.welcome.updates.body", &icons::UPDATES),
         Route::History => ("nav.history", "history.readingEmptyHint", &icons::HISTORY),
         Route::Downloads => ("nav.downloads", "queue.emptySubtitle", &icons::DOWNLOADS),
@@ -205,70 +211,4 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
         actions: el(),
     }
     .build(c)
-}
-
-fn library(s: &State, model: &ReaderState, t: &Theme) -> El {
-    let i = &s.i18n;
-    let c = &t.colors;
-    let search = SearchInput::field(&s.search, &i.t("library.searchPlaceholder"))
-        .on_edit(|s: &mut State| &mut s.search)
-        .build(&t.kit)
-        .key("library-search");
-    let page = col()
-        .grow(1.)
-        .min_h(0.)
-        .child(SectionHeader::build(c, i.t("library.title"), search).key("library-toolbar"));
-    if model.library.is_empty() && s.search.text.is_empty() {
-        return page
-            .child(
-                EmptyState {
-                    title: i.t("library.emptyTitle"),
-                    detail: i.t("library.emptyHint"),
-                    illustration: icon(&icons::BOOK, 112.).color(c.accent),
-                    actions: ActionButton::Primary
-                        .build(c, i.t("library.browseSources"), |s: &mut State| {
-                            s.dispatch(ShellAction::Navigate(Route::Browse))
-                        })
-                        .key("browse-sources"),
-                }
-                .build(c)
-                .key("library-empty"),
-            )
-            .child(el().key("library-balance").h(76.));
-    }
-    let query = s.search.text.to_lowercase();
-    let mut books = model
-        .library
-        .iter()
-        .filter(|book| book.novel.title.to_lowercase().contains(&query))
-        .peekable();
-    if books.peek().is_none() {
-        return page.child(
-            col().grow(1.).center().child(
-                text(i.t("library.noMatches"))
-                    .font(BODY)
-                    .color(c.text_secondary),
-            ),
-        );
-    }
-    page.child(
-        col()
-            .grow(1.)
-            .min_h(0.)
-            .scroll(ScrollSpec::default())
-            .px(space::PAGE)
-            .children(books.map(|book| {
-                let source_id = book.source_id.clone();
-                let novel_url = book.novel_url.clone();
-                let key = format!("library-book-{source_id}:{novel_url}");
-                ActionButton::Ghost
-                    .build(c, book.novel.title.clone(), move |s: &mut State| {
-                        s.send(Command::OpenSaved {
-                            source_id: source_id.clone(),
-                            novel_url: novel_url.clone(),
-                        });
-                    })
-                    .key(key)
-            })),
-    )
 }

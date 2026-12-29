@@ -39,6 +39,23 @@ pub(crate) enum Incoming {
     },
 }
 
+/// A PIN goes only into the wire payload, never command diagnostics.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct HiddenPin(String);
+
+impl From<String> for HiddenPin {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl std::fmt::Debug for HiddenPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(
     tag = "method",
@@ -81,6 +98,30 @@ pub enum Command {
         progress: f64,
         recording: bool,
     },
+    LockHiddenShelves,
+    UnlockHiddenShelves {
+        pin: HiddenPin,
+        create: bool,
+    },
+    BulkMarkBooksRead {
+        books: Vec<crate::BookRef>,
+        read: bool,
+    },
+    BulkSetBookCategory {
+        books: Vec<crate::BookRef>,
+        category_id: Option<i64>,
+    },
+    BulkDownloadBooks {
+        books: Vec<crate::BookRef>,
+    },
+    RemoveFromLibrary {
+        books: Vec<crate::BookRef>,
+    },
+    PrepareBookImport {
+        path: String,
+    },
+    ConfirmBookImport,
+    CancelBookImport,
     CreateCategory {
         name: String,
     },

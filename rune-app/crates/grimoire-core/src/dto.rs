@@ -5,6 +5,22 @@ use std::collections::BTreeMap;
 
 pub const UNCATEGORIZED_ID: i64 = -1;
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookRef {
+    pub source_id: String,
+    pub novel_url: String,
+}
+
+impl From<&SavedBook> for BookRef {
+    fn from(book: &SavedBook) -> Self {
+        Self {
+            source_id: book.source_id.clone(),
+            novel_url: book.novel_url.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum FilterState {

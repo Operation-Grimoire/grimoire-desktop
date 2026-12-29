@@ -23,6 +23,7 @@ pub struct State {
     pub collapsed: bool,
     pub covers: Option<Arc<CoverCache>>,
     pub search: TextEdit,
+    library: views::library::Library,
     pub preview: Vec<grimoire_core::preview::LibraryRow>,
     engine: Option<Engine>,
     error: bool,
@@ -38,6 +39,7 @@ impl Default for State {
             collapsed: false,
             covers: None,
             search: TextEdit::new(""),
+            library: Default::default(),
             preview: Vec::new(),
             engine: None,
             error: false,
@@ -91,6 +93,7 @@ impl State {
         if snapshot.generation != self.startup.generation
             || snapshot.cover_base_url != self.startup.cover_base_url
         {
+            self.library.reset_session();
             self.covers = snapshot
                 .cover_base_url
                 .as_deref()
@@ -100,6 +103,7 @@ impl State {
         if let Some(model) = &snapshot.state {
             self.preview.clear();
             self.route = self.model_route(model);
+            self.library.receive(model, self.route);
         }
         self.startup = snapshot;
     }
@@ -231,9 +235,14 @@ fn start(handle: AppHandle<State>) {
 pub fn desktop() -> App<State> {
     let app = App::new(AppSpec::<State> {
         min_size: Some((760., 540.)),
+        setup: Some(|s, w| s.library.images = Some(rune::ImageCache::new(w))),
         scenes: &[
             ("shell-en", |s| s.scene("en", false)),
             ("shell-ar", |s| s.scene("ar", false)),
+            ("library-grid", views::library::grid_scene),
+            ("library-list", views::library::list_scene),
+            ("library-1500-scroll", views::library::scroll_scene),
+            ("library-ar", views::library::arabic_scene),
             ("recovery", |s| s.scene("en", true)),
         ],
         ..AppSpec::new("Grimoire", (1280., 800.), State::default, views::view)
