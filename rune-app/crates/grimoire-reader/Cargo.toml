@@ -1,0 +1,16 @@
+[package]
+name = "grimoire-reader"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+description = "Native Rune novel reader: chapter HTML/EPUB XHTML parser, reading-place engine and GPU reader view."
+publish = false
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "30b37e7fd39c003c5ee60ae46ae835366ab80976", default-features = true }
+scraper = "0.29.0"
+serde = { version = "1.0.230", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1.0.157"
