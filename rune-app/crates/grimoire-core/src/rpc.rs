@@ -123,6 +123,41 @@ pub enum Command {
     RetryAllFailedDownloads,
     SetLibraryUpdateSettings(crate::LibraryUpdateSettings),
     SetAutoBackupSettings(crate::AutoBackupSettings),
+    CreateBackup {
+        path: String,
+    },
+    PrepareRestore {
+        path: String,
+    },
+    CancelRestore,
+    ConfirmRestore,
+    BackUpNow,
+    PrepareBookImport {
+        path: String,
+    },
+    ConfirmBookImport,
+    CancelBookImport,
+    ClearCoverCache,
+    ClearSourceCookies {
+        source_id: String,
+    },
+    LockHiddenShelves,
+    RemoveHiddenShelfPin,
+    SetAutoUploadSourceBooks {
+        enabled: bool,
+    },
+    ExtensionPromptVisible {
+        prompt_id: String,
+        visible: bool,
+    },
+    AnswerExtensionSyncUpgrade {
+        prompt_id: String,
+        enabled: bool,
+    },
+    ResolveCloudAccountSwitch {
+        id: String,
+        choice: &'static str,
+    },
     SetSyncExtensionsEnabled {
         enabled: bool,
     },

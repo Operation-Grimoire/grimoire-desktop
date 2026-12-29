@@ -23,6 +23,8 @@ pub struct State {
     pub collapsed: bool,
     pub covers: Option<Arc<CoverCache>>,
     pub search: TextEdit,
+    pub settings: views::settings::Settings,
+    pub modals: views::modals::Modals,
     pub preview: Vec<grimoire_core::preview::LibraryRow>,
     engine: Option<Engine>,
     error: bool,
@@ -38,6 +40,8 @@ impl Default for State {
             collapsed: false,
             covers: None,
             search: TextEdit::new(""),
+            settings: Default::default(),
+            modals: Default::default(),
             preview: Vec::new(),
             engine: None,
             error: false,
@@ -102,6 +106,10 @@ impl State {
             self.route = self.model_route(model);
         }
         self.startup = snapshot;
+        if self.startup.startup_phase == StartupPhase::Running && self.startup.state.is_some() {
+            views::settings::receive(self);
+            views::modals::receive(self);
+        }
     }
     /// Spawn asynchronous feature work and commit the result on the Rune thread.
     /// A stale result can never cross a sidecar restart.
@@ -231,7 +239,16 @@ fn start(handle: AppHandle<State>) {
 pub fn desktop() -> App<State> {
     let app = App::new(AppSpec::<State> {
         min_size: Some((760., 540.)),
+        on_key: Some(views::modals::key),
         scenes: &[
+            ("settings-account-paused", views::settings::paused_scene),
+            ("settings-account-locker-on", views::settings::locker_scene),
+            (
+                "settings-appearance-palettes",
+                views::settings::palettes_scene,
+            ),
+            ("settings-ar-rtl", views::settings::arabic_scene),
+            ("modal-cloud-intro", views::modals::cloud_scene),
             ("shell-en", |s| s.scene("en", false)),
             ("shell-ar", |s| s.scene("ar", false)),
             ("recovery", |s| s.scene("en", true)),

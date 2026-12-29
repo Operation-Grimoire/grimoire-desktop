@@ -1,4 +1,6 @@
 use super::*;
+pub mod modals;
+pub mod settings;
 use grimoire_core::{DesktopAppearance, ThemeMode};
 use grimoire_theme::{BODY, Theme, components::*, icons, space};
 use rune::{Cx, El, ScrollSpec, col, el, icon, row, text};
@@ -19,7 +21,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         ThemeMode::Light => false,
         ThemeMode::System => cx.system_dark(),
     };
-    let theme = Theme::new(color_theme, dark);
+    let mut theme = Theme::new(color_theme, dark);
+    if dark && s.settings.prefs.pure_black {
+        theme.colors.bg_canvas = rune::Color::srgb(0);
+    }
     let c = &theme.colors;
     let i = &s.i18n;
     cx.focus_ring(2., 1., c.accent);
@@ -44,11 +49,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             incognito: !model.history_recording,
             offline: model.offline,
         };
-        return shell.build(
+        let root = shell.build(
             insets,
             body.child(slot(s, model, &theme).key(format!("view-{:?}", s.route))),
             State::dispatch,
         );
+        return modals::overlay(s, model, &theme, root);
     }
     window(c, i, insets, startup(s, &theme))
 }
@@ -179,11 +185,7 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
             &icons::EXTENSIONS,
         ),
         Route::Browse => ("nav.browse", "tours.welcome.browse.body", &icons::BROWSE),
-        Route::Settings(_) => (
-            "nav.settings",
-            "tours.welcome.settings.body",
-            &icons::SETTINGS,
-        ),
+        Route::Settings(tab) => return settings::view(s, model, theme, tab),
         Route::BookDetail(_) | Route::Reader { .. } => {
             let title = model
                 .book

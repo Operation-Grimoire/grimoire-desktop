@@ -1324,3 +1324,70 @@ impl ReaderState {
         }
     }
 }
+
+/// Local to this installation. Never sent to the JVM or included in Cloud data.
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DesktopPreferences {
+    pub language: Option<String>,
+    pub onboarding_dismissed: bool,
+    pub cloud_intro_seen: bool,
+    pub content_languages: Vec<String>,
+    pub show_novel_updates: bool,
+    pub pure_black: bool,
+    pub reader_width: Option<String>,
+    pub margins: Option<i64>,
+    pub paginated: bool,
+    pub keep_screen_on: bool,
+    pub hide_chrome: bool,
+    pub voice: Option<String>,
+    pub rate: Option<i64>,
+    pub pitch: Option<i64>,
+    pub auto_advance: bool,
+    pub skip_unread: bool,
+    pub skip_started: bool,
+    pub update_categories: Vec<i64>,
+    pub user_agent: String,
+    pub doh: bool,
+    pub system_proxy: bool,
+    pub timeout_seconds: Option<i64>,
+    pub completed_tours: Vec<String>,
+    pub update_channel: Option<String>,
+    pub skipped_version: String,
+}
+
+impl DesktopPreferences {
+    pub fn decode(data: &[u8]) -> serde_json::Result<Self> {
+        serde_json::from_slice(data)
+    }
+    pub fn encode(&self) -> serde_json::Result<Vec<u8>> {
+        serde_json::to_vec(self)
+    }
+}
+
+/// PINs are sent only as transient RPC parameters. Deliberately no Debug.
+#[derive(Serialize)]
+pub struct HiddenPinRequest {
+    pub pin: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub create: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubStatus {
+    pub status: String,
+    pub username: Option<String>,
+    pub verification_uri: Option<String>,
+    pub user_code: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateFeed {
+    pub version: String,
+}
+impl UpdateFeed {
+    pub fn decode(data: &[u8]) -> serde_json::Result<Self> {
+        serde_json::from_slice(data)
+    }
+}
