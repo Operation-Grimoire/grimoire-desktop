@@ -129,6 +129,45 @@ pub enum Command {
     OpenSourceSettings {
         source_id: String,
     },
+    CloseSourceSettings,
+    SetSourcePreference {
+        source_id: String,
+        key: String,
+        value: crate::FilterState,
+    },
+    ResetSourcePreferences {
+        source_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    ValidateSourceSettings {
+        source_id: String,
+    },
+    ClearSourceCookies {
+        source_id: String,
+    },
+    SearchAllSources {
+        query: String,
+        languages: Vec<String>,
+    },
+    ClearGlobalSearch,
+    RetryGlobalSearch,
+    ShowGlobalSearch,
+    OpenSearchResult {
+        source_id: String,
+        novel_url: String,
+    },
+    OpenBrowsedNovel {
+        source_id: String,
+        novel_url: String,
+        title: String,
+    },
+    LoadFilterOptions,
+    ClearFilters,
+    ApplyFilters {
+        filters: Vec<crate::FilterInput>,
+        query: String,
+    },
     SetBrowseMode {
         mode: crate::BrowseMode,
     },
@@ -197,6 +236,40 @@ pub enum Command {
     },
     RemoveExtension {
         pkg: String,
+    },
+    AcceptSyncedOffer {
+        token: String,
+        pkgs: Vec<String>,
+    },
+    ReviewSyncedOffer {
+        token: String,
+    },
+    DismissSyncedOffer {
+        token: String,
+    },
+    RestoreSyncedOffers {
+        token: String,
+    },
+    LoadLocalExtension {
+        manifest_path: String,
+    },
+    CheckRepository {
+        name: String,
+        index_url: String,
+        public_key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offer_token: Option<String>,
+    },
+    CancelRepository,
+    ConfirmRepository {
+        accept_unsigned: bool,
+    },
+    RemoveRepository {
+        repository: String,
+    },
+    SetRepositoryEnabled {
+        repository: String,
+        enabled: bool,
     },
     RefreshRepositories,
     UpdateAllExtensions,

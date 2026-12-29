@@ -23,6 +23,8 @@ pub struct State {
     pub collapsed: bool,
     pub covers: Option<Arc<CoverCache>>,
     pub search: TextEdit,
+    browse: views::browse::Browse,
+    extensions: views::extensions::Extensions,
     pub preview: Vec<grimoire_core::preview::LibraryRow>,
     engine: Option<Engine>,
     error: bool,
@@ -38,6 +40,8 @@ impl Default for State {
             collapsed: false,
             covers: None,
             search: TextEdit::new(""),
+            browse: Default::default(),
+            extensions: Default::default(),
             preview: Vec::new(),
             engine: None,
             error: false,
@@ -102,6 +106,8 @@ impl State {
             self.route = self.model_route(model);
         }
         self.startup = snapshot;
+        views::browse::receive(self);
+        views::extensions::receive(self);
     }
     /// Spawn asynchronous feature work and commit the result on the Rune thread.
     /// A stale result can never cross a sidecar restart.
@@ -232,6 +238,16 @@ pub fn desktop() -> App<State> {
     let app = App::new(AppSpec::<State> {
         min_size: Some((760., 540.)),
         scenes: &[
+            #[cfg(debug_assertions)]
+            ("browse-en", |s| views::browse::scene(s, "en")),
+            #[cfg(debug_assertions)]
+            ("browse-ar", |s| views::browse::scene(s, "ar")),
+            #[cfg(debug_assertions)]
+            ("extensions-offers", |s| views::extensions::scene(s, true)),
+            #[cfg(debug_assertions)]
+            ("extensions-unavailable", |s| {
+                views::extensions::scene(s, false)
+            }),
             ("shell-en", |s| s.scene("en", false)),
             ("shell-ar", |s| s.scene("ar", false)),
             ("recovery", |s| s.scene("en", true)),
@@ -239,6 +255,7 @@ pub fn desktop() -> App<State> {
         ..AppSpec::new("Grimoire", (1280., 800.), State::default, views::view)
     })
     .titlebar(Titlebar::new(TITLEBAR).own_frame(true))
+    .on_open_url(views::extensions::open_url)
     .on_close(State::stop)
     .on_quit(State::stop);
     let handle = app.handle();

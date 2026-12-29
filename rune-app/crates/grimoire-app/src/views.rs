@@ -1,3 +1,5 @@
+pub mod browse;
+pub mod extensions;
 use super::*;
 use grimoire_core::{DesktopAppearance, ThemeMode};
 use grimoire_theme::{BODY, Theme, components::*, icons, space};
@@ -173,12 +175,8 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
         Route::Updates => ("nav.updates", "tours.welcome.updates.body", &icons::UPDATES),
         Route::History => ("nav.history", "history.readingEmptyHint", &icons::HISTORY),
         Route::Downloads => ("nav.downloads", "queue.emptySubtitle", &icons::DOWNLOADS),
-        Route::Extensions => (
-            "nav.extensions",
-            "tours.welcome.extensions.body",
-            &icons::EXTENSIONS,
-        ),
-        Route::Browse => ("nav.browse", "tours.welcome.browse.body", &icons::BROWSE),
+        Route::Extensions => return extensions::view(s, model, theme),
+        Route::Browse => return browse::view(s, model, theme),
         Route::Settings(_) => (
             "nav.settings",
             "tours.welcome.settings.body",

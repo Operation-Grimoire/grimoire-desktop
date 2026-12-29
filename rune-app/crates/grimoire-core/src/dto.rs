@@ -1324,3 +1324,81 @@ impl ReaderState {
         }
     }
 }
+
+/// A positional filter patch. Source-defined names and available options stay on the host.
+#[derive(Debug, Serialize)]
+pub struct FilterInput {
+    pub state: Option<FilterState>,
+    pub children: Vec<FilterInput>,
+}
+
+/// Untrusted repository links can only prefill a review, never grant trust.
+#[derive(Default)]
+pub struct RepositoryDraft {
+    pub name: String,
+    pub index_url: String,
+    pub public_key: String,
+}
+
+impl RepositoryDraft {
+    pub fn valid_index(index: &str) -> bool {
+        index.to_ascii_lowercase().starts_with("https://")
+            && !index.contains(['\\', '@'])
+            && !index.contains(char::is_whitespace)
+            && reqwest::Url::parse(index).is_ok_and(|url| {
+                url.has_host()
+                    && url.query().is_none()
+                    && url.fragment().is_none()
+                    && url.path().to_ascii_lowercase().ends_with(".json")
+            })
+    }
+
+    pub fn from_link(link: &str) -> Option<Self> {
+        let url = reqwest::Url::parse(link).ok()?;
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+            || !matches!(
+                (url.scheme(), url.host_str(), url.path()),
+                ("grimoire", Some("add-repo"), "" | "/")
+                    | ("https", Some("grimoireapp.org"), "/add-repo")
+            )
+        {
+            return None;
+        }
+        let (mut name, mut index, mut key) = (None, None, None);
+        for (field, value) in url.query_pairs() {
+            let slot = match field.as_ref() {
+                "name" => &mut name,
+                "url" => &mut index,
+                "key" => &mut key,
+                _ => continue,
+            };
+            if slot.replace(value.into_owned()).is_some() {
+                return None;
+            }
+        }
+        let index_url = index?.trim().to_owned();
+        let public_key = key.unwrap_or_default().replace(' ', "+");
+        // A 32-byte Ed25519 key occupies 43 Base64 characters plus optional padding.
+        let raw = public_key.strip_suffix('=').unwrap_or(&public_key);
+        if !Self::valid_index(&index_url)
+            || (!public_key.is_empty()
+                && (raw.len() != 43
+                    || !raw
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+                    || !raw.ends_with([
+                        'A', 'E', 'I', 'M', 'Q', 'U', 'Y', 'c', 'g', 'k', 'o', 's', 'w', '0', '4',
+                        '8',
+                    ])))
+        {
+            return None;
+        }
+        Some(Self {
+            name: name.unwrap_or_default().trim().to_owned(),
+            index_url,
+            public_key,
+        })
+    }
+}
