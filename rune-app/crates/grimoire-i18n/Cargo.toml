@@ -1,0 +1,12 @@
+[package]
+name = "grimoire-i18n"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+intl_pluralrules = "7"
+serde.workspace = true
+serde_json.workspace = true
+regex = "1"
+unic-langid = "0.9"

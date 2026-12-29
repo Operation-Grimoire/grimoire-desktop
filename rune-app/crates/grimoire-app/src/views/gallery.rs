@@ -1,0 +1,88 @@
+//! Use the integrated window for every capture, including both activity feeds.
+use super::*;
+use std::fs;
+
+#[test]
+fn integrated_gallery() {
+    let root = std::env::temp_dir().join("rune-integrated-shots");
+    fs::create_dir_all(&root).unwrap();
+    type Scene = (&'static str, bool, u32, fn(&mut State));
+    let scenes: [Scene; 12] = [
+        ("01-library-grid-light", false, 1280, library::grid_scene),
+        (
+            "02-book-detail-menu-dark",
+            true,
+            1280,
+            book_detail::scene_local_menu,
+        ),
+        ("03-reader-readaloud-dark", true, 1280, |s| {
+            reader::scene(s, false)
+        }),
+        ("04-reader-ar-rtl-dark", true, 1280, |s| {
+            reader::scene(s, true)
+        }),
+        ("05-browse-extensions-light", false, 1280, |s| {
+            browse::scene(s, "en")
+        }),
+        ("05b-extensions-offers-light", false, 1280, |s| {
+            extensions::scene(s, true)
+        }),
+        ("06-updates-history-dark", true, 1280, |s| {
+            *s = updates::tests::scene(updates::tests::sample(false), "en")
+        }),
+        ("06b-history-incognito-dark", true, 1280, |s| {
+            *s = updates::tests::scene(history::tests::sample(), "en")
+        }),
+        ("06c-downloads-dark", true, 1280, |s| {
+            *s = updates::tests::scene(downloads::tests::sample(), "en")
+        }),
+        (
+            "07-settings-account-paused-light",
+            false,
+            1280,
+            settings::paused_scene,
+        ),
+        ("08-app-ar-rtl-960", true, 960, library::arabic_scene),
+        (
+            "09-migrate-recovery-light",
+            false,
+            1280,
+            book_detail::scene_migrate_recovery,
+        ),
+    ];
+    for (name, dark, w, scene) in scenes {
+        let mut state = State::default();
+        scene(&mut state);
+        let height = if w == 960 { 720 } else { 800 };
+        let png = root.join(format!("{name}.png"));
+        let tree = root.join(format!("{name}.json"));
+        let size = format!("{w}x{height}");
+        crate::desktop()
+            .with_state(state)
+            .args(
+                [
+                    "--theme",
+                    if dark { "dark" } else { "light" },
+                    "--size",
+                    &size,
+                    "--scale",
+                    "1",
+                    "--settle",
+                    "--snap",
+                    png.to_str().unwrap(),
+                    "--tree",
+                    tree.to_str().unwrap(),
+                ]
+                .map(String::from),
+            )
+            .try_run()
+            .unwrap();
+        let data = fs::read(png).unwrap();
+        assert_eq!(&data[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&data[16..20], &w.to_be_bytes());
+        let tree: serde_json::Value = serde_json::from_slice(&fs::read(tree).unwrap()).unwrap();
+        assert_eq!(tree["dark_system"], dark);
+        assert_eq!(tree["warnings"], serde_json::json!([]), "{name}");
+        assert!(tree["elements"].as_array().unwrap().len() > 10, "{name}");
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "grimoire-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+grimoire-core.workspace = true
+grimoire-i18n.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+rune-headless.workspace = true
