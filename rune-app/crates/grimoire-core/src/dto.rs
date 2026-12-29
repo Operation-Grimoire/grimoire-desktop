@@ -843,6 +843,15 @@ pub struct DownloadQueue {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DownloadTarget {
+    pub source_id: String,
+    pub novel_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chapter_urls: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DownloadChapter {
     pub url: String,
     pub name: String,

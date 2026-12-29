@@ -1,3 +1,6 @@
+pub(crate) mod downloads;
+pub(crate) mod history;
+pub(crate) mod updates;
 use super::*;
 use grimoire_core::{DesktopAppearance, ThemeMode};
 use grimoire_theme::{BODY, Theme, components::*, icons, space};
@@ -170,9 +173,9 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
     let c = &theme.colors;
     let (heading, hint, glyph) = match s.route {
         Route::Library => return library(s, model, theme),
-        Route::Updates => ("nav.updates", "tours.welcome.updates.body", &icons::UPDATES),
-        Route::History => ("nav.history", "history.readingEmptyHint", &icons::HISTORY),
-        Route::Downloads => ("nav.downloads", "queue.emptySubtitle", &icons::DOWNLOADS),
+        Route::Updates => return updates::view(s, model, theme),
+        Route::History => return history::view(s, model, theme),
+        Route::Downloads => return downloads::view(s, model, theme),
         Route::Extensions => (
             "nav.extensions",
             "tours.welcome.extensions.body",

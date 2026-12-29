@@ -107,6 +107,37 @@ pub enum Command {
         ids: Vec<i64>,
         read: bool,
     },
+    DownloadUpdates {
+        ids: Vec<i64>,
+    },
+    RemoveUpdates {
+        ids: Vec<i64>,
+    },
+    ClearUpdates,
+    RetryUpdateIssue {
+        source_id: String,
+        novel_url: String,
+    },
+    RetryAllUpdateIssues,
+    DismissUpdateIssue {
+        source_id: String,
+        novel_url: String,
+    },
+    ClearUpdateIssues,
+    #[serde(rename = "openSaved")]
+    OpenSavedFromUpdates {
+        source_id: String,
+        novel_url: String,
+        origin: crate::ViewName,
+    },
+    OpenHistoryBook {
+        id: i64,
+    },
+    OpenBrowsedNovel {
+        source_id: String,
+        novel_url: String,
+        title: String,
+    },
     ReadHistory {
         id: i64,
     },
@@ -121,6 +152,39 @@ pub enum Command {
         count: i64,
     },
     RetryAllFailedDownloads,
+    ClearFailedDownloads,
+    CancelAllDownloads,
+    CancelQueuedDownload {
+        id: String,
+    },
+    RetryQueuedDownload {
+        id: String,
+    },
+    OpenDownloadChapters {
+        books: Vec<crate::DownloadTarget>,
+    },
+    OpenDownloadedBook {
+        source_id: String,
+        novel_url: String,
+    },
+    ReadDownload {
+        source_id: String,
+        novel_url: String,
+        chapter_url: String,
+    },
+    CancelDownloads {
+        targets: Vec<crate::DownloadTarget>,
+        states: Vec<crate::DownloadChapterState>,
+    },
+    RetryDownloads {
+        targets: Vec<crate::DownloadTarget>,
+    },
+    MoveDownloadsToTop {
+        targets: Vec<crate::DownloadTarget>,
+    },
+    DeleteDownloaded {
+        targets: Vec<crate::DownloadTarget>,
+    },
     SetLibraryUpdateSettings(crate::LibraryUpdateSettings),
     SetAutoBackupSettings(crate::AutoBackupSettings),
     SetSyncExtensionsEnabled {

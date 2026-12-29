@@ -24,6 +24,9 @@ pub struct State {
     pub covers: Option<Arc<CoverCache>>,
     pub search: TextEdit,
     pub preview: Vec<grimoire_core::preview::LibraryRow>,
+    updates: views::updates::Updates,
+    history: views::history::History,
+    downloads: views::downloads::Downloads,
     engine: Option<Engine>,
     error: bool,
     ids: HashMap<(String, String, Option<String>), i64>,
@@ -39,6 +42,9 @@ impl Default for State {
             covers: None,
             search: TextEdit::new(""),
             preview: Vec::new(),
+            updates: Default::default(),
+            history: Default::default(),
+            downloads: Default::default(),
             engine: None,
             error: false,
             ids: HashMap::new(),
@@ -91,6 +97,7 @@ impl State {
         if snapshot.generation != self.startup.generation
             || snapshot.cover_base_url != self.startup.cover_base_url
         {
+            self.updates.reset_covers();
             self.covers = snapshot
                 .cover_base_url
                 .as_deref()
@@ -100,6 +107,9 @@ impl State {
         if let Some(model) = &snapshot.state {
             self.preview.clear();
             self.route = self.model_route(model);
+            self.history.receive(model);
+            self.updates.receive(model);
+            self.downloads.receive(model);
         }
         self.startup = snapshot;
     }
