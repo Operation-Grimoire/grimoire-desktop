@@ -340,11 +340,12 @@ class SourceEditionTest {
             pulled()
         }
         val first = sync.states().count { it.chapterUrl == "/n/1/0" && it.chapterTitle == "Alpha" }
+        assertTrue("sent after the pull", first >= 1)
+        // What was said is sent: another say of the chapter after this would be a second send.
+        sync.run { dequeue(queued(0, 10_000).map { it.position }) }
         sync.run { pulled() }
         sync.run { put(record(3, "Zeta", 1_800_000_000_900L, 3), 3); pulled() }
-        val after = sync.states().count { it.chapterUrl == "/n/1/0" && it.chapterTitle == "Alpha" }
-        assertTrue("sent after the pull", first >= 1)
-        assertEquals("not again on the next pulls", first, after)
+        assertTrue(sync.states().toString(), sync.states().none { it.chapterUrl == "/n/1/0" })
     }
 
     private companion object {
