@@ -70,6 +70,32 @@ class SourceCookiesTest {
     private fun browserCookie(vararg pairs: Pair<String, Any?>) = DesktopCookieStore.browserCookie(JSONObject(mapOf(*pairs)))
 
     @Test
+    fun refreshingAnOldSessionAtCapacityKeepsItsDomainCookieAndNewAgentAcrossRestart() {
+        val mirror = "https://reader.z-library.sk/book/1".toHttpUrl()
+        val unrelated = "https://z-lib.gd/book/1".toHttpUrl()
+        val session = JSONObject().put("domain", ".Z-Library.sk").put("name", "remix_userkey")
+            .put("value", "old").put("secure", true).put("httpOnly", true)
+        val first = DesktopCookieStore.browserCookie(session)!!
+        openStore().use { store ->
+            val filler = (1 until DesktopCookieStore.MAX_COOKIES).map { first.copy(name = "f$it", domain = "other.test") }
+            store.importBrowserCookies(listOf(first) + filler, "Old agent")
+            val incoming = listOf(session.put("value", "new"), JSONObject(session.toString()).put("name", "lang"))
+            assertEquals(2, importBrowserCookies(JSONObject().put("cookies", incoming).put("userAgent", "New agent"), store))
+            assertEquals("New agent", store.browserAgent(mirror))
+            assertTrue(store.cookieHeader(mirror).contains("remix_userkey=new"))
+        }
+        openStore().use { store ->
+            val cookie = store.snapshot(mirror).single { it.name == "remix_userkey" }
+            assertTrue(cookie.httpOnly)
+            assertFalse(cookie.hostOnly)
+            assertEquals("new", cookie.value)
+            assertEquals("New agent", store.browserAgent(mirror))
+            assertEquals("", store.cookieHeader(unrelated))
+            assertNull(store.browserAgent(unrelated))
+        }
+    }
+
+    @Test
     fun responseCookiesAreSentBackAndSurviveRestart() {
         // Non-Base64 characters (!@#_-) guarantee this sentinel can never occur by chance in Base64 ciphertext.
         val sentinel = "sentinel!@#_cookie-value"

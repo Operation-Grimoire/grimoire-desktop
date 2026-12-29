@@ -205,7 +205,7 @@ const options = { chapters: true, category: true, details: true, removeOriginal:
 const compare = (over = {}, props = {}) => render(ui.MigrateComparison, {
   book, sourceName: "Old Source", sourceIcon: null, match: { sourceId: "3", sourceName: "Zeta", novel: novel("/z", "The Count") }, matchIcon: null,
   sourceIsBook: false, matchIsBook: false, preview: { ...preview, ...over }, failure: null, coverBaseUrl: null, hiddenShelf: false, options,
-  verifying: false, visited: undefined, offline: false, onOptions: noop, onVerify: noop, onRetry: noop, ...props,
+  verifying: false, visited: undefined, offline: false, onOptions: noop, onVerify: noop, onRetry: noop, onSearchAgain: noop, ...props,
 });
 const cells = (html) => [...html.matchAll(/<td[^>]*>(.*?)<\/td>/gs)].map((m) => m[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
 
@@ -251,10 +251,22 @@ test("a match that does not load offers the same fixes, and another match's comp
 
 test("comparison offers the chosen source’s settings for failures except browser checks", () => {
   const props = { preview: null, failure: { ...down, kind: "FAILED" }, onSignIn: noop, onSettings: noop };
-  assert.deepEqual(buttons(compare({}, props)), ["Source settings", "Try again", "Sign in"]);
-  assert.deepEqual(buttons(compare({}, { ...props, onSettings: undefined })), ["Try again", "Sign in"]);
+  assert.deepEqual(buttons(compare({}, props)), ["Source settings", "Search again", "Try again", "Sign in"]);
+  assert.deepEqual(buttons(compare({}, { ...props, onSettings: undefined })), ["Search again", "Try again", "Sign in"]);
   assert.deepEqual(buttons(compare({}, { ...props, failure: check, onSignIn: undefined })), ["Verify in browser"]);
   assert.match(read("src/components/MigrateModal.tsx"), /onSettings=\{target\?\.configurable \? \(\) => openSettings\(chosen\.sourceId\) : undefined\}/);
+});
+
+test("fresh search drops the failed comparison, retries only that source and never downloads automatically", () => {
+  const props = { preview: null, failure: { ...down, kind: "FAILED" }, onSignIn: noop, onSettings: noop };
+  for (const extra of [{ offline: true }, { verifying: true }]) {
+    assert.match(compare({}, { ...props, ...extra }), /<button[^>]*disabled=""[^>]*>Search again<\/button>/);
+  }
+  const modal = read("src/components/MigrateModal.tsx");
+  assert.match(modal, /const refreshMatches = \(\) => \{\s*back\(\);\s*searchAgain\(chosen.sourceId\);\s*\}/);
+  assert.match(modal, /onSearchAgain=\{refreshMatches\}/);
+  assert.match(modal, /visit\(chosen.sourceId, login, refreshMatches\)/);
+  assert.match(modal, /onRetry=\{reload\}/);
 });
 
 test("two copies on one source are current and new, and the source is not repeated", () => {
@@ -279,7 +291,7 @@ test("a whole book says its chapters are unknown until it is downloaded, and war
   const quota = { ...down, kind: "FAILED", detail: "Daily download limit reached. Try again after it resets." };
   const failed = compare({ needsDownload: true, targetNovel }, { ...books, failure: quota, onSignIn: noop });
   assert.match(failed, /Couldn’t download this book<.*Daily download limit reached\./s);
-  assert.deepEqual(buttons(failed), ["Try again", "Sign in"]);
+  assert.deepEqual(buttons(failed), ["Search again", "Try again", "Sign in"]);
 });
 
 test("the window goes back to its matches, gives way to source settings and searches the saved languages", () => {

@@ -237,6 +237,7 @@
     "many": "Ricerca in altre {count} fonti…",
     "other": "Ricerca in altre {count} fonti…"
   },
+  "migrate.searchAgain": "Cerca di nuovo",
   "migrate.searchingAgain": "Nuova ricerca…",
   "migrate.noSources": "Nessuna fonte permette di cercare questo romanzo. Installa un’altra estensione o cambia le lingue dei contenuti in Estensioni.",
   "migrate.noMatchesHint": "Prova con un altro titolo di questo romanzo.",

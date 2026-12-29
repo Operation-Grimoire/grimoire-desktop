@@ -88,6 +88,9 @@ struct Session {
     capture_final_host: bool,
     /// The host of the top-level page the window is on now; None on a page that is not http(s).
     final_host: Option<String>,
+    /// Only explicit logins can nominate a mirror, and only after a completed navigation.
+    login_source_id: Option<String>,
+    login_origin: Option<String>,
     user_agent: Option<String>,
     login_url: String,
     success_url: Option<String>,
@@ -119,6 +122,7 @@ pub struct SourceBrowser {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRequest {
+    source_id: Option<String>,
     url: String,
     title: String,
     sites: Vec<String>,
@@ -297,10 +301,33 @@ fn follow_host(session: &mut Session, host: String) -> bool {
 /// leaves nothing to save), and a verify visit follows it wherever a redirect took it.
 fn page_loaded(session: &mut Session, url: &Url) {
     let host = page_host(url);
+    session.login_origin = None;
     session.final_host = host.clone();
     if let Some(host) = host {
         follow_host(session, host);
     }
+}
+
+/// Only forward the origin of a completed source page. Never forward sign-in tokens,
+/// gateway URLs, error routes or the previous page while a new navigation is in flight.
+/// The sidecar checks the live source and its imported session before changing settings.
+fn login_origin(session: &Session, url: &Url) -> Option<String> {
+    let host = page_host(url)?;
+    let page = url.path().trim_matches('/');
+    let book = page.strip_prefix("book/").is_some_and(|path| {
+        path.split('/').next().is_some_and(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+    });
+    (session.login_source_id.is_some()
+        && url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && !is_identity_provider(&host)
+        && !host.split('.').any(|label| label == "singlelogin")
+        && (in_sites(&host, &session.sites) || login_mirror(&session.sites, &host))
+        && (matches!(page, "" | "profile" | "user" | "account") || book || page.starts_with("s/"))
+        && !url.query_pairs().any(|(key, _)| key.eq_ignore_ascii_case("error")))
+    .then(|| url.origin().ascii_serialization())
 }
 
 /// The cookie as the sidecar's `importBrowserCookies` reads it. The webview's cookie API strips the
@@ -486,6 +513,8 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
         follow_navigation: request.follow_navigation && !capture_final_host,
         capture_final_host,
         final_host: None,
+        login_source_id: request.source_id.filter(|_| capture_final_host),
+        login_origin: None,
         user_agent: user_agent.clone(),
         login_url: url.to_string(),
         success_url,
@@ -564,6 +593,9 @@ pub async fn open_source_browser(app: AppHandle, request: OpenRequest) -> Result
             if let Ok(mut guard) = app.state::<SourceBrowser>().session.lock() {
                 if let Some(session) = guard.as_mut() {
                     page_loaded(session, payload.url());
+                    if payload.event() == PageLoadEvent::Finished {
+                        session.login_origin = login_origin(session, payload.url());
+                    }
                 }
             }
             if !matches!(payload.url().scheme(), "http" | "https") {
@@ -815,7 +847,10 @@ async fn import(
     let stored = sidecar
         .query(
             "importBrowserCookies",
-            json!({ "cookies": json, "userAgent": session.user_agent, "removed": removed }),
+            json!({
+                "cookies": json, "userAgent": session.user_agent, "removed": removed,
+                "loginSourceId": session.login_source_id, "loginOrigin": session.login_origin,
+            }),
         )
         .await?
         .as_u64()
@@ -856,6 +891,8 @@ mod tests {
             follow_navigation,
             capture_final_host: !follow_navigation,
             final_host: None,
+            login_source_id: (!follow_navigation).then(|| "123".into()),
+            login_origin: None,
             user_agent: None,
             login_url: String::new(),
             success_url: None,
@@ -1101,6 +1138,28 @@ mod tests {
         let mut login = session(&["z-library.sk"], false);
         page_loaded(&mut login, &Url::parse("https://www.z-library.sk/").unwrap());
         assert_eq!(Scope::of(&login).final_host, None);
+    }
+
+    #[test]
+    fn only_completed_login_landings_can_nominate_a_mirror_without_leaking_the_url() {
+        let mut login = session(&["z-lib.gd", "z-library.sk", "singlelogin.re"], false);
+        for host in ["z-library.sk", "reader.1lib.sk"] {
+            let page = Url::parse(&format!("https://{host}/?token=private#fragment")).unwrap();
+            assert_eq!(login_origin(&login, &page), Some(format!("https://{host}")));
+            assert_eq!(login_origin(&session(&["z-lib.gd"], true), &page), None);
+        }
+        for url in [
+            "https://z-library.sk/login.php", "https://z-library.sk/login/return",
+            "https://z-library.sk/error", "https://z-library.sk/404", "https://z-library.sk/?error=1",
+            "https://z-library.sk/account/error", "https://z-library.sk/book/login",
+            "https://singlelogin.re/", "https://z-library.sk.example/", "https://accounts.google.com/",
+            "http://z-library.sk/", "https://z-library.sk:8080/", "https://user@z-library.sk/",
+        ] {
+            assert_eq!(login_origin(&login, &Url::parse(url).unwrap()), None, "{url}");
+        }
+        login.login_origin = Some("https://z-library.sk".into());
+        page_loaded(&mut login, &Url::parse("about:blank").unwrap());
+        assert_eq!(login.login_origin, None);
     }
 
     #[test]

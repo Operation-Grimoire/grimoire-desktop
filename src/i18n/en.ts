@@ -342,6 +342,7 @@ export const en = {
   "migrate.onlyWhenPicked": "Only searched when selected",
   "migrate.readCount": "{count} read",
   "migrate.searching": { one: "Searching {count} more source…", other: "Searching {count} more sources…" },
+  "migrate.searchAgain": "Search again",
   "migrate.searchingAgain": "Searching again…",
   "migrate.noSources": "No source can be searched for this novel. Install another extension, or change your content languages in Extensions.",
   "migrate.noMatchesHint": "Try another title for this novel.",

@@ -32,6 +32,7 @@ import io.grimoire.reading.place.storedPlace
 import io.grimoire.reading.state.ReadingCompletionInput
 import io.grimoire.reading.state.ReadingStateFacade
 import io.grimoire.reading.encodeChapterContent
+import io.grimoire.sessions.SessionCookie
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1144,6 +1145,24 @@ class ReaderModel(
     private fun configure(extension: LocalExtension): LocalExtension =
         extension.also { sourceSettings.apply(it.packageName, it.source) }
 
+    /** A mirror refresh can replace the source instance. Browse must rebind its filters
+     * to that instance, just as it does when an extension is reloaded.
+     */
+    private fun changeSourceSettings(change: () -> Unit) {
+        sourceSettings.locked(change)
+        syncBrowseFilters()
+    }
+
+    /** Complete the handoff before the browser closes and its caller retries. */
+    internal fun finishSourceLogin(sourceId: Long, origin: String?, imported: Collection<SessionCookie>) {
+        changeSourceSettings {
+            val extension = extensionFor(sourceId) ?: return@changeSourceSettings
+            sourceSettings.refreshMirror(extension, origin, imported)
+        }
+        mutable.update { it.copy(sources = liveSources(it.sources)) }
+        if (state.value.sourceSettings?.sourceId == sourceId) refreshSourceSettings(clearValidation = true)
+    }
+
     /** Opens the settings screen of [sourceId], as Android's source settings route. */
     fun openSourceSettings(sourceId: Long) {
         val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
@@ -1157,16 +1176,23 @@ class ReaderModel(
 
     fun closeSourceSettings() = synchronized(operationLock) {
         validationJob?.cancel()
+        val current = state.value
         mutable.update { it.copy(sourceSettings = null) }
+        // A reader may just test the existing mirror, without saving a new value.
+        // Give the failed comparison a fresh attempt in that case too.
+        if (current.migration?.previewFailure != null) changeSourceSettings {
+            val extension = extensionFor(current.sourceSettings?.sourceId) ?: return@changeSourceSettings
+            sourceSettings.refreshMirror(extension)
+        }
     }
 
     /** Stores one setting and hands the source its new settings; a refused value throws, leaving everything as it was. */
     fun setSourcePreference(sourceId: Long, key: String, value: Any?) {
         // Under the settings lock, so a source being replaced by an update cannot miss the change.
         try {
-            sourceSettings.locked {
+            changeSourceSettings {
                 val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
-                sourceSettings.set(extension.packageName, extension.source, key, value)
+                sourceSettings.edit(extension, key) { sourceSettings.set(extension.packageName, it, key, value) }
             }
         }
         finally { refreshSourceSettings(clearValidation = true) }
@@ -1175,9 +1201,9 @@ class ReaderModel(
     /** Returns one setting, or all of them when [key] is null, to the source's declared defaults. */
     fun resetSourcePreferences(sourceId: Long, key: String?) {
         try {
-            sourceSettings.locked {
+            changeSourceSettings {
                 val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
-                sourceSettings.reset(extension.packageName, extension.source, key)
+                sourceSettings.edit(extension, key) { sourceSettings.reset(extension.packageName, it, key) }
             }
         }
         finally { refreshSourceSettings(clearValidation = true) }
@@ -1842,8 +1868,14 @@ class ReaderModel(
             (extensionFor(source.sourceId)?.source as? SearchSource)?.let { source to it }
         }
         if (targets.isEmpty()) return
+        val refreshing = targets.mapTo(HashSet()) { it.first.sourceId }
         mutable.update { st ->
-            st.copy(migration = st.migration?.copy(searching = st.migration.searching + targets.map { it.first.sourceId }))
+            // A successful search may have returned URLs for an old mirror. Do not offer
+            // them while refreshing. Keep failures visible with their retry spinner.
+            st.copy(migration = st.migration?.copy(
+                searching = st.migration.searching + refreshing,
+                results = st.migration.results.filterNot { it.source.sourceId in refreshing && it.novels.isNotEmpty() },
+            ))
         }
         val requests = Semaphore(4)
         targets.forEach { (source, extension) ->

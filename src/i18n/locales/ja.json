@@ -371,6 +371,7 @@
   "migrate.searching": {
     "other": "残り{count}件のソースを検索中…"
   },
+  "migrate.searchAgain": "再検索",
   "migrate.searchingAgain": "再検索中…",
   "migrate.noSources": "この小説を検索できるソースがありません。別の拡張機能をインストールするか、「拡張機能」でコンテンツの言語を変更してください。",
   "migrate.noMatchesHint": "この小説の別のタイトルで試してください。",

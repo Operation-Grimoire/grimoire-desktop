@@ -412,6 +412,7 @@
     "many": "Recherche dans {count} autres sources…",
     "other": "Recherche dans {count} autres sources…"
   },
+  "migrate.searchAgain": "Relancer la recherche",
   "migrate.searchingAgain": "Nouvelle recherche…",
   "migrate.noSources": "Aucune source ne permet de rechercher ce roman. Installez une autre extension ou changez vos langues du contenu dans Extensions.",
   "migrate.noMatchesHint": "Essayez un autre titre de ce roman.",

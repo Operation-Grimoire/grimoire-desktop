@@ -371,6 +371,7 @@
   "migrate.searching": {
     "other": "Mencari di {count} sumber lagi…"
   },
+  "migrate.searchAgain": "Cari lagi",
   "migrate.searchingAgain": "Mencari lagi…",
   "migrate.noSources": "Tidak ada sumber untuk mencari novel ini. Pasang ekstensi lain atau ubah bahasa konten di Ekstensi.",
   "migrate.noMatchesHint": "Coba judul lain untuk novel ini.",

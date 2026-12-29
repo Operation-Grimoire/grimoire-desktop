@@ -90,6 +90,7 @@ export function MigrateComparison({
   onSignIn,
   onSettings,
   onRetry,
+  onSearchAgain,
 }: {
   book: SavedBook;
   sourceName: string;
@@ -115,6 +116,7 @@ export function MigrateComparison({
   onSignIn?: () => void;
   onSettings?: () => void;
   onRetry: () => void;
+  onSearchAgain: () => void;
 }) {
   const { t, lang } = useI18n();
   const headingId = useId();
@@ -211,14 +213,17 @@ export function MigrateComparison({
       </table>
 
       {failure && (
-        <div role="alert" className="flex flex-wrap items-center gap-3">
-          <div className="min-w-0 flex-1 basis-64 wrap-anywhere">
+        <div role="alert" className="flex min-w-0 flex-col gap-3">
+          <div className="min-w-0 wrap-anywhere">
             <div className="text-body font-medium text-foreground">{t(unknown ? "migrate.downloadFailed" : "migrate.loadFailed")}</div>
             <div dir="auto" className="text-meta text-muted-foreground">{failureText(t, failure, visited)}</div>
           </div>
-          <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 [&_button]:h-auto [&_button]:min-h-8 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:wrap-anywhere">
             {onSettings && failure.kind !== "BROWSER_CHECK" && (
-              <Button variant="ghost" onClick={onSettings}>{t("browse.sourceSettings")}</Button>
+              <Button variant="ghost" disabled={verifying} onClick={onSettings}>{t("browse.sourceSettings")}</Button>
+            )}
+            {failure.kind !== "BROWSER_CHECK" && (
+              <Button disabled={offline || verifying} onClick={onSearchAgain}>{t("migrate.searchAgain")}</Button>
             )}
             <FailureAction failure={failure} busy={false} verifying={verifying} visited={visited} offline={offline} onVerify={onVerify} onSignIn={onSignIn} onRetry={onRetry} />
           </div>

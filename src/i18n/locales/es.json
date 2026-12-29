@@ -412,6 +412,7 @@
     "many": "Buscando en {count} fuentes más…",
     "other": "Buscando en {count} fuentes más…"
   },
+  "migrate.searchAgain": "Buscar de nuevo",
   "migrate.searchingAgain": "Buscando de nuevo…",
   "migrate.noSources": "No hay ninguna fuente en la que buscar esta novela. Instala otra extensión o cambia los idiomas del contenido en Extensiones.",
   "migrate.noMatchesHint": "Prueba con otro título de esta novela.",

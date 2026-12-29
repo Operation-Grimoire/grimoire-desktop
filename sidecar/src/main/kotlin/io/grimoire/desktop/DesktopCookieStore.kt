@@ -260,7 +260,12 @@ class DesktopCookieStore internal constructor(
             val live = imported.filterNot { it.expired() }
             val gone = removed.mapNotNullTo(HashSet()) { it.normalized() } + imported.filter { it.expired() }.map { it.key() }
             val removedAny = cookies.keys.removeAll(gone)
-            live.forEach { cookies[it.key()] = it }
+            // A renewed session belongs at the back of the eviction queue too. Replacing
+            // a LinkedHashMap value in place would leave it first in line for trim().
+            live.forEach {
+                cookies.remove(it.key())
+                cookies[it.key()] = it
+            }
             if (ua != null) live.mapNotNull { it.site() }.forEach { agents[it] = ua }
             if (removedAny || live.isNotEmpty()) changed()
             trim()

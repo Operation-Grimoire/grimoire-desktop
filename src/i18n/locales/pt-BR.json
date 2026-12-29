@@ -412,6 +412,7 @@
     "many": "Pesquisando em mais {count} fontes…",
     "other": "Pesquisando em mais {count} fontes…"
   },
+  "migrate.searchAgain": "Pesquisar novamente",
   "migrate.searchingAgain": "Pesquisando de novo…",
   "migrate.noSources": "Nenhuma fonte permite pesquisar este romance. Instale outra extensão ou altere os idiomas do conteúdo em Extensões.",
   "migrate.noMatchesHint": "Tente outro título deste romance.",

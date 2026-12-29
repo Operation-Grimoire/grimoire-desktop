@@ -328,6 +328,22 @@ class MigrationTest {
     }
 
     @Test
+    fun refreshingAFailedComparisonUsesTheNewSearchUrl() = migrating { model, _ ->
+        model.startMigration("rotating")
+        val stale = model.searched().results.single().novels.single()
+        assertEquals("/empty", stale.url)
+        model.previewMigration(target.sourceId, stale.url)
+        model.await { it.migration?.previewFailure != null }
+        model.clearMigrationPreview()
+        model.searchMigrationSources(listOf(target.sourceId))
+        val fresh = model.searched().results.single().novels.single()
+        assertEquals("/found", fresh.url)
+        assertThrows(IllegalStateException::class.java) { model.previewMigration(target.sourceId, stale.url) }
+        model.previewMigration(target.sourceId, fresh.url)
+        assertEquals(fresh.url, model.await { it.migration?.preview != null }.migration!!.preview!!.targetNovel.url)
+    }
+
+    @Test
     fun aBlockedSourceSaysWhereToVerifyAndIsSearchedAgain() {
         val challenges = BrowserChallenges()
         migrating(challenges = challenges) { model, _ ->
@@ -728,6 +744,10 @@ private fun listedFixture(directory: Path): Path = sourceFixtureManifest(directo
         public String getName() { return "Listed Fixture"; }
         public Language getLang() { return Language.EN; }
         public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> completion) {
+            if (query.equals("rotating") && !checked) {
+                checked = true;
+                return List.of(new Novel("/empty", "Found", Language.EN));
+            }
             if (query.equals("blocked") && !checked) {
                 checked = true;
                 throw new RuntimeException("Blocked", new CloudflareException("https://example.test/check"));
