@@ -164,6 +164,12 @@ impl ToggleRow {
             } else {
                 c.text_secondary
             }));
+        if self.compact && self.checked {
+            face = face.child(
+                el().key("checked-marker").size(7., 7.).radius(3.5)
+                    .fill(c.text_primary).absolute(3., 4.)
+            );
+        }
         if !self.compact {
             let track = el()
                 .size(30., 18.)

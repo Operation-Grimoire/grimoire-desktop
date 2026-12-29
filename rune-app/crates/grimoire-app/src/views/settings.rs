@@ -48,6 +48,19 @@ pub struct Settings {
     pub(crate) languages_open: bool,
 }
 
+impl Settings {
+    pub(crate) fn reset_requests(&mut self) {
+        self.saving_privacy = false;
+        self.provider_busy = false;
+        self.importing_updates = false;
+        self.biometric_pin = None;
+        self.loaded_generation = None;
+        self.checked = None;
+        self.voices_generation = None;
+        self.cloud_key = TextEdit::new("").secure();
+    }
+}
+
 fn inherit_updates(
     p: &mut DesktopPreferences,
     old: grimoire_platform::source_browser::LegacyUpdates,
@@ -1258,7 +1271,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         r.i.t("settings.typeface"),
         p.custom_font.clone().unwrap_or_default(),
         ActionButton::Secondary
-            .build(r.c, r.i.t("library.import"), |s: &mut State| {
+            .build(r.c, r.i.t("detail.chooseFile"), |s: &mut State| {
                 if let Some(path) = grimoire_platform::desktop::pick_font() {
                     load_font(s, path, true);
                 }
@@ -1316,7 +1329,7 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
     );
     let margin = p.margins.unwrap_or(24);
     r.step(
-        "Margins",
+        "reader.margins",
         format!("{margin} px"),
         margin,
         0..=96,
@@ -1324,12 +1337,12 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
         |s, v| save(s, |p| p.margins = Some(v)),
     );
     r.choices(
-        "Reading mode",
-        &[(false, "Scroll"), (true, "Paginated")],
+        "reader.readingMode",
+        &[(false, "reader.scroll"), (true, "reader.pages")],
         p.paginated,
         |s, v| save(s, |p| p.paginated = v),
     );
-    r.switch("Hide reader controls", "", p.hide_chrome, |s| {
+    r.switch("reader.hideControls", "", p.hide_chrome, |s| {
         save(s, |p| p.hide_chrome = !p.hide_chrome)
     });
     r.choices(
@@ -2593,6 +2606,9 @@ fn scene(s: &mut State, tab: Tab, paused: bool, locale: &str) {
     m.view = ViewName::Settings;
     m.appearance.color_theme = ColorTheme::Ocean;
     m.hidden_shelf_pin_configured = paused;
+    m.reader_settings.font_size = 18;
+    m.reader_settings.line_height_times10 = 16;
+    m.reader_settings.paragraph_spacing = 12;
     m.cloud = Some(CloudAccountState {
         email: Some("reader@example.org".into()),
         name: Some("Alex Rivera".into()),
@@ -2646,6 +2662,20 @@ pub(crate) fn arabic_scene(s: &mut State) {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn restart_releases_requests_whose_callbacks_were_dropped() {
+        let mut settings = Settings {
+            saving_privacy: true,
+            provider_busy: true,
+            importing_updates: true,
+            loaded_generation: Some(1),
+            ..Default::default()
+        };
+        settings.reset_requests();
+        assert!(!settings.saving_privacy && !settings.provider_busy && !settings.importing_updates);
+        assert!(settings.loaded_generation.is_none());
+    }
 
     #[test]
     fn update_channel_tracks_build_unless_explicit() {

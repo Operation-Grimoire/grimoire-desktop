@@ -1479,5 +1479,9 @@
   "reader.readingMode": "閱讀模式",
   "reader.scroll": "捲動",
   "reader.pages": "分頁",
-  "browser.requiresMac14": "瀏覽器登入和驗證需要 macOS 14 或更新版本。"
+  "browser.requiresMac14": "瀏覽器登入和驗證需要 macOS 14 或更新版本。",
+  "reader.margins": "頁邊距",
+  "reader.hideControls": "隱藏閱讀器控制項",
+  "hidden.unlockDigits": "請輸入 4 到 12 位數字。",
+  "bookLocker.deleteRemote": "此裝置上沒有副本。從雲端移除檔案可能會刪除你唯一的副本。"
 }

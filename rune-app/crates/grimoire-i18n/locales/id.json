@@ -1479,5 +1479,9 @@
   "reader.readingMode": "Mode baca",
   "reader.scroll": "Gulir",
   "reader.pages": "Halaman",
-  "browser.requiresMac14": "Masuk dan verifikasi di peramban memerlukan macOS 14 atau lebih baru."
+  "browser.requiresMac14": "Masuk dan verifikasi di peramban memerlukan macOS 14 atau lebih baru.",
+  "reader.margins": "Margin",
+  "reader.hideControls": "Sembunyikan kontrol pembaca",
+  "hidden.unlockDigits": "Masukkan 4 hingga 12 digit.",
+  "bookLocker.deleteRemote": "Tidak ada salinan di perangkat ini. Menghapus berkas dari Loker Buku mungkin menghapus satu-satunya salinan Anda."
 }

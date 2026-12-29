@@ -144,6 +144,7 @@ pub struct ReaderModel {
     pending_scroll: Cell<Option<f32>>,
     tracker: RefCell<ProgressTracker>,
     now_ms: Cell<u64>,
+    settle_pages: Cell<bool>,
     events: RefCell<Vec<ReaderEvent>>,
     speech_scrolled: Cell<bool>,
     fonts: Vec<Vec<u8>>,
@@ -188,6 +189,7 @@ impl ReaderModel {
             pending_scroll: Cell::new(None),
             tracker: RefCell::new(ProgressTracker::new(MarkAsReadRule::default(), true, false)),
             now_ms: Cell::new(0),
+            settle_pages: Cell::new(false),
             events: RefCell::new(Vec::new()),
             speech_scrolled: Cell::new(false),
             fonts: Vec::new(),
@@ -226,6 +228,7 @@ impl ReaderModel {
         self.has_moved.set(false);
         self.top.set(TopOfPage::Start);
         self.page.set(0);
+        self.settle_pages.set(self.settings.mode == ReadingMode::Paginated);
         self.find.borrow_mut().matches.clear();
         self.speech = None;
         if let Some(cp) = checkpoint {
@@ -377,6 +380,7 @@ impl ReaderModel {
                 return (c.flow.clone(), c.pages.clone());
             }
         }
+        self.settle_pages.set(key.mode == ReadingMode::Paginated);
         let had_previous = self.flow.borrow().is_some();
         let flow = Rc::new(Flow::new(&self.doc, key.style.clone(), &self.image_sizes_for_flow()));
         let pages = Rc::new(if key.mode == ReadingMode::Paginated { flow.paginate(self.page_area_h()) } else { Vec::new() });
@@ -511,6 +515,7 @@ impl ReaderModel {
             tx.instant();
             tx.scroll_to_y(SCROLL_KEY, y);
         }
+        self.settle_paginated(now);
         let events = self.tracker.borrow_mut().tick(now);
         if let Some(delay) = self.tracker.borrow().next_wake(now) {
             tx.wake_after(std::time::Duration::from_millis(delay));
@@ -520,6 +525,21 @@ impl ReaderModel {
     }
 
     // ----- paginated mode ------------------------------------------------------------------
+
+    // Paginated layouts have no scroll callback. Settle the visible page
+    // once per reflow, after any checkpoint has been applied.
+    fn settle_paginated(&self, now: u64) {
+        if self.settings.mode != ReadingMode::Paginated || !self.settle_pages.replace(false) {
+            return;
+        }
+        let (flow, pages) = self.ensure_flow();
+        self.settle_pages.set(false);
+        if let Some(&(y, _)) = pages.get(self.page.get()) {
+            let view = self.reading_view(&flow, y, self.page_area_h());
+            let events = self.tracker.borrow_mut().layout_settled(now, &view);
+            self.queue_progress(events);
+        }
+    }
 
     pub fn page_count(&self) -> usize {
         self.pages().len().max(1)
@@ -823,6 +843,17 @@ mod tests {
         );
         assert!(m.image("art").is_none());
         assert!(m.failed_images.is_empty());
+    }
+
+    #[test]
+    fn paginated_single_page_marks_after_dwell_without_scrolling() {
+        let mut m = model("<p>One page.</p>");
+        m.settings.mode = ReadingMode::Paginated;
+        assert_eq!(m.page_count(), 1);
+        m.settle_paginated(100);
+        assert!(m.tracker.borrow_mut().tick(101).is_empty());
+        assert_eq!(m.tracker.borrow_mut().tick(5000), vec![ProgressEvent::ChapterRead { after_scroll: false }]);
+        assert!(m.tracker.borrow_mut().tick(9000).is_empty());
     }
 
     #[test]

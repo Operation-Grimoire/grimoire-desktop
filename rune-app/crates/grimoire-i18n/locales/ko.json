@@ -1479,5 +1479,9 @@
   "reader.readingMode": "읽기 모드",
   "reader.scroll": "스크롤",
   "reader.pages": "페이지",
-  "browser.requiresMac14": "브라우저 로그인 및 인증에는 macOS 14 이상이 필요합니다."
+  "browser.requiresMac14": "브라우저 로그인 및 인증에는 macOS 14 이상이 필요합니다.",
+  "reader.margins": "여백",
+  "reader.hideControls": "리더 조작 버튼 숨기기",
+  "hidden.unlockDigits": "숫자 4~12자리를 입력하세요.",
+  "bookLocker.deleteRemote": "이 기기에 사본이 없습니다. 클라우드에서 파일을 삭제하면 유일한 사본이 사라질 수 있습니다."
 }

@@ -2,6 +2,17 @@
 use super::*;
 use std::fs;
 
+fn compact(s: &mut State, locale: &str) {
+    *s = updates::tests::scene(updates::tests::sample(false), locale);
+    s.collapsed = true;
+    Arc::make_mut(s.startup.state.as_mut().unwrap()).offline = true;
+}
+fn recovery(s: &mut State, locale: &str) {
+    s.scene(locale, true);
+    s.startup.startup_phase = StartupPhase::Exited;
+    s.startup.startup_error = Some("internal diagnostic".into());
+}
+
 fn alert_scene(s: &mut State, locale: &str) {
     book_detail::scene_remote(s);
     s.i18n.set_locale(locale);
@@ -65,7 +76,23 @@ fn integrated_gallery() {
     let root = std::env::temp_dir().join("rune-integrated-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
-    let scenes: [Scene; 33] = [
+    let scenes: [Scene; 41] = [
+        ("20-cloud-only-en", false, 1280, |s| {
+            book_detail::cloud_only_warning(s, "en")
+        }),
+        ("20-cloud-only-ar", true, 960, |s| {
+            book_detail::cloud_only_warning(s, "ar")
+        }),
+        ("21-reader-prefs-en", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::Reader, "en")
+        }),
+        ("21-reader-prefs-ar", true, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::Reader, "ar")
+        }),
+        ("22-compact-en", false, 1280, |s| compact(s, "en")),
+        ("22-compact-ar", true, 960, |s| compact(s, "ar")),
+        ("23-recovery-en", false, 1280, |s| recovery(s, "en")),
+        ("23-recovery-ar", true, 960, |s| recovery(s, "ar")),
         ("18-alerts-en", false, 1280, |s| alert_scene(s, "en")),
         ("18-alerts-ar", true, 960, |s| alert_scene(s, "ar")),
         (
@@ -206,6 +233,43 @@ fn integrated_gallery() {
         assert_eq!(tree["warnings"], serde_json::json!([]), "{name}");
         let nodes = tree["elements"].as_array().unwrap();
         assert!(nodes.len() > 10, "{name}");
+        if name == "04b-reader-ar-settings" {
+            let i = I18n::new("ar");
+            for (key, setting) in [
+                ("size", "settings.fontSize"),
+                ("lh", "settings.lineHeight"),
+                ("sp", "settings.paragraphSpacing"),
+            ] {
+                for (button, verb) in [
+                    ("inc", "settings.increaseNamed"),
+                    ("dec", "settings.decreaseNamed"),
+                ] {
+                    let label = i.t_args(verb, &[("name", &i.t(setting))]);
+                    let id = format!("{key}-{button}");
+                    assert!(nodes.iter().any(|n| n["key"] == id && n["label"] == label));
+                }
+            }
+        }
+        if name.starts_with("20-cloud-only") {
+            let i = I18n::new(if name.ends_with("ar") { "ar" } else { "en" });
+            let message = i.t("bookLocker.deleteRemote");
+            assert!(nodes.iter().any(|node| node["text"] == message));
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|node| node["text"] == i.t("bookLocker.deleteText"))
+            );
+        }
+        if name.starts_with("22-compact") {
+            assert!(nodes.iter().any(|node| node["key"] == "checked-marker"));
+        }
+        if name.starts_with("23-recovery") {
+            assert!(
+                !nodes
+                    .iter()
+                    .any(|node| node["text"] == "internal diagnostic")
+            );
+        }
         if name.starts_with("18-alerts") {
             for n in 0..3 {
                 let key = format!("bd-alerts-{n}");

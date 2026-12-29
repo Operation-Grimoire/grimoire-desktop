@@ -1479,5 +1479,9 @@
   "reader.readingMode": "読書モード",
   "reader.scroll": "スクロール",
   "reader.pages": "ページ",
-  "browser.requiresMac14": "ブラウザでのログインと認証には macOS 14 以降が必要です。"
+  "browser.requiresMac14": "ブラウザでのログインと認証には macOS 14 以降が必要です。",
+  "reader.margins": "余白",
+  "reader.hideControls": "リーダーの操作ボタンを隠す",
+  "hidden.unlockDigits": "4～12桁の数字を入力してください。",
+  "bookLocker.deleteRemote": "この端末にはコピーがありません。クラウドからファイルを削除すると、唯一のコピーを失う可能性があります。"
 }

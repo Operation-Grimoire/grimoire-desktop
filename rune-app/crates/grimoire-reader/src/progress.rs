@@ -719,6 +719,8 @@ impl ProgressTracker {
         }
         if content_fits_viewport(view.scroll_height, view.client_height) && !self.user_moved && !self.marked_read {
             self.one_screen_at.get_or_insert(now_ms + ONE_SCREEN_READ_MS);
+        } else {
+            self.one_screen_at = None;
         }
         events
     }

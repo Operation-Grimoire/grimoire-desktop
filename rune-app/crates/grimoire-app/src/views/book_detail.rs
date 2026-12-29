@@ -188,7 +188,9 @@ pub fn request_cover(s: &mut State, url: &str) {
                 Ok((w, h, rgba)) => Cover::Ready(Pixels::from_rgba(w, h, rgba)),
                 Err(_) => Cover::Failed,
             };
-            s.book_detail.covers.slots.insert(key, slot);
+            if let Some(current @ Cover::Loading) = s.book_detail.covers.slots.get_mut(&key) {
+                *current = slot;
+            }
         },
     );
 }
@@ -326,6 +328,26 @@ impl BookDetailUi {
     }
 }
 
+// Bound retained RGBA surfaces and prioritize the current book and preview.
+const MAX_DETAIL_COVERS: usize = 24;
+fn active_covers<'a>(model: &'a ReaderState, book: &'a SavedBook) -> HashSet<&'a str> {
+    let migration = model.migration.as_ref();
+    book.novel
+        .thumbnail_url
+        .as_deref()
+        .into_iter()
+        .chain(migration.and_then(|m| m.preview.as_ref()?.target_novel.thumbnail_url.as_deref()))
+        .chain(
+            migration
+                .into_iter()
+                .flat_map(|m| &m.results)
+                .flat_map(|r| r.novels.iter().take(6))
+                .filter_map(|n| n.thumbnail_url.as_deref()),
+        )
+        .take(MAX_DETAIL_COVERS)
+        .collect()
+}
+
 /// Called after every state push: reset per-book state, fetch the cover, ask for a first chapter list.
 pub fn on_state(s: &mut State, model: &ReaderState) {
     s.book_detail.cache.get_mut().take();
@@ -340,30 +362,20 @@ pub fn on_state(s: &mut State, model: &ReaderState) {
         s.book_detail.dialog = None;
     }
     let Some(book) = &model.book else {
+        s.book_detail.covers = CoverStore::default();
         return;
     };
     let id = book_id(book);
     if s.book_detail.scope != id {
         s.book_detail.reset(id.clone());
     }
-    if let Some(url) = book.novel.thumbnail_url.clone() {
-        request_cover(s, &url);
-    }
-    if let Some(m) = &model.migration {
-        let urls: Vec<String> = m
-            .results
-            .iter()
-            .flat_map(|r| r.novels.iter().take(6))
-            .filter_map(|n| n.thumbnail_url.clone())
-            .chain(
-                m.preview
-                    .iter()
-                    .filter_map(|p| p.target_novel.thumbnail_url.clone()),
-            )
-            .collect();
-        for url in urls {
-            request_cover(s, &url);
-        }
+    let urls = active_covers(model, book);
+    s.book_detail
+        .covers
+        .slots
+        .retain(|url, _| urls.contains(url.as_str()));
+    for url in urls {
+        request_cover(s, url);
     }
     if model.view == grimoire_core::ViewName::Book {
         let facts = Facts::new(s, model, book);
@@ -3540,7 +3552,11 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
             theme,
             "bd-delete-cloud",
             i.t("bookLocker.deleteTitle"),
-            i.t("bookLocker.deleteText"),
+            i.t(if f.remote {
+                "bookLocker.deleteRemote"
+            } else {
+                "bookLocker.deleteText"
+            }),
             i.t("bookLocker.delete"),
             true,
             dismiss_dialog,
@@ -3969,6 +3985,12 @@ pub fn scene_local_menu(s: &mut State) {
 pub fn scene_remote(s: &mut State) {
     fixture::install(s, "en", fixture::model(fixture::Kind::Remote, 0));
 }
+#[cfg(test)]
+pub(super) fn cloud_only_warning(s: &mut State, locale: &str) {
+    fixture::install(s, locale, fixture::model(fixture::Kind::Remote, 0));
+    s.book_detail.dialog = Some(BookDialog::DeleteCloud(ident(s).unwrap(), "6f2c".into()));
+}
+
 pub fn scene_delete_warning(s: &mut State) {
     fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34));
     s.book_detail.dialog = Some(BookDialog::DeleteLocal(LocalDeletion {
@@ -4007,6 +4029,36 @@ mod tests {
     }
     fn y(rt: &rune::Runtime<State>, key: &str) -> f32 {
         rt.find(key).unwrap_or_else(|| panic!("missing {key}")).1
+    }
+
+    #[test]
+    fn detail_covers_are_bounded_and_dropped_on_restart() {
+        let mut s = State::default();
+        scene_remote(&mut s);
+        let mut model = (**s.startup.state.as_ref().unwrap()).clone();
+        let m = model.migration.get_or_insert_default();
+        for id in 0..100 {
+            m.results.push(grimoire_core::MigrationResult {
+                novels: vec![grimoire_core::Novel {
+                    thumbnail_url: Some(format!("cover-{id}")),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        let book = model.book.as_ref().unwrap();
+        let active = active_covers(&model, book);
+        assert_eq!(active.len(), MAX_DETAIL_COVERS);
+        let url = book.novel.thumbnail_url.as_deref().unwrap();
+        assert!(active.contains(url));
+        s.book_detail
+            .covers
+            .slots
+            .insert(url.into(), Cover::Loading);
+        let mut next = s.startup.clone();
+        next.generation += 1;
+        s.receive(next);
+        assert!(s.book_detail.covers.slots.is_empty());
     }
 
     #[test]
@@ -4192,42 +4244,23 @@ mod tests {
 
     #[test]
     fn every_key_in_both_views_exists_in_every_locale() {
-        let source = [include_str!("book_detail.rs"), include_str!("migrate.rs")].concat();
+        let literal = regex::Regex::new(
+            r#""((?:bookLocker|cloud|common|detail|library|migrate|nu|status|updates|share|reader|browse|webMenu|sourceBrowser|chapterList|queue|alerts|errors)\.[\w.]+)""#,
+        ).unwrap();
         let mut keys = std::collections::BTreeSet::new();
-        for part in source.split('"').skip(1).step_by(2) {
-            let ok = part.contains('.')
-                && !part.ends_with(".rs")
-                && !part.contains(' ')
-                && !part.contains("::")
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
-                && part.split('.').next().is_some_and(|p| {
-                    matches!(
-                        p,
-                        "bookLocker"
-                            | "cloud"
-                            | "common"
-                            | "detail"
-                            | "library"
-                            | "migrate"
-                            | "nu"
-                            | "status"
-                            | "updates"
-                            | "share"
-                            | "reader"
-                            | "browse"
-                            | "webMenu"
-                            | "sourceBrowser"
-                            | "chapterList"
-                            | "queue"
-                    )
-                });
-            if ok {
-                keys.insert(part.to_owned());
-            }
+        for (source, sentinel) in [
+            (include_str!("book_detail.rs"), "bookLocker.deleteRemote"),
+            (include_str!("migrate.rs"), "migrate.failure.FAILED"),
+        ] {
+            let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            let scanned: std::collections::BTreeSet<_> = literal
+                .captures_iter(production)
+                .map(|c| c[1].to_owned())
+                .collect();
+            assert!(scanned.contains(sentinel), "{sentinel} not collected");
+            keys.extend(scanned);
         }
-        for locale in ["en", "ar"] {
+        for &locale in grimoire_i18n::LOCALES {
             let i = grimoire_i18n::I18n::new(locale);
             for k in &keys {
                 // A missing key renders as the key itself.

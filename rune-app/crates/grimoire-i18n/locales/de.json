@@ -1524,5 +1524,9 @@
   "reader.readingMode": "Lesemodus",
   "reader.scroll": "Scrollen",
   "reader.pages": "Seiten",
-  "browser.requiresMac14": "Anmeldung und Überprüfung im Browser erfordern macOS 14 oder neuer."
+  "browser.requiresMac14": "Anmeldung und Überprüfung im Browser erfordern macOS 14 oder neuer.",
+  "reader.margins": "Seitenränder",
+  "reader.hideControls": "Lesesteuerung ausblenden",
+  "hidden.unlockDigits": "Gib 4 bis 12 Ziffern ein.",
+  "bookLocker.deleteRemote": "Auf diesem Gerät ist keine Kopie vorhanden. Wenn du die Datei aus dem Bücherschließfach entfernst, löschst du möglicherweise deine einzige Kopie."
 }

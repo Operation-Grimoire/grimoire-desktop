@@ -273,11 +273,7 @@ fn startup(s: &State, t: &Theme) -> El {
         let detail = if timed_out {
             i.t("engine.startTimedOut")
         } else {
-            s.startup
-                .startup_error
-                .clone()
-                .or_else(|| s.startup.exit_error.clone())
-                .unwrap_or_else(|| i.t("errors.engineUnavailable"))
+            i.t("errors.engineUnavailable")
         };
         let actions = row()
             .gap(10.)

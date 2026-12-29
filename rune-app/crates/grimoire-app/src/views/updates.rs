@@ -524,12 +524,12 @@ fn chapter(s: &State, m: &ReaderState, c: &Colors, e: &UpdateEntry, group: Optio
             ));
         }
         line = line
-            .child(labels.child(chapter_link(c, e, can_read)))
+            .child(labels.child(chapter_link(c, e, can_read, i)))
             .child(actions);
     } else {
         line = line
             .child(el().w(36.))
-            .child(labels.child(chapter_link(c, e, can_read)));
+            .child(labels.child(chapter_link(c, e, can_read, i)));
     }
     if e.locked || e.unlocked {
         line = line.child(
@@ -564,9 +564,17 @@ fn chapter(s: &State, m: &ReaderState, c: &Colors, e: &UpdateEntry, group: Optio
     )
 }
 
-fn chapter_link(c: &Colors, e: &UpdateEntry, enabled: bool) -> El {
+fn chapter_link(c: &Colors, e: &UpdateEntry, enabled: bool, i: &grimoire_i18n::I18n) -> El {
     let id = e.id;
-    text(chapter_name(&e.chapter_name, Some(e.chapter_number)))
+    let chapter = chapter_name(&e.chapter_name, Some(e.chapter_number));
+    let status = i.t(if e.read {
+        "detail.chapterRead"
+    } else {
+        "detail.filterUnread"
+    });
+    let marker = if e.read { "✓" } else { "●" };
+    text(format!("{marker} {chapter}"))
+        .label(format!("{status} · {chapter}"))
         .dir(Direction::Auto)
         .font(BODY)
         .truncate()

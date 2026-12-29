@@ -165,6 +165,8 @@ impl State {
             self.browser_active = false;
             self.library.reset_session();
             self.updates.reset_covers();
+            self.book_detail.covers = Default::default();
+            self.settings.reset_requests();
             self.covers = snapshot
                 .cover_base_url
                 .as_deref()

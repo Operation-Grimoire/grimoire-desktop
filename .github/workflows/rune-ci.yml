@@ -5,10 +5,19 @@ on:
   pull_request:
     paths:
       - 'rune-app/**'
+      - 'sidecar/**'
+      - 'src/i18n/**'
+      - 'src-tauri/src/touch_id.m'
+      - 'src-tauri/icons/**'
+      - 'src-tauri/tauri.conf.json'
+      - 'scripts/release.mjs'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/rune-*.yml'
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: rune-ci-${{ github.event.pull_request.number || github.ref }}
@@ -53,8 +62,27 @@ jobs:
       - name: Lint
         working-directory: rune-app
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the live test sidecar
+        working-directory: sidecar
+        shell: bash
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash gradlew installDist --console=plain
+          test -d build/install/grimoire-sidecar/lib
       - name: Test
         working-directory: rune-app
+        env:
+          GRIMOIRE_REQUIRE_LIVE_TEST: '1'
         run: cargo test --workspace
       - name: Build source browser
         working-directory: rune-app

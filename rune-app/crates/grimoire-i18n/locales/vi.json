@@ -1479,5 +1479,9 @@
   "reader.readingMode": "Chế độ đọc",
   "reader.scroll": "Cuộn",
   "reader.pages": "Trang",
-  "browser.requiresMac14": "Đăng nhập và xác minh trong trình duyệt yêu cầu macOS 14 trở lên."
+  "browser.requiresMac14": "Đăng nhập và xác minh trong trình duyệt yêu cầu macOS 14 trở lên.",
+  "reader.margins": "Lề",
+  "reader.hideControls": "Ẩn các nút điều khiển trình đọc",
+  "hidden.unlockDigits": "Nhập từ 4 đến 12 chữ số.",
+  "bookLocker.deleteRemote": "Thiết bị này không có bản sao. Xóa tệp khỏi đám mây có thể làm mất bản sao duy nhất của bạn."
 }

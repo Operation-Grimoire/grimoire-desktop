@@ -1546,5 +1546,9 @@
   "reader.readingMode": "Mode de lecture",
   "reader.scroll": "Défilement",
   "reader.pages": "Pages",
-  "browser.requiresMac14": "La connexion et la vérification dans le navigateur nécessitent macOS 14 ou une version ultérieure."
+  "browser.requiresMac14": "La connexion et la vérification dans le navigateur nécessitent macOS 14 ou une version ultérieure.",
+  "reader.margins": "Marges",
+  "reader.hideControls": "Masquer les commandes de lecture",
+  "hidden.unlockDigits": "Saisissez de 4 à 12 chiffres.",
+  "bookLocker.deleteRemote": "Cet appareil ne possède aucune copie. Supprimer le fichier du stockage en ligne risque de supprimer votre seule copie."
 }

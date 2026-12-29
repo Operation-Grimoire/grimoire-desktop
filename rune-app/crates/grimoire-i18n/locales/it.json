@@ -1546,5 +1546,9 @@
   "reader.readingMode": "Modalità di lettura",
   "reader.scroll": "Scorrimento",
   "reader.pages": "Pagine",
-  "browser.requiresMac14": "Accesso e verifica nel browser richiedono macOS 14 o successivo."
+  "browser.requiresMac14": "Accesso e verifica nel browser richiedono macOS 14 o successivo.",
+  "reader.margins": "Margini",
+  "reader.hideControls": "Nascondi i controlli di lettura",
+  "hidden.unlockDigits": "Inserisci da 4 a 12 cifre.",
+  "bookLocker.deleteRemote": "Non ci sono copie su questo dispositivo. Rimuovendo il file dal cloud potresti eliminare la tua unica copia."
 }

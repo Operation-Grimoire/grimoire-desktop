@@ -1614,5 +1614,9 @@
   "reader.readingMode": "Режим читання",
   "reader.scroll": "Прокручування",
   "reader.pages": "Сторінки",
-  "browser.requiresMac14": "Для входу й перевірки в браузері потрібна macOS 14 або новіша."
+  "browser.requiresMac14": "Для входу й перевірки в браузері потрібна macOS 14 або новіша.",
+  "reader.margins": "Поля",
+  "reader.hideControls": "Сховати елементи керування читанням",
+  "hidden.unlockDigits": "Введіть від 4 до 12 цифр.",
+  "bookLocker.deleteRemote": "На цьому пристрої немає копії. Видаливши файл із хмари, ви можете втратити єдину копію."
 }

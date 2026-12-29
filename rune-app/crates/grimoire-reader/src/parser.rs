@@ -532,6 +532,10 @@ impl Builder<'_> {
     }
 
     fn list(&mut self, el: ElementRef<'_>) -> Option<Block> {
+        if self.depth >= MAX_DEPTH {
+            return None;
+        }
+        self.depth += 1;
         let ordered = el.value().name() == "ol";
         let start = el.value().attr("start").and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(1).clamp(0, 1_000_000) as u32;
         let mut items = Vec::new();
@@ -549,6 +553,7 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+        self.depth -= 1;
         items.retain(|i| !i.text.is_empty() || !i.children.is_empty());
         (!items.is_empty()).then_some(Block::List { ordered, start, items })
     }
@@ -728,7 +733,12 @@ fn is_footnote_container(el: ElementRef<'_>) -> bool {
 }
 
 fn collect_text_raw(el: ElementRef<'_>, out: &mut String) {
-    for d in el.children() {
+    let mut stack = vec![el.children()];
+    while let Some(children) = stack.last_mut() {
+        let Some(d) = children.next() else {
+            stack.pop();
+            continue;
+        };
         match d.value() {
             Node::Text(t) => out.push_str(t),
             Node::Element(e) => {
@@ -738,7 +748,7 @@ fn collect_text_raw(el: ElementRef<'_>, out: &mut String) {
                 if e.name() == "br" {
                     out.push('\n');
                 } else if let Some(c) = ElementRef::wrap(d) {
-                    collect_text_raw(c, out);
+                    stack.push(c.children());
                 }
             }
             _ => {}
@@ -1136,6 +1146,17 @@ mod tests {
         let html = format!("{}deep text{}", "<div>".repeat(5000), "</div>".repeat(5000));
         let d = parse_chapter_html(&html);
         assert!(d.plain_text().contains("deep text"));
+    }
+
+    #[test]
+    fn nested_lists_and_raw_blocks_obey_the_parser_depth_policy() {
+        let n = MAX_DEPTH + 4;
+        let lists = format!("{}<li>text</li>{}<p>after</p>", "<ul>".repeat(n), "</ul>".repeat(n));
+        assert!(parse_chapter_html(&lists).plain_text().contains("after"));
+        let pre = format!("<pre>{}a<br>b<script>omitted</script>{}</pre>", "<span>".repeat(n), "</span>".repeat(n));
+        let text = parse_chapter_html(&pre).plain_text();
+        assert!(text.contains("a
+b") && !text.contains("omitted"));
     }
 
     #[test]

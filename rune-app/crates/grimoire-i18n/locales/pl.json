@@ -1614,5 +1614,9 @@
   "reader.readingMode": "Tryb czytania",
   "reader.scroll": "Przewijanie",
   "reader.pages": "Strony",
-  "browser.requiresMac14": "Logowanie i weryfikacja w przeglądarce wymagają macOS 14 lub nowszego."
+  "browser.requiresMac14": "Logowanie i weryfikacja w przeglądarce wymagają macOS 14 lub nowszego.",
+  "reader.margins": "Marginesy",
+  "reader.hideControls": "Ukryj elementy sterujące czytnika",
+  "hidden.unlockDigits": "Wpisz od 4 do 12 cyfr.",
+  "bookLocker.deleteRemote": "Na tym urządzeniu nie ma kopii. Usunięcie pliku z chmury może spowodować utratę jedynej kopii."
 }

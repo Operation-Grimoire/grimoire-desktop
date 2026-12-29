@@ -1524,5 +1524,9 @@
   "reader.readingMode": "पठन मोड",
   "reader.scroll": "स्क्रॉल",
   "reader.pages": "पृष्ठ",
-  "browser.requiresMac14": "ब्राउज़र में साइन इन और सत्यापन के लिए macOS 14 या नया संस्करण चाहिए।"
+  "browser.requiresMac14": "ब्राउज़र में साइन इन और सत्यापन के लिए macOS 14 या नया संस्करण चाहिए।",
+  "reader.margins": "हाशिए",
+  "reader.hideControls": "रीडर के नियंत्रण छिपाएँ",
+  "hidden.unlockDigits": "4 से 12 अंक डालें।",
+  "bookLocker.deleteRemote": "इस डिवाइस पर कोई कॉपी नहीं है। बुक लॉकर से फ़ाइल हटाने पर आपकी इकलौती कॉपी मिट सकती है।"
 }

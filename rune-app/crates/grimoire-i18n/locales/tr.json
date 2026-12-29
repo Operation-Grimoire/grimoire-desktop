@@ -1524,5 +1524,9 @@
   "reader.readingMode": "Okuma modu",
   "reader.scroll": "Kaydırma",
   "reader.pages": "Sayfalar",
-  "browser.requiresMac14": "Tarayıcıda oturum açmak ve doğrulama için macOS 14 veya üstü gerekir."
+  "browser.requiresMac14": "Tarayıcıda oturum açmak ve doğrulama için macOS 14 veya üstü gerekir.",
+  "reader.margins": "Kenar boşlukları",
+  "reader.hideControls": "Okuyucu denetimlerini gizle",
+  "hidden.unlockDigits": "4 ila 12 rakam girin.",
+  "bookLocker.deleteRemote": "Bu cihazda kopya yok. Dosyayı buluttan kaldırırsanız tek kopyanızı silebilirsiniz."
 }

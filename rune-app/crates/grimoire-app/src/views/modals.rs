@@ -285,7 +285,11 @@ fn submit_pin(s: &mut State) {
     let value = &s.modals.pin.text;
     let max = if kind == Pin::Unlock { 12 } else { 8 };
     if !(4..=max).contains(&value.len()) || !value.bytes().all(|b| b.is_ascii_digit()) {
-        s.modals.pin_error = Some(s.i18n.t("library.pinDigits"));
+        s.modals.pin_error = Some(s.i18n.t(if kind == Pin::Unlock {
+            "hidden.unlockDigits"
+        } else {
+            "library.pinDigits"
+        }));
         return;
     }
     if kind != Pin::Unlock && value != &s.modals.confirmation.text {

@@ -1136,6 +1136,7 @@ dependencies = [
  "grimoire-platform",
  "grimoire-reader",
  "grimoire-theme",
+ "regex",
  "rodio",
  "rune",
  "rune-headless",

@@ -1546,5 +1546,9 @@
   "reader.readingMode": "Modo de leitura",
   "reader.scroll": "Rolagem",
   "reader.pages": "Páginas",
-  "browser.requiresMac14": "O login e a verificação pelo navegador exigem o macOS 14 ou posterior."
+  "browser.requiresMac14": "O login e a verificação pelo navegador exigem o macOS 14 ou posterior.",
+  "reader.margins": "Margens",
+  "reader.hideControls": "Ocultar controles de leitura",
+  "hidden.unlockDigits": "Digite de 4 a 12 dígitos.",
+  "bookLocker.deleteRemote": "Não há cópia neste dispositivo. Ao remover o arquivo da nuvem, você pode apagar sua única cópia."
 }

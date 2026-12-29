@@ -1524,5 +1524,9 @@
   "reader.readingMode": "Reading mode",
   "reader.scroll": "Scroll",
   "reader.pages": "Pages",
-  "browser.requiresMac14": "Browser sign-in and verification require macOS 14 or later."
+  "browser.requiresMac14": "Browser sign-in and verification require macOS 14 or later.",
+  "reader.margins": "Margins",
+  "reader.hideControls": "Hide reader controls",
+  "hidden.unlockDigits": "Enter 4 to 12 digits.",
+  "bookLocker.deleteRemote": "This device has no copy. Removing the file from Book Locker may delete your only copy."
 }

@@ -1479,5 +1479,9 @@
   "reader.readingMode": "โหมดการอ่าน",
   "reader.scroll": "เลื่อน",
   "reader.pages": "หน้า",
-  "browser.requiresMac14": "การลงชื่อเข้าใช้และยืนยันในเบราว์เซอร์ต้องใช้ macOS 14 ขึ้นไป"
+  "browser.requiresMac14": "การลงชื่อเข้าใช้และยืนยันในเบราว์เซอร์ต้องใช้ macOS 14 ขึ้นไป",
+  "reader.margins": "ระยะขอบ",
+  "reader.hideControls": "ซ่อนปุ่มควบคุมการอ่าน",
+  "hidden.unlockDigits": "ป้อนตัวเลข 4 ถึง 12 หลัก",
+  "bookLocker.deleteRemote": "อุปกรณ์นี้ไม่มีสำเนา การนำไฟล์ออกจากคลาวด์อาจลบสำเนาเดียวที่คุณมี"
 }

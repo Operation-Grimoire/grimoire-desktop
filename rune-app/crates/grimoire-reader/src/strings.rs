@@ -63,6 +63,8 @@ reader_strings! {
     reader_sepia => "settings.readerSepia",
     reader_dark => "settings.readerDark",
     reader_black => "settings.readerBlack",
+    decrease_named => "settings.decreaseNamed",
+    increase_named => "settings.increaseNamed",
     font_size => "settings.fontSize",
     line_height => "settings.lineHeight",
     paragraph_spacing => "settings.paragraphSpacing",

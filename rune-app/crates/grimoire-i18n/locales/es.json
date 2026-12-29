@@ -1546,5 +1546,9 @@
   "reader.readingMode": "Modo de lectura",
   "reader.scroll": "Desplazamiento",
   "reader.pages": "Páginas",
-  "browser.requiresMac14": "El inicio de sesión y la verificación en el navegador requieren macOS 14 o posterior."
+  "browser.requiresMac14": "El inicio de sesión y la verificación en el navegador requieren macOS 14 o posterior.",
+  "reader.margins": "Márgenes",
+  "reader.hideControls": "Ocultar los controles del lector",
+  "hidden.unlockDigits": "Introduce de 4 a 12 dígitos.",
+  "bookLocker.deleteRemote": "No hay ninguna copia en este dispositivo. Si eliminas el archivo de la nube, podrías perder tu única copia."
 }

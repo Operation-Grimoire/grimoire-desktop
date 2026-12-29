@@ -1440,7 +1440,11 @@ fn submit_pin(s: &mut State, _: &mut Tx) {
     if !(4..=if create { 8 } else { 12 }).contains(&digits.len())
         || !digits.bytes().all(|d| d.is_ascii_digit())
     {
-        pin.error = Some(s.i18n.t("library.pinDigits"));
+        pin.error = Some(s.i18n.t(if create {
+            "library.pinDigits"
+        } else {
+            "hidden.unlockDigits"
+        }));
         return;
     }
     if create && *digits != pin.confirm.text {

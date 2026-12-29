@@ -7,9 +7,16 @@ use tokio::sync::watch;
 
 #[test]
 fn live_epub_round_trip() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .unwrap();
     let lib = root.join("sidecar/build/install/grimoire-sidecar/lib");
     if !lib.is_dir() {
+        assert!(
+            std::env::var_os("GRIMOIRE_REQUIRE_LIVE_TEST").is_none(),
+            "installDist required for live smoke"
+        );
         eprintln!("Skipping live JVM smoke until sidecar installDist is available");
         return;
     }
@@ -25,7 +32,7 @@ fn live_epub_round_trip() {
     }
     let dir = tempfile::tempdir().unwrap();
     assert!(
-        Process::new("python3")
+        Process::new(if cfg!(windows) { "python" } else { "python3" })
             .arg(root.join("rune-app/scripts/sample-epub.py"))
             .arg(dir.path().join("synthetic.epub"))
             .status()
@@ -37,7 +44,7 @@ fn live_epub_round_trip() {
         .args(["--exact", "live::live_epub_round_trip", "--nocapture"])
         .env("GRIMOIRE_TEST_CHILD", "1")
         .env("GRIMOIRE_DATA_DIR", dir.path())
-        .env("GRIMOIRE_SIDECAR_LIB", lib.canonicalize().unwrap())
+        .env("GRIMOIRE_SIDECAR_LIB", lib)
         .env_remove("GRIMOIRE_EXTENSION");
     if let Some(home) = std::env::var_os("JAVA_HOME") {
         child.env(
@@ -130,7 +137,7 @@ async fn open(rx: &mut watch::Receiver<StartupState>, s: &mut State, rpc: &grimo
 async fn smoke(dir: &Path) {
     // Local EPUB import emits plain pages. Parse the same original chapter's
     // XHTML too, and verify its rendered text against the real JVM projection.
-    let content=Process::new("python3").args(["-c","import zipfile,sys;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('one.xhtml'))"])
+    let content=Process::new(if cfg!(windows) { "python" } else { "python3" }).args(["-c","import zipfile,sys;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('one.xhtml'))"])
         .arg(dir.join("synthetic.epub")).output().unwrap();
     assert!(content.status.success());
     let original = ChapterDocument::parse(std::str::from_utf8(&content.stdout).unwrap());

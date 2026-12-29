@@ -456,7 +456,8 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
                 return s
                     .reader
                     .speech
-                    .command(&mut s.reader.model, &s.settings.prefs, ch);
+                    .command(&mut s.reader.model, &s.settings.prefs, ch)
+                    || reader::handle_key(&mut s.reader.model, k, tx);
             }
         }
         return true;
@@ -1038,6 +1039,28 @@ mod tests {
         s.receive(snap);
         assert!(s.reader.model.strings.rtl);
         assert_eq!(s.reader.model.find.borrow().query, "Page");
+    }
+
+    #[test]
+    fn host_forwards_space_and_shift_space_in_pages_mode() {
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(true, 1.));
+        rt.update(|s, _| {
+            scene(s, false);
+            s.reader.model.settings.mode = ReadingMode::Paginated;
+        });
+        rt.frame(0.);
+        assert!(rt.state.reader.model.page_count() > 1);
+        for (shift, page) in [(false, 1), (true, 0)] {
+            let event = KeyEvent {
+                key: rune::Key::Text(" ".into()),
+                mods: rune::Mods {
+                    shift,
+                    ..Default::default()
+                },
+            };
+            rt.update(move |s, tx| assert!(key(s, &event, tx)));
+            assert_eq!(rt.state.reader.model.page.get(), page);
+        }
     }
 
     #[test]

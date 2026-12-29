@@ -66,12 +66,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Rune has run the close hook and drained the JVM writer before replacement.
     let update = install.lock().unwrap().take();
     if let Some(file) = update {
+        // Capture the current path before the bundle is atomically replaced.
+        let executable = std::env::var_os("APPIMAGE")
+            .map(std::path::PathBuf::from)
+            .unwrap_or(std::env::current_exe()?);
         let result = file.install();
         drop(primary);
         if !cfg!(windows) || result.is_err() {
-            let executable = std::env::var_os("APPIMAGE")
-                .map(std::path::PathBuf::from)
-                .unwrap_or(std::env::current_exe()?);
+            #[cfg(target_os = "macos")]
+            let executable = if result.is_ok() {
+                let app = executable
+                    .ancestors()
+                    .nth(3)
+                    .ok_or("missing app directory")?;
+                grimoire_platform::updater::bundle_executable(app)?
+            } else {
+                executable
+            };
             std::process::Command::new(executable).spawn()?;
         }
         result?;

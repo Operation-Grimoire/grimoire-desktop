@@ -1704,5 +1704,9 @@
   "reader.readingMode": "وضع القراءة",
   "reader.scroll": "تمرير",
   "reader.pages": "صفحات",
-  "browser.requiresMac14": "يتطلب تسجيل الدخول والتحقق عبر المتصفح macOS 14 أو أحدث."
+  "browser.requiresMac14": "يتطلب تسجيل الدخول والتحقق عبر المتصفح macOS 14 أو أحدث.",
+  "reader.margins": "الهوامش",
+  "reader.hideControls": "إخفاء عناصر التحكم في القارئ",
+  "hidden.unlockDigits": "أدخل من 4 إلى 12 رقمًا.",
+  "bookLocker.deleteRemote": "لا توجد نسخة على هذا الجهاز. قد تؤدي إزالة الملف من خزانة الكتب إلى حذف نسختك الوحيدة."
 }

@@ -1040,11 +1040,11 @@ fn drawer_row(label: &str, t: &ThemeColors, content: El) -> El {
 fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -> El {
     let st = &m.settings;
     let stepper =
-        |key: &'static str, value: String, dec: fn(&mut ReaderModel), inc: fn(&mut ReaderModel)| {
+        |key: &'static str, name: &str, value: String, dec: fn(&mut ReaderModel), inc: fn(&mut ReaderModel)| {
             row().w_full().gap(8.0).items_center().children([
                 chip(format!("{key}-dec"), "−", t, false, move |s: &mut S| {
                     dec((lens.get_mut)(s))
-                }),
+                }).label(m.strings.decrease_named.replace("{name}", name)),
                 text(value)
                     .font(UI.lh(18.0))
                     .color(t.fg)
@@ -1052,23 +1052,26 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                     .align(Align::Center),
                 chip(format!("{key}-inc"), "+", t, false, move |s: &mut S| {
                     inc((lens.get_mut)(s))
-                }),
+                }).label(m.strings.increase_named.replace("{name}", name)),
             ])
         };
     let size = stepper(
         "size",
+        &m.strings.font_size,
         (st.font_size as u32).to_string(),
         |m| m.update_settings(|s| s.font_size -= 1.0),
         |m| m.update_settings(|s| s.font_size += 1.0),
     );
     let lh = stepper(
         "lh",
+        &m.strings.line_height,
         format!("{:.1}", st.line_height_times10 as f32 / 10.0),
         |m| m.update_settings(|s| s.line_height_times10 = s.line_height_times10.saturating_sub(1)),
         |m| m.update_settings(|s| s.line_height_times10 += 1),
     );
     let spacing = stepper(
         "sp",
+        &m.strings.paragraph_spacing,
         (st.paragraph_spacing as u32).to_string(),
         |m| m.update_settings(|s| s.paragraph_spacing -= 2.0),
         |m| m.update_settings(|s| s.paragraph_spacing += 2.0),

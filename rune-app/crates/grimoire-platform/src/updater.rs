@@ -250,6 +250,16 @@ fn replace_appimage(mut file: NamedTempFile, path: &std::path::Path) -> Result<(
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub fn bundle_executable(bundle: &std::path::Path) -> Result<std::path::PathBuf> {
+    let macos = bundle.join("Contents/MacOS");
+    ["grimoire-app", "grimoire-desktop"]
+        .iter()
+        .map(|name| macos.join(name))
+        .find(|path| path.is_file())
+        .context("missing desktop executable")
+}
+
 #[cfg(target_os = "macos")]
 fn install(file: NamedTempFile) -> Result<()> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -266,7 +276,7 @@ fn install(file: NamedTempFile) -> Result<()> {
     ensure!(
         next.symlink_metadata()?.is_dir()
             && next.join("Contents/Info.plist").is_file()
-            && next.join("Contents/MacOS/grimoire-app").is_file(),
+            && bundle_executable(&next).is_ok(),
         "invalid app bundle"
     );
     let current = CString::new(app.as_os_str().as_bytes())?;
@@ -291,6 +301,19 @@ mod tests {
     // The public `test` payload vector from minisign-verify, signed without a version.
     const UNVERSIONED_PUBLIC_KEY: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
     const UNVERSIONED_SIGNATURE: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1633700835\tfile:test\tprehashed\nwLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
+
+    #[test]
+    fn mac_bundle_accepts_both_desktop_generations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("Contents/MacOS");
+        std::fs::create_dir_all(&bin).unwrap();
+        assert!(bundle_executable(tmp.path()).is_err());
+        for name in ["grimoire-desktop", "grimoire-app"] {
+            let path = bin.join(name);
+            std::fs::write(&path, b"fixture").unwrap();
+            assert_eq!(bundle_executable(tmp.path()).unwrap(), path);
+        }
+    }
 
     #[test]
     fn alpha_manifest_respects_platform_and_skip() {
