@@ -210,6 +210,21 @@ class SourceEditionTest {
         assertEquals(1, Files.list(second.parent).use { it.filter { f -> f.fileName.toString().endsWith(".epub") }.count() }.toInt())
     }
 
+    @Test fun theSameFileKeptAgainKeepsWhatWasAllowedForItButAnotherDoesNot() {
+        val library = library()
+        library.store(names("Alpha"))
+        library.extensionWrite { it.execute("UPDATE novel_files SET manual=1, autoUpload=1, uploadAccount='A'") }
+        fun row() = library.extensionRead { db ->
+            db.query("SELECT manual, autoUpload, uploadAccount FROM novel_files") { Triple(it.getLong(1), it.getLong(2), it.getString(3)) }.single()
+        }
+        // The same bytes again, as after Download EPUB again while the upload could not go: still allowed, not sent yet.
+        library.store(names("Alpha"), 2L)
+        assertEquals(Triple(1L, 1L, "A"), row())
+        // Other bytes are another file: nothing was allowed for it.
+        library.store(names("Alpha", "Beta"), 3L)
+        assertEquals(Triple(0L, 0L, null), row())
+    }
+
     @Test fun onlyAFileOfTheNameWeGiveWithNoBookIsSweptAtAStart() {
         val library = library()
         library.store(names("Alpha"))
@@ -287,6 +302,49 @@ class SourceEditionTest {
         assertTrue(sync.looksFirst(edit))
         val elsewhere = SyncEdit.PutChapterState(SyncIds.chapterId(novelId, "/x/0"), novelId, "/x/0")
         assertFalse(sync.looksFirst(elsewhere))
+    }
+
+    private fun record(index: Int, title: String, at: Long, seq: Long, read: Boolean = true) = SyncRecord.ChapterState(
+        id(index), novelId, "/n/1/$index", read = read, firstReadAt = 1_700_000_000_000L, seq = seq,
+        hlc = Hlc(at, 0, "dev_b"), chapterTitle = title, chapterNumber = index + 1.0,
+    )
+
+    @Test fun whatWaitsAtAnAddressThatTakesAnotherChaptersRecordIsSaidCompletely() {
+        val library = library()
+        val sync = Sync(library)
+        library.store(names("Alpha", "Beta", "Gamma"))
+        library.markChapters(listOf(ChapterKey(key, "/n/1/0")), read = true, now = 5L)
+        sync.queue()
+        // Another device's chapter has its record at this address, newer than what waits here.
+        sync.run { put(record(0, "Zeta", 1_800_000_000_000L, 1), 1); pulled() }
+        val waiting = sync.states().filter { it.chapterUrl == "/n/1/0" }
+        assertTrue(waiting.toString(), waiting.isNotEmpty())
+        // No mark or place stays under the title of this chapter without all the rest.
+        assertTrue(waiting.toString(), waiting.all { it.chapterTitle == "Alpha" && it.read != null && it.progress != null })
+        assertTrue(waiting.any { it.read?.read == true })
+    }
+
+    @Test fun aChapterTakenByAnotherDeviceIsSentAgainOnceAndNoMore() {
+        val library = library()
+        val sync = Sync(library)
+        library.store(names("Alpha", "Beta", "Gamma", "Zeta"))
+        library.markChapters(listOf(ChapterKey(key, "/n/1/0")), read = true, now = 5L)
+        // What waits is sent: only a new say of the chapter counts below.
+        sync.run { dequeue(queued(0, 10_000).map { it.position }) }
+        assertTrue(sync.states().isEmpty())
+        // Another edition had "Zeta" at the first address. That device has this edition now: its Zeta has a newer record at
+        // the address it has here, so the old one at the first address says nothing any more.
+        sync.run {
+            put(record(0, "Zeta", 1_800_000_000_000L, 1), 1)
+            put(record(3, "Zeta", 1_800_000_000_500L, 2), 2)
+            pulled()
+        }
+        val first = sync.states().count { it.chapterUrl == "/n/1/0" && it.chapterTitle == "Alpha" }
+        sync.run { pulled() }
+        sync.run { put(record(3, "Zeta", 1_800_000_000_900L, 3), 3); pulled() }
+        val after = sync.states().count { it.chapterUrl == "/n/1/0" && it.chapterTitle == "Alpha" }
+        assertTrue("sent after the pull", first >= 1)
+        assertEquals("not again on the next pulls", first, after)
     }
 
     private companion object {

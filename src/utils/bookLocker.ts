@@ -132,6 +132,11 @@ export function bookFileProblemKey(problem: BookFileProblem): MessageKey {
   }
 }
 
+/** What to tell the person when a download did not happen: the reason the sidecar recorded for the book, else the general one. */
+export function downloadFailureKey(file: BookLockerFile | null | undefined): MessageKey {
+  return file?.problem && !file.upload && !file.delete ? bookFileProblemKey(file.problem) : "bookLocker.failed";
+}
+
 export function bookFileStatusKey(status: BookFileStatus): MessageKey | null {
   switch (status.kind) {
     case "uploading": return "bookLocker.uploading";

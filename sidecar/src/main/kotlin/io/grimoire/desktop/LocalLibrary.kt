@@ -1425,11 +1425,16 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 db.query("SELECT 1 FROM source_file_requests WHERE account=? AND novelId=? AND sha256=? AND settled=1",
                     it, id, hash) { true }.isEmpty()
         }
+        // The same file again: what was allowed for it, and not yet sent, stays allowed.
+        val kept = if (previous == null) null else db.query(
+            "SELECT uploadAccount,manual,autoUpload FROM novel_files WHERE novelId=? AND sha256=?", id, hash,
+        ) { Triple(it.getString(1), it.getLong(2), it.getLong(3)) }.firstOrNull()
         db.execute("""INSERT OR REPLACE INTO novel_files
-            (novelId,source_id,novel_url,sha256,size,format,mediaType,fileName,autoUpload,uploadAccount,storedAs)
-            VALUES(?,?,?,?,?,'epub','application/epub+zip',?,?,?,?)""",
+            (novelId,source_id,novel_url,sha256,size,format,mediaType,fileName,autoUpload,manual,uploadAccount,storedAs)
+            VALUES(?,?,?,?,?,'epub','application/epub+zip',?,?,?,?,?)""",
             id, key.sourceId, key.url, hash, size,
-            LocalBooks.fileName(title + ".epub"), if (account == null) 0 else 1, account, storedAs)
+            LocalBooks.fileName(title + ".epub"), kept?.third ?: if (account == null) 0 else 1, kept?.second ?: 0,
+            kept?.first ?: account, storedAs)
     }
 
     /** [storeSourceEpub] for the stored book [current]. Callers hold a transaction. */

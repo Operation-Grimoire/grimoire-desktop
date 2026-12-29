@@ -34,7 +34,7 @@ import { asksToSignIn, chapterFailureAction, chapterListEmpty, installableExtens
 import { formatChapterNumber, formatCount, formatPercent, formatProgress } from "../utils/format";
 import { removalBook } from "../utils/libraryRemoval";
 import { readButtonLabel } from "../utils/readButton";
-import { cloudReadLabel, deleteMessageKey, bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus, type LastCopy, type LocalDeletion } from "../utils/bookLocker";
+import { cloudReadLabel, deleteMessageKey, downloadFailureKey, bookFileAction, bookFileStatus, bookFileStatusKey, bookLockerFile, type BookFileStatus, type LastCopy, type LocalDeletion } from "../utils/bookLocker";
 import { bookFilePause, cloudPause, cloudPauseText, type CloudPause } from "../utils/cloudAccount";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -280,6 +280,9 @@ export function BookDetailView({
   // A source keeps its original identity, even when its extension isn't installed here.
   const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
   const lockerFile = book && locker ? bookLockerFile(locker, book.novelUrl, book.sourceId) : null;
+  // The reason a download failed arrives with the state, around the answer: the toast reads it a moment later.
+  const lockerFileRef = useRef(lockerFile);
+  lockerFileRef.current = lockerFile;
   const lockerStatus = locker && lockerFile ? bookFileStatus(locker, lockerFile) : null;
   const sourceInfo = state.sources.find((s) => s.sourceId === book?.sourceId);
   const numbered = book?.chapters?.length && book.chapters.every((ch, index) => ch.url === `${book.novelUrl}/${index}`);
@@ -304,7 +307,9 @@ export function BookDetailView({
       localSha256: deletion?.sha256 ?? "",
       localSize: deletion?.size ?? 0,
     }).then((done) => {
-      if (done === false && method === "bookLockerDownload") showToast(t("bookLocker.failed"), "error");
+      if (done === false && method === "bookLockerDownload") {
+        window.setTimeout(() => showToast(t(downloadFailureKey(lockerFileRef.current)), "error"), 50);
+      }
     }).catch((err) => showToast(String(err), "error"));
   };
   // One fresh look at the Book Locker before the last copy of a book goes: nothing is lost when it holds the same file.

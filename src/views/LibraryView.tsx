@@ -1,4 +1,4 @@
-import { bookLockerFile } from "../utils/bookLocker";
+import { bookLockerFile, downloadFailureKey } from "../utils/bookLocker";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type MouseEvent, type ReactNode, type SetStateAction } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -470,6 +470,8 @@ export function LibraryView({
 
   // Books whose file is only in the account's Book Locker.
   const locker = state.cloud?.email ? state.cloud.bookLocker : undefined;
+  const lockerRef = useRef(locker);
+  lockerRef.current = locker;
   const cloudOnly = (book: SavedBook) => {
     const file = bookLockerFile(locker, book.novelUrl, book.sourceId);
     return file?.inCloud && !file.local ? (file.transfer === "downloading" ? "downloading" as const : true) : false;
@@ -483,7 +485,13 @@ export function LibraryView({
     if (book.sourceId !== "0" && cloudOnly(book)) {
       if (cloudOnly(book) === "downloading") return;
       const done = await rpc<boolean | null>("bookLockerDownload", { ...key, open: true });
-      if (done === false) showToast(t("bookLocker.failed"), "error");
+      if (done === false) {
+        // The reason the sidecar recorded for the book arrives with the state, around the answer.
+        window.setTimeout(() => {
+          const now = lockerRef.current;
+          showToast(t(downloadFailureKey(bookLockerFile(now, book.novelUrl, book.sourceId))), "error");
+        }, 50);
+      }
     } else {
       await rpc("resumeSaved", key);
     }

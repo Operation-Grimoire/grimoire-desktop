@@ -262,9 +262,11 @@ internal fun <T> withSourceFile(bytes: ByteArray, read: (Path) -> T): T {
     }
 }
 
-internal fun parseSourceEpub(path: Path, url: String, fallback: String): Pair<Novel, List<ImportedChapter>> {
+internal fun parseSourceEpub(
+    path: Path, url: String, fallback: String, limits: EpubUnpackLimits = EpubUnpackLimits(),
+): Pair<Novel, List<ImportedChapter>> {
     val (novel, chapters) = try {
-        readLegacySourceEpub(path, url, fallback.ifBlank { "Untitled book" })
+        readLegacySourceEpub(path, url, fallback.ifBlank { "Untitled book" }, limits)
     } catch (corrupt: ZipException) {
         throw IllegalArgumentException("The source's file is not a valid EPUB", corrupt)
     }
@@ -636,7 +638,12 @@ private fun readEpub(
             zip.countImageReference(entry)
             return NON_RASTER_IMAGE_PLACEHOLDER
         }
-        inlineImages[entry.name]?.let { return it }
+        inlineImages[entry.name]?.let { known ->
+            // Each reference stores its own copy: the budget counts references, not only the pictures.
+            imageBudget -= known.length
+            require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
+            return known
+        }
         val art = loadRaster(entry, mime)
         imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
         require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
@@ -792,7 +799,11 @@ private fun readLegacySourceEpub(
         val title = toc[entry]?.label?.takeIf(String::isNotEmpty) ?: heading?.text()?.takeIf(String::isNotBlank)
             ?: doc.title().ifBlank { "Chapter ${index + 1}" }
         val content = legacyEpubPages(doc, heading, title, entry) { imagePath ->
-            inlineImages[imagePath]?.let { return@legacyEpubPages PageContent.Image(it) }
+            inlineImages[imagePath]?.let { known ->
+                imageBudget -= known.length
+                require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
+                return@legacyEpubPages PageContent.Image(known)
+            }
             val art = image(imagePath) ?: return@legacyEpubPages null
             imageBudget -= "data:${art.mime};base64,".length + (art.bytes.size + 2) / 3 * 4
             require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }

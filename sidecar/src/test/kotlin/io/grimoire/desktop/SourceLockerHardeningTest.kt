@@ -488,4 +488,19 @@ class SourceLockerHardeningTest {
             assertEquals(1L, d.long("SELECT manual FROM novel_files WHERE novelId=?", id))
         }
     }
+
+    @Test fun aBookOnALockedHiddenShelfIsNeverSentOrShown() = runBlocking {
+        Device().use { d ->
+            d.seed(null)
+            d.arm()
+            val shelf = d.category("Private", hidden = true)
+            d.save(Book(1, category = shelf))
+            // The shelf is locked: nothing of the book leaves, and nothing of it is listed.
+            assertTrue(d.books.consent("A", setOf(id)).novelIds.isEmpty())
+            assertFalse(d.books.views("A").containsKey("${key.sourceId}:${key.url}"))
+            val outside = d.category("Public")
+            d.save(Book(1, category = outside))
+            assertEquals(setOf(id), d.books.consent("A", setOf(id)).novelIds)
+        }
+    }
 }

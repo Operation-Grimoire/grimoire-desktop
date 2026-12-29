@@ -5,6 +5,7 @@ import {
   bookLockerFile,
   cloudReadLabel,
   deleteMessageKey,
+  downloadFailureKey,
   bookFileProblemKey,
   bookFileStatus,
   bookFileStatusKey,
@@ -153,4 +154,17 @@ test("the copy on this device is deleted with the warning that fits what the Boo
   assert.equal(deleteMessageKey("unknown"), "bookLocker.deleteUnknown");
   // Signed out nobody looked: the general warning.
   assert.equal(deleteMessageKey("local"), "detail.deleteDownloadsMessage");
+});
+
+test("a failed download says what the sidecar recorded, else the general reason", () => {
+  const file = { local: false, inCloud: true, keptLocal: false };
+  assert.equal(downloadFailureKey(null), "bookLocker.failed");
+  assert.equal(downloadFailureKey(file), "bookLocker.failed");
+  assert.equal(downloadFailureKey({ ...file, problem: "notFound" }), "bookLocker.notFound");
+  assert.equal(downloadFailureKey({ ...file, problem: "damaged" }), "bookLocker.damaged");
+  assert.equal(downloadFailureKey({ ...file, problem: "unreadable" }), "bookLocker.unreadable");
+  assert.equal(downloadFailureKey({ ...file, problem: "planEnded" }), "cloud.pausedTitle");
+  // A problem of an upload or a delete is not why this download did not happen.
+  assert.equal(downloadFailureKey({ ...file, problem: "storageFull", upload: true }), "bookLocker.failed");
+  assert.equal(downloadFailureKey({ ...file, problem: "unavailable", delete: true }), "bookLocker.failed");
 });

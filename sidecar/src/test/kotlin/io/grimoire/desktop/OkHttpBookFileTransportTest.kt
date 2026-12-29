@@ -1,6 +1,9 @@
 package io.grimoire.desktop
 
 import com.sun.net.httpserver.HttpServer
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
@@ -63,6 +66,22 @@ class OkHttpBookFileTransportTest {
         answer = { it.close() }
         try { sync.send(io.grimoire.reading.sync.SyncHttpRequest("POST", url, emptyMap(), "{}", once = true)); fail() } catch (_: IOException) {}
         assertEquals(1, hits.get())
+    }
+
+    @Test fun cancellingStopsATransferThatIsWaitingForTheOtherEnd() = runBlocking {
+        answer = { Thread.sleep(8_000); it.sendResponseHeaders(200, -1); it.close() }
+        val started = System.nanoTime()
+        val put = launch(kotlinx.coroutines.Dispatchers.IO) {
+            transport.put(url, mapOf("Content-Type" to "application/epub+zip"), 3L) { ByteArrayInputStream(byteArrayOf(1, 2, 3)) }
+        }
+        val get = launch(kotlinx.coroutines.Dispatchers.IO) { transport.get(url) { status, _, _ -> status } }
+        delay(400)
+        kotlinx.coroutines.withTimeout(3_000) {
+            put.cancelAndJoin()
+            get.cancelAndJoin()
+        }
+        assertTrue(put.isCancelled && get.isCancelled)
+        assertTrue("stopped at once", (System.nanoTime() - started) / 1_000_000 < 5_000)
     }
 
     @Test fun aGetIsSentOnceAndHandsOverTheStatus() = runBlocking {
