@@ -539,6 +539,22 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                             }
                         },
                     )
+                    .label(i.t_args(
+                        if selected {
+                            "detail.deselectNamed"
+                        } else {
+                            "detail.selectNamed"
+                        },
+                        &[(
+                            "name",
+                            &if ch.name.trim().is_empty() {
+                                i.t_args("bookLocker.chapter", &[("number", &(j + 1).to_string())])
+                            } else {
+                                ch.name.clone()
+                            },
+                        )],
+                    ))
+                    .a11y_selected(selected)
                     .key(format!("downloads-select-{id}")),
                 );
             } else if state == Downloaded {
@@ -741,11 +757,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
         );
     }
     if done && !d.hide_done {
-        let label = if i.locale() == "en" {
-            "Clear completed".to_string()
-        } else {
-            format!("{} · {}", i.t("common.clear"), i.t("downloads.filterDone"))
-        };
+        let label = i.t("downloads.clearCompleted");
         actions = actions.child(
             ActionButton::Ghost
                 .build(c, label, |s: &mut State| {
@@ -1100,6 +1112,40 @@ pub(super) mod tests {
             }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn chapter_buttons_name_the_chapter_and_the_action() {
+        for locale in ["ar", "en"] {
+            let s = selection_scene(locale);
+            let name = "Chapter 32 · The first crossing";
+            let label = s.i18n.t_args("detail.deselectNamed", &[("name", name)]);
+            let select = s.i18n.t_args(
+                "detail.selectNamed",
+                &[("name", "Chapter 31 · A narrow escape")],
+            );
+            let nodes = capture(&format!("downloads-select-{locale}"), s, 1280, true);
+            assert!(nodes.iter().any(
+                |n| n["key"] == "downloads-select--100:book-0:chapter-0" && n["label"] == label
+            ));
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["key"] == "downloads-select--100:book-0:chapter-1"
+                        && n["label"] == select)
+            );
+        }
+    }
+
+    fn selection_scene(locale: &str) -> State {
+        let mut s = scene(sample(), locale);
+        s.downloads.selecting = true;
+        s.downloads
+            .selection
+            .entry("-100:book-0".into())
+            .or_default()
+            .insert("chapter-0".into());
+        s
     }
 
     #[test]

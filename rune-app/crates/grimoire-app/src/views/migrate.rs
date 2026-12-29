@@ -17,6 +17,8 @@ use std::collections::HashSet;
 
 /// Matches shown per source: a loose search can return a page of unrelated novels.
 const MATCHES_PER_SOURCE: usize = 6;
+// Reserve the other two slots for the current book and migration preview.
+const MATCHES_PER_PAGE: usize = super::book_detail::MAX_DETAIL_COVERS - 2;
 
 /// What moves to the new copy, and what happens to the old one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +51,7 @@ pub struct Match {
 pub struct MigrateUi {
     pub open: bool,
     pub picked: Vec<String>,
+    pub(super) result_page: usize,
     sources_open: bool,
     picker_open: bool,
     pub chosen: Option<Match>,
@@ -68,6 +71,7 @@ impl Default for MigrateUi {
         Self {
             open: false,
             picked: Vec::new(),
+            result_page: 0,
             sources_open: false,
             picker_open: false,
             chosen: None,
@@ -96,20 +100,34 @@ pub fn is_picked(m: &MigrationState, picked: &[String], source_id: &str) -> bool
 
 /// Every match in the order the sources answered, so none moves while others still load. The current
 /// source is searched too: only this exact book (same source and same URL) is left out.
-pub fn matches(m: &MigrationState, picked: &[String], current: (&str, &str)) -> Vec<Match> {
+pub(super) fn candidates<'a>(
+    m: &'a MigrationState,
+    picked: &'a [String],
+    current: (&'a str, &'a str),
+) -> impl Iterator<Item = (&'a grimoire_core::MigrationResult, &'a Novel)> {
     m.results
         .iter()
-        .filter(|r| is_picked(m, picked, &r.source_id))
-        .flat_map(|r| {
+        .filter(move |r| is_picked(m, picked, &r.source_id))
+        .flat_map(move |r| {
             r.novels
                 .iter()
-                .filter(|n| !(r.source_id == current.0 && n.url == current.1))
+                .filter(move |n| !(r.source_id == current.0 && n.url == current.1))
                 .take(MATCHES_PER_SOURCE)
-                .map(|n| Match {
-                    source_id: r.source_id.clone(),
-                    source_name: r.name.clone(),
-                    novel: n.clone(),
-                })
+                .map(move |n| (r, n))
+        })
+}
+
+pub(super) fn result_range(page: usize, count: usize) -> std::ops::Range<usize> {
+    let start = page.min(count.saturating_sub(1) / MATCHES_PER_PAGE) * MATCHES_PER_PAGE;
+    start..(start + MATCHES_PER_PAGE).min(count)
+}
+
+pub fn matches(m: &MigrationState, picked: &[String], current: (&str, &str)) -> Vec<Match> {
+    candidates(m, picked, current)
+        .map(|(r, n)| Match {
+            source_id: r.source_id.clone(),
+            source_name: r.name.clone(),
+            novel: n.clone(),
         })
         .collect()
 }
@@ -264,6 +282,7 @@ fn start(s: &mut State, query: String) {
     }
     s.migrate.generation += 1;
     s.migrate.sources_open = false;
+    s.migrate.result_page = 0;
     s.migrate.visited.clear();
     s.migrate.draft = TextEdit::new(query.clone());
     let picked = s.migrate.picked.clone();
@@ -753,7 +772,44 @@ fn search_view(
                 .py(40.),
         );
     } else if let Some(found) = picked_matches.filter(|f| !f.is_empty()) {
-        for m in found {
+        let count = found.len();
+        let range = result_range(ui.result_page, count);
+        if count > MATCHES_PER_PAGE {
+            let page = range.start / MATCHES_PER_PAGE;
+            let pages = count.div_ceil(MATCHES_PER_PAGE);
+            list = list.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.)
+                    .child(small_button(
+                        c,
+                        "mg-prev-page",
+                        i.t("common.back"),
+                        page == 0,
+                        move |s: &mut State| show_results(s, page.saturating_sub(1)),
+                    ))
+                    .child(
+                        text(i.t_args(
+                            "reader.pagePosition",
+                            &[
+                                ("current", &(page + 1).to_string()),
+                                ("total", &pages.to_string()),
+                            ],
+                        ))
+                        .font(BODY)
+                        .color(c.text_primary),
+                    )
+                    .child(small_button(
+                        c,
+                        "mg-next-page",
+                        i.t("common.next"),
+                        page + 1 >= pages,
+                        move |s: &mut State| show_results(s, page + 1),
+                    )),
+            );
+        }
+        for m in found.into_iter().skip(range.start).take(range.len()) {
             let key = format!("mg-match-{}-{}", m.source_id, m.novel.url);
             let mut extra = Vec::new();
             if let Some(a) = m.novel.author.clone().filter(|a| !a.is_empty()) {
@@ -849,9 +905,19 @@ fn search_view(
     )
 }
 
+fn show_results(s: &mut State, page: usize) {
+    s.migrate.result_page = page;
+    if let Some(model) = s.startup.state.clone()
+        && let Some(book) = &model.book
+    {
+        super::book_detail::refresh_covers(s, &model, book);
+    }
+}
+
 fn pick(s: &mut State, next: Vec<String>) {
     s.migrate.picked = next;
     s.migrate.picker_open = false;
+    show_results(s, 0);
     let missing = migration(s)
         .map(|m| unsearched(m, &s.migrate.picked))
         .unwrap_or_default();

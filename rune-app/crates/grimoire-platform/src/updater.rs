@@ -44,12 +44,13 @@ struct Feed {
     platforms: HashMap<String, Artifact>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Artifact {
     url: String,
     signature: String,
 }
 
+#[derive(Clone)]
 pub struct Update {
     version: Version,
     artifact: Artifact,

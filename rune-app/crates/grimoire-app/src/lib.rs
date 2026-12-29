@@ -265,19 +265,19 @@ impl State {
         };
         // Capture this generation's writer before spawning the future.
         let Ok(rpc) = engine.manager.rpc() else {
-            self.rejected(confirmation, self.i18n.t("errors.engineUnavailable"));
+            self.rejected(confirmation, "errors.engineUnavailable");
             return;
         };
         let reply = match rpc.queue(command) {
             Ok(reply) => reply,
-            Err(error) => {
-                self.rejected(confirmation, error);
+            Err(_) => {
+                self.rejected(confirmation, "errors.engineUnavailable");
                 return;
             }
         };
         self.background(reply, move |s, reply| {
-            if let Err(message) = reply {
-                s.rejected(confirmation, message);
+            if reply.is_err() {
+                s.rejected(confirmation, "errors.actionFailed");
                 if let Some(model) = s.startup.state.clone() {
                     s.route = s.model_route(&model);
                 }
@@ -285,14 +285,16 @@ impl State {
         });
     }
 
-    fn rejected(&mut self, confirmation: Option<u64>, message: String) {
+    fn rejected(&mut self, confirmation: Option<u64>, key: &'static str) {
         if let Some(id) = confirmation
             && !self.migrate.reject(id)
         {
             return;
         }
         self.error = true;
-        self.failure = Some(message);
+        // Raw RPC errors can include request data. Keep diagnostics categorical.
+        eprintln!("RPC failed ({key})");
+        self.failure = Some(self.i18n.t(key));
     }
 
     fn dismiss_error(&mut self) {
@@ -547,7 +549,10 @@ mod tests {
         assert_eq!(s.failure.as_deref(), Some("import failed"));
         s.dismiss_error();
         assert!(s.failure.is_none());
-        s.rejected(None, "rejected".into());
+        s.i18n.set_locale("ar");
+        s.rejected(None, "errors.actionFailed");
+        assert_eq!(s.failure, Some(s.i18n.t("errors.actionFailed")));
+        assert_ne!(s.failure, Some(I18n::new("en").t("errors.actionFailed")));
         assert!(s.error);
         s.dismiss_error();
         assert!(!s.error);
@@ -565,6 +570,8 @@ mod tests {
         assert!(!s.menu_enabled("app.check_updates"));
         Arc::make_mut(s.startup.state.as_mut().unwrap()).busy = true;
         assert!(!s.menu_enabled("file.import_book"));
+        Arc::make_mut(s.startup.state.as_mut().unwrap()).busy = false;
+        assert!(s.menu_enabled("view.library"));
         s.focused = false;
         assert!(!s.menu_enabled("view.library"));
     }

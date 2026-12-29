@@ -469,6 +469,21 @@ impl ReaderModel {
         ReadingCheckpoint::capture(flow.places(), &self.texts, self.top.get())
     }
 
+    /// Completion is a persistence marker. Speech needs the first line still visible.
+    pub fn speech_checkpoint(&self) -> ReadingCheckpoint {
+        if self.top.get() != TopOfPage::End {
+            return self.checkpoint();
+        }
+        let (flow, pages) = self.ensure_flow();
+        let top = if let Some(&(y, _)) = pages.get(self.page.get()) {
+            flow.top_at(y + 0.5, y, self.page_area_h(), false)
+        } else {
+            let y = self.scroll_y.get();
+            flow.top_at(y + READER_TOP_EDGE_PX, y, self.viewport.get()[1], false)
+        };
+        ReadingCheckpoint::capture(flow.places(), &self.texts, top)
+    }
+
     pub fn top_of_page(&self) -> TopOfPage {
         self.top.get()
     }
@@ -535,7 +550,12 @@ impl ReaderModel {
         let (flow, pages) = self.ensure_flow();
         self.settle_pages.set(false);
         if let Some(&(y, _)) = pages.get(self.page.get()) {
-            let view = self.reading_view(&flow, y, self.page_area_h());
+            let mut view = self.reading_view(&flow, y, self.page_area_h());
+            // The scrolling footer is absent in pages mode. The paginator is
+            // authoritative even when the footer would push us over the edge.
+            if pages.len() == 1 {
+                view.scroll_height = view.client_height;
+            }
             let events = self.tracker.borrow_mut().layout_settled(now, &view);
             self.queue_progress(events);
         }
@@ -854,6 +874,45 @@ mod tests {
         assert!(m.tracker.borrow_mut().tick(101).is_empty());
         assert_eq!(m.tracker.borrow_mut().tick(5000), vec![ProgressEvent::ChapterRead { after_scroll: false }]);
         assert!(m.tracker.borrow_mut().tick(9000).is_empty());
+    }
+
+    #[test]
+    fn one_page_excludes_scrolling_footer_from_dwell() {
+        let mut m = model(&"<p>Short paragraph.</p>".repeat(8));
+        m.settings.mode = ReadingMode::Paginated;
+        let flow = m.flow();
+        let h = flow.total_h - flow.footer_h / 2.0;
+        m.set_viewport(1280.0, h + ReaderModel::TOP_BAR_H + ReaderModel::BOTTOM_BAR_H + 2.0 * ReaderModel::PAGE_PAD);
+        assert_eq!(m.page_count(), 1);
+        assert!(m.flow().total_h > m.page_area_h());
+        m.settle_paginated(100);
+        assert_eq!(m.tracker.borrow_mut().tick(5000), vec![ProgressEvent::ChapterRead { after_scroll: false }]);
+    }
+
+    #[test]
+    fn speech_at_end_starts_at_visible_text_and_preserves_completion() {
+        let html = "<p>Short paragraph.</p>".repeat(80);
+        let mut m = model(&html);
+        m.settings.mode = ReadingMode::Paginated;
+        // Choose a last page with several paragraphs, independent of font metrics.
+        let end = m.flow().total_h - m.flow().footer_h;
+        m.set_viewport(1280.0, end * 0.6 + ReaderModel::TOP_BAR_H + ReaderModel::BOTTOM_BAR_H + 2.0 * ReaderModel::PAGE_PAD);
+        assert_eq!(m.page_count(), 2);
+        m.go_to_page(1);
+        let speech = m.speech_checkpoint();
+        assert!(speech.paragraph_index > 0);
+        assert!(speech.paragraph_index < m.checkpoint().paragraph_index);
+        assert_eq!(m.top_of_page(), TopOfPage::End);
+        let m = model(&html);
+        let flow = m.flow();
+        let y = flow.total_h - m.viewport.get()[1];
+        m.scroll_y.set(y);
+        m.top.set(flow.top_at(y + READER_TOP_EDGE_PX, y, m.viewport.get()[1], true));
+        assert_eq!(m.top_of_page(), TopOfPage::End);
+        let speech = m.speech_checkpoint();
+        assert!(speech.paragraph_index > 0);
+        assert!(speech.paragraph_index < m.checkpoint().paragraph_index);
+        assert_eq!(m.checkpoint().top, TopOfPage::End);
     }
 
     #[test]

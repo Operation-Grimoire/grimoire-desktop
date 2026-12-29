@@ -922,7 +922,6 @@
   "bookLocker.deleting": "กำลังลบออกจากคลาวด์…",
   "bookLocker.delete": "นำออกจาก Book Locker",
   "bookLocker.deleteTitle": "นำออกจาก Book Locker หรือไม่",
-  "bookLocker.deleteText": "สำเนาใน Book Locker จะถูกลบ อุปกรณ์นี้และอุปกรณ์อื่นของคุณยังเก็บสำเนาไว้ และหนังสือยังอยู่ในคลังของคุณ",
   "bookLocker.badge": "อยู่บนคลาวด์เท่านั้น",
   "bookLocker.manageFiles": "จัดการไฟล์ใน Book Locker",
   "bookLocker.usage": "{used} จาก {limit}",
@@ -1483,5 +1482,9 @@
   "reader.margins": "ระยะขอบ",
   "reader.hideControls": "ซ่อนปุ่มควบคุมการอ่าน",
   "hidden.unlockDigits": "ป้อนตัวเลข 4 ถึง 12 หลัก",
-  "bookLocker.deleteRemote": "อุปกรณ์นี้ไม่มีสำเนา การนำไฟล์ออกจากคลาวด์อาจลบสำเนาเดียวที่คุณมี"
+  "bookLocker.deleteRemote": "อุปกรณ์นี้ไม่มีสำเนา การนำไฟล์ออกจากคลาวด์อาจลบสำเนาเดียวที่คุณมี",
+  "settings.openSource": "โอเพนซอร์ส",
+  "settings.license": "สัญญาอนุญาต",
+  "downloads.clearCompleted": "ซ่อนรายการที่เสร็จแล้ว",
+  "bookLocker.deleteText": "เมื่อลบไฟล์ออกจาก Book Locker สำเนาที่ดาวน์โหลดไว้จะยังอยู่ในอุปกรณ์แต่ละเครื่อง"
 }

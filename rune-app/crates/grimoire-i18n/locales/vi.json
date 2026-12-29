@@ -922,7 +922,6 @@
   "bookLocker.deleting": "Đang xóa khỏi đám mây…",
   "bookLocker.delete": "Xóa khỏi Book Locker",
   "bookLocker.deleteTitle": "Xóa khỏi Book Locker?",
-  "bookLocker.deleteText": "Bản sao trong Book Locker sẽ bị xóa. Thiết bị này và các thiết bị khác của bạn vẫn giữ bản sao, và sách vẫn ở trong thư viện của bạn.",
   "bookLocker.badge": "Chỉ trên đám mây",
   "bookLocker.manageFiles": "Quản lý tệp trong Book Locker",
   "bookLocker.usage": "{used} / {limit}",
@@ -1483,5 +1482,9 @@
   "reader.margins": "Lề",
   "reader.hideControls": "Ẩn các nút điều khiển trình đọc",
   "hidden.unlockDigits": "Nhập từ 4 đến 12 chữ số.",
-  "bookLocker.deleteRemote": "Thiết bị này không có bản sao. Xóa tệp khỏi đám mây có thể làm mất bản sao duy nhất của bạn."
+  "bookLocker.deleteRemote": "Thiết bị này không có bản sao. Xóa tệp khỏi đám mây có thể làm mất bản sao duy nhất của bạn.",
+  "settings.openSource": "Mã nguồn mở",
+  "settings.license": "Giấy phép",
+  "downloads.clearCompleted": "Ẩn mục đã hoàn tất",
+  "bookLocker.deleteText": "Khi bạn xóa tệp khỏi Book Locker, các bản đã tải xuống vẫn còn trên thiết bị tương ứng."
 }

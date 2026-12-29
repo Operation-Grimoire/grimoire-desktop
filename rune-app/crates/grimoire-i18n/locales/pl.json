@@ -1021,7 +1021,6 @@
   "bookLocker.deleting": "Usuwanie z chmury…",
   "bookLocker.delete": "Usuń z Book Locker",
   "bookLocker.deleteTitle": "Usunąć z Book Locker?",
-  "bookLocker.deleteText": "Kopia w Twoim Book Locker zostanie usunięta. To i inne Twoje urządzenia zachowają swoje kopie, a książka zostanie w bibliotece.",
   "bookLocker.badge": "Tylko w chmurze",
   "bookLocker.manageFiles": "Zarządzaj plikami w Book Locker",
   "bookLocker.usage": "{used} z {limit}",
@@ -1618,5 +1617,9 @@
   "reader.margins": "Marginesy",
   "reader.hideControls": "Ukryj elementy sterujące czytnika",
   "hidden.unlockDigits": "Wpisz od 4 do 12 cyfr.",
-  "bookLocker.deleteRemote": "Na tym urządzeniu nie ma kopii. Usunięcie pliku z chmury może spowodować utratę jedynej kopii."
+  "bookLocker.deleteRemote": "Na tym urządzeniu nie ma kopii. Usunięcie pliku z chmury może spowodować utratę jedynej kopii.",
+  "settings.openSource": "Otwarty kod źródłowy",
+  "settings.license": "Licencja",
+  "downloads.clearCompleted": "Ukryj ukończone",
+  "bookLocker.deleteText": "Po usunięciu pliku z Book Locker pobrane kopie pozostaną na swoich urządzeniach."
 }

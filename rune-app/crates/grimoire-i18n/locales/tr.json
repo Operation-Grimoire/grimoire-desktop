@@ -955,7 +955,6 @@
   "bookLocker.deleting": "Buluttan siliniyor…",
   "bookLocker.delete": "Book Locker’dan kaldır",
   "bookLocker.deleteTitle": "Book Locker’dan kaldırılsın mı?",
-  "bookLocker.deleteText": "Book Locker'ınızdaki kopya silinir. Bu cihaz ve diğer cihazlarınız kopyalarını korur, kitap kütüphanenizde kalır.",
   "bookLocker.badge": "Yalnızca bulutta",
   "bookLocker.manageFiles": "Book Locker dosyalarını yönet",
   "bookLocker.usage": "{used} / {limit}",
@@ -1528,5 +1527,9 @@
   "reader.margins": "Kenar boşlukları",
   "reader.hideControls": "Okuyucu denetimlerini gizle",
   "hidden.unlockDigits": "4 ila 12 rakam girin.",
-  "bookLocker.deleteRemote": "Bu cihazda kopya yok. Dosyayı buluttan kaldırırsanız tek kopyanızı silebilirsiniz."
+  "bookLocker.deleteRemote": "Bu cihazda kopya yok. Dosyayı buluttan kaldırırsanız tek kopyanızı silebilirsiniz.",
+  "settings.openSource": "Açık kaynak",
+  "settings.license": "Lisans",
+  "downloads.clearCompleted": "Tamamlananları gizle",
+  "bookLocker.deleteText": "Dosyayı Book Locker’dan kaldırdığınızda indirilen kopyalar ilgili cihazlarda kalır."
 }

@@ -1021,7 +1021,6 @@
   "bookLocker.deleting": "Видалення з хмари…",
   "bookLocker.delete": "Видалити з Book Locker",
   "bookLocker.deleteTitle": "Видалити з Book Locker?",
-  "bookLocker.deleteText": "Копію у вашому Book Locker буде видалено. Цей та інші ваші пристрої збережуть свої копії, а книга залишиться в бібліотеці.",
   "bookLocker.badge": "Лише в хмарі",
   "bookLocker.manageFiles": "Керувати файлами Book Locker",
   "bookLocker.usage": "{used} з {limit}",
@@ -1618,5 +1617,9 @@
   "reader.margins": "Поля",
   "reader.hideControls": "Сховати елементи керування читанням",
   "hidden.unlockDigits": "Введіть від 4 до 12 цифр.",
-  "bookLocker.deleteRemote": "На цьому пристрої немає копії. Видаливши файл із хмари, ви можете втратити єдину копію."
+  "bookLocker.deleteRemote": "На цьому пристрої немає копії. Видаливши файл із хмари, ви можете втратити єдину копію.",
+  "settings.openSource": "Відкритий код",
+  "settings.license": "Ліцензія",
+  "downloads.clearCompleted": "Приховати завершені",
+  "bookLocker.deleteText": "Якщо видалити файл із Book Locker, завантажені копії залишаться на своїх пристроях."
 }

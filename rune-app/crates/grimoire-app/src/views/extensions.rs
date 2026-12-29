@@ -31,8 +31,26 @@ pub(crate) struct Extensions {
     review: Option<String>,
     excluded: BTreeSet<String>,
     pub(super) link: Option<RepositoryDraft>,
-    confirming: bool,
+    confirming: Option<Confirmation>,
     error: Option<String>,
+}
+
+struct Confirmation {
+    generation: u64,
+    busy_seq: u64,
+    failure_seq: u64,
+    saw_busy: bool,
+}
+
+impl Confirmation {
+    fn begin(s: &State) -> Self {
+        Self {
+            generation: s.startup.generation,
+            busy_seq: s.startup.busy_seq,
+            failure_seq: s.startup.failure_seq,
+            saw_busy: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -134,10 +152,17 @@ pub(crate) fn receive(s: &mut State) {
         s.send(Command::CancelRepository);
         return;
     }
-    if x.confirming && !m.busy {
-        x.confirming = false;
-        if m.pending_repository.is_none() && m.error.is_none() {
-            x.form = None;
+    if let Some(pending) = &mut x.confirming {
+        pending.saw_busy |= m.busy || pending.busy_seq != s.startup.busy_seq;
+        if pending.generation != s.startup.generation
+            || pending.failure_seq != s.startup.failure_seq
+        {
+            x.confirming = None;
+        } else if !m.busy && (pending.saw_busy || m.pending_repository.is_none()) {
+            x.confirming = None;
+            if m.pending_repository.is_none() && m.error.is_none() {
+                x.form = None;
+            }
         }
     }
     if x.link.is_some() && m.view != ViewName::Extensions && !m.busy {
@@ -890,11 +915,15 @@ fn remove_dialog(s: &State, m: &ReaderState, t: &Theme, target: Removal) -> Moda
 
 fn repo_command(s: &mut State, command: Command) {
     s.extensions.error = None;
-    let Some(rpc) = s.rpc() else { return };
+    let Some(rpc) = s.rpc() else {
+        s.extensions.error = Some(s.i18n.t("errors.engineUnavailable"));
+        s.extensions.confirming = None;
+        return;
+    };
     s.background(async move { rpc.call(command).await }, |s, result| {
-        if let Err(error) = result {
-            s.extensions.error = Some(error);
-            s.extensions.confirming = false;
+        if result.is_err() {
+            s.extensions.error = Some(s.i18n.t("errors.actionFailed"));
+            s.extensions.confirming = None;
         }
     });
 }
@@ -930,7 +959,7 @@ fn repo_review(s: &State, m: &ReaderState, t: &Theme, p: &PendingRepository) -> 
         s.extensions.error = None;
         s.send(Command::CancelRepository)
     };
-    let blocked = m.busy || s.extensions.confirming;
+    let blocked = m.busy || s.extensions.confirming.is_some();
     let actions = row()
         .gap(8.)
         .child(disabled(
@@ -943,7 +972,7 @@ fn repo_review(s: &State, m: &ReaderState, t: &Theme, p: &PendingRepository) -> 
                     &t.colors,
                     i.t("extensions.trustAndAdd"),
                     move |s: &mut State| {
-                        s.extensions.confirming = true;
+                        s.extensions.confirming = Some(Confirmation::begin(s));
                         repo_command(
                             s,
                             Command::ConfirmRepository {
@@ -1582,6 +1611,28 @@ mod tests {
         rt.frame(0.);
         assert!(rt.find("unsigned-warning").is_some());
         assert!(rt.find("repo-trust").is_some());
+    }
+
+    #[test]
+    fn repository_confirmation_waits_for_engine_completion() {
+        let mut s = State::default();
+        scene(&mut s, false);
+        s.extensions.form = Some(Form::default());
+        Arc::make_mut(s.startup.state.as_mut().unwrap()).pending_repository =
+            Some(Default::default());
+        s.extensions.confirming = Some(Confirmation::begin(&s));
+        receive(&mut s);
+        assert!(s.extensions.confirming.is_some());
+        s.startup.failure_seq += 1;
+        receive(&mut s);
+        assert!(s.extensions.confirming.is_none());
+        assert!(s.extensions.form.is_some());
+        s.extensions.confirming = Some(Confirmation::begin(&s));
+        s.startup.busy_seq += 1;
+        Arc::make_mut(s.startup.state.as_mut().unwrap()).pending_repository = None;
+        receive(&mut s);
+        assert!(s.extensions.confirming.is_none());
+        assert!(s.extensions.form.is_none());
     }
 
     #[test]

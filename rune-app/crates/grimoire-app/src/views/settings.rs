@@ -26,6 +26,7 @@ pub struct Settings {
     importing_updates: bool,
     checked: Option<(u64, &'static str)>,
     check_id: u64,
+    download_id: u64,
     font: Option<Vec<u8>>,
     pub search: TextEdit,
     directory: Option<PathBuf>,
@@ -2399,7 +2400,7 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
         );
     }
     r.setting(
-        "Open source",
+        "settings.openSource",
         "",
         row()
             .gap(8.)
@@ -2407,7 +2408,7 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
             .child(
                 link(
                     c,
-                    "License".into(),
+                    i.t("settings.license"),
                     "https://github.com/Operation-Grimoire/grimoire-desktop/blob/main/LICENSE",
                     false,
                 )
@@ -2420,7 +2421,7 @@ pub(crate) enum UpdateCheck {
     Checking(&'static str),
     Current(&'static str),
     Available(String),
-    Downloading,
+    Downloading(u64),
     Failed,
 }
 
@@ -2543,11 +2544,25 @@ pub(super) fn can_install() -> bool {
         || (cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some())
 }
 
+impl Settings {
+    fn begin_download(&mut self) -> u64 {
+        self.download_id += 1;
+        self.download_id
+    }
+}
+
+fn download_active(s: &State, generation: u64, id: u64) -> bool {
+    generation == s.startup.generation
+        && matches!(s.modals.dialog, Some(Dialog::Updates(UpdateCheck::Downloading(active))) if active == id)
+}
+
 pub(super) fn download(s: &mut State) {
     if !can_install() || s.browser_active {
         return;
     }
-    let Some(offer) = s.settings.offer.take() else {
+    // Keep the offer available on failure or cancellation. A retry gets its
+    // own identity so a late completion cannot install a dismissed download.
+    let Some(offer) = s.settings.offer.clone() else {
         return;
     };
     let Some(engine) = &s.engine else {
@@ -2555,16 +2570,12 @@ pub(super) fn download(s: &mut State) {
     };
     let ui = engine.handle.clone();
     let generation = s.startup.generation;
-    s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Downloading));
+    let id = s.settings.begin_download();
+    s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Downloading(id)));
     engine.runtime.spawn(async move {
         let result = offer.download(|_, _| {}).await;
         ui.update(move |s, tx| {
-            if generation != s.startup.generation
-                || !matches!(
-                    s.modals.dialog,
-                    Some(Dialog::Updates(UpdateCheck::Downloading))
-                )
-            {
+            if !download_active(s, generation, id) {
                 return;
             }
             match result {
@@ -2662,6 +2673,22 @@ pub(crate) fn arabic_scene(s: &mut State) {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn dismissed_update_cannot_complete_a_retry() {
+        let mut s = State::default();
+        let generation = s.startup.generation;
+        let first = s.settings.begin_download();
+        s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Downloading(first)));
+        assert!(download_active(&s, generation, first));
+        s.modals.dialog = None;
+        assert!(!download_active(&s, generation, first));
+        let retry = s.settings.begin_download();
+        s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Downloading(retry)));
+        assert!(!download_active(&s, generation, first));
+        assert!(download_active(&s, generation, retry));
+        assert!(!download_active(&s, generation + 1, retry));
+    }
 
     #[test]
     fn restart_releases_requests_whose_callbacks_were_dropped() {

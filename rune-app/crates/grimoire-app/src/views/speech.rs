@@ -156,7 +156,7 @@ impl Speech {
         self.paused
     }
     pub fn start(&mut self, r: &mut ReaderModel, p: &DesktopPreferences) {
-        let cp = r.checkpoint();
+        let cp = r.speech_checkpoint();
         let pos = cp.paragraph_index;
         self.stop();
         let pages = r.chapter_text().pages();

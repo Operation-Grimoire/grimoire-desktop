@@ -71,12 +71,49 @@ fn series(s: &mut State, locale: &str) {
     });
 }
 
+fn later_results(s: &mut State, locale: &str) {
+    book_detail::scene_migrate_recovery(s);
+    s.i18n.set_locale(locale);
+    s.migrate.chosen = None;
+    s.migrate.result_page = 1;
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap())
+        .migration
+        .as_mut()
+        .unwrap();
+    let sample = m.results[0].clone();
+    m.results = (0..5)
+        .map(|id| {
+            let mut result = sample.clone();
+            result.source_id = id.to_string();
+            result.novels = (0..6)
+                .map(|j| grimoire_core::Novel {
+                    url: format!("match-{id}-{j}"),
+                    ..sample.novels[0].clone()
+                })
+                .collect();
+            result
+        })
+        .collect();
+}
+
 #[test]
 fn integrated_gallery() {
     let root = std::env::temp_dir().join("rune-integrated-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
-    let scenes: [Scene; 41] = [
+    let scenes: [Scene; 47] = [
+        ("24-picker-en", false, 1280, |s| {
+            reader::picker_scene(s, false)
+        }),
+        ("24-picker-ar", true, 960, |s| reader::picker_scene(s, true)),
+        ("25-results-en", false, 1280, |s| later_results(s, "en")),
+        ("25-results-ar", true, 960, |s| later_results(s, "ar")),
+        ("26-about-en", false, 1280, |s| {
+            settings::hardening_scene(s, SettingsTab::About, "en")
+        }),
+        ("26-about-ar", true, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::About, "ar")
+        }),
         ("20-cloud-only-en", false, 1280, |s| {
             book_detail::cloud_only_warning(s, "en")
         }),
@@ -249,6 +286,25 @@ fn integrated_gallery() {
                     assert!(nodes.iter().any(|n| n["key"] == id && n["label"] == label));
                 }
             }
+        }
+        if name.starts_with("24-picker") || name == "04d-reader-ar-voice" {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"].as_str().is_some_and(|t| t.starts_with('✓'))),
+                "{name}"
+            );
+        }
+        if name.starts_with("25-results") {
+            assert!(nodes.iter().any(|n| n["key"] == "mg-prev-page"), "{name}");
+            assert!(
+                nodes.iter().any(|n| n["key"] == "mg-match-3-match-3-4"),
+                "{name}"
+            );
+            assert!(
+                !nodes.iter().any(|n| n["key"] == "mg-match-0-match-0-0"),
+                "{name}"
+            );
         }
         if name.starts_with("20-cloud-only") {
             let i = I18n::new(if name.ends_with("ar") { "ar" } else { "en" });

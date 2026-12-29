@@ -955,7 +955,6 @@
   "bookLocker.deleting": "Wird aus der Cloud gelöscht…",
   "bookLocker.delete": "Aus dem Book Locker entfernen",
   "bookLocker.deleteTitle": "Aus dem Book Locker entfernen?",
-  "bookLocker.deleteText": "Die Kopie in deinem Book Locker wird gelöscht. Dieses Gerät und deine anderen Geräte behalten ihre Kopien, und das Buch bleibt in deiner Bibliothek.",
   "bookLocker.badge": "Nur in der Cloud",
   "bookLocker.manageFiles": "Book-Locker-Dateien verwalten",
   "bookLocker.usage": "{used} von {limit}",
@@ -1528,5 +1527,9 @@
   "reader.margins": "Seitenränder",
   "reader.hideControls": "Lesesteuerung ausblenden",
   "hidden.unlockDigits": "Gib 4 bis 12 Ziffern ein.",
-  "bookLocker.deleteRemote": "Auf diesem Gerät ist keine Kopie vorhanden. Wenn du die Datei aus dem Bücherschließfach entfernst, löschst du möglicherweise deine einzige Kopie."
+  "bookLocker.deleteRemote": "Auf diesem Gerät ist keine Kopie vorhanden. Wenn du die Datei aus Book Locker entfernst, löschst du möglicherweise deine einzige Kopie.",
+  "settings.openSource": "Open Source",
+  "settings.license": "Lizenz",
+  "downloads.clearCompleted": "Erledigte ausblenden",
+  "bookLocker.deleteText": "Wenn du die Datei aus Book Locker entfernst, bleiben heruntergeladene Kopien auf den jeweiligen Geräten."
 }

@@ -922,7 +922,6 @@
   "bookLocker.deleting": "クラウドから削除しています…",
   "bookLocker.delete": "Book Locker から削除",
   "bookLocker.deleteTitle": "Book Locker から削除しますか？",
-  "bookLocker.deleteText": "Book Locker 内のコピーが削除されます。このデバイスと他のデバイスのコピーは残り、本はライブラリに残ります。",
   "bookLocker.badge": "クラウドのみ",
   "bookLocker.manageFiles": "Book Locker のファイルを管理",
   "bookLocker.usage": "{used} / {limit}",
@@ -1483,5 +1482,9 @@
   "reader.margins": "余白",
   "reader.hideControls": "リーダーの操作ボタンを隠す",
   "hidden.unlockDigits": "4～12桁の数字を入力してください。",
-  "bookLocker.deleteRemote": "この端末にはコピーがありません。クラウドからファイルを削除すると、唯一のコピーを失う可能性があります。"
+  "bookLocker.deleteRemote": "この端末にはコピーがありません。クラウドからファイルを削除すると、唯一のコピーを失う可能性があります。",
+  "settings.openSource": "オープンソース",
+  "settings.license": "ライセンス",
+  "downloads.clearCompleted": "完了した項目を非表示",
+  "bookLocker.deleteText": "Book Locker からファイルを削除しても、ダウンロード済みのコピーは各端末に残ります。"
 }

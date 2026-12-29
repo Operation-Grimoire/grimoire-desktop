@@ -1087,7 +1087,6 @@
   "bookLocker.deleting": "جارٍ الحذف من السحابة…",
   "bookLocker.delete": "إزالة من Book Locker",
   "bookLocker.deleteTitle": "إزالة الكتاب من Book Locker؟",
-  "bookLocker.deleteText": "ستُحذف النسخة الموجودة في Book Locker. يحتفظ هذا الجهاز وأجهزتك الأخرى بنسخها، ويبقى الكتاب في مكتبتك.",
   "bookLocker.badge": "في السحابة فقط",
   "bookLocker.manageFiles": "إدارة ملفات Book Locker",
   "bookLocker.usage": "{used} من {limit}",
@@ -1708,5 +1707,9 @@
   "reader.margins": "الهوامش",
   "reader.hideControls": "إخفاء عناصر التحكم في القارئ",
   "hidden.unlockDigits": "أدخل من 4 إلى 12 رقمًا.",
-  "bookLocker.deleteRemote": "لا توجد نسخة على هذا الجهاز. قد تؤدي إزالة الملف من خزانة الكتب إلى حذف نسختك الوحيدة."
+  "bookLocker.deleteRemote": "لا توجد نسخة على هذا الجهاز. قد تؤدي إزالة الملف من Book Locker إلى حذف نسختك الوحيدة.",
+  "settings.openSource": "مفتوح المصدر",
+  "settings.license": "الترخيص",
+  "downloads.clearCompleted": "مسح المكتملة",
+  "bookLocker.deleteText": "تؤدي إزالة الملف من Book Locker إلى إبقاء أي نسخ تم تنزيلها على أجهزتها."
 }

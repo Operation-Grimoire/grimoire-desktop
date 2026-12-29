@@ -955,7 +955,6 @@
   "bookLocker.deleting": "क्लाउड से हटाया जा रहा है…",
   "bookLocker.delete": "Book Locker से हटाएँ",
   "bookLocker.deleteTitle": "Book Locker से हटाएँ?",
-  "bookLocker.deleteText": "आपके Book Locker की प्रति हटा दी जाएगी। यह डिवाइस और आपके अन्य डिवाइस अपनी प्रतियाँ रखेंगे, और किताब आपकी लाइब्रेरी में बनी रहेगी।",
   "bookLocker.badge": "सिर्फ़ क्लाउड में",
   "bookLocker.manageFiles": "Book Locker की फ़ाइलें मैनेज करें",
   "bookLocker.usage": "{limit} में से {used}",
@@ -1528,5 +1527,9 @@
   "reader.margins": "हाशिए",
   "reader.hideControls": "रीडर के नियंत्रण छिपाएँ",
   "hidden.unlockDigits": "4 से 12 अंक डालें।",
-  "bookLocker.deleteRemote": "इस डिवाइस पर कोई कॉपी नहीं है। बुक लॉकर से फ़ाइल हटाने पर आपकी इकलौती कॉपी मिट सकती है।"
+  "bookLocker.deleteRemote": "इस डिवाइस पर कोई कॉपी नहीं है। Book Locker से फ़ाइल हटाने पर आपकी इकलौती कॉपी मिट सकती है।",
+  "settings.openSource": "ओपन सोर्स",
+  "settings.license": "लाइसेंस",
+  "downloads.clearCompleted": "पूर्ण डाउनलोड छिपाएँ",
+  "bookLocker.deleteText": "Book Locker से फ़ाइल हटाने पर डाउनलोड की गई प्रतियाँ अपने डिवाइस पर रहेंगी।"
 }

@@ -7,6 +7,7 @@ on:
       - 'rune-app/**'
       - 'sidecar/**'
       - 'src/i18n/**'
+      - 'src/assets/**'
       - 'src-tauri/src/touch_id.m'
       - 'src-tauri/icons/**'
       - 'src-tauri/tauri.conf.json'
@@ -40,9 +41,14 @@ jobs:
         with:
           node-version: '22'
       - name: Check translation parity
+        shell: bash
         run: |
           node rune-app/scripts/export-i18n.mjs
-          git diff --exit-code -- rune-app/crates/grimoire-i18n/locales
+          changes=$(git status --porcelain --untracked-files=all -- rune-app/crates/grimoire-i18n/locales)
+          if [[ -n "$changes" ]]; then
+            echo "$changes"
+            exit 1
+          fi
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |

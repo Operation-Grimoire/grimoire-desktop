@@ -610,11 +610,19 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .px(8.)
                         .center_y()
                         .hover_fill(theme.accent_soft)
-                        .child(rune::text(label).truncate().color(if name == selected {
-                            theme.accent
-                        } else {
-                            theme.fg
-                        }))
+                        .child(
+                            rune::text(if name == selected {
+                                format!("✓ {label}")
+                            } else {
+                                label
+                            })
+                            .truncate()
+                            .color(if name == selected {
+                                theme.accent
+                            } else {
+                                theme.fg
+                            }),
+                        )
                         .on_press(move |s: &mut State| {
                             settings::save(s, |prefs| prefs.voice = value.clone());
                             s.reader
@@ -676,6 +684,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                 rune::el()
                     .role("button")
                     .label(name.clone())
+                    .a11y_selected(selected)
                     .w_full()
                     .h(40.)
                     .px(16.)
@@ -683,14 +692,18 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .focusable(true)
                     .hover_fill(colors.bg_canvas)
                     .child(
-                        rune::text(name)
-                            .truncate()
-                            .dir(rune::Direction::Auto)
-                            .color(if selected {
-                                colors.accent
-                            } else {
-                                colors.text_primary
-                            }),
+                        rune::text(if selected {
+                            format!("✓ {name}")
+                        } else {
+                            name
+                        })
+                        .truncate()
+                        .dir(rune::Direction::Auto)
+                        .color(if selected {
+                            colors.accent
+                        } else {
+                            colors.text_primary
+                        }),
                     )
                     .on_press(move |s: &mut State| {
                         s.reader.picking = false;
@@ -825,6 +838,21 @@ pub(crate) fn scene(s: &mut State, ar: bool) {
         }));
     }
     s.reader.model = r;
+}
+
+#[cfg(test)]
+pub(super) fn picker_scene(s: &mut State, ar: bool) {
+    scene(s, ar);
+    s.reader.picking = true;
+    let m = std::sync::Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.book.get_or_insert_default().chapters = Some(
+        (0..40)
+            .map(|n| core::Chapter {
+                url: format!("chapter-{n}"),
+                ..Default::default()
+            })
+            .collect(),
+    );
 }
 
 #[cfg(test)]

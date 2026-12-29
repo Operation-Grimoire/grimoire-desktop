@@ -922,7 +922,6 @@
   "bookLocker.deleting": "正在从云端删除…",
   "bookLocker.delete": "从 Book Locker 移除",
   "bookLocker.deleteTitle": "从 Book Locker 移除？",
-  "bookLocker.deleteText": "Book Locker 中的副本将被删除。此设备和你的其他设备会保留各自的副本，书籍仍保留在书架中。",
   "bookLocker.badge": "仅在云端",
   "bookLocker.manageFiles": "管理 Book Locker 文件",
   "bookLocker.usage": "已用 {used}，共 {limit}",
@@ -1483,5 +1482,9 @@
   "reader.margins": "页边距",
   "reader.hideControls": "隐藏阅读器控件",
   "hidden.unlockDigits": "请输入 4 到 12 位数字。",
-  "bookLocker.deleteRemote": "此设备上没有副本。从云端移除文件可能会删除你唯一的副本。"
+  "bookLocker.deleteRemote": "此设备上没有副本。从云端移除文件可能会删除你唯一的副本。",
+  "settings.openSource": "开源",
+  "settings.license": "许可证",
+  "downloads.clearCompleted": "隐藏已完成项",
+  "bookLocker.deleteText": "从 Book Locker 移除文件后，已下载的副本仍保留在各自的设备上。"
 }

@@ -1021,7 +1021,6 @@
   "bookLocker.deleting": "Удаление из облака…",
   "bookLocker.delete": "Удалить из Book Locker",
   "bookLocker.deleteTitle": "Удалить из Book Locker?",
-  "bookLocker.deleteText": "Копия в вашем Book Locker будет удалена. Это и другие ваши устройства сохранят свои копии, а книга останется в библиотеке.",
   "bookLocker.badge": "Только в облаке",
   "bookLocker.manageFiles": "Управление файлами Book Locker",
   "bookLocker.usage": "{used} из {limit}",
@@ -1618,5 +1617,9 @@
   "reader.margins": "Поля",
   "reader.hideControls": "Скрыть элементы управления чтением",
   "hidden.unlockDigits": "Введите от 4 до 12 цифр.",
-  "bookLocker.deleteRemote": "На этом устройстве нет копии. Удалив файл из облака, вы можете потерять единственную копию."
+  "bookLocker.deleteRemote": "На этом устройстве нет копии. Удалив файл из облака, вы можете потерять единственную копию.",
+  "settings.openSource": "Открытый исходный код",
+  "settings.license": "Лицензия",
+  "downloads.clearCompleted": "Скрыть завершённые",
+  "bookLocker.deleteText": "После удаления файла из Book Locker загруженные копии останутся на своих устройствах."
 }

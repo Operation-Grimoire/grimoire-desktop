@@ -329,23 +329,42 @@ impl BookDetailUi {
 }
 
 // Bound retained RGBA surfaces and prioritize the current book and preview.
-const MAX_DETAIL_COVERS: usize = 24;
-fn active_covers<'a>(model: &'a ReaderState, book: &'a SavedBook) -> HashSet<&'a str> {
-    let migration = model.migration.as_ref();
-    book.novel
-        .thumbnail_url
-        .as_deref()
-        .into_iter()
-        .chain(migration.and_then(|m| m.preview.as_ref()?.target_novel.thumbnail_url.as_deref()))
-        .chain(
-            migration
-                .into_iter()
-                .flat_map(|m| &m.results)
-                .flat_map(|r| r.novels.iter().take(6))
-                .filter_map(|n| n.thumbnail_url.as_deref()),
-        )
-        .take(MAX_DETAIL_COVERS)
-        .collect()
+pub(super) const MAX_DETAIL_COVERS: usize = 24;
+fn active_covers<'a>(
+    model: &'a ReaderState,
+    book: &'a SavedBook,
+    picked: &'a [String],
+    page: usize,
+) -> HashSet<&'a str> {
+    let mut urls = HashSet::new();
+    urls.extend(book.novel.thumbnail_url.as_deref());
+    if let Some(m) = &model.migration {
+        urls.extend(
+            m.preview
+                .as_ref()
+                .and_then(|p| p.target_novel.thumbnail_url.as_deref()),
+        );
+        let matches: Vec<_> =
+            super::migrate::candidates(m, picked, (&book.source_id, &book.novel_url)).collect();
+        urls.extend(
+            matches[super::migrate::result_range(page, matches.len())]
+                .iter()
+                .filter_map(|(_, n)| n.thumbnail_url.as_deref()),
+        );
+    }
+    urls
+}
+
+pub(super) fn refresh_covers(s: &mut State, model: &ReaderState, book: &SavedBook) {
+    let picked = s.migrate.picked.clone();
+    let urls = active_covers(model, book, &picked, s.migrate.result_page);
+    s.book_detail
+        .covers
+        .slots
+        .retain(|url, _| urls.contains(url.as_str()));
+    for url in urls {
+        request_cover(s, url);
+    }
 }
 
 /// Called after every state push: reset per-book state, fetch the cover, ask for a first chapter list.
@@ -369,14 +388,7 @@ pub fn on_state(s: &mut State, model: &ReaderState) {
     if s.book_detail.scope != id {
         s.book_detail.reset(id.clone());
     }
-    let urls = active_covers(model, book);
-    s.book_detail
-        .covers
-        .slots
-        .retain(|url, _| urls.contains(url.as_str()));
-    for url in urls {
-        request_cover(s, url);
-    }
+    refresh_covers(s, model, book);
     if model.view == grimoire_core::ViewName::Book {
         let facts = Facts::new(s, model, book);
         if let Some(list) = facts.list_empty
@@ -3548,22 +3560,24 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
             layer,
             cancel,
         ),
-        Some(BookDialog::DeleteCloud(..)) => confirm(
-            theme,
-            "bd-delete-cloud",
-            i.t("bookLocker.deleteTitle"),
-            i.t(if f.remote {
-                "bookLocker.deleteRemote"
-            } else {
-                "bookLocker.deleteText"
-            }),
-            i.t("bookLocker.delete"),
-            true,
-            dismiss_dialog,
-            accept_delete_cloud,
-            layer,
-            cancel,
-        ),
+        Some(BookDialog::DeleteCloud(book, _)) if format!("{}:{}", book.0, book.1) == id => {
+            confirm(
+                theme,
+                "bd-delete-cloud",
+                i.t("bookLocker.deleteTitle"),
+                i.t(if f.file.is_some_and(|file| file.local) {
+                    "bookLocker.deleteText"
+                } else {
+                    "bookLocker.deleteRemote"
+                }),
+                i.t("bookLocker.delete"),
+                true,
+                dismiss_dialog,
+                accept_delete_cloud,
+                layer,
+                cancel,
+            )
+        }
         Some(BookDialog::DeleteChapters(urls)) => confirm(
             theme,
             "bd-delete-chapters",
@@ -4039,6 +4053,7 @@ mod tests {
         let m = model.migration.get_or_insert_default();
         for id in 0..100 {
             m.results.push(grimoire_core::MigrationResult {
+                source_id: format!("source-{id}"),
                 novels: vec![grimoire_core::Novel {
                     thumbnail_url: Some(format!("cover-{id}")),
                     ..Default::default()
@@ -4047,8 +4062,16 @@ mod tests {
             });
         }
         let book = model.book.as_ref().unwrap();
-        let active = active_covers(&model, book);
-        assert_eq!(active.len(), MAX_DETAIL_COVERS);
+        let active = active_covers(&model, book, &[], 0);
+        assert_eq!(active.len(), MAX_DETAIL_COVERS - 1);
+        assert!(!active.contains("cover-99"));
+        let last = active_covers(&model, book, &[], 4);
+        assert!(last.contains("cover-99"));
+        assert!(!last.contains("cover-0"));
+        let picked = ["source-99".to_string()];
+        let filtered = active_covers(&model, book, &picked, 0);
+        assert!(filtered.contains("cover-99"));
+        assert!(!filtered.contains("cover-0"));
         let url = book.novel.thumbnail_url.as_deref().unwrap();
         assert!(active.contains(url));
         s.book_detail
@@ -4252,11 +4275,18 @@ mod tests {
             (include_str!("book_detail.rs"), "bookLocker.deleteRemote"),
             (include_str!("migrate.rs"), "migrate.failure.FAILED"),
         ] {
-            let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
-            let scanned: std::collections::BTreeSet<_> = literal
-                .captures_iter(production)
-                .map(|c| c[1].to_owned())
-                .collect();
+            let scan = |source: &str| {
+                source
+                    .lines()
+                    .take_while(|line| line.trim() != "mod tests {")
+                    .flat_map(|line| literal.captures_iter(line))
+                    .map(|c| c[1].to_owned())
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            let scanned = scan(source);
+            let lf = source.replace("\r\n", "\n");
+            assert_eq!(scan(&lf), scan(&lf.replace('\n', "\r\n")));
+            assert!(!scanned.contains("migrate.rs"));
             assert!(scanned.contains(sentinel), "{sentinel} not collected");
             keys.extend(scanned);
         }

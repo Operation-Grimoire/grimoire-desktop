@@ -473,11 +473,7 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
     }
     if h.menu {
         let enabled = !m.history_recording;
-        let label = if i.locale() == "en" {
-            "Record browsing history".into()
-        } else {
-            i.t("history.record")
-        };
+        let label = i.t("history.record");
         page = page.child(
             menu(c, "history-more", |s| s.history.menu = false)
                 .child(
@@ -569,6 +565,17 @@ pub(super) mod tests {
                 })
                 .collect(),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn recording_switch_describes_all_history() {
+        for locale in ["ar", "en"] {
+            let mut s = scene(sample(), locale);
+            s.history.menu = true;
+            let label = s.i18n.t("history.record");
+            let nodes = capture(&format!("history-menu-{locale}"), s, 1280, true);
+            assert!(nodes.iter().any(|n| n["text"] == label));
         }
     }
 

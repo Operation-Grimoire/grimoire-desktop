@@ -1099,7 +1099,7 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
             use settings::UpdateCheck;
             let d = ModalDialog::new("updates", i.t("settings.appUpdates"));
             match result {
-                UpdateCheck::Downloading => d.child(paragraph(i.t("appUpdate.downloading"))),
+                UpdateCheck::Downloading(_) => d.child(paragraph(i.t("appUpdate.downloading"))),
                 UpdateCheck::Checking(_) => d.child(paragraph(i.t("settings.checkingUpdates"))),
                 UpdateCheck::Failed => d.child(paragraph(i.t("errors.actionFailed"))),
                 UpdateCheck::Current(channel) => d.child(paragraph(
