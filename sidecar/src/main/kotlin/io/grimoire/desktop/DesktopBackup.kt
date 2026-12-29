@@ -17,6 +17,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.sql.Connection
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.GZIPInputStream
@@ -295,14 +296,46 @@ internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?
     val decoded by lazy { if (byNumber) emptyMap() else urls.associateBy { ImportedBookIdentity.decoded(book.key.url, it) } }
     fun chapter(url: String): String? = if (!byNumber) url.takeIf { it in known } ?: decoded[url]
         else numberedChapter(url)?.let { numbering?.getOrNull(it - 1) }?.takeIf { it in known }
+    return mapChapters(::chapter)
+}
+
+/**
+ * A source EPUB numbers chapters by position. As for a synced mark, a title from another
+ * edition at that position is no evidence about the chapter here. Keep its reading beside
+ * the list so a later file can find it by title. A backup never extends the file's list.
+ */
+internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook): BackupNovel {
+    val sources = SourceChapters(JdbcSyncSql(db))
+    if (!sources.hasNovel(key)) return this
+    val listed = book.chapters.associateBy { it.url }
+    val targets = mutableMapOf<String, String>()
+    for (chapter in chapters) {
+        val url = chapter.url
+        val here = listed[url]
+        if (here != null && sources.has(key, url) && !sources.isOfAnother(key, url, here.name, chapter.name, null)) {
+            targets[url] = url
+        } else if (url in readChapters || url in incognitoRead || url in progress) {
+            // Restoring the same backup twice must not leave two candidates for a later edition.
+            val aside = absentBackupAddress(url, chapter.name)
+            db.execute(
+                "INSERT OR IGNORE INTO source_chapter_identities (source_id, novel_url, chapter_url, titles, listed) VALUES (?, ?, ?, ?, 0)",
+                key.sourceId, key.url, aside, joinTitles(listOf(chapter.name)),
+            )
+            targets[url] = aside
+        }
+    }
+    return mapChapters(targets::get).copy(chapters = emptyList(), resumeChapterUrl = resumeChapterUrl?.takeIf { targets[it] == it })
+}
+
+private fun BackupNovel.mapChapters(chapter: (String) -> String?): BackupNovel {
     return copy(
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
-        readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),
-        incognitoRead = incognitoRead.mapNotNullTo(LinkedHashSet(), ::chapter),
+        readChapters = readChapters.mapNotNullTo(LinkedHashSet(), chapter),
+        incognitoRead = incognitoRead.mapNotNullTo(LinkedHashSet(), chapter),
         privateMarks = privateMarks.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         firstReadAt = firstReadAt.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         progress = progress.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
-        resumeChapterUrl = resumeChapterUrl?.let(::chapter),
+        resumeChapterUrl = resumeChapterUrl?.let(chapter),
     )
 }
 

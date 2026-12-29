@@ -21,6 +21,8 @@ private const val ABSENT = "absent:"
 /** The address of a chapter that the file here does not have. No device shares it, and it is never sent. */
 internal fun absentChapterAddress(): String = ABSENT + UUID.randomUUID()
 
+internal fun absentBackupAddress(url: String, title: String): String = ABSENT + "backup:" + sha256Hex("${url.length}:$url$title")
+
 internal fun isAbsentChapter(url: String): Boolean = url.startsWith(ABSENT)
 
 /** The address of a chapter as sync may know it, or null when only this computer knows the chapter. */

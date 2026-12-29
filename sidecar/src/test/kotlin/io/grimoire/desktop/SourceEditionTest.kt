@@ -142,6 +142,76 @@ class SourceEditionTest {
         return checkNotNull(keepSourceEpub(key, file, "Treasure Island", now, account))
     }
 
+    @Test fun backupMarksAtReusedAndMissingAddressesStayBesideTheFileUntilTheirChaptersReturn() {
+        val library = library()
+        val titles = names("Alpha", "Beta", "Gamma", "Delta")
+        val original = library.store(titles)
+        val file = temp.newFile().toPath()
+        val backup = original.copy(
+            readChapters = setOf("/n/1/0", "/n/1/1", "/n/1/3"),
+            firstReadAt = mapOf("/n/1/1" to 9L),
+            incognitoRead = setOf("/n/1/3"),
+            lastReadAt = 10L,
+            resumeChapterUrl = "/n/1/2",
+            portableProgress = mapOf("/n/1/2" to PortableChapterProgress(0.4, 1, 0)),
+        )
+        writeBackup(file, listOf(backup), emptyList(), emptyList(), "1", 11L)
+        val contents = readBackup(file)
+        library.store(names("Alpha", "Other", "Another"), 12L)
+        assertEquals(3, library.restoreBackup(contents, 13L).marked)
+        assertEquals(0, library.restoreBackup(contents, 14L).marked)
+        val here = checkNotNull(library.book(key))
+        assertEquals(listOf("Alpha", "Other", "Another"), here.chapters.map { it.name })
+        assertEquals(setOf("/n/1/0"), here.readChapters)
+        assertNull(here.resumeChapterUrl)
+        assertNull(here.position)
+        assertEquals(setOf("/n/1/0"), here.portableProgress.keys.filterNot(::isAbsentChapter).toSet())
+        assertEquals(1.0, here.portableProgress.getValue("/n/1/0").fraction, 0.001)
+        assertEquals(3, library.extensionRead { db ->
+            db.query("SELECT chapter_url FROM source_chapter_identities WHERE listed=0") { it.getString(1) }
+        }.count(::isAbsentChapter))
+
+        val returned = library.store(titles, 15L)
+        assertEquals(backup.readChapters, returned.readChapters)
+        assertEquals(9L, returned.firstReadAt["/n/1/1"])
+        assertEquals(backup.incognitoRead, returned.incognitoRead)
+        assertEquals(0.4, returned.portableProgress.getValue("/n/1/2").fraction, 0.001)
+    }
+
+    @Test fun progressFromAnotherEditionDoesNotStartTheBookOrSendAPlace() {
+        val library = library()
+        val original = library.store(names("Alpha"))
+        val file = temp.newFile().toPath()
+        val backup = original.copy(
+            lastReadAt = 1L,
+            resumeChapterUrl = "/n/1/0",
+            portableProgress = mapOf("/n/1/0" to PortableChapterProgress(0.6, 1, 0)),
+        )
+        writeBackup(file, listOf(backup), emptyList(), emptyList(), "1", 2L)
+        library.store(names("Other"), 3L)
+        val sync = Sync(library)
+        sync.queue()
+        library.restoreBackup(readBackup(file), 4L)
+        val here = checkNotNull(library.book(key))
+        assertFalse(here.isStarted())
+        assertNull(here.resumeChapterUrl)
+        assertTrue(isAbsentChapter(here.portableProgress.keys.single()))
+        sync.queue()
+        assertTrue(sync.states().none { it.progress != null })
+    }
+
+    @Test fun backupRecognizesAnEarlierTitleAtTheSameAddress() {
+        val library = library()
+        val original = library.store(names("Alpha"))
+        val file = temp.newFile().toPath()
+        writeBackup(file, listOf(original.copy(readChapters = setOf("/n/1/0"))), emptyList(), emptyList(), "1", 2L)
+        library.store(listOf(names("Alpha").single().copy(title = "New title")), 3L)
+        library.restoreBackup(readBackup(file), 4L)
+        val here = checkNotNull(library.book(key))
+        assertEquals("New title", here.chapters.single().name)
+        assertEquals(setOf("/n/1/0"), here.readChapters)
+    }
+
     @Test fun aChapterThatMovedTakesWhatWasReadAlong() {
         val library = library()
         library.store(names("Alpha", "Beta", "Gamma"))

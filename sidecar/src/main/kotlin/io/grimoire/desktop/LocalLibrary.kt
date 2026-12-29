@@ -209,7 +209,7 @@ internal fun SavedBook.continueChapter(): Chapter? {
 internal fun SavedBook.isStarted(): Boolean =
     readChapters.isNotEmpty() || ((position != null || resumeChapterUrl != null) &&
         (markedUnreadAt ?: unreadResetAt ?: 0L) <= (resumeOpenedAt ?: lastReadAt)) ||
-        portableProgress.any { (url, p) -> effectivePlace(url in readChapters, p.fraction) > 0.0 }
+        portableProgress.any { (url, p) -> !isAbsentChapter(url) && effectivePlace(url in readChapters, p.fraction) > 0.0 }
 
 /** Desktop facade; SQL owns committed state, pending positions stay off the UI's disk path. */
 class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, checkpoint: (StorageCheckpoint) -> Unit) : Closeable {
@@ -267,7 +267,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 }
             } else null
             val reset = unread != null && unread > (it.resumeOpenedAt ?: it.lastReadAt) &&
-                it.portableProgress.values.none { progress -> effectivePlace(false, progress.fraction) > 0.0 }
+                it.portableProgress.none { (url, progress) -> !isAbsentChapter(url) && effectivePlace(false, progress.fraction) > 0.0 }
             it.copy(position = pendingPositions[key] ?: it.position.takeUnless { reset }, readChapters = readChapters,
                 sourceOriginal = downloaded.isNotEmpty() && key.sourceId != 0L && sourceOriginal(key) != null,
                 markedUnreadAt = listOfNotNull(unread, it.unreadResetAt).maxOrNull(),
@@ -1512,8 +1512,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val restored = contents.novels.filter { it.key.sourceId != ANDROID_LOCAL_SOURCE_ID || book(it.key) != null }
             for (backup in restored) {
                 val old = book(backup.key)
-                val entry = if (backup.key.sourceId != ANDROID_LOCAL_SOURCE_ID) backup else {
-                    backup.onImportedBook(checkNotNull(old), numberings[backup.key])
+                val entry = when {
+                    backup.key.sourceId == ANDROID_LOCAL_SOURCE_ID -> backup.onImportedBook(checkNotNull(old), numberings[backup.key])
+                    old != null -> backup.onSourceBook(db, old)
+                    else -> backup
                 }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
@@ -1521,7 +1523,10 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     val key = ChapterKey(entry.key, url)
                     val incognito = url !in entry.readChapters
                     val mark = db.incognitoReadMark(key)
-                    val record = stateRecord(key)?.behind(mark)
+                    val existing = stateRecord(key)
+                    // Unlisted marks are deliberately absent from SavedBook.readChapters.
+                    if (isAbsentChapter(url) && existing?.value?.status == ReadStatus.READ && (mark == null || incognito)) continue
+                    val record = existing?.behind(mark)
                         ?: ReadingStateRecord(UUID.randomUUID().toString(), 0, ReadingCompletionState(key, ReadStatus.UNKNOWN, null))
                     val binding = ReadingStateBinding(key, owner, record.incarnation, record.intentRevision)
                     val atMillis = entry.firstReadAt[url] ?: entry.lastReadAt.takeIf { it > 0 } ?: now
@@ -1587,7 +1592,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
      */
     @Synchronized internal fun importBackupNovel(entry: BackupNovel, categoryId: Long?, now: Long): SavedBook {
         write(invalidatesPositionEligibility = true) {
-            mergeBackupNovel(entry, categoryId, now, book(entry.key))
+            val old = book(entry.key)
+            mergeBackupNovel(if (old == null) entry else entry.onSourceBook(db, old), categoryId, now, old)
         }
         return book(entry.key)!!
     }
