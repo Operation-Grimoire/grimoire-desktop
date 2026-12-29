@@ -44,9 +44,11 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
         val installed = manager.installed().mapTo(HashSet()) { it.pkg }
         sync.model.sessionPackage?.let(installed::add)
         val records = SyncRecords(sql)
-        fun dismissed(kind: String) = sql.query("SELECT id FROM local_extension_dismissals WHERE kind=?", listOf(kind)) { it.text(0)!! }.toSet()
+        fun suppressed(kind: String) = sql.query(
+            "SELECT id FROM local_extension_dismissals WHERE kind IN (?,?)", listOf(kind, "dismissed:$kind"),
+        ) { it.text(0)!! }.toSet()
         val offers = ExtensionSyncReconciler.plan(ExtensionPlatform.DESKTOP, true, access.hideOffers,
-            records.repos(), records.sources(), aliases, installed, dismissed("repo"), dismissed("source"),
+            records.repos(), records.sources(), aliases, installed, suppressed("repo"), suppressed("source"),
             sql.query("SELECT repo_id FROM extension_sibling_probes") { it.text(0)!! }.toSet(), catalogs)
         return Plan(state.account, sync.version, access, offers, local)
     }
@@ -83,7 +85,7 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
                 JSONObject().put("pkg", source.packageName).put("name", entry?.name ?: source.displayLabel())
                     .put("lang", entry?.lang ?: source.lang.orEmpty()).put("version", entry?.versionName ?: JSONObject.NULL)
                     .put("adult", entry?.let { isAdultRating(it.adultContent) } ?: false)
-                    .put("iconUrl", JSONObject.NULL)
+                    .put("iconUrl", entry?.iconUrl ?: JSONObject.NULL)
             }
             rows.put(JSONObject().put("repoId", row.repoId).put("token", offer.token).put("name", row.displayLabel())
                 .put("official", direct?.isOfficial == true).put("alreadyEnrolled", direct != null)
@@ -96,9 +98,14 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
                 .put("unavailableCount", row.extensions.size - items.size))
         }
         handles = next
-        val hidden = JdbcSyncSql(db).query("SELECT COUNT(*) FROM local_extension_dismissals") { it.long(0)!! }.single()
-        if (next.isEmpty() && hidden == 0L && !plan.offers.showUnavailableNote) null else JSONObject().put("hiddenCount", hidden).put("restoreToken", plan.generation.toString()).put("offers", rows).put("unavailableOnDesktopCount",
-            if (plan.offers.showUnavailableNote) 1 else 0)
+        val dismissed = JdbcSyncSql(db).query("SELECT COUNT(*) FROM local_extension_dismissals WHERE kind LIKE 'dismissed:%'") {
+            it.long(0)!!
+        }.single()
+        // The shared planner's showUnavailableNote requires another row. Desktop also shows the note on its own.
+        val unavailable = plan.offers.showUnavailableNote || plan.offers.unavailableExtensions.isNotEmpty()
+        if (next.isEmpty() && dismissed == 0L && !unavailable) null else JSONObject()
+            .put("hiddenCount", dismissed).put("restoreToken", plan.generation.toString()).put("offers", rows)
+            .put("unavailableOnDesktopCount", if (unavailable) 1 else 0)
     }
 
     private fun current(token: String): Offer = library.extensionRead {
@@ -149,7 +156,7 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
     fun restore(token: String) {
         library.extensionWrite { db ->
             check(token == sync.version.toString() && plan(JdbcSyncSql(db)) != null)
-            db.execute("DELETE FROM local_extension_dismissals")
+            db.execute("DELETE FROM local_extension_dismissals WHERE kind LIKE 'dismissed:%'")
         }
         sync.changed(true)
     }

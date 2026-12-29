@@ -11,7 +11,7 @@ import { ModalDialog } from "./ModalDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "./SettingRow";
 
-export function CloudAccountSection({ account, offline }: { account: CloudAccount; offline: boolean }) {
+export function CloudAccountSection({ account, offline, offersLocked }: { account: CloudAccount; offline: boolean; offersLocked: boolean }) {
   const { t } = useI18n();
   const [busy, setBusy] = useState(false);
   const [dismissed, setDismissed] = useState<string>();
@@ -125,7 +125,12 @@ export function CloudAccountSection({ account, offline }: { account: CloudAccoun
           {account.extensionSyncAvailable && account.syncExtensionsEnabled !== undefined && (
             <SwitchRow
               title={t("extSync.title")}
-              subtitle={t("extSync.privacy")}
+              subtitle={
+                <>
+                  {t("extSync.privacy")}
+                  {offersLocked && <span className="mt-0.5 block">{t("extSync.locked")}</span>}
+                </>
+              }
               checked={account.syncExtensionsEnabled}
               disabled={busy || !!account.extensionSyncUpgradePrompt}
               onChange={(enabled) => void act("setSyncExtensionsEnabled", { enabled })}

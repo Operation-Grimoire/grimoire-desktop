@@ -123,6 +123,9 @@ export function ExtensionSyncOffersCard({
               key={offer.repoId}
               className="flex min-h-12 flex-wrap items-center gap-2 rounded-control px-2 py-1.5 transition-colors hover:bg-highlight"
             >
+              {offer.alreadyEnrolled && offer.extensions.length === 1 && (
+                <SourceIcon name={offer.extensions[0].name} src={coverUrl(coverBaseUrl, offer.extensions[0].iconUrl)} size="md" />
+              )}
               <div className="min-w-0 flex-1 basis-36">
                 <div className="truncate text-body font-medium text-foreground">
                   {offer.alreadyEnrolled ? <Origin offer={offer} /> : <bdi>{offer.name}</bdi>}
@@ -167,7 +170,7 @@ export function ExtensionSyncOffersCard({
 
       {sync.hiddenCount > 0 && (
         <div className="mt-2 flex items-center justify-between gap-3 border-t border-border pt-2 text-meta text-muted-foreground">
-          <span>{t("extSync.hidden")} ({sync.hiddenCount})</span>
+          <span>{t("extSync.dismissed")} ({sync.hiddenCount})</span>
           <Button size="sm" variant="ghost" disabled={busy} onClick={onRestore}>{t("controls.restore")}</Button>
         </div>
       )}

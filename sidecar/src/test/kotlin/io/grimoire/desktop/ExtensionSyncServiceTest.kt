@@ -34,7 +34,8 @@ class ExtensionSyncServiceTest {
     }
     private fun catalog(id: String = repo) = JSONObject().put("format", 1).put("repository", id)
         .put("sequence", 1).put("libraries", JSONArray()).put("extensions", JSONArray().put(JSONObject()
-            .put("pkg", pkg).put("name", "Config Fixture").put("lang", "en").put("sourceClass", "$pkg.ConfigSource")
+            .put("pkg", pkg).put("iconUrl", "https://catalog.example.org/icon.png")
+            .put("name", "Config Fixture").put("lang", "en").put("sourceClass", "$pkg.ConfigSource")
             .put("versionCode", 1).put("versionName", "1.0").put("sourceVersionCode", 1).put("coreApi", "1.6")
             .put("hostLibraries", JSONArray()).put("file", "source.jar").put("sha256", sha256(jar)).put("size", jar.size)))
         .toString().toByteArray()
@@ -159,6 +160,7 @@ class ExtensionSyncServiceTest {
                 d.start()
                 d.exec("UPDATE extension_repositories SET catalog=? WHERE builtin=1", catalog(OFFICIAL_REPOSITORY.repository))
                 assertTrue(d.offer().getBoolean("official"))
+                assertEquals("https://catalog.example.org/icon.png", d.offer().getJSONArray("extensions").getJSONObject(0).getString("iconUrl"))
                 d.ext.offers.dismiss(d.token())
                 d.sync()
                 assertFalse(d.offer().getBoolean("official"))
@@ -169,6 +171,54 @@ class ExtensionSyncServiceTest {
                 b.sync()
                 assertEquals(pkg, b.manager.installed().single().pkg)
             }
+        } }
+    }
+
+    @Test fun removingAnExtensionSuppressesItEvenWhenExplicitDismissalsAreRestored() = live { service ->
+        Device(service).use { a -> Device(service).use { b ->
+            a.start()
+            b.start()
+            a.add()
+            a.manager.install(repo, pkg).close()
+            a.sync()
+            b.add()
+            b.sync()
+            b.ext.offers.accept(b.token(), setOf(pkg)).single().close()
+            b.manager.remove(pkg)
+            // The other device still offers this package. Removing it here must be enough.
+            assertNull(b.ext.offers.json())
+            b.manager.removeRepository(repo)
+            assertNull(b.ext.offers.json())
+            b.library.extensionWrite { JdbcSyncSql(it).dismiss("source", "another") }
+            val dismissed = checkNotNull(b.ext.offers.json())
+            assertEquals(1, dismissed.getInt("hiddenCount"))
+            b.ext.offers.restore(dismissed.getString("restoreToken"))
+            assertNull(b.ext.offers.json())
+            b.add()
+            assertNull(b.ext.offers.json())
+        } }
+    }
+
+    @Test fun unavailableExtensionAloneShowsANoteOnlyWhileUnlockedAndEnabled() = live { service ->
+        Device(service).use { a -> Device(service).use { b ->
+            a.start()
+            b.start()
+            a.add()
+            a.manager.install(repo, pkg).close()
+            a.sync()
+            b.add()
+            b.sync()
+            val empty = JSONObject(String(catalog())).put("extensions", JSONArray()).toString().toByteArray()
+            b.exec("UPDATE extension_repositories SET catalog=? WHERE repository=?", empty, repo)
+            val note = checkNotNull(b.ext.offers.json())
+            assertEquals(0, note.getJSONArray("offers").length())
+            assertEquals(0, note.getInt("hiddenCount"))
+            assertEquals(1, note.getInt("unavailableOnDesktopCount"))
+            b.library.storeLegacyHiddenShelfPin("135790")
+            assertNull(b.ext.offers.json())
+            b.exec("DELETE FROM settings WHERE name=?", HiddenShelfLock.PIN)
+            b.desktop.setExtensions(false, false)
+            assertNull(b.ext.offers.json())
         } }
     }
 
