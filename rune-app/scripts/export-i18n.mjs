@@ -1,0 +1,26 @@
+// Node 22.18+ loads the same TypeScript modules as the desktop catalog tests.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { en } from "../../src/i18n/en.ts";
+import { LOCALES } from "../../src/i18n/locales.ts";
+import { placeholdersOf } from "../../src/i18n/format.ts";
+
+const destination = new URL("../crates/grimoire-i18n/locales/", import.meta.url);
+mkdirSync(destination, { recursive: true });
+const keys = Object.keys(en);
+for (const { code, htmlLang } of LOCALES) {
+  const name = htmlLang === "pt-BR" ? "pt" : htmlLang;
+  const source = new URL(`../../src/i18n/locales/${code}.json`, import.meta.url);
+  const catalog = code === "en" ? en : JSON.parse(readFileSync(source, "utf8"));
+  if (Object.keys(catalog).length !== keys.length) throw Error(`Unexpected key count in ${code}`);
+  const entries = keys.map(key => {
+    const text = catalog[key];
+    const forms = typeof text === "string" ? [text] : Object.values(text ?? {});
+    if (!forms.length || forms.some(t => !t.trim()) ||
+        placeholdersOf(en[key]).join() !== placeholdersOf(text).join()) {
+      throw Error(`Missing text or changed placeholders in ${code} ${key}`);
+    }
+    return [key, text];
+  });
+  writeFileSync(new URL(`${name}.json`, destination), JSON.stringify(Object.fromEntries(entries), null, 2) + "\n");
+}
+console.log(`Exported ${keys.length} keys in each of ${LOCALES.length} locales`);

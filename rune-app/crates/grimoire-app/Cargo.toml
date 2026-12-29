@@ -1,0 +1,15 @@
+[package]
+name = "grimoire-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+grimoire-core.workspace = true
+grimoire-i18n.workspace = true
+grimoire-theme.workspace = true
+rune.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
