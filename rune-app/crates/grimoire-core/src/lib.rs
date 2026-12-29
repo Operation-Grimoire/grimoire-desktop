@@ -7,7 +7,7 @@ pub mod sidecar;
 
 pub use covers::CoverCache;
 pub use dto::*;
-pub use rpc::{Command, Rpc};
+pub use rpc::{Command, NovelRef, Rpc};
 pub use sidecar::{SidecarManager, StartupPhase, StartupState};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -3,6 +3,9 @@ use grimoire_core::{DesktopAppearance, ThemeMode};
 use grimoire_theme::{BODY, Theme, components::*, icons, space};
 use rune::{Cx, El, ScrollSpec, col, el, icon, row, text};
 
+pub mod book_detail;
+pub mod migrate;
+
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let appearance = s
         .startup
@@ -184,7 +187,8 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
             "tours.welcome.settings.body",
             &icons::SETTINGS,
         ),
-        Route::BookDetail(_) | Route::Reader { .. } => {
+        Route::BookDetail(_) => return book_detail::view(s, model, theme),
+        Route::Reader { .. } => {
             let title = model
                 .book
                 .as_ref()

@@ -1,0 +1,4025 @@
+//! One novel's page: hero and actions, the Book Locker line, chapters, and the dialogs that
+//! belong to this book. The engine model stays immutable; everything here is transient view state.
+use crate::State;
+use grimoire_core::{
+    BookFileProblem, BookLockerFile, BookLockerFileTransfer, BookLockerState, BrowseSource,
+    Chapter, ChapterQueueStatus, ChapterSort, CloudAccountState, CloudPause, Command,
+    ExtensionStatus, NovelOverrides, NovelRef, NuMatchStatus, ReaderState, Route, SavedBook,
+    SyncStatus,
+};
+use grimoire_theme::{
+    BODY, Colors, DISPLAY, META, TITLE, Theme,
+    components::{ActionButton, InlineAlert, ModalDialog, ShellAction},
+    icons, radius, space,
+};
+use rune::{
+    Direction, El, Icon, Pixels, ScrollSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, icon,
+    row, text,
+};
+use rune_headless::Button;
+use rune_kit::{Menu, MenuItem, Placement, Popover, root};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+const CHAPTER_ROW: f32 = 44.;
+const GENRE_LIMIT: usize = 8;
+const STATUSES: [(&str, &str); 5] = [
+    ("ONGOING", "status.ongoing"),
+    ("COMPLETED", "status.completed"),
+    ("ON_HIATUS", "status.onHiatus"),
+    ("CANCELLED", "status.cancelled"),
+    ("UNKNOWN", "status.unknown"),
+];
+
+macro_rules! outline {
+    ($name:ident, $path:literal) => {
+        pub static $name: Icon = Icon {
+            name: stringify!($name),
+            view: 24.,
+            body: concat!(
+                r#"<path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d=""#,
+                $path,
+                r#""/>"#
+            ),
+        };
+    };
+}
+macro_rules! solid {
+    ($name:ident, $path:literal) => {
+        pub static $name: Icon = Icon {
+            name: stringify!($name),
+            view: 24.,
+            body: concat!(r#"<path fill="currentColor" d=""#, $path, r#""/>"#),
+        };
+    };
+}
+outline!(ARROW_LEFT, "M19 12H5m6-6-6 6 6 6");
+outline!(CHEVRON_DOWN, "m6 9 6 6 6-6");
+outline!(CHEVRON_RIGHT, "m9 6 6 6-6 6");
+outline!(CHECK, "m5 12.5 4.5 4.5L19 7");
+outline!(CLOSE, "M6 6l12 12M18 6 6 18");
+outline!(
+    CLOUD,
+    "M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.6 4.2 4.2 0 0 1 17.5 18Z"
+);
+outline!(MONITOR, "M3 5h18v11H3ZM8 20h8m-4-4v4");
+outline!(LOCK, "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v9H5Z");
+outline!(BELL, "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4ZM10 21h4");
+outline!(
+    STAR,
+    "m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"
+);
+solid!(
+    STAR_FILLED,
+    "m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"
+);
+solid!(
+    MORE,
+    "M7 12a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 1 1 3.2 0M13.6 12a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 1 1 3.2 0M20.2 12a1.6 1.6 0 1 1-3.2 0 1.6 1.6 0 1 1 3.2 0"
+);
+
+// ---------------------------------------------------------------- transient state
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Filter {
+    All,
+    Unread,
+    Downloaded,
+    Locked,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BookMenu {
+    Overflow,
+    Library,
+    Bulk,
+    Sort,
+}
+
+/// What the Book Locker holds of the file whose last copy is deleted, as the engine looked just before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalDeletion {
+    /// `same`, `only`, `other`, `unknown`, or `local` when nobody looked (signed out).
+    pub kind: String,
+    pub sha256: Option<String>,
+    pub size: Option<i64>,
+    /// The book it was for: an answer is no answer for another book.
+    pub book: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BookDialog {
+    DeleteLocal(LocalDeletion),
+    DeleteCloud(String),
+    DeleteChapters(Vec<String>),
+    RemoveImported,
+    Edit,
+    Reset,
+    Share,
+}
+
+pub struct EditForm {
+    title: TextEdit,
+    author: TextEdit,
+    genres: TextEdit,
+    description: TextEdit,
+    cover: TextEdit,
+    status: String,
+}
+
+pub enum Cover {
+    Loading,
+    Ready(Pixels),
+    Failed,
+}
+
+/// Decoded covers by their original URL. Requests go through the engine's loopback proxy only.
+#[derive(Default)]
+pub struct CoverStore {
+    slots: HashMap<String, Cover>,
+}
+impl CoverStore {
+    pub fn pixels(&self, url: Option<&str>) -> Option<&Pixels> {
+        match self.slots.get(url?) {
+            Some(Cover::Ready(p)) => Some(p),
+            _ => None,
+        }
+    }
+    pub fn put(&mut self, url: &str, pixels: Pixels) {
+        self.slots.insert(url.to_owned(), Cover::Ready(pixels));
+    }
+}
+
+/// Ask for `url` once per engine generation. A failure is final until the generation changes.
+pub fn request_cover(s: &mut State, url: &str) {
+    if url.is_empty() || url.starts_with("data:") || s.book_detail.covers.slots.contains_key(url) {
+        return;
+    }
+    let Some(cache) = s.covers.clone() else {
+        return;
+    };
+    if s.engine.is_none() {
+        return;
+    }
+    s.book_detail
+        .covers
+        .slots
+        .insert(url.to_owned(), Cover::Loading);
+    let raw = url.to_owned();
+    let key = raw.clone();
+    s.background(
+        async move {
+            let bytes = cache.get(&raw).await?;
+            rune::decode_rgba_scaled(bytes, 720, rune::ImageLimits::new())
+                .await
+                .map_err(|e| e.to_string())
+        },
+        move |s, result| {
+            let slot = match result {
+                Ok((w, h, rgba)) => Cover::Ready(Pixels::from_rgba(w, h, rgba)),
+                Err(_) => Cover::Failed,
+            };
+            s.book_detail.covers.slots.insert(key, slot);
+        },
+    );
+}
+
+struct Display {
+    order: Rc<Vec<u32>>,
+    numbers: Rc<Vec<Option<f64>>>,
+}
+struct DisplayCache {
+    model: usize,
+    filter: Filter,
+    query: String,
+    sort: ChapterSort,
+    display: (Rc<Vec<u32>>, Rc<Vec<Option<f64>>>),
+}
+
+pub struct BookDetailUi {
+    scope: String,
+    /// Opt-in desktop setting; hidden until the owner of Settings turns it on.
+    pub show_novel_updates: bool,
+    /// Remembered across books, as the section is collapsed by default.
+    pub novel_updates_open: bool,
+    menu: Option<BookMenu>,
+    rating_open: bool,
+    jump_open: bool,
+    dialog: Option<BookDialog>,
+    filter: Filter,
+    query: TextEdit,
+    jump: TextEdit,
+    description_open: bool,
+    genres_open: bool,
+    lightbox: bool,
+    selecting: bool,
+    selected: HashSet<String>,
+    checking_copy: bool,
+    asked: Option<String>,
+    edit: EditForm,
+    pub covers: CoverStore,
+    cache: RefCell<Option<DisplayCache>>,
+}
+impl Default for BookDetailUi {
+    fn default() -> Self {
+        Self {
+            scope: String::new(),
+            show_novel_updates: false,
+            novel_updates_open: false,
+            menu: None,
+            rating_open: false,
+            jump_open: false,
+            dialog: None,
+            filter: Filter::All,
+            query: TextEdit::new(""),
+            jump: TextEdit::new(""),
+            description_open: false,
+            genres_open: false,
+            lightbox: false,
+            selecting: false,
+            selected: HashSet::new(),
+            checking_copy: false,
+            asked: None,
+            edit: EditForm {
+                title: TextEdit::new(""),
+                author: TextEdit::new(""),
+                genres: TextEdit::new(""),
+                description: TextEdit::new(""),
+                cover: TextEdit::new(""),
+                status: String::new(),
+            },
+            covers: CoverStore::default(),
+            cache: RefCell::new(None),
+        }
+    }
+}
+impl BookDetailUi {
+    /// Per-book state starts over when another book opens. Remembered toggles stay.
+    fn reset(&mut self, scope: String) {
+        let covers = std::mem::take(&mut self.covers);
+        *self = Self {
+            scope,
+            show_novel_updates: self.show_novel_updates,
+            novel_updates_open: self.novel_updates_open,
+            covers,
+            ..Self::default()
+        };
+    }
+    pub fn dialog(&self) -> Option<&BookDialog> {
+        self.dialog.as_ref()
+    }
+    pub fn migrate_open(&self) -> bool {
+        false
+    }
+    fn display(&self, model: &ReaderState) -> Option<Display> {
+        let book = model.book.as_ref()?;
+        let chapters = book.chapters.as_deref().unwrap_or_default();
+        let key = model as *const ReaderState as usize;
+        let q = self.query.text.trim().to_lowercase();
+        let mut cache = self.cache.borrow_mut();
+        let fresh = cache.as_ref().is_some_and(|c| {
+            c.model == key
+                && c.filter == self.filter
+                && c.query == q
+                && c.sort == book.chapter_sort_order
+        });
+        if !fresh {
+            let numbers = chapter_numbers(chapters);
+            let mut order: Vec<u32> = (0..chapters.len() as u32).collect();
+            match book.chapter_sort_order {
+                ChapterSort::NumberAsc => {}
+                ChapterSort::NumberDesc => order.reverse(),
+                ChapterSort::DateAsc => order.sort_by_key(|&i| chapters[i as usize].upload_date),
+                ChapterSort::DateDesc => {
+                    order.sort_by_key(|&i| std::cmp::Reverse(chapters[i as usize].upload_date))
+                }
+            }
+            order.retain(|&i| {
+                let c = &chapters[i as usize];
+                let keep = match self.filter {
+                    Filter::All => true,
+                    Filter::Unread => !c.read.unwrap_or(false) && !c.locked,
+                    Filter::Downloaded => c.downloaded.unwrap_or(false),
+                    Filter::Locked => c.locked,
+                };
+                keep && (q.is_empty() || matches_chapter(&c.name, numbers[i as usize], &q))
+            });
+            *cache = Some(DisplayCache {
+                model: key,
+                filter: self.filter,
+                query: q,
+                sort: book.chapter_sort_order,
+                display: (Rc::new(order), Rc::new(numbers)),
+            });
+        }
+        let (order, numbers) = cache.as_ref()?.display.clone();
+        Some(Display { order, numbers })
+    }
+}
+
+/// Called after every state push: reset per-book state, fetch the cover, ask for a first chapter list.
+pub fn on_state(s: &mut State, model: &ReaderState) {
+    s.book_detail.cache.get_mut().take();
+    let Some(book) = &model.book else {
+        return;
+    };
+    let id = book_id(book);
+    if s.book_detail.scope != id {
+        s.book_detail.reset(id.clone());
+    }
+    if let Some(url) = book.novel.thumbnail_url.clone() {
+        request_cover(s, &url);
+    }
+    if let Some(m) = &model.migration {
+        let urls: Vec<String> = m
+            .results
+            .iter()
+            .flat_map(|r| r.novels.iter().take(6))
+            .filter_map(|n| n.thumbnail_url.clone())
+            .chain(
+                m.preview
+                    .iter()
+                    .filter_map(|p| p.target_novel.thumbnail_url.clone()),
+            )
+            .collect();
+        for url in urls {
+            request_cover(s, &url);
+        }
+    }
+    if model.view == grimoire_core::ViewName::Book {
+        let facts = Facts::new(s, model, book);
+        if let Some(list) = facts.list_empty
+            && facts.ask_list
+        {
+            let marker = format!("{id}:{list:?}");
+            if s.book_detail.asked.as_deref() != Some(&marker) {
+                s.book_detail.asked = Some(marker);
+                s.send(Command::ListChapters {
+                    source_id: book.source_id.clone(),
+                    novel_url: book.novel_url.clone(),
+                    retry: false,
+                });
+            }
+        }
+    }
+}
+
+fn book_id(book: &SavedBook) -> String {
+    format!("{}:{}", book.source_id, book.novel_url)
+}
+
+// ---------------------------------------------------------------- pure book logic
+
+/// Chapter numbers in reading order: the source's own, else positions when it numbers nothing.
+pub fn chapter_numbers(chapters: &[Chapter]) -> Vec<Option<f64>> {
+    let numbered = chapters.iter().any(|c| c.chapter_number > 0.);
+    chapters
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            if !numbered {
+                Some(i as f64 + 1.)
+            } else if c.chapter_number >= 0. {
+                Some(c.chapter_number)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// `12`, `12.5`; numbers cross the bridge as 32-bit floats, so 12.1 arrives as 12.100000381.
+pub fn format_number(n: f64) -> String {
+    if (n - n.round()).abs() < 1e-3 {
+        format!("{}", n.round() as i64)
+    } else {
+        let s = format!("{n:.2}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+fn matches_chapter(name: &str, number: Option<f64>, query: &str) -> bool {
+    if name.to_lowercase().contains(query) {
+        return true;
+    }
+    let digits: String = query
+        .chars()
+        .map(|c| match c {
+            '٠'..='٩' => char::from_digit(c as u32 - 0x660, 10).unwrap_or(c),
+            c => c,
+        })
+        .collect();
+    number.is_some_and(|n| {
+        digits.starts_with(|c: char| c.is_ascii_digit())
+            && format!("{}", (n * 100.).round() / 100.).starts_with(&digits)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileStatus {
+    Uploading,
+    Downloading,
+    Deleting,
+    Failed {
+        problem: BookFileProblem,
+        upload: bool,
+        delete: bool,
+    },
+    CloudOnly,
+    Saved,
+    KeptLocal,
+    Waiting,
+    NotUploaded,
+    Missing,
+}
+
+pub fn file_status(locker: &BookLockerState, file: &BookLockerFile) -> FileStatus {
+    if let Some(t) = file.transfer {
+        return match t {
+            BookLockerFileTransfer::Uploading => FileStatus::Uploading,
+            BookLockerFileTransfer::Downloading => FileStatus::Downloading,
+            BookLockerFileTransfer::Deleting => FileStatus::Deleting,
+        };
+    }
+    if let Some(problem) = file.problem {
+        let delete = file.delete.unwrap_or(false);
+        return FileStatus::Failed {
+            problem,
+            upload: !delete && file.upload.unwrap_or(false),
+            delete,
+        };
+    }
+    if file.in_cloud {
+        return if file.local {
+            FileStatus::Saved
+        } else {
+            FileStatus::CloudOnly
+        };
+    }
+    if !file.local {
+        return FileStatus::Missing;
+    }
+    if file.can_upload == Some(false) && file.kept_local {
+        return FileStatus::KeptLocal;
+    }
+    if locker.enabled == Some(false) {
+        return FileStatus::NotUploaded;
+    }
+    if file.size.is_some_and(|n| n > locker.max_file_bytes) {
+        return FileStatus::Failed {
+            problem: BookFileProblem::TooLarge,
+            upload: true,
+            delete: false,
+        };
+    }
+    if file.kept_local {
+        FileStatus::KeptLocal
+    } else {
+        FileStatus::Waiting
+    }
+}
+
+pub fn problem_key(p: BookFileProblem) -> &'static str {
+    match p {
+        BookFileProblem::TooLarge => "bookLocker.tooLarge",
+        BookFileProblem::StorageFull => "bookLocker.full",
+        BookFileProblem::PlanEnded => "cloud.pausedTitle",
+        BookFileProblem::Blocked => "bookLocker.blocked",
+        BookFileProblem::Unavailable => "bookLocker.unavailable",
+        BookFileProblem::NotFound => "bookLocker.notFound",
+        BookFileProblem::Damaged => "bookLocker.damaged",
+        BookFileProblem::Unreadable => "bookLocker.unreadable",
+        BookFileProblem::Failed => "bookLocker.failed",
+    }
+}
+
+pub fn status_key(status: FileStatus) -> Option<&'static str> {
+    Some(match status {
+        FileStatus::Uploading => "bookLocker.uploading",
+        FileStatus::Downloading => "bookLocker.downloading",
+        FileStatus::Deleting => "bookLocker.deleting",
+        FileStatus::Failed { problem, .. } => problem_key(problem),
+        FileStatus::CloudOnly => "bookLocker.cloudOnly",
+        FileStatus::Saved => "bookLocker.saved",
+        FileStatus::KeptLocal => "bookLocker.keptLocal",
+        FileStatus::Waiting => "bookLocker.waiting",
+        FileStatus::NotUploaded => "bookLocker.notUploaded",
+        FileStatus::Missing => return None,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileAction {
+    Download,
+    UploadAgain,
+    Delete,
+}
+
+/// What a Book Locker line offers. A source book fetches its file through Continue and never gets a
+/// second Download action, even after a failure.
+pub fn file_action(
+    status: FileStatus,
+    file: &BookLockerFile,
+    source_book: bool,
+    limit: i64,
+) -> Option<FileAction> {
+    if source_book {
+        if file.in_cloud && !file.local {
+            return None;
+        }
+        if status == FileStatus::Saved {
+            return Some(FileAction::Delete);
+        }
+        if !file.in_cloud && (file.can_upload == Some(false) || limit == 0) {
+            return None;
+        }
+    }
+    match status {
+        FileStatus::CloudOnly => Some(FileAction::Download),
+        FileStatus::KeptLocal => Some(FileAction::UploadAgain),
+        FileStatus::Failed {
+            problem,
+            upload,
+            delete,
+        } => {
+            if matches!(
+                problem,
+                BookFileProblem::TooLarge
+                    | BookFileProblem::Blocked
+                    | BookFileProblem::Unreadable
+                    | BookFileProblem::PlanEnded
+            ) {
+                None
+            } else if !upload && file.in_cloud && !file.local {
+                Some(FileAction::Download)
+            } else if delete && file.in_cloud {
+                Some(FileAction::Delete)
+            } else if file.local {
+                Some(FileAction::UploadAgain)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Why sync is paused now: only when the account is signed in, online, and the service refused it.
+pub fn cloud_pause(cloud: &CloudAccountState, offline: bool) -> Option<CloudPause> {
+    if cloud.loading
+        || cloud.signing_in
+        || cloud.email.is_none()
+        || cloud.account_mismatch.is_some()
+        || offline
+        || cloud.sync_status != SyncStatus::Failed
+        || cloud.sync_error.as_deref() != Some("QUOTA_EXCEEDED")
+    {
+        return None;
+    }
+    cloud.sync_pause
+}
+
+/// A pause replaces a waiting upload's own line, or a refused upload's.
+pub fn file_pause(status: FileStatus, pause: Option<CloudPause>) -> Option<CloudPause> {
+    match status {
+        FileStatus::Failed {
+            problem: BookFileProblem::PlanEnded,
+            ..
+        } => Some(pause.unwrap_or(CloudPause::PlanEnded)),
+        FileStatus::Waiting => pause,
+        _ => None,
+    }
+}
+
+pub fn pause_keys(pause: CloudPause) -> (&'static str, Option<&'static str>) {
+    match pause {
+        CloudPause::PlanEnded => ("cloud.pausedTitle", Some("cloud.pausedBody")),
+        CloudPause::Device => ("cloud.deviceOffTitle", Some("cloud.deviceOffBody")),
+        CloudPause::Unknown => ("cloud.pausedTitle", None),
+    }
+}
+
+/// The warning before the last copy of a book on this device goes.
+pub fn delete_message_key(kind: &str) -> &'static str {
+    match kind {
+        "only" => "bookLocker.deleteOnly",
+        "other" => "bookLocker.deleteOther",
+        "unknown" => "bookLocker.deleteUnknown",
+        _ => "detail.deleteDownloadsMessage",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListEmpty {
+    Loading(Option<String>),
+    LocalFile,
+    CloudFile(FileStatus),
+    KeptFile(FileStatus),
+    SourceMissing(Option<String>),
+    Offline,
+    Unsupported,
+    Failed(String),
+    Empty,
+    Idle,
+    NotFetched,
+}
+
+/// Why a novel with no chapters has none, and what can be done: `None` when it has chapters.
+fn list_empty(
+    model: &ReaderState,
+    book: &SavedBook,
+    installed: Option<&BrowseSource>,
+    known: Option<&str>,
+    file: Option<(FileStatus, &BookLockerFile)>,
+    ask_failed: bool,
+) -> Option<ListEmpty> {
+    if book.total_chapters > 0 {
+        return None;
+    }
+    if book.source_id == "0" {
+        return Some(match file {
+            Some((status, f)) if f.local => ListEmpty::KeptFile(status),
+            Some((status, f)) if f.in_cloud => ListEmpty::CloudFile(status),
+            _ => ListEmpty::LocalFile,
+        });
+    }
+    let listing = book.chapter_listing.as_ref();
+    let source = installed
+        .map(|s| s.name.clone())
+        .or_else(|| listing.and_then(|l| l.source_name.clone()))
+        .or_else(|| known.map(str::to_owned));
+    if listing.is_some_and(|l| l.loading) {
+        return Some(ListEmpty::Loading(source));
+    }
+    if installed.is_none() {
+        return Some(ListEmpty::SourceMissing(source));
+    }
+    if listing.is_some_and(|l| l.unsupported) {
+        return Some(ListEmpty::Unsupported);
+    }
+    if model.offline {
+        return Some(ListEmpty::Offline);
+    }
+    if let Some(e) = listing.and_then(|l| l.error.clone()) {
+        return Some(ListEmpty::Failed(e));
+    }
+    if listing.is_some_and(|l| l.empty) {
+        return Some(ListEmpty::Empty);
+    }
+    Some(if listing.is_none() && !ask_failed {
+        ListEmpty::Idle
+    } else {
+        ListEmpty::NotFetched
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Primary {
+    /// One tap restores the file from the Book Locker and opens it.
+    Restore,
+    DownloadEpub,
+    Read,
+}
+
+pub struct Facts<'a> {
+    pub book: &'a SavedBook,
+    model: &'a ReaderState,
+    pub locker: Option<&'a BookLockerState>,
+    pub file: Option<&'a BookLockerFile>,
+    pub status: Option<FileStatus>,
+    pub source: Option<&'a BrowseSource>,
+    pub is_local: bool,
+    pub whole: bool,
+    pub remote: bool,
+    pub needs_epub: bool,
+    pub legacy: bool,
+    pub single_file: bool,
+    pub refreshing: bool,
+    pub list_empty: Option<ListEmpty>,
+    ask_list: bool,
+    pub start: Option<&'a Chapter>,
+    pub source_name: String,
+    pub source_known: bool,
+}
+impl<'a> Facts<'a> {
+    pub fn new(s: &State, model: &'a ReaderState, book: &'a SavedBook) -> Self {
+        let locker = model
+            .cloud
+            .as_ref()
+            .filter(|c| c.email.is_some())
+            .and_then(|c| c.book_locker.as_ref());
+        let file = locker.and_then(|l| {
+            l.files.get(&if book.source_id == "0" {
+                book.novel_url.clone()
+            } else {
+                format!("{}:{}", book.source_id, book.novel_url)
+            })
+        });
+        let status = locker.zip(file).map(|(l, f)| file_status(l, f));
+        let source = model.sources.iter().find(|x| x.source_id == book.source_id);
+        let chapters = book.chapters.as_deref().unwrap_or_default();
+        let numbered = !chapters.is_empty()
+            && chapters
+                .iter()
+                .enumerate()
+                .all(|(i, c)| c.url == format!("{}/{i}", book.novel_url));
+        let is_local = book.source_id == "0";
+        let whole = book.source_id != "0"
+            && (book.source_original == Some(true)
+                || file.is_some_and(|f| f.local || f.in_cloud)
+                || match source {
+                    Some(src) => src.epub == Some(true),
+                    None => numbered,
+                });
+        let downloaded = book.downloaded_count > 0;
+        let remote = whole && file.is_some_and(|f| f.in_cloud && !f.local) && !downloaded;
+        let needs_epub = whole && !remote && !downloaded;
+        let legacy = whole && downloaded && book.source_original != Some(true);
+        let known = book
+            .source_name
+            .clone()
+            .or_else(|| {
+                model
+                    .known_source_names
+                    .as_ref()
+                    .and_then(|m| m.get(&book.source_id).cloned())
+            })
+            .or_else(|| {
+                book.chapter_listing
+                    .as_ref()
+                    .and_then(|l| l.source_name.clone())
+            });
+        let list = if whole {
+            None
+        } else {
+            list_empty(
+                model,
+                book,
+                source,
+                known.as_deref(),
+                status.zip(file),
+                false,
+            )
+        };
+        let ask_list = list.as_ref().is_some_and(|l| {
+            matches!(
+                l,
+                ListEmpty::SourceMissing(_) | ListEmpty::Offline | ListEmpty::Unsupported
+            ) || matches!(l, ListEmpty::Idle | ListEmpty::Failed(_) | ListEmpty::Empty)
+        }) && book.chapter_listing.is_none();
+        let start = book
+            .continue_chapter_url
+            .as_ref()
+            .and_then(|u| chapters.iter().find(|c| &c.url == u && !c.locked));
+        let source_name = if is_local {
+            if book.novel_url.starts_with("txt:") {
+                "TXT".to_owned()
+            } else {
+                "EPUB".to_owned()
+            }
+        } else if let Some(src) = source {
+            src.name.clone()
+        } else if let Some(name) = &known {
+            s.i18n
+                .t_args("detail.sourceNotInstalled", &[("source", name)])
+        } else {
+            s.i18n.t("detail.sourceUninstalled")
+        };
+        Self {
+            book,
+            model,
+            locker,
+            file,
+            status,
+            source,
+            is_local,
+            whole,
+            remote,
+            needs_epub,
+            legacy,
+            single_file: is_local || whole,
+            refreshing: model.busy || book.chapter_listing.as_ref().is_some_and(|l| l.loading),
+            list_empty: list,
+            ask_list,
+            start,
+            source_name,
+            source_known: is_local || source.is_some(),
+        }
+    }
+    pub fn primary(&self) -> Option<Primary> {
+        if self.remote {
+            Some(Primary::Restore)
+        } else if self.needs_epub {
+            Some(Primary::DownloadEpub)
+        } else if self.start.is_some() {
+            Some(Primary::Read)
+        } else {
+            None
+        }
+    }
+    pub fn primary_enabled(&self) -> bool {
+        let busy = self.file.is_some_and(|f| f.transfer.is_some());
+        match self.primary() {
+            Some(Primary::Restore) => !busy,
+            Some(Primary::DownloadEpub) => {
+                !self.refreshing && !self.model.offline && self.source.is_some()
+            }
+            Some(Primary::Read) => self
+                .start
+                .is_some_and(|c| !self.model.offline || c.downloaded.unwrap_or(false)),
+            None => false,
+        }
+    }
+    pub fn primary_label(&self, s: &State) -> String {
+        let i = &s.i18n;
+        match self.primary() {
+            Some(Primary::Restore) => {
+                let started = self.book.started;
+                let f = self.file;
+                match f.and_then(|f| f.chapter).filter(|&n| n > 0) {
+                    Some(n) => i.t_args("detail.continueChapter", &[("number", &n.to_string())]),
+                    None if f.and_then(|f| f.read).unwrap_or(0) > 0 || started => {
+                        i.t("detail.continueReading")
+                    }
+                    None => i.t("detail.startReading"),
+                }
+            }
+            Some(Primary::DownloadEpub) => i.t(if self.refreshing {
+                "detail.downloading"
+            } else {
+                "bookLocker.epub"
+            }),
+            _ => read_label(i, self.start, self.book.started, self.is_local),
+        }
+    }
+    pub fn pause(&self) -> Option<CloudPause> {
+        let status = self.status?;
+        let cloud = self.model.cloud.as_ref()?;
+        file_pause(status, cloud_pause(cloud, self.model.offline))
+    }
+    pub fn file_action(&self) -> Option<FileAction> {
+        let (locker, file, status) = (self.locker?, self.file?, self.status?);
+        file_action(status, file, self.whole, locker.limit_bytes.unwrap_or(0))
+    }
+    /// Imported books keep their file line in the chapter empty state instead.
+    fn shows_file_line(&self) -> bool {
+        !matches!(
+            self.list_empty,
+            Some(ListEmpty::CloudFile(_)) | Some(ListEmpty::KeptFile(_))
+        )
+    }
+    /// A source book whose file is not here, or has not been fetched: no chapters, only a summary.
+    pub fn summary_only(&self) -> bool {
+        self.whole && (self.remote || self.needs_epub)
+    }
+}
+
+fn read_label(
+    i: &grimoire_i18n::I18n,
+    ch: Option<&Chapter>,
+    started: bool,
+    imported: bool,
+) -> String {
+    if let Some(c) = ch
+        && c.chapter_number > 0.
+        && !imported
+    {
+        return if started {
+            i.t_args(
+                "detail.continueChapter",
+                &[("number", &format_number(c.chapter_number))],
+            )
+        } else {
+            i.t("detail.startReading")
+        };
+    }
+    let name = ch.map(|c| c.name.trim()).filter(|n| !n.is_empty());
+    match (name, started) {
+        (Some(n), true) => i.t_args("detail.continueNamed", &[("name", n)]),
+        (Some(n), false) => i.t_args("detail.startNamed", &[("name", n)]),
+        (None, true) => i.t("detail.continueReading"),
+        (None, false) => i.t("detail.startReading"),
+    }
+}
+
+fn strip_html(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut tag = false;
+    let mut name = String::new();
+    for ch in raw.chars() {
+        match ch {
+            '<' => {
+                tag = true;
+                name.clear();
+            }
+            '>' if tag => {
+                tag = false;
+                if matches!(
+                    name.trim_start_matches('/').to_lowercase().as_str(),
+                    "br" | "p" | "br/"
+                ) {
+                    out.push('\n');
+                }
+            }
+            _ if tag => name.push(ch),
+            _ => out.push(ch),
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .trim()
+        .to_owned()
+}
+
+// ---------------------------------------------------------------- commands from handlers
+
+/// The book on screen right now: handlers read it at press time, never a captured copy.
+fn ident(s: &State) -> Option<(String, String)> {
+    let b = s.startup.state.as_ref()?.book.as_ref()?;
+    Some((b.source_id.clone(), b.novel_url.clone()))
+}
+fn book_cmd(s: &mut State, f: impl FnOnce(String, String) -> Command) {
+    if let Some((source_id, novel_url)) = ident(s) {
+        s.send(f(source_id, novel_url));
+    }
+}
+fn chapters(s: &State) -> &[Chapter] {
+    s.startup
+        .state
+        .as_ref()
+        .and_then(|m| m.book.as_ref())
+        .and_then(|b| b.chapters.as_deref())
+        .unwrap_or_default()
+}
+fn urls(s: &State, keep: impl Fn(&Chapter) -> bool) -> Vec<String> {
+    chapters(s)
+        .iter()
+        .filter(|c| keep(c))
+        .map(|c| c.url.clone())
+        .collect()
+}
+
+/// Bookkeeping calls whose answer matters: the engine replies with a flag.
+fn query_bool(s: &mut State, method: &'static str, params: serde_json::Value) {
+    let Some(rpc) = s.rpc() else {
+        return;
+    };
+    s.background(
+        async move { rpc.query::<Option<bool>>(method, params).await },
+        |s, result| s.error = result.is_err() || result == Ok(Some(false)),
+    );
+}
+
+fn locker_request(
+    s: &mut State,
+    method: &'static str,
+    deletion: Option<&LocalDeletion>,
+    open: bool,
+    expected: &str,
+) {
+    let Some((source_id, novel_url)) = ident(s) else {
+        return;
+    };
+    let params = serde_json::json!({
+        "sourceId": source_id,
+        "novelUrl": novel_url,
+        "expectedSha256": expected,
+        "open": open,
+        "localSha256": deletion.and_then(|d| d.sha256.clone()).unwrap_or_default(),
+        "localSize": deletion.and_then(|d| d.size).unwrap_or(0),
+    });
+    query_bool(s, method, params);
+}
+
+/// One fresh look at the Book Locker before the last copy of a book goes.
+fn ask_delete_local(s: &mut State) {
+    let Some((source_id, novel_url)) = ident(s) else {
+        return;
+    };
+    let id = format!("{source_id}:{novel_url}");
+    let signed_in = s
+        .startup
+        .state
+        .as_ref()
+        .and_then(|m| m.cloud.as_ref())
+        .is_some_and(|c| c.email.is_some() && c.book_locker.is_some());
+    if !signed_in {
+        s.book_detail.dialog = Some(BookDialog::DeleteLocal(LocalDeletion {
+            kind: "local".into(),
+            sha256: None,
+            size: None,
+            book: id,
+        }));
+        return;
+    }
+    let Some(rpc) = s.rpc() else {
+        s.book_detail.dialog = Some(BookDialog::DeleteLocal(LocalDeletion {
+            kind: "unknown".into(),
+            sha256: None,
+            size: None,
+            book: id,
+        }));
+        return;
+    };
+    s.book_detail.checking_copy = true;
+    #[derive(serde::Deserialize, Default)]
+    struct Copy {
+        kind: String,
+        sha256: Option<String>,
+        size: Option<i64>,
+    }
+    s.background(
+        async move {
+            rpc.query::<Copy>(
+                "sourceLastCopy",
+                serde_json::json!({"sourceId": source_id, "novelUrl": novel_url}),
+            )
+            .await
+            .unwrap_or(Copy {
+                kind: "unknown".into(),
+                ..Default::default()
+            })
+        },
+        move |s, copy| {
+            s.book_detail.checking_copy = false;
+            let deletion = LocalDeletion {
+                kind: copy.kind,
+                sha256: copy.sha256,
+                size: copy.size,
+                book: id,
+            };
+            if deletion.kind == "same" {
+                locker_request(s, "deleteSourceDownload", Some(&deletion), false, "");
+            } else {
+                s.book_detail.dialog = Some(BookDialog::DeleteLocal(deletion));
+            }
+        },
+    );
+}
+
+fn open_edit(s: &mut State) {
+    let Some(book) = s.startup.state.as_ref().and_then(|m| m.book.as_ref()) else {
+        return;
+    };
+    let o = &book.overrides;
+    let form = EditForm {
+        title: TextEdit::new(o.title.clone().unwrap_or_default()),
+        author: TextEdit::new(o.author.clone().unwrap_or_default()),
+        genres: TextEdit::new(o.genres.clone().unwrap_or_default().join(", ")),
+        description: TextEdit::new(o.description.clone().unwrap_or_default()),
+        cover: TextEdit::new(o.custom_cover_url.clone().unwrap_or_default()),
+        status: o.status.clone().unwrap_or_default(),
+    };
+    s.book_detail.edit = form;
+    s.book_detail.dialog = Some(BookDialog::Edit);
+}
+
+fn save_overrides(s: &mut State) {
+    let ui = &s.book_detail.edit;
+    let clean = |e: &TextEdit| Some(e.text.trim().to_owned()).filter(|t| !t.is_empty());
+    let genres: Vec<String> = ui
+        .genres
+        .text
+        .split(',')
+        .map(|g| g.trim().to_owned())
+        .filter(|g| !g.is_empty())
+        .collect();
+    let overrides = NovelOverrides {
+        title: clean(&ui.title),
+        author: clean(&ui.author),
+        description: clean(&ui.description),
+        status: Some(ui.status.clone()).filter(|t| !t.is_empty()),
+        genres: Some(genres).filter(|g| !g.is_empty()),
+        custom_cover_url: clean(&ui.cover),
+    };
+    s.book_detail.dialog = None;
+    book_cmd(s, |source_id, novel_url| Command::SetBookOverrides {
+        source_id,
+        novel_url,
+        overrides,
+    });
+}
+
+fn export_epub(s: &mut State, tx: &mut Tx) {
+    let title = s
+        .startup
+        .state
+        .as_ref()
+        .and_then(|m| m.book.as_ref())
+        .map(|b| b.novel.title.clone())
+        .unwrap_or_default();
+    let name: String = title
+        .chars()
+        .filter(|c| !"<>:\"/\\|?*".contains(*c))
+        .take(100)
+        .collect();
+    let name = if name.trim().is_empty() {
+        "Grimoire book".to_owned()
+    } else {
+        name.trim().to_owned()
+    };
+    let options = rune::FileDialogOptions {
+        file_name: Some(format!("{name}.epub")),
+        ..Default::default()
+    }
+    .filter("EPUB", &["epub"]);
+    tx.save_file(options, |s: &mut State, result, _| {
+        if let Ok(Some(path)) = result {
+            s.send(Command::ExportEpub {
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+    });
+}
+
+fn choose_cover(s: &mut State, tx: &mut Tx) {
+    let _ = s;
+    let options =
+        rune::FileDialogOptions::default().filter("Images", &["jpg", "jpeg", "png", "gif"]);
+    tx.open_file(options, |s: &mut State, result, _| {
+        if let Ok(Some(path)) = result {
+            book_cmd(s, |source_id, novel_url| Command::SetCustomCoverFromFile {
+                source_id,
+                novel_url,
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+    });
+}
+
+// ---------------------------------------------------------------- building blocks
+
+fn glyph_name(i: &'static Icon) -> &'static str {
+    i.name
+}
+
+pub fn icon_button<M>(
+    c: &Colors,
+    glyph: &'static Icon,
+    label: String,
+    key: &str,
+    enabled: bool,
+    on_press: impl rune::IntoPressHandler<M>,
+) -> El {
+    let glyph_ref = glyph;
+    let face = el()
+        .key(key.to_owned())
+        .size(32., 32.)
+        .radius(radius::CONTROL)
+        .center()
+        .hover_fill(c.row_hover)
+        .focus_ring(2., 1., c.accent)
+        .child({
+            // Only arrows point somewhere; a check, a cross or a menu glyph never flips.
+            let glyph = icon(glyph, 18.).color(if enabled {
+                c.text_secondary
+            } else {
+                c.text_muted
+            });
+            if matches!(glyph_name(glyph_ref), "ARROW_LEFT" | "CHEVRON_RIGHT") {
+                glyph.mirror_in_rtl()
+            } else {
+                glyph
+            }
+        });
+    Button::new(face)
+        .label(label)
+        .disabled(!enabled)
+        .on_press(on_press)
+        .build()
+}
+
+/// A bordered control that sits in the action row: label, optional leading and trailing glyphs.
+fn chip<M>(
+    c: &Colors,
+    key: &str,
+    label: String,
+    lead: Option<(&'static Icon, rune::Color)>,
+    chevron: bool,
+    on_press: impl rune::IntoPressHandler<M>,
+) -> El {
+    let mut face = row()
+        .key(key.to_owned())
+        .h(36.)
+        .px(14.)
+        .gap(8.)
+        .center()
+        .fill(c.bg_surface)
+        .hover_fill(c.bg_surface_hover)
+        .radius(radius::CONTROL)
+        .focus_ring(2., 2., c.accent);
+    if let Some((glyph, color)) = lead {
+        face = face.child(icon(glyph, 16.).color(color));
+    }
+    face = face.child(
+        text(label.clone())
+            .font(TextStyle::new(13.5, 600.))
+            .color(c.text_primary)
+            .truncate(),
+    );
+    if chevron {
+        face = face.child(icon(&CHEVRON_DOWN, 14.).color(c.text_muted));
+    }
+    Button::new(face).label(label).on_press(on_press).build()
+}
+
+pub fn small_button<M>(
+    c: &Colors,
+    key: &str,
+    label: String,
+    disabled: bool,
+    on_press: impl rune::IntoPressHandler<M>,
+) -> El {
+    let face = el()
+        .key(key.to_owned())
+        .h(28.)
+        .px(12.)
+        .center()
+        .fill(c.bg_surface)
+        .hover_fill(c.bg_surface_hover)
+        .radius(radius::CONTROL)
+        .focus_ring(2., 1., c.accent)
+        .child(
+            text(label.clone())
+                .font(TextStyle::new(12.5, 600.))
+                .color(if disabled {
+                    c.text_muted
+                } else {
+                    c.text_primary
+                })
+                .truncate(),
+        );
+    Button::new(face)
+        .label(label)
+        .disabled(disabled)
+        .on_press(on_press)
+        .build()
+}
+
+fn muted(c: &Colors, content: impl Into<String>) -> El {
+    text(content.into())
+        .font(META)
+        .dir(Direction::Auto)
+        .color(c.text_secondary)
+}
+
+pub fn cover_face(c: &Colors, pixels: Option<&Pixels>, w: f32, h: f32) -> El {
+    let base = el()
+        .size(w, h)
+        .radius(radius::SURFACE)
+        .clip_rounded(radius::SURFACE)
+        .fill(c.bg_surface)
+        .center();
+    match pixels {
+        Some(p) => base.pixels_fit(p, SurfaceFit::Fill),
+        None => base.child(icon(&icons::BOOK, (w * 0.5).min(64.)).color(c.accent)),
+    }
+}
+
+fn menu_item(label: String, key: &str) -> MenuItem {
+    MenuItem::new(label).key(key.to_owned())
+}
+
+fn close_menu(s: &mut State) {
+    s.book_detail.menu = None;
+}
+
+// ---------------------------------------------------------------- the page
+
+pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let Some(book) = model.book.as_ref() else {
+        return col().grow(1.);
+    };
+    let f = Facts::new(s, model, book);
+    let ui = &s.book_detail;
+    let mut layer: Vec<El> = Vec::new();
+    let header = header(s, &f, theme, &mut layer);
+
+    let mut page = col()
+        .key("bd-page")
+        .w_full()
+        .max_w(960.)
+        .px(space::PAGE)
+        .pt(20.)
+        .pb(48.);
+    if let Some(notice) = &model.export_notice {
+        page = page.child(muted(c, notice.clone()).wrap().mb(12.));
+    }
+    if let Some(issue) = model
+        .update_issues
+        .iter()
+        .find(|u| u.list_kept && u.source_id == book.source_id && u.novel_url == book.novel_url)
+    {
+        let retrying = issue.retrying;
+        page = page.child(
+            InlineAlert::new()
+                .variant(grimoire_theme::components::AlertKind::Warning)
+                .title(issue.message.clone())
+                .wrap_anywhere()
+                .action(small_button(
+                    c,
+                    "bd-issue-retry",
+                    i.t(if retrying {
+                        "updates.retrying"
+                    } else {
+                        "updates.retry"
+                    }),
+                    retrying || model.offline,
+                    |s: &mut State| {
+                        book_cmd(s, |a, b| Command::RetryUpdateIssue {
+                            source_id: a,
+                            novel_url: b,
+                        })
+                    },
+                ))
+                .action(small_button(
+                    c,
+                    "bd-issue-dismiss",
+                    i.t("updates.dismiss"),
+                    false,
+                    |s: &mut State| {
+                        book_cmd(s, |a, b| Command::DismissUpdateIssue {
+                            source_id: a,
+                            novel_url: b,
+                        })
+                    },
+                ))
+                .build(&theme.kit)
+                .mb(12.),
+        );
+    }
+    page = page.child(hero(s, &f, theme, &mut layer));
+    let description = book
+        .novel
+        .description
+        .as_deref()
+        .map(strip_html)
+        .unwrap_or_default();
+    if !description.is_empty() {
+        page = page.child(description_block(s, &description, c));
+    }
+    if ui.show_novel_updates {
+        page = page.child(novel_updates(s, model, book, theme));
+    }
+    page = page.child(chapters_section(s, model, &f, theme, &mut layer));
+
+    let scroll = col()
+        .key("bd-scroll")
+        .grow(1.)
+        .min_h(0.)
+        .w_full()
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(page);
+    let mut shell = col()
+        .key("bd-root")
+        .grow(1.)
+        .min_h(0.)
+        .child(header)
+        .child(scroll);
+    if ui.selecting {
+        shell = shell.child(selection_bar(s, &f, theme));
+    }
+    dialogs(s, &f, theme, &mut layer);
+    root(shell, layer)
+}
+
+fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let (book, model) = (f.book, f.model);
+    let busy = f.file.is_some_and(|x| x.transfer.is_some());
+    let downloaded = book.downloaded_count > 0;
+    let trigger = icon_button(
+        c,
+        &MORE,
+        i.t("detail.moreActions"),
+        "bd-overflow",
+        true,
+        |s: &mut State| s.book_detail.menu = Some(BookMenu::Overflow),
+    );
+    let mut menu = Menu::new("bd-overflow-menu")
+        .label(i.t("detail.moreActions"))
+        .trigger(trigger)
+        .open(s.book_detail.menu == Some(BookMenu::Overflow))
+        .placement(Placement::BottomEnd)
+        .on_close(close_menu)
+        .item(
+            menu_item(i.t("detail.editMetadataCover"), "bd-menu-edit").on_select(
+                |s: &mut State| {
+                    close_menu(s);
+                    open_edit(s)
+                },
+            ),
+        );
+    if downloaded {
+        menu = menu.item(
+            menu_item(i.t("detail.exportEpub"), "bd-menu-export")
+                .aria_disabled(model.busy)
+                .on_select_tx(|s: &mut State, tx: &mut Tx| {
+                    close_menu(s);
+                    export_epub(s, tx)
+                }),
+        );
+    }
+    if !f.is_local && !model.sources.is_empty() {
+        menu = menu.item(
+            menu_item(
+                i.t(if model.offline {
+                    "detail.goOnlineToMigrate"
+                } else {
+                    "detail.migrateToAnother"
+                }),
+                "bd-menu-migrate",
+            )
+            .aria_disabled(model.offline)
+            .on_select(|s: &mut State| {
+                close_menu(s);
+                super::migrate::open(s)
+            }),
+        );
+    }
+    menu = menu.item(
+        menu_item(i.t("detail.shareCard"), "bd-menu-share").on_select(|s: &mut State| {
+            close_menu(s);
+            s.book_detail.dialog = Some(BookDialog::Share)
+        }),
+    );
+    if f.whole && downloaded && book.source_original == Some(true) && f.source.is_some() {
+        menu = menu.item(
+            menu_item(
+                i.t(if f.refreshing {
+                    "detail.downloading"
+                } else {
+                    "bookLocker.again"
+                }),
+                "bd-menu-again",
+            )
+            .aria_disabled(f.refreshing || model.offline || busy)
+            .on_select(|s: &mut State| {
+                close_menu(s);
+                s.send(Command::RefreshBook)
+            }),
+        );
+    }
+    if f.whole && downloaded {
+        menu = menu.item(
+            menu_item(i.t("detail.deleteDownload"), "bd-menu-delete-download")
+                .danger(true)
+                .aria_disabled(model.busy || s.book_detail.checking_copy || busy)
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    ask_delete_local(s)
+                }),
+        );
+    }
+    if let Some(file) = f.file
+        && file.in_cloud
+        && (if f.whole { f.remote } else { file.local })
+    {
+        let hash = file.cloud_hash.clone().unwrap_or_default();
+        menu = menu.separator().item(
+            menu_item(i.t("bookLocker.delete"), "bd-menu-locker-delete")
+                .danger(true)
+                .aria_disabled(model.offline || busy)
+                .on_select(move |s: &mut State| {
+                    close_menu(s);
+                    s.book_detail.dialog = Some(BookDialog::DeleteCloud(hash.clone()))
+                }),
+        );
+    }
+    if let Some(url) = book
+        .web_url
+        .clone()
+        .filter(|u| !f.is_local && u.starts_with("http"))
+    {
+        let (open, copy) = (url.clone(), url);
+        menu = menu
+            .separator()
+            .item(
+                menu_item(i.t("common.openInBrowser"), "bd-menu-browser").on_select_tx(
+                    move |s: &mut State, tx: &mut Tx| {
+                        close_menu(s);
+                        let _ = tx.open_url(&open);
+                    },
+                ),
+            )
+            .item(
+                menu_item(i.t("detail.copySourceUrl"), "bd-menu-copy-url").on_select_tx(
+                    move |s: &mut State, tx: &mut Tx| {
+                        close_menu(s);
+                        tx.copy(copy.clone());
+                    },
+                ),
+            );
+    }
+    let overflow = menu.build(&theme.kit, layer);
+    let mut bar = row()
+        .key("bd-header")
+        .w_full()
+        .h(space::TOOLBAR)
+        .px(12.)
+        .gap(4.)
+        .center_y()
+        .child(icon_button(
+            c,
+            &ARROW_LEFT,
+            i.t("common.back"),
+            "bd-back",
+            true,
+            |s: &mut State| s.send(Command::Back),
+        ))
+        .child(el().grow(1.));
+    if !f.single_file {
+        let label = if model.offline {
+            i.t("detail.goOnlineToRefresh")
+        } else if f.source.is_none() {
+            i.t("detail.sourceUninstalled")
+        } else {
+            i.t("detail.refreshFromSource")
+        };
+        bar = bar.child(icon_button(
+            c,
+            &icons::UPDATES,
+            label,
+            "bd-refresh",
+            !(model.offline || f.source.is_none() || f.refreshing),
+            |s: &mut State| s.send(Command::RefreshBook),
+        ));
+    }
+    col()
+        .w_full()
+        .child(bar.child(overflow))
+        .child(el().h(1.).w_full().fill(c.border_hairline))
+}
+
+fn status_label(s: &State, status: &str) -> Option<String> {
+    STATUSES
+        .iter()
+        .find(|(k, _)| *k == status)
+        .filter(|(k, _)| *k != "UNKNOWN")
+        .map(|(_, key)| s.i18n.t(key))
+}
+
+fn summary_line(s: &State, f: &Facts) -> Option<String> {
+    let i = &s.i18n;
+    let read = if f.remote {
+        f.file.and_then(|x| x.read).unwrap_or(0)
+    } else {
+        f.book.read_count
+    };
+    let mut parts = Vec::new();
+    if !f.remote && f.book.total_chapters > 0 {
+        parts.push(format!(
+            "{}%",
+            f.book.read_count * 100 / f.book.total_chapters
+        ));
+    }
+    if read > 0 {
+        parts.push(i.t_args("migrate.readCount", &[("count", &read.to_string())]));
+    }
+    if f.remote
+        && let Some(n) = f.file.and_then(|x| x.chapter).filter(|&n| n > 0)
+    {
+        parts.push(i.t_args("bookLocker.chapter", &[("number", &n.to_string())]));
+    }
+    (!parts.is_empty()).then(|| parts.join("  ·  "))
+}
+
+fn hero(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let (book, model) = (f.book, f.model);
+    let pixels = s
+        .book_detail
+        .covers
+        .pixels(book.novel.thumbnail_url.as_deref());
+    let face = cover_face(c, pixels, 134., 201.);
+    let cover = if pixels.is_some() {
+        Button::new(face.key("bd-cover-face"))
+            .label(i.t("detail.viewFullCover"))
+            .on_press(|s: &mut State| s.book_detail.lightbox = true)
+            .build()
+            .key("bd-cover")
+    } else {
+        face.key("bd-cover")
+    };
+
+    let mut info = col().key("bd-info").grow(1.).min_w(0.).gap(4.).child(
+        text(book.novel.title.clone())
+            .key("bd-title")
+            .font(DISPLAY)
+            .dir(Direction::Auto)
+            .color(c.text_primary)
+            .selectable(true)
+            .wrap(),
+    );
+    if let Some(author) = book.novel.author.as_deref().filter(|a| !a.is_empty()) {
+        info = info.child(
+            text(author.to_owned())
+                .key("bd-author")
+                .font(BODY)
+                .dir(Direction::Auto)
+                .color(c.text_secondary)
+                .wrap(),
+        );
+    }
+    let mut meta = row().gap(16.).flex_wrap().center_y();
+    if let Some(label) = status_label(s, &book.novel.status) {
+        meta = meta.child(
+            text(label)
+                .key("bd-status")
+                .font(BODY)
+                .color(c.text_secondary),
+        );
+    }
+    meta = meta.child(if f.source_known {
+        text(f.source_name.clone())
+            .key("bd-source")
+            .font(BODY)
+            .color(c.text_secondary)
+            .dir(Direction::Auto)
+            .truncate()
+    } else {
+        text(f.source_name.clone())
+            .key("bd-source")
+            .font(META)
+            .color(c.warn)
+            .dir(Direction::Auto)
+            .truncate()
+    });
+    info = info.child(meta);
+    if let Some(line) = summary_line(s, f) {
+        info = info.child(
+            text(line)
+                .key("bd-summary-line")
+                .font(META)
+                .color(c.text_muted),
+        );
+    }
+    if f.legacy && !f.remote {
+        info = info.child(row().mt(4.).child(small_button(
+            c,
+            "bd-legacy-again",
+            i.t("bookLocker.again"),
+            f.refreshing || model.offline || f.source.is_none(),
+            |s: &mut State| s.send(Command::RefreshBook),
+        )));
+    }
+    if f.whole && book.source_original == Some(true) && f.locker.is_none() {
+        info = info.child(file_line(s, f, theme, Some(FileStatus::KeptLocal), true));
+    } else if let Some(status) = f.status
+        && f.shows_file_line()
+    {
+        info = info.child(file_line(s, f, theme, Some(status), false));
+    }
+    let genres = unique_genres(&book.novel.genres);
+    if !genres.is_empty() {
+        let shown = if s.book_detail.genres_open {
+            genres.len()
+        } else {
+            GENRE_LIMIT
+        };
+        let mut line = row()
+            .key("bd-genres")
+            .mt(4.)
+            .gap(12.)
+            .flex_wrap()
+            .center_y();
+        for g in genres.iter().take(shown) {
+            line = line.child(text(g.clone()).font(META).color(c.text_secondary));
+        }
+        if genres.len() > GENRE_LIMIT {
+            let label = if s.book_detail.genres_open {
+                i.t("detail.showLess")
+            } else {
+                i.t_args(
+                    "detail.moreGenres",
+                    &[("count", &(genres.len() - GENRE_LIMIT).to_string())],
+                )
+            };
+            line = line.child(
+                Button::new(
+                    el().key("bd-genres-toggle").child(
+                        text(label.clone())
+                            .font(TextStyle::new(12.5, 600.))
+                            .color(c.accent),
+                    ),
+                )
+                .label(label)
+                .on_press(|s: &mut State| s.book_detail.genres_open = !s.book_detail.genres_open)
+                .build(),
+            );
+        }
+        info = info.child(line);
+    }
+    info = info
+        .child(el().grow(1.).min_h(8.))
+        .child(actions(s, f, theme, layer));
+    row()
+        .key("bd-hero")
+        .w_full()
+        .gap(24.)
+        .child(cover)
+        .child(info)
+}
+
+fn unique_genres(raw: &[String]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    raw.iter()
+        .map(|g| g.trim().to_owned())
+        .filter(|g| !g.is_empty() && seen.insert(g.to_lowercase()))
+        .collect()
+}
+
+/// The Book Locker row: where this book's file is, what failed, and the one action that helps.
+fn file_line(
+    s: &State,
+    f: &Facts,
+    theme: &Theme,
+    status: Option<FileStatus>,
+    no_account: bool,
+) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let offline = f.model.offline;
+    if !no_account && let Some(pause) = f.pause() {
+        let (title, body) = pause_keys(pause);
+        let mut line = col()
+            .key("bd-file-pause")
+            .role("status")
+            .mt(6.)
+            .gap(2.)
+            .child(
+                row()
+                    .gap(6.)
+                    .center_y()
+                    .child(icon(&icons::ALERT, 14.).color(c.danger))
+                    .child(
+                        text(i.t(title))
+                            .font(TextStyle::new(12.5, 600.))
+                            .color(c.danger),
+                    ),
+            );
+        if let Some(body) = body {
+            line = line.child(muted(c, i.t(body)).wrap());
+        }
+        return line.child(row().mt(4.).child(small_button(
+            c,
+            "bd-file-manage",
+            i.t("cloud.manage"),
+            false,
+            |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url("https://cloud.grimoireapp.org");
+            },
+        )));
+    }
+    let Some(status) = status else {
+        return el();
+    };
+    let Some(key) = status_key(status) else {
+        return el();
+    };
+    let failed = matches!(status, FileStatus::Failed { .. });
+    let busy = matches!(
+        status,
+        FileStatus::Uploading | FileStatus::Downloading | FileStatus::Deleting
+    );
+    let tone = if failed { c.danger } else { c.text_secondary };
+    let lead = match status {
+        FileStatus::KeptLocal => Some(&MONITOR),
+        FileStatus::Saved | FileStatus::CloudOnly => Some(&CLOUD),
+        _ => None,
+    };
+    let mut line = row()
+        .key("bd-file-line")
+        .role("status")
+        .mt(6.)
+        .gap(8.)
+        .flex_wrap()
+        .center_y();
+    let mut label = row().gap(6.).center_y();
+    if let Some(glyph) = lead {
+        label = label.child(icon(glyph, 16.).color(tone));
+    }
+    line = line.child(label.child(text(i.t(key)).key("bd-file-text").font(META).color(tone)));
+    if busy {
+        line = line.child(
+            el().w(112.)
+                .h(4.)
+                .radius(2.)
+                .fill(c.bg_surface_hover)
+                .child(el().w(40.).h(4.).radius(2.).fill(c.accent)),
+        );
+    }
+    let action = if no_account { None } else { f.file_action() };
+    if let Some(action) = action {
+        let hash = f
+            .file
+            .and_then(|x| x.cloud_hash.clone())
+            .unwrap_or_default();
+        let label = match action {
+            FileAction::Delete => i.t("bookLocker.delete"),
+            FileAction::Download => i.t("bookLocker.download"),
+            FileAction::UploadAgain if failed => i.t("bookLocker.retry"),
+            FileAction::UploadAgain => i.t("bookLocker.upload"),
+        };
+        line = line.child(small_button(
+            c,
+            "bd-file-action",
+            label,
+            offline,
+            move |s: &mut State| match action {
+                FileAction::Delete => {
+                    s.book_detail.dialog = Some(BookDialog::DeleteCloud(hash.clone()))
+                }
+                FileAction::Download => locker_request(s, "bookLockerDownload", None, false, ""),
+                FileAction::UploadAgain => {
+                    locker_request(s, "bookLockerUploadAgain", None, false, "")
+                }
+            },
+        ));
+    }
+    line
+}
+
+fn actions(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let (book, model) = (f.book, f.model);
+    let mut line = row().key("bd-actions").gap(8.).flex_wrap().center_y();
+    if let Some(primary) = f.primary() {
+        let label = f.primary_label(s);
+        let enabled = f.primary_enabled();
+        let button = if enabled {
+            ActionButton::Primary
+        } else {
+            ActionButton::Secondary
+        };
+        line = line.child(
+            button
+                .build(c, label, move |s: &mut State| match primary {
+                    Primary::Restore => locker_request(s, "bookLockerDownload", None, true, ""),
+                    Primary::DownloadEpub => s.send(Command::RefreshBook),
+                    Primary::Read => {
+                        let target = s
+                            .startup
+                            .state
+                            .as_ref()
+                            .and_then(|m| m.book.as_ref())
+                            .and_then(|b| b.continue_chapter_url.clone());
+                        if let Some(chapter_url) = target {
+                            s.send(Command::ReadFromContinue {
+                                chapter_url,
+                                from_continue: true,
+                            });
+                        }
+                    }
+                })
+                .key("bd-primary"),
+        );
+    }
+    // Library: category menu while saved, one tap to add otherwise.
+    if book.favorite {
+        let mut menu = Menu::new("bd-library-menu")
+            .label(i.t("detail.inLibrary"))
+            .trigger(chip(
+                c,
+                "bd-library",
+                i.t("detail.inLibrary"),
+                None,
+                true,
+                |s: &mut State| s.book_detail.menu = Some(BookMenu::Library),
+            ))
+            .open(s.book_detail.menu == Some(BookMenu::Library))
+            .on_close(close_menu);
+        if !model.categories.is_empty() {
+            menu = menu.group_label(i.t("detail.category")).item(
+                menu_item(i.t("detail.uncategorized"), "bd-cat-none")
+                    .radio(book.category_id.is_none())
+                    .on_select(|s: &mut State| {
+                        close_menu(s);
+                        book_cmd(s, |a, b| Command::SetBookCategory {
+                            source_id: a,
+                            novel_url: b,
+                            category_id: None,
+                        })
+                    }),
+            );
+            for cat in &model.categories {
+                let id = cat.id;
+                menu = menu.item(
+                    menu_item(cat.name.clone(), &format!("bd-cat-{id}"))
+                        .radio(book.category_id == Some(id))
+                        .on_select(move |s: &mut State| {
+                            close_menu(s);
+                            book_cmd(s, |a, b| Command::SetBookCategory {
+                                source_id: a,
+                                novel_url: b,
+                                category_id: Some(id),
+                            })
+                        }),
+                );
+            }
+            menu = menu.separator();
+        }
+        menu = menu.item(
+            menu_item(i.t("library.removeFromLibrary"), "bd-remove")
+                .danger(true)
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    let imported = ident(s).is_some_and(|(id, _)| id == "0");
+                    if imported {
+                        s.book_detail.dialog = Some(BookDialog::RemoveImported);
+                    } else {
+                        remove_from_library(s);
+                    }
+                }),
+        );
+        line = line.child(menu.build(&theme.kit, layer));
+    } else {
+        line = line.child(chip(
+            c,
+            "bd-add",
+            i.t("detail.addToLibrary"),
+            None,
+            false,
+            |s: &mut State| s.send(Command::Favorite),
+        ));
+    }
+    if book.favorite && !f.single_file {
+        let on = book.alerts.notify;
+        line = line.child(chip(
+            c,
+            "bd-alerts",
+            i.t("alerts.notify"),
+            Some((&BELL, if on { c.accent } else { c.text_secondary })),
+            false,
+            move |s: &mut State| {
+                book_cmd(s, |a, b| Command::SetNewChapterAlerts {
+                    source_id: a,
+                    novel_url: b,
+                    notify: !on,
+                })
+            },
+        ));
+    }
+    // Rate: ten points, one tap each.
+    let rating = book.user_rating;
+    let trigger = chip(
+        c,
+        "bd-rate",
+        rating.map_or_else(|| i.t("detail.rate"), |r| format!("{r}/10")),
+        Some((
+            if rating.is_some() {
+                &STAR_FILLED
+            } else {
+                &STAR
+            },
+            if rating.is_some() {
+                c.premium_gold
+            } else {
+                c.text_secondary
+            },
+        )),
+        false,
+        |s: &mut State| s.book_detail.rating_open = !s.book_detail.rating_open,
+    );
+    let mut grid = row().w(212.).gap(6.).flex_wrap();
+    for score in 1..=10i64 {
+        let on = rating == Some(score);
+        grid = grid.child(
+            Button::new(
+                el().key(format!("bd-rate-{score}"))
+                    .size(36., 32.)
+                    .center()
+                    .radius(radius::CONTROL)
+                    .fill(if on {
+                        c.premium_gold_soft
+                    } else {
+                        c.bg_surface
+                    })
+                    .hover_fill(c.bg_surface_hover)
+                    .focus_ring(2., 1., c.accent)
+                    .child(text(score.to_string()).font(META).color(if on {
+                        c.premium_gold
+                    } else {
+                        c.text_primary
+                    })),
+            )
+            .label(score.to_string())
+            .pressed(on)
+            .on_press(move |s: &mut State| {
+                s.book_detail.rating_open = false;
+                book_cmd(s, |a, b| Command::SetBookRating {
+                    source_id: a,
+                    novel_url: b,
+                    rating: Some(score),
+                })
+            })
+            .build(),
+        );
+    }
+    let mut head = row().w_full().center_y().child(
+        text(i.t("detail.yourRating"))
+            .font(TextStyle::new(12.5, 650.))
+            .color(c.text_primary)
+            .grow(1.),
+    );
+    if rating.is_some() {
+        head = head.child(small_button(
+            c,
+            "bd-rate-clear",
+            i.t("common.clear"),
+            false,
+            |s: &mut State| {
+                s.book_detail.rating_open = false;
+                book_cmd(s, |a, b| Command::SetBookRating {
+                    source_id: a,
+                    novel_url: b,
+                    rating: None,
+                })
+            },
+        ));
+    }
+    line.child(
+        Popover::new("bd-rate-popover")
+            .trigger(trigger)
+            .open(s.book_detail.rating_open)
+            .placement(Placement::BottomStart)
+            .padding(12.)
+            .on_close(|s: &mut State| s.book_detail.rating_open = false)
+            .child(col().gap(8.).child(head).child(grid))
+            .build(&theme.kit, layer),
+    )
+}
+
+fn remove_from_library(s: &mut State) {
+    if let Some((source_id, novel_url)) = ident(s) {
+        s.send(Command::RemoveFromLibrary {
+            books: vec![NovelRef {
+                source_id,
+                novel_url,
+            }],
+        });
+    }
+}
+
+fn description_block(s: &State, text_value: &str, c: &Colors) -> El {
+    let i = &s.i18n;
+    let open = s.book_detail.description_open;
+    let clamped = text_value.chars().count() > 260 || text_value.matches('\n').count() >= 3;
+    let mut body = text(text_value.to_owned())
+        .key("bd-description")
+        .font(BODY)
+        .dir(Direction::Auto)
+        .color(c.text_secondary)
+        .selectable(true)
+        .wrap();
+    if !open {
+        body = body.max_lines(3);
+    }
+    let mut block = col().mt(20.).gap(4.).w_full().child(body);
+    if clamped || open {
+        let label = i.t(if open {
+            "detail.showLess"
+        } else {
+            "detail.readMore"
+        });
+        block = block.child(
+            Button::new(
+                el().key("bd-description-toggle").self_start().child(
+                    text(label.clone())
+                        .font(TextStyle::new(13., 600.))
+                        .color(c.accent),
+                ),
+            )
+            .label(label)
+            .expanded(open)
+            .on_press(|s: &mut State| {
+                s.book_detail.description_open = !s.book_detail.description_open
+            })
+            .build(),
+        );
+    }
+    block
+}
+
+/// A one-line bar, collapsed by default, whose open state is remembered across books.
+fn novel_updates(s: &State, model: &ReaderState, book: &SavedBook, theme: &Theme) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let open = s.book_detail.novel_updates_open;
+    let nu = model.novel_updates.as_ref();
+    let link = nu.and_then(|n| {
+        n.links
+            .iter()
+            .find(|l| l.source_id == book.source_id && l.novel_url == book.novel_url)
+    });
+    let info = nu
+        .and_then(|n| n.book.as_ref())
+        .filter(|b| b.source_id == book.source_id && b.novel_url == book.novel_url);
+    let series = info.and_then(|b| b.series.as_ref());
+    let line = match info.map(|b| b.status) {
+        Some(NuMatchStatus::Loading) => i.t("nu.loadingFrom"),
+        Some(NuMatchStatus::Matched) => i.t_args(
+            "nu.linkedTo",
+            &[("title", series.map_or("", |x| x.title.as_str()))],
+        ),
+        Some(NuMatchStatus::Ambiguous) => i.t("nu.multipleMatches"),
+        Some(NuMatchStatus::NotFound) => i.t("nu.noMatch"),
+        Some(NuMatchStatus::Error) => info.and_then(|b| b.error.clone()).unwrap_or_default(),
+        None if link.is_some() => i.t_args(
+            "nu.linkedTo",
+            &[("title", link.and_then(|l| l.title.as_deref()).unwrap_or(""))],
+        ),
+        None => i.t("nu.notLinked"),
+    };
+    let title = book.novel.title.clone();
+    let mut bar = row()
+        .key("bd-nu")
+        .w_full()
+        .min_h(36.)
+        .mt(20.)
+        .gap(8.)
+        .center_y()
+        .child(
+            Button::new(
+                row()
+                    .key("bd-nu-toggle")
+                    .grow(1.)
+                    .min_w(0.)
+                    .h(36.)
+                    .gap(8.)
+                    .px(8.)
+                    .center_y()
+                    .radius(radius::CONTROL)
+                    .hover_fill(c.row_hover)
+                    .focus_ring(2., 1., c.accent)
+                    .child(
+                        icon(if open { &CHEVRON_DOWN } else { &CHEVRON_RIGHT }, 14.)
+                            .mirror_in_rtl()
+                            .color(c.text_muted),
+                    )
+                    .child(text(i.t("nu.title")).font(TITLE).color(c.text_primary))
+                    .child(if open {
+                        el()
+                    } else {
+                        text(line.clone())
+                            .font(BODY)
+                            .color(c.text_secondary)
+                            .truncate()
+                            .grow(1.)
+                    }),
+            )
+            .label(i.t("nu.title"))
+            .expanded(open)
+            .on_press(|s: &mut State| {
+                s.book_detail.novel_updates_open = !s.book_detail.novel_updates_open
+            })
+            .build(),
+        );
+    if info.is_none() || matches!(info.map(|b| b.status), Some(NuMatchStatus::Error)) {
+        bar = bar.child(small_button(
+            c,
+            "bd-nu-load",
+            i.t("nu.load"),
+            model.offline || title.trim().is_empty(),
+            move |s: &mut State| {
+                let title = title.clone();
+                book_cmd(s, |a, b| Command::NuLoadBook {
+                    source_id: a,
+                    novel_url: b,
+                    title,
+                })
+            },
+        ));
+    }
+    let mut section = col().w_full().child(bar);
+    if open {
+        let mut body = col().key("bd-nu-body").px(8.).pb(8.).gap(4.);
+        body = body.child(muted(c, line).wrap());
+        if let Some(sr) = series {
+            let mut facts = Vec::new();
+            if let Some(r) = sr.rating {
+                facts.push(i.t_args("nu.ratingLabel", &[("rating", &format!("{r:.1}"))]));
+            }
+            if let Some(st) = &sr.status {
+                facts.push(st.clone());
+            }
+            if !sr.authors.is_empty() {
+                facts.push(sr.authors.join(", "));
+            }
+            if !facts.is_empty() {
+                body = body.child(muted(c, facts.join("  ·  ")).wrap());
+            }
+            if !sr.genres.is_empty() {
+                body = body.child(muted(c, sr.genres.join(", ")).wrap());
+            }
+            let url = sr.url.clone();
+            body = body.child(row().mt(4.).child(small_button(
+                c,
+                "bd-nu-site",
+                i.t("nu.openOnSite"),
+                false,
+                move |_: &mut State, tx: &mut Tx| {
+                    let _ = tx.open_url(&url);
+                },
+            )));
+        }
+        section = section.child(body);
+    }
+    section
+}
+
+// ---------------------------------------------------------------- chapters
+
+fn split_sort(sort: ChapterSort) -> (bool, bool) {
+    // (by date, ascending)
+    match sort {
+        ChapterSort::NumberAsc => (false, true),
+        ChapterSort::NumberDesc => (false, false),
+        ChapterSort::DateAsc => (true, true),
+        ChapterSort::DateDesc => (true, false),
+    }
+}
+fn join_sort(by_date: bool, ascending: bool) -> ChapterSort {
+    match (by_date, ascending) {
+        (false, true) => ChapterSort::NumberAsc,
+        (false, false) => ChapterSort::NumberDesc,
+        (true, true) => ChapterSort::DateAsc,
+        (true, false) => ChapterSort::DateDesc,
+    }
+}
+fn set_sort(s: &mut State, change: impl FnOnce(bool, bool) -> (bool, bool)) {
+    close_menu(s);
+    let Some(current) = s
+        .startup
+        .state
+        .as_ref()
+        .and_then(|m| m.book.as_ref())
+        .map(|b| b.chapter_sort_order)
+    else {
+        return;
+    };
+    let (d, a) = split_sort(current);
+    let (d, a) = change(d, a);
+    book_cmd(s, |source_id, novel_url| Command::SetBookChapterSort {
+        source_id,
+        novel_url,
+        sort: join_sort(d, a),
+    });
+}
+
+/// What an empty chapter list offers: a label, a key, whether it is the main action, and what it does.
+type EmptyAction = Box<dyn Fn(&mut State, &mut Tx)>;
+
+fn chapters_section(
+    s: &State,
+    model: &ReaderState,
+    f: &Facts,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let (book, ui) = (f.book, &s.book_detail);
+    if f.summary_only() {
+        // The file is not on this device: no chapter count, no list, none of the list's tools.
+        // The hero already carries the one reading summary.
+        return el().key("bd-chapter-summary").h(0.);
+    }
+    let mut head = row()
+        .key("bd-chapters-head")
+        .w_full()
+        .min_h(44.)
+        .mt(24.)
+        .gap(8.)
+        .center_y()
+        .flex_wrap()
+        .child(
+            text(i.t("detail.chapters"))
+                .key("bd-chapters-heading")
+                .font(TITLE)
+                .color(c.text_primary)
+                .grow(1.),
+        );
+    if f.list_empty.is_none() {
+        let mut filters = vec![
+            (Filter::All, i.t("detail.filterAll"), book.total_chapters),
+            (
+                Filter::Unread,
+                i.t("detail.filterUnread"),
+                book.unread_count,
+            ),
+        ];
+        if !f.single_file {
+            filters.push((
+                Filter::Downloaded,
+                i.t("detail.filterDownloaded"),
+                book.downloaded_count,
+            ));
+        }
+        if book.locked_count > 0 {
+            filters.push((
+                Filter::Locked,
+                i.t("detail.filterLocked"),
+                book.locked_count,
+            ));
+        }
+        let mut tabs = row()
+            .key("bd-filters")
+            .gap(2.)
+            .role("group")
+            .label(i.t("detail.chapterFilter"));
+        for (id, label, count) in filters {
+            let on = ui.filter == id;
+            tabs = tabs.child(
+                Button::new(
+                    row()
+                        .key(format!("bd-filter-{id:?}"))
+                        .h(30.)
+                        .px(10.)
+                        .gap(6.)
+                        .center_y()
+                        .radius(radius::CONTROL)
+                        .fill(if on {
+                            c.accent_soft
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                        .hover_fill(if on { c.accent_soft } else { c.row_hover })
+                        .focus_ring(2., 1., c.accent)
+                        .child(
+                            text(label.clone())
+                                .font(TextStyle::new(13., if on { 650. } else { 500. }))
+                                .color(if on { c.accent } else { c.text_secondary }),
+                        )
+                        .child(text(count.to_string()).font(META).color(c.text_muted)),
+                )
+                .label(label)
+                .pressed(on)
+                .on_press(move |s: &mut State| s.book_detail.filter = id)
+                .build(),
+            );
+        }
+        head = head.child(tabs);
+        head = head.child(
+            grimoire_theme::components::SearchInput::field(
+                &ui.query,
+                &i.t("detail.filterChapters"),
+            )
+            .width(Some(196.))
+            .on_edit(|s: &mut State| &mut s.book_detail.query)
+            .build(&theme.kit)
+            .key("bd-chapter-search"),
+        );
+        let (by_date, ascending) = split_sort(book.chapter_sort_order);
+        let sort_label = i.t(if by_date {
+            "detail.sortDate"
+        } else {
+            "detail.sortNumber"
+        });
+        let sort_menu = Menu::new("bd-sort-menu")
+            .label(i.t("detail.sortChapters"))
+            .trigger(chip(
+                c,
+                "bd-sort",
+                format!("{}  {}", sort_label, if ascending { "↑" } else { "↓" }),
+                None,
+                true,
+                |s: &mut State| s.book_detail.menu = Some(BookMenu::Sort),
+            ))
+            .open(ui.menu == Some(BookMenu::Sort))
+            .on_close(close_menu)
+            .group_label(i.t("detail.sortChapters"))
+            .item(
+                menu_item(i.t("detail.sortNumber"), "bd-sort-number")
+                    .radio(!by_date)
+                    .on_select(|s: &mut State| set_sort(s, |_, a| (false, a))),
+            )
+            .item(
+                menu_item(i.t("detail.sortDate"), "bd-sort-date")
+                    .radio(by_date)
+                    .on_select(|s: &mut State| set_sort(s, |_, a| (true, a))),
+            )
+            .separator()
+            .item(
+                menu_item(i.t("library.ascending"), "bd-sort-asc")
+                    .radio(ascending)
+                    .on_select(|s: &mut State| set_sort(s, |d, _| (d, true))),
+            )
+            .item(
+                menu_item(i.t("library.descending"), "bd-sort-desc")
+                    .radio(!ascending)
+                    .on_select(|s: &mut State| set_sort(s, |d, _| (d, false))),
+            )
+            .build(&theme.kit, layer);
+        head = head
+            .child(sort_menu)
+            .child(bulk_menu(s, model, f, theme, layer));
+    }
+    let mut section = col().key("bd-chapters").w_full().child(head);
+    if let Some(empty) = &f.list_empty {
+        return section.child(empty_state(s, f, empty, theme));
+    }
+    let Some(display) = ui.display(model) else {
+        return section;
+    };
+    if display.order.is_empty() {
+        let searching = !ui.query.text.trim().is_empty();
+        return section.child(
+            col()
+                .key("bd-no-match")
+                .w_full()
+                .py(40.)
+                .gap(12.)
+                .items_center()
+                .child(
+                    text(i.t("detail.noMatchingChapters"))
+                        .font(TITLE)
+                        .color(c.text_primary),
+                )
+                .child(small_button(
+                    c,
+                    "bd-clear-filter",
+                    i.t(if searching {
+                        "common.clearSearch"
+                    } else {
+                        "common.clearFilters"
+                    }),
+                    false,
+                    move |s: &mut State| {
+                        if searching {
+                            s.book_detail.query = TextEdit::new("");
+                        } else {
+                            s.book_detail.filter = Filter::All;
+                        }
+                    },
+                )),
+        );
+    }
+    let colors = *c;
+    section = section.child(col().key("bd-rows").w_full().virtual_rows(
+        display.order.len(),
+        CHAPTER_ROW,
+        |s: &State, n| {
+            let key = row_chapter(s, n)
+                .map_or_else(|| format!("row-{n}"), |(ch, _)| format!("ch-{}", ch.url));
+            key.into()
+        },
+        move |s: &State, n| chapter_row(s, n, &colors),
+    ));
+    section
+}
+
+fn row_chapter(s: &State, n: usize) -> Option<(&Chapter, Option<f64>)> {
+    let model = s.startup.state.as_deref()?;
+    let display = s.book_detail.display(model)?;
+    let idx = *display.order.get(n)? as usize;
+    let ch = model.book.as_ref()?.chapters.as_ref()?.get(idx)?;
+    Some((ch, display.numbers.get(idx).copied().flatten()))
+}
+
+/// "Chapter 12: The Gate" is "The Gate" beside the 12 already shown.
+pub fn chapter_title(name: &str, number: Option<f64>) -> String {
+    let Some(number) = number else {
+        return name.to_owned();
+    };
+    let t = name.trim();
+    let lower = t.to_lowercase();
+    let mut rest = t;
+    for word in ["chapter", "chap", "ch"] {
+        if lower.starts_with(word) {
+            rest = t[word.len()..].trim_start_matches('.').trim_start();
+            break;
+        }
+    }
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    let after = rest[digits.len()..].trim_start();
+    let Ok(written) = digits.trim_end_matches('.').parse::<f64>() else {
+        return name.to_owned();
+    };
+    let tail = after
+        .strip_prefix(':')
+        .or_else(|| after.strip_prefix('-'))
+        .or_else(|| after.strip_prefix('–'))
+        .or_else(|| after.strip_prefix('—'))
+        .map(str::trim_start)
+        .filter(|r| !r.is_empty());
+    match tail {
+        Some(r) if (written - number).abs() < 1e-3 => r.to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
+pub fn civil_date(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y}-{m:02}-{d:02}")
+}
+
+fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
+    let Some((ch, number)) = row_chapter(s, n) else {
+        return el().h(CHAPTER_ROW);
+    };
+    let i = &s.i18n;
+    let model = s
+        .startup
+        .state
+        .as_deref()
+        .expect("a row exists only with a model");
+    let book = model.book.as_ref().expect("a row exists only with a book");
+    let single = book.source_id == "0" || book.source_original == Some(true);
+    let downloaded = ch.downloaded.unwrap_or(false);
+    let read = ch.read.unwrap_or(false);
+    let readable = !ch.locked && (!model.offline || downloaded);
+    let current = book.started && book.resume_chapter_url.as_deref() == Some(ch.url.as_str());
+    let selecting = s.book_detail.selecting;
+    let selected = s.book_detail.selected.contains(&ch.url);
+    let url = ch.url.clone();
+    let name = chapter_title(&ch.name, number);
+    let fg = if read { c.text_muted } else { c.text_primary };
+    let percent = (!read && !ch.locked)
+        .then_some(ch.progress)
+        .flatten()
+        .map(|p| {
+            if p <= 1. {
+                (p * 100.).round()
+            } else {
+                p.round()
+            }
+        })
+        .filter(|p| *p > 0. && *p < 100.);
+
+    let mut main = row()
+        .key(format!("bd-ch-{}", ch.url))
+        .w_full()
+        .h(CHAPTER_ROW)
+        .px(8.)
+        .gap(12.)
+        .center_y()
+        .radius(radius::CONTROL)
+        .hover_fill(c.row_hover)
+        .focus_ring(2., 1., c.accent);
+    if current {
+        main = main.fill(c.accent_soft).hover_fill(c.accent_soft);
+    }
+    if selecting {
+        main = main.child(
+            el().size(18., 18.)
+                .radius(4.)
+                .center()
+                .fill(if selected {
+                    c.accent
+                } else {
+                    c.bg_surface_hover
+                })
+                .children(selected.then(|| icon(&CHECK, 13.).color(c.accent_fg))),
+        );
+    }
+    if let Some(n) = number {
+        main = main.child(
+            text(format_number(n))
+                .font(META)
+                .color(c.text_muted)
+                .w(44.)
+                .align(rune::Align::End),
+        );
+    }
+    main = main.child(
+        text(name.clone())
+            .font(BODY)
+            .dir(Direction::Auto)
+            .color(fg)
+            .grow(1.)
+            .truncate(),
+    );
+    if let Some(p) = percent {
+        main = main.child(text(format!("{p:.0}%")).font(META).color(c.accent));
+    }
+    if ch.upload_date > 0 {
+        main = main.child(
+            text(civil_date(ch.upload_date))
+                .font(META)
+                .color(c.text_muted),
+        );
+    }
+    if ch.locked {
+        main = main.child(icon(&LOCK, 14.).color(c.text_muted));
+    }
+    let open_url = url.clone();
+    let main = Button::new(main)
+        .label(name)
+        .disabled(!selecting && !readable)
+        .on_press(move |s: &mut State| {
+            if s.book_detail.selecting {
+                if !s.book_detail.selected.remove(&open_url) {
+                    s.book_detail.selected.insert(open_url.clone());
+                }
+            } else {
+                s.send(Command::Read {
+                    chapter_url: open_url.clone(),
+                });
+            }
+        })
+        .build()
+        .grow(1.)
+        .min_w(0.);
+    let mut line = row().w_full().h(CHAPTER_ROW).gap(2.).center_y().child(main);
+    if !selecting && !ch.locked {
+        let mark = url.clone();
+        line = line.child(icon_button(
+            c,
+            &CHECK,
+            i.t(if read {
+                "detail.markUnread"
+            } else {
+                "detail.markRead"
+            }),
+            &format!("bd-ch-read-{}", ch.url),
+            true,
+            move |s: &mut State| {
+                s.send(Command::MarkChaptersRead {
+                    chapter_urls: vec![mark.clone()],
+                    read: !read,
+                })
+            },
+        ));
+        if !single {
+            let target = url.clone();
+            let (glyph, label) = if downloaded {
+                (&CLOSE, i.t("detail.deleteDownload"))
+            } else {
+                (&icons::DOWNLOADS, i.t("detail.downloadChapter"))
+            };
+            let queued = matches!(
+                ch.queue_status,
+                Some(ChapterQueueStatus::Queued | ChapterQueueStatus::Downloading)
+            );
+            line = line.child(icon_button(
+                c,
+                glyph,
+                label,
+                &format!("bd-ch-dl-{}", ch.url),
+                downloaded || (!model.offline && !queued),
+                move |s: &mut State| {
+                    if downloaded {
+                        s.book_detail.dialog =
+                            Some(BookDialog::DeleteChapters(vec![target.clone()]));
+                    } else {
+                        s.send(Command::DownloadChapters {
+                            chapter_urls: vec![target.clone()],
+                        });
+                    }
+                },
+            ));
+        }
+    }
+    line
+}
+
+fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let (book, ui) = (f.book, &s.book_detail);
+    let chapters = book.chapters.as_deref().unwrap_or_default();
+    let unread: Vec<&Chapter> = chapters
+        .iter()
+        .filter(|c| !c.locked && !c.read.unwrap_or(false))
+        .collect();
+    let undownloaded = unread
+        .iter()
+        .filter(|c| !c.downloaded.unwrap_or(false))
+        .count();
+    let any_downloaded = chapters.iter().any(|c| c.downloaded.unwrap_or(false));
+    let can_download = !model.offline && f.source.is_some() && !model.busy;
+    let trigger = icon_button(
+        c,
+        &MORE,
+        i.t("detail.bulkActions"),
+        "bd-bulk",
+        true,
+        |s: &mut State| s.book_detail.menu = Some(BookMenu::Bulk),
+    );
+    let mut menu = Menu::new("bd-bulk-menu")
+        .label(i.t("detail.bulkActions"))
+        .trigger(trigger)
+        .open(ui.menu == Some(BookMenu::Bulk))
+        .placement(Placement::BottomEnd)
+        .on_close(close_menu);
+    if book.started && book.resume_chapter_url.is_some() {
+        menu = menu.item(
+            menu_item(i.t("detail.jumpToCurrent"), "bd-bulk-current").on_select_tx(
+                |s: &mut State, tx: &mut Tx| {
+                    close_menu(s);
+                    let url = s
+                        .startup
+                        .state
+                        .as_ref()
+                        .and_then(|m| m.book.as_ref())
+                        .and_then(|b| b.resume_chapter_url.clone());
+                    if let Some(url) = url {
+                        tx.scroll_center(format!("ch-{url}"));
+                    }
+                },
+            ),
+        );
+    }
+    if book.total_chapters > 10 {
+        menu = menu.item(
+            menu_item(i.t("detail.jumpToNumber"), "bd-bulk-jump").on_select(|s: &mut State| {
+                close_menu(s);
+                s.book_detail.jump_open = true
+            }),
+        );
+    }
+    menu = menu.item(
+        menu_item(i.t("detail.selectMultiple"), "bd-bulk-select")
+            .aria_disabled(ui.selecting)
+            .on_select(|s: &mut State| {
+                close_menu(s);
+                s.book_detail.selecting = true
+            }),
+    );
+    if !f.single_file {
+        menu = menu
+            .separator()
+            .item(
+                menu_item(
+                    i.t_args("detail.downloadNext", &[("count", "5")]),
+                    "bd-bulk-next",
+                )
+                .aria_disabled(!can_download || undownloaded == 0)
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    let mut u = urls(s, |c| {
+                        !c.locked && !c.read.unwrap_or(false) && !c.downloaded.unwrap_or(false)
+                    });
+                    u.truncate(5);
+                    s.send(Command::DownloadChapters { chapter_urls: u })
+                }),
+            )
+            .item(
+                menu_item(
+                    i.t_args(
+                        "detail.downloadAllUnread",
+                        &[("count", &undownloaded.to_string())],
+                    ),
+                    "bd-bulk-all",
+                )
+                .aria_disabled(!can_download || undownloaded == 0)
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    let u = urls(s, |c| {
+                        !c.locked && !c.read.unwrap_or(false) && !c.downloaded.unwrap_or(false)
+                    });
+                    s.send(Command::DownloadChapters { chapter_urls: u })
+                }),
+            );
+    }
+    menu = menu
+        .separator()
+        .item(
+            menu_item(i.t("detail.markAllRead"), "bd-bulk-read")
+                .aria_disabled(unread.is_empty())
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    let u = urls(s, |c| !c.locked && !c.read.unwrap_or(false));
+                    s.send(Command::MarkChaptersRead {
+                        chapter_urls: u,
+                        read: true,
+                    })
+                }),
+        )
+        .item(
+            menu_item(i.t("detail.markAllUnread"), "bd-bulk-unread")
+                .aria_disabled(!book.started)
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    let u = urls(s, |_| true);
+                    s.send(Command::MarkChaptersRead {
+                        chapter_urls: u,
+                        read: false,
+                    })
+                }),
+        );
+    if !f.single_file && any_downloaded {
+        menu = menu.separator().item(
+            menu_item(i.t("detail.deleteAllDownloads"), "bd-bulk-delete")
+                .danger(true)
+                .on_select(|s: &mut State| {
+                    close_menu(s);
+                    let u = urls(s, |c| c.downloaded.unwrap_or(false));
+                    s.book_detail.dialog = Some(BookDialog::DeleteChapters(u))
+                }),
+        );
+    }
+    let trigger = menu.build(&theme.kit, layer);
+    let jump = row()
+        .gap(6.)
+        .center_y()
+        .child(
+            rune_kit::TextInput::new(&ui.jump)
+                .width(Some(120.))
+                .placeholder(i.t_args(
+                    "detail.chapterNumberPlaceholder",
+                    &[("max", &book.total_chapters.to_string())],
+                ))
+                .label(i.t("detail.chapterNumber"))
+                .on_edit(|s: &mut State| &mut s.book_detail.jump)
+                .on_action(|s: &mut State, tx: &mut Tx| jump_to_number(s, tx))
+                .build(&theme.kit)
+                .key("bd-jump-input"),
+        )
+        .child(small_button(
+            c,
+            "bd-jump-go",
+            i.t("detail.go"),
+            false,
+            |s: &mut State, tx: &mut Tx| jump_to_number(s, tx),
+        ));
+    Popover::new("bd-jump-popover")
+        .trigger(trigger)
+        .open(ui.jump_open)
+        .placement(Placement::BottomEnd)
+        .padding(8.)
+        .on_close(|s: &mut State| s.book_detail.jump_open = false)
+        .child(jump)
+        .build(&theme.kit, layer)
+}
+
+fn jump_to_number(s: &mut State, tx: &mut Tx) {
+    let Ok(wanted) = s.book_detail.jump.text.trim().parse::<f64>() else {
+        return;
+    };
+    if wanted <= 0. {
+        return;
+    }
+    let chapters = chapters(s);
+    let by_number = chapters
+        .iter()
+        .position(|c| (c.chapter_number - wanted).abs() < 1e-6);
+    let by_position = (wanted.fract() == 0.)
+        .then(|| wanted as usize - 1)
+        .filter(|&p| p < chapters.len());
+    if let Some(ch) = by_number.or(by_position).and_then(|p| chapters.get(p)) {
+        let key = format!("ch-{}", ch.url);
+        s.book_detail.jump_open = false;
+        s.book_detail.jump = TextEdit::new("");
+        tx.scroll_center(key);
+    }
+}
+
+/// The import preview lives on the Library screen, so the file is picked here and handed over there.
+fn import_book(tx: &mut Tx) {
+    let options = rune::FileDialogOptions::default().filter("Books", &["epub", "txt"]);
+    tx.open_file(options, |s: &mut State, result, _| {
+        if let Ok(Some(path)) = result {
+            s.send(Command::ShowLibrary);
+            s.send(Command::PrepareBookImport {
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+    });
+}
+
+fn empty_state(s: &State, f: &Facts, empty: &ListEmpty, theme: &Theme) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let model = f.model;
+    let offline = model.offline;
+    let mut busy = false;
+    let mut alert: Option<String> = None;
+    let mut actions: Vec<(String, &'static str, bool, EmptyAction)> = Vec::new();
+    let ask = |retry: bool| -> EmptyAction {
+        Box::new(move |s: &mut State, _: &mut Tx| {
+            book_cmd(s, |a, b| Command::ListChapters {
+                source_id: a,
+                novel_url: b,
+                retry,
+            })
+        })
+    };
+    let (title, body): (String, Option<String>) = match empty {
+        ListEmpty::Loading(source) => {
+            busy = true;
+            (
+                i.t("chapterList.loading"),
+                source
+                    .as_ref()
+                    .map(|n| i.t_args("chapterList.loadingFrom", &[("source", n)])),
+            )
+        }
+        ListEmpty::Idle => {
+            busy = true;
+            (i.t("chapterList.loading"), None)
+        }
+        ListEmpty::SourceMissing(name) => {
+            let installable = model.extension_rows.iter().find(|r| {
+                r.source_id.as_deref() == Some(f.book.source_id.as_str())
+                    && r.status == ExtensionStatus::Available
+            });
+            let title = match name {
+                Some(n) => i.t_args("chapterList.sourceMissing", &[("source", n)]),
+                None => i.t("chapterList.sourceMissingUnnamed"),
+            };
+            if let Some(row) = installable {
+                let progress = model
+                    .extension_installs
+                    .iter()
+                    .find(|p| p.repository == row.repository && p.pkg == row.pkg);
+                alert = progress.and_then(|p| p.error.clone());
+                let downloading = progress.is_some_and(|p| p.error.is_none());
+                let label = i.t_args("chapterList.installSource", &[("source", &row.name)]);
+                let (pkg, repository) = (row.pkg.clone(), row.repository.clone());
+                actions.push((
+                    label,
+                    "bd-install",
+                    !(offline || downloading),
+                    Box::new(move |s: &mut State, _: &mut Tx| {
+                        s.send(Command::InstallExtension {
+                            pkg: pkg.clone(),
+                            repository: repository.clone(),
+                        })
+                    }),
+                ));
+            }
+            actions.push((
+                i.t("chapterList.openExtensions"),
+                "bd-open-extensions",
+                true,
+                Box::new(|s: &mut State, _: &mut Tx| {
+                    s.dispatch(ShellAction::Navigate(Route::Extensions))
+                }),
+            ));
+            (title, Some(i.t("chapterList.sourceMissingBody")))
+        }
+        ListEmpty::Offline => (
+            i.t("chapterList.offline"),
+            Some(i.t("chapterList.offlineBody")),
+        ),
+        ListEmpty::Unsupported => (
+            i.t("chapterList.unsupported"),
+            Some(i.t("chapterList.unsupportedBody")),
+        ),
+        ListEmpty::Failed(message) => {
+            actions.push((
+                i.t("chapterList.retry"),
+                "bd-list-retry",
+                !offline,
+                ask(true),
+            ));
+            (i.t("chapterList.failed"), Some(message.clone()))
+        }
+        ListEmpty::NotFetched => {
+            actions.push((i.t("chapterList.load"), "bd-list-load", !offline, ask(true)));
+            (
+                i.t("chapterList.notFetched"),
+                Some(i.t("chapterList.notFetchedBody")),
+            )
+        }
+        ListEmpty::Empty => {
+            actions.push((
+                i.t("chapterList.retry"),
+                "bd-list-retry",
+                !offline,
+                ask(true),
+            ));
+            (i.t("chapterList.empty"), Some(i.t("chapterList.emptyBody")))
+        }
+        ListEmpty::LocalFile => {
+            actions.push((
+                i.t("chapterList.importBook"),
+                "bd-import",
+                true,
+                Box::new(|_: &mut State, tx: &mut Tx| import_book(tx)),
+            ));
+            (
+                i.t("chapterList.localFile"),
+                Some(i.t("chapterList.localFileBody")),
+            )
+        }
+        ListEmpty::KeptFile(status) => {
+            let title = i.t("bookLocker.keptFileTitle");
+            if *status == FileStatus::Downloading {
+                busy = true;
+                (title, Some(i.t("common.loading")))
+            } else {
+                let body = match status {
+                    FileStatus::Failed { problem, .. } => i.t(problem_key(*problem)),
+                    _ => i.t("bookLocker.keptFile"),
+                };
+                actions.push((
+                    i.t("bookLocker.openFile"),
+                    "bd-open-kept",
+                    true,
+                    Box::new(|s: &mut State, _: &mut Tx| {
+                        locker_request(s, "bookLockerDownload", None, false, "")
+                    }),
+                ));
+                (title, Some(body))
+            }
+        }
+        ListEmpty::CloudFile(status) => {
+            let title = i.t("bookLocker.cloudOnlyTitle");
+            if *status == FileStatus::Downloading {
+                busy = true;
+                (title, Some(i.t("bookLocker.downloading")))
+            } else {
+                let failed = matches!(status, FileStatus::Failed { .. });
+                let mut body = match status {
+                    FileStatus::Failed { problem, .. } => i.t(problem_key(*problem)),
+                    _ => i.t("bookLocker.cloudOnly"),
+                };
+                if offline {
+                    body = format!("{body} {}", i.t("chapterList.offlineBody"));
+                } else {
+                    actions.push((
+                        i.t(if failed {
+                            "bookLocker.retry"
+                        } else {
+                            "bookLocker.download"
+                        }),
+                        "bd-cloud-download",
+                        true,
+                        Box::new(|s: &mut State, _: &mut Tx| {
+                            locker_request(s, "bookLockerDownload", None, false, "")
+                        }),
+                    ));
+                }
+                (title, Some(body))
+            }
+        }
+    };
+    let mut panel = col()
+        .key("bd-list-empty")
+        .role("status")
+        .w_full()
+        .py(40.)
+        .px(24.)
+        .gap(6.)
+        .items_center();
+    if busy {
+        panel = panel.child(text("…").font(TITLE).color(c.text_muted));
+    }
+    panel = panel.child(
+        text(title)
+            .font(TITLE)
+            .color(c.text_primary)
+            .align(rune::Align::Center)
+            .wrap(),
+    );
+    if let Some(body) = body {
+        panel = panel.child(
+            text(body)
+                .font(BODY)
+                .color(c.text_secondary)
+                .max_w(420.)
+                .align(rune::Align::Center)
+                .wrap(),
+        );
+    }
+    if let Some(message) = alert {
+        panel = panel.child(text(message).font(META).color(c.danger).max_w(420.).wrap());
+    }
+    if !actions.is_empty() {
+        let mut line = row().mt(12.).gap(8.).flex_wrap().justify_center();
+        for (n, (label, key, enabled, run)) in actions.into_iter().enumerate() {
+            let kind = if n == 0 && enabled {
+                ActionButton::Primary
+            } else {
+                ActionButton::Secondary
+            };
+            let button = kind.build(c, label, move |s: &mut State, tx: &mut Tx| {
+                if enabled {
+                    run(s, tx)
+                }
+            });
+            line = line.child(button.key(key));
+        }
+        panel = panel.child(line);
+    }
+    panel
+}
+
+fn selection_bar(s: &State, f: &Facts, theme: &Theme) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let ui = &s.book_detail;
+    let chosen: Vec<&Chapter> = chapters(s)
+        .iter()
+        .filter(|ch| ui.selected.contains(&ch.url) && !ch.locked)
+        .collect();
+    let readable: Vec<String> = chosen.iter().map(|ch| ch.url.clone()).collect();
+    let downloadable: Vec<String> = chosen
+        .iter()
+        .filter(|ch| !ch.downloaded.unwrap_or(false))
+        .map(|ch| ch.url.clone())
+        .collect();
+    let downloaded: Vec<String> = chosen
+        .iter()
+        .filter(|ch| ch.downloaded.unwrap_or(false))
+        .map(|ch| ch.url.clone())
+        .collect();
+    let model = f.model;
+    let finish = |s: &mut State| {
+        s.book_detail.selecting = false;
+        s.book_detail.selected.clear();
+    };
+    let mut bar = row()
+        .key("bd-selection")
+        .role("region")
+        .label(i.t("detail.selectionRegion"))
+        .w_full()
+        .px(space::PAGE)
+        .py(8.)
+        .gap(4.)
+        .center_y()
+        .flex_wrap()
+        .fill(c.bg_elevated)
+        .child(icon_button(
+            c,
+            &CLOSE,
+            i.t("detail.exitSelection"),
+            "bd-select-exit",
+            true,
+            finish,
+        ))
+        .child(
+            text(i.t_args(
+                "common.selectedCount",
+                &[("count", &readable.len().to_string())],
+            ))
+            .key("bd-select-count")
+            .font(TextStyle::new(12.5, 650.))
+            .color(c.text_primary)
+            .px(4.),
+        )
+        .child(small_button(
+            c,
+            "bd-select-all",
+            i.t("common.selectAll"),
+            false,
+            |s: &mut State| {
+                let all = urls(s, |c| !c.locked);
+                s.book_detail.selected = all.into_iter().collect();
+            },
+        ))
+        .child(el().grow(1.));
+    if !f.single_file {
+        let u = downloadable.clone();
+        bar = bar.child(small_button(
+            c,
+            "bd-select-download",
+            i.t_args(
+                "detail.downloadCount",
+                &[("count", &downloadable.len().to_string())],
+            ),
+            model.offline || f.source.is_none() || downloadable.is_empty(),
+            move |s: &mut State| {
+                s.send(Command::DownloadChapters {
+                    chapter_urls: u.clone(),
+                });
+                finish(s);
+            },
+        ));
+    }
+    let (r1, r2) = (readable.clone(), readable.clone());
+    bar = bar
+        .child(small_button(
+            c,
+            "bd-select-read",
+            i.t("detail.markRead"),
+            model.busy || readable.is_empty(),
+            move |s: &mut State| {
+                s.send(Command::MarkChaptersRead {
+                    chapter_urls: r1.clone(),
+                    read: true,
+                });
+                finish(s);
+            },
+        ))
+        .child(small_button(
+            c,
+            "bd-select-unread",
+            i.t("detail.markUnread"),
+            model.busy || readable.is_empty(),
+            move |s: &mut State| {
+                s.send(Command::MarkChaptersRead {
+                    chapter_urls: r2.clone(),
+                    read: false,
+                });
+                finish(s);
+            },
+        ));
+    if !f.single_file && !downloaded.is_empty() {
+        let label = i.t_args(
+            "detail.deleteCount",
+            &[("count", &downloaded.len().to_string())],
+        );
+        bar = bar.child(small_button(
+            c,
+            "bd-select-delete",
+            label,
+            model.busy,
+            move |s: &mut State| {
+                s.book_detail.dialog = Some(BookDialog::DeleteChapters(downloaded.clone()));
+                finish(s);
+            },
+        ));
+    }
+    col()
+        .w_full()
+        .child(el().h(1.).w_full().fill(c.border_hairline))
+        .child(bar)
+}
+
+// ---------------------------------------------------------------- dialogs
+
+#[allow(clippy::too_many_arguments)]
+fn confirm(
+    theme: &Theme,
+    key: &str,
+    title: String,
+    message: String,
+    confirm_label: String,
+    danger: bool,
+    cancel: fn(&mut State),
+    accept: fn(&mut State),
+    layer: &mut Vec<El>,
+    cancel_label: String,
+) {
+    let c = &theme.colors;
+    let footer = row()
+        .w_full()
+        .padding(16.)
+        .gap(8.)
+        .justify_end()
+        .child(
+            ActionButton::Ghost
+                .build(c, cancel_label, cancel)
+                .key(format!("{key}-cancel")),
+        )
+        .child(
+            (if danger {
+                ActionButton::Danger
+            } else {
+                ActionButton::Primary
+            })
+            .build(c, confirm_label, accept)
+            .key(format!("{key}-confirm")),
+        );
+    ModalDialog::alert(key.to_owned(), title)
+        .description(message)
+        .width(440.)
+        .fit()
+        .open(true)
+        .on_close(cancel)
+        .footer(footer)
+        .build(&theme.kit, layer);
+}
+
+fn dismiss_dialog(s: &mut State) {
+    s.book_detail.dialog = None;
+}
+fn accept_delete_local(s: &mut State) {
+    if let Some(BookDialog::DeleteLocal(d)) = s.book_detail.dialog.take() {
+        locker_request(s, "deleteSourceDownload", Some(&d), false, "");
+    }
+}
+fn accept_delete_cloud(s: &mut State) {
+    if let Some(BookDialog::DeleteCloud(hash)) = s.book_detail.dialog.take() {
+        locker_request(s, "bookLockerDelete", None, false, &hash);
+    }
+}
+fn accept_delete_chapters(s: &mut State) {
+    if let Some(BookDialog::DeleteChapters(urls)) = s.book_detail.dialog.take() {
+        s.send(Command::DeleteDownloads { chapter_urls: urls });
+    }
+}
+fn accept_remove_imported(s: &mut State) {
+    s.book_detail.dialog = None;
+    remove_from_library(s);
+}
+fn accept_reset(s: &mut State) {
+    s.book_detail.dialog = None;
+    book_cmd(s, |source_id, novel_url| Command::SetBookOverrides {
+        source_id,
+        novel_url,
+        overrides: NovelOverrides::default(),
+    });
+}
+
+fn form_field(
+    theme: &Theme,
+    label: String,
+    edit: &TextEdit,
+    placeholder: String,
+    lens: for<'a> fn(&'a mut State) -> &'a mut TextEdit,
+    key: &str,
+) -> El {
+    col()
+        .gap(4.)
+        .child(
+            text(label.clone())
+                .font(META)
+                .color(theme.colors.text_secondary),
+        )
+        .child(
+            rune_kit::TextInput::new(edit)
+                .placeholder(placeholder)
+                .label(label)
+                .on_edit(lens)
+                .build(&theme.kit)
+                .key(key.to_owned()),
+        )
+}
+
+fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let (book, ui) = (f.book, &s.book_detail);
+    let id = book_id(book);
+    let cancel = i.t("common.cancel");
+    if ui.lightbox {
+        let pixels = ui.covers.pixels(book.novel.thumbnail_url.as_deref());
+        let mut image = el().key("bd-lightbox-image").w_full().h(620.).center();
+        image = match pixels {
+            Some(p) => image.pixels_fit(p, SurfaceFit::Fit),
+            None => image.child(icon(&icons::BOOK, 96.).color(c.accent)),
+        };
+        ModalDialog::new("bd-lightbox", book.novel.title.clone())
+            .width(560.)
+            .height(720.)
+            .open(true)
+            .close_label(i.t("common.close"))
+            .on_close(|s: &mut State| s.book_detail.lightbox = false)
+            .child(image)
+            .build(&theme.kit, layer);
+    }
+    match &ui.dialog {
+        Some(BookDialog::DeleteLocal(d)) if d.book == id => confirm(
+            theme,
+            "bd-delete-local",
+            i.t("bookLocker.deleteDownload"),
+            i.t(delete_message_key(&d.kind)),
+            i.t("detail.deleteDownload"),
+            true,
+            dismiss_dialog,
+            accept_delete_local,
+            layer,
+            cancel,
+        ),
+        Some(BookDialog::DeleteCloud(_)) => confirm(
+            theme,
+            "bd-delete-cloud",
+            i.t("bookLocker.deleteTitle"),
+            i.t("bookLocker.deleteText"),
+            i.t("bookLocker.delete"),
+            true,
+            dismiss_dialog,
+            accept_delete_cloud,
+            layer,
+            cancel,
+        ),
+        Some(BookDialog::DeleteChapters(urls)) => confirm(
+            theme,
+            "bd-delete-chapters",
+            if urls.len() == 1 {
+                i.t("detail.deleteDownloadTitle")
+            } else {
+                i.t_args(
+                    "detail.deleteDownloadsTitle",
+                    &[("count", &urls.len().to_string())],
+                )
+            },
+            i.t("detail.deleteDownloadsMessage"),
+            i.t("common.delete"),
+            true,
+            dismiss_dialog,
+            accept_delete_chapters,
+            layer,
+            cancel,
+        ),
+        Some(BookDialog::RemoveImported) => {
+            let signed_in = f.model.cloud.as_ref().is_some_and(|c| c.email.is_some());
+            let mut message = vec![i.t(if signed_in {
+                "library.removeEverywhere"
+            } else {
+                "library.removeHere"
+            })];
+            if f.file.is_some_and(|x| x.in_cloud) {
+                message.push(i.t("library.removeKeepsFile"));
+            }
+            confirm(
+                theme,
+                "bd-remove-imported",
+                i.t_args("library.removeTitle", &[("title", &book.novel.title)]),
+                message.join(" "),
+                i.t("common.remove"),
+                true,
+                dismiss_dialog,
+                accept_remove_imported,
+                layer,
+                cancel,
+            )
+        }
+        Some(BookDialog::Reset) => confirm(
+            theme,
+            "bd-reset",
+            i.t("detail.resetTitle"),
+            i.t("detail.resetMessage"),
+            i.t("detail.reset"),
+            true,
+            |s: &mut State| s.book_detail.dialog = Some(BookDialog::Edit),
+            accept_reset,
+            layer,
+            cancel,
+        ),
+        Some(BookDialog::Edit) => {
+            let e = &ui.edit;
+            let src = &book.source_novel;
+            let mut statuses = row().gap(6.).flex_wrap();
+            let default_label = i.t_args(
+                "detail.sourceDefault",
+                &[(
+                    "status",
+                    &status_label(s, &src.status).unwrap_or_else(|| i.t("status.unknown")),
+                )],
+            );
+            let mut options = vec![(String::new(), default_label)];
+            options.extend(STATUSES.iter().map(|(v, k)| ((*v).to_owned(), i.t(k))));
+            for (value, label) in options {
+                let on = e.status == value;
+                let key = format!(
+                    "bd-edit-status-{}",
+                    if value.is_empty() { "default" } else { &value }
+                );
+                statuses = statuses.child(
+                    Button::new(
+                        el().key(key)
+                            .h(28.)
+                            .px(10.)
+                            .center()
+                            .radius(radius::CONTROL)
+                            .fill(if on { c.accent_soft } else { c.bg_surface })
+                            .hover_fill(c.bg_surface_hover)
+                            .focus_ring(2., 1., c.accent)
+                            .child(text(label.clone()).font(META).color(if on {
+                                c.accent
+                            } else {
+                                c.text_primary
+                            })),
+                    )
+                    .label(label)
+                    .pressed(on)
+                    .on_press(move |s: &mut State| s.book_detail.edit.status = value.clone())
+                    .build(),
+                );
+            }
+            let body = col()
+                .w_full()
+                .px(16.)
+                .py(8.)
+                .gap(12.)
+                .child(form_field(
+                    theme,
+                    i.t("detail.fieldTitle"),
+                    &e.title,
+                    src.title.clone(),
+                    |s| &mut s.book_detail.edit.title,
+                    "bd-edit-title",
+                ))
+                .child(form_field(
+                    theme,
+                    i.t("detail.fieldAuthor"),
+                    &e.author,
+                    src.author.clone().unwrap_or_else(|| i.t("detail.unknown")),
+                    |s| &mut s.book_detail.edit.author,
+                    "bd-edit-author",
+                ))
+                .child(
+                    col()
+                        .gap(4.)
+                        .child(
+                            text(i.t("detail.fieldStatus"))
+                                .font(META)
+                                .color(c.text_secondary),
+                        )
+                        .child(statuses),
+                )
+                .child(form_field(
+                    theme,
+                    i.t("detail.fieldGenres"),
+                    &e.genres,
+                    src.genres.join(", "),
+                    |s| &mut s.book_detail.edit.genres,
+                    "bd-edit-genres",
+                ))
+                .child(
+                    col()
+                        .gap(4.)
+                        .child(
+                            text(i.t("detail.customCover"))
+                                .font(META)
+                                .color(c.text_secondary),
+                        )
+                        .child(
+                            row()
+                                .gap(8.)
+                                .child(
+                                    rune_kit::TextInput::new(&e.cover)
+                                        .placeholder("https://…")
+                                        .label(i.t("detail.customCover"))
+                                        .on_edit(|s: &mut State| &mut s.book_detail.edit.cover)
+                                        .build(&theme.kit)
+                                        .key("bd-edit-cover"),
+                                )
+                                .child(small_button(
+                                    c,
+                                    "bd-edit-cover-file",
+                                    i.t("detail.chooseFile"),
+                                    f.model.busy,
+                                    choose_cover,
+                                )),
+                        ),
+                )
+                .child(form_field(
+                    theme,
+                    i.t("detail.synopsis"),
+                    &e.description,
+                    src.description
+                        .clone()
+                        .unwrap_or_else(|| i.t("detail.synopsisPlaceholder")),
+                    |s| &mut s.book_detail.edit.description,
+                    "bd-edit-description",
+                ));
+            let footer = row()
+                .w_full()
+                .padding(16.)
+                .gap(8.)
+                .center_y()
+                .child(
+                    ActionButton::Ghost
+                        .build(c, i.t("detail.resetOverrides"), |s: &mut State| {
+                            s.book_detail.dialog = Some(BookDialog::Reset)
+                        })
+                        .key("bd-edit-reset"),
+                )
+                .child(el().grow(1.))
+                .child(
+                    ActionButton::Ghost
+                        .build(c, cancel, dismiss_dialog)
+                        .key("bd-edit-cancel"),
+                )
+                .child(
+                    ActionButton::Primary
+                        .build(c, i.t("common.save"), save_overrides)
+                        .key("bd-edit-save"),
+                );
+            ModalDialog::new("bd-edit", i.t("detail.editMetadata"))
+                .width(500.)
+                .height(640.)
+                .open(true)
+                .body_scrollable(true)
+                .on_close(dismiss_dialog)
+                .child(body)
+                .footer(footer)
+                .build(&theme.kit, layer);
+        }
+        Some(BookDialog::Share) => {
+            let pixels = ui.covers.pixels(book.novel.thumbnail_url.as_deref());
+            let card = row()
+                .key("bd-share-card")
+                .w_full()
+                .padding(16.)
+                .gap(16.)
+                .radius(radius::SURFACE)
+                .fill(c.bg_surface)
+                .child(cover_face(c, pixels, 90., 135.))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(4.)
+                        .child(
+                            text(book.novel.title.clone())
+                                .font(TITLE)
+                                .dir(Direction::Auto)
+                                .color(c.text_primary)
+                                .wrap(),
+                        )
+                        .child(muted(c, book.novel.author.clone().unwrap_or_default()))
+                        .child(muted(c, f.source_name.clone())),
+                );
+            let summary = format!(
+                "{} — {}",
+                book.novel.title,
+                book.novel.author.clone().unwrap_or_default()
+            );
+            let footer = row()
+                .w_full()
+                .padding(16.)
+                .gap(8.)
+                .justify_end()
+                .child(
+                    ActionButton::Ghost
+                        .build(c, i.t("common.close"), dismiss_dialog)
+                        .key("bd-share-close"),
+                )
+                .child(
+                    ActionButton::Primary
+                        .build(
+                            c,
+                            i.t("share.copyLink"),
+                            move |_: &mut State, tx: &mut Tx| tx.copy(summary.clone()),
+                        )
+                        .key("bd-share-copy"),
+                );
+            ModalDialog::new("bd-share", i.t("detail.shareCard"))
+                .width(440.)
+                .fit()
+                .open(true)
+                .on_close(dismiss_dialog)
+                .child(el().w_full().px(16.).child(card))
+                .footer(footer)
+                .build(&theme.kit, layer);
+        }
+        _ => {}
+    }
+    super::migrate::dialog(s, f.model, f.book, &f.source_name, theme, layer);
+}
+
+// ---------------------------------------------------------------- scenes and fixtures
+
+/// Neutral fixtures for the headless captures and tests: one public-domain novel.
+pub mod fixture {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub enum Kind {
+        Local,
+        Remote,
+    }
+
+    const TITLES: [&str; 8] = [
+        "The Old Sea-dog at the Admiral Benbow",
+        "Black Dog Appears and Disappears",
+        "The Black Spot",
+        "The Sea-chest",
+        "The Last of the Blind Man",
+        "The Captain's Papers",
+        "I Go to Bristol",
+        "At the Sign of the Spy-glass",
+    ];
+
+    pub const COVER: &str = "scene://treasure-island";
+
+    pub fn chapters(count: usize) -> Vec<Chapter> {
+        (0..count)
+            .map(|i| Chapter {
+                url: format!("/treasure-island/{i}"),
+                name: TITLES
+                    .get(i)
+                    .map_or_else(|| format!("Chapter {}", i + 1), |t| (*t).to_owned()),
+                chapter_number: (i + 1) as f64,
+                upload_date: 1_700_000_000_000 + i as i64 * 86_400_000,
+                downloaded: Some(true),
+                read: Some(i < 14),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    pub fn cover() -> Pixels {
+        let (w, h) = (120u32, 180u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let t = y as f32 / h as f32;
+                rgba.extend_from_slice(&[
+                    (30. + 90. * t) as u8,
+                    (70. + 60. * (x as f32 / w as f32)) as u8,
+                    (120. - 50. * t) as u8,
+                    255,
+                ]);
+            }
+        }
+        Pixels::from_rgba(w, h, rgba)
+    }
+
+    pub fn model(kind: Kind, count: usize) -> ReaderState {
+        let local = kind == Kind::Local;
+        let list = if local { chapters(count) } else { Vec::new() };
+        let book = SavedBook {
+            source_original: local.then_some(true),
+            source_id: "1001".into(),
+            novel_url: "/treasure-island".into(),
+            novel: grimoire_core::Novel {
+                url: "/treasure-island".into(),
+                title: "Treasure Island".into(),
+                lang: "en".into(),
+                thumbnail_url: Some(COVER.into()),
+                author: Some("Robert Louis Stevenson".into()),
+                description: Some(
+                    "Young Jim Hawkins finds a map in a dead sailor's sea-chest and sets out for a distant island with a squire, a doctor and a ship's crew who are not what they seem.".into(),
+                ),
+                status: "COMPLETED".into(),
+                genres: vec!["Adventure".into(), "Classic".into(), "Sea story".into()],
+            },
+            favorite: true,
+            category_id: None,
+            user_rating: Some(8),
+            total_chapters: list.len() as i64,
+            downloaded_count: if local { list.len() as i64 } else { 0 },
+            read_count: if local { 14 } else { 0 },
+            unread_count: if local { list.len() as i64 - 14 } else { 0 },
+            started: true,
+            continue_chapter_url: local.then(|| "/treasure-island/14".into()),
+            resume_chapter_url: local.then(|| "/treasure-island/14".into()),
+            chapters: local.then_some(list),
+            source_name: Some("Treasure Island Library".into()),
+            ..Default::default()
+        };
+        let file = BookLockerFile {
+            cloud_hash: Some("6f2c".into()),
+            local_matches_cloud: Some(true),
+            can_upload: Some(true),
+            chapter: Some(15),
+            read: Some(14),
+            local,
+            in_cloud: true,
+            size: Some(1_800_000),
+            ..Default::default()
+        };
+        ReaderState {
+            history_recording: true,
+            view: grimoire_core::ViewName::Book,
+            cloud: Some(CloudAccountState {
+                email: Some("reader@example.com".into()),
+                book_locker: Some(BookLockerState {
+                    enabled: Some(true),
+                    source_book_files: Some(true),
+                    limit_bytes: Some(1 << 30),
+                    max_file_bytes: 100 << 20,
+                    files: BTreeMap::from([("1001:/treasure-island".to_owned(), file)]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            sources: vec![BrowseSource {
+                source_id: "1001".into(),
+                name: "Treasure Island Library".into(),
+                lang: "en".into(),
+                epub: Some(true),
+                ..Default::default()
+            }],
+            book: Some(book),
+            ..Default::default()
+        }
+    }
+
+    pub fn install(s: &mut State, locale: &str, model: ReaderState) {
+        s.i18n.set_locale(locale);
+        s.book_detail.covers.put(COVER, cover());
+        s.route = Route::BookDetail(1);
+        s.startup = grimoire_core::StartupState {
+            ready: true,
+            startup_phase: grimoire_core::StartupPhase::Running,
+            state: Some(std::sync::Arc::new(model)),
+            ..Default::default()
+        };
+        if let Some(b) = s.startup.state.as_ref().and_then(|m| m.book.as_ref()) {
+            s.book_detail.scope = book_id(b);
+        }
+    }
+}
+
+pub fn scene_local_menu(s: &mut State) {
+    fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34));
+    s.book_detail.menu = Some(BookMenu::Overflow);
+}
+pub fn scene_remote(s: &mut State) {
+    fixture::install(s, "en", fixture::model(fixture::Kind::Remote, 0));
+}
+pub fn scene_delete_warning(s: &mut State) {
+    fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34));
+    s.book_detail.dialog = Some(BookDialog::DeleteLocal(LocalDeletion {
+        kind: "other".into(),
+        sha256: Some("6f2c".into()),
+        size: Some(1_800_000),
+        book: "1001:/treasure-island".into(),
+    }));
+}
+pub fn scene_migrate_recovery(s: &mut State) {
+    let mut model = fixture::model(fixture::Kind::Local, 34);
+    let mut ui = super::migrate::MigrateUi::default();
+    super::migrate::scene_recovery(&mut model, &mut ui);
+    fixture::install(s, "en", model);
+    s.migrate = ui;
+}
+pub fn scene_arabic(s: &mut State) {
+    let mut model = fixture::model(fixture::Kind::Local, 34);
+    if let Some(b) = model.book.as_mut() {
+        b.novel.title = "جزيرة الكنز".into();
+        b.novel.author = Some("روبرت لويس ستيفنسون".into());
+    }
+    fixture::install(s, "ar", model);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::Env;
+
+    fn runtime(scene: fn(&mut State), size: (f32, f32)) -> rune::Runtime<State> {
+        let mut rt = crate::desktop().headless_runtime(size, Env::new(true, 1.));
+        rt.update(move |s, _| scene(s));
+        rt.frame(0.);
+        rt
+    }
+    fn y(rt: &rune::Runtime<State>, key: &str) -> f32 {
+        rt.find(key).unwrap_or_else(|| panic!("missing {key}")).1
+    }
+
+    #[test]
+    fn overflow_menu_puts_download_again_right_above_delete() {
+        let rt = runtime(scene_local_menu, (1280., 800.));
+        let order = [
+            "bd-menu-edit",
+            "bd-menu-export",
+            "bd-menu-migrate",
+            "bd-menu-share",
+            "bd-menu-again",
+            "bd-menu-delete-download",
+        ];
+        let ys: Vec<f32> = order.iter().map(|k| y(&rt, k)).collect();
+        assert!(ys.windows(2).all(|w| w[0] < w[1]), "{ys:?}");
+        let (again, delete) = (ys[4], ys[5]);
+        assert!(delete - again < 40., "nothing sits between them");
+        // The Book Locker line sits in the hero, not in the menu.
+        assert!(rt.find("bd-menu-locker-delete").is_none());
+    }
+
+    #[test]
+    fn remote_book_continues_in_one_tap_without_a_chapters_heading() {
+        let rt = runtime(scene_remote, (1280., 800.));
+        assert!(rt.find("bd-primary").is_some());
+        assert!(rt.find("bd-chapters-heading").is_none());
+        assert!(rt.find("bd-filters").is_none());
+        assert!(rt.find("bd-chapter-search").is_none());
+        let s = &rt.state;
+        let model = s.startup.state.as_ref().unwrap();
+        let book = model.book.as_ref().unwrap();
+        let f = Facts::new(s, model, book);
+        assert_eq!(f.primary_label(s), "Continue chapter 15");
+        assert!(f.summary_only());
+    }
+
+    #[test]
+    fn local_book_lists_chapters_and_hides_novel_updates_by_default() {
+        let rt = runtime(scene_local_menu, (1280., 800.));
+        assert!(rt.find("bd-chapters-heading").is_some());
+        assert!(rt.find("bd-filters").is_some());
+        assert!(rt.find("bd-nu").is_none(), "opt-in section stays hidden");
+    }
+
+    #[test]
+    fn delete_last_copy_copy_matches_each_case() {
+        let i = grimoire_i18n::I18n::new("en");
+        assert_eq!(
+            i.t(delete_message_key("only")),
+            "This is the only copy of the book. Your reading place and marks will stay."
+        );
+        assert_eq!(
+            i.t(delete_message_key("other")),
+            "Your Book Locker has another edition of this book. Your reading place and marks will stay."
+        );
+        assert_eq!(
+            i.t(delete_message_key("unknown")),
+            "Couldn't check your Book Locker. This may be the only copy of the book. Your reading place and marks will stay."
+        );
+    }
+
+    #[test]
+    fn pause_alerts_name_the_account_state() {
+        assert_eq!(
+            pause_keys(CloudPause::PlanEnded),
+            ("cloud.pausedTitle", Some("cloud.pausedBody"))
+        );
+        assert_eq!(
+            pause_keys(CloudPause::Device),
+            ("cloud.deviceOffTitle", Some("cloud.deviceOffBody"))
+        );
+        let i = grimoire_i18n::I18n::new("en");
+        assert_eq!(i.t("cloud.pausedTitle"), "Sync is paused");
+        assert_eq!(i.t("cloud.deviceOffTitle"), "This device isn't syncing");
+    }
+
+    #[test]
+    fn two_thousand_chapters_build_only_the_visible_rows() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(true, 1.));
+        rt.update(|s, _| {
+            fixture::install(s, "en", fixture::model(fixture::Kind::Local, 2000));
+        });
+        rt.frame(0.);
+        let rows = (0..2000)
+            .filter(|n| rt.find(&format!("bd-ch-/treasure-island/{n}")).is_some())
+            .count();
+        assert!(rows > 5 && rows < 40, "{rows} rows built");
+        assert!(rt.find("bd-ch-/treasure-island/1999").is_none());
+    }
+
+    #[test]
+    fn arabic_mirrors_the_page_without_overflow() {
+        for (scene, rtl) in [
+            (scene_local_menu as fn(&mut State), false),
+            (scene_arabic, true),
+        ] {
+            let rt = runtime(scene, (960., 720.));
+            let (sidebar, _) = rt.find("sidebar").unwrap();
+            let (content, _) = rt.find("content").unwrap();
+            assert_eq!(sidebar > content, rtl);
+            let (cover, _) = rt.find("bd-cover").unwrap();
+            let (info, _) = rt.find("bd-info").unwrap();
+            assert_eq!(cover > info, rtl, "cover sits at the leading edge");
+        }
+    }
+
+    #[test]
+    fn chapter_numbers_and_matching() {
+        let list = fixture::chapters(3);
+        assert_eq!(chapter_numbers(&list), vec![Some(1.), Some(2.), Some(3.)]);
+        assert!(matches_chapter("The Black Spot", Some(3.), "black"));
+        assert!(matches_chapter("The Black Spot", Some(3.), "3"));
+        assert!(!matches_chapter("The Black Spot", Some(3.), "sea"));
+    }
+
+    #[test]
+    fn every_key_in_both_views_exists_in_every_locale() {
+        let source = [include_str!("book_detail.rs"), include_str!("migrate.rs")].concat();
+        let mut keys = std::collections::BTreeSet::new();
+        for part in source.split('"').skip(1).step_by(2) {
+            let ok = part.contains('.')
+                && !part.ends_with(".rs")
+                && !part.contains(' ')
+                && !part.contains("::")
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
+                && part.split('.').next().is_some_and(|p| {
+                    matches!(
+                        p,
+                        "bookLocker"
+                            | "cloud"
+                            | "common"
+                            | "detail"
+                            | "library"
+                            | "migrate"
+                            | "nu"
+                            | "status"
+                            | "updates"
+                            | "share"
+                            | "reader"
+                            | "browse"
+                            | "webMenu"
+                            | "sourceBrowser"
+                            | "chapterList"
+                            | "queue"
+                    )
+                });
+            if ok {
+                keys.insert(part.to_owned());
+            }
+        }
+        for locale in ["en", "ar"] {
+            let i = grimoire_i18n::I18n::new(locale);
+            for k in &keys {
+                // A missing key renders as the key itself.
+                assert_ne!(i.t(k), *k, "{locale}: {k}");
+            }
+        }
+    }
+}

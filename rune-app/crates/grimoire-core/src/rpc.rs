@@ -39,6 +39,14 @@ pub(crate) enum Incoming {
     },
 }
 
+/// One saved novel on the wire: always the original decimal source ID and URL.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NovelRef {
+    pub source_id: String,
+    pub novel_url: String,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(
     tag = "method",
@@ -191,6 +199,85 @@ pub enum Command {
         source_id: String,
         novel_url: String,
     },
+    /// The continue button names the chapter the engine proposed (`fromContinue`).
+    #[serde(rename = "read")]
+    ReadFromContinue {
+        chapter_url: String,
+        from_continue: bool,
+    },
+    SetBookRating {
+        source_id: String,
+        novel_url: String,
+        rating: Option<i64>,
+    },
+    SetBookChapterSort {
+        source_id: String,
+        novel_url: String,
+        sort: crate::ChapterSort,
+    },
+    SetBookOverrides {
+        source_id: String,
+        novel_url: String,
+        overrides: crate::NovelOverrides,
+    },
+    SetNewChapterAlerts {
+        source_id: String,
+        novel_url: String,
+        notify: bool,
+    },
+    DeleteSourceDownload {
+        source_id: String,
+        novel_url: String,
+        local_sha256: String,
+        local_size: i64,
+    },
+    SetCustomCoverFromFile {
+        source_id: String,
+        novel_url: String,
+        path: String,
+    },
+    RemoveFromLibrary {
+        books: Vec<NovelRef>,
+    },
+    NuLoadBook {
+        source_id: String,
+        novel_url: String,
+        title: String,
+    },
+    RetryUpdateIssue {
+        source_id: String,
+        novel_url: String,
+    },
+    DismissUpdateIssue {
+        source_id: String,
+        novel_url: String,
+    },
+    PrepareBookImport {
+        path: String,
+    },
+    StartMigration {
+        query: String,
+        languages: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source_ids: Option<Vec<String>>,
+    },
+    SearchMigrationSources {
+        source_ids: Vec<String>,
+    },
+    PreviewMigration {
+        source_id: String,
+        novel_url: String,
+    },
+    DownloadMigrationTarget,
+    ClearMigrationPreview,
+    CancelMigration,
+    ConfirmMigration {
+        migrate_chapters: bool,
+        migrate_category: bool,
+        migrate_rating: bool,
+        delete_old: bool,
+        delete_downloads: bool,
+    },
     InstallExtension {
         pkg: String,
         repository: String,
@@ -318,6 +405,14 @@ mod tests {
         assert_eq!(
             serde_json::to_value(command).unwrap(),
             json!({"method":"openSaved","params":{"sourceId":"-9123456789012345678","novelUrl":"a"}})
+        );
+        assert_eq!(
+            serde_json::to_value(Command::ReadFromContinue {
+                chapter_url: "c".into(),
+                from_continue: true
+            })
+            .unwrap(),
+            json!({"method":"read","params":{"chapterUrl":"c","fromContinue":true}})
         );
         assert!(matches!(
             serde_json::from_str::<Incoming>(r#"{"type":"response","id":3,"ok":true}"#).unwrap(),

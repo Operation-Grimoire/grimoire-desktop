@@ -1,0 +1,1504 @@
+//! Moving a novel to another copy: find it on this or another source, compare the two, migrate.
+use super::book_detail::{cover_face, format_number, icon_button, small_button};
+use crate::State;
+use grimoire_core::{
+    BrowseSource, Command, MigrationPreview, MigrationState, Novel, ReaderState, SavedBook,
+    SourceFailure, SourceFailureKind,
+};
+use grimoire_theme::{
+    BODY, Colors, META, TITLE, Theme,
+    components::{ActionButton, AlertKind, InlineAlert, ModalDialog},
+    radius,
+};
+use rune::{Direction, El, TextEdit, TextStyle, Tx, col, el, icon, row, text};
+use rune_headless::Button;
+use rune_kit::{Checkbox, Menu, MenuItem, Placement};
+use std::collections::HashSet;
+
+/// Matches shown per source: a loose search can return a page of unrelated novels.
+const MATCHES_PER_SOURCE: usize = 6;
+
+/// What moves to the new copy, and what happens to the old one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Options {
+    pub chapters: bool,
+    pub category: bool,
+    pub details: bool,
+    pub remove_original: bool,
+    pub delete_downloads: bool,
+}
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            chapters: true,
+            category: true,
+            details: true,
+            remove_original: true,
+            delete_downloads: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Match {
+    pub source_id: String,
+    pub source_name: String,
+    pub novel: Novel,
+}
+
+pub struct MigrateUi {
+    pub open: bool,
+    pub picked: Vec<String>,
+    sources_open: bool,
+    picker_open: bool,
+    pub chosen: Option<Match>,
+    pub options: Options,
+    draft: TextEdit,
+    /// The match being migrated to, until the engine switches to it.
+    pending: Option<Match>,
+    /// Sources whose page was opened for a check or a sign-in; asking again can help now.
+    visited: HashSet<String>,
+}
+impl Default for MigrateUi {
+    fn default() -> Self {
+        Self {
+            open: false,
+            picked: Vec::new(),
+            sources_open: false,
+            picker_open: false,
+            chosen: None,
+            options: Options::default(),
+            draft: TextEdit::new(""),
+            pending: None,
+            visited: HashSet::new(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- pure logic
+
+/// Whether `source_id` is shown: while none is picked, every source is that is not optional.
+pub fn is_picked(m: &MigrationState, picked: &[String], source_id: &str) -> bool {
+    if picked.is_empty() {
+        !m.optional.iter().any(|o| o == source_id)
+    } else {
+        picked.iter().any(|p| p == source_id)
+    }
+}
+
+/// Every match in the order the sources answered, so none moves while others still load. The current
+/// source is searched too: only this exact book (same source and same URL) is left out.
+pub fn matches(m: &MigrationState, picked: &[String], current: (&str, &str)) -> Vec<Match> {
+    m.results
+        .iter()
+        .filter(|r| is_picked(m, picked, &r.source_id))
+        .flat_map(|r| {
+            r.novels
+                .iter()
+                .filter(|n| !(r.source_id == current.0 && n.url == current.1))
+                .take(MATCHES_PER_SOURCE)
+                .map(|n| Match {
+                    source_id: r.source_id.clone(),
+                    source_name: r.name.clone(),
+                    novel: n.clone(),
+                })
+        })
+        .collect()
+}
+
+pub struct Summary<'a> {
+    pub failed: Vec<&'a grimoire_core::MigrationResult>,
+    pub empty: Vec<&'a grimoire_core::MigrationResult>,
+    pub waiting: usize,
+}
+pub fn summary<'a>(m: &'a MigrationState, picked: &[String]) -> Summary<'a> {
+    let results: Vec<_> = m
+        .results
+        .iter()
+        .filter(|r| is_picked(m, picked, &r.source_id))
+        .collect();
+    Summary {
+        // In a fixed order: a source that fails again must not move under the pointer.
+        failed: m
+            .candidates
+            .iter()
+            .filter_map(|id| {
+                results
+                    .iter()
+                    .copied()
+                    .find(|r| &r.source_id == id && r.failure.is_some())
+            })
+            .collect(),
+        empty: results
+            .iter()
+            .copied()
+            .filter(|r| r.failure.is_none() && r.novels.is_empty())
+            .collect(),
+        waiting: m
+            .searching
+            .iter()
+            .filter(|id| is_picked(m, picked, id) && !results.iter().any(|r| &r.source_id == *id))
+            .count(),
+    }
+}
+
+/// The picked sources the current title was not searched in yet.
+pub fn unsearched(m: &MigrationState, picked: &[String]) -> Vec<String> {
+    m.candidates
+        .iter()
+        .filter(|id| {
+            is_picked(m, picked, id)
+                && !m.searching.contains(id)
+                && !m.results.iter().any(|r| &r.source_id == *id)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Picking exactly the sources shown without a filter is the same as picking none.
+pub fn toggle_picked(picked: &[String], id: &str, shown: &[String]) -> Vec<String> {
+    let mut next: Vec<String> = if picked.iter().any(|p| p == id) {
+        picked.iter().filter(|p| *p != id).cloned().collect()
+    } else {
+        picked.iter().cloned().chain([id.to_owned()]).collect()
+    };
+    if next.len() == shown.len() && shown.iter().all(|s| next.contains(s)) {
+        next.clear();
+    }
+    next
+}
+
+/// The comparison with this match; one of another match may still be in the state while this one loads.
+pub fn preview_of<'a>(
+    m: Option<&'a MigrationState>,
+    choice: &Match,
+) -> Option<&'a MigrationPreview> {
+    m?.preview.as_ref().filter(|p| {
+        p.target_source_id == choice.source_id && p.target_novel.url == choice.novel.url
+    })
+}
+
+/// Titles this novel also goes by, without the query itself.
+pub fn other_titles(book: &SavedBook, series_names: &[String], query: &str) -> Vec<String> {
+    let mut seen = HashSet::from([query.trim().to_lowercase()]);
+    [book.novel.title.clone(), book.source_novel.title.clone()]
+        .into_iter()
+        .chain(series_names.iter().cloned())
+        .filter_map(|t| {
+            let t = t.trim().to_owned();
+            (!t.is_empty() && seen.insert(t.to_lowercase())).then_some(t)
+        })
+        .collect()
+}
+
+pub fn failure_key(kind: SourceFailureKind) -> &'static str {
+    match kind {
+        SourceFailureKind::BrowserCheck => "migrate.failure.BROWSER_CHECK",
+        SourceFailureKind::Timeout => "migrate.failure.TIMEOUT",
+        SourceFailureKind::Unreachable => "migrate.failure.UNREACHABLE",
+        SourceFailureKind::NoChapters => "migrate.failure.NO_CHAPTERS",
+        SourceFailureKind::Unreadable => "migrate.failure.UNREADABLE",
+        SourceFailureKind::Failed => "migrate.failure.FAILED",
+    }
+}
+
+/// What is wrong with a source, in its own words when it has them.
+pub fn failure_text(s: &State, failure: &SourceFailure, visited: bool) -> String {
+    let i = &s.i18n;
+    if visited && failure.kind == SourceFailureKind::BrowserCheck {
+        return i.t("migrate.stillChecked");
+    }
+    failure
+        .detail
+        .clone()
+        .unwrap_or_else(|| i.t(failure_key(failure.kind)))
+}
+
+// ---------------------------------------------------------------- commands
+
+fn current(s: &State) -> Option<(String, String)> {
+    let b = s.startup.state.as_ref()?.book.as_ref()?;
+    Some((b.source_id.clone(), b.novel_url.clone()))
+}
+fn migration(s: &State) -> Option<&MigrationState> {
+    let (id, url) = current(s)?;
+    s.startup
+        .state
+        .as_ref()?
+        .migration
+        .as_ref()
+        .filter(|m| m.source_id == id && m.novel_url == url)
+}
+
+/// Opens the window and searches this novel's title in every source that can hold it.
+pub fn open(s: &mut State) {
+    let title = s
+        .startup
+        .state
+        .as_ref()
+        .and_then(|m| m.book.as_ref())
+        .map(|b| b.novel.title.clone())
+        .unwrap_or_default();
+    s.migrate = MigrateUi {
+        open: true,
+        draft: TextEdit::new(title.clone()),
+        ..Default::default()
+    };
+    start(s, title);
+}
+
+fn start(s: &mut State, query: String) {
+    let query = query.trim().to_owned();
+    if query.is_empty() || s.startup.state.as_ref().is_some_and(|m| m.offline) {
+        return;
+    }
+    s.migrate.sources_open = false;
+    s.migrate.visited.clear();
+    s.migrate.draft = TextEdit::new(query.clone());
+    let picked = s.migrate.picked.clone();
+    s.send(Command::StartMigration {
+        query,
+        languages: Vec::new(),
+        source_ids: (!picked.is_empty()).then_some(picked),
+    });
+}
+
+fn search_again(s: &mut State, source_id: &str) {
+    s.migrate.visited.remove(source_id);
+    s.send(Command::SearchMigrationSources {
+        source_ids: vec![source_id.to_owned()],
+    });
+}
+
+fn choose(s: &mut State, choice: Match) {
+    s.migrate.visited.remove(&choice.source_id);
+    s.send(Command::PreviewMigration {
+        source_id: choice.source_id.clone(),
+        novel_url: choice.novel.url.clone(),
+    });
+    s.migrate.chosen = Some(choice);
+}
+
+fn back(s: &mut State) {
+    s.migrate.chosen = None;
+    s.send(Command::ClearMigrationPreview);
+}
+
+fn close(s: &mut State) {
+    s.migrate.pending = None;
+    s.migrate.open = false;
+    s.send(Command::CancelMigration);
+}
+
+fn reload(s: &mut State) {
+    let Some(choice) = s.migrate.chosen.clone() else {
+        return;
+    };
+    let needs_download = migration(s)
+        .and_then(|m| preview_of(Some(m), &choice))
+        .is_some_and(|p| p.needs_download);
+    s.migrate.visited.remove(&choice.source_id);
+    if needs_download {
+        s.send(Command::DownloadMigrationTarget);
+    } else {
+        s.send(Command::PreviewMigration {
+            source_id: choice.source_id,
+            novel_url: choice.novel.url,
+        });
+    }
+}
+
+fn confirm(s: &mut State) {
+    let Some(choice) = s.migrate.chosen.clone() else {
+        return;
+    };
+    let downloads = s
+        .startup
+        .state
+        .as_ref()
+        .and_then(|m| m.book.as_ref())
+        .is_some_and(|b| b.downloaded_count > 0);
+    let o = s.migrate.options;
+    s.migrate.pending = Some(choice);
+    s.send(Command::ConfirmMigration {
+        migrate_chapters: o.chapters,
+        migrate_category: o.category,
+        migrate_rating: o.details,
+        delete_old: o.remove_original,
+        delete_downloads: o.delete_downloads && downloads,
+    });
+}
+
+/// Called after every state push: once the engine shows the new copy, the window is done.
+pub fn on_state(s: &mut State, model: &ReaderState) {
+    let Some(pending) = &s.migrate.pending else {
+        return;
+    };
+    if let Some(book) = &model.book
+        && book.source_id == pending.source_id
+        && book.novel_url == pending.novel.url
+    {
+        s.migrate.pending = None;
+        s.migrate.open = false;
+    }
+}
+
+/// Open a failed source's page for a browser check or a sign in; asking again can help afterwards.
+fn visit(s: &mut State, tx: &mut Tx, source_id: &str, url: &str) {
+    s.migrate.visited.insert(source_id.to_owned());
+    let _ = tx.open_url(url);
+}
+
+// ---------------------------------------------------------------- failure actions
+
+struct Recovery<'a> {
+    failure: &'a SourceFailure,
+    source: Option<&'a BrowseSource>,
+    source_id: String,
+    busy: bool,
+    visited: bool,
+    offline: bool,
+    /// What asking again does for this failure.
+    retry: fn(&mut State, &str),
+    sign_in: bool,
+}
+
+/// Source settings, Try again, Sign in or Verify: each only when it can help.
+fn recovery(s: &State, c: &Colors, r: Recovery, key: &str) -> Vec<El> {
+    let i = &s.i18n;
+    let mut out = Vec::new();
+    let check = r.failure.kind == SourceFailureKind::BrowserCheck
+        && r.failure.url.is_some()
+        && r.failure.site.is_some();
+    let login = r
+        .sign_in
+        .then(|| {
+            r.source
+                .and_then(|x| x.web.as_ref())
+                .and_then(|w| w.login_url.clone())
+        })
+        .flatten();
+    let visit_url = if check { r.failure.url.clone() } else { login };
+    if r.source.is_some_and(|x| x.configurable == Some(true))
+        && r.failure.kind != SourceFailureKind::BrowserCheck
+    {
+        let id = r.source_id.clone();
+        out.push(small_button(
+            c,
+            &format!("{key}-settings"),
+            i.t("browse.sourceSettings"),
+            false,
+            move |s: &mut State| {
+                s.send(Command::OpenSourceSettings {
+                    source_id: id.clone(),
+                })
+            },
+        ));
+    }
+    let retry = r.retry;
+    if visit_url.is_some() && (r.visited || !check) && !r.busy {
+        let id = r.source_id.clone();
+        out.push(small_button(
+            c,
+            &format!("{key}-retry"),
+            i.t("common.tryAgain"),
+            r.offline,
+            move |s: &mut State| retry(s, &id),
+        ));
+    }
+    let label = if r.busy {
+        i.t("migrate.waiting")
+    } else if check {
+        i.t("sourceBrowser.verifyInBrowser")
+    } else if visit_url.is_some() {
+        i.t("webMenu.logIn")
+    } else {
+        i.t("common.tryAgain")
+    };
+    let id = r.source_id.clone();
+    let disabled = r.offline || r.busy;
+    out.push(small_button(
+        c,
+        &format!("{key}-main"),
+        label,
+        disabled,
+        move |s: &mut State, tx: &mut Tx| match &visit_url {
+            Some(url) => visit(s, tx, &id, url),
+            None => retry(s, &id),
+        },
+    ));
+    out
+}
+
+// ---------------------------------------------------------------- the window
+
+pub fn dialog(
+    s: &State,
+    model: &ReaderState,
+    book: &SavedBook,
+    source_name: &str,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) {
+    if !s.migrate.open {
+        return;
+    }
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let migration = model
+        .migration
+        .as_ref()
+        .filter(|m| m.source_id == book.source_id && m.novel_url == book.novel_url);
+    let (title, body, footer) = match &s.migrate.chosen {
+        Some(choice) => (
+            i.t_args(
+                if choice.source_id == book.source_id {
+                    "migrate.toSame"
+                } else {
+                    "migrate.to"
+                },
+                &[("source", &choice.source_name)],
+            ),
+            comparison(s, model, book, source_name, migration, choice, theme),
+            Some(comparison_footer(s, model, migration, choice, theme)),
+        ),
+        None => {
+            let (body, footer) = search_view(s, model, book, source_name, migration, theme, layer);
+            (i.t("detail.migrateToAnother"), body, footer)
+        }
+    };
+    let mut dialog = ModalDialog::new("mg-dialog", title)
+        .width(640.)
+        .height(640.)
+        .open(true)
+        .body_scrollable(true)
+        .close_label(i.t("common.close"))
+        .on_close(close);
+    if s.migrate.chosen.is_some() && s.migrate.pending.is_none() {
+        dialog = dialog.header_action(icon_button(
+            c,
+            &super::book_detail::ARROW_LEFT,
+            i.t("common.back"),
+            "mg-back",
+            true,
+            back,
+        ));
+    }
+    dialog = dialog.child(body);
+    if let Some(footer) = footer {
+        dialog = dialog.footer(footer);
+    }
+    dialog.build(&theme.kit, layer);
+}
+
+fn thumb(s: &State, url: Option<&str>, c: &Colors) -> El {
+    cover_face(c, s.book_detail.covers.pixels(url), 40., 60.)
+}
+
+fn source_line(c: &Colors, name: &str, extra: Vec<String>) -> El {
+    let mut line = row().gap(10.).center_y().child(
+        text(name.to_owned())
+            .font(META)
+            .dir(Direction::Auto)
+            .color(c.text_secondary)
+            .truncate(),
+    );
+    for e in extra {
+        line = line.child(
+            text(e)
+                .font(META)
+                .dir(Direction::Auto)
+                .color(c.text_muted)
+                .truncate(),
+        );
+    }
+    line
+}
+
+fn search_view(
+    s: &State,
+    model: &ReaderState,
+    book: &SavedBook,
+    source_name: &str,
+    migration: Option<&MigrationState>,
+    theme: &Theme,
+    layer: &mut Vec<El>,
+) -> (El, Option<El>) {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let ui = &s.migrate;
+    let offline = model.offline;
+    let query = migration.map_or_else(|| book.novel.title.clone(), |m| m.query.clone());
+    let candidates: Vec<&BrowseSource> = model
+        .sources
+        .iter()
+        .filter(|x| migration.is_some_and(|m| m.candidates.contains(&x.source_id)))
+        .collect();
+    let mut extra = Vec::new();
+    if book.total_chapters > 0 {
+        extra.push(i.t_args(
+            "common.chapterCount",
+            &[("count", &book.total_chapters.to_string())],
+        ));
+        extra.push(i.t_args(
+            "migrate.readCount",
+            &[("count", &book.read_count.to_string())],
+        ));
+    }
+    let mut head = col().key("mg-head").w_full().gap(12.).child(
+        row()
+            .gap(12.)
+            .center_y()
+            .child(thumb(s, book.novel.thumbnail_url.as_deref(), c))
+            .child(
+                col()
+                    .min_w(0.)
+                    .gap(2.)
+                    .child(
+                        text(book.novel.title.clone())
+                            .font(TextStyle::new(13.5, 600.))
+                            .dir(Direction::Auto)
+                            .color(c.text_primary)
+                            .truncate(),
+                    )
+                    .child(source_line(c, source_name, extra)),
+            ),
+    );
+    let searching_text = ui.draft.text.trim().to_owned();
+    let mut controls = row().gap(8.).center_y().child(
+        grimoire_theme::components::SearchInput::field(
+            &ui.draft,
+            &i.t("migrate.searchPlaceholder"),
+        )
+        .on_edit(|s: &mut State| &mut s.migrate.draft)
+        .on_action(|s: &mut State, _: &mut Tx| {
+            let q = s.migrate.draft.text.clone();
+            start(s, q)
+        })
+        .build(&theme.kit)
+        .key("mg-search"),
+    );
+    if !searching_text.is_empty() && searching_text != query {
+        controls = controls.child(small_button(
+            c,
+            "mg-search-go",
+            i.t("common.search"),
+            offline,
+            move |s: &mut State| start(s, searching_text.clone()),
+        ));
+    }
+    if candidates.len() > 1 {
+        let shown: Vec<String> = candidates
+            .iter()
+            .filter(|x| migration.is_some_and(|m| !m.optional.contains(&x.source_id)))
+            .map(|x| x.source_id.clone())
+            .collect();
+        let label = if ui.picked.is_empty() {
+            i.t("library.allSources")
+        } else {
+            i.t_args(
+                "migrate.sourceCount",
+                &[("count", &ui.picked.len().to_string())],
+            )
+        };
+        let mut menu = Menu::new("mg-sources-menu")
+            .label(label.clone())
+            .trigger(small_button(
+                c,
+                "mg-sources",
+                label,
+                false,
+                |s: &mut State| s.migrate.picker_open = true,
+            ))
+            .open(ui.picker_open)
+            .placement(Placement::BottomEnd)
+            .on_close(|s: &mut State| s.migrate.picker_open = false)
+            .item(
+                MenuItem::new(i.t("library.allSources"))
+                    .key("mg-src-all")
+                    .checked(ui.picked.is_empty())
+                    .on_select(|s: &mut State| pick(s, Vec::new())),
+            )
+            .separator();
+        for x in &candidates {
+            let id = x.source_id.clone();
+            let shown = shown.clone();
+            menu = menu.item(
+                MenuItem::new(x.name.clone())
+                    .key(format!("mg-src-{}", x.source_id))
+                    .checked(ui.picked.contains(&x.source_id))
+                    .on_select(move |s: &mut State| {
+                        let next = toggle_picked(&s.migrate.picked, &id, &shown);
+                        pick(s, next)
+                    }),
+            );
+        }
+        controls = controls.child(menu.build(&theme.kit, layer));
+    }
+    head = head.child(controls);
+    let titles = other_titles(book, &[], &query);
+
+    let mut list = col().key("mg-matches").w_full().gap(2.).pt(12.);
+    let picked_matches =
+        migration.map(|m| matches(m, &ui.picked, (&book.source_id, &book.novel_url)));
+    let sum = migration.map(|m| summary(m, &ui.picked));
+    if migration.is_some_and(|m| m.candidates.is_empty()) {
+        list = list.child(
+            text(i.t("migrate.noSources"))
+                .font(BODY)
+                .color(c.text_secondary)
+                .align(rune::Align::Center)
+                .wrap()
+                .py(40.),
+        );
+    } else if let Some(found) = picked_matches.filter(|f| !f.is_empty()) {
+        for m in found {
+            let key = format!("mg-match-{}-{}", m.source_id, m.novel.url);
+            let mut extra = Vec::new();
+            if let Some(a) = m.novel.author.clone().filter(|a| !a.is_empty()) {
+                extra.push(a);
+            }
+            if !m.novel.lang.is_empty()
+                && m.novel.lang != book.novel.lang
+                && !matches!(m.novel.lang.as_str(), "all" | "other" | "multi")
+            {
+                extra.push(m.novel.lang.clone());
+            }
+            let face = row()
+                .key(key)
+                .w_full()
+                .padding(8.)
+                .gap(12.)
+                .center_y()
+                .radius(radius::CONTROL)
+                .hover_fill(c.row_hover)
+                .focus_ring(2., 1., c.accent)
+                .child(thumb(s, m.novel.thumbnail_url.as_deref(), c))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(2.)
+                        .child(
+                            text(m.novel.title.clone())
+                                .font(TextStyle::new(13.5, 600.))
+                                .dir(Direction::Auto)
+                                .color(c.text_primary)
+                                .max_lines(2)
+                                .wrap(),
+                        )
+                        .child(source_line(c, &m.source_name, extra)),
+                )
+                .child(
+                    icon(&super::book_detail::CHEVRON_RIGHT, 16.)
+                        .mirror_in_rtl()
+                        .color(c.text_muted),
+                );
+            let label = m.novel.title.clone();
+            list = list.child(
+                Button::new(face)
+                    .label(label)
+                    .disabled(offline)
+                    .on_press(move |s: &mut State| choose(s, m.clone()))
+                    .build(),
+            );
+        }
+    } else if sum.as_ref().is_none_or(|x| x.waiting > 0) {
+        list = list.child(
+            text(i.t("common.loading"))
+                .key("mg-loading")
+                .font(BODY)
+                .color(c.text_muted)
+                .py(24.),
+        );
+    } else {
+        let mut empty = col()
+            .key("mg-no-matches")
+            .w_full()
+            .py(40.)
+            .gap(4.)
+            .items_center()
+            .child(
+                text(i.t("reader.noMatches"))
+                    .font(TITLE)
+                    .color(c.text_primary),
+            )
+            .child(
+                text(i.t("migrate.noMatchesHint"))
+                    .font(BODY)
+                    .color(c.text_secondary),
+            );
+        if let Some(next) = titles.first().cloned() {
+            empty = empty.child(small_button(
+                c,
+                "mg-next-title",
+                i.t_args("migrate.searchFor", &[("title", &next)]),
+                offline,
+                move |s: &mut State| start(s, next.clone()),
+            ));
+        }
+        list = list.child(empty);
+    }
+    let footer = migration
+        .zip(sum)
+        .and_then(|(m, sum)| sources_footer(s, model, m, &sum, theme));
+    (
+        col().w_full().px(16.).py(8.).child(head).child(list),
+        footer,
+    )
+}
+
+fn pick(s: &mut State, next: Vec<String>) {
+    s.migrate.picked = next;
+    s.migrate.picker_open = false;
+    let missing = migration(s)
+        .map(|m| unsearched(m, &s.migrate.picked))
+        .unwrap_or_default();
+    if !missing.is_empty() && !s.startup.state.as_ref().is_some_and(|m| m.offline) {
+        s.send(Command::SearchMigrationSources {
+            source_ids: missing,
+        });
+    }
+}
+
+/// One quiet line for the sources that gave nothing; opened, it lists each failed source with what helps.
+fn sources_footer(
+    s: &State,
+    model: &ReaderState,
+    m: &MigrationState,
+    sum: &Summary,
+    theme: &Theme,
+) -> Option<El> {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    if sum.waiting > 0 {
+        return Some(
+            row().w_full().px(16.).h(40.).center_y().child(
+                text(i.t_args("migrate.searching", &[("count", &sum.waiting.to_string())]))
+                    .key("mg-searching")
+                    .font(META)
+                    .color(c.text_muted),
+            ),
+        );
+    }
+    if sum.failed.is_empty() && sum.empty.is_empty() {
+        return None;
+    }
+    let open = s.migrate.sources_open;
+    let summary_text = if sum.failed.is_empty() {
+        i.t_args(
+            "migrate.emptySources",
+            &[("count", &sum.empty.len().to_string())],
+        )
+    } else {
+        i.t_args(
+            "migrate.failedSources",
+            &[("count", &sum.failed.len().to_string())],
+        )
+    };
+    let mut panel = col()
+        .key("mg-sources-panel")
+        .w_full()
+        .px(16.)
+        .py(4.)
+        .gap(8.);
+    if open {
+        let mut details = col().gap(10.);
+        for r in &sum.failed {
+            let failure = r.failure.as_ref()?;
+            let source = model.sources.iter().find(|x| x.source_id == r.source_id);
+            let again = m.searching.contains(&r.source_id);
+            let visited = s.migrate.visited.contains(&r.source_id);
+            let status = if again {
+                i.t("migrate.searchingAgain")
+            } else {
+                failure_text(s, failure, visited)
+            };
+            let actions = recovery(
+                s,
+                c,
+                Recovery {
+                    failure,
+                    source,
+                    source_id: r.source_id.clone(),
+                    busy: again,
+                    visited,
+                    offline: model.offline,
+                    retry: search_again as fn(&mut State, &str),
+                    sign_in: true,
+                },
+                &format!("mg-fail-{}", r.source_id),
+            );
+            details = details.child(
+                row()
+                    .key(format!("mg-fail-{}", r.source_id))
+                    .w_full()
+                    .gap(8.)
+                    .center_y()
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .gap(2.)
+                            .child(
+                                text(r.name.clone())
+                                    .font(TextStyle::new(13.5, 600.))
+                                    .dir(Direction::Auto)
+                                    .color(c.text_primary)
+                                    .truncate(),
+                            )
+                            .child(
+                                text(status)
+                                    .font(META)
+                                    .dir(Direction::Auto)
+                                    .color(c.text_secondary)
+                                    .wrap(),
+                            ),
+                    )
+                    .children(actions),
+            );
+        }
+        if !sum.empty.is_empty() {
+            let names = sum
+                .empty
+                .iter()
+                .map(|r| r.name.clone())
+                .collect::<Vec<_>>()
+                .join(", ");
+            details = details.child(
+                text(i.t_args("migrate.noMatchesIn", &[("sources", &names)]))
+                    .font(META)
+                    .color(c.text_secondary)
+                    .wrap(),
+            );
+        }
+        panel = panel.child(details);
+    }
+    panel = panel.child(
+        Button::new(
+            row()
+                .key("mg-sources-toggle")
+                .h(28.)
+                .gap(6.)
+                .center_y()
+                .child(
+                    text(summary_text.clone())
+                        .font(META)
+                        .color(c.text_secondary),
+                )
+                .child(icon(&super::book_detail::CHEVRON_DOWN, 12.).color(c.text_muted)),
+        )
+        .label(summary_text)
+        .expanded(open)
+        .on_press(|s: &mut State| s.migrate.sources_open = !s.migrate.sources_open)
+        .build(),
+    );
+    Some(panel)
+}
+
+// ---------------------------------------------------------------- comparison
+
+fn copy_head(
+    s: &State,
+    c: &Colors,
+    label: String,
+    novel_cover: Option<&str>,
+    title: String,
+    source: Option<String>,
+) -> El {
+    let mut info = col()
+        .grow(1.)
+        .min_w(0.)
+        .gap(2.)
+        .child(text(label).font(META).color(c.text_muted))
+        .child(
+            text(title)
+                .font(TextStyle::new(13.5, 600.))
+                .dir(Direction::Auto)
+                .color(c.text_primary)
+                .max_lines(3)
+                .wrap(),
+        );
+    if let Some(source) = source {
+        info = info.child(
+            text(source)
+                .font(META)
+                .dir(Direction::Auto)
+                .color(c.text_secondary)
+                .truncate(),
+        );
+    }
+    row()
+        .grow(1.)
+        .flex_basis(0.)
+        .min_w(0.)
+        .gap(10.)
+        .child(cover_face(
+            c,
+            s.book_detail.covers.pixels(novel_cover),
+            70.,
+            104.,
+        ))
+        .child(info)
+}
+
+fn grid_row(c: &Colors, key: &str, label: String, current: El, next: El) -> El {
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .gap(12.)
+        .py(6.)
+        .child(text(label).font(META).color(c.text_muted).w(104.))
+        .child(el().grow(1.).flex_basis(0.).min_w(0.).child(current))
+        .child(el().grow(1.).flex_basis(0.).min_w(0.).child(next))
+}
+
+fn value(c: &Colors, v: impl Into<String>) -> El {
+    text(v.into())
+        .font(BODY)
+        .dir(Direction::Auto)
+        .color(c.text_primary)
+        .wrap()
+}
+
+fn difference(c: &Colors, v: String, note: Option<String>, warn: bool) -> El {
+    let mut line = row()
+        .gap(8.)
+        .flex_wrap()
+        .child(text(v).font(BODY).color(c.text_primary));
+    if let Some(note) = note {
+        line = line.child(
+            text(note)
+                .font(BODY)
+                .color(if warn { c.warn } else { c.text_muted }),
+        );
+    }
+    line
+}
+
+fn updated(s: &State, at: Option<i64>) -> String {
+    at.filter(|v| *v > 0)
+        .map(super::book_detail::civil_date)
+        .unwrap_or_else(|| s.i18n.t("detail.unknown"))
+}
+
+fn comparison(
+    s: &State,
+    model: &ReaderState,
+    book: &SavedBook,
+    source_name: &str,
+    migration: Option<&MigrationState>,
+    choice: &Match,
+    theme: &Theme,
+) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let preview = preview_of(migration, choice);
+    let failure = migration.and_then(|m| m.preview_failure.as_ref());
+    let same_source = choice.source_id == book.source_id;
+    let unknown = preview.is_some_and(|p| p.needs_download);
+    let target = preview.map_or(&choice.novel, |p| &p.target_novel);
+    let o = s.migrate.options;
+    let source_info = model.sources.iter().find(|x| x.source_id == book.source_id);
+    let target_info = model
+        .sources
+        .iter()
+        .find(|x| x.source_id == choice.source_id);
+    let source_is_book = source_info.is_some_and(|x| x.epub == Some(true));
+    let match_is_book = target_info.is_some_and(|x| x.epub == Some(true));
+    let skeleton = || el().w(80.).h(14.).radius(4.).fill(c.bg_surface_hover);
+
+    let mut grid = col().key("mg-compare").w_full().gap(0.).child(
+        row()
+            .w_full()
+            .gap(12.)
+            .pb(12.)
+            .children((failure.is_none()).then(|| el().w(104.)))
+            .child(copy_head(
+                s,
+                c,
+                i.t("migrate.current"),
+                book.novel.thumbnail_url.as_deref(),
+                book.novel.title.clone(),
+                (!same_source).then(|| source_name.to_owned()),
+            ))
+            .child(copy_head(
+                s,
+                c,
+                i.t("migrate.new"),
+                target.thumbnail_url.as_deref(),
+                target.title.clone(),
+                (!same_source).then(|| choice.source_name.clone()),
+            )),
+    );
+    if failure.is_none() {
+        let gap = preview
+            .filter(|_| !unknown)
+            .map_or(0, |p| p.target_chapter_count - book.total_chapters);
+        let lost = preview
+            .filter(|_| !unknown)
+            .map_or(0, |p| p.source_read_count - p.matched_read_count);
+        let next = preview.map(|p| {
+            if o.chapters {
+                p.target_next_chapter.clone()
+            } else {
+                p.target_first_chapter.clone()
+            }
+        });
+        let resume = book
+            .chapters
+            .as_ref()
+            .and_then(|ch| {
+                ch.iter()
+                    .find(|x| Some(&x.url) == book.resume_chapter_url.as_ref())
+            })
+            .map(|x| x.name.clone());
+        grid = grid.child(grid_row(
+            c,
+            "mg-row-chapters",
+            i.t("detail.chapters"),
+            value(
+                c,
+                if source_is_book && book.total_chapters == 0 {
+                    "–".to_owned()
+                } else {
+                    book.total_chapters.to_string()
+                },
+            ),
+            match preview {
+                _ if unknown => text(i.t("migrate.afterDownload"))
+                    .font(BODY)
+                    .color(c.text_muted),
+                Some(p) => {
+                    let note = (gap != 0).then(|| {
+                        i.t_args(
+                            if gap > 0 {
+                                "migrate.more"
+                            } else {
+                                "migrate.fewer"
+                            },
+                            &[("count", &gap.abs().to_string())],
+                        )
+                    });
+                    difference(c, p.target_chapter_count.to_string(), note, gap < 0)
+                }
+                None => skeleton(),
+            },
+        ));
+        if !(source_is_book && match_is_book) {
+            grid = grid.child(grid_row(
+                c,
+                "mg-row-updated",
+                i.t("updates.lastUpdated"),
+                preview.map_or_else(skeleton, |p| value(c, updated(s, p.source_updated_at))),
+                preview.map_or_else(skeleton, |p| value(c, updated(s, p.target_updated_at))),
+            ));
+        }
+        grid = grid.child(grid_row(
+            c,
+            "mg-row-read",
+            i.t("detail.chapterRead"),
+            value(c, book.read_count.to_string()),
+            match preview {
+                _ if unknown => value(c, "–"),
+                Some(p) if o.chapters => difference(
+                    c,
+                    p.matched_read_count.to_string(),
+                    (lost > 0).then(|| i.t_args("migrate.lost", &[("count", &lost.to_string())])),
+                    true,
+                ),
+                Some(_) => value(c, "0"),
+                None => skeleton(),
+            },
+        ));
+        grid = grid.child(grid_row(
+            c,
+            "mg-row-next",
+            i.t("migrate.nextToRead"),
+            value(
+                c,
+                preview
+                    .and_then(|p| p.source_next_chapter.clone())
+                    .or(resume)
+                    .unwrap_or_else(|| "–".into()),
+            ),
+            match next {
+                Some(n) => value(c, n.unwrap_or_else(|| "–".into())),
+                None => skeleton(),
+            },
+        ));
+        if source_is_book || match_is_book {
+            grid = grid
+                .child(grid_row(
+                    c,
+                    "mg-row-author",
+                    i.t("detail.fieldAuthor"),
+                    value(c, book.novel.author.clone().unwrap_or_else(|| "–".into())),
+                    value(c, target.author.clone().unwrap_or_else(|| "–".into())),
+                ))
+                .child(grid_row(
+                    c,
+                    "mg-row-language",
+                    i.t("nu.factLanguage"),
+                    value(c, book.novel.lang.clone()),
+                    value(c, target.lang.clone()),
+                ));
+        }
+    }
+    let mut body = col().w_full().px(16.).py(8.).gap(16.).child(grid);
+    if let Some(failure) = failure {
+        let visited = s.migrate.visited.contains(&choice.source_id);
+        let busy = migration.is_some_and(|m| m.preview_loading);
+        let actions = recovery(
+            s,
+            c,
+            Recovery {
+                failure,
+                source: target_info,
+                source_id: choice.source_id.clone(),
+                busy,
+                visited,
+                offline: model.offline,
+                retry: (|s, _| reload(s)) as fn(&mut State, &str),
+                sign_in: failure.kind == SourceFailureKind::Failed,
+            },
+            "mg-recover",
+        );
+        body = body.child(
+            row()
+                .key("mg-failure")
+                .role("alert")
+                .w_full()
+                .gap(12.)
+                .flex_wrap()
+                .center_y()
+                .child(
+                    col()
+                        .grow(1.)
+                        .flex_basis(240.)
+                        .min_w(0.)
+                        .gap(2.)
+                        .child(
+                            text(i.t(if unknown {
+                                "migrate.downloadFailed"
+                            } else {
+                                "migrate.loadFailed"
+                            }))
+                            .font(TextStyle::new(13.5, 600.))
+                            .color(c.text_primary),
+                        )
+                        .child(
+                            text(failure_text(s, failure, visited))
+                                .font(META)
+                                .dir(Direction::Auto)
+                                .color(c.text_secondary)
+                                .wrap(),
+                        ),
+                )
+                .child(row().gap(8.).flex_wrap().justify_end().children(actions)),
+        );
+    }
+    if preview.is_some_and(|p| p.names_differ) {
+        body = body.child(
+            InlineAlert::new()
+                .variant(AlertKind::Warning)
+                .title(i.t("migrate.namesDiffer"))
+                .build(&theme.kit),
+        );
+    }
+    if failure.is_none() {
+        let hidden = model
+            .categories
+            .iter()
+            .any(|x| Some(x.id) == book.category_id && x.is_hidden);
+        let check =
+            |key: &str, label: String, on: bool, aria_disabled: bool, toggle: fn(&mut Options)| {
+                Checkbox::new(on)
+                    .label(label)
+                    .aria_disabled(aria_disabled)
+                    .on_toggle(move |s: &mut State| {
+                        if !aria_disabled {
+                            toggle(&mut s.migrate.options)
+                        }
+                    })
+                    .build(&theme.kit)
+                    .key(key.to_owned())
+            };
+        let carry = col()
+            .grow(1.)
+            .flex_basis(0.)
+            .gap(4.)
+            .child(
+                text(i.t("migrate.carryOver"))
+                    .font(TextStyle::new(12.5, 650.))
+                    .color(c.text_secondary),
+            )
+            .child(check(
+                "mg-opt-chapters",
+                i.t("migrate.carryRead"),
+                o.chapters,
+                false,
+                |o| o.chapters = !o.chapters,
+            ))
+            .child(check(
+                "mg-opt-category",
+                i.t("detail.category"),
+                o.category || hidden,
+                hidden,
+                |o| o.category = !o.category,
+            ))
+            .child(check(
+                "mg-opt-details",
+                i.t("migrate.carryDetails"),
+                o.details,
+                false,
+                |o| o.details = !o.details,
+            ));
+        let mut old = col()
+            .grow(1.)
+            .flex_basis(0.)
+            .gap(4.)
+            .child(
+                text(if same_source {
+                    i.t("migrate.currentCopy")
+                } else {
+                    i.t_args("migrate.oldCopy", &[("source", source_name)])
+                })
+                .font(TextStyle::new(12.5, 650.))
+                .color(c.text_secondary)
+                .truncate(),
+            )
+            .child(check(
+                "mg-opt-remove",
+                i.t("library.removeFromLibrary"),
+                o.remove_original,
+                false,
+                |o| o.remove_original = !o.remove_original,
+            ));
+        if book.downloaded_count > 0 {
+            old = old.child(check(
+                "mg-opt-downloads",
+                i.t_args(
+                    "migrate.deleteDownloads",
+                    &[("count", &book.downloaded_count.to_string())],
+                ),
+                o.delete_downloads,
+                false,
+                |o| o.delete_downloads = !o.delete_downloads,
+            ));
+        }
+        body = body.child(row().w_full().gap(24.).pt(12.).child(carry).child(old));
+    }
+    let _ = format_number;
+    body
+}
+
+fn comparison_footer(
+    s: &State,
+    model: &ReaderState,
+    migration: Option<&MigrationState>,
+    choice: &Match,
+    theme: &Theme,
+) -> El {
+    let c = &theme.colors;
+    let i = &s.i18n;
+    let preview = preview_of(migration, choice);
+    let failure = migration.is_some_and(|m| m.preview_failure.is_some());
+    let confirming = model.busy || s.migrate.pending.is_some();
+    let needs_download = preview.is_some_and(|p| p.needs_download);
+    let downloading = needs_download && migration.is_some_and(|m| m.preview_loading);
+    let enabled = !(confirming
+        || preview.is_none()
+        || downloading
+        || failure
+        || (needs_download && model.offline));
+    let label = i.t(if needs_download {
+        "migrate.download"
+    } else {
+        "migrate.action"
+    });
+    let button = if enabled {
+        ActionButton::Primary
+    } else {
+        ActionButton::Secondary
+    };
+    row().w_full().padding(16.).justify_end().child(
+        button
+            .build(c, label, move |s: &mut State| {
+                if !enabled {
+                    return;
+                }
+                if needs_download {
+                    s.send(Command::DownloadMigrationTarget)
+                } else {
+                    confirm(s)
+                }
+            })
+            .key("mg-confirm"),
+    )
+}
+
+/// Synthetic state for the headless captures: a failed comparison that offers every way out.
+pub fn scene_recovery(model: &mut ReaderState, ui: &mut MigrateUi) {
+    use grimoire_core::{MigrationResult, SourceWeb};
+    let book = model.book.clone().unwrap_or_default();
+    let target = Novel {
+        url: "/treasure-island-annotated".into(),
+        title: "Treasure Island (Annotated Edition)".into(),
+        lang: "en".into(),
+        author: Some("Robert Louis Stevenson".into()),
+        ..Default::default()
+    };
+    model.sources.push(BrowseSource {
+        source_id: "2002".into(),
+        name: "Harbour Reads".into(),
+        lang: "en".into(),
+        configurable: Some(true),
+        web: Some(SourceWeb {
+            base_url: "https://harbour.example".into(),
+            site: "harbour.example".into(),
+            login_url: Some("https://harbour.example/login".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    model.migration = Some(MigrationState {
+        source_id: book.source_id.clone(),
+        novel_url: book.novel_url.clone(),
+        query: book.novel.title.clone(),
+        candidates: vec!["1001".into(), "2002".into()],
+        results: vec![MigrationResult {
+            source_id: "2002".into(),
+            name: "Harbour Reads".into(),
+            novels: vec![target.clone()],
+            failure: None,
+        }],
+        preview_failure: Some(SourceFailure {
+            kind: SourceFailureKind::Failed,
+            detail: Some("Book redirected away. Open Harbour Reads and sign in.".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    ui.open = true;
+    ui.chosen = Some(Match {
+        source_id: "2002".into(),
+        source_name: "Harbour Reads".into(),
+        novel: target,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grimoire_core::MigrationResult;
+
+    fn novel(url: &str) -> Novel {
+        Novel {
+            url: url.into(),
+            title: url.into(),
+            ..Default::default()
+        }
+    }
+    fn state() -> MigrationState {
+        MigrationState {
+            candidates: vec!["1".into(), "2".into(), "3".into()],
+            optional: vec!["3".into()],
+            searching: vec!["2".into()],
+            results: vec![
+                MigrationResult {
+                    source_id: "1".into(),
+                    name: "Treasure Island Library".into(),
+                    novels: vec![novel("/same"), novel("/other")],
+                    failure: None,
+                },
+                MigrationResult {
+                    source_id: "3".into(),
+                    name: "Optional".into(),
+                    novels: vec![novel("/x")],
+                    failure: None,
+                },
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn current_source_stays_but_the_exact_book_goes() {
+        let m = state();
+        let found = matches(&m, &[], ("1", "/same"));
+        assert_eq!(
+            found
+                .iter()
+                .map(|x| x.novel.url.as_str())
+                .collect::<Vec<_>>(),
+            ["/other"]
+        );
+        let another_source = matches(&m, &[], ("9", "/same"));
+        assert_eq!(another_source.len(), 2);
+        let same_url_elsewhere = matches(&m, &[], ("9", "/other"));
+        assert!(same_url_elsewhere.iter().any(|x| x.novel.url == "/same"));
+    }
+
+    #[test]
+    fn optional_sources_show_only_when_picked() {
+        let m = state();
+        assert!(
+            matches(&m, &[], ("0", ""))
+                .iter()
+                .all(|x| x.source_id != "3")
+        );
+        assert_eq!(matches(&m, &["3".into()], ("0", "")).len(), 1);
+        assert_eq!(unsearched(&m, &[]), Vec::<String>::new());
+        assert_eq!(
+            unsearched(&m, &["3".into(), "2".into()]),
+            Vec::<String>::new()
+        );
+        let mut fresh = state();
+        fresh.results.clear();
+        fresh.searching.clear();
+        assert_eq!(unsearched(&fresh, &[]), ["1", "2"]);
+        assert_eq!(summary(&state(), &[]).waiting, 1);
+    }
+
+    #[test]
+    fn picking_everything_shown_is_picking_none() {
+        let shown = vec!["1".to_owned(), "2".to_owned()];
+        assert_eq!(toggle_picked(&[], "1", &shown), ["1"]);
+        assert!(toggle_picked(&["1".into()], "2", &shown).is_empty());
+        assert!(toggle_picked(&["1".into()], "1", &shown).is_empty());
+    }
+
+    #[test]
+    fn titles_skip_the_query_and_repeats() {
+        let mut book = SavedBook::default();
+        book.novel.title = "Treasure Island".into();
+        book.source_novel.title = "treasure island".into();
+        let names = vec!["Kidnapped".to_owned(), "KIDNAPPED".to_owned()];
+        assert_eq!(
+            other_titles(&book, &names, "Kidnapped"),
+            ["Treasure Island"]
+        );
+    }
+
+    #[test]
+    fn recovery_offers_settings_retry_and_sign_in() {
+        use rune::Env;
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| super::super::book_detail::scene_migrate_recovery(s));
+        rt.frame(0.);
+        for key in [
+            "mg-recover-settings",
+            "mg-recover-retry",
+            "mg-recover-main",
+            "mg-confirm",
+            "mg-back",
+        ] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
+        assert!(
+            rt.find("mg-row-chapters").is_none(),
+            "a failed comparison has no rows"
+        );
+    }
+}

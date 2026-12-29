@@ -9,7 +9,10 @@ grimoire-core.workspace = true
 grimoire-i18n.workspace = true
 grimoire-theme.workspace = true
 rune.workspace = true
+rune-headless.workspace = true
+rune-kit = { workspace = true, features = ["menu"] }
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true

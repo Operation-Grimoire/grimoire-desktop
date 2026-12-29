@@ -24,6 +24,8 @@ pub struct State {
     pub covers: Option<Arc<CoverCache>>,
     pub search: TextEdit,
     pub preview: Vec<grimoire_core::preview::LibraryRow>,
+    pub book_detail: views::book_detail::BookDetailUi,
+    pub migrate: views::migrate::MigrateUi,
     engine: Option<Engine>,
     error: bool,
     ids: HashMap<(String, String, Option<String>), i64>,
@@ -39,6 +41,8 @@ impl Default for State {
             covers: None,
             search: TextEdit::new(""),
             preview: Vec::new(),
+            book_detail: Default::default(),
+            migrate: Default::default(),
             engine: None,
             error: false,
             ids: HashMap::new(),
@@ -102,6 +106,10 @@ impl State {
             self.route = self.model_route(model);
         }
         self.startup = snapshot;
+        if let Some(model) = self.startup.state.clone() {
+            views::book_detail::on_state(self, &model);
+            views::migrate::on_state(self, &model);
+        }
     }
     /// Spawn asynchronous feature work and commit the result on the Rune thread.
     /// A stale result can never cross a sidecar restart.
@@ -235,6 +243,17 @@ pub fn desktop() -> App<State> {
             ("shell-en", |s| s.scene("en", false)),
             ("shell-ar", |s| s.scene("ar", false)),
             ("recovery", |s| s.scene("en", true)),
+            ("book-local-menu", views::book_detail::scene_local_menu),
+            ("book-remote", views::book_detail::scene_remote),
+            (
+                "book-delete-warning",
+                views::book_detail::scene_delete_warning,
+            ),
+            (
+                "book-migrate-recovery",
+                views::book_detail::scene_migrate_recovery,
+            ),
+            ("book-ar", views::book_detail::scene_arabic),
         ],
         ..AppSpec::new("Grimoire", (1280., 800.), State::default, views::view)
     })
