@@ -19,9 +19,15 @@ internal fun RepositoryTrust.syncId(): String? = when (val target = SyncRepoUrls
 internal fun SyncSql.setting(name: String) =
     query("SELECT value FROM settings WHERE name=?", listOf(name)) { it.text(0) }.firstOrNull()
 
-internal fun SyncSql.dismiss(kind: String, id: String, dismissed: Boolean = true) {
-    execute(if (dismissed) "INSERT OR IGNORE INTO local_extension_dismissals VALUES(?,?)"
-        else "DELETE FROM local_extension_dismissals WHERE kind=? AND id=?", listOf(kind, id))
+// Older versions stored both removal and dismissal under the bare kind. Keep those suppressions,
+// but only offer to restore actions known to be explicit dismissals.
+internal fun SyncSql.dismiss(kind: String, id: String, group: String = java.util.UUID.randomUUID().toString()) {
+    execute("INSERT OR IGNORE INTO local_extension_dismissals VALUES(?,?)", listOf("dismissed:$kind:$group", id))
+}
+
+private fun SyncSql.localChoice(kind: String, id: String, removed: Boolean) {
+    execute("DELETE FROM local_extension_dismissals WHERE (kind=? OR kind LIKE ?) AND id=?", listOf(kind, "dismissed:$kind:%", id))
+    if (removed) execute("INSERT INTO local_extension_dismissals VALUES(?,?)", listOf(kind, id))
 }
 
 /** The mutation and its typed edit are committed by the same SQLite transaction. */
@@ -35,7 +41,7 @@ internal sealed interface CatalogEdit {
             if (!add && sql.query("SELECT index_url FROM extension_repositories") {
                     (SyncRepoUrls.classify(it.text(0)!!) as? SyncRepoUrl.Eligible)?.repoId
                 }.any { it == id }) return
-            sql.dismiss("repo", id, !add)
+            sql.localChoice("repo", id, !add)
             sql.execute("DELETE FROM extension_sibling_probes WHERE repo_id=?", listOf(id))
             ticket?.queue(tx) {
                 if (add) queueRepoAdd(trust.indexUrl, ExtensionPlatform.DESKTOP, name, trust.publicKey.ifEmpty { null }, anchor = anchor)
@@ -47,7 +53,7 @@ internal sealed interface CatalogEdit {
     class Source(val pkg: String, val owner: RepositoryTrust?, val install: InstalledArtifact?) : CatalogEdit {
         override suspend fun enqueue(sql: SyncSql, tx: SyncTransaction, ticket: ExtensionAction?, anchor: MonotonicAnchor?) {
             val id = SyncRepoUrls.sourceIdForPackage(pkg) ?: return
-            sql.dismiss("source", id, install == null)
+            sql.localChoice("source", id, install == null)
             val parent = owner?.syncId()
             if (install != null && (parent == null || tx.hasExtensionLimit(RecordRef(RecordKind.REPO, parent)))) return
             if (install == null && parent == null && tx.storedSources().none { it.sourceId == id && it.installed }) return

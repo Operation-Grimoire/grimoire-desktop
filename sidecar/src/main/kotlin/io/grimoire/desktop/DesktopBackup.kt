@@ -17,6 +17,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
+import java.sql.Connection
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.zip.GZIPInputStream
@@ -51,6 +52,8 @@ internal data class BackupNovel(
     val alerts: NewChapterAlerts = NewChapterAlerts(),
     val progress: Map<String, PortableChapterProgress> = emptyMap(),
     val resumeChapterUrl: String? = null,
+    /** The backup opened a chapter that this edition cannot resume. */
+    val resumeAbsent: Boolean = false,
 )
 
 /** Android's item index includes its chapter heading. Keep it separate from Desktop's block ordinal. */
@@ -295,14 +298,61 @@ internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?
     val decoded by lazy { if (byNumber) emptyMap() else urls.associateBy { ImportedBookIdentity.decoded(book.key.url, it) } }
     fun chapter(url: String): String? = if (!byNumber) url.takeIf { it in known } ?: decoded[url]
         else numberedChapter(url)?.let { numbering?.getOrNull(it - 1) }?.takeIf { it in known }
+    return mapChapters(::chapter)
+}
+
+/**
+ * A source EPUB numbers chapters by position. As for a synced mark, a title from another
+ * edition at that position is no evidence about the chapter here. Keep its reading beside
+ * the list so a later file can find it by title. A backup never extends the file's list.
+ */
+internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook): BackupNovel {
+    val sources = SourceChapters(JdbcSyncSql(db))
+    if (!sources.hasNovel(key)) return this
+    val listed = book.chapters.associateBy { it.url }
+    val targets = mutableMapOf<String, String>()
+    for (chapter in chapters) {
+        val url = chapter.url
+        val here = listed[url] ?: continue
+        if (sources.has(key, url) && !sources.isOfAnother(key, url, here.name, chapter.name, null)) targets[url] = url
+    }
+    if (targets.size < chapters.size) {
+        // Reserve exact matches first. A unique, non-counting title can also identify a moved chapter
+        // or one already kept beside the list by an earlier download or restore.
+        val rows = SourceEdition.rows(db, key, book.chapters)
+        val byTitle = matchBackupTitles(key.url, rows, chapters.map { it.name })
+        val claimed = targets.values.toMutableSet()
+        for ((index, chapter) in chapters.withIndex()) {
+            val url = chapter.url
+            if (url in targets) continue
+            val match = byTitle[index]?.url
+            if (match != null && claimed.add(match)) {
+                targets[url] = match
+            } else if (url in readChapters || url in incognitoRead || url in progress) {
+                // Ambiguous titles still need a stable address across repeated restores.
+                val aside = absentBackupAddress(url, chapter.name)
+                db.execute(
+                    "INSERT OR IGNORE INTO source_chapter_identities (source_id, novel_url, chapter_url, titles, listed) VALUES (?, ?, ?, ?, 0)",
+                    key.sourceId, key.url, aside, joinTitles(listOf(chapter.name)),
+                )
+                targets[url] = aside
+            }
+        }
+    }
+    val resume = resumeChapterUrl?.let(targets::get)?.takeIf { it in listed }
+    return mapChapters(targets::get).copy(chapters = emptyList(), resumeChapterUrl = resume,
+        resumeAbsent = resumeChapterUrl != null && resume == null)
+}
+
+private fun BackupNovel.mapChapters(chapter: (String) -> String?): BackupNovel {
     return copy(
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
-        readChapters = readChapters.mapNotNullTo(LinkedHashSet(), ::chapter),
-        incognitoRead = incognitoRead.mapNotNullTo(LinkedHashSet(), ::chapter),
+        readChapters = readChapters.mapNotNullTo(LinkedHashSet(), chapter),
+        incognitoRead = incognitoRead.mapNotNullTo(LinkedHashSet(), chapter),
         privateMarks = privateMarks.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         firstReadAt = firstReadAt.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
         progress = progress.mapNotNull { (url, value) -> chapter(url)?.let { it to value } }.toMap(),
-        resumeChapterUrl = resumeChapterUrl?.let(::chapter),
+        resumeChapterUrl = resumeChapterUrl?.let(chapter),
     )
 }
 
