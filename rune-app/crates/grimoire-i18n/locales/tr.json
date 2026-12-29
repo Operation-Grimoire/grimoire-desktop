@@ -1515,5 +1515,13 @@
   "reader.offerFinished": "Bu bölümü başka bir cihazda bitirdiniz",
   "reader.offerFurther": "Başka bir cihazda daha ilerideydiniz (%{percent})",
   "reader.offerGoThere": "Oraya git",
-  "reader.offerOpened": "Başka bir cihazda kaldığınız yerden açıldı"
+  "reader.offerOpened": "Başka bir cihazda kaldığınız yerden açıldı",
+  "reader.chapterPosition": "Bölüm {current} / {total}",
+  "reader.pagePosition": "Sayfa {current} / {total}",
+  "reader.direction": "Metin yönü",
+  "reader.leftToRight": "Soldan sağa",
+  "reader.rightToLeft": "Sağdan sola",
+  "reader.readingMode": "Okuma modu",
+  "reader.scroll": "Kaydırma",
+  "reader.pages": "Sayfalar"
 }

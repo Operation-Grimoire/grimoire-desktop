@@ -1470,5 +1470,13 @@
   "reader.offerFinished": "您已在另一台设备上读完本章",
   "reader.offerFurther": "您在另一台设备上读得更靠后（{percent}%）",
   "reader.offerGoThere": "前往该处",
-  "reader.offerOpened": "已在另一台设备的阅读位置打开"
+  "reader.offerOpened": "已在另一台设备的阅读位置打开",
+  "reader.chapterPosition": "第 {current} 章，共 {total} 章",
+  "reader.pagePosition": "第 {current} 页，共 {total} 页",
+  "reader.direction": "文字方向",
+  "reader.leftToRight": "从左到右",
+  "reader.rightToLeft": "从右到左",
+  "reader.readingMode": "阅读模式",
+  "reader.scroll": "滚动",
+  "reader.pages": "分页"
 }

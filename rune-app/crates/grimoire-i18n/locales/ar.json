@@ -1695,5 +1695,13 @@
   "reader.offerFinished": "أنهيت هذا الفصل على جهاز آخر",
   "reader.offerFurther": "وصلت إلى موضع أبعد على جهاز آخر ({percent}%)",
   "reader.offerGoThere": "الانتقال إليه",
-  "reader.offerOpened": "فُتح عند موضعك من جهاز آخر"
+  "reader.offerOpened": "فُتح عند موضعك من جهاز آخر",
+  "reader.chapterPosition": "الفصل {current} من {total}",
+  "reader.pagePosition": "الصفحة {current} من {total}",
+  "reader.direction": "اتجاه النص",
+  "reader.leftToRight": "من اليسار إلى اليمين",
+  "reader.rightToLeft": "من اليمين إلى اليسار",
+  "reader.readingMode": "وضع القراءة",
+  "reader.scroll": "تمرير",
+  "reader.pages": "صفحات"
 }

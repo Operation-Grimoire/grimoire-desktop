@@ -1515,5 +1515,13 @@
   "reader.offerFinished": "You finished this chapter on another device",
   "reader.offerFurther": "You were further on another device ({percent}%)",
   "reader.offerGoThere": "Go there",
-  "reader.offerOpened": "Opened at your place from another device"
+  "reader.offerOpened": "Opened at your place from another device",
+  "reader.chapterPosition": "Chapter {current} of {total}",
+  "reader.pagePosition": "Page {current} / {total}",
+  "reader.direction": "Text direction",
+  "reader.leftToRight": "Left to right",
+  "reader.rightToLeft": "Right to left",
+  "reader.readingMode": "Reading mode",
+  "reader.scroll": "Scroll",
+  "reader.pages": "Pages"
 }

@@ -1470,5 +1470,13 @@
   "reader.offerFinished": "Bạn đã đọc xong chương này trên thiết bị khác",
   "reader.offerFurther": "Bạn đã đọc xa hơn trên thiết bị khác ({percent}%)",
   "reader.offerGoThere": "Đến đó",
-  "reader.offerOpened": "Đã mở tại vị trí bạn đọc trên thiết bị khác"
+  "reader.offerOpened": "Đã mở tại vị trí bạn đọc trên thiết bị khác",
+  "reader.chapterPosition": "Chương {current} / {total}",
+  "reader.pagePosition": "Trang {current} / {total}",
+  "reader.direction": "Hướng văn bản",
+  "reader.leftToRight": "Từ trái sang phải",
+  "reader.rightToLeft": "Từ phải sang trái",
+  "reader.readingMode": "Chế độ đọc",
+  "reader.scroll": "Cuộn",
+  "reader.pages": "Trang"
 }

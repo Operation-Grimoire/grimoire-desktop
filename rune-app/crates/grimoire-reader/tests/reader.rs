@@ -249,7 +249,7 @@ fn stress_20k_words_parse_layout_and_checkpoint_round_trip() {
 }
 
 fn shots_dir() -> PathBuf {
-    PathBuf::from(std::env::var("GRIMOIRE_READER_SHOTS").unwrap_or_else(|_| "/tmp/rune-reader-shots".into()))
+    std::env::var_os("GRIMOIRE_READER_SHOTS").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("rune-reader-shots"))
 }
 
 #[test]

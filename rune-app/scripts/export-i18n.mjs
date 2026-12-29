@@ -7,6 +7,7 @@ import { placeholdersOf } from "../../src/i18n/format.ts";
 const destination = new URL("../crates/grimoire-i18n/locales/", import.meta.url);
 mkdirSync(destination, { recursive: true });
 const keys = Object.keys(en);
+const reader = JSON.parse(readFileSync(new URL("./reader-locales.json", import.meta.url), "utf8"));
 for (const { code, htmlLang } of LOCALES) {
   const name = htmlLang === "pt-BR" ? "pt" : htmlLang;
   const source = new URL(`../../src/i18n/locales/${code}.json`, import.meta.url);
@@ -21,6 +22,13 @@ for (const { code, htmlLang } of LOCALES) {
     }
     return [key, text];
   });
+  for (const [key, translations] of Object.entries(reader)) {
+    const text = translations[name];
+    if (key in en || !text?.trim() || placeholdersOf(translations.en).join() !== placeholdersOf(text).join()) {
+      throw Error(`Missing or conflicting reader translation in ${name} ${key}`);
+    }
+    entries.push([key, text]);
+  }
   writeFileSync(new URL(`${name}.json`, destination), JSON.stringify(Object.fromEntries(entries), null, 2) + "\n");
 }
-console.log(`Exported ${keys.length} keys in each of ${LOCALES.length} locales`);
+console.log(`Exported ${keys.length + Object.keys(reader).length} keys in each of ${LOCALES.length} locales`);

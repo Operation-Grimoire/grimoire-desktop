@@ -7,7 +7,7 @@ fn integrated_gallery() {
     let root = std::env::temp_dir().join("rune-integrated-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
-    let scenes: [Scene; 12] = [
+    let scenes: [Scene; 15] = [
         ("01-library-grid-light", false, 1280, library::grid_scene),
         (
             "02-book-detail-menu-dark",
@@ -20,6 +20,26 @@ fn integrated_gallery() {
         }),
         ("04-reader-ar-rtl-dark", true, 1280, |s| {
             reader::scene(s, true)
+        }),
+        ("04b-reader-ar-settings", true, 1280, |s| {
+            reader::scene(s, true);
+            s.reader.model.settings_open = true;
+        }),
+        ("04c-reader-ar-find", true, 1280, |s| {
+            reader::scene(s, true);
+            s.reader.model.settings.mode = grimoire_reader::ReadingMode::Paginated;
+            s.reader.model.open_find();
+        }),
+        ("04d-reader-ar-voice", true, 1280, |s| {
+            reader::scene(s, true);
+            s.reader
+                .model
+                .set_speech(Some(grimoire_reader::SpokenRange {
+                    ordinal: 1,
+                    chars: None,
+                }));
+            s.reader.speech.choosing_voice = true;
+            s.settings.voices = vec!["ليلى".into(), "فارس".into()];
         }),
         ("05-browse-extensions-light", false, 1280, |s| {
             browse::scene(s, "en")
@@ -83,6 +103,50 @@ fn integrated_gallery() {
         let tree: serde_json::Value = serde_json::from_slice(&fs::read(tree).unwrap()).unwrap();
         assert_eq!(tree["dark_system"], dark);
         assert_eq!(tree["warnings"], serde_json::json!([]), "{name}");
-        assert!(tree["elements"].as_array().unwrap().len() > 10, "{name}");
+        let nodes = tree["elements"].as_array().unwrap();
+        assert!(nodes.len() > 10, "{name}");
+        if name.contains("reader-ar") {
+            let visible = nodes
+                .iter()
+                .filter_map(|node| node["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                !visible.chars().any(|c| c.is_ascii_alphabetic()),
+                "{name} {visible}"
+            );
+            for key in [
+                "reader.readAloud",
+                "reader.chapters",
+                "reader.nextChapter",
+                "nav.settings",
+                match name {
+                    "04b-reader-ar-settings" => "settings.fontSize",
+                    "04c-reader-ar-find" => "reader.findPlaceholder",
+                    "04d-reader-ar-voice" => "readAloud.systemVoice",
+                    _ => "common.back",
+                },
+            ] {
+                assert!(
+                    visible.contains(&grimoire_i18n::I18n::new("ar").t(key)),
+                    "{name} {key} {visible}"
+                );
+            }
+            let x = |suffix: &str| {
+                nodes
+                    .iter()
+                    .find(|n| n["path"].as_str().unwrap().ends_with(suffix))
+                    .unwrap()["rect"][0]
+                    .as_f64()
+                    .unwrap()
+            };
+            assert!(x("/back") > x("/settings"), "{name}");
+            if name.ends_with("find") {
+                assert!(visible.contains("الصفحة"));
+            }
+        }
+        if name == "03-reader-readaloud-dark" {
+            assert!(nodes.iter().any(|n| n["text"] == "Read aloud"));
+        }
     }
 }

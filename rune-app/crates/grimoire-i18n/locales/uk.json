@@ -1605,5 +1605,13 @@
   "reader.offerFinished": "Ви дочитали цей розділ на іншому пристрої",
   "reader.offerFurther": "На іншому пристрої ви дочитали далі ({percent}%)",
   "reader.offerGoThere": "Перейти туди",
-  "reader.offerOpened": "Відкрито на місці з іншого пристрою"
+  "reader.offerOpened": "Відкрито на місці з іншого пристрою",
+  "reader.chapterPosition": "Розділ {current} із {total}",
+  "reader.pagePosition": "Сторінка {current} із {total}",
+  "reader.direction": "Напрямок тексту",
+  "reader.leftToRight": "Зліва направо",
+  "reader.rightToLeft": "Справа наліво",
+  "reader.readingMode": "Режим читання",
+  "reader.scroll": "Прокручування",
+  "reader.pages": "Сторінки"
 }

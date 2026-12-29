@@ -1515,5 +1515,13 @@
   "reader.offerFinished": "आपने यह अध्याय दूसरे डिवाइस पर पूरा कर लिया",
   "reader.offerFurther": "आप दूसरे डिवाइस पर आगे तक पढ़ चुके थे ({percent}%)",
   "reader.offerGoThere": "वहाँ जाएँ",
-  "reader.offerOpened": "दूसरे डिवाइस पर जहाँ आप थे, वहीं खोला गया"
+  "reader.offerOpened": "दूसरे डिवाइस पर जहाँ आप थे, वहीं खोला गया",
+  "reader.chapterPosition": "अध्याय {current} / {total}",
+  "reader.pagePosition": "पृष्ठ {current} / {total}",
+  "reader.direction": "पाठ की दिशा",
+  "reader.leftToRight": "बाएँ से दाएँ",
+  "reader.rightToLeft": "दाएँ से बाएँ",
+  "reader.readingMode": "पठन मोड",
+  "reader.scroll": "स्क्रॉल",
+  "reader.pages": "पृष्ठ"
 }

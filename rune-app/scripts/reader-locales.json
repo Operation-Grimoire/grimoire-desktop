@@ -1,0 +1,26 @@
+{
+  "reader.chapterPosition": {
+    "en": "Chapter {current} of {total}", "ar": "الفصل {current} من {total}", "de": "Kapitel {current} von {total}", "es": "Capítulo {current} de {total}", "fr": "Chapitre {current} sur {total}", "hi": "अध्याय {current} / {total}", "id": "Bab {current} dari {total}", "it": "Capitolo {current} di {total}", "ja": "第{current}章（全{total}章）", "ko": "총 {total}장 중 {current}장", "pl": "Rozdział {current} z {total}", "pt": "Capítulo {current} de {total}", "ru": "Глава {current} из {total}", "th": "บทที่ {current} จาก {total}", "tr": "Bölüm {current} / {total}", "uk": "Розділ {current} із {total}", "vi": "Chương {current} / {total}", "zh-CN": "第 {current} 章，共 {total} 章", "zh-TW": "第 {current} 章，共 {total} 章"
+  },
+  "reader.pagePosition": {
+    "en": "Page {current} / {total}", "ar": "الصفحة {current} من {total}", "de": "Seite {current} von {total}", "es": "Página {current} de {total}", "fr": "Page {current} sur {total}", "hi": "पृष्ठ {current} / {total}", "id": "Halaman {current} dari {total}", "it": "Pagina {current} di {total}", "ja": "{current} / {total} ページ", "ko": "총 {total}쪽 중 {current}쪽", "pl": "Strona {current} z {total}", "pt": "Página {current} de {total}", "ru": "Страница {current} из {total}", "th": "หน้า {current} จาก {total}", "tr": "Sayfa {current} / {total}", "uk": "Сторінка {current} із {total}", "vi": "Trang {current} / {total}", "zh-CN": "第 {current} 页，共 {total} 页", "zh-TW": "第 {current} 頁，共 {total} 頁"
+  },
+  "reader.direction": {
+    "en": "Text direction", "ar": "اتجاه النص", "de": "Textrichtung", "es": "Dirección del texto", "fr": "Sens du texte", "hi": "पाठ की दिशा", "id": "Arah teks", "it": "Direzione del testo", "ja": "文字の方向", "ko": "텍스트 방향", "pl": "Kierunek tekstu", "pt": "Direção do texto", "ru": "Направление текста", "th": "ทิศทางข้อความ", "tr": "Metin yönü", "uk": "Напрямок тексту", "vi": "Hướng văn bản", "zh-CN": "文字方向", "zh-TW": "文字方向"
+  },
+  "reader.leftToRight": {
+    "en": "Left to right", "ar": "من اليسار إلى اليمين", "de": "Links nach rechts", "es": "De izquierda a derecha", "fr": "De gauche à droite", "hi": "बाएँ से दाएँ", "id": "Kiri ke kanan", "it": "Da sinistra a destra", "ja": "左から右", "ko": "왼쪽에서 오른쪽", "pl": "Od lewej do prawej", "pt": "Da esquerda para a direita", "ru": "Слева направо", "th": "ซ้ายไปขวา", "tr": "Soldan sağa", "uk": "Зліва направо", "vi": "Từ trái sang phải", "zh-CN": "从左到右", "zh-TW": "從左到右"
+  },
+  "reader.rightToLeft": {
+    "en": "Right to left", "ar": "من اليمين إلى اليسار", "de": "Rechts nach links", "es": "De derecha a izquierda", "fr": "De droite à gauche", "hi": "दाएँ से बाएँ", "id": "Kanan ke kiri", "it": "Da destra a sinistra", "ja": "右から左", "ko": "오른쪽에서 왼쪽", "pl": "Od prawej do lewej", "pt": "Da direita para a esquerda", "ru": "Справа налево", "th": "ขวาไปซ้าย", "tr": "Sağdan sola", "uk": "Справа наліво", "vi": "Từ phải sang trái", "zh-CN": "从右到左", "zh-TW": "從右到左"
+  },
+  "reader.readingMode": {
+    "en": "Reading mode", "ar": "وضع القراءة", "de": "Lesemodus", "es": "Modo de lectura", "fr": "Mode de lecture", "hi": "पठन मोड", "id": "Mode baca", "it": "Modalità di lettura", "ja": "読書モード", "ko": "읽기 모드", "pl": "Tryb czytania", "pt": "Modo de leitura", "ru": "Режим чтения", "th": "โหมดการอ่าน", "tr": "Okuma modu", "uk": "Режим читання", "vi": "Chế độ đọc", "zh-CN": "阅读模式", "zh-TW": "閱讀模式"
+  },
+  "reader.scroll": {
+    "en": "Scroll", "ar": "تمرير", "de": "Scrollen", "es": "Desplazamiento", "fr": "Défilement", "hi": "स्क्रॉल", "id": "Gulir", "it": "Scorrimento", "ja": "スクロール", "ko": "스크롤", "pl": "Przewijanie", "pt": "Rolagem", "ru": "Прокрутка", "th": "เลื่อน", "tr": "Kaydırma", "uk": "Прокручування", "vi": "Cuộn", "zh-CN": "滚动", "zh-TW": "捲動"
+  },
+  "reader.pages": {
+    "en": "Pages", "ar": "صفحات", "de": "Seiten", "es": "Páginas", "fr": "Pages", "hi": "पृष्ठ", "id": "Halaman", "it": "Pagine", "ja": "ページ", "ko": "페이지", "pl": "Strony", "pt": "Páginas", "ru": "Страницы", "th": "หน้า", "tr": "Sayfalar", "uk": "Сторінки", "vi": "Trang", "zh-CN": "分页", "zh-TW": "分頁"
+  }
+}

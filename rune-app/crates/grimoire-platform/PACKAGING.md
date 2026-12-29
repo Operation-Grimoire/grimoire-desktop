@@ -1,5 +1,13 @@
 # Grimoire desktop integration and release plan
 
+## Running the Rune workflows
+
+The Rune CI workflow runs on manual dispatch and on pull requests changing Rune or either Rune workflow. The original Tauri workflows remain independent. Dispatch Rune Release with `publish=false` for trial installers. A blank version uses the repository's next alpha. A publishing run requires main, the protected release environment and the existing updater key. Publish only after the installed-client checks below and approval for cutover.
+
+From the repository root, run `npm ci`, build the sidecar and stage the runtime as described below. Set `GRIMOIRE_VERSION` for the Rust builds and set `VERSION` to the same value for packaging. From `rune-app`, build the host with `cargo build --locked --release -p grimoire-app --bin grimoire-app` and the companion with the command below. From the repository root, run `RUNNER_OS=Linux bash rune-app/scripts/package.sh` or use the corresponding native runner name `Windows` or `macOS`. The script writes installers to `out/` and recreates its staging tree in the ignored Tauri release directory. The pinned CLI's bundle command supplies linuxdeploy, WebKitGTK and the NSIS template. It packages already built Rune executables with binary patching disabled. The current builds use ad-hoc macOS signing and do not apply Authenticode.
+
+For a local Linux check, install `minisign` and `dpkg-deb`, run `npm ci --ignore-scripts`, then run `bash rune-app/scripts/test-packaging.sh`. This checks all three directory layouts using fixtures, builds and extracts a real Debian archive, signs four test payloads and verifies the alpha feed. Native release jobs check the installed version and run the JVM smoke test from the packaged location. A separate Linux job signs the four final downloads, verifies them with minisign against the matching public key, and checks the trusted version before generating manifests. Trial keys are temporary. The release key is only supplied to the signing step.
+
 ## Workspace integration
 
 The platform crate belongs to the Rune workspace. The host uses

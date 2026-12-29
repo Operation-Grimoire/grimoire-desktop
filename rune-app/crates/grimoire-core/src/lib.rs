@@ -5,6 +5,12 @@ pub mod preview;
 pub mod rpc;
 pub mod sidecar;
 
+/// The installer, updater and sidecar must agree on the full prerelease version.
+pub const APP_VERSION: &str = match option_env!("GRIMOIRE_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 pub use covers::CoverCache;
 pub use dto::*;
 pub use rpc::{Command, NovelRef, Rpc};

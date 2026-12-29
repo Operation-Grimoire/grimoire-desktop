@@ -33,7 +33,8 @@ pub struct Settings {
     github: GithubStatus,
     github_request: u64,
     storage: Option<Storage>,
-    voices: Vec<String>,
+    pub(super) voices: Vec<String>,
+    voices_generation: Option<u64>,
     pub(crate) languages_open: bool,
 }
 
@@ -66,8 +67,21 @@ pub(crate) fn receive(s: &mut State) {
     {
         check_updates(s, channel, false);
     }
+    if matches!(s.route, Route::Settings(_) | Route::Reader { .. })
+        && s.settings.voices_generation != Some(s.startup.generation)
+    {
+        s.settings.voices_generation = Some(s.startup.generation);
+        s.background(
+            async {
+                tokio::task::spawn_blocking(super::speech::system_voices)
+                    .await
+                    .unwrap_or_default()
+            },
+            |s, voices| s.settings.voices = voices,
+        );
+    }
     // A search can land directly on these rows without a tab click. Defer
-    // system voice discovery and the directory walk until Settings opens.
+    // the directory walk until Settings opens.
     if !matches!(s.route, Route::Settings(_))
         || s.settings.loaded_generation == Some(s.startup.generation)
     {
@@ -76,14 +90,6 @@ pub(crate) fn receive(s: &mut State) {
     s.settings.loaded_generation = Some(s.startup.generation);
     github(s, "githubStatus");
     refresh_storage(s);
-    s.background(
-        async {
-            tokio::task::spawn_blocking(system_voices)
-                .await
-                .unwrap_or_default()
-        },
-        |s, voices| s.settings.voices = voices,
-    );
 }
 
 pub(super) fn save(s: &mut State, change: impl FnOnce(&mut DesktopPreferences)) {
@@ -1302,47 +1308,6 @@ fn reader(r: &mut Rows, m: &ReaderState, p: &DesktopPreferences) {
     );
 }
 
-fn system_voices() -> Vec<String> {
-    #[cfg(target_os = "macos")]
-    let output = std::process::Command::new("say").args(["-v", "?"]).output();
-    #[cfg(target_os="windows")]
-    let output=std::process::Command::new("powershell").args(["-NoProfile","-Command","Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices().VoiceInfo.Name"]).output();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let output = std::process::Command::new("espeak-ng")
-        .arg("--voices")
-        .output()
-        .or_else(|_| {
-            std::process::Command::new("espeak")
-                .arg("--voices")
-                .output()
-        });
-    let Ok(output) = output else { return vec![] };
-    let mut voices: Vec<_> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            if cfg!(target_os = "windows") {
-                Some(line.trim().to_owned())
-            } else if cfg!(target_os = "macos") {
-                let mut parts = line
-                    .split('#')
-                    .next()?
-                    .split_whitespace()
-                    .collect::<Vec<_>>();
-                parts.pop();
-                Some(parts.join(" "))
-            } else {
-                let mut words = line.split_whitespace();
-                words.next()?.parse::<u32>().ok()?;
-                Some(words.nth(2)?.to_owned())
-            }
-        })
-        .filter(|v| !v.is_empty())
-        .collect();
-    voices.sort();
-    voices.dedup();
-    voices
-}
-
 fn read_aloud(r: &mut Rows, settings: &Settings) {
     let p = &settings.prefs;
     let mut list = row().w_full().flex_wrap().gap(5.).child(choice(
@@ -1363,6 +1328,7 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
         ));
     }
     let speed = p.rate.unwrap_or(10);
+    #[cfg(not(target_os = "macos"))]
     let pitch = p.pitch.unwrap_or(10);
     r.step(
         "readAloud.speed",
@@ -1372,6 +1338,7 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
         1,
         |s, v| save(s, |p| p.rate = Some(v)),
     );
+    #[cfg(not(target_os = "macos"))]
     r.step(
         "readAloud.pitch",
         format!("{:.1}", pitch as f32 / 10.),
@@ -2024,7 +1991,7 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
         i.t("settings.appName"),
         i.t_args(
             "settings.versionNamed",
-            &[("version", env!("CARGO_PKG_VERSION"))],
+            &[("version", grimoire_core::APP_VERSION)],
         ),
         ActionButton::Secondary.build(c, i.t("settings.shortcuts"), |s: &mut State| {
             s.modals.dialog = Some(Dialog::Shortcuts)
@@ -2164,7 +2131,7 @@ fn check_updates(s: &mut State, name: &'static str, manual: bool) {
         "beta" => Channel::Beta,
         _ => Channel::Alpha,
     };
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).expect("Cargo version");
+    let current = Version::parse(grimoire_core::APP_VERSION).expect("Cargo version");
     let skip = Version::parse(&s.settings.prefs.skipped_version).ok();
     s.settings.checked = Some((s.startup.generation, name));
     s.settings.check_id += 1;

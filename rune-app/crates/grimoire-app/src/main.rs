@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use grimoire_app::{State, desktop};
 use grimoire_core::{preview, sidecar::default_data_dir};
 use grimoire_platform::{deep_link, single_instance};
@@ -9,6 +11,10 @@ use std::{
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     grimoire_app::start_clock();
     let args = std::env::args().collect::<Vec<_>>();
+    if args.len() == 2 && args[1] == "--version" {
+        println!("{}", grimoire_core::APP_VERSION);
+        return Ok(());
+    }
     // Headless captures never open a library or forward arguments to a live instance.
     if args.iter().skip(1).any(|arg| arg.starts_with("--")) {
         desktop().run();

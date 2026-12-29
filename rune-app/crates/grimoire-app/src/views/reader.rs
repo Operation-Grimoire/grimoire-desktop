@@ -18,6 +18,7 @@ pub(crate) struct Session {
     requested: std::collections::HashSet<String>,
     lightbox: Option<(String, String)>,
     picking: bool,
+    pending_advance: Option<Route>,
 }
 
 impl Session {
@@ -170,21 +171,27 @@ fn configure(r: &mut ReaderModel, m: &ReaderState, p: &core::DesktopPreferences)
 
 pub(crate) fn receive(s: &mut State, m: &ReaderState) {
     let (Route::Reader { .. }, Some(book), Some(ch)) = (s.route, &m.book, &m.chapter) else {
-        if s.reader.identity.take().is_some() {
+        if s.reader.identity.is_some() || s.reader.pending_advance.is_some() {
             s.reader = Session::default();
         }
         return;
     };
     if m.pages.is_empty() {
         if s.reader.identity.is_some_and(|(route, _)| route != s.route) {
-            s.reader = Session::default();
+            // Loading a new chapter can take several projections. Never keep
+            // reading the old one or apply its progress to the new route.
+            let pending = s.reader.speech.advance.then_some(s.route);
+            s.reader = Session {
+                pending_advance: pending,
+                ..Default::default()
+            };
         }
         return;
     }
     let identity = (s.route, m.restore_viewport.as_ref().and_then(|v| v.seq));
     let r = &mut s.reader.model;
-    if r.i18n.locale() != s.i18n.locale() {
-        r.i18n.set_locale(s.i18n.locale());
+    if r.strings.locale != s.i18n.locale() {
+        r.strings = reader::ReaderStrings::from(&s.i18n);
     }
     configure(r, m, &s.settings.prefs);
     if s.reader.identity == Some(identity) {
@@ -208,8 +215,9 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         incognito: !m.history_recording,
         book_title: book.novel.title.clone(),
     };
-    let auto =
-        s.reader.speech.advance && s.reader.identity.is_some_and(|(route, _)| route != s.route);
+    let auto = s.reader.pending_advance.take() == Some(s.route)
+        || (s.reader.speech.advance
+            && s.reader.identity.is_some_and(|(route, _)| route != s.route));
     s.reader.speech.stop();
     s.reader.identity = Some(identity);
     s.reader.lightbox = None;
@@ -386,6 +394,10 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.route, Route::Reader { .. }) || s.modals.dialog.is_some() {
         return false;
     }
+    if s.reader.speech.choosing_voice && k.key == rune::Key::Escape {
+        s.reader.speech.choosing_voice = false;
+        return true;
+    }
     let find_open = s.reader.model.find.borrow().open;
     if !find_open
         && !k.mods.cmd
@@ -418,6 +430,33 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
+    if s.reader.model.document().blocks.is_empty() {
+        let key = match s.startup.state.as_deref() {
+            Some(m) if m.error.is_some() || s.error => "errors.actionFailed",
+            Some(m) if m.busy => "controls.loadingChapter",
+            _ => "readAloud.noReadableText",
+        };
+        let theme = s.reader.model.theme();
+        let back = s.i18n.t("reader.backToBook");
+        return rune::col()
+            .w_full()
+            .h_full()
+            .center()
+            .gap(14.)
+            .fill(theme.bg)
+            .child(rune::text(s.i18n.t(key)).color(theme.fg))
+            .child(
+                rune::el()
+                    .focusable(true)
+                    .role("button")
+                    .label(back.clone())
+                    .padding(10.)
+                    .radius(8.)
+                    .fill(theme.accent_soft)
+                    .child(rune::text(back).color(theme.accent))
+                    .on_press(|s: &mut State| s.send(Command::Back)),
+            );
+    }
     let lens = reader::ReaderLens {
         get: |s: &State| &s.reader.model,
         get_mut: |s| &mut s.reader.model,
@@ -435,7 +474,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             ("Ⅱ", "readAloud.pause")
         };
         let mut controls = rune::row()
-            .absolute((width - 198.) / 2., height - 104.)
+            .absolute((width - 362.) / 2., height - 104.)
+            .dir(if s.i18n.is_rtl() {
+                rune::Direction::Rtl
+            } else {
+                rune::Direction::Ltr
+            })
+            .label(s.i18n.t("readAloud.controls"))
             .key("speech-controls")
             .gap(4.)
             .px(6.)
@@ -443,10 +488,15 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             .radius(14.)
             .fill(theme.surface)
             .border(1., theme.border);
+        let (prev, next) = if s.i18n.is_rtl() {
+            ("›", "‹")
+        } else {
+            ("‹", "›")
+        };
         for (action, (glyph, label)) in [
-            (",", ("‹", "readAloud.previousParagraph")),
+            (",", (prev, "readAloud.previousParagraph")),
             ("p", pause),
-            (".", ("›", "readAloud.nextParagraph")),
+            (".", (next, "readAloud.nextParagraph")),
             ("r", ("■", "readAloud.stop")),
         ] {
             controls = controls.child(
@@ -471,14 +521,81 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                     }),
             );
         }
-        root = root.child(controls);
+        let system = s.i18n.t("readAloud.systemVoice");
+        let selected = s.settings.prefs.voice.as_ref();
+        let voice_label = s.i18n.t("readAloud.voice");
+        let voice = rune::el()
+            .key("speech-voice")
+            .size(156., 35.)
+            .center()
+            .role("button")
+            .focusable(true)
+            .label(voice_label.clone())
+            .hover_fill(theme.accent_soft)
+            .child(
+                rune::text(selected.unwrap_or(&system).clone())
+                    .truncate()
+                    .color(theme.fg),
+            )
+            .on_press(|s: &mut State| {
+                s.reader.speech.choosing_voice = !s.reader.speech.choosing_voice;
+            });
+        root = root.child(controls.child(voice));
+        if s.reader.speech.choosing_voice {
+            let mut list = rune::col().w_full().gap(3.);
+            for (index, name) in std::iter::once(None)
+                .chain(s.settings.voices.iter().map(Some))
+                .enumerate()
+            {
+                let label = name.unwrap_or(&system).clone();
+                let value = name.cloned();
+                list = list.child(
+                    rune::el()
+                        .key(format!("speech-voice-{index}"))
+                        .role("button")
+                        .label(label.clone())
+                        .focusable(true)
+                        .a11y_selected(name == selected)
+                        .w_full()
+                        .h(34.)
+                        .px(8.)
+                        .center_y()
+                        .hover_fill(theme.accent_soft)
+                        .child(rune::text(label).truncate().color(if name == selected {
+                            theme.accent
+                        } else {
+                            theme.fg
+                        }))
+                        .on_press(move |s: &mut State| {
+                            settings::save(s, |prefs| prefs.voice = value.clone());
+                            s.reader
+                                .speech
+                                .voice_changed(&mut s.reader.model, &s.settings.prefs);
+                        }),
+                );
+            }
+            root = root.child(
+                rune::col()
+                    .key("speech-voices")
+                    .label(voice_label)
+                    .absolute((width - 362.) / 2., height - 354.)
+                    .w(362.)
+                    .h(244.)
+                    .padding(8.)
+                    .radius(12.)
+                    .fill(theme.surface)
+                    .border(1., theme.border)
+                    .scroll(rune::ScrollSpec::default())
+                    .child(list),
+            );
+        }
     }
-    if s.reader.speech.failed || s.error {
-        let key = if s.reader.speech.failed {
-            "readAloud.unavailable"
-        } else {
-            "errors.actionFailed"
-        };
+    if let Some(key) = s
+        .reader
+        .speech
+        .error
+        .or(s.error.then_some("errors.actionFailed"))
+    {
         root = root.child(
             rune::text(s.i18n.t(key))
                 .absolute(20., 68.)
@@ -505,7 +622,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                     return rune::el();
                 };
                 let name = if chapter.name.trim().is_empty() {
-                    format!("#{}", n + 1)
+                    s.i18n
+                        .t_args("bookLocker.chapter", &[("number", &(n + 1).to_string())])
                 } else {
                     chapter.name.clone()
                 };
@@ -593,9 +711,7 @@ fn chapters(s: &State) -> &[core::Chapter] {
 }
 
 fn request_image(s: &mut State, src: String) {
-    let Some(cache) = s.covers.clone() else {
-        return;
-    };
+    let cache = s.covers.clone();
     if !s.reader.requested.insert(src.clone()) {
         return;
     }
@@ -606,17 +722,21 @@ fn request_image(s: &mut State, src: String) {
             let bytes = if src.starts_with("data:") {
                 super::library::inline_raster(&src, 16 * 1024 * 1024)?.into()
             } else {
-                cache.get(&src).await.ok()?
+                cache?.get(&src).await.ok()?
             };
             rune::decode_rgba_scaled(bytes, 1280, rune::ImageLimits::new())
                 .await
                 .ok()
         },
         move |s, data| {
-            if s.reader.identity == identity
-                && let Some((w, h, rgba)) = data
-            {
+            if s.reader.identity != identity {
+                return;
+            }
+            s.reader.requested.remove(&key);
+            if let Some((w, h, rgba)) = data {
                 s.reader.model.set_image(&key, w, h, rgba);
+            } else {
+                s.reader.model.image_failed(key);
             }
         },
     );
@@ -634,9 +754,10 @@ pub(crate) fn scene(s: &mut State, ar: bool) {
     } else {
         model(EN_HTML, "The Lantern Road", 12, 40, Default::default())
     };
-    r.i18n.set_locale(s.i18n.locale());
+    r.strings = reader::ReaderStrings::from(&s.i18n);
     r.set_app_theme(reader::Palette::Ocean, true, false);
     if ar {
+        r.info.book_title = "دروب المسافرين".into();
         r.settings.font_size = 21.;
     } else {
         r.set_image("illustration-1.png", 960, 420, gradient_image(960, 420));
@@ -683,6 +804,42 @@ mod tests {
         m.appearance.color_theme = core::ColorTheme::Forest;
         m
     }
+    #[test]
+    fn reader_voice_selection_updates_preferences_and_stop_clears_controls() {
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(true, 1.));
+        rt.update(|s, _| {
+            scene(s, false);
+            s.settings.voices = vec!["A voice".into()];
+        });
+        rt.frame(0.);
+        rt.click("speech-voice");
+        rt.frame(0.);
+        assert!(rt.find("speech-voices").is_some());
+        rt.click("speech-voice-1");
+        rt.frame(0.);
+        assert_eq!(rt.state.settings.prefs.voice.as_deref(), Some("A voice"));
+        assert!(rt.find("speech-voices").is_none());
+        rt.click("readAloud.stop");
+        rt.frame(0.);
+        assert!(rt.state.reader.model.speech.is_none());
+        assert!(rt.find("speech-controls").is_none());
+    }
+
+    #[test]
+    fn locale_change_preserves_the_open_document() {
+        let mut s = State::default();
+        s.scene("en", false);
+        let mut snap = s.startup.clone();
+        snap.state = Some(Arc::new(projection()));
+        s.receive(snap.clone());
+        s.reader.model.open_find();
+        s.reader.model.set_find_query("Page");
+        s.i18n.set_locale("ar");
+        s.receive(snap);
+        assert!(s.reader.model.strings.rtl);
+        assert_eq!(s.reader.model.find.borrow().query, "Page");
+    }
+
     #[test]
     fn localized_chapter_picker_mounts_inside_reader() {
         let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(true, 1.));

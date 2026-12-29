@@ -1470,5 +1470,13 @@
   "reader.offerFinished": "この章は別のデバイスで読み終えています",
   "reader.offerFurther": "別のデバイスではもっと先まで読んでいます（{percent}%）",
   "reader.offerGoThere": "そこへ移動",
-  "reader.offerOpened": "別のデバイスで読んでいた位置を開きました"
+  "reader.offerOpened": "別のデバイスで読んでいた位置を開きました",
+  "reader.chapterPosition": "第{current}章（全{total}章）",
+  "reader.pagePosition": "{current} / {total} ページ",
+  "reader.direction": "文字の方向",
+  "reader.leftToRight": "左から右",
+  "reader.rightToLeft": "右から左",
+  "reader.readingMode": "読書モード",
+  "reader.scroll": "スクロール",
+  "reader.pages": "ページ"
 }

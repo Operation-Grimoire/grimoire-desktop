@@ -1537,5 +1537,13 @@
   "reader.offerFinished": "Vous avez terminé ce chapitre sur un autre appareil",
   "reader.offerFurther": "Vous étiez plus loin sur un autre appareil ({percent} %)",
   "reader.offerGoThere": "Y aller",
-  "reader.offerOpened": "Ouvert là où vous étiez sur un autre appareil"
+  "reader.offerOpened": "Ouvert là où vous étiez sur un autre appareil",
+  "reader.chapterPosition": "Chapitre {current} sur {total}",
+  "reader.pagePosition": "Page {current} sur {total}",
+  "reader.direction": "Sens du texte",
+  "reader.leftToRight": "De gauche à droite",
+  "reader.rightToLeft": "De droite à gauche",
+  "reader.readingMode": "Mode de lecture",
+  "reader.scroll": "Défilement",
+  "reader.pages": "Pages"
 }

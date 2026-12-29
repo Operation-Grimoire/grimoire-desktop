@@ -410,7 +410,7 @@ impl SidecarManager {
                     .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
             ),
         );
-        cmd.arg("--app-version").arg(env!("CARGO_PKG_VERSION"));
+        cmd.arg("--app-version").arg(crate::APP_VERSION);
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);

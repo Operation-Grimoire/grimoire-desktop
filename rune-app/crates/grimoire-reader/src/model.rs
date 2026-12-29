@@ -112,7 +112,7 @@ struct CachedFlow {
 
 /// The reader.
 pub struct ReaderModel {
-    pub i18n: grimoire_i18n::I18n,
+    pub strings: crate::ReaderStrings,
     pub settings: ReaderSettings,
     pub palette: Palette,
     pub app_dark: bool,
@@ -132,6 +132,7 @@ pub struct ReaderModel {
     texts: ChapterText,
     doc_rev: u64,
     images: HashMap<String, LoadedImage>,
+    pub(crate) failed_images: std::collections::HashSet<String>,
     image_sizes: ImageSizes,
     images_rev: u64,
     revealed: std::collections::HashSet<String>,
@@ -157,7 +158,7 @@ impl Default for ReaderModel {
 impl ReaderModel {
     pub fn new(settings: ReaderSettings) -> Self {
         Self {
-            i18n: Default::default(),
+            strings: Default::default(),
             settings: settings.sanitized(),
             palette: Palette::Default,
             app_dark: false,
@@ -175,6 +176,7 @@ impl ReaderModel {
             texts: ChapterText::default(),
             doc_rev: 0,
             images: HashMap::new(),
+            failed_images: Default::default(),
             image_sizes: ImageSizes::new(),
             images_rev: 0,
             revealed: Default::default(),
@@ -210,6 +212,7 @@ impl ReaderModel {
     pub fn open_chapter(&mut self, doc: ChapterDocument, info: ChapterInfo, checkpoint: Option<&ReadingCheckpoint>) {
         self.flush_progress();
         self.images.clear();
+        self.failed_images.clear();
         self.image_sizes.clear();
         self.revealed.clear();
         self.pending_scroll.set(None);
@@ -262,11 +265,17 @@ impl ReaderModel {
         self.fonts.push(bytes);
     }
 
+    /// Show a localized retry action until the host can fetch this image again.
+    pub fn image_failed(&mut self, src: String) {
+        self.failed_images.insert(src);
+    }
+
     /// Supplies a decoded illustration (RGBA8) and re-flows once.
     pub fn set_image(&mut self, src: &str, width: u32, height: u32, rgba: Vec<u8>) {
         if width == 0 || height == 0 || rgba.len() != (width as usize * height as usize * 4) {
             return;
         }
+        self.failed_images.remove(src);
         let pixels = Pixels::from_rgba(width, height, rgba);
         self.image_sizes.insert(src.to_owned(), (width, height));
         self.images.insert(src.to_owned(), LoadedImage { pixels, width, height });

@@ -1605,5 +1605,13 @@
   "reader.offerFinished": "Вы дочитали эту главу на другом устройстве",
   "reader.offerFurther": "На другом устройстве вы дочитали дальше ({percent}%)",
   "reader.offerGoThere": "Перейти туда",
-  "reader.offerOpened": "Открыто на месте с другого устройства"
+  "reader.offerOpened": "Открыто на месте с другого устройства",
+  "reader.chapterPosition": "Глава {current} из {total}",
+  "reader.pagePosition": "Страница {current} из {total}",
+  "reader.direction": "Направление текста",
+  "reader.leftToRight": "Слева направо",
+  "reader.rightToLeft": "Справа налево",
+  "reader.readingMode": "Режим чтения",
+  "reader.scroll": "Прокрутка",
+  "reader.pages": "Страницы"
 }

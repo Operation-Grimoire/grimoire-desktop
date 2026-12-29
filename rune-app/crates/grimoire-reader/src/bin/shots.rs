@@ -52,6 +52,8 @@ fn en_dark_readaloud(s: &mut Demo) {
 
 fn ar_rtl_dark(s: &mut Demo) {
     open(s, AR_HTML, "طريق الفوانيس", 3, Palette::Ocean, true, ReaderSettings::default());
+    s.reader.strings = grimoire_reader::ReaderStrings::from(&grimoire_i18n::I18n::new("ar"));
+    s.reader.info.book_title = "دروب المسافرين".into();
 }
 
 fn table_footnotes_light(s: &mut Demo) {

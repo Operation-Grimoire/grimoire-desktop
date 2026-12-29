@@ -1470,5 +1470,13 @@
   "reader.offerFinished": "Anda sudah menyelesaikan bab ini di perangkat lain",
   "reader.offerFurther": "Anda sudah lebih jauh di perangkat lain ({percent}%)",
   "reader.offerGoThere": "Buka di sana",
-  "reader.offerOpened": "Dibuka di posisi terakhir dari perangkat lain"
+  "reader.offerOpened": "Dibuka di posisi terakhir dari perangkat lain",
+  "reader.chapterPosition": "Bab {current} dari {total}",
+  "reader.pagePosition": "Halaman {current} dari {total}",
+  "reader.direction": "Arah teks",
+  "reader.leftToRight": "Kiri ke kanan",
+  "reader.rightToLeft": "Kanan ke kiri",
+  "reader.readingMode": "Mode baca",
+  "reader.scroll": "Gulir",
+  "reader.pages": "Halaman"
 }

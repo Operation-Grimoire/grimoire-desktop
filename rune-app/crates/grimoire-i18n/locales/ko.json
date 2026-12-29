@@ -1470,5 +1470,13 @@
   "reader.offerFinished": "다른 기기에서 이 챕터를 다 읽었습니다",
   "reader.offerFurther": "다른 기기에서 더 뒤까지 읽었습니다 ({percent}%)",
   "reader.offerGoThere": "그 위치로 이동",
-  "reader.offerOpened": "다른 기기에서 읽던 위치로 열었습니다"
+  "reader.offerOpened": "다른 기기에서 읽던 위치로 열었습니다",
+  "reader.chapterPosition": "총 {total}장 중 {current}장",
+  "reader.pagePosition": "총 {total}쪽 중 {current}쪽",
+  "reader.direction": "텍스트 방향",
+  "reader.leftToRight": "왼쪽에서 오른쪽",
+  "reader.rightToLeft": "오른쪽에서 왼쪽",
+  "reader.readingMode": "읽기 모드",
+  "reader.scroll": "스크롤",
+  "reader.pages": "페이지"
 }

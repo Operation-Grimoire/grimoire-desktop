@@ -31,15 +31,15 @@ impl Palette {
         Palette::Midnight,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
-            Palette::Default => "Default",
-            Palette::Grimoire => "Grimoire",
-            Palette::Ocean => "Ocean",
-            Palette::Sunset => "Sunset",
-            Palette::Forest => "Forest",
-            Palette::Rose => "Rose",
-            Palette::Midnight => "Midnight",
+            Palette::Default => "palette.default",
+            Palette::Grimoire => "palette.grimoire",
+            Palette::Ocean => "palette.ocean",
+            Palette::Sunset => "palette.sunset",
+            Palette::Forest => "palette.forest",
+            Palette::Rose => "palette.rose",
+            Palette::Midnight => "palette.midnight",
         }
     }
 }
