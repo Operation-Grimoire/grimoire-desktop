@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Grimoire
+Type=Application
+Categories=Office;Viewer;
+Exec=grimoire-app %u
+Icon=Grimoire
+Terminal=false
+MimeType=x-scheme-handler/grimoire;

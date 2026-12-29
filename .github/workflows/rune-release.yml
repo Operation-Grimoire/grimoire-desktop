@@ -1,0 +1,267 @@
+name: Rune Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, e.g. 0.2.0-alpha.1. Empty picks the next alpha.'
+        required: false
+        type: string
+      publish:
+        description: 'Publish the release and offer it to installed apps'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.publish && 'release' || format('rune-trial-{0}', github.ref) }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Only publish from main
+        if: inputs.publish && github.ref != 'refs/heads/main'
+        run: |
+          echo "Releases are published from main. Use publish=false to test a branch." >&2
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve version
+        id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          version=$(git tag | node scripts/release.mjs version "$REQUESTED")
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building $version" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: version
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            runner: windows-latest
+          - name: macos
+            runner: macos-latest
+          # The oldest supported Ubuntu keeps the AppImage compatible with older distributions.
+          - name: linux
+            runner: ubuntu-22.04
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GRIMOIRE_VERSION: ${{ needs.version.outputs.version }}
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebKitGTK dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: rune-app -> target
+
+      - name: Test and build JVM sidecar
+        shell: bash
+        working-directory: sidecar
+        run: |
+          chmod +x gradlew
+          ./gradlew test installDist --console=plain
+        env:
+          GITHUB_OAUTH_CLIENT_ID: ${{ vars.GRIMOIRE_GITHUB_OAUTH_CLIENT_ID }}
+          APTABASE_APP_KEY: ${{ vars.APTABASE_APP_KEY }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Stage and check the bundled runtime
+        shell: bash
+        run: |
+          bash scripts/stage-runtime.sh
+          node scripts/smoke-runtime.mjs
+
+      - run: npm ci --ignore-scripts
+      - name: Build Rune host and browser
+        working-directory: rune-app
+        shell: bash
+        run: |
+          cargo build --locked --release -p grimoire-app --bin grimoire-app
+          cargo build --locked --release -p grimoire-platform --features browser-helper --bin grimoire-source-browser
+      - name: Build native packages
+        shell: bash
+        run: bash rune-app/scripts/package.sh
+      - name: Check packaged host version and start the bundled sidecar
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows)
+              MSYS_NO_PATHCONV=1 "out/Grimoire_${VERSION}_x64-setup.exe" /S
+              root="$LOCALAPPDATA/Grimoire"
+              test -f "$root/grimoire-source-browser.exe"
+              node scripts/smoke-runtime.mjs "$root"
+              test -f "$root/grimoire-desktop.exe"
+              # PowerShell reads the version resource embedded in the GUI executable.
+              # shellcheck disable=SC2016
+              powershell.exe -NoProfile -NonInteractive -Command 'if ((Get-Item "$env:LOCALAPPDATA\Grimoire\grimoire-app.exe").VersionInfo.ProductVersion -ne $env:VERSION) { exit 1 }'
+              ;;
+            macOS)
+              mkdir extracted
+              tar -xzf out/*.app.tar.gz -C extracted
+              app=extracted/Grimoire.app
+              codesign --verify --deep --strict "$app"
+              test -x "$app/Contents/MacOS/grimoire-source-browser"
+              node scripts/smoke-runtime.mjs "$app/Contents/Resources"
+              test "$("$app/Contents/MacOS/grimoire-desktop" --version)" = "$VERSION"
+              ;;
+            Linux)
+              dpkg-deb -x out/*.deb extracted
+              image="out/Grimoire_${VERSION}_amd64.AppImage"
+              "$image" --appimage-extract >/dev/null
+              webkit=squashfs-root/usr/lib/x86_64-linux-gnu/webkit2gtk-4.1
+              test -x "$webkit/WebKitWebProcess"
+              test -x "$webkit/WebKitNetworkProcess"
+              test -f "$webkit/injected-bundle/libwebkit2gtkinjectedbundle.so"
+              for root in extracted squashfs-root; do
+                test -x "$root/usr/bin/grimoire-source-browser"
+                test -x "$root/usr/bin/grimoire-desktop"
+                node scripts/smoke-runtime.mjs "$root/usr/lib/grimoire-desktop"
+              done
+              test "$(extracted/usr/bin/grimoire-app --version)" = "$VERSION"
+              test "$(APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version)" = "$VERSION"
+              ;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installers-${{ matrix.name }}
+          path: out/
+          if-no-files-found: error
+
+  manifest:
+    name: Sign and verify final packages
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.publish && 'release' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y minisign
+          npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - name: Sign with a disposable key unless publishing
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.publish && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.publish && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: bash rune-app/scripts/sign.sh "${{ needs.version.outputs.version }}" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: update-manifest
+          path: |
+            dist/*.json
+            dist/*.sig
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [version, manifest]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-manifest
+          path: manifest
+
+      - name: Publish release
+        run: |
+          previous=$(git tag --list 'v*' --sort=-creatordate | head -n 1)
+          prerelease=--prerelease
+          if [ "$(node scripts/release.mjs channel "${TAG#v}")" = stable ]; then prerelease=; fi
+          gh release create "$TAG" dist/* \
+            --draft $prerelease --target "$GITHUB_SHA" \
+            --title "Grimoire Desktop $TAG" \
+            --notes-file .github/release-notes.md \
+            --generate-notes ${previous:+--notes-start-tag "$previous"}
+          gh release edit "$TAG" --draft=false
+
+      # Last, so installed apps are only offered a release whose downloads are live.
+      - name: Offer the update to installed apps
+        run: |
+          for url in $(jq -r '.platforms[].url' manifest/alpha.json); do
+            curl -fsSIL --retry 5 --retry-all-errors -o /dev/null "$url"
+          done
+          if ! gh release view update-feed >/dev/null 2>&1; then
+            gh release create update-feed --prerelease --target "$GITHUB_SHA" \
+              --title "Update feed" \
+              --notes "Read by installed copies of Grimoire Desktop to find updates. Do not delete. Download the app from the newest version release instead."
+          fi
+          # Each channel keeps its newest version: an older stable hotfix never replaces a newer alpha.
+          current=$(mktemp -d)
+          # A failed listing stops the step here rather than reading as "no feeds yet".
+          published=$(gh release view update-feed --json assets --jq '.assets[].name')
+          for manifest in manifest/*.json; do
+            feed=$(basename "$manifest")
+            existing=""
+            # Only a feed that is not on the release counts as new; any other failure stops the step.
+            if printf '%s\n' "$published" | grep -qxF "$feed"; then
+              gh release download update-feed --pattern "$feed" --dir "$current" --clobber
+              existing=$(jq -er '.version' "$current/$feed")
+            fi
+            if node scripts/release.mjs supersedes "${TAG#v}" "$existing"; then
+              gh release upload update-feed "$manifest" --clobber
+            else
+              echo "Keeping $feed at $existing"
+            fi
+          done

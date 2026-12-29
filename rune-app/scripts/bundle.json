@@ -1,0 +1,18 @@
+{
+  "mainBinaryName": "grimoire-app",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "appimage": {
+        "files": { "/usr": "target/release/rune-stage/usr" }
+      }
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "../rune-app/scripts/windows.nsh"
+      }
+    }
+  }
+}

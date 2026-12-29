@@ -1,0 +1,99 @@
+name: Rune CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'rune-app/**'
+      - 'sidecar/**'
+      - 'src/i18n/**'
+      - 'src/assets/**'
+      - 'src-tauri/src/touch_id.m'
+      - 'src-tauri/icons/**'
+      - 'src-tauri/tauri.conf.json'
+      - 'scripts/release.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/rune-*.yml'
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: rune-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_BUILD_JOBS: '2'
+      RUNE_CPU_FIRST: only
+      LP_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check translation parity
+        shell: bash
+        run: |
+          node rune-app/scripts/export-i18n.mjs
+          # Compare normalized content, then check for newly exported locales.
+          # A CRLF checkout changes file sizes when the exporter writes LF.
+          catalogs=rune-app/crates/grimoire-i18n/locales
+          git diff --exit-code HEAD -- "$catalogs"
+          untracked=$(git ls-files --others -- "$catalogs")
+          if [[ -n "$untracked" ]]; then
+            echo "$untracked"
+            exit 1
+          fi
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libwebkit2gtk-4.1-dev libxkbcommon-dev libwayland-dev mesa-vulkan-drivers minisign
+      - name: Verify installer layouts and signed feed
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --ignore-scripts
+          bash rune-app/scripts/test-packaging.sh
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: rune-app -> target
+      - name: Lint
+        working-directory: rune-app
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the live test sidecar
+        working-directory: sidecar
+        shell: bash
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          bash gradlew installDist --console=plain
+          test -d build/install/grimoire-sidecar/lib
+      - name: Test
+        working-directory: rune-app
+        env:
+          GRIMOIRE_REQUIRE_LIVE_TEST: '1'
+        run: cargo test --workspace
+      - name: Build source browser
+        working-directory: rune-app
+        run: cargo build --locked -p grimoire-platform --features browser-helper --bin grimoire-source-browser
