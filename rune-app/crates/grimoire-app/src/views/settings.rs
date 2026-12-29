@@ -50,6 +50,13 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub(super) fn cloud_voice_label(&self) -> &str {
+        self.cloud_voices
+            .iter()
+            .find(|(id, _)| Some(id) == self.prefs.cloud_voice.as_ref())
+            .map_or("ElevenLabs", |(_, name)| name.as_str())
+    }
+
     pub(crate) fn reset_requests(&mut self) {
         self.saving_privacy = false;
         self.provider_busy = false;
@@ -998,7 +1005,7 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
     rows.group("cloud.whatSyncs", &terms, list);
 }
 
-const LANGUAGES: [(&str, &str); 19] = [
+pub(super) const LANGUAGES: [(&str, &str); 19] = [
     ("en", "English"),
     ("ar", "العربية"),
     ("de", "Deutsch"),
@@ -1531,13 +1538,13 @@ fn read_aloud(r: &mut Rows, settings: &Settings) {
             ));
         }
         if settings.cloud_voices.is_empty() {
-            let label = p.cloud_voice.clone().unwrap_or_else(|| {
-                r.i.t(if settings.has_cloud_key {
-                    "readAloud.test"
-                } else {
-                    "readAloud.missing"
-                })
-            });
+            let label = if !settings.has_cloud_key {
+                r.i.t("readAloud.missing")
+            } else if p.cloud_voice.is_some() {
+                settings.cloud_voice_label().to_owned()
+            } else {
+                r.i.t("readAloud.test")
+            };
             voices = text(label).w_full().color(r.c.text_secondary).wrap();
         }
         r.group("readAloud.voice", "", voices);
@@ -1822,7 +1829,7 @@ fn privacy_query(s: &mut State, method: &'static str, params: serde_json::Value)
             s.settings.saving_privacy = false;
             match result {
                 Ok(p) => s.settings.privacy = Some(p),
-                Err(e) => s.failure = Some(e),
+                Err(_) => s.failure = Some(s.i18n.t("errors.actionFailed")),
             }
         },
     );
@@ -1851,7 +1858,7 @@ fn biometric(s: &mut State, enabled: Option<bool>) {
         },
         |s, result| match result {
             Some(Ok(on)) => s.settings.biometric = Some(on),
-            Some(Err(e)) => s.failure = Some(e),
+            Some(Err(_)) => s.failure = Some(s.i18n.t("errors.actionFailed")),
             None => s.settings.biometric = None,
         },
     );
@@ -2673,6 +2680,17 @@ pub(crate) fn arabic_scene(s: &mut State) {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn cloud_voice_ids_stay_out_of_display_labels() {
+        let mut settings = Settings::default();
+        settings.prefs.cloud_voice = Some("opaque-id".into());
+        assert_eq!(settings.cloud_voice_label(), "ElevenLabs");
+        settings
+            .cloud_voices
+            .push(("opaque-id".into(), "Named voice".into()));
+        assert_eq!(settings.cloud_voice_label(), "Named voice");
+    }
 
     #[test]
     fn dismissed_update_cannot_complete_a_retry() {

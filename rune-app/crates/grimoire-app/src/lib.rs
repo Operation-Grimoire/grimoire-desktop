@@ -177,12 +177,16 @@ impl State {
             if snapshot.failure_seq != self.startup.failure_seq
                 || self.startup.generation != snapshot.generation
             {
-                self.failure.clone_from(&snapshot.last_failure);
+                // The engine can supply exception text or a class name.
+                self.failure = snapshot
+                    .last_failure
+                    .as_ref()
+                    .map(|_| self.i18n.t("errors.actionFailed"));
             } else if model.error.is_some()
                 && self.startup.state.as_ref().and_then(|m| m.error.as_ref())
                     != model.error.as_ref()
             {
-                self.failure.clone_from(&model.error);
+                self.failure = Some(self.i18n.t("errors.actionFailed"));
             }
             self.preview.clear();
             self.route = self.model_route(model);
@@ -546,7 +550,12 @@ mod tests {
             s.receive(snap.clone());
         }
         s.send(Command::ShowLibrary);
-        assert_eq!(s.failure.as_deref(), Some("import failed"));
+        assert_eq!(s.failure, Some(s.i18n.t("errors.actionFailed")));
+        s.dismiss_error();
+        snap.failure_seq += 1;
+        snap.last_failure = Some("InternalException".into());
+        s.receive(snap);
+        assert_eq!(s.failure, Some(s.i18n.t("errors.actionFailed")));
         s.dismiss_error();
         assert!(s.failure.is_none());
         s.i18n.set_locale("ar");

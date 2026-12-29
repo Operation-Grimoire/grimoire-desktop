@@ -295,6 +295,14 @@ fn integrated_gallery() {
                 "{name}"
             );
         }
+        if matches!(name, "09-migrate-recovery-light" | "16-migration-ar") {
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["key"] == "mg-confirm" && n["focusable"] == false),
+                "{name}"
+            );
+        }
         if name.starts_with("25-results") {
             assert!(nodes.iter().any(|n| n["key"] == "mg-prev-page"), "{name}");
             assert!(

@@ -399,7 +399,11 @@ pub(super) fn dispatch_cloud(s: &mut crate::State) {
         .zip(s.rpc())
         .filter(|_| p.cloud_speech && s.startup.state.as_ref().is_some_and(|m| !m.offline))
     else {
-        s.reader.speech.error = Some("readAloud.unavailable");
+        s.reader.speech.error = Some(if s.startup.state.as_ref().is_some_and(|m| m.offline) {
+            "chapterList.offline"
+        } else {
+            "errors.engineUnavailable"
+        });
         s.reader.model.set_speech(None);
         return;
     };
@@ -569,6 +573,23 @@ mod tests {
         voice.toggle(&mut r, &p);
         assert_eq!(voice.cloud_text.as_deref(), Some("two three"));
         voice.stop();
+    }
+
+    #[test]
+    fn cloud_unavailable_distinguishes_offline_and_disconnected() {
+        let mut s = crate::State::default();
+        s.scene("en", false);
+        s.settings.prefs.cloud_speech = true;
+        for (offline, key) in [
+            (true, "chapterList.offline"),
+            (false, "errors.engineUnavailable"),
+        ] {
+            std::sync::Arc::make_mut(s.startup.state.as_mut().unwrap()).offline = offline;
+            s.reader.speech.cloud_text = Some("Chapter".into());
+            dispatch_cloud(&mut s);
+            assert_eq!(s.reader.speech.error, Some(key));
+            assert!(s.reader.speech.cloud_text.is_none());
+        }
     }
 
     #[test]

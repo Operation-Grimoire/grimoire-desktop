@@ -438,15 +438,14 @@ mod tests {
             )
             .is_err()
         );
-        assert!(
-            verify(
-                &b"test"[..],
-                &STANDARD.encode(UNVERSIONED_SIGNATURE),
-                &STANDARD.encode(UNVERSIONED_PUBLIC_KEY),
-                &Version::new(2, 0, 0)
-            )
-            .is_err()
-        );
+        let err = verify(
+            &b"test"[..],
+            &STANDARD.encode(UNVERSIONED_SIGNATURE),
+            &STANDARD.encode(UNVERSIONED_PUBLIC_KEY),
+            &Version::new(2, 0, 0),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "missing signed version");
     }
 
     #[cfg(target_os = "linux")]
@@ -458,7 +457,11 @@ mod tests {
         let header = b"\x7fELF1234AI\x02";
         fs::write(&path, header).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(replace_appimage(NamedTempFile::new().unwrap(), &path).is_err());
+        let mut invalid = NamedTempFile::new().unwrap();
+        invalid.write_all(b"wrong format").unwrap();
+        invalid.rewind().unwrap();
+        let err = replace_appimage(invalid, &path).unwrap_err();
+        assert_eq!(err.to_string(), "invalid AppImage");
         assert_eq!(fs::read(&path).unwrap(), header);
         let mut next = NamedTempFile::new().unwrap();
         next.write_all(header).unwrap();

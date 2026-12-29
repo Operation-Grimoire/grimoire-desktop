@@ -44,9 +44,13 @@ jobs:
         shell: bash
         run: |
           node rune-app/scripts/export-i18n.mjs
-          changes=$(git status --porcelain --untracked-files=all -- rune-app/crates/grimoire-i18n/locales)
-          if [[ -n "$changes" ]]; then
-            echo "$changes"
+          # Compare normalized content, then check for newly exported locales.
+          # A CRLF checkout changes file sizes when the exporter writes LF.
+          catalogs=rune-app/crates/grimoire-i18n/locales
+          git diff --exit-code HEAD -- "$catalogs"
+          untracked=$(git ls-files --others -- "$catalogs")
+          if [[ -n "$untracked" ]]; then
+            echo "$untracked"
             exit 1
           fi
       - name: Install Linux dependencies

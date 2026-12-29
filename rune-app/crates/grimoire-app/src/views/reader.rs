@@ -566,10 +566,11 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         let system = s.i18n.t("readAloud.systemVoice");
         let cloud = s.settings.prefs.cloud_speech;
-        let selected = if cloud {
-            s.settings.prefs.cloud_voice.as_ref()
+        let selected = s.settings.prefs.voice.as_ref();
+        let displayed = if cloud {
+            s.settings.cloud_voice_label()
         } else {
-            s.settings.prefs.voice.as_ref()
+            selected.unwrap_or(&system)
         };
         let voice_label = s.i18n.t("readAloud.voice");
         let voice = rune::el()
@@ -581,16 +582,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             .focusable(true)
             .label(voice_label.clone())
             .hover_fill(theme.accent_soft)
-            .child(
-                rune::text(selected.unwrap_or(&system).clone())
-                    .truncate()
-                    .color(theme.fg),
-            )
+            .child(rune::text(displayed.to_owned()).truncate().color(theme.fg))
             .on_press(|s: &mut State| {
                 s.reader.speech.choosing_voice = !s.reader.speech.choosing_voice;
             });
         root = root.child(controls.child(voice));
-        if s.reader.speech.choosing_voice {
+        if !cloud && s.reader.speech.choosing_voice {
             let mut list = rune::col().w_full().gap(3.);
             for (index, name) in std::iter::once(None)
                 .chain(s.settings.voices.iter().map(Some))

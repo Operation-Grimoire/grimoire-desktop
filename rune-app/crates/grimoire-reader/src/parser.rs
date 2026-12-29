@@ -496,6 +496,11 @@ impl Builder<'_> {
     }
 
     fn figure(&mut self, el: ElementRef<'_>) {
+        if self.depth >= MAX_DEPTH {
+            self.run.push(Inline::Text(el.text().collect()));
+            return;
+        }
+        self.depth += 1;
         let mut caption: Vec<Inline> = Vec::new();
         let mut images: Vec<Block> = Vec::new();
         let mut others: Vec<Block> = Vec::new();
@@ -529,6 +534,7 @@ impl Builder<'_> {
             self.out.push(img);
         }
         self.out.extend(others);
+        self.depth -= 1;
     }
 
     fn list(&mut self, el: ElementRef<'_>) -> Option<Block> {
@@ -674,6 +680,10 @@ impl Builder<'_> {
     }
 
     fn ruby(&mut self, el: ElementRef<'_>) -> Vec<Inline> {
+        if self.depth >= MAX_DEPTH {
+            return vec![Inline::Text(el.text().collect())];
+        }
+        self.depth += 1;
         let mut out = Vec::new();
         let mut base: Vec<Inline> = Vec::new();
         for child in el.children() {
@@ -707,6 +717,7 @@ impl Builder<'_> {
             }
         }
         out.extend(base);
+        self.depth -= 1;
         out
     }
 }
@@ -1146,6 +1157,19 @@ mod tests {
         let html = format!("{}deep text{}", "<div>".repeat(5000), "</div>".repeat(5000));
         let d = parse_chapter_html(&html);
         assert!(d.plain_text().contains("deep text"));
+    }
+
+    #[test]
+    fn figures_and_ruby_use_the_shared_depth_budget() {
+        let opts = ParseOptions::default();
+        let doc = Html::parse_fragment("<figure><figure><p>text</p></figure></figure><ruby><ruby>a<rt>b</rt></ruby></ruby>");
+        let mut b = Builder { opts: &opts, out: Vec::new(), run: Vec::new(), depth: MAX_DEPTH };
+        b.figure(find_descendant(doc.root_element(), "figure").unwrap());
+        assert_eq!(b.run, vec![Inline::Text("text".into())]);
+        b.depth -= 1;
+        let ruby = b.ruby(find_descendant(doc.root_element(), "ruby").unwrap());
+        assert_eq!(ruby, vec![Inline::Text("ab".into())]);
+        assert_eq!(b.depth, MAX_DEPTH - 1);
     }
 
     #[test]

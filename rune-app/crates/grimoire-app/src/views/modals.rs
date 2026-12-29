@@ -315,12 +315,10 @@ fn submit_pin(s: &mut State) {
     s.background(
         async move { rpc.query::<()>(method, params).await },
         move |s, result| {
-            if let Err(error) = result
-                && s.modals.dialog.is_none()
-            {
+            if result.is_err() && s.modals.dialog.is_none() {
                 s.modals.pending_pin = None;
                 pin(s, kind);
-                s.modals.pin_error = Some(error);
+                s.modals.pin_error = Some(s.i18n.t("errors.actionFailed"));
             }
         },
     );
@@ -1102,9 +1100,17 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
                 UpdateCheck::Downloading(_) => d.child(paragraph(i.t("appUpdate.downloading"))),
                 UpdateCheck::Checking(_) => d.child(paragraph(i.t("settings.checkingUpdates"))),
                 UpdateCheck::Failed => d.child(paragraph(i.t("errors.actionFailed"))),
-                UpdateCheck::Current(channel) => d.child(paragraph(
-                    i.t_args("settings.latestOnChannel", &[("channel", channel)]),
-                )),
+                UpdateCheck::Current(channel) => d.child(paragraph(i.t_args(
+                    "settings.latestOnChannel",
+                    &[(
+                        "channel",
+                        &i.t(match *channel {
+                            "stable" => "settings.channelStable",
+                            "beta" => "settings.channelBeta",
+                            _ => "settings.channelAlpha",
+                        }),
+                    )],
+                ))),
                 UpdateCheck::Available(version) => {
                     let version = version.clone();
                     d.child(paragraph(

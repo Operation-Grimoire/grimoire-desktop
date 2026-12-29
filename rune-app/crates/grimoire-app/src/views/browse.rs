@@ -461,7 +461,10 @@ pub(super) fn language(s: &State, lang: &str) -> String {
     if multi(lang) {
         s.i18n.t("common.multipleLanguages")
     } else {
-        lang.to_uppercase()
+        super::settings::LANGUAGES
+            .iter()
+            .find(|(code, _)| code.eq_ignore_ascii_case(lang))
+            .map_or_else(|| lang.to_uppercase(), |(_, name)| name.to_string())
     }
 }
 

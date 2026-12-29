@@ -819,7 +819,7 @@ fn search_view(
                 && m.novel.lang != book.novel.lang
                 && !matches!(m.novel.lang.as_str(), "all" | "other" | "multi")
             {
-                extra.push(m.novel.lang.clone());
+                extra.push(super::browse::language(s, &m.novel.lang));
             }
             let face = row()
                 .key(key)
@@ -1307,8 +1307,8 @@ fn comparison(
                     c,
                     "mg-row-language",
                     i.t("nu.factLanguage"),
-                    value(c, book.novel.lang.clone()),
-                    value(c, target.lang.clone()),
+                    value(c, super::browse::language(s, &book.novel.lang)),
+                    value(c, super::browse::language(s, &target.lang)),
                 ));
         }
     }
@@ -1514,6 +1514,7 @@ fn comparison_footer(
                     confirm(s)
                 }
             })
+            .disabled(!enabled)
             .key("mg-confirm"),
     )
 }
