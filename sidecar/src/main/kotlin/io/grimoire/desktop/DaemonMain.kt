@@ -604,10 +604,16 @@ internal fun importBrowserCookies(params: JSONObject, store: DesktopCookieStore,
     }
     val stored = store.importBrowserCookies(cookies, params.optString("userAgent", "").takeIf { it.isNotBlank() }, removed)
     params.optString("loginSourceId").toLongOrNull()?.let { id ->
-        val origin = params.optString("loginOrigin", "")
-        // Evidence must be both from this visit and live in the store after import.
-        val accepted = origin.toHttpUrlOrNull()?.let { store.snapshot(it).intersect(cookies.toSet()) }.orEmpty()
-        model?.finishSourceLogin(id, origin, accepted)
+        // The cookies are committed. A source refusing the mirror must not turn this
+        // into a failed save or prevent the browser from closing or opening another page.
+        SourceSettings.extensionCall {
+            val origin = params.optString("loginOrigin", "")
+            // Evidence must be both from this visit and live in the store after import.
+            val accepted = origin.toHttpUrlOrNull()?.let { store.snapshot(it).intersect(cookies.toSet()) }.orEmpty()
+            model?.finishSourceLogin(id, origin, accepted)
+        }.onFailure {
+            System.getLogger("Cookies").log(System.Logger.Level.WARNING, "Could not refresh the source mirror after sign-in")
+        }
     }
     val refusals = rejected.entries.joinToString("") { (reason, names) -> "; rejected ${names.size} (${reason}): ${loggedNames(names)}" }
     System.getLogger("Cookies").log(

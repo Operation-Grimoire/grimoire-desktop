@@ -1145,10 +1145,18 @@ class ReaderModel(
     private fun configure(extension: LocalExtension): LocalExtension =
         extension.also { sourceSettings.apply(it.packageName, it.source) }
 
+    /** A mirror refresh can replace the source instance. Browse must rebind its filters
+     * to that instance, just as it does when an extension is reloaded.
+     */
+    private fun changeSourceSettings(change: () -> Unit) {
+        sourceSettings.locked(change)
+        syncBrowseFilters()
+    }
+
     /** Complete the handoff before the browser closes and its caller retries. */
     internal fun finishSourceLogin(sourceId: Long, origin: String?, imported: Collection<SessionCookie>) {
-        sourceSettings.locked {
-            val extension = extensionFor(sourceId) ?: return@locked
+        changeSourceSettings {
+            val extension = extensionFor(sourceId) ?: return@changeSourceSettings
             sourceSettings.refreshMirror(extension, origin, imported)
         }
         mutable.update { it.copy(sources = liveSources(it.sources)) }
@@ -1172,8 +1180,8 @@ class ReaderModel(
         mutable.update { it.copy(sourceSettings = null) }
         // A reader may just test the existing mirror, without saving a new value.
         // Give the failed comparison a fresh attempt in that case too.
-        if (current.migration?.previewFailure != null) sourceSettings.locked {
-            val extension = extensionFor(current.sourceSettings?.sourceId) ?: return@locked
+        if (current.migration?.previewFailure != null) changeSourceSettings {
+            val extension = extensionFor(current.sourceSettings?.sourceId) ?: return@changeSourceSettings
             sourceSettings.refreshMirror(extension)
         }
     }
@@ -1182,7 +1190,7 @@ class ReaderModel(
     fun setSourcePreference(sourceId: Long, key: String, value: Any?) {
         // Under the settings lock, so a source being replaced by an update cannot miss the change.
         try {
-            sourceSettings.locked {
+            changeSourceSettings {
                 val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
                 sourceSettings.edit(extension, key) { sourceSettings.set(extension.packageName, it, key, value) }
             }
@@ -1193,7 +1201,7 @@ class ReaderModel(
     /** Returns one setting, or all of them when [key] is null, to the source's declared defaults. */
     fun resetSourcePreferences(sourceId: Long, key: String?) {
         try {
-            sourceSettings.locked {
+            changeSourceSettings {
                 val extension = extensionFor(sourceId) ?: error("This source is no longer installed")
                 sourceSettings.edit(extension, key) { sourceSettings.reset(extension.packageName, it, key) }
             }

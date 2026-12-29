@@ -6,6 +6,7 @@ import io.grimoire.api.source.sourceIdFor
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
@@ -22,6 +23,7 @@ class MirrorLoginTest {
     private fun fixture() = sourceFixtureManifest(temp.newFolder().toPath(), pkg, "Mirror", """
         package $pkg;
         import java.util.*;
+        import io.grimoire.api.model.filter.Filter;
         import io.grimoire.api.model.lang.Language;
         import io.grimoire.api.model.novel.Novel;
         import io.grimoire.api.model.pref.*;
@@ -30,7 +32,7 @@ class MirrorLoginTest {
         import kotlin.coroutines.Continuation;
 
         @SourceInfo(name = "Mirror", lang = Language.EN, baseUrl = "https://z-lib.gd")
-        public final class Mirror implements ConfigurableSource, MultiHostSource, WebViewLoginSource {
+        public final class Mirror implements ConfigurableSource, MultiHostSource, WebViewLoginSource, SearchSource, FilterSource {
             private String active = "https://z-lib.gd";
             private boolean cooled;
             public String getName() { return "Mirror"; }
@@ -38,7 +40,14 @@ class MirrorLoginTest {
             public Object getNovelDetails(Novel novel, Continuation<? super Novel> c) { cooled = true; return novel; }
             public List<String> getHosts() { return List.of("https://z-lib.gd"); }
             public String getActiveHost() { return active; }
-            public void setActiveHost(String host) { active = host; }
+            public void setActiveHost(String host) {
+                if (host.equals("https://refused.1lib.sk")) throw new IllegalArgumentException("Refused mirror");
+                active = host;
+            }
+            public List<Filter<?>> getFilterList() { return List.of(new Filter.CheckBox(active, false)); }
+            public Object searchNovels(String query, int page, List<? extends Filter<?>> filters, Continuation<? super List<Novel>> c) {
+                return List.of(new Novel("/result", active, Language.EN));
+            }
             public String getLoginUrl() { return active + "/login"; }
             public Object isLoggedIn(Continuation<? super Boolean> c) { return false; }
             public Object logout(Continuation<? super kotlin.Unit> c) { return kotlin.Unit.INSTANCE; }
@@ -103,6 +112,37 @@ class MirrorLoginTest {
     }
 
     @Test
+    fun browseFiltersFollowTheNewInstanceAfterEditingResettingOrSigningIn() = runBlocking {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
+            try {
+                model.load(fixture())
+                withTimeout(5_000) { model.state.first { !it.busy && it.sources.isNotEmpty() } }
+                model.selectSource(id, "initial")
+                withTimeout(5_000) { model.state.first { !it.busy && it.browseFilters != null } }
+                suspend fun search(expected: String) {
+                    val panel = checkNotNull(model.state.value.browseFilters)
+                    assertFalse(panel.applied)
+                    assertEquals(expected, panel.entries.single().name)
+                    model.applyFilters(defaultInputs(panel.entries), "")
+                    val result = withTimeout(5_000) { model.state.first { !it.busy && (it.browseFilters?.applied == true || it.error != null) } }
+                    assertNull(result.error)
+                    assertEquals(expected, result.novels.single().title)
+                }
+                search("https://z-lib.gd")
+                model.setSourcePreference(id, "base_url", "https://preferred.test")
+                search("https://preferred.test")
+                model.resetSourcePreferences(id, "base_url")
+                search("https://z-lib.gd")
+                model.finishSourceLogin(id, "https://reader.1lib.sk", listOf(cookie(".1lib.sk")))
+                search("https://reader.1lib.sk")
+            } finally {
+                model.close()
+            }
+        }
+    }
+
+    @Test
     fun importAdoptsTheLandedMirrorBeforeReplyingAndNeverUsesAStaleSession() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
@@ -117,6 +157,14 @@ class MirrorLoginTest {
                     val cookie = JSONObject().put("domain", ".1lib.sk").put("name", "remix_userkey").put("value", "key")
                     val params = JSONObject().put("loginSourceId", id.toString()).put("loginOrigin", origin)
                     fun save() = importBrowserCookies(params.put("cookies", listOf(cookie)), store, model)
+                    // A rejected host leaves the configured source intact and the cookie save successful.
+                    val refused = "https://refused.1lib.sk"
+                    params.put("loginOrigin", refused)
+                    assertEquals(1, save())
+                    assertEquals("remix_userkey=key", store.cookieHeader(refused.toHttpUrl()))
+                    assertEquals(custom, library.sourcePreferences(pkg)["base_url"])
+                    assertEquals("$custom/login", model.liveSources().single().web!!.loginUrl)
+                    params.put("loginOrigin", origin)
                     assertEquals(1, save())
                     assertEquals(origin, model.state.value.sourceSettings!!.fields.single().value)
                     assertEquals("$origin/login", model.liveSources().single().web!!.loginUrl)
