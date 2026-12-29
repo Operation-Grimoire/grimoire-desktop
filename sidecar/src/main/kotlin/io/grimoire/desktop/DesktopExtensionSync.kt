@@ -21,12 +21,12 @@ internal fun SyncSql.setting(name: String) =
 
 // Older versions stored both removal and dismissal under the bare kind. Keep those suppressions,
 // but only offer to restore actions known to be explicit dismissals.
-internal fun SyncSql.dismiss(kind: String, id: String) {
-    execute("INSERT OR IGNORE INTO local_extension_dismissals VALUES(?,?)", listOf("dismissed:$kind", id))
+internal fun SyncSql.dismiss(kind: String, id: String, group: String = java.util.UUID.randomUUID().toString()) {
+    execute("INSERT OR IGNORE INTO local_extension_dismissals VALUES(?,?)", listOf("dismissed:$kind:$group", id))
 }
 
 private fun SyncSql.localChoice(kind: String, id: String, removed: Boolean) {
-    execute("DELETE FROM local_extension_dismissals WHERE kind IN (?,?) AND id=?", listOf(kind, "dismissed:$kind", id))
+    execute("DELETE FROM local_extension_dismissals WHERE (kind=? OR kind LIKE ?) AND id=?", listOf(kind, "dismissed:$kind:%", id))
     if (removed) execute("INSERT INTO local_extension_dismissals VALUES(?,?)", listOf(kind, id))
 }
 

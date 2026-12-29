@@ -92,7 +92,7 @@ internal class SourceEdition private constructor(
 
             // What was read of a chapter the file does not have, or that is in doubt, stays beside the list.
             val unmatched = holders.keys.filter { it !in target }
-            val withReading = readingRows(db, key)
+            val withReading = readingRows(db, key) + db.storedBook(key)?.portableProgress.orEmpty().keys
             val aside = unmatched.filter { it in withReading }.associateWith { absentChapterAddress() }
             val mapping = HashMap<String, String?>()
             mapping.putAll(target)
@@ -108,7 +108,6 @@ internal class SourceEdition private constructor(
                     db.putBook(stored.copy(
                         position = stored.position?.takeUnless { isAbsentChapter(it.chapterUrl) },
                         resumeChapterUrl = stored.resumeChapterUrl?.takeUnless(::isAbsentChapter),
-                        portableProgress = stored.portableProgress.filterKeys { !isAbsentChapter(it) },
                     ))
                 }
             }

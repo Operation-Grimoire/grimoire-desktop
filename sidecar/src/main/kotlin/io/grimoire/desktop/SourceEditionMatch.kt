@@ -185,6 +185,12 @@ internal fun matchEdition(novelUrl: String, rows: List<EditionRow>, parsed: List
     return chapters.mapIndexed { index, chapter -> EditionChange(index, "$novelUrl/$index", found[index]?.row, chapter) }
 }
 
+/** A backup has only some of the chapters and none of their text. Never infer a match from list order. */
+internal fun matchBackupTitles(novelUrl: String, rows: List<EditionRow>, titles: List<String>): Map<Int, EditionRow> {
+    val chapters = titles.map { EditionChapter(it, emptyList(), null, emptyList()) }
+    return SameChapters(rows.map { Known(it, novelUrl) }, chapters).byTitleOnly()
+}
+
 private class SameChapters(private val known: List<Known>, private val chapters: List<EditionChapter>) {
     private val titles = chapters.map { chapter -> chapter.titles.map(::titleKey).filter { it.isNotEmpty() }.toSet() }
     private val texts = chapters.map { it.textKey }
@@ -192,6 +198,11 @@ private class SameChapters(private val known: List<Known>, private val chapters:
     private val pictures = HashMap<Int, String>()
     private val found = HashMap<Int, Known>()
     private val places = HashMap<Known, Int>()
+
+    fun byTitleOnly(): Map<Int, EditionRow> {
+        byTitle()
+        return found.mapValues { it.value.row }
+    }
 
     fun find(): Map<Int, Known> {
         byText(texts)

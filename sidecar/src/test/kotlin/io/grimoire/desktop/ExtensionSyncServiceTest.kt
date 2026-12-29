@@ -189,7 +189,12 @@ class ExtensionSyncServiceTest {
             assertNull(b.ext.offers.json())
             b.manager.removeRepository(repo)
             assertNull(b.ext.offers.json())
-            b.library.extensionWrite { JdbcSyncSql(it).dismiss("source", "another") }
+            b.library.extensionWrite { db ->
+                // A single offer from an enrolled repository can list several packages.
+                val sql = JdbcSyncSql(db)
+                sql.dismiss("source", "another", "group")
+                sql.dismiss("source", "third", "group")
+            }
             val dismissed = checkNotNull(b.ext.offers.json())
             assertEquals(1, dismissed.getInt("hiddenCount"))
             b.ext.offers.restore(dismissed.getString("restoreToken"))

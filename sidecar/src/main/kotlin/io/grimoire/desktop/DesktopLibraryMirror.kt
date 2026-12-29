@@ -2242,10 +2242,10 @@ class DesktopLibraryMirror(
                 """SELECT 1 WHERE
                     EXISTS (SELECT 1 FROM opened_history WHERE source_id=? AND novel_url=? AND opened_at>=?)
                     OR EXISTS (SELECT 1 FROM sync_history WHERE source_id=? AND novel_url=? AND opened_at>=?)
-                    OR EXISTS (SELECT 1 FROM chapter_progress WHERE source_id=? AND novel_url=? AND fraction>0 AND fraction<1)
+                    OR EXISTS (SELECT 1 FROM chapter_progress WHERE source_id=? AND novel_url=? AND fraction>0 AND fraction<1 AND chapter_url NOT GLOB 'absent:*')
                     OR EXISTS (SELECT 1 FROM books b, json_each(b.metadata,'$.portableProgress') p
                         WHERE b.source_id=? AND b.novel_url=? AND json_extract(p.value,'$.fraction')>0
-                        AND json_extract(p.value,'$.fraction')<1)""",
+                        AND json_extract(p.value,'$.fraction')<1 AND p.key NOT GLOB 'absent:*')""",
                 args + at + args + at + args + args,
             ) { true }.isEmpty()
         }

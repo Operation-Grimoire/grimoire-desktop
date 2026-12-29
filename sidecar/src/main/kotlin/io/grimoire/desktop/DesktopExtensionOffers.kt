@@ -45,7 +45,7 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
         sync.model.sessionPackage?.let(installed::add)
         val records = SyncRecords(sql)
         fun suppressed(kind: String) = sql.query(
-            "SELECT id FROM local_extension_dismissals WHERE kind IN (?,?)", listOf(kind, "dismissed:$kind"),
+            "SELECT id FROM local_extension_dismissals WHERE kind=? OR kind LIKE ?", listOf(kind, "dismissed:$kind:%"),
         ) { it.text(0)!! }.toSet()
         val offers = ExtensionSyncReconciler.plan(ExtensionPlatform.DESKTOP, true, access.hideOffers,
             records.repos(), records.sources(), aliases, installed, suppressed("repo"), suppressed("source"),
@@ -98,7 +98,7 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
                 .put("unavailableCount", row.extensions.size - items.size))
         }
         handles = next
-        val dismissed = JdbcSyncSql(db).query("SELECT COUNT(*) FROM local_extension_dismissals WHERE kind LIKE 'dismissed:%'") {
+        val dismissed = JdbcSyncSql(db).query("SELECT COUNT(DISTINCT kind) FROM local_extension_dismissals WHERE kind LIKE 'dismissed:%'") {
             it.long(0)!!
         }.single()
         // The shared planner's showUnavailableNote requires another row. Desktop also shows the note on its own.
@@ -170,7 +170,11 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
             val row = offer.row
             check(plan(sql)?.offers?.rows?.contains(row) == true)
             if (row is ExtensionOfferRow.Review) sql.dismiss("repo", row.repoId)
-            else row.extensions.forEach { sql.dismiss("source", it.sourceId) }
+            else {
+                // A card listing several packages is one dismissal. Each package remains suppressed individually.
+                val group = UUID.randomUUID().toString()
+                row.extensions.forEach { sql.dismiss("source", it.sourceId, group) }
+            }
         }
         sync.changed(true)
     }

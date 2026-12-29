@@ -200,6 +200,73 @@ class SourceEditionTest {
         assertTrue(sync.states().none { it.progress != null })
     }
 
+    private fun backup(book: SavedBook): BackupContents {
+        val file = temp.newFile().toPath()
+        writeBackup(file, listOf(book), emptyList(), emptyList(), "1", 1L)
+        return readBackup(file)
+    }
+
+    @Test fun backupFollowsUniqueMovedTitlesButDoesNotGuessBetweenDuplicateOrCountingTitles() {
+        val library = library()
+        val original = library.store(names("Alpha", "Beta", "Interlude", "Chapter 1"))
+        val contents = backup(original.copy(
+            readChapters = original.chapters.mapTo(HashSet()) { it.url },
+            incognitoRead = setOf("/n/1/1"),
+            resumeChapterUrl = "/n/1/0", lastReadAt = 10L,
+        ))
+        library.store(names("Prologue", "Alpha", "Beta", "Interlude", "Interlude", "Chapter 1"), 2L)
+        library.restoreBackup(contents, 11L)
+        val here = checkNotNull(library.book(key))
+        assertEquals(setOf("/n/1/1", "/n/1/2"), here.readChapters)
+        assertEquals(setOf("/n/1/2"), here.incognitoRead)
+        assertEquals("/n/1/1", here.resumeChapterUrl)
+    }
+
+    @Test fun aBackupReusesAnUnlistedChapterEvenWhenThePositionDiffers() {
+        val library = library()
+        val original = library.store(names("Alpha", "Beta"))
+        val contents = backup(original.copy(readChapters = setOf("/n/1/1")))
+        library.markChapters(listOf(ChapterKey(key, "/n/1/1")), read = true, now = 2L)
+        library.store(names("Alpha"), 3L)
+        assertEquals(0, library.restoreBackup(contents, 4L).marked)
+        val entry = contents.novels.single()
+        val moved = entry.copy(chapters = listOf(entry.chapters.single().copy(url = "/n/1/3")), readChapters = setOf("/n/1/3"))
+        assertEquals(0, library.restoreBackup(contents.copy(novels = listOf(moved)), 5L).marked)
+        assertEquals(1, library.extensionRead { db ->
+            db.query("SELECT 1 FROM source_chapter_identities WHERE listed=0") { 1 }.size
+        })
+        val returned = library.store(names("Alpha") + chapter("Beta", "A completely revised text of this chapter."), 6L)
+        assertEquals(setOf("/n/1/1"), returned.readChapters)
+    }
+
+    @Test fun otherEditionPlacesSurviveRefreshAndDoNotRetimeOrPreventRestartOfTheListedBook() {
+        val library = library()
+        val original = library.store(names("Alpha", "Beta"))
+        val contents = backup(original.copy(
+            lastReadAt = 100L, resumeChapterUrl = "/n/1/0",
+            portableProgress = mapOf("/n/1/0" to PortableChapterProgress(0.4, 1, 0),
+                "/n/1/1" to PortableChapterProgress(0.6, 2, 0, privatePlace = true)),
+        ))
+        val current = library.store(names("Other"), 2L)
+        library.extensionWrite { db ->
+            db.putBook(current.copy(resumeChapterUrl = "/n/1/0", resumeOpenedAt = 10L, lastReadAt = 10L))
+        }
+        library.restoreBackup(contents, 101L)
+        val here = library.rememberSourceBook(key, current.novel)
+        assertEquals(10L, here.resumeOpenedAt)
+        assertEquals(10L, here.lastReadAt)
+        assertEquals("/n/1/0", here.resumeChapterUrl)
+        assertEquals(2, here.portableProgress.size)
+        library.store(names("Other"), 102L)
+        library.markChapters(listOf(ChapterKey(key, "/n/1/0")), read = false, now = 103L)
+        assertNull(library.book(key)!!.resumeChapterUrl)
+        val restored = library.store(names("Alpha", "Beta"), 104L)
+        assertEquals(0.4, restored.portableProgress.getValue("/n/1/0").fraction, 0.001)
+        assertTrue(restored.portableProgress.getValue("/n/1/1").privatePlace)
+        assertEquals(0.6, restored.portableProgress.getValue("/n/1/1").fraction, 0.001)
+        assertNull(library.chapterProgress(ChapterKey(key, "/n/1/1")))
+    }
+
     @Test fun backupRecognizesAnEarlierTitleAtTheSameAddress() {
         val library = library()
         val original = library.store(names("Alpha"))

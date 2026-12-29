@@ -428,7 +428,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             overrides = old?.overrides ?: NovelOverrides(),
             chaptersIncomplete = chaptersIncomplete,
             alerts = old?.alerts ?: NewChapterAlerts(),
-            portableProgress = old?.portableProgress.orEmpty().filterKeys { it in urls },
+            portableProgress = old?.portableProgress.orEmpty().filterKeys { it in urls || isAbsentChapter(it) },
         )
         db.putBook(metadata)
         // A novel from another device shows what was read there as soon as its first list arrives, not a sync later.
@@ -1604,7 +1604,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val known = old?.chapters?.mapTo(HashSet()) { it.url }.orEmpty()
         val chapters = old?.chapters.orEmpty() + entry.chapters.filter { it.url !in known }
         val favorite = entry.favorite || old?.favorite == true
-        val incomingResume = entry.resumeChapterUrl?.takeIf { url ->
+        val incomingResume = if (entry.resumeAbsent) null else entry.resumeChapterUrl?.takeIf { url ->
             chapters.any { it.url == url && !it.locked } && entry.progress[url]?.privatePlace != true
         } ?: readingOrder(chapters).lastOrNull {
             !it.locked && it.url in entry.progress && entry.progress[it.url]?.privatePlace != true &&
@@ -1613,7 +1613,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val localResume = (old?.resumeChapterUrl ?: old?.position?.chapterUrl)?.takeIf { url ->
             chapters.any { it.url == url && !it.locked }
         }
-        val incomingIsNewer = old == null || entry.lastReadAt > old.lastReadAt
+        val incomingIsNewer = !entry.resumeAbsent && (old == null || entry.lastReadAt > old.lastReadAt)
         val resume = if (incomingIsNewer) incomingResume ?: localResume
             else localResume ?: incomingResume
         val progress = old?.portableProgress.orEmpty().toMutableMap()
@@ -1663,7 +1663,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             resumeServiceAt = if (incomingIsNewer) null else old?.resumeServiceAt,
             resumeAdopted = if (incomingIsNewer) false else (old?.resumeAdopted ?: false),
             categoryId = targetCategory,
-            lastReadAt = maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
+            lastReadAt = if (entry.resumeAbsent) old?.lastReadAt ?: 0L else maxOf(entry.lastReadAt, old?.lastReadAt ?: 0L),
             lastUpdated = maxOf(entry.lastUpdated, old?.lastUpdated ?: 0L),
             addedAt = old?.addedAt?.takeIf { it > 0 } ?: if (favorite) now else 0L,
             userRating = entry.userRating ?: old?.userRating,
@@ -2227,7 +2227,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                     // A deliberate restart may have no changed flags or fractions to notify peers.
                     if (key !in captured && includesResume) DesktopLibraryMirror.noteUnreadRestart(sql, ChapterKey(key, resume!!), now)
                     // A completed fraction is effectively zero after marking unread.
-                    db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0",
+                    db.execute("UPDATE chapter_progress SET fraction=0 WHERE source_id=? AND novel_url=? AND fraction<>0 AND chapter_url NOT GLOB 'absent:*'",
                         key.sourceId, key.url)
                     db.query("SELECT state FROM reading_checkpoints WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {
                         decodeReadingCheckpoint(it.getString(1))
@@ -2239,7 +2239,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 db.putBook(if (!resetResume) book else book.copy(
                     resumeChapterUrl = null, resumeOpenedAt = null, resumeAdopted = false, resumeServiceAt = null, position = null,
                     unreadResetAt = if (resume != null) now else book.unreadResetAt,
-                    portableProgress = if (all) emptyMap() else book.portableProgress,
+                    portableProgress = if (all) book.portableProgress.filterKeys(::isAbsentChapter) else book.portableProgress,
                 ))
             }
             // Only the read triggers from this command are redundant. Preserve separate progress and label notes.
