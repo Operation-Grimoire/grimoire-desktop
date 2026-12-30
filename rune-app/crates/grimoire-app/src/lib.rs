@@ -68,14 +68,32 @@ pub struct State {
     alerts: lifecycle::Alerts,
     focused: bool,
     deletion_seq: u64,
+    account_revision: u64,
+    tray: Option<rune::Tray>,
+    tray_locale: Option<&'static str>,
     ids: HashMap<(String, String, Option<String>), i64>,
+}
+
+fn system_language() -> I18n {
+    preferred_language(rune::system_languages())
+}
+
+fn preferred_language(languages: Vec<String>) -> I18n {
+    languages
+        .iter()
+        .find_map(|tag| {
+            let language = I18n::new(tag);
+            let base = tag.split(['-', '_', '.']).next()?;
+            (language.locale() != "en" || base.eq_ignore_ascii_case("en")).then_some(language)
+        })
+        .unwrap_or_default()
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
             install: Default::default(),
-            i18n: I18n::new(&std::env::var("LANG").unwrap_or_default()),
+            i18n: system_language(),
             startup: StartupState::default(),
             route: Route::default(),
             collapsed: false,
@@ -103,6 +121,9 @@ impl Default for State {
             alerts: Default::default(),
             focused: true,
             deletion_seq: 0,
+            account_revision: 0,
+            tray: None,
+            tray_locale: None,
             ids: HashMap::new(),
         }
     }
@@ -161,6 +182,39 @@ impl State {
         if snapshot.generation < self.startup.generation {
             return;
         }
+        if let (Some(old), Some(new)) = (&self.startup.state, &snapshot.state)
+            && (old.account_epoch != new.account_epoch
+                || old.cloud.as_ref().and_then(|c| c.email.as_ref())
+                    != new.cloud.as_ref().and_then(|c| c.email.as_ref()))
+        {
+            self.account_revision += 1;
+            self.deletion_seq += 1;
+            self.reader.stop();
+            self.reader = Default::default();
+            self.search = Default::default();
+            self.nu_query = Default::default();
+            self.nu_filter = Default::default();
+            self.nu_link = Default::default();
+            self.library.reset_account();
+            self.browse.reset_account();
+            self.history = Default::default();
+            self.extensions = Default::default();
+            self.updates = Default::default();
+            self.downloads = Default::default();
+            self.migrate = Default::default();
+            self.book_detail = Default::default();
+            self.modals = Default::default();
+            self.settings.reset_requests();
+            self.settings.search = Default::default();
+            self.failure = None;
+            self.error = false;
+            self.alerts = Default::default();
+            self.ids.clear();
+            if self.browser_active {
+                grimoire_platform::source_browser::cancel_visit();
+            }
+            self.browser_active = false;
+        }
         if snapshot.generation != self.startup.generation
             || snapshot.cover_base_url != self.startup.cover_base_url
         {
@@ -171,6 +225,7 @@ impl State {
             self.reader = Default::default();
             self.browser_active = false;
             self.library.reset_session();
+            self.modals.interrupt_update();
             self.updates.reset_covers();
             self.book_detail.covers = Default::default();
             self.settings.reset_requests();
@@ -234,10 +289,11 @@ impl State {
         };
         let handle = engine.handle.clone();
         let generation = self.startup.generation;
+        let account = self.account_revision;
         engine.runtime.spawn(async move {
             let result = work.await;
             handle.update(move |s, _| {
-                if s.startup.generation == generation {
+                if s.startup.generation == generation && s.account_revision == account {
                     apply(s, result);
                 }
             });
@@ -333,29 +389,42 @@ impl State {
             engine.runtime.spawn_blocking(move || manager.restart());
         }
     }
+    fn blocking_layer(&self) -> bool {
+        self.browser_active
+            || self.migrate.open
+            || self.modals.dialog.is_some()
+            || match self.route {
+                Route::BookDetail(_) => self.book_detail.blocking(),
+                Route::Library => self.library.modal_open(),
+                Route::Reader { .. } => self.reader.blocking(),
+                Route::Extensions => self.extensions.blocking(),
+                Route::Browse => self.browse.blocking(),
+                Route::History => self.history.confirm,
+                Route::Updates => self.updates.clear,
+                Route::Downloads => self.downloads.confirming(),
+                _ => false,
+            }
+            || self.startup.state.as_ref().is_some_and(|m| {
+                m.quick_view.is_some()
+                    || m.source_settings.is_some()
+                    || m.pending_repository.is_some()
+                    || m.book_import_preview.is_some()
+                    || m.backup_preview.is_some()
+            })
+    }
+
     #[cfg(any(target_os = "macos", test))]
     fn menu_enabled(&self, id: &str) -> bool {
         if id == "app.quit" {
             return true;
         }
-        if !self.focused
-            || self.browser_active
-            || self.migrate.open
-            || self.modals.dialog.is_some()
-            || self.book_detail.dialog().is_some()
-            || self.library.modal_open()
-        {
+        if !self.focused || self.blocking_layer() {
             return false;
         }
         let Some(model) = &self.startup.state else {
             return false;
         };
-        if self.startup.startup_phase != StartupPhase::Running
-            || model.busy
-            || model.quick_view.is_some()
-            || model.source_settings.is_some()
-            || model.pending_repository.is_some()
-        {
+        if self.startup.startup_phase != StartupPhase::Running || model.busy {
             return false;
         }
         match id {
@@ -408,7 +477,79 @@ impl State {
         self.send(cmd);
     }
 
+    fn sync_tray(&mut self) {
+        use rune::{Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
+        let Some(engine) = &self.engine else { return };
+        let locale = self
+            .settings
+            .prefs
+            .close_to_tray
+            .then_some(self.i18n.locale());
+        if self.tray_locale == locale {
+            return;
+        }
+        self.tray = None;
+        self.tray_locale = locale;
+        if locale.is_none() {
+            return;
+        }
+        let Ok((w, h, rgba)) = rune::raster_rgba_contain(
+            include_bytes!("../../../../src-tauri/icons/32x32.png"),
+            32,
+            32,
+            rune::ImageLimits::new(),
+        ) else {
+            return;
+        };
+        let action = |id: &str, key: &str| TrayItem::Action {
+            id: id.into(),
+            label: self.i18n.t(key),
+            enabled: true,
+        };
+        let spec = TraySpec::new("grimoire", "Grimoire", TrayIcon::rgba(w, h, rgba)).menu(vec![
+            action("open", "common.appName"),
+            action("update", "libraryUpdate.checkSources"),
+            action("quit", "tray.quit"),
+        ]);
+        let handle = engine.handle.clone();
+        self.tray = Tray::new(spec, move |event| match event {
+            TrayEvent::Menu(id) if id == "quit" => handle.quit(),
+            TrayEvent::Menu(id) if id == "update" => handle.update(|s, _| {
+                if s.startup
+                    .state
+                    .as_ref()
+                    .is_some_and(|m| !m.offline && !m.busy && m.library_update.is_none())
+                {
+                    s.send(Command::UpdateLibrary { category_id: None });
+                }
+            }),
+            TrayEvent::Activate { .. } | TrayEvent::Menu(_) | TrayEvent::HostChanged(false) => {
+                handle.open()
+            }
+            _ => {}
+        })
+        .ok();
+    }
+
+    fn close_request(&mut self, _: &mut rune::Tx) -> rune::CloseResponse {
+        if self.settings.prefs.close_to_tray
+            && self.tray.as_ref().and_then(|t| t.host_shown()) == Some(true)
+            && self.install.lock().is_ok_and(|i| i.is_none())
+        {
+            views::reader::flush(self);
+            if let Some(engine) = &self.engine {
+                if let Ok(rpc) = engine.manager.rpc() {
+                    let _ = rpc.notify("windowClosing");
+                }
+                engine.handle.hide();
+                return rune::CloseResponse::Defer;
+            }
+        }
+        rune::CloseResponse::Close
+    }
+
     fn stop(&mut self, _: &mut rune::Tx) {
+        self.tray = None;
         views::reader::flush(self);
         self.reader.stop();
         if self.browser_active {
@@ -506,6 +647,7 @@ pub fn desktop() -> App<State> {
     })
     .titlebar(Titlebar::new(TITLEBAR).own_frame(true))
     .on_open_url(views::extensions::open_url)
+    .on_close_request(State::close_request)
     .on_close(State::stop)
     .on_quit(State::stop);
     let app = lifecycle::observe(app);
@@ -547,6 +689,16 @@ impl State {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn unavailable_tray_allows_close_and_system_locale_uses_first_supported_language() {
+        let mut rt = desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        rt.update(|s, tx| {
+            s.settings.prefs.close_to_tray = true;
+            assert!(matches!(s.close_request(tx), rune::CloseResponse::Close));
+        });
+        assert!(preferred_language(vec!["zz".into(), "ar-SA".into(), "de".into()]).is_rtl());
+    }
 
     #[test]
     fn wrong_pin_is_localized_for_direct_and_coalesced_failures() {

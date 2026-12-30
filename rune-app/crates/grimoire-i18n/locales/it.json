@@ -1563,5 +1563,11 @@
   "settings.updateCategories": "Categorie da aggiornare",
   "settings.systemProxy": "Usa proxy di sistema",
   "settings.timeout": "Timeout di rete",
-  "settings.doh": "DNS su HTTPS (Cloudflare)"
+  "settings.doh": "DNS su HTTPS (Cloudflare)",
+  "reader.nextPage": "Pagina successiva",
+  "reader.previousPage": "Pagina precedente",
+  "share.copyText": "Copia testo",
+  "tray.quit": "Esci",
+  "backup.keepFiles": "I file importati sono esclusi. Conserva gli originali e importali prima del ripristino per recuperare i progressi di lettura.",
+  "backup.createdCounts": "Pronti per il ripristino: {books}. Richiedono i file originali: {imports}."
 }

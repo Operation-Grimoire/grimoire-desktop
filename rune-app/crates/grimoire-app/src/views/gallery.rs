@@ -102,6 +102,92 @@ fn integrated_gallery() {
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
     let scenes: &[Scene] = &[
+        ("polish-card-de", false, 960, |s| {
+            book_detail::audit_scene(s, "de", "share")
+        }),
+        ("polish-card-ar", true, 960, |s| {
+            book_detail::audit_scene(s, "ar", "share")
+        }),
+        ("polish-cover-ar", true, 960, |s| {
+            book_detail::audit_scene(s, "ar", "cover")
+        }),
+        ("polish-edit-en", false, 960, |s| {
+            book_detail::audit_scene(s, "en", "edit")
+        }),
+        ("polish-jump-de", false, 960, |s| {
+            book_detail::audit_scene(s, "de", "jump")
+        }),
+        ("polish-rating-ar", true, 960, |s| {
+            book_detail::audit_scene(s, "ar", "rating")
+        }),
+        ("polish-latin-ar", false, 1280, |s| {
+            book_detail::audit_scene(s, "ar", "book")
+        }),
+        ("polish-drawer-ar", true, 960, |s| {
+            browse::filter_scene(s, "ar")
+        }),
+        ("polish-drawer-de", false, 960, |s| {
+            browse::filter_scene(s, "de")
+        }),
+        ("polish-palettes-de", false, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::Appearance, "de")
+        }),
+        ("polish-tray-ar", true, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::Library, "ar")
+        }),
+        ("polish-backup-de", false, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::Backup, "de");
+            let m = std::sync::Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.backup_notice = Some("Backed up 0 novels".into());
+            m.backup_mergeable = Some(0);
+            m.backup_imports = Some(2);
+        }),
+        ("polish-update-en", false, 960, |s| {
+            settings::hardening_scene(s, SettingsTab::About, "en");
+            s.modals.dialog = Some(modals::Dialog::Updates(settings::UpdateCheck::Failed));
+        }),
+        ("polish-import-de", false, 960, |s| {
+            library::grid_scene(s);
+            s.i18n.set_locale("de");
+            let m = std::sync::Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.book_import_preview = Some(grimoire_core::BookImportPreview {
+                title: "Treasure Island".into(),
+                author: Some("Robert Louis Stevenson".into()),
+                in_library: true,
+                chapter_count: 34,
+            });
+            modals::receive(s);
+        }),
+        ("polish-grid-forest", false, 960, |s| {
+            library::grid_scene(s);
+            std::sync::Arc::make_mut(s.startup.state.as_mut().unwrap())
+                .appearance
+                .color_theme = grimoire_core::ColorTheme::Forest;
+        }),
+        ("polish-grid-dark", true, 960, library::grid_scene),
+        ("polish-reader-hidden", false, 960, |s| {
+            reader::scene(s, false);
+            s.reader.model.chrome_visible = false;
+            s.reader.model.set_speech(None);
+        }),
+        ("polish-picker-ar", true, 960, |s| {
+            reader::picker_scene(s, true)
+        }),
+        ("polish-reader-paged", true, 960, |s| {
+            reader::scene(s, false);
+            s.reader.model.settings.mode = grimoire_reader::ReadingMode::Paginated;
+        }),
+        ("polish-activity-ar", true, 960, |s| {
+            *s = updates::tests::scene(updates::tests::sample(true), "ar")
+        }),
+        ("polish-history-ar", false, 1280, |s| {
+            *s = updates::tests::scene(history::tests::sample(), "ar")
+        }),
+        ("polish-extensions-ar", false, 1280, |s| {
+            extensions::scene(s, false);
+            s.i18n.set_locale("ar");
+        }),
+        ("polish-sources-ar", true, 960, |s| browse::scene(s, "ar")),
         ("polish-find-en-light", false, 1280, |s| {
             reader::scene(s, false);
             s.reader
@@ -278,6 +364,7 @@ fn integrated_gallery() {
             book_detail::scene_migrate_recovery,
         ),
     ];
+    let mut warnings = Vec::new();
     for &(name, dark, w, scene) in scenes {
         let root = if name.starts_with("polish-") {
             std::env::temp_dir().join("rune-polish-batch1-shots")
@@ -322,7 +409,9 @@ fn integrated_gallery() {
         assert_eq!(&data[16..20], &w.to_be_bytes());
         let tree: serde_json::Value = serde_json::from_slice(&fs::read(tree).unwrap()).unwrap();
         assert_eq!(tree["dark_system"], dark);
-        assert_eq!(tree["warnings"], serde_json::json!([]), "{name}");
+        if tree["warnings"] != serde_json::json!([]) {
+            warnings.push((name, tree["warnings"].clone()));
+        }
         let nodes = tree["elements"].as_array().unwrap();
         assert!(nodes.len() > 10, "{name}");
         match name {
@@ -334,6 +423,24 @@ fn integrated_gallery() {
                         .any(|n| n["key"] == "find-status" && n["text"] == count),
                     "{name}"
                 );
+            }
+            "polish-card-ar" | "polish-card-de" => {
+                for key in [
+                    "bd-share-card",
+                    "share.readingProgress",
+                    "bd-share-copy",
+                    "bd-share-save",
+                    "bd-share-image",
+                ] {
+                    assert!(nodes.iter().any(|n| n["key"] == key), "{name} {key}");
+                }
+            }
+            "polish-jump-de" => assert!(nodes.iter().any(|n| n["key"] == "bd-jump-input")),
+            "polish-cover-ar" => {
+                let rect = |key: &str| &nodes.iter().find(|n| n["key"] == key).unwrap()["rect"];
+                let bottom =
+                    |r: &serde_json::Value| r[1].as_f64().unwrap() + r[3].as_f64().unwrap();
+                assert!(bottom(rect("bd-lightbox-image")) < bottom(rect("bd-lightbox-dialog")));
             }
             "polish-pin" => assert!(
                 nodes
@@ -483,4 +590,5 @@ fn integrated_gallery() {
             assert!(nodes.iter().any(|n| n["text"] == "Read aloud"));
         }
     }
+    assert!(warnings.is_empty(), "{warnings:?}");
 }

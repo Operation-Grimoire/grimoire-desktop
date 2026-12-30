@@ -1496,5 +1496,11 @@
   "settings.updateCategories": "书库更新分类",
   "settings.systemProxy": "使用系统代理",
   "settings.timeout": "网络超时",
-  "settings.doh": "通过 HTTPS 查询 DNS（Cloudflare）"
+  "settings.doh": "通过 HTTPS 查询 DNS（Cloudflare）",
+  "reader.nextPage": "下一页",
+  "reader.previousPage": "上一页",
+  "share.copyText": "复制文本",
+  "tray.quit": "退出",
+  "backup.keepFiles": "备份不包含导入的文件。请保留原文件并在还原前导入，以恢复阅读进度。",
+  "backup.createdCounts": "可直接还原：{books} 本。需要原文件：{imports} 本。"
 }

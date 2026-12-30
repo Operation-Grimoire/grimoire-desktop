@@ -539,4 +539,30 @@ class BackupTest {
             }
         }
     }
+
+    @Test fun backupCountsOnlyBooksRestorableWithoutOriginalFiles() = runBlocking {
+        val dir = temp.newFolder().toPath()
+        for (mixed in listOf(false, true)) {
+            val lib = LocalLibrary(dir.resolve("lib-$mixed"))
+            val local = key.copy(sourceId = ANDROID_LOCAL_SOURCE_ID)
+            lib.remember(local, novel(), chapters(2))
+            lib.favorite(local, true)
+            if (mixed) {
+                lib.remember(key, novel(), chapters(2))
+                lib.favorite(key, true)
+            }
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                val out = dir.resolve("out-$mixed.json.gz")
+                model.createBackup(out)
+                val state = withTimeout(5_000) { model.state.first { !it.busy } }
+                assertNull(state.error)
+                assertEquals(if (mixed) 1 else 0, state.backupMergeable)
+                assertEquals(1, state.backupImports)
+                assertEquals(if (mixed) 2 else 1, readBackup(out).novels.size)
+            } finally {
+                model.close()
+            }
+        }
+    }
 }

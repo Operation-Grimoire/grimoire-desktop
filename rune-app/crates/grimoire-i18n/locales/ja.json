@@ -1496,5 +1496,11 @@
   "settings.updateCategories": "ライブラリ更新の対象カテゴリ",
   "settings.systemProxy": "システムプロキシを使用",
   "settings.timeout": "ネットワークタイムアウト",
-  "settings.doh": "HTTPS 経由の DNS（Cloudflare）"
+  "settings.doh": "HTTPS 経由の DNS（Cloudflare）",
+  "reader.nextPage": "次のページ",
+  "reader.previousPage": "前のページ",
+  "share.copyText": "テキストをコピー",
+  "tray.quit": "終了",
+  "backup.keepFiles": "取り込んだファイルはバックアップされません。読書の進捗を復元するには、元のファイルを保管し、復元前に取り込んでください。",
+  "backup.createdCounts": "復元可能：{books}冊。元のファイルが必要：{imports}冊。"
 }

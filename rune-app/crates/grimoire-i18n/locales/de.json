@@ -1541,5 +1541,11 @@
   "settings.updateCategories": "Kategorien für Bibliotheksupdates",
   "settings.systemProxy": "Systemproxy verwenden",
   "settings.timeout": "Netzwerkzeitlimit",
-  "settings.doh": "DNS über HTTPS (Cloudflare)"
+  "settings.doh": "DNS über HTTPS (Cloudflare)",
+  "reader.nextPage": "Nächste Seite",
+  "reader.previousPage": "Vorherige Seite",
+  "share.copyText": "Text kopieren",
+  "tray.quit": "Beenden",
+  "backup.keepFiles": "Importierte Dateien fehlen in der Sicherung. Bewahre die Originale auf und importiere sie vor der Wiederherstellung, um den Lesefortschritt zu erhalten.",
+  "backup.createdCounts": "Wiederherstellbar: {books}. Originaldateien erforderlich: {imports}."
 }

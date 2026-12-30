@@ -1541,5 +1541,11 @@
   "settings.updateCategories": "लाइब्रेरी अपडेट की श्रेणियाँ",
   "settings.systemProxy": "सिस्टम प्रॉक्सी का उपयोग करें",
   "settings.timeout": "नेटवर्क टाइमआउट",
-  "settings.doh": "HTTPS पर DNS (Cloudflare)"
+  "settings.doh": "HTTPS पर DNS (Cloudflare)",
+  "reader.nextPage": "अगला पृष्ठ",
+  "reader.previousPage": "पिछला पृष्ठ",
+  "share.copyText": "टेक्स्ट कॉपी करें",
+  "tray.quit": "बंद करें",
+  "backup.keepFiles": "बैकअप में आयातित फ़ाइलें शामिल नहीं हैं। पढ़ने की प्रगति वापस पाने के लिए मूल फ़ाइलें रखें और बहाली से पहले आयात करें।",
+  "backup.createdCounts": "बहाली के लिए तैयार: {books}। मूल फ़ाइलें चाहिए: {imports}।"
 }

@@ -214,7 +214,18 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             }),
             colors: c,
             i18n: i,
-            route: s.route,
+            route: if matches!(s.route, Route::BookDetail(_)) {
+                match model.book_origin {
+                    grimoire_core::ViewName::Browse => Route::Browse,
+                    grimoire_core::ViewName::History => Route::History,
+                    grimoire_core::ViewName::Updates => Route::Updates,
+                    grimoire_core::ViewName::Downloads => Route::Downloads,
+                    grimoire_core::ViewName::NovelUpdates => Route::NovelUpdates,
+                    _ => Route::Library,
+                }
+            } else {
+                s.route
+            },
             collapsed: s.collapsed,
             incognito: !model.history_recording,
             offline: model.offline,

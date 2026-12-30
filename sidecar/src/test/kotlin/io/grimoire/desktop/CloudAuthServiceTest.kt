@@ -362,7 +362,11 @@ class CloudAuthServiceTest {
         val library = LocalLibrary(temp.newFolder().toPath())
         val model = desktopReaderModel(library, "1.6.0", online)
         try {
+            model.unlockHiddenShelves("1357", create = true)
+            withTimeout(5_000) { model.state.first { !it.busy && it.hiddenShelvesUnlocked } }
             CloudAccountRpc(auth, DesktopSync(auth, library, model, online, "test")).dispatch("signOutCloud", JSONObject())
+            assertFalse(model.state.value.hiddenShelvesUnlocked)
+            assertTrue(model.state.value.accountEpoch > 0)
         } finally {
             model.close()
         }

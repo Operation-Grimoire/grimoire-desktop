@@ -1171,6 +1171,9 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     } ?: JSONObject.NULL)
     .put("extensionNotice", extensionNotice ?: JSONObject.NULL)
     .put("localExtension", localExtension ?: JSONObject.NULL)
+    .put("accountEpoch", accountEpoch)
+    .put("backupMergeable", backupMergeable)
+    .put("backupImports", backupImports)
     .put("backupNotice", backupNotice ?: JSONObject.NULL)
     .put("backupPreview", backupPreview?.let { preview ->
         JSONObject().put("fileName", preview.fileName).put("novels", preview.novels)

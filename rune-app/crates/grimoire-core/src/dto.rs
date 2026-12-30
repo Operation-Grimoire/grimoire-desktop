@@ -1034,6 +1034,10 @@ pub struct ReaderState {
     pub global_search: GlobalSearch,
     pub extension_notice: Option<String>,
     pub local_extension: Option<String>,
+    #[serde(default)]
+    pub account_epoch: u64,
+    pub backup_mergeable: Option<i64>,
+    pub backup_imports: Option<i64>,
     pub backup_notice: Option<String>,
     pub backup_preview: Option<BackupPreview>,
     pub book_import_preview: Option<BookImportPreview>,
@@ -1368,6 +1372,7 @@ pub struct DesktopPreferences {
     pub cloud_intro_seen: bool,
     pub content_languages: Vec<String>,
     pub show_novel_updates: bool,
+    pub close_to_tray: bool,
     pub pure_black: bool,
     pub reader_width: Option<String>,
     pub margins: Option<i64>,

@@ -58,6 +58,11 @@ impl Theme {
         kit.c.text_faint = colors.text_muted;
         kit.c.text_weak = colors.text_secondary;
         kit.c.border_weak = colors.border_strong;
+        kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
+            spread: 1.,
+            color: colors.text_secondary,
+            ..Default::default()
+        }]);
         Self { colors, kit }
     }
 }

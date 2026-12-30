@@ -1496,5 +1496,11 @@
   "settings.updateCategories": "Danh mục cập nhật thư viện",
   "settings.systemProxy": "Dùng proxy hệ thống",
   "settings.timeout": "Thời gian chờ mạng",
-  "settings.doh": "DNS qua HTTPS (Cloudflare)"
+  "settings.doh": "DNS qua HTTPS (Cloudflare)",
+  "reader.nextPage": "Trang sau",
+  "reader.previousPage": "Trang trước",
+  "share.copyText": "Sao chép văn bản",
+  "tray.quit": "Thoát",
+  "backup.keepFiles": "Bản sao lưu không chứa tệp đã nhập. Hãy giữ và nhập tệp gốc trước khi khôi phục để lấy lại tiến độ đọc.",
+  "backup.createdCounts": "Có thể khôi phục: {books}. Cần tệp gốc: {imports}."
 }

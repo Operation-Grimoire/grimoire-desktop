@@ -1496,5 +1496,11 @@
   "settings.updateCategories": "หมวดหมู่สำหรับอัปเดตคลัง",
   "settings.systemProxy": "ใช้พร็อกซีของระบบ",
   "settings.timeout": "เวลารอเครือข่าย",
-  "settings.doh": "DNS ผ่าน HTTPS (Cloudflare)"
+  "settings.doh": "DNS ผ่าน HTTPS (Cloudflare)",
+  "reader.nextPage": "หน้าถัดไป",
+  "reader.previousPage": "หน้าก่อนหน้า",
+  "share.copyText": "คัดลอกข้อความ",
+  "tray.quit": "ออก",
+  "backup.keepFiles": "ข้อมูลสำรองไม่รวมไฟล์ที่นำเข้า เก็บไฟล์ต้นฉบับและนำเข้าก่อนกู้คืนเพื่อเรียกคืนความคืบหน้าการอ่าน",
+  "backup.createdCounts": "พร้อมกู้คืน {books} เล่ม ต้องใช้ไฟล์ต้นฉบับ {imports} เล่ม"
 }

@@ -107,7 +107,10 @@ internal class CloudAccountRpc(
             "cancelCloudSignIn" -> auth?.cancel()
             // The account forgets this computer too, if the service answers within a few seconds:
             // the next sign-in registers it again under a new id.
-            "signOutCloud" -> if (auth == null || auth.current() != null) sync.signOutCleanup() else auth.forget()
+            "signOutCloud" -> if (auth == null || auth.current() != null) sync.signOutCleanup() else {
+                sync.relockAccount()
+                auth.forget()
+            }
             "syncCloudNow" -> sync.syncNow()
             "resolveCloudAccountSwitch" -> {
                 val question = sync.status.value as? SyncStatus.ChoiceRequired ?: return

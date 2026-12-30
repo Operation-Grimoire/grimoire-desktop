@@ -113,6 +113,13 @@ pub(crate) fn receive(s: &mut State) {
             prefs,
             ..Default::default()
         };
+        if s.engine.is_some() {
+            #[cfg(windows)]
+            grimoire_platform::updater::clean_installers(&dir);
+            if grimoire_platform::updater::take_failure(&dir) {
+                s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Failed));
+            }
+        }
         if !dir.join("desktop-preferences.json").exists()
             && s.engine.is_some()
             && std::env::var_os("GRIMOIRE_DATA_DIR").is_none()
@@ -143,6 +150,7 @@ pub(crate) fn receive(s: &mut State) {
             &s.settings.prefs,
         )));
     }
+    s.sync_tray();
     let channel = channel(s);
     if s.engine.is_some()
         && !s.settings.importing_updates
@@ -218,6 +226,7 @@ pub(super) fn save(s: &mut State, change: impl FnOnce(&mut DesktopPreferences)) 
     let network = network_options(&s.settings.prefs);
     let reader = reader_options(&s.settings.prefs);
     change(&mut s.settings.prefs);
+    s.sync_tray();
     if network != network_options(&s.settings.prefs) {
         s.send(Command::SetNetworkSettings(network_options(
             &s.settings.prefs,
@@ -1114,6 +1123,24 @@ pub(super) fn languages(s: &State, c: &Colors, content: bool) -> El {
             |s| save(s, |p| p.content_languages.clear()),
         ));
     }
+    if !content {
+        let lang = crate::system_language();
+        let label = LANGUAGES
+            .iter()
+            .find(|(code, _)| *code == lang.locale())
+            .map_or("English", |(_, name)| *name);
+        list = list.child(choice(
+            c,
+            "language-system",
+            i.t_args("language.systemDefaultNamed", &[("name", label)]),
+            s.settings.prefs.language.is_none(),
+            |s| {
+                s.i18n = crate::system_language();
+                s.settings.languages_open = false;
+                save(s, |p| p.language = None);
+            },
+        ));
+    }
     for (code, name) in LANGUAGES {
         let on = if content {
             s.settings
@@ -1122,7 +1149,7 @@ pub(super) fn languages(s: &State, c: &Colors, content: bool) -> El {
                 .iter()
                 .any(|v| v.trim().eq_ignore_ascii_case(code))
         } else {
-            i.locale() == code
+            s.settings.prefs.language.as_deref() == Some(code)
         };
         list = list.child(choice(c, code, name.into(), on, move |s| {
             if content {
@@ -1219,7 +1246,8 @@ fn appearance(r: &mut Rows, s: &State, m: &ReaderState, onboarding: bool) {
         grid = grid.child(
             col()
                 .key(key)
-                .w(92.)
+                .min_w(96.)
+                .px(12.)
                 .py(12.)
                 .items_center()
                 .gap(9.)
@@ -1828,15 +1856,31 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             .gap(14.)
             .py(12.)
             .child(
-                text(i.t("backup.description"))
-                    .font(BODY)
-                    .color(c.text_secondary)
-                    .wrap(),
+                text(format!(
+                    "{} {}",
+                    i.t("backup.description"),
+                    i.t("backup.keepFiles")
+                ))
+                .font(BODY)
+                .color(c.text_secondary)
+                .wrap(),
             )
             .child(buttons),
     );
     if let Some(notice) = &m.backup_notice {
-        let n = i.t(backup_status(notice));
+        let n = if notice.starts_with("Backed up ")
+            && let (Some(books), Some(imports)) = (m.backup_mergeable, m.backup_imports)
+        {
+            i.t_args(
+                "backup.createdCounts",
+                &[
+                    ("books", &books.to_string()),
+                    ("imports", &imports.to_string()),
+                ],
+            )
+        } else {
+            i.t(backup_status(notice))
+        };
         r.add(
             "notice",
             &n,
@@ -2563,7 +2607,7 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
 pub(crate) enum UpdateCheck {
     Checking(&'static str),
     Current(&'static str),
-    Available(String),
+    Available(String, bool),
     Downloading(u64),
     Failed,
 }
@@ -2637,11 +2681,11 @@ pub(crate) fn show_offer(s: &mut State) {
     if let Some(offer) = &s.settings.offer {
         s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Available(
             offer.version().to_string(),
+            grimoire_platform::updater::can_install(),
         )));
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn manual_check(s: &mut State) {
     check_updates(s, channel(s), true);
 }
@@ -2677,16 +2721,6 @@ fn check_updates(s: &mut State, name: &'static str, manual: bool) {
     });
 }
 
-pub(super) fn can_install() -> bool {
-    cfg!(windows)
-        || (cfg!(target_os = "macos")
-            && std::env::current_exe().is_ok_and(|p| {
-                p.ancestors()
-                    .any(|a| a.extension().is_some_and(|x| x == "app"))
-            }))
-        || (cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some())
-}
-
 impl Settings {
     pub(super) fn cancel_download(&mut self) {
         if let Some(transfer) = self.transfer.take() {
@@ -2707,7 +2741,8 @@ fn download_active(s: &State, generation: u64, id: u64) -> bool {
 }
 
 pub(super) fn download(s: &mut State) {
-    if !can_install() || s.browser_active {
+    if !grimoire_platform::updater::can_install() || s.browser_active {
+        s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Failed));
         return;
     }
     // Keep the offer available on failure or cancellation. A retry gets its
@@ -2729,7 +2764,7 @@ pub(super) fn download(s: &mut State) {
                 return;
             }
             match result {
-                Ok(file) if !s.browser_active => {
+                Ok(file) if !s.browser_active && grimoire_platform::updater::can_install() => {
                     *s.install.lock().unwrap() = Some(file);
                     tx.quit();
                 }
@@ -2750,7 +2785,22 @@ fn populate(r: &mut Rows, tab: Tab, s: &State, m: &ReaderState) {
         Tab::Appearance => appearance(r, s, m, false),
         Tab::Reader => reader(r, m, p),
         Tab::ReadAloud => read_aloud(r, &s.settings),
-        Tab::Library => library(r, m),
+        Tab::Library => {
+            library(r, m);
+            let unavailable = p.close_to_tray
+                && (s.tray.is_none()
+                    || s.tray.as_ref().and_then(|t| t.host_shown()) == Some(false));
+            r.switch(
+                "settings.tray",
+                if unavailable {
+                    "settings.trayUnavailable"
+                } else {
+                    "settings.trayHint"
+                },
+                p.close_to_tray,
+                |s| save(s, |p| p.close_to_tray = !p.close_to_tray),
+            );
+        }
         Tab::Backup => backup(r, m),
         Tab::Privacy => privacy(r, m, s),
         Tab::Github => github_view(r, &s.settings.github, m.offline),

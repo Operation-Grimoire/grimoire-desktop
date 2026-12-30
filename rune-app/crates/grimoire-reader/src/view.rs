@@ -67,6 +67,14 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
     if m.chrome_visible {
         root = root.child(bottom_bar(m, lens, &theme));
         root = root.child(top_bar(m, lens, &theme, vw));
+    } else {
+        root = root.on_press(move |s: &mut S, tx: &mut Tx| {
+            if tx.text_selection().is_none() && tx.virtual_document_selection().is_none() {
+                (lens.get_mut)(s).chrome_visible = true;
+            }
+        }).child(bar_button("show-controls", "☰", &theme, false,
+            move |s: &mut S, _| (lens.get_mut)(s).chrome_visible = true)
+            .label(m.strings.toggle_controls.clone()).absolute(8.,8.));
     }
     if m.settings_open {
         let backdrop = el()
@@ -97,6 +105,7 @@ pub fn handle_key(m: &mut ReaderModel, k: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Escape => {
             if find_open {
                 m.close_find();
+                tx.focus(if m.chrome_visible {"find"}else{"reader"},true);
                 return true;
             }
             if m.settings_open {
@@ -116,7 +125,23 @@ pub fn handle_key(m: &mut ReaderModel, k: &KeyEvent, tx: &mut Tx) -> bool {
             }
             true
         }
-        _ if find_open => false,
+        _ if find_open || k.mods.alt || k.mods.cmd || k.mods.ctrl || k.mods.logo => false,
+        Key::Text(t) if t.eq_ignore_ascii_case("m") => {
+            m.chrome_visible = !m.chrome_visible;
+            m.settings_open = false;
+            true
+        }
+        _ if m.settings_open => false,
+        Key::Text(t) if matches!(t.as_str(),"j"|"k") && m.settings.mode == ReadingMode::Continuous => {
+            m.scroll_step(t=="j", tx);
+            true
+        }
+        Key::Left | Key::Right if m.settings.mode == ReadingMode::Continuous => {
+            let next = (k.key==Key::Right) != m.is_rtl();
+            if next && m.info.has_next {m.push_event(ReaderEvent::NextChapter);}
+            if !next && m.info.has_previous {m.push_event(ReaderEvent::PreviousChapter);}
+            true
+        }
         _ if m.settings.mode == ReadingMode::Paginated => {
             let rtl = m.is_rtl();
             match &k.key {
@@ -678,6 +703,8 @@ fn paginated<S: 'static>(
     let zone_w = ((vw - col_w) / 2.0).max(56.0);
     let zone = |key: &'static str, next: bool| {
         el().key(key)
+            .role("button")
+            .label(if next {m.strings.next_page.clone()} else {m.strings.prev_page.clone()})
             .absolute(if key == "zone-left" { 0.0 } else { vw - zone_w }, 0.0)
             .w(zone_w)
             .h_full()
@@ -819,7 +846,10 @@ fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw
     if !compact {
         bar = bar.child(find).child(listen).child(picker);
     }
-    bar = mirror(bar.child(settings), m.strings.rtl);
+    let mark = bar_button("mark-read", if m.info.read { "✓" } else { "○" }, t, m.info.read,
+        move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::ToggleRead))
+        .label(if m.info.read {m.strings.mark_unread.clone()} else {m.strings.mark_read.clone()});
+    bar = mirror(bar.child(mark).child(settings), m.strings.rtl);
     col()
         .key("top-bar-wrap")
         .absolute(0.0, 0.0)
@@ -1268,7 +1298,8 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
             drawer_row(&m.strings.direction, t, dir),
             drawer_row(&m.strings.reading_mode, t, mode),
             drawer_row(&m.strings.reader_theme, t, themes),
-            drawer_row(&m.strings.color_palette, t, palettes),
+            drawer_row(&m.strings.color_palette, t, palettes)
+                .children(m.reader_theme.is_some().then(||text(m.strings.theme_hint.clone()).font(UI_SMALL).color(t.muted).wrap())),
             speech,
         ]))
 }

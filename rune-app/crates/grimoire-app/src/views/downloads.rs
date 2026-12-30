@@ -62,6 +62,9 @@ fn count(b: &NovelDownloads, state: Status) -> i64 {
 }
 
 impl Downloads {
+    pub(crate) fn confirming(&self) -> bool {
+        self.confirm.is_some()
+    }
     pub(crate) fn receive(&mut self, m: &ReaderState) {
         if m.view != ViewName::Downloads {
             self.menu = false;

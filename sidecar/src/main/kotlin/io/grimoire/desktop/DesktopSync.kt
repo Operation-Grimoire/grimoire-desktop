@@ -167,6 +167,7 @@ internal class DesktopSync(
         launch {
             var previous = accounts.session.value
             accounts.session.collect { next ->
+                if (previous?.accountId != next?.accountId) model.accountChanged()
                 if (previous !== next) books.reset()
                 previous = next
             }
@@ -288,7 +289,10 @@ internal class DesktopSync(
      *
      * With [unregisterBestEffort] the account forgets this computer, if the service can be reached.
      */
+    fun relockAccount() = model.accountChanged()
+
     suspend fun signOutCleanup(unregisterBestEffort: Boolean = true) = scheduler.paused {
+        relockAccount()
         books.reset()
         val session = accounts.current()
         if (session != null && unregisterBestEffort && networkEnabled.get()) client(session) { unregister() }
@@ -309,6 +313,7 @@ internal class DesktopSync(
         val accountId = accounts.current()?.accountId
         val open = accountId?.let { id -> database.transaction { LibraryAccount(it).switchTo(id) } }
         if (open != switch) return@paused
+        relockAccount()
         books.reset()
         when (choice) {
             AccountSwitchChoice.REPLACE_LOCAL_LIBRARY -> replaceLocalLibrary(open.accountId)
@@ -359,6 +364,7 @@ internal class DesktopSync(
 
     /** Forgets the sync state and then the session, so that nothing syncs in between. Call it with sync stopped. */
     private suspend fun leave(session: SyncSession) {
+        relockAccount()
         books.reset()
         try {
             database.leaveAccount(session.accountId)

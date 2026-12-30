@@ -28,6 +28,7 @@ pub enum ReaderEvent {
     /// The table of contents / bookmarks button was pressed.
     OpenToc,
     ToggleReadAloud,
+    ToggleRead,
     StopReadAloud,
     ChooseFont,
     PaletteChanged(Palette),
@@ -329,17 +330,18 @@ impl ReaderModel {
 
     /// RTL for this chapter: the setting, else detected from the text.
     pub fn is_rtl(&self) -> bool {
-        use crate::theme::TextAlign;
-        match self.settings.align {
-            TextAlign::Left => false,
-            TextAlign::Right => true,
-            _ => self.settings.rtl.unwrap_or_else(|| self.doc.is_rtl()),
-        }
+        self.settings.rtl.unwrap_or_else(|| self.doc.is_rtl())
+    }
+
+    pub fn scroll_step(&self, down: bool, tx: &mut Tx) {
+        let step = self.viewport.get()[1] * if down { 0.33 } else { -0.33 };
+        tx.scroll_to_y(SCROLL_KEY, (self.scroll_y.get() + step).max(0.0));
     }
 
     pub fn page_area_h(&self) -> f32 {
         let [_, vh] = self.viewport.get();
-        (vh - Self::TOP_BAR_H - Self::BOTTOM_BAR_H - 2.0 * Self::PAGE_PAD).max(80.0)
+        (vh - Self::TOP_BAR_H - Self::BOTTOM_BAR_H - 2.0 * Self::PAGE_PAD
+            - if self.speech.is_some() { 60.0 } else { 0.0 }).max(80.0)
     }
 
     pub const TOP_BAR_H: f32 = READER_TOP_EDGE_PX;
@@ -641,7 +643,7 @@ impl ReaderModel {
         match self.settings.mode {
             ReadingMode::Continuous => {
                 let view_top = self.scroll_y.get();
-                let (lo, hi) = (view_top + READER_TOP_EDGE_PX + 20.0, view_top + vh - Self::BOTTOM_BAR_H - 60.0);
+                let (lo, hi) = (view_top + READER_TOP_EDGE_PX + 20.0, view_top + vh - Self::BOTTOM_BAR_H - 100.0);
                 if y < lo || y > hi {
                     let target = (y - vh * 0.38).clamp(0., flow.max_scroll(vh));
                     self.pending_scroll.set(Some(target));

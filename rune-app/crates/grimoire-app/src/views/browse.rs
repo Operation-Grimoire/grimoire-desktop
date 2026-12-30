@@ -41,7 +41,8 @@ pub(crate) struct Browse {
     pins: BTreeSet<String>,
     languages: BTreeSet<String>,
     languages_open: bool,
-    recent: Vec<Recent>,
+    pub(super) recent: Vec<Recent>,
+    current: Option<String>,
     expanded: bool,
     private_visit: Option<String>,
     storage: Option<PathBuf>,
@@ -65,14 +66,18 @@ impl State {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct Recent {
-    source: String,
-    url: String,
-    title: String,
-    cover: Option<String>,
+pub(super) struct Recent {
+    pub(super) source: String,
+    pub(super) url: String,
+    pub(super) title: String,
+    pub(super) cover: Option<String>,
+    pub(super) at: i64,
 }
 
 impl Recent {
+    pub(super) fn key(&self) -> String {
+        format!("{}:{}", self.source, self.url)
+    }
     fn read(v: &Value) -> Option<Self> {
         let field = |k| v.get(k)?.as_str().map(str::to_owned);
         Some(Self {
@@ -80,6 +85,7 @@ impl Recent {
             url: field("url")?,
             title: field("title")?,
             cover: field("cover"),
+            at: v.get("at").and_then(Value::as_i64).unwrap_or_default(),
         })
     }
 }
@@ -96,8 +102,20 @@ fn strings(value: &Value, name: &str) -> BTreeSet<String> {
 }
 
 impl Browse {
-    fn load(&mut self, dir: PathBuf) {
+    pub(crate) fn blocking(&self) -> bool {
+        self.filters.is_some()
+    }
+    pub(crate) fn reset_account(&mut self) {
+        let browser = self.browser.take();
+        *self = Self {
+            browser,
+            ..Default::default()
+        };
+    }
+    pub(super) fn load(&mut self, dir: PathBuf) {
         let file = dir.join("browse.json");
+        // The previous writer could leave a copy after an interrupted write.
+        let _ = fs::remove_file(dir.join("browse.json.tmp"));
         self.storage = Some(dir);
         self.recent.clear();
         self.languages.clear();
@@ -120,31 +138,75 @@ impl Browse {
             .filter_map(Recent::read)
             .take(HISTORY_LIMIT)
             .collect();
+        self.prune();
     }
 
-    fn save(&self) {
-        let Some(dir) = &self.storage else { return };
+    fn save(&self) -> bool {
+        let Some(dir) = &self.storage else {
+            return true;
+        };
         let array =
             |set: &BTreeSet<String>| Value::Array(set.iter().cloned().map(Value::from).collect());
         let recent = Value::Array(self.recent.iter().map(|r| json!({
-            "source": r.source.as_str(), "url": r.url.as_str(), "title": r.title.as_str(),
+            "at": r.at, "source": r.source.as_str(), "url": r.url.as_str(), "title": r.title.as_str(),
             "cover": r.cover.as_deref().map(Value::from).unwrap_or(Value::Null)
         })).collect());
         let data = json!({"pins": array(&self.pins), "languages": array(&self.languages), "list": self.list, "recent":recent});
-        let temp = dir.join("browse.json.tmp");
+        use std::io::Write;
         if let Ok(bytes) = rune_json::to_vec(&data)
-            && fs::write(&temp, bytes).is_ok()
+            && let Ok(mut temp) = tempfile::NamedTempFile::new_in(dir)
+            && temp.write_all(&bytes).is_ok()
+            && temp.persist(dir.join("browse.json")).is_ok()
         {
-            let _ = fs::rename(temp, dir.join("browse.json"));
+            self.prune();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn retain_visits(&mut self, keep: impl Fn(&Recent) -> bool) -> bool {
+        let original = self.recent.clone();
+        self.recent.retain(keep);
+        if self.save() {
+            return true;
+        }
+        self.recent = original;
+        false
+    }
+
+    fn prune(&self) {
+        let Some(dir) = &self.storage else { return };
+        let keep: HashSet<_> = self
+            .recent
+            .iter()
+            .filter_map(|r| r.cover.as_ref())
+            .map(|url| cover_file(dir, url))
+            .collect();
+        let folder = dir.join("browse-covers");
+        if folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && let Ok(files) = fs::read_dir(folder)
+        {
+            for item in files.flatten() {
+                if !keep.contains(&item.path())
+                    && item
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+                {
+                    let _ = fs::remove_file(item.path());
+                }
+            }
         }
     }
 
-    fn record(&mut self, m: &ReaderState) -> Option<String> {
+    pub(super) fn record(&mut self, m: &ReaderState) -> Option<String> {
         let open = m
             .book
             .as_ref()
             .filter(|_| matches!(m.view, ViewName::Book | ViewName::Reader));
         let visit = open.map(|b| format!("{}:{}", b.source_id, b.novel_url));
+        let entering = self.current != visit;
+        self.current = visit.clone();
         if self.private_visit != visit {
             self.private_visit = None;
         }
@@ -176,6 +238,13 @@ impl Browse {
                 url: book.novel_url.clone(),
                 title: book.novel.title.clone(),
                 cover: book.novel.thumbnail_url.clone(),
+                at: if entering {
+                    super::updates::now()
+                } else {
+                    self.recent
+                        .first()
+                        .map_or_else(super::updates::now, |v| v.at)
+                },
             };
             if self.recent.first() != Some(&entry) {
                 self.recent
@@ -247,42 +316,33 @@ pub(crate) fn receive(s: &mut State) {
     {
         // Only a deliberate book visit populates this local copy. The proxy may go
         // online on misses, so a home tile must never call it, even for a retry.
-        let keep: HashSet<_> = b
-            .recent
-            .iter()
-            .filter_map(|r| r.cover.as_ref())
-            .map(|url| cover_file(&dir, url))
-            .collect();
+        let source = url.clone();
         s.background(
             async move {
-                let Ok(bytes) = cache.get(&url).await else {
-                    return;
-                };
-                let _ = tokio::task::spawn_blocking(move || {
-                    let file = cover_file(&dir, &url);
-                    let root = dir.join("browse-covers");
-                    if let Ok(files) = fs::read_dir(&root) {
-                        for item in files.flatten() {
-                            if !keep.contains(&item.path())
-                                && item.file_name().to_str().is_some_and(|n| {
-                                    n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit())
-                                })
-                            {
-                                let _ = fs::remove_file(item.path());
-                            }
-                        }
-                    }
-                    if let Ok((w, h, rgba)) =
+                let bytes = cache.get(&source).await.ok()?;
+                tokio::task::spawn_blocking(move || {
+                    let (w, h, rgba) =
                         rune::raster_rgba_contain(&bytes, 252, 332, rune::ImageLimits::new())
-                        && let Ok(bytes) = rune::encode_png_rgba8(w, h, &rgba)
-                        && fs::create_dir_all(root).is_ok()
-                    {
-                        let _ = fs::write(file, bytes);
-                    }
+                            .ok()?;
+                    rune::encode_png_rgba8(w, h, &rgba).ok()
                 })
-                .await;
+                .await
+                .ok()
+                .flatten()
             },
-            |_, _| {},
+            move |s, bytes| {
+                // Commit on the same thread as removal. A late fetch must never revive a deleted file.
+                if let Some(bytes) = bytes
+                    && s.browse.storage.as_ref() == Some(&dir)
+                    && s.browse
+                        .recent
+                        .iter()
+                        .any(|r| r.cover.as_ref() == Some(&url))
+                    && fs::create_dir_all(dir.join("browse-covers")).is_ok()
+                {
+                    let _ = fs::write(cover_file(&dir, &url), bytes);
+                }
+            },
         );
     }
 }
@@ -693,6 +753,7 @@ fn tile(s: &State, m: &ReaderState, t: &Theme, source: &BrowseSource) -> El {
         .child(source_mark(s, m, t, source))
         .child(
             col()
+                .items_start()
                 .grow(1.)
                 .min_w(0.)
                 .gap(2.)
@@ -862,7 +923,7 @@ fn book(s: &State, m: &ReaderState, t: &Theme, source: &str, n: &Novel, kind: Op
             .fill(c.accent_soft),
         icon(&icons::BOOK, w * 0.62).color(c.accent),
     );
-    let mut info = col().gap(3.).min_w(0.).child(
+    let mut info = col().items_start().gap(3.).min_w(0.).child(
         text(n.title.clone())
             .font(BODY)
             .color(c.text_primary)
@@ -1419,6 +1480,14 @@ pub fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
             ));
         // Overlay the trailing edge so the listing never loses its minimum width.
         let drawer = col()
+            .modal_tx(true, |s: &mut State, tx| {
+                s.browse.filters = None;
+                tx.focus("browse-filters", true);
+            })
+            .role("dialog")
+            .label(i.t("filters.title"))
+            .focus_return("browse-filters")
+            .on_mount(|_: &mut State, tx: &mut Tx| tx.focus("filters-close", true))
             .w(340.)
             .max_w_full()
             .h_full()
@@ -2063,8 +2132,32 @@ pub(crate) fn scene(s: &mut State, locale: &str) {
             url: format!("book-{n}"),
             title: title.to_string(),
             cover: Some(url),
+            at: super::updates::now(),
         });
     }
+}
+
+#[cfg(test)]
+pub(super) fn filter_scene(s: &mut State, locale: &str) {
+    scene(s, locale);
+    let m = std::sync::Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.browse_source = Some("10".into());
+    m.browse_modes = vec![BrowseMode::Latest, BrowseMode::Search];
+    m.browse_mode = Some(BrowseMode::Latest);
+    m.browse_filters = Some(grimoire_core::BrowseFilters {
+        entries: vec![FilterEntry {
+            kind: FilterKind::Checkbox,
+            name: "Fiction".into(),
+            state: Some(FilterState::Checked(true)),
+            ..Default::default()
+        }],
+        ..Default::default()
+    });
+    receive(s);
+    s.browse.filters = Some(Filters::from_model(
+        s.startup.state.as_deref().unwrap(),
+        false,
+    ));
 }
 
 #[cfg(test)]
@@ -2363,6 +2456,15 @@ mod tests {
         }
         rt.click("browse-layout");
         assert!(rt.state.browse.list);
+        rt.click("browse-filters");
+        rt.frame(0.);
+        rt.settle_all();
+        rt.frame(0.);
+        assert_eq!(rt.presented_focus_key(), Some("filters-close"));
+        rt.key(rune::Key::Escape.into());
+        rt.frame(0.);
+        assert!(rt.state.browse.filters.is_none());
+        assert_eq!(rt.presented_focus_key(), Some("browse-filters"));
         rt.click("browse-filters");
         rt.click("f-0-0");
         let draft = rt.state.browse.filters.as_ref().unwrap();

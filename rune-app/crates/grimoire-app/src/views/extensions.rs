@@ -35,6 +35,15 @@ pub(crate) struct Extensions {
     error: Option<String>,
 }
 
+impl Extensions {
+    pub(crate) fn blocking(&self) -> bool {
+        self.link.is_some()
+            || self.review.is_some()
+            || self.form.is_some()
+            || self.removal.is_some()
+            || self.confirming.is_some()
+    }
+}
 struct Confirmation {
     generation: u64,
     busy_seq: u64,
@@ -345,6 +354,7 @@ fn catalog_row(s: &State, m: &ReaderState, t: &Theme, r: &ExtensionItem) -> El {
         _ => String::new(),
     };
     let mut content = col()
+        .items_start()
         .grow(1.)
         .min_w(0.)
         .gap(3.)

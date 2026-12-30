@@ -127,7 +127,10 @@ pub(crate) struct Library {
 }
 
 impl Library {
-    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn reset_account(&mut self) {
+        self.reset_session();
+        self.filters.clear();
+    }
     pub(crate) fn modal_open(&self) -> bool {
         self.panel != Panel::Closed
     }
@@ -1199,7 +1202,14 @@ fn tile(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El
         let key = id.clone();
         let name = s.i18n.t("library.resumeReading");
         face = face.child(
-            tool(c, name, &NEXT, true, false)
+            control(c, name, false)
+                .size(34., 34.)
+                .px(0.)
+                .fill(c.bg_surface)
+                .hover_fill(c.bg_surface_hover)
+                .border(1., c.text_secondary)
+                .focus_ring(3., 2., c.text_primary)
+                .child(icon(&NEXT, 18.).mirror_in_rtl().color(c.text_primary))
                 .absolute(
                     6.,
                     if l.list {

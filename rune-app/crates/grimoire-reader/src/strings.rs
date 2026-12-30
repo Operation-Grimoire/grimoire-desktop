@@ -25,6 +25,12 @@ macro_rules! reader_strings {
 }
 
 reader_strings! {
+    theme_hint => "settings.readerThemeHint",
+    mark_read => "reader.markRead",
+    mark_unread => "reader.markUnread",
+    toggle_controls => "shortcuts.distractionFree",
+    next_page => "reader.nextPage",
+    prev_page => "reader.previousPage",
     previous_chapter => "reader.previousChapter",
     next_chapter => "reader.nextChapter",
     end_of_chapters => "reader.endOfChapters",

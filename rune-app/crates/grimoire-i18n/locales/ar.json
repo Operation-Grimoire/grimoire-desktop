@@ -1721,5 +1721,11 @@
   "settings.updateCategories": "فئات تحديث المكتبة",
   "settings.systemProxy": "استخدام وكيل النظام",
   "settings.timeout": "مهلة اتصال الشبكة",
-  "settings.doh": "DNS عبر HTTPS ‏(Cloudflare)"
+  "settings.doh": "DNS عبر HTTPS ‏(Cloudflare)",
+  "reader.nextPage": "الصفحة التالية",
+  "reader.previousPage": "الصفحة السابقة",
+  "share.copyText": "نسخ النص",
+  "tray.quit": "إنهاء",
+  "backup.keepFiles": "لا تشمل النسخ الاحتياطية الملفات المستوردة. احتفظ بالأصول واستوردها قبل الاستعادة لاسترجاع تقدم القراءة.",
+  "backup.createdCounts": "جاهزة للاستعادة: {books}. تحتاج إلى الملفات الأصلية: {imports}."
 }

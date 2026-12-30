@@ -1496,5 +1496,11 @@
   "settings.updateCategories": "Kategori untuk pembaruan pustaka",
   "settings.systemProxy": "Gunakan proksi sistem",
   "settings.timeout": "Batas waktu jaringan",
-  "settings.doh": "DNS melalui HTTPS (Cloudflare)"
+  "settings.doh": "DNS melalui HTTPS (Cloudflare)",
+  "reader.nextPage": "Halaman berikutnya",
+  "reader.previousPage": "Halaman sebelumnya",
+  "share.copyText": "Salin teks",
+  "tray.quit": "Keluar",
+  "backup.keepFiles": "Cadangan tidak mencakup berkas impor. Simpan dan impor berkas asli sebelum pemulihan untuk memulihkan progres membaca.",
+  "backup.createdCounts": "Siap dipulihkan: {books}. Perlu berkas asli: {imports}."
 }

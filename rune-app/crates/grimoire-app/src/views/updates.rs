@@ -309,7 +309,7 @@ pub(crate) struct Updates {
     issues: bool,
     expanded: HashSet<String>,
     menu: bool,
-    clear: bool,
+    pub(crate) clear: bool,
     entry: Option<i64>,
     covers: Covers,
     feed: RefCell<Option<CachedFeed>>,
@@ -474,18 +474,26 @@ fn chapter(s: &State, m: &ReaderState, c: &Colors, e: &UpdateEntry, group: Optio
         let source = e.source_id.clone();
         let url = e.novel_url.clone();
         let go = move |s: &mut State| open(s, &source, &url);
-        line = line
-            .child(cover(s, c, e.thumbnail_url.as_deref(), &e.novel_title).on_press(go.clone()));
         labels = labels.child(
-            text(e.novel_title.clone())
-                .dir(Direction::Auto)
-                .font(TITLE)
-                .color(c.text_primary)
-                .truncate()
+            row()
+                .gap(10.)
+                .center_y()
+                .w_full()
                 .role("button")
                 .focusable(true)
+                .label(e.novel_title.clone())
                 .on_press(go)
-                .key(format!("updates-book-{id}")),
+                .key(format!("updates-book-{id}"))
+                .child(cover(s, c, e.thumbnail_url.as_deref(), &e.novel_title).size(26., 36.))
+                .child(
+                    text(e.novel_title.clone())
+                        .dir(Direction::Auto)
+                        .font(TITLE)
+                        .color(c.text_primary)
+                        .min_w(0.)
+                        .grow(1.)
+                        .truncate(),
+                ),
         );
         let mut actions = row().gap(4.);
         let downloadable: Vec<_> = group

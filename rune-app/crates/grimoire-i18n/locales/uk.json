@@ -1631,5 +1631,11 @@
   "settings.updateCategories": "Категорії для оновлення бібліотеки",
   "settings.systemProxy": "Використовувати системний проксі",
   "settings.timeout": "Час очікування мережі",
-  "settings.doh": "DNS через HTTPS (Cloudflare)"
+  "settings.doh": "DNS через HTTPS (Cloudflare)",
+  "reader.nextPage": "Наступна сторінка",
+  "reader.previousPage": "Попередня сторінка",
+  "share.copyText": "Копіювати текст",
+  "tray.quit": "Вийти",
+  "backup.keepFiles": "Імпортовані файли не входять до копії. Збережіть оригінали й імпортуйте їх до відновлення, щоб повернути поступ читання.",
+  "backup.createdCounts": "Готові до відновлення: {books}. Потрібні оригінали: {imports}."
 }

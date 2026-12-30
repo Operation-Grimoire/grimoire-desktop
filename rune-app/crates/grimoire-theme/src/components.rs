@@ -239,6 +239,16 @@ pub const NAVIGATION: [(Route, &str, &Icon); 7] = [
     ),
 ];
 
+pub fn visible_navigation(
+    extra: bool,
+) -> impl DoubleEndedIterator<Item = (Route, &'static str, &'static Icon)> {
+    NAVIGATION[..6]
+        .iter()
+        .copied()
+        .chain(extra.then_some((Route::NovelUpdates, "nu.title", &icons::BOOK)))
+        .chain([NAVIGATION[6]])
+}
+
 pub struct AppShell<'a> {
     pub colors: &'a Colors,
     pub i18n: &'a I18n,
@@ -335,10 +345,10 @@ impl AppShell<'_> {
             .gap(3.)
             .fill(c.bg_sidebar)
             .child(brand.child(collapse))
-            .children(NAVIGATION[..6].iter().copied().map(nav))
             .children(
-                self.show_novel_updates
-                    .then(|| nav((Route::NovelUpdates, "nu.title", &icons::BOOK))),
+                visible_navigation(self.show_novel_updates)
+                    .filter(|(route, _, _)| !matches!(route, Route::Settings(_)))
+                    .map(nav),
             )
             .children(self.update_available.then(|| {
                 let label = i.t("appUpdate.updateGrimoire");

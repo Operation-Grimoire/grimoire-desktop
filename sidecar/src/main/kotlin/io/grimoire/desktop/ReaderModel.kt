@@ -182,6 +182,8 @@ data class ReaderState(
     val localExtension: String? = null,
     /** Progress or result of the last backup or restore. */
     val backupNotice: String? = null,
+    val backupMergeable: Int? = null,
+    val backupImports: Int? = null,
     val backupPreview: BackupPreview? = null,
     val bookImportPreview: BookImportPreview? = null,
     val exportNotice: String? = null,
@@ -216,6 +218,7 @@ data class ReaderState(
     /** New-chapter notifications for the window to post; it acknowledges each once shown. */
     val chapterAlerts: List<ChapterAlert> = emptyList(),
     val hiddenShelvesUnlocked: Boolean = false,
+    val accountEpoch: Long = 0,
     val hiddenShelfPinConfigured: Boolean = false,
     val hiddenShelfPinSynced: Boolean = false,
     val hasHiddenShelves: Boolean = false,
@@ -650,6 +653,23 @@ class ReaderModel(
             publishCategories { it.copy(hiddenShelvesUnlocked = true, error = null) }
         }
         downloadWorker.wake()
+    }
+
+    // Account transitions must invalidate an unlock even when a navigation operation is busy.
+    internal fun accountChanged() {
+        synchronized(publishLock) {
+            relocks++
+            mutable.update { st ->
+                val next = if (st.hiddenShelvesUnlocked && st.book?.let { library.isHiddenBook(it.key) } == true)
+                    st.leaveBook(View.LIBRARY) else st
+                next.copy(hiddenShelvesUnlocked = false, accountEpoch = st.accountEpoch + 1,
+                    browseQuery = "", globalSearch = GlobalSearch(), novels = emptyList(),
+                    browsePage = 0, browseHasMore = false, browseFilters = null,
+                    sourceSettings = null, error = null, placeOffer = null)
+            }
+        }
+        if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
+        interruptHiddenDownload()
     }
 
     fun lockHiddenShelves() = navigate {
@@ -3178,17 +3198,24 @@ class ReaderModel(
         mutable.update { it.copy(backupNotice = "Writing ${path.fileName}…") }
         reportBackupFailure("Backup failed") {
             val count = backupLock.withLock { writeLibraryBackup(path) }
-            mutable.update { it.copy(backupNotice = "Backed up ${plural(count, "novel")} to ${path.fileName}") }
+            mutable.update { it.copy(backupNotice = "$count to ${path.fileName}",
+                backupMergeable = count.mergeable, backupImports = count.imports) }
         }
     }
 
-    /** Writes a backup to [path] and returns how many novels it holds. */
-    private fun writeLibraryBackup(path: Path): Int {
+    private data class BackupCounts(val mergeable: Int, val imports: Int) {
+        override fun toString() = "Backed up ${plural(mergeable, "novel")}" +
+            if (imports == 0) "" else " (${plural(imports, "imported book")} requires original files before restore)"
+    }
+
+    private fun writeLibraryBackup(path: Path): BackupCounts {
         val snapshot = library.backupSnapshot()
         writeBackup(path, snapshot.books, snapshot.categories, extensions?.repositoryViews().orEmpty(),
             System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), snapshot.readerSettings, snapshot.nuBookmarks,
             encodeAndroidNuLinks(snapshot.nuLinks) { extensionFor(it)?.packageName }, readPages = library::downloaded)
-        return snapshot.books.count(SavedBook::hasBackupData)
+        val saved = snapshot.books.filter(SavedBook::hasBackupData)
+        val imports = saved.count { it.key.sourceId == ANDROID_LOCAL_SOURCE_ID }
+        return BackupCounts(saved.size - imports, imports)
     }
 
     /** Backs up into the chosen folder now, whether or not one is due. */
@@ -3258,7 +3285,7 @@ class ReaderModel(
                 .filter { runCatching { Files.deleteIfExists(it) }.getOrDefault(false) }
                 .mapTo(HashSet()) { it.fileName.toString() }
             if (removed.isNotEmpty()) library.setOwnedAutoBackups(owned - removed)
-            AutoBackupStatus(now, true, "Backed up ${plural(count, "novel")}", name)
+            AutoBackupStatus(now, true, count.toString(), name)
         } catch (failure: java.nio.file.AccessDeniedException) {
             AutoBackupStatus(now, false, "Grimoire can't write to ${settings.folder}")
         } catch (failure: Exception) {

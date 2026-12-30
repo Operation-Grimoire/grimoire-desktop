@@ -20,6 +20,8 @@ An installed app can open links such as `grimoire://add-repo?name=Books&url=http
 
 ## Reading and moving your library
 
+In Rune, press **M** to show or hide the reader controls. **C** opens or closes the chapter list and **T** toggles typography settings. **Ctrl+F** (**Cmd+F** on macOS) searches the chapter. Press **Enter** or **Shift+Enter** to move between matches and **Escape** to return to reading. In continuous mode, **J** and **K** scroll and the arrow keys switch chapters. In paginated mode the arrows turn pages in reading order. **Space** and **Shift+Space** turn forward and back.
+
 - Browse opens on a search across the installed extensions that support search. Results come in one row per source; open a source to see all of its results. Below the search are the novels you viewed last and every installed source, with pinned sources first. Opening Browse does not contact any source.
 - To preview a title in a source or in search results, use the eye button on it, or right-click it. You can add it to the library from there.
 - **Share card** in book details draws an image of the novel to copy or save as a PNG. You choose whether it shows the synopsis, your rating and your progress.
@@ -29,7 +31,7 @@ An installed app can open links such as `grimoire://add-repo?name=Books&url=http
 - Library updates can run on a schedule, at a preferred time of day. One that was missed while Grimoire was closed runs shortly after the next launch, or once offline mode ends. Turn on **Keep running in system tray when closed** in Settings → Library updates to keep them and new-chapter notifications going with the window closed. The tray menu opens the window, checks for new chapters, or quits. On GNOME the tray needs the AppIndicator extension; without a tray, closing the window quits as usual.
 - The download queue survives a restart. Unpaused downloads resume when Grimoire reopens. The active task menu shows them while they run. Downloads in the sidebar lists every saved, running, queued and failed chapter by novel, where you can filter by state, select several at once, use **Move to top** to make a chapter or a whole novel download next, retry, cancel, or delete saved chapters.
 - Import EPUB or TXT from the Library toolbar. Imported books are stored for offline reading. A TXT file whose lines are wrapped at a fixed width flows as whole paragraphs; verse, lists and other lines that were broken on purpose keep their breaks. Book details can export saved chapters as an EPUB with available illustrations.
-- Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
+- Use **Backup & restore** in Settings to move novels, reading progress, and supported reader settings between Desktop and Android. Backups exclude imported files. Keep the original EPUBs and text files and import them on the new device **before restoring** so the restore can match their progress. The restore preview shows how many books can be merged. Android and Desktop use different layouts, so shared positions resume at the matching paragraph.
 - Turn on **Show NovelUpdates** in Settings → Appearance to show **NovelUpdates** in the sidebar and on novel pages (off by default). The sidebar tab searches novelupdates.com, opens series pages (rating, genres, tags, other names, release groups and reviews), and keeps saved series, and a novel's page gets a NovelUpdates section that finds its series or links one by hand. Saved series and links work offline and travel in backups the way Android writes them. If NovelUpdates asks for a browser check, use **Verify in browser**.
 - Hidden categories stay locked after restore and when Desktop restarts. Set a PIN of 4 to 8 digits using the lock button in Library. When you sync, the same PIN locks hidden categories on every device, and it is always checked on this computer, offline too. Change or remove it in **Settings → Privacy**: removing it keeps hidden categories hidden until a new PIN is set. A PIN from an older version keeps working and is upgraded at its next unlock. Backup files include hidden category contents and should be kept private.
 - Choose the app language in Settings → Appearance, or on the first welcome screen. **System default** follows the operating system's preferred languages. Grimoire ships the same 18 translations as Android, and Arabic is laid out right to left. A string with no translation yet shows in English.
@@ -163,6 +165,8 @@ npm run tauri dev
 - Without these variables, an install with its own `GRIMOIRE_DATA_DIR` keeps its own Grimoire Cloud sign-in. It never uses, replaces or signs out the installed app's sign-in.
 
 ## Releasing
+
+Rune Debian packages use a tilde before a prerelease label, for example `0.2.0~beta.1`. Artifact names and update feeds keep the SemVer hyphen. If a previously installed hyphenated prerelease has the same numeric version as its replacement, APT may label the change a downgrade. Install the verified replacement explicitly with `sudo apt install --allow-downgrades ./Grimoire_VERSION_amd64.deb`, substituting its filename, or wait for a higher numeric release.
 
 Run the **Release Desktop** workflow from `main`:
 

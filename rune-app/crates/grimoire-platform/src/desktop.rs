@@ -23,6 +23,13 @@ pub fn export_epub(suggested_name: &str) -> Option<PathBuf> {
         .save_file()
 }
 
+pub fn save_card() -> Option<PathBuf> {
+    FileDialog::new()
+        .add_filter("PNG", &["png"])
+        .set_file_name("Grimoire.png")
+        .save_file()
+}
+
 pub fn save_illustration(url: &str) -> Option<PathBuf> {
     let ext = match url
         .split(['?', '#'])
