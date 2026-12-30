@@ -1260,7 +1260,7 @@ class ReadingCore080AdoptionTest {
 
         val upgradedCount = lib.rewrapEpubBooks()
         assertEquals(1, upgradedCount)
-        assertEquals("reading-core-0.8", lib.extensionRead { db ->
+        assertEquals("reading-core-0.8-rich-1", lib.extensionRead { db ->
             db.query("SELECT value FROM settings WHERE name='epub_text'") { it.getString(1) }.single()
         })
         val upgraded = lib.book(imported.key)!!

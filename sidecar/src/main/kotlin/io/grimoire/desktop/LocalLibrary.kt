@@ -53,7 +53,7 @@ private const val TXT_SPLIT_VERSION = "android-1, unwrapped-1"
 
 /** How the text of imported EPUBs is parsed; see [LocalLibrary.rewrapEpubBooks]. */
 private const val EPUB_TEXT = "epub_text"
-private const val EPUB_TEXT_VERSION = "reading-core-0.8"
+private const val EPUB_TEXT_VERSION = "reading-core-0.8-rich-1"
 private const val EPUB_TEXT_ATTEMPTS = "epub_text_attempts"
 private const val MAX_EPUB_UPGRADE_ATTEMPTS = 3
 
@@ -966,7 +966,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     }
 
     /**
-     * Whitespace-only rewrap for a re-imported book (TXT or EPUB). Leaves legacy numbered chapters
+     * Whitespace and formatting rewrap for a re-imported book (TXT or EPUB). Leaves legacy numbered chapters
      * and non-whitespace heading differences untouched so [upgradeNumberedChapters] keeps its stored content.
      * Callers hold a transaction.
      */
@@ -1005,10 +1005,19 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
                 putImportedContent(key, chapter, parsed)
                 changed = true
             } else if (oldPages.map { it.content } != parsed.content) {
-                moveCheckpointByLetters(chapterKey, oldPages, newPages)
-                if (updatedPosition?.chapterUrl == chapter.url) {
-                    val mapped = mapParagraphByLetters(oldPages, newPages, updatedPosition.paragraph, updatedPosition.offset)
-                    updatedPosition = updatedPosition.copy(paragraph = mapped.first, offset = mapped.second)
+                // An HTML-only upgrade must preserve exact paragraph and letter
+                // offsets, including positions at a paragraph boundary.
+                val formattingOnly = oldPages.size == newPages.size && oldPages.indices.all { i ->
+                    val old = oldPages[i].content
+                    val new = newPages[i].content
+                    old == new || old is PageContent.Text && new is PageContent.Text && old.text == new.text
+                }
+                if (!formattingOnly) {
+                    moveCheckpointByLetters(chapterKey, oldPages, newPages)
+                    if (updatedPosition?.chapterUrl == chapter.url) {
+                        val mapped = mapParagraphByLetters(oldPages, newPages, updatedPosition.paragraph, updatedPosition.offset)
+                        updatedPosition = updatedPosition.copy(paragraph = mapped.first, offset = mapped.second)
+                    }
                 }
                 putImportedContentInPlace(key, chapter, parsed)
                 changed = true
@@ -2928,6 +2937,6 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
 
 /** Whether two texts of a chapter differ in nothing but white space, paragraph by paragraph. */
 internal fun sameWords(one: List<NovelPage>, other: List<NovelPage>): Boolean {
-    fun words(content: PageContent) = if (content is PageContent.Text) content.copy(text = content.text.filterNot(Char::isWhitespace)) else content
+    fun words(content: PageContent) = if (content is PageContent.Text) content.copy(text = content.text.filterNot(Char::isWhitespace), html = null) else content
     return one.size == other.size && one.indices.all { words(one[it].content) == words(other[it].content) }
 }
