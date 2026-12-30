@@ -104,6 +104,17 @@ internal fun Connection.guardRekey(from: NovelKey, to: NovelKey, map: (String) -
         if (target != null && unsafe.isNotEmpty()) detach(target, unsafe)
     }
     // Keep the old ledger too. A later re-add under that spelling must still remember its history.
-    execute("""UPDATE chapter_holds SET source_id=?,novel_url=?,provenance=provenance||':'||id
-        WHERE source_id=? AND novel_url=?""", to.sourceId, to.url, from.sourceId, from.url)
+    // Resolve exact body duplicates before moving their referring snapshots.
+    val args = arrayOf<Any>(to.sourceId, to.url, from.sourceId, from.url)
+    query("""SELECT a.id,b.id FROM chapter_holds a JOIN chapter_holds b ON a.digest=b.digest
+        AND a.content_version=b.content_version AND a.content=b.content WHERE a.kind='body' AND b.kind='body'
+        AND b.source_id=? AND b.novel_url=? AND a.source_id=? AND a.novel_url=?""", *args) {
+        it.getLong(1) to it.getLong(2)
+    }.forEach { (old, kept) ->
+        execute("UPDATE chapter_holds SET body_id=? WHERE body_id=?", kept, old)
+        execute("DELETE FROM chapter_holds WHERE id=?", old)
+    }
+    execute("""UPDATE OR IGNORE chapter_holds SET source_id=?,novel_url=?
+        WHERE source_id=? AND novel_url=?""", *args)
+    execute("DELETE FROM chapter_holds WHERE source_id=? AND novel_url=?", from.sourceId, from.url)
 }

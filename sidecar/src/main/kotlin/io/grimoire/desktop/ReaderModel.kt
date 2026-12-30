@@ -140,6 +140,7 @@ data class ReaderState(
     val upgradeAvailable: Boolean = false,
     val omissions: Int = 0,
     val partialExport: Boolean = false,
+    val omissionWarning: Boolean = false,
     val view: View = View.LIBRARY,
     val library: List<SavedBook> = emptyList(),
     val novels: List<Novel> = emptyList(),
@@ -439,11 +440,14 @@ class ReaderModel(
             lastLibraryUpdateRun = maxOf(library.lastFullLibraryUpdate() ?: 0L, library.lastScheduledLibraryUpdate() ?: 0L),
             autoBackup = library.autoBackupSettings(),
             lastAutoBackup = library.lastAutoBackup(),
+            omissions = library.lastAutoBackup()?.omissions ?: 0,
+            omissionWarning = library.lastAutoBackup()?.let { it.omissions > 0 && !it.warned } == true,
             upgradeAvailable = Files.isRegularFile(library.upgradeRecovery),
         ),
     )
     // Backups and restores never overlap, so a backup never captures a half-restored library.
     private val backupLock = Mutex()
+    private var pendingExport: Path? = null
     private var pendingRestore: BackupContents? = null
     private var pendingBook: ImportedBook? = null
     // Library refreshes run beside navigation instead of claiming the busy flag.
@@ -2114,6 +2118,7 @@ class ReaderModel(
         mutable.update { it.copy(view = View.BOOK, book = migrated, library = library.saved(), migration = null) }
         novelUpdates.reload()
         if (deleteDownloads) {
+            clearRecoveryDownloads(from)
             val saved = library.book(from)?.downloaded.orEmpty() + library.bookDownloadStatuses(from).keys
             deleteSavedChapters(saved.map { ChapterKey(from, it) })
             downloadWorker.interruptWhere { it.key.novel == from }
@@ -2306,7 +2311,7 @@ class ReaderModel(
         val current = state.value
         val book = current.book ?: return
         val chapter = current.chapter ?: return
-        if (current.view != View.READER) return
+        if (current.view != View.READER || current.recoveryOpen || chapter.url in book.restricted) return
         // The UI can reach the threshold on the first public scroll, before its debounced position.
         if (!current.historyRecording || (awaitingPublicMovement && !afterScroll)) return
         val page = privatePage?.takeIf { it.load === current.checkpointLoad }
@@ -2319,6 +2324,9 @@ class ReaderModel(
             if (closing.get()) return
             settingsScope.launch {
                 runCatching {
+                    if (state.value.chapterSession != current.chapterSession || library.book(book.key)?.let {
+                            chapter in it.chapters && chapter.url !in it.restricted
+                        } != true) return@runCatching
                     val input = ReadingCompletionInput.MarkRead(key, System.currentTimeMillis())
                     if (binding == null) readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
                     else if (!library.completeIfCurrent(input, binding)) {
@@ -2424,7 +2432,10 @@ class ReaderModel(
         claimed: Boolean = false): RefreshOutcome {
         fun apply() = library.applyRefresh(key, fetched, chapters, requireFavorite, System.currentTimeMillis())
         fun readingUnlisted() = state.value.let { st ->
-            st.view == View.READER && st.book?.key == key && st.chapter?.let { open -> chapters.none { it.url == open.url } } == true
+            st.view == View.READER && !st.recoveryOpen && st.book?.key == key && st.chapter?.let { open ->
+                val raw = (chapters as? ChapterListingResult)?.raw ?: chapters.rows()
+                chapters.singleOrNull { it.url == open.url } != open || raw.count { it.url == open.url } != 1
+            } == true
         }
         val outcome = if (!readingUnlisted()) apply() else {
             if (!claimed) claimDownloadCommit()
@@ -2440,6 +2451,12 @@ class ReaderModel(
                 apply().also { result ->
                     val url = (result as? RefreshOutcome.Updated)?.moved?.get(current.chapter?.url)
                     if (previous != null && url != null) followOpenChapter(key, url, current.pages, previous)
+                    else if (previous != null && result is RefreshOutcome.Updated) {
+                        val latest = library.book(key)
+                        if (latest != null && (current.chapter !in latest.chapters || current.chapter?.url in latest.restricted)) {
+                            publishView { if (it.checkpointLoad === previous) it.leaveBook(View.BOOK).copy(book = latest) else it }
+                        }
+                    }
                 }
             } finally {
                 resumeClaimedReader(previous)
@@ -3253,10 +3270,33 @@ class ReaderModel(
     }
 
     /** Writes an Android-compatible backup of the library and reading state to [path]. */
-    fun createBackup(path: Path) = operate {
+    fun answerPartial(confirmed: Boolean) {
+        val path = pendingExport ?: return
+        pendingExport = null
+        mutable.update { it.copy(partialExport = false) }
+        if (confirmed) createBackup(path, true)
+    }
+
+    fun acknowledgeOmissions() {
+        val status = state.value.lastAutoBackup ?: return
+        if (status.omissions == 0 || status.warned) return
+        val seen = status.copy(warned = true)
+        library.setLastAutoBackup(seen)
+        mutable.update { it.copy(lastAutoBackup = seen, omissionWarning = false) }
+    }
+
+    fun createBackup(path: Path, partial: Boolean = false) = operate {
         mutable.update { it.copy(backupNotice = "Writing ${path.fileName}…") }
         reportBackupFailure("Backup failed") {
-            val count = backupLock.withLock { writeLibraryBackup(path) }
+            val count = backupLock.withLock {
+                val snapshot = library.backupSnapshot()
+                if (snapshot.omissions > 0 && !partial) {
+                    pendingExport = path
+                    mutable.update { it.copy(partialExport = true, backupNotice = null) }
+                    return@reportBackupFailure
+                }
+                writeLibraryBackup(path, snapshot)
+            }
             mutable.update { it.copy(backupNotice = "$count to ${path.fileName}",
                 backupMergeable = count.mergeable, backupImports = count.imports) }
         }
@@ -3267,8 +3307,8 @@ class ReaderModel(
             if (imports == 0) "" else " (${plural(imports, "imported book")} requires original files before restore)"
     }
 
-    private fun writeLibraryBackup(path: Path): BackupCounts {
-        val snapshot = library.backupSnapshot()
+    private fun writeLibraryBackup(path: Path, snapshot: LocalLibrary.BackupSnapshot): BackupCounts {
+        require(path.toAbsolutePath().normalize() != library.upgradeRecovery.toAbsolutePath().normalize())
         writeBackup(path, snapshot.books, snapshot.categories, extensions?.repositoryViews().orEmpty(),
             System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), snapshot.readerSettings, snapshot.nuBookmarks,
             encodeAndroidNuLinks(snapshot.nuLinks) { extensionFor(it)?.packageName }, readPages = library::downloaded)
@@ -3315,7 +3355,7 @@ class ReaderModel(
             mutable.update { it.copy(autoBackupRunning = true) }
             val status = withContext(Dispatchers.IO) { writeAutoBackup(state.value.autoBackup) }
             if (!closing.get()) runCatching { library.setLastAutoBackup(status) }
-            mutable.update { it.copy(lastAutoBackup = status) }
+            mutable.update { it.copy(lastAutoBackup = status, omissions = status.omissions, omissionWarning = status.omissions > 0) }
         } finally {
             mutable.update { it.copy(autoBackupRunning = false) }
             backupLock.unlock()
@@ -3329,7 +3369,13 @@ class ReaderModel(
             val folder = Paths.get(settings.folder)
             // A missing folder is usually an unplugged drive; never recreate it somewhere unexpected.
             check(Files.isDirectory(folder)) { "Backup folder not found: ${settings.folder}" }
-            val books = library.allBooks()
+            val snapshot = library.backupSnapshot()
+            val books = snapshot.books
+            if (snapshot.omissions > 0) {
+                val name = autoBackupFileName().replace(".json.gz", ".incomplete.json.gz")
+                val count = writeLibraryBackup(folder.resolve(name), snapshot)
+                return AutoBackupStatus(now, true, count.toString(), name, omissions = snapshot.omissions)
+            }
             // An empty backup would only push older, useful ones out of the rotation.
             if (books.none { it.favorite || it.readChapters.isNotEmpty() } && library.nuBookmarks().isEmpty()) {
                 return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true)
@@ -3339,7 +3385,7 @@ class ReaderModel(
             // Owned before the file exists, so even an interrupted write is pruned later.
             val owned = library.ownedAutoBackups().plus(name).toList().takeLast(OWNED_AUTO_BACKUP_LIMIT).toSet()
             library.setOwnedAutoBackups(owned)
-            val count = writeLibraryBackup(path)
+            val count = writeLibraryBackup(path, snapshot)
             val removed = autoBackupsToDelete(folder, owned, path)
                 .filter { runCatching { Files.deleteIfExists(it) }.getOrDefault(false) }
                 .mapTo(HashSet()) { it.fileName.toString() }
@@ -3516,10 +3562,10 @@ class ReaderModel(
         }
     }
 
-    fun deleteDownloads(chapterUrls: List<String>) = operate {
+    fun deleteDownloads(chapterUrls: List<String>, wholeBook: Boolean = false) = operate {
         val book = state.value.book ?: error("Open a novel first")
         requireVisible(book.key)
-        if (chapterUrls.containsAll(book.downloaded)) clearRecoveryDownloads(book.key)
+        if (wholeBook) clearRecoveryDownloads(book.key)
         deleteSavedChapters(chapterUrls.distinct().map { ChapterKey(book.key, it) })
         downloadWorker.interruptWhere { it.key.novel == book.key && it.key.url in chapterUrls }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }

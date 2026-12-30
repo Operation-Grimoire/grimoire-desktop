@@ -1,0 +1,155 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.*
+import io.grimoire.reading.sync.*
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+
+class ChapterExchangeTest {
+    @get:Rule val temp = TemporaryFolder()
+    private val key = NovelKey(17L, "/book")
+    private val novel = checkNotNull(DesktopLibraryMirror.syncNovelId(key))
+    private val chapters = listOf("/a", "/b", "/c").map { Chapter(it, "Chapter $it") }
+    private val stamp = Hlc(1_700_000_000_000, 1, "device")
+
+    private fun library(): LocalLibrary = LocalLibrary(temp.newFolder().toPath()).also {
+        it.remember(key, Novel(key.url, "Book", Language.EN), chapters)
+        it.favorite(key, true)
+    }
+
+    private fun SyncSql.verify(verify: Boolean) {
+        saveLedger(key, Ledger(mapOf("/b" to Fact(doubted = true, verifying = verify)), protectedBook = true))
+    }
+
+    @Test fun splitAndReleaseWithoutTouchingFrozenReplay() {
+        library().use { lib ->
+            lib.extensionWrite { db -> runBlocking {
+                db.markStore().transactionWithSql { sql, sync ->
+                    sync.saveState(SyncState("test", "device"))
+                    sql.verify(true)
+                    val edit = SyncEdit.PutChapterMarks(novel, true, ReadCause.BULK, stamp.wallMillis,
+                        chapters.map { ChapterMark(it.url, it.name, null) })
+                    val frozen = sync.enqueue(edit, stamp, null).copy(batch = "token", fallback = true, batchStart = 1, batchSize = 1)
+                    sync.replace(frozen)
+                    val queued = sync.enqueue(edit, stamp, stamp, 77, "epoch", "2")
+                    assertTrue(guardChapterQueue(sql, sync, listOf(frozen, queued)))
+                    val (first, second) = sync.queued(0, 10)
+                    assertEquals(frozen, first)
+                    assertEquals(listOf("/a", "/c"), (second.edit as SyncEdit.PutChapterMarks).chapters.map { it.chapterUrl })
+                    assertEquals("1", second.unchangedIndices)
+                    assertEquals("epoch", second.requestEpoch)
+                    assertNull(queued.survivors(listOf(0)).requestEpoch)
+                    assertEquals("VERIFY", db.recoveryItems(key).single().reason)
+                    sync.dequeue(listOf(frozen.position))
+                    sql.verify(false)
+                    guardWaitingChapters(sql, sync)
+                    val released = sync.queued(second.position, 10).single()
+                    assertEquals(edit.copy(chapters = listOf(edit.chapters[1])), released.edit)
+                    assertEquals(stamp, released.hlc)
+                    assertEquals(stamp, released.notBefore)
+                    assertEquals(77L, released.queuedWallMillis)
+                    assertTrue(db.recoveryItems(key).isEmpty())
+                }
+            } }
+        }
+    }
+
+    @Test fun repeatedFileEntriesStaySeparateAcrossBothPassesAndRetries() {
+        val file = temp.newFile().toPath()
+        for (version in 1..2) {
+            Files.writeString(file, """{"version":$version,"novels":[{"sourceId":17,"url":"/book","title":"Book",
+                "favorite":true,"resumeChapterUrl":"/b","chapters":[{"url":"/a","name":"One","read":true},
+                {"url":"/b","name":"Two","read":true},{"url":"/b","name":"Three","privateMark":2,"read":true}]}]}""")
+            library().use { lib ->
+                for (now in listOf(55L, 66L)) lib.restoreBackup(readBackup(file), now)
+                val book = checkNotNull(lib.book(key))
+                assertEquals(setOf("/a"), book.readChapters)
+                assertNull(book.resumeChapterUrl)
+                assertEquals(listOf("Two", "Three"), book.recovery.map { it.title })
+                lib.extensionRead { db ->
+                    assertEquals(listOf(55L, 55L), db.query("SELECT imported_at FROM chapter_holds") { it.getLong(1) })
+                }
+            }
+        }
+    }
+
+    @Test fun incompleteBackupKeepsPreviousFileAndRequiresConsent() = runBlocking {
+        val folder = temp.newFolder().toPath()
+        library().use { lib ->
+            lib.markChapters(listOf(ChapterKey(key, "/b")), true, stamp.wallMillis)
+            val model = desktopReaderModel(lib, "test", AtomicBoolean(false))
+            try {
+                model.changeAutoBackupSettings { it.copy(folder = folder.toString()) }
+                model.backUpNow()
+                withTimeout(5000) { model.state.first { it.lastAutoBackup != null && !it.autoBackupRunning } }
+                val original = folder.toFile().listFiles()!!.single()
+                val bytes = original.readBytes()
+                lib.extensionWrite { db -> JdbcSyncSql(db).verify(true) }
+                model.backUpNow()
+                val result = withTimeout(5000) { model.state.first { it.omissions > 0 && !it.autoBackupRunning } }
+                assertTrue(result.omissionWarning)
+                assertEquals(1, result.omissions)
+                model.acknowledgeOmissions()
+                assertTrue(checkNotNull(lib.lastAutoBackup()).warned)
+                assertArrayEquals(bytes, original.readBytes())
+                val partial = folder.toFile().listFiles()!!.single { "incomplete" in it.name }
+                assertTrue(readBackup(partial.toPath()).novels.single().readChapters.isEmpty())
+                val manual = folder.resolve("manual.json.gz")
+                model.createBackup(manual)
+                withTimeout(5000) { model.state.first { it.partialExport && !it.busy } }
+                assertFalse(Files.exists(manual))
+                model.answerPartial(true)
+                withTimeout(5000) { model.state.first { !it.partialExport && !it.busy } }
+                assertTrue(Files.exists(manual))
+            } finally { model.close() }
+        }
+    }
+
+    @Test fun onlyTheUniqueTemporaryOfferIsRestoredAfterConfirmation() {
+        val file = temp.newFile().toPath()
+        Files.writeString(file, """{"version":2,"novels":[{"sourceId":17,"url":"/book","title":"Book",
+            "favorite":true,"chapters":[{"url":"/b","name":"Chapter /b","privateMark":2,
+            "firstReadAt":1234,"read":true}]}]}""")
+        library().use { lib ->
+            lib.extensionWrite { db -> JdbcSyncSql(db).verify(true) }
+            lib.restoreBackup(readBackup(file), 98)
+            val old = checkNotNull(lib.book(key))
+            assertTrue(old.readChapters.isEmpty())
+            assertEquals("VERIFY", old.recovery.single().reason)
+            val confirmed = lib.remember(key, old.novel, chapters)
+            assertTrue(confirmed.recovery.isEmpty())
+            assertTrue("/b" in confirmed.incognitoRead)
+            assertEquals(1234L, confirmed.firstReadAt["/b"])
+        }
+    }
+
+    @Test fun laterOpposingActionDoesNotEraseEarlierPlace() {
+        library().use { lib ->
+            lib.extensionWrite { db -> runBlocking {
+                db.markStore().transactionWithSql { sql, sync ->
+                    sync.saveState(SyncState("test", "device"))
+                    sql.verify(true)
+                    val edit = SyncEdit.PutChapterState(SyncIds.chapterId(novel, "/b"), novel, "/b",
+                        ReadIntent(true, ReadCause.EXPLICIT), progress = ChapterProgress(0.4))
+                    sync.enqueue(edit, stamp, null)
+                    guardWaitingChapters(sql, sync)
+                    val newer = edit.copy(read = ReadIntent(false, ReadCause.EXPLICIT), progress = null)
+                    sync.enqueue(newer, stamp.after("device"), stamp)
+                    sql.verify(false)
+                    guardWaitingChapters(sql, sync)
+                    assertEquals(listOf(newer, edit.copy(read = null)), sync.queued(0, 10).map { it.edit })
+                }
+            } }
+        }
+    }
+}

@@ -143,6 +143,7 @@ pub enum Command {
     },
     DeleteDownloads {
         chapter_urls: Vec<String>,
+        whole_book: bool,
     },
     FlushPosition,
     ShowNovelUpdates,

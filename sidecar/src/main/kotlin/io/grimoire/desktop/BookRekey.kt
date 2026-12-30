@@ -124,6 +124,8 @@ internal fun Connection.moveChapterRows(from: NovelKey, to: NovelKey, chapter: (
  */
 internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, String>) {
     if (moved.isEmpty()) return
+    val origin = ChapterExchange(JdbcSyncSql(this), key)
+    require(moved.keys.all(origin::allows)) { "Unavailable chapter cannot be moved" }
     val where = "WHERE source_id=? AND novel_url=? AND chapter_url=?"
     for (table in chapterTables()) {
         // How much there is to keep in a row: the one that says more stays, and the chapter's own when both say the same.
@@ -144,7 +146,7 @@ internal fun Connection.moveListedChapters(key: NovelKey, moved: Map<String, Str
     }
     val before = query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.getLong(1) }.single()
     rekeyBook(key, key) { url -> moved[url] ?: url }
-    DesktopLibraryMirror.chaptersMoved(JdbcSyncSql(this), key, moved, before)
+    DesktopLibraryMirror.chaptersMoved(JdbcSyncSql(this), key, moved, before, origin)
 }
 
 /** A NovelUpdates link of [from] goes to [to], unless [to] has its own. */

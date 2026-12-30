@@ -702,7 +702,7 @@ private fun dispatchMethod(
     if (method in setOf("read", "readNext", "readPrevious", "download", "markCurrentChapterRead", "position",
             "markChaptersRead", "downloadChapters", "deleteDownloads", "dismissPlaceOffer", "acceptPlaceOffer",
             "openSavedCopy", "deleteSavedCopy")) {
-        if (state.recoveryOpen || params.optString("chapterSession") != state.chapterSession) return
+        if (state.recoveryOpen || params.optString("chapterSession") != state.chapterToken()) return
     }
     when (method) {
         "openSavedCopy", "deleteSavedCopy" -> model.reviewCopy(params.getLong("id"), state.chapterSession, method == "deleteSavedCopy")
@@ -725,6 +725,8 @@ private fun dispatchMethod(
         "cancelBookImport" -> model.cancelBookImport()
         "exportEpub" -> model.exportEpub(Paths.get(params.getString("path")))
         "showLibrary" -> model.showLibrary()
+        "acknowledgeOmissions" -> model.acknowledgeOmissions()
+        "confirmPartial", "cancelPartial" -> model.answerPartial(method == "confirmPartial")
         "createBackup" -> model.createBackup(Paths.get(params.getString("path")))
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
         "showUpdates" -> model.showUpdates()
@@ -824,7 +826,7 @@ private fun dispatchMethod(
         "deleteDownloads" -> {
             val arr = params.getJSONArray("chapterUrls")
             val urls = (0 until arr.length()).map(arr::getString)
-            model.deleteDownloads(urls)
+            model.deleteDownloads(urls, params.optBoolean("wholeBook"))
         }
 
         "removeFromLibrary" -> model.removeFromLibrary(params.novelKeys("books"))
@@ -1119,10 +1121,11 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("error", error ?: JSONObject.NULL)
 
 internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
-    .put("chapterSession", chapterSession)
+    .put("chapterSession", chapterToken())
     .put("recoveryOpen", recoveryOpen)
     .put("upgradeAvailable", upgradeAvailable)
     .put("omissions", omissions)
+    .put("omissionWarning", omissionWarning)
     .put("partialExport", partialExport)
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
@@ -1622,7 +1625,7 @@ private fun SavedBook.toJson(
         .put("lockedCount", lockedCount)
         .put("resumeChapterUrl", resumeChapter()?.url ?: JSONObject.NULL)
         .put("started", isStarted())
-        .put("position", position?.let {
+        .put("position", position?.takeUnless { it.chapterUrl in restricted }?.let {
             JSONObject().put("chapterUrl", it.chapterUrl).put("paragraph", it.paragraph).put("offset", it.offset)
         } ?: JSONObject.NULL)
     if (includeChapters) {
@@ -1638,8 +1641,8 @@ private fun SavedBook.toJson(
                 ch.url.isNotBlank() && ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
                 else -> downloadStatuses[ch.url]?.name
             }
-            val chRead = ch.url in readChapters
-            val progress = normalizeProgressFraction(portableProgress[ch.url]?.fraction)?.let { effectivePlace(chRead, it) }
+            val chRead = ch.url !in restricted && ch.url in readChapters
+            val progress = normalizeProgressFraction(portableProgress[ch.url]?.fraction)?.takeUnless { ch.url in restricted }?.let { effectivePlace(chRead, it) }
             ch.toJson()
                 .put("withheld", ch.url in withheld)
                 .put("locked", ch.locked || ch.url in restricted)
@@ -1914,3 +1917,7 @@ internal class CoverProxyServer(
 }
 
 private const val MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024
+
+
+// A refreshed listing can replace a slot without navigating away from Book Detail.
+private fun ReaderState.chapterToken() = "$chapterSession:${book?.key.hashCode()}:${book?.chapters.hashCode()}:${book?.withheld.hashCode()}"

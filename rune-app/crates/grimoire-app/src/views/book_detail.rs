@@ -115,7 +115,7 @@ pub struct LocalDeletion {
 pub enum BookDialog {
     DeleteLocal(LocalDeletion),
     DeleteCloud((String, String), String),
-    DeleteChapters(Vec<String>),
+    DeleteChapters(Vec<String>, bool),
     DeleteCopy(i64, String),
     RemoveImported,
     Edit,
@@ -211,6 +211,7 @@ struct DisplayCache {
 
 pub struct BookDetailUi {
     scope: String,
+    chapter_session: String,
     /// Opt-in desktop setting; hidden until the owner of Settings turns it on.
     pub show_novel_updates: bool,
     /// Remembered across books, as the section is collapsed by default.
@@ -245,6 +246,7 @@ impl Default for BookDetailUi {
     fn default() -> Self {
         Self {
             scope: String::new(),
+            chapter_session: String::new(),
             show_novel_updates: false,
             novel_updates_open: false,
             menu: None,
@@ -424,8 +426,11 @@ pub fn on_state(s: &mut State, model: &ReaderState) {
         return;
     };
     let id = book_id(book);
-    if s.book_detail.scope != id {
+    if s.book_detail.scope != id || model.chapter_session != s.book_detail.chapter_session {
         s.book_detail.reset(id.clone());
+        s.book_detail
+            .chapter_session
+            .clone_from(&model.chapter_session);
     }
     refresh_covers(s, model, book);
     if model.view == grimoire_core::ViewName::Book {
@@ -3026,7 +3031,7 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
                 move |s: &mut State| {
                     if downloaded {
                         s.book_detail.dialog =
-                            Some(BookDialog::DeleteChapters(vec![target.clone()]));
+                            Some(BookDialog::DeleteChapters(vec![target.clone()], false));
                     } else {
                         s.send(Command::DownloadChapters {
                             chapter_urls: vec![target.clone()],
@@ -3253,14 +3258,14 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
                     })
                 }),
         );
-    if !f.single_file && any_downloaded {
+    if !f.single_file && (any_downloaded || book.recovery.iter().any(|item| item.has_copy)) {
         menu = menu.separator().item(
             menu_item(i.t("detail.deleteAllDownloads"), "bd-bulk-delete")
                 .danger(true)
                 .on_select(|s: &mut State| {
                     close_menu(s);
                     let u = urls(s, |c| c.downloaded.unwrap_or(false));
-                    s.book_detail.dialog = Some(BookDialog::DeleteChapters(u))
+                    s.book_detail.dialog = Some(BookDialog::DeleteChapters(u, true))
                 }),
         );
     }
@@ -3725,7 +3730,7 @@ fn selection_bar(s: &State, f: &Facts, theme: &Theme) -> El {
             label,
             model.busy,
             move |s: &mut State| {
-                s.book_detail.dialog = Some(BookDialog::DeleteChapters(downloaded.clone()));
+                s.book_detail.dialog = Some(BookDialog::DeleteChapters(downloaded.clone(), false));
                 finish(s);
             },
         ));
@@ -3870,8 +3875,11 @@ fn accept_delete_cloud(s: &mut State) {
     }
 }
 fn accept_delete_chapters(s: &mut State) {
-    if let Some(BookDialog::DeleteChapters(urls)) = s.book_detail.dialog.take() {
-        s.send(Command::DeleteDownloads { chapter_urls: urls });
+    if let Some(BookDialog::DeleteChapters(urls, whole_book)) = s.book_detail.dialog.take() {
+        s.send(Command::DeleteDownloads {
+            chapter_urls: urls,
+            whole_book,
+        });
     }
 }
 fn accept_remove_imported(s: &mut State) {
@@ -3996,10 +4004,12 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
             layer,
             cancel,
         ),
-        Some(BookDialog::DeleteChapters(urls)) => confirm(
+        Some(BookDialog::DeleteChapters(urls, whole_book)) => confirm(
             theme,
             "bd-delete-chapters",
-            if urls.len() == 1 {
+            if *whole_book {
+                i.t("detail.deleteAllDownloads")
+            } else if urls.len() == 1 {
                 i.t("detail.deleteDownloadTitle")
             } else {
                 i.t_args(

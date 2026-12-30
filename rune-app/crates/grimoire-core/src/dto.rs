@@ -1034,6 +1034,8 @@ pub struct ReaderState {
     #[serde(default)]
     pub omissions: i64,
     #[serde(default)]
+    pub omission_warning: bool,
+    #[serde(default)]
     pub partial_export: bool,
     pub cloud: Option<CloudAccountState>,
     pub view: ViewName,

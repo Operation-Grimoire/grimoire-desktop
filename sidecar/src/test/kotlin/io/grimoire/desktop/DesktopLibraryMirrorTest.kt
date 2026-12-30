@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -208,6 +209,25 @@ class DesktopLibraryMirrorTest {
 
     private fun categoryRecord(id: String, name: String, order: Int = 0, hidden: Boolean = false) =
         SyncRecord.Category(id, name, order, hidden, ++seq, STAMP)
+
+    @Test fun sharedResumeCannotReplaceSafeLocalPlaceOrApplyItsMark() {
+        val a = Device()
+        val key = a.save(Book(1, chapters = listOf(1, 2)))
+        a.sent()
+        a.pulledAll()
+        a.exec("""INSERT OR REPLACE INTO chapter_addresses(source_id,novel_url,chapter_url,permanent)
+            VALUES(?,?,?, 'SHARED')""", key.sourceId, key.url, "/c/2")
+        a.pull(SyncRecord.Resume(novelId(1), chapterId(1, 1), seq = ++seq, hlc = STAMP))
+        val newer = STAMP.copy(wallMillis = STAMP.wallMillis + 10)
+        a.pull(chapterRecord(1, 2).copy(progress = io.grimoire.reading.sync.ChapterProgress(0.8), hlc = newer),
+            SyncRecord.Resume(novelId(1), chapterId(1, 2), seq = ++seq, hlc = newer))
+        val book = checkNotNull(a.library.book(key))
+        assertEquals("/c/1", book.resumeChapterUrl)
+        assertFalse("/c/2" in book.readChapters)
+        assertEquals(listOf("RESTRICTED", "RESTRICTED"), book.recovery.map { it.reason })
+        assertNull(a.library.chapterProgress(io.grimoire.reading.ChapterKey(key, "/c/2")))
+        assertTrue(a.edits().none { it is SyncEdit.PutResume || it is SyncEdit.PutChapterState })
+    }
 
     // ---- A chunk at a time ----
 

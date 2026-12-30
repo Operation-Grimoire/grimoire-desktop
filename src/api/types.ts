@@ -632,6 +632,7 @@ export interface ReaderState {
   recoveryOpen?: boolean;
   upgradeAvailable?: boolean;
   omissions?: number;
+  omissionWarning?: boolean;
   partialExport?: boolean;
   cloud?: import("../utils/cloudAccount").CloudAccount;
   view: ViewName;

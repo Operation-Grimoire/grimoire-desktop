@@ -439,6 +439,14 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if !matches!(s.route, Route::Reader { .. }) {
         return false;
     }
+    if s.startup
+        .state
+        .as_ref()
+        .is_none_or(|m| m.chapter_session != s.reader.chapter_session)
+    {
+        s.reader.model.take_events();
+        return false;
+    }
     super::speech::dispatch_cloud(s);
     let session = &mut s.reader;
     session.model.poll(t, tx);

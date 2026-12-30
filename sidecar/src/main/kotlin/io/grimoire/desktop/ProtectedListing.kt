@@ -27,7 +27,8 @@ internal fun Connection.protectedListing(key: NovelKey, book: SavedBook?, chapte
     val before = if (book == null || !links.proposed.protectedBook) old.rows() else {
         val places = urls("reading_checkpoints") + urls("chapter_progress") + urls("kept_places") +
             book.portableProgress.keys + listOfNotNull(book.position?.chapterUrl, book.resumeChapterUrl)
-        val marks = urls("reading_states") + urls("sync_read_requests") + urls("sync_changes")
+        val marks = urls("reading_states") + urls("sync_read_requests") + urls("sync_changes") +
+            query("SELECT chapter_url FROM chapter_holds $BOOK AND kind='edit'", key.sourceId, key.url) { it.getString(1) }
         old.mapIndexed { i, c -> c.row(i).copy(body = c.url in book.downloaded, place = c.url in places, mark = c.url in marks) }
     }
     val proposal = when (baseline) {
@@ -52,6 +53,7 @@ internal fun Connection.protectedListing(key: NovelKey, book: SavedBook?, chapte
             UUID.randomUUID().toString(), key.sourceId, key.url, url)
         execute("DELETE FROM library_updates $SLOT", key.sourceId, key.url, url)
     }
+    if (plan.action != Action.APPLY && plan.ledger.protectedBook) guardPending()
     when (plan.action) {
         Action.KEEP -> return null
         Action.REFUSE -> return baseline as? ChapterRefreshPlan.Keep ?: ChapterRefreshPlan.Keep(ISSUE_CHAPTERS_UNRECOGNISED)
@@ -61,7 +63,9 @@ internal fun Connection.protectedListing(key: NovelKey, book: SavedBook?, chapte
         val claimed = plan.result.priors.filterNotNull().toSet()
         val displaced = old.indices.filter { it !in claimed }.mapTo(mutableSetOf()) { old[it].url }
         // There can also be text from a chapter dropped by a previous, ordinary refresh.
-        val occupied = book.downloaded - old.mapTo(HashSet()) { it.url }
+        val occupied = (book.downloaded + urls("reading_checkpoints") + urls("chapter_progress") +
+            book.portableProgress.keys + listOfNotNull(book.position?.chapterUrl, book.resumeChapterUrl)) -
+            old.mapTo(HashSet()) { it.url }
         displaced += listed.map { it.url }.filter { it in occupied }
         if (displaced.isNotEmpty()) detach(book, displaced, plan.archive.mapTo(mutableSetOf()) { old[it].url } + occupied)
     }
@@ -79,6 +83,10 @@ internal fun SavedBook.withoutSlots(urls: Set<String>): SavedBook {
 
 internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<String> = urls) {
     val key = book.key
+    rememberDisplaced(key, urls)
+    for (url in urls) {
+        execute("""UPDATE chapter_holds SET reason='DISPLACED' $SLOT AND kind IN ('edit','file','incoming')""", key.sourceId, key.url, url)
+    }
     val chapters = book.chapters.associateBy { it.url }
     for (url in urls) {
         val args = arrayOf<Any>(key.sourceId, key.url, url)
@@ -122,24 +130,35 @@ internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<
             execute("DELETE FROM $table $SLOT", *args)
         }
         execute("DELETE FROM sync_changes $SLOT AND kind IN ('chapter','resume')", *args)
+        execute("DELETE FROM sync_held_places $SLOT", *args)
+        execute("DELETE FROM sync_history $SLOT", *args)
+        DesktopLibraryMirror.syncNovelId(key)?.let { novel ->
+            execute("DELETE FROM sync_absent_marks WHERE novel_id=? AND chapter_url=?", novel, url)
+            execute("DELETE FROM sync_retractions WHERE novel_id=? AND chapter_url=?", novel, url)
+        }
         execute("""INSERT INTO chapter_addresses(source_id,novel_url,chapter_url,owner,previous_owner) VALUES(?,?,?,?,?)
             ON CONFLICT DO UPDATE SET previous_owner=coalesce(owner,excluded.previous_owner),owner=excluded.owner""",
             *args, UUID.randomUUID().toString(), chapters[url]?.name)
     }
     putBook(book.withoutSlots(urls))
+    guardPending()
 }
 
 data class RecoveryItem(val id: Long, val title: String, val url: String, val hasCopy: Boolean, val reason: String)
 
 internal fun Connection.recoveryItems(key: NovelKey) =
-    query("""SELECT id,coalesce(json_extract(snapshot,'$.chapter.name'),chapter_url),chapter_url,body_id,reason
-        FROM chapter_holds $BOOK AND kind!='body' ORDER BY id""", key.sourceId, key.url) {
+    query("""SELECT id,coalesce(json_extract(snapshot,'$.chapter.name'),json_extract(payload,'$.title'),chapter_url),chapter_url,body_id,reason
+        FROM chapter_holds $BOOK AND kind NOT IN ('body','displaced') ORDER BY id""", key.sourceId, key.url) {
         RecoveryItem(it.getLong(1), it.getString(2), it.getString(3), it.getObject(4) != null, it.getString(5))
     }
 
 internal fun Connection.removeRecovery(key: NovelKey, id: Long? = null) {
-    if (id != null) execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind!='body'", key.sourceId, key.url, id)
-    else execute("UPDATE chapter_holds SET body_id=NULL $BOOK", key.sourceId, key.url)
+    if (id != null) {
+        // Deleting a held remote offer is local. Its next replay must not restore it.
+        execute("""UPDATE chapter_holds SET kind='displaced',payload=NULL,provenance='dismissed:'||id
+            $BOOK AND id=? AND kind='incoming'""", key.sourceId, key.url, id)
+        execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind NOT IN ('body','displaced')", key.sourceId, key.url, id)
+    } else execute("UPDATE chapter_holds SET body_id=NULL $BOOK", key.sourceId, key.url)
     execute("""DELETE FROM chapter_holds $BOOK AND kind='body' AND id NOT IN
         (SELECT body_id FROM chapter_holds WHERE body_id IS NOT NULL)""", key.sourceId, key.url)
 }

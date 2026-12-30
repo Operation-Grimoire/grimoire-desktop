@@ -44,6 +44,7 @@ internal fun SyncSql.deviceTime(serviceTime: Long): Long =
 
 internal object SyncedHistory {
     fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume) {
+        if (!ChapterExchange(sql, key).accepts(resume)) return
         if (sql.query("SELECT 1 FROM settings WHERE name='record_opened_history' AND value='0'") { true }.isNotEmpty()) return
         val device = sql.query("SELECT deviceId FROM sync_state WHERE id=1") { it.text(0) }.firstOrNull() ?: return
         val args = listOf(key.sourceId, key.url)
@@ -126,6 +127,7 @@ internal object SyncedHistory {
         ) { row ->
             val novel = NovelKey(row.getLong(2), row.getString(3))
             val book = books[novel] ?: return@query null
+            if (row.getString(4) in book.withheld) return@query null
             val chapter = book.chapters.firstOrNull { it.url == row.getString(4) } ?: return@query null
             DesktopHistoryEntry(-row.getLong(1), DesktopOpenedChapter(ChapterKey(novel, chapter.url),
                 book.novel.title, chapter.name), row.getLong(5))

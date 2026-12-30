@@ -66,6 +66,7 @@ export function BackupSection({ state }: { state: ReaderState }) {
 
       {!!state.omissions && <SettingGroup title={t("review.incomplete")}>
         <p role="status">{t("review.omitted", {count: state.omissions})}</p>
+        {state.omissionWarning && <Button onClick={() => void rpc("acknowledgeOmissions")}>{t("common.done")}</Button>}
       </SettingGroup>}
       {state.upgradeAvailable && <SettingGroup title={t("review.upgrade")}>
         <p>{t("review.privacy")}</p>

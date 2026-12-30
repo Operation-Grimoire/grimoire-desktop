@@ -121,7 +121,10 @@ export function BookDetailView({
     chapter: Chapter;
     indexInReadingOrder: number;
   } | null>(null);
-  const [confirmDeleteUrls, setConfirmDeleteUrls] = useState<string[] | null>(null);
+  const [deletion, setDeletion] = useState<{ urls: string[]; wholeBook: boolean } | null>(null);
+  const confirmDeleteUrls = deletion?.urls;
+  const setConfirmDeleteUrls = (urls: string[] | null, wholeBook = false) =>
+    setDeletion(urls ? { urls, wholeBook } : null);
   const [confirmResetOverrides, setConfirmResetOverrides] = useState(false);
   // Set while the chapter menu hands focus to the jump-to-number field instead of back to its trigger.
   const jumpFromMenu = useRef(false);
@@ -1115,10 +1118,10 @@ export function BookDetailView({
                             >
                               {t("detail.markAllUnread")}
                             </DropdownMenuItem>
-                            {!singleFile && allDownloadedUrls.length > 0 && (
+                            {!singleFile && (allDownloadedUrls.length > 0 || book.recovery?.some((item) => item.hasCopy)) && (
                               <>
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls)}>
+                                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls, true)}>
                                   {t("detail.deleteAllDownloads")}
                                 </DropdownMenuItem>
                               </>
@@ -1528,7 +1531,7 @@ export function BookDetailView({
       {confirmDeleteUrls && (
         <ConfirmDialog
           title={
-            confirmDeleteUrls.length === 1
+            deletion?.wholeBook ? t("detail.deleteAllDownloads") : confirmDeleteUrls.length === 1
               ? t("detail.deleteDownloadTitle")
               : t("detail.deleteDownloadsTitle", { count: confirmDeleteUrls.length })
           }
@@ -1538,7 +1541,7 @@ export function BookDetailView({
           onConfirm={() => {
             const urls = confirmDeleteUrls;
             setConfirmDeleteUrls(null);
-            void rpc("deleteDownloads", { chapterSession: state.chapterSession, chapterUrls: urls }).catch(() => {});
+            void rpc("deleteDownloads", { chapterSession: state.chapterSession, chapterUrls: urls, wholeBook: deletion?.wholeBook }).catch(() => {});
           }}
         />
       )}

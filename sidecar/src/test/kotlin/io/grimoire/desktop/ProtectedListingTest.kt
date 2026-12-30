@@ -53,4 +53,34 @@ class ProtectedListingTest {
             assertEquals(0L, library.recoveryBytes(key))
         }
     }
+
+    @Test fun spellingAndRekeyKeepEvidenceOnBothSides() {
+        val target = NovelKey(key.sourceId, "/renamed")
+        LocalLibrary(folder.newFolder().toPath()).use { lib ->
+            lib.remember(key, novel, listOf(dawn, noon))
+            lib.remember(target, novel.copy(url = target.url), listOf(dawn))
+            lib.markChapters(listOf(ChapterKey(target, dawn.url)), true, 51)
+            lib.extensionWrite { it.foldBook(key, target) }
+            val folded = checkNotNull(lib.book(target))
+            assertTrue(folded.readChapters.isEmpty())
+            assertTrue(folded.recovery.any { it.title == dawn.name })
+            assertTrue(dawn.url in folded.restricted)
+            lib.extensionWrite { it.rekeyBook(target, key) { url -> url } }
+            assertTrue(dawn.url in checkNotNull(lib.book(key)).restricted)
+        }
+    }
+
+    @Test fun migrationDoesNotCarryMarksIntoSharedAddress() {
+        val target = NovelKey(9, key.url)
+        LocalLibrary(folder.newFolder().toPath()).use { lib ->
+            lib.remember(key, novel, listOf(dawn))
+            lib.favorite(key, true)
+            lib.markChapters(listOf(ChapterKey(key, dawn.url)), true, 51)
+            val move = BookMigration(key, target, novel, listOf(dawn, noon), mapOf(dawn.url to dawn.url),
+                null, true, true, false, false)
+            val result = lib.migrateBook(move, 55)
+            assertTrue(result.readChapters.isEmpty())
+            assertTrue(dawn.url in result.restricted)
+        }
+    }
 }

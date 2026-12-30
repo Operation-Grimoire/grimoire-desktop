@@ -1885,7 +1885,14 @@ fn backup(r: &mut Rows, m: &ReaderState) {
                         .color(c.text_primary)
                         .wrap(),
                 )
-                .child(text(detail).font(BODY).color(c.text_secondary).wrap()),
+                .child(text(detail).font(BODY).color(c.text_secondary).wrap())
+                .children(m.omission_warning.then(|| {
+                    ActionButton::Secondary
+                        .build(c, i.t("common.done"), |s: &mut State| {
+                            s.send(Command::AcknowledgeOmissions)
+                        })
+                        .key("acknowledge-omissions")
+                })),
         );
     }
     if m.upgrade_available {

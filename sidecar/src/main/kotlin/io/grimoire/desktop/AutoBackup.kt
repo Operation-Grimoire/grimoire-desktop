@@ -54,10 +54,13 @@ data class AutoBackupStatus(
     val fileName: String? = null,
     /** Nothing was written (an empty library); checked again soon rather than after a full interval. */
     val skipped: Boolean = false,
+    val omissions: Int = 0,
+    val warned: Boolean = false,
 ) {
     fun encode(): String = JSONObject()
         .put("at", at).put("success", success).put("message", message)
-        .put("fileName", fileName ?: JSONObject.NULL).put("skipped", skipped).toString()
+        .put("fileName", fileName ?: JSONObject.NULL).put("skipped", skipped)
+        .put("omissions", omissions).put("warned", warned).toString()
 
     companion object {
         fun decode(text: String?): AutoBackupStatus? {
@@ -65,7 +68,7 @@ data class AutoBackupStatus(
             return AutoBackupStatus(
                 root.optLong("at", 0L), root.optBoolean("success", false), root.optString("message", ""),
                 if (root.isNull("fileName")) null else root.optString("fileName"),
-                root.optBoolean("skipped", false),
+                root.optBoolean("skipped", false), root.optInt("omissions", 0), root.optBoolean("warned"),
             )
         }
     }
