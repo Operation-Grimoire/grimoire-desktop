@@ -41,7 +41,6 @@ import {
 } from "../components/ExtensionSyncOffers";
 import { useI18n, type MessageKey } from "../i18n";
 import {
-  extensionOffersLocked,
   groupExtensions,
   isInstalled,
   languageChoices,
@@ -100,7 +99,7 @@ export function ExtensionsView({
   const [repoKey, setRepoKey] = useState("");
   const [reviewingOfferId, setReviewingOfferId] = useState<string | null>(null);
   const [offerToken, setOfferToken] = useState<string | null>(null);
-  const visibleExtensionSync = extensionOffersLocked(state) || !state.cloud?.extensionSyncAvailable || !state.cloud.syncExtensionsEnabled
+  const visibleExtensionSync = !state.cloud?.extensionSyncAvailable || !state.cloud.syncExtensionsEnabled
     ? null : state.extensionSync;
   const activeReviewOffer = visibleExtensionSync?.offers.find(
     (o) => o.token === reviewingOfferId && (o.alreadyEnrolled || o.reviewed),

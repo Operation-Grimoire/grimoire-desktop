@@ -680,7 +680,7 @@ private fun readEpub(
                 is EpubBlock.Image -> PageContent.Image(inlineForEntry(resolveImage(block.element)!!))
                 EpubBlock.Separator -> PageContent.Separator()
             }
-        }.orEmpty()
+        }.orEmpty().withEpubFormatting(epubDoc.body)
 
         // Legacy pre-schema-10 content for `upgradeNumberedChapters` recognition.
         val legacyDoc = parseEpubMarkup(html)
@@ -809,7 +809,7 @@ private fun readLegacySourceEpub(
             require(imageBudget >= 0) { "EPUB illustrations exceed 32 MB" }
             PageContent.Image(inlineImages.getOrPut(imagePath) { art.inlineUrl() })
         }
-        val chapter = content.takeIf { it.readable() }?.let {
+        val chapter = content.withEpubFormatting(doc.body()).takeIf { it.readable() }?.let {
             ImportedChapter(title, it, toc[entry]?.target ?: SyncIds.normalizeEpubChapterHref(archiveHref(rootFile), item.attr("href")))
         }
         chapterOf[entry] = chapter?.id
@@ -823,6 +823,106 @@ private fun readLegacySourceEpub(
         chapters,
         emptyList(),
     )
+}
+
+/**
+ * Keep the canonical text and ordinals for progress and speech. Attach only
+ * formatting whose text agrees with the importer. Never copy publisher URLs,
+ * attributes or images: art has already gone through the bounded archive reader.
+ */
+private fun List<PageContent>.withEpubFormatting(body: Element): List<PageContent> {
+    if (none { it is PageContent.Text }) return this
+    val pages = toMutableList()
+    // A repeated heading or a skipped image can change where the importer
+    // splits text. Index each text page once, and match in document order.
+    val positions = mutableMapOf<String, ArrayDeque<Int>>()
+    forEachIndexed { i, page ->
+        if (page is PageContent.Text) {
+            positions.getOrPut(page.text.trim().replace(SPACES, " ")) { ArrayDeque() }.addLast(i)
+        }
+    }
+    var index = 0
+    val tags = ArrayList<String>()
+    val allowed = setOf("b", "i", "em", "strong", "u", "s", "del", "sup", "sub", "small", "code",
+        "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ruby", "rt", "rp", "li")
+    val plain = StringBuilder()
+    val rich = StringBuilder()
+    var styled = false
+    fun open(tag: String) {
+        if (tag == "li") rich.append("<ul>")
+        rich.append("<").append(tag).append(">")
+        styled = true
+    }
+    fun close(tag: String) {
+        rich.append("</").append(tag).append(">")
+        if (tag == "li") rich.append("</ul>")
+    }
+    fun flush() {
+        if (plain.isNotBlank()) {
+            val candidates = positions[plain.toString().trim().replace(SPACES, " ")]
+            while (!candidates.isNullOrEmpty() && candidates.first() < index) candidates.removeFirst()
+            if (!candidates.isNullOrEmpty()) {
+                val at = candidates.removeFirst()
+                if (styled) {
+                    tags.asReversed().forEach(::close)
+                    pages[at] = (pages[at] as PageContent.Text).copy(html = rich.toString())
+                }
+                index = at + 1
+            }
+        }
+        plain.clear()
+        rich.clear()
+        styled = false
+    }
+    NodeTraversor.filter(object : NodeFilter {
+        override fun head(node: Node, depth: Int): FilterResult {
+            if (node is TextNode) {
+                if (rich.isEmpty()) tags.forEach(::open)
+                plain.append(node.wholeText)
+                rich.append(epubText(node.wholeText))
+            }
+            if (node !is Element) return FilterResult.CONTINUE
+            val tag = node.normalName()
+            if (tag in setOf("script", "style", "noscript")) return FilterResult.SKIP_ENTIRELY
+            if (node.isBlock || tag == "img" || tag == "image") flush()
+            if (tag == "br") {
+                if (rich.isEmpty()) tags.forEach(::open)
+                plain.append('\n')
+                rich.append("<br/>")
+                styled = true
+            }
+            if (depth <= 32 && tag in allowed) {
+                if (rich.isNotEmpty()) open(tag)
+                tags.add(tag)
+            }
+            return FilterResult.CONTINUE
+        }
+
+        override fun tail(node: Node, depth: Int): FilterResult {
+            if (node is Element) {
+                if (node.isBlock) flush()
+                if (depth <= 32 && node.normalName() in allowed) {
+                    val tag = tags.removeAt(tags.lastIndex)
+                    if (rich.isNotEmpty()) close(tag)
+                }
+            }
+            return FilterResult.CONTINUE
+        }
+    }, body)
+    flush()
+    return pages
+}
+
+/** Export only markup rebuilt from the same attribute-free tags as an import.
+ * Web pages may also carry HTML, so never write the original fragment to disk.
+ */
+internal fun PageContent.Text.epubMarkup(): String {
+    val markup = html?.takeIf { it.isNotBlank() }?.let {
+        val body = org.jsoup.Jsoup.parseBodyFragment(it).body()
+        val safe = listOf(copy(html = null)).withEpubFormatting(body).single() as PageContent.Text
+        safe.html?.trim()
+    }
+    return if (markup == null) "<p>${epubText(text).replace("\n", "<br/>")}</p>" else "<div>$markup</div>"
 }
 
 private fun legacyEpubPages(

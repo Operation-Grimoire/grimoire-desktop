@@ -72,7 +72,7 @@ class DesktopBookImportTest {
                   <spine><itemref idref="one"/><itemref idref="two"/><itemref idref="three"/></spine>
                 </package>
             """.trimIndent())
-            entry("OPS/first.xhtml", """<h1>First</h1><p>The book opened.</p>
+            entry("OPS/first.xhtml", """<h1>First</h1><p>The <strong>book</strong> opened.</p>
                 <ul><li>Outer <em>text</em><ul><li>Inside</li></ul>Last</li></ul>""")
             entry("OPS/ch/second.xhtml", """<h1>Second</h1><p>A cat appeared.</p>
                 <img src="../images/cat.png"/><img src="https://example.test/private.png"/>""")
@@ -85,11 +85,20 @@ class DesktopBookImportTest {
         assertEquals(listOf("First", "Second", "Illustration"), book.chapters.map { it.title })
         assertEquals(listOf("The book opened.", "Outer text", "Inside", "Last"),
             book.chapters.first().content.filterIsInstance<PageContent.Text>().map { it.text })
+        val source = parseSourceEpub(path, "/story", "Story").second
+        for (chapters in listOf(book.chapters, source)) {
+            val opening = chapters.first().content.first() as PageContent.Text
+            assertTrue(opening.html.orEmpty().contains("<strong>book</strong>"))
+            assertEquals(1, chapters[1].content.filterIsInstance<PageContent.Image>().size)
+            assertFalse(chapters[1].content.toString().contains("private.png"))
+        }
         assertEquals(book.novel.thumbnailUrl, book.chapters.last().content.filterIsInstance<PageContent.Image>().single().url)
         assertTrue(book.novel.thumbnailUrl!!.startsWith("data:image/png;base64,"))
         val exported = path.resolveSibling("Exported.epub")
         LocalLibrary(path.resolveSibling("library")).use { library ->
             val saved = library.importLocalBook(book, 100L)
+            val first = checkNotNull(library.downloaded(ChapterKey(saved.key, saved.chapters.first().url)))
+            assertTrue((first.first().content as PageContent.Text).html.orEmpty().contains("<strong>book</strong>"))
             assertEquals(3, writeEpub(exported, saved, readPages = { chapter ->
                 checkNotNull(library.downloaded(ChapterKey(saved.key, chapter)))
             }))
@@ -115,6 +124,18 @@ class DesktopBookImportTest {
         assertEquals(book.novel.thumbnailUrl, importedAgain.novel.thumbnailUrl)
         assertEquals(listOf("First", "Second", "Illustration"), importedAgain.chapters.map { it.title })
         assertEquals(book.chapters.map { it.content }, importedAgain.chapters.map { it.content })
+    }
+
+    @Test
+    fun exportedFormattingIsBoundToThePageTextAndHasNoPublisherAttributes() {
+        val page = PageContent.Text("A & B", """<em onclick="test()">A &amp; B</em><script>ignore()</script>
+            <img src="https://example.org/image"/>""")
+        assertEquals("<div><em>A &amp; B</em></div>", page.epubMarkup())
+        assertEquals("<p>Different</p>", page.copy(text = "Different").epubMarkup())
+        for (tag in listOf("em", "h2", "strong")) {
+            val fragment = "<$tag><br/>Title</$tag>"
+            assertEquals("<div>$fragment</div>", PageContent.Text("Title", fragment).epubMarkup())
+        }
     }
 
     @Test

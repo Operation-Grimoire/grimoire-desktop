@@ -28,6 +28,16 @@ for file in grimoire-app.exe grimoire-source-browser.exe jre/bin/java.exe sideca
   test -s "$work/Windows/$file"
 done
 bash "$scripts/deb.sh" "$work/Linux" "$version" "$work/out"
+actual=$(dpkg-deb -f "$work/out/"*.deb Version)
+test "$actual" = '0.2.0~alpha.1'
+for v in 0.2.0-alpha.2 0.2.0-beta.1 0.2.0-rc.1 0.2.0; do
+  mkdir "$work/test-$v"
+  bash "$scripts/deb.sh" "$work/test-$v" "$v" "$work"
+  next=$(dpkg-deb -f "$work/Grimoire_${v}_amd64.deb" Version)
+  dpkg --compare-versions "$actual" lt "$next"
+  actual=$next
+done
+test "$actual" = '0.2.0'
 dpkg-deb -x "$work/out/"*.deb "$work/unpacked"
 usr=$work/unpacked/usr
 test -x "$usr/bin/grimoire-app"

@@ -834,7 +834,6 @@
   "extSync.switch": "這台電腦上支援的存放庫與擴充功能也會與帳號同步。取代會將它們保留在這台電腦上，不會上傳。",
   "extSync.conflict": "簽署金鑰或網址不同。請在「擴充功能存放庫」中檢查此存放庫。",
   "extSync.dismissed": "已略過的建議",
-  "extSync.locked": "解鎖隱藏分類後就會顯示建議。",
   "cloud.title": "帳號與同步",
   "cloud.hint": "登入以在裝置間同步書櫃",
   "cloud.sync": "同步",

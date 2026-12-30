@@ -579,7 +579,6 @@
   "extSync.switch": "Bu bilgisayardaki desteklenen depolar ve eklentiler de hesapla eşitlenir. Değiştirme, bunları hesaba göndermeden bu bilgisayarda tutar.",
   "extSync.conflict": "İmza anahtarı veya adres farklı. Eklenti depoları bölümünden depoyu kontrol edin.",
   "extSync.dismissed": "Reddedilen öneriler",
-  "extSync.locked": "Gizli kategorilerin kilidini açtıktan sonra öneriler görünür.",
   "cloud.sync": "Eşitleme",
   "cloud.chooseSync": "Eşitleme yöntemini seç",
   "cloud.notSyncing": "Eşitlenmiyor",

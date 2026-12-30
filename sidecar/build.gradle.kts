@@ -31,6 +31,7 @@ dependencies {
     implementation("io.grimoire:reading-core:${readingCoreVersion.get()}")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
     implementation("io.grimoire:browser-sessions-core:0.1.0")
     implementation("org.jsoup:jsoup:1.17.2")
     implementation("org.json:json:$jsonVersion") {

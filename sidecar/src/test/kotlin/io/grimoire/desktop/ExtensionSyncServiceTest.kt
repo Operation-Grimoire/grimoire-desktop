@@ -40,7 +40,7 @@ class ExtensionSyncServiceTest {
             .put("hostLibraries", JSONArray()).put("file", "source.jar").put("sha256", sha256(jar)).put("size", jar.size)))
         .toString().toByteArray()
 
-    private inner class Device(service: LocalSyncService) : LibraryRows(LocalLibrary(temp.newFolder().toPath())), AutoCloseable {
+    private inner class Device(service: LocalSyncService? = null) : LibraryRows(LocalLibrary(temp.newFolder().toPath())), AutoCloseable {
         var requests = 0
         var refreshed = 0
         var disconnected = false
@@ -48,11 +48,11 @@ class ExtensionSyncServiceTest {
         val downloads = mutableListOf<String>()
         private val session = object : SyncSession {
             override val accountId = "reader"
-            override val endpoint = service.endpoint
+            override val endpoint = service?.endpoint ?: "https://sync.example.org"
             override suspend fun idToken(forceRefresh: Boolean): String {
                 requests++
                 if (forceRefresh) refreshed++
-                return if (disconnected) "signed-out" else service.token
+                return if (disconnected) "signed-out" else checkNotNull(service).token
             }
         }
         private val accounts = object : SyncAccounts {
@@ -109,6 +109,51 @@ class ExtensionSyncServiceTest {
         LocalSyncService.start(features, database).use { service -> runBlocking { withTimeout(40_000) { block(service) } } }
     }
 
+    @Test fun lockedLibraryStillShowsIncomingOfferAndReviewWithoutInstalling() = runBlocking {
+        Device().use { device ->
+            with(device) {
+                client.start()
+                library.storeLegacyHiddenShelfPin("123456")
+                val shelf = category("Private shelf", hidden = true)
+                save(Book(1, category = shelf, name = "Private title"))
+                val id = (SyncRepoUrls.classify(url) as SyncRepoUrl.Eligible).repoId
+                val stamp = Hlc(1_700_000_000_000, 0, "dev_remote")
+                store.transaction {
+                    val state = SyncState("reader", "dev_local", cursor = "c", fullResync = false,
+                        features = SyncFeatures(extensions = true))
+                    saveState(state)
+                    put(SyncRecord.Repo(id, true, "Example", desktop = DesktopRepoTarget(url, key), seq = 1, hlc = stamp), state.generation)
+                    put(SyncRecord.Source(checkNotNull(SyncRepoUrls.sourceIdForPackage(pkg)), pkg, true,
+                        seq = 2, hlc = stamp, repoId = id, name = "Sample", lang = "en"), state.generation)
+                }
+                ext.afterPull(ext.active!!.engine, SyncReport(completedPull = true))
+                fun checkPrivacy() {
+                    val visible = model.clientState(model.state.value.copy(view = View.EXTENSIONS,
+                        library = library.saved(), categories = library.categories(), hiddenShelfPinConfigured = true))
+                    assertTrue(visible.hasHiddenShelves && visible.hiddenShelfPinConfigured && !visible.hiddenShelvesUnlocked)
+                    assertTrue(visible.library.isEmpty() && visible.categories.isEmpty())
+                    assertTrue(manager.installed().isEmpty())
+                    assertTrue(manager.repositories().all { it.builtin })
+                }
+                checkPrivacy()
+                val handle = token()
+                assertEquals("Example", offer().getString("name"))
+                assertEquals("Sample", offer().getJSONArray("extensions").getJSONObject(0).getString("name"))
+                assertTrue(runCatching { ext.offers.accept(handle, setOf(pkg)) }.isFailure)
+                assertEquals(0, fetches)
+                ext.offers.review(handle)
+                assertTrue(offer().getBoolean("reviewed"))
+                checkPrivacy()
+                ext.offers.dismiss(handle)
+                val dismissed = checkNotNull(ext.offers.json())
+                assertEquals(1, dismissed.getInt("hiddenCount"))
+                ext.offers.restore(dismissed.getString("restoreToken"))
+                assertFalse(offer().getBoolean("reviewed"))
+                checkPrivacy()
+            }
+        }
+    }
+
     @Test fun signedRepoReviewInstallDeclineAndNonDestructiveRemoval() = live { service ->
         Device(service).use { a -> Device(service).use { b ->
             a.start()
@@ -137,12 +182,10 @@ class ExtensionSyncServiceTest {
             assertEquals(alias, b.manager.repositories().single { !it.builtin }.trust.indexUrl)
             Device(service).use { c ->
                 c.start()
-                val stale = c.token()
+                val incoming = c.token()
                 c.library.storeLegacyHiddenShelfPin("135790")
-                assertNull(c.rows())
-                assertTrue(runCatching { c.ext.offers.review(stale) }.isFailure)
+                assertEquals(incoming, c.token())
                 assertEquals(0, c.fetches)
-                c.exec("DELETE FROM settings WHERE name=?", HiddenShelfLock.PIN)
                 c.ext.offers.dismiss(c.token())
                 c.sync()
                 assertEquals(0, c.rows()!!.length())
@@ -271,7 +314,7 @@ class ExtensionSyncServiceTest {
         }
     }
 
-    @Test fun signingKeyPrefillIsBoundToUnlockAndCurrentOffer() = live { service ->
+    @Test fun signingKeyPrefillSurvivesLockButIsBoundToCurrentOffer() = live { service ->
         Device(service).use { a -> Device(service).use { b ->
             a.start()
             b.start()
@@ -282,19 +325,13 @@ class ExtensionSyncServiceTest {
             b.ext.offers.review(token)
             val preview = b.manager.check(url, key) { b.ext.offers.verifyPrefill(token, url) }.copy(offerToken = token)
             b.library.storeLegacyHiddenShelfPin("135790")
-            val count = b.fetches
-            assertTrue(runCatching { b.manager.check(url, key) { b.ext.offers.verifyPrefill(token, url) } }.isFailure)
-            assertEquals(count, b.fetches)
-            assertTrue(runCatching { b.manager.enroll(preview) }.isFailure)
-            assertNull(b.rows())
-            b.exec("DELETE FROM settings WHERE name=?", HiddenShelfLock.PIN)
-            assertTrue(runCatching { b.manager.enroll(preview) }.isFailure)
-            val next = b.token()
-            b.ext.offers.review(next)
+            b.ext.offers.verifyPrefill(token, url)
+            assertEquals(token, b.token())
             a.manager.removeRepository(repo)
             a.sync()
             b.sync()
-            assertTrue(runCatching { b.ext.offers.verifyPrefill(next, url) }.isFailure)
+            assertTrue(runCatching { b.ext.offers.verifyPrefill(token, url) }.isFailure)
+            assertTrue(runCatching { b.manager.enroll(preview) }.isFailure)
             b.add()
         } }
     }

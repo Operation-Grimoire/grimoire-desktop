@@ -804,7 +804,6 @@ export const en = {
   "extSync.switch": "Eligible repositories and extensions on this computer also sync with the account. Replacing keeps them on this computer without uploading them.",
   "extSync.conflict": "The signing key or address differs. Check the repository in Extension repositories.",
   "extSync.dismissed": "Dismissed offers",
-  "extSync.locked": "Offers show after you unlock hidden categories.",
   "cloud.title": "Account & sync",
   "cloud.hint": "Sign in to sync your library across devices",
   "cloud.sync": "Sync",

@@ -514,7 +514,8 @@ class ImportedBookIdentityTest {
         ))
         val book = parseLocalBook(path)
         val text = { value: String -> io.grimoire.api.model.novel.PageContent.Text(value) }
-        assertEquals(listOf(text("Chapter 1: Beginnings"), text("A")), book.chapters[0].content)
+        assertEquals(listOf(text("Chapter 1: Beginnings").copy(html = "<h1>Chapter 1: Beginnings</h1>"), text("A")),
+            book.chapters[0].content)
         assertEquals(listOf(text("A")), book.chapters[0].oldContent)
         assertNull(book.chapters[1].oldContent)
 

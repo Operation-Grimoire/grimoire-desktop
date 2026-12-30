@@ -1,9 +1,5 @@
-import type { BrowseSource, ExtensionRow, ReaderState } from "../api/types";
+import type { BrowseSource, ExtensionRow } from "../api/types";
 import { currentLang, t } from "../i18n/runtime.ts";
-
-export function extensionOffersLocked(state: Pick<ReaderState, "hasHiddenShelves" | "hiddenShelfPinConfigured" | "hiddenShelvesUnlocked">) {
-  return (state.hasHiddenShelves || state.hiddenShelfPinConfigured) && !state.hiddenShelvesUnlocked;
-}
 
 /** Which extensions the screen lists, as on Android's Extensions "Show" choice. */
 export type ExtensionSection = "ALL" | "INSTALLED" | "AVAILABLE" | "UPDATES";

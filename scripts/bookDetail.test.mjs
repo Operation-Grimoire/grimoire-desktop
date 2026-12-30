@@ -266,6 +266,26 @@ test("missing source offers direct Install when available in catalog, and pre-fi
   assert.ok(prefilteredExt.includes("Royal Road"));
   assert.ok(!prefilteredExt.includes("Scribble Hub"));
 
+  // Repository and extension consent stays available even when the library is locked.
+  for (const hiddenShelvesUnlocked of [false, true]) {
+    const state = {
+      ...baseState, view: "EXTENSIONS", hiddenShelvesUnlocked,
+      hasHiddenShelves: true, hiddenShelfPinConfigured: true,
+      cloud: { extensionSyncAvailable: true, syncExtensionsEnabled: true },
+      extensionSync: {
+        offers: [{ repoId: "sample", token: "offer", name: "Example Catalog", host: "example.org",
+          alreadyEnrolled: false, extensions: [{ pkg: "sample.title", name: "Sample Stories", lang: "en" }] }],
+        hiddenCount: 2, restoreToken: "restore",
+      },
+    };
+    const offers = renderToStaticMarkup(h(I18nProvider, null, h(UiProviders, null,
+      h(ExtensionsView, { state, initialSearch: null }))));
+    assert.match(offers, /data-extension-sync-card="true"/);
+    assert.match(offers, /Example Catalog/);
+    assert.match(offers, /Dismissed offers/);
+    assert.match(offers, /Review/);
+  }
+
   const normalExt = renderToStaticMarkup(
     h(I18nProvider, null, h(UiProviders, null,
       h(ExtensionsView, { state: { ...baseState, view: "EXTENSIONS" }, initialSearch: null }))),

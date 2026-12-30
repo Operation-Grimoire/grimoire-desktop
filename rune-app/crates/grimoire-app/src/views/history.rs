@@ -1,7 +1,7 @@
 //! Reading history belongs to the engine. Browsing history is a bounded,
-//! session-local list of non-library visits, never recorded in Incognito.
+//! persistent Browse list of non-library visits, never recorded in Incognito.
 use super::updates::{
-    Item, chapter_name, chip, confirm, cover, day, day_label, list, menu, more, now, symbol, time,
+    Item, chapter_name, chip, confirm, cover, day, day_label, list, menu, more, symbol, time,
 };
 use crate::State;
 use grimoire_core::{Command, HistoryEntry, ReaderState, SavedBook, ViewName};
@@ -14,29 +14,14 @@ use std::{
     sync::{Arc, Weak},
 };
 
-struct Visit {
-    source: String,
-    url: String,
-    title: String,
-    thumbnail: Option<String>,
-    at: i64,
-}
-
-impl Visit {
-    fn key(&self) -> String {
-        format!("{}:{}", self.source, self.url)
-    }
-}
-
+use super::browse::Recent as Visit;
 #[derive(Default)]
 pub(crate) struct History {
     browsing: bool,
-    visits: Vec<Visit>,
-    current: Option<String>,
     collapsed: HashSet<i64>,
     query: TextEdit,
     menu: bool,
-    confirm: bool,
+    pub(crate) confirm: bool,
     reading: RefCell<Option<ReadingRows>>,
 }
 
@@ -46,58 +31,10 @@ impl History {
             self.menu = false;
             self.confirm = false;
         }
-        if !self.visits.is_empty() {
-            let library: HashSet<_> = m
-                .library
-                .iter()
-                .filter(|b| b.favorite)
-                .map(|b| (&b.source_id, &b.novel_url))
-                .collect();
-            self.visits
-                .retain(|e| !library.contains(&(&e.source, &e.url)));
-        }
-        let Some(b) = m
-            .book
-            .as_ref()
-            .filter(|_| matches!(m.view, ViewName::Reader | ViewName::Book))
-        else {
-            self.current = None;
-            return;
-        };
-        let key = format!("{}:{}", b.source_id, b.novel_url);
-        if b.favorite {
-            self.visits.retain(|v| v.key() != key);
-        }
-        // Keep the visit boundary even when recording is off. Turning history
-        // back on while looking at a private book must not add that visit.
-        if self.current.as_ref() == Some(&key) {
-            return;
-        }
-        self.current = Some(key.clone());
-        if !m.history_recording
-            || m.book_origin != ViewName::Browse
-            || m.view != ViewName::Book
-            || b.favorite
-            || hidden(m, &key)
-        {
-            return;
-        }
-        self.visits.retain(|v| v.key() != key);
-        self.visits.insert(
-            0,
-            Visit {
-                source: b.source_id.clone(),
-                url: b.novel_url.clone(),
-                title: b.novel.title.clone(),
-                thumbnail: b.novel.thumbnail_url.clone(),
-                at: now(),
-            },
-        );
-        self.visits.truncate(200);
     }
 
-    fn clear(&mut self, m: &ReaderState) {
-        self.visits.retain(|v| hidden(m, &v.key()));
+    fn clear(b: &mut super::browse::Browse, m: &ReaderState) -> bool {
+        b.retain_visits(|v| hidden(m, &v.key()))
     }
 }
 
@@ -142,7 +79,7 @@ struct ReadingRows {
 fn visible(s: &State, m: &ReaderState) -> (Rc<Vec<Item<Row>>>, bool) {
     let h = &s.history;
     if h.browsing {
-        let (rows, any) = project(h, m);
+        let (rows, any) = project(h, m, &s.browse.recent);
         return (Rc::new(rows), any);
     }
     let mut cache = h.reading.borrow_mut();
@@ -153,7 +90,7 @@ fn visible(s: &State, m: &ReaderState) -> (Rc<Vec<Item<Row>>>, bool) {
     {
         return (last.rows.clone(), !m.history.is_empty());
     }
-    let (rows, any) = project(h, m);
+    let (rows, any) = project(h, m, &s.browse.recent);
     let rows = Rc::new(rows);
     if let Some(model) = &s.startup.state {
         *cache = Some(ReadingRows {
@@ -166,7 +103,7 @@ fn visible(s: &State, m: &ReaderState) -> (Rc<Vec<Item<Row>>>, bool) {
     (rows, any)
 }
 
-fn project(h: &History, m: &ReaderState) -> (Vec<Item<Row>>, bool) {
+fn project(h: &History, m: &ReaderState, visits: &[Visit]) -> (Vec<Item<Row>>, bool) {
     let query = h.query.text.trim().to_lowercase();
     let mut rows = vec![];
     let mut previous = None;
@@ -186,7 +123,7 @@ fn project(h: &History, m: &ReaderState) -> (Vec<Item<Row>>, bool) {
     };
     let mut any = false;
     if h.browsing {
-        for (n, v) in h.visits.iter().enumerate() {
+        for (n, v) in visits.iter().enumerate() {
             if hidden(m, &v.key()) {
                 continue;
             }
@@ -292,7 +229,7 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
             )
         }
         Row::Browsing(n) => {
-            let e = &s.history.visits[n];
+            let e = &s.browse.recent[n];
             let detail =
                 m.sources
                     .iter()
@@ -312,13 +249,17 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
                 c,
                 i.t("history.removeEntry"),
                 text("×").font(TITLE).color(c.text_secondary),
-                move |s| s.history.visits.retain(|v| v.key() != key),
+                move |s| {
+                    if !s.browse.retain_visits(|v| v.key() != key) {
+                        s.failure = Some(s.i18n.t("errors.actionFailed"));
+                    }
+                },
             )
             .key(format!("history-remove-{}", e.key()));
             (
                 &e.title,
                 detail,
-                e.thumbnail.as_deref(),
+                e.cover.as_deref(),
                 e.at,
                 e.key(),
                 open,
@@ -333,11 +274,15 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
         .min_w(0.)
         .role("button")
         .focusable(true)
-        .label(i.t("history.openDetails"))
+        .label(format!(
+            "{} · {title} · {detail}",
+            i.t("history.openDetails")
+        ))
         .key(format!("history-detail-{key}"))
         .child(cover(s, c, thumbnail, title))
         .child(
             col()
+                .items_start()
                 .grow(1.)
                 .min_w(0.)
                 .gap(4.)
@@ -361,7 +306,7 @@ fn render(s: &State, m: &ReaderState, c: &Colors, item: &Row) -> El {
             let id = m.history[n].id;
             body.on_press(move |s: &mut State| s.send(Command::OpenHistoryBook { id }))
         }
-        Row::Browsing(n) => body.on_press(visit_action(&s.history.visits[n])),
+        Row::Browsing(n) => body.on_press(visit_action(&s.browse.recent[n])),
         _ => unreachable!(),
     };
     row()
@@ -517,8 +462,10 @@ pub(crate) fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
                 s.history.confirm = false;
                 s.history.query = TextEdit::new("");
                 if s.history.browsing {
-                    if let Some(m) = &s.startup.state {
-                        s.history.clear(m)
+                    if let Some(m) = &s.startup.state
+                        && !History::clear(&mut s.browse, m)
+                    {
+                        s.failure = Some(s.i18n.t("errors.actionFailed"));
                     }
                 } else {
                     s.send(Command::ClearHistory)
@@ -537,7 +484,7 @@ pub(super) mod tests {
     use rune::Env;
 
     pub(in crate::views) fn sample() -> ReaderState {
-        let base = now();
+        let base = super::super::updates::now();
         ReaderState {
             view: ViewName::History,
             history_recording: false,
@@ -681,6 +628,11 @@ pub(super) mod tests {
     #[test]
     fn private_visit_stays_private_and_clear_respects_hidden_shelves() {
         let mut h = History::default();
+        let mut b = super::super::browse::Browse::default();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_owned();
+        std::fs::create_dir_all(dir.join("browse-covers")).unwrap();
+        b.load(dir.clone());
         let mut m = ReaderState {
             view: ViewName::Book,
             book_origin: ViewName::Browse,
@@ -695,20 +647,35 @@ pub(super) mod tests {
             }),
             ..Default::default()
         };
-        h.receive(&m);
+        b.record(&m);
         m.history_recording = true;
-        h.receive(&m);
-        assert!(h.visits.is_empty());
+        b.record(&m);
+        assert!(b.recent.is_empty());
         for url in ["a", "b", "a"] {
             m.book.as_mut().unwrap().novel_url = url.into();
-            h.receive(&m);
+            b.record(&m);
         }
-        assert_eq!(h.visits.len(), 2);
+        assert_eq!(b.recent.len(), 2);
         m.locked_novels = Some(vec!["1:b".into()]);
         h.browsing = true;
-        assert_eq!(project(&h, &m).0.len(), 2);
-        h.clear(&m);
-        assert_eq!(h.visits[0].url, "b");
-        assert!(!project(&h, &m).1);
+        assert_eq!(project(&h, &m, &b.recent).0.len(), 2);
+        b.load(dir.clone());
+        assert!(b.recent[0].at > 0);
+        b.retain_visits(|v| v.url != "a");
+        b.load(dir.clone());
+        assert_eq!(b.recent.len(), 1);
+        m.book.as_mut().unwrap().novel_url = "c".into();
+        b.record(&m);
+        let orphan = dir.join("browse-covers/1234567890abcdef");
+        std::fs::write(&orphan, b"image").unwrap();
+        History::clear(&mut b, &m);
+        assert!(!orphan.exists());
+        b.load(dir.clone());
+        assert_eq!(b.recent.len(), 1);
+        std::fs::remove_file(dir.join("browse.json")).unwrap();
+        std::fs::create_dir(dir.join("browse.json")).unwrap();
+        assert!(!b.retain_visits(|_| false));
+        assert_eq!(b.recent[0].url, "b");
+        assert!(!project(&h, &m, &b.recent).1);
     }
 }

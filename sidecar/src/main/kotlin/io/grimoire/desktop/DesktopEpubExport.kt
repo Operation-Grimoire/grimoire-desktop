@@ -76,7 +76,7 @@ internal fun writeEpub(
                     append("<h1>$chapterTitle</h1>")
                     readPages(chapter.url).forEach { page ->
                         when (val content = page.content) {
-                            is PageContent.Text -> append("<p>${epubText(content.text).replace("\n", "<br/>")}</p>")
+                            is PageContent.Text -> append(content.epubMarkup())
                             is PageContent.Image -> image(content.url)?.let { append("""<p><img src="$it" alt=""/></p>""") }
                             is PageContent.Separator -> append("<hr/>")
                         }
@@ -115,7 +115,7 @@ private fun xhtml(title: String, body: String): String =
       <head><title>$title</title></head><body>$body</body>
     </html>"""
 
-private fun epubText(text: String): String {
+internal fun epubText(text: String): String {
     val clean = buildString(text.length) {
         text.codePoints().forEach { cp ->
             if (cp == 9 || cp == 10 || cp == 13 || cp in 0x20..0xD7FF || cp in 0xE000..0xFFFD || cp in 0x10000..0x10FFFF) {

@@ -887,7 +887,6 @@
   "extSync.switch": "Los repositorios y las extensiones compatibles de este equipo también se sincronizan con la cuenta. Reemplazar los conserva en el equipo sin subirlos.",
   "extSync.conflict": "La clave de firma o la dirección no coincide. Comprueba el repositorio en Repositorios de extensiones.",
   "extSync.dismissed": "Sugerencias descartadas",
-  "extSync.locked": "Las sugerencias aparecen al desbloquear las categorías ocultas.",
   "cloud.title": "Cuenta y sincronización",
   "cloud.hint": "Inicia sesión para sincronizar tu biblioteca entre dispositivos",
   "cloud.sync": "Sincronización",

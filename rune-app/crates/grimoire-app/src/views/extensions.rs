@@ -35,6 +35,15 @@ pub(crate) struct Extensions {
     error: Option<String>,
 }
 
+impl Extensions {
+    pub(crate) fn blocking(&self) -> bool {
+        self.link.is_some()
+            || self.review.is_some()
+            || self.form.is_some()
+            || self.removal.is_some()
+            || self.confirming.is_some()
+    }
+}
 struct Confirmation {
     generation: u64,
     busy_seq: u64,
@@ -70,10 +79,7 @@ enum Removal {
 
 fn sync(m: &ReaderState) -> Option<&ExtensionSyncOffersState> {
     let cloud = m.cloud.as_ref()?;
-    if cloud.extension_sync_available != Some(true)
-        || cloud.sync_extensions_enabled != Some(true)
-        || ((m.has_hidden_shelves || m.hidden_shelf_pin_configured) && !m.hidden_shelves_unlocked)
-    {
+    if cloud.extension_sync_available != Some(true) || cloud.sync_extensions_enabled != Some(true) {
         return None;
     }
     m.extension_sync.as_ref().filter(|sync| {
@@ -257,9 +263,13 @@ fn header(s: &State, m: &ReaderState, t: &Theme) -> El {
         (Section::Available, "extensions.available"),
         (Section::Updates, "extensions.updates"),
     ] {
-        tabs = tabs.child(button(t, key, i.t(key), x.section == section, move |s| {
-            s.extensions.section = section
-        }));
+        tabs = tabs.child(browse::choice_button(
+            t,
+            key,
+            i.t(key),
+            x.section == section,
+            move |s| s.extensions.section = section,
+        ));
     }
     if m.extension_rows
         .iter()
@@ -344,6 +354,7 @@ fn catalog_row(s: &State, m: &ReaderState, t: &Theme, r: &ExtensionItem) -> El {
         _ => String::new(),
     };
     let mut content = col()
+        .items_start()
         .grow(1.)
         .min_w(0.)
         .gap(3.)
@@ -1448,13 +1459,31 @@ mod tests {
     }
 
     #[test]
-    fn offers_require_both_sync_flags_and_unlocked_shelves() {
+    fn chinese_content_filters_apply_to_extension_rows() {
+        let mut s = State::default();
+        scene(&mut s, false);
+        s.extensions.section = Section::All;
+        s.settings.prefs.content_languages = vec!["zh-CN".into(), "zh-TW".into()];
+        browse::apply_languages(&mut s);
+        let mut m = s.startup.state.as_ref().unwrap().as_ref().clone();
+        for (row, lang) in m
+            .extension_rows
+            .iter_mut()
+            .zip(["zh-cn", "ZH-TW", "en", "es"])
+        {
+            row.lang = lang.into();
+        }
+        assert_eq!(visible(&s, &m).len(), 2);
+    }
+
+    #[test]
+    fn offers_require_both_sync_flags_independently_of_the_pin() {
         let mut s = State::default();
         scene(&mut s, true);
         let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
         assert!(sync(m).is_some());
         m.hidden_shelf_pin_configured = true;
-        assert!(sync(m).is_none());
+        assert!(sync(m).is_some());
         m.hidden_shelves_unlocked = true;
         assert!(sync(m).is_some());
         m.cloud.as_mut().unwrap().sync_extensions_enabled = Some(false);
@@ -1465,7 +1494,7 @@ mod tests {
     }
 
     #[test]
-    fn relocking_removes_review_and_unsigned_prefill_without_hint() {
+    fn locked_shelves_keep_review_dismissals_and_unsigned_prefill() {
         let mut rt = desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
         rt.update(|s, _| {
             scene(s, true);
@@ -1473,29 +1502,60 @@ mod tests {
             let o = &mut m.extension_sync.as_mut().unwrap().offers[0];
             o.official = false;
             o.already_enrolled = false;
-            o.reviewed = true;
+            o.name = "Example Catalog".into();
             o.index_url = Some("https://example.org/custom.json".into());
             o.repo_id = "sample".into();
             m.has_hidden_shelves = true;
-            m.hidden_shelves_unlocked = true;
+            m.hidden_shelf_pin_configured = true;
+            m.hidden_shelves_unlocked = false;
+            m.locked_novels = Some(vec!["1:private-book".into()]);
         });
         rt.frame(0.);
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.text.as_ref().is_some_and(|t| t.contains("private-book")))
+        );
+        assert!(rt.find("sync-offers").is_some() && rt.find("dismissed-offers").is_some());
+        assert!(
+            rt.state
+                .startup
+                .state
+                .as_ref()
+                .unwrap()
+                .categories
+                .is_empty()
+        );
+        assert!(rt.state.startup.state.as_ref().unwrap().library.is_empty());
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("Example Catalog"))
+        );
         rt.click("accept-sample");
+        assert_eq!(rt.state.extensions.review.as_deref(), Some("offer"));
+        assert!(rt.find("review-accept").is_none());
+        rt.update(|s, _| {
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.extension_sync.as_mut().unwrap().offers[0].reviewed = true;
+            receive(s);
+        });
+        rt.frame(0.);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_ref().is_some_and(|v| v.contains("River Tales")))
+        );
         assert!(rt.find("unsigned-warning").is_some());
         rt.click("offer-with-key");
         assert!(rt.state.extensions.form.is_some());
         rt.update(|s, _| {
-            Arc::make_mut(s.startup.state.as_mut().unwrap()).hidden_shelves_unlocked = false;
+            Arc::make_mut(s.startup.state.as_mut().unwrap()).hidden_shelves_unlocked = true;
             receive(s);
         });
         rt.frame(0.);
-        assert!(rt.state.extensions.form.is_none());
-        assert!(rt.find("sync-offers").is_none());
-        assert!(
-            !rt.elements()
-                .iter()
-                .any(|e| e.text.as_deref() == Some(&rt.state.i18n.t("extSync.locked")))
-        );
+        assert!(rt.state.extensions.form.is_some());
+        assert!(rt.find("sync-offers").is_some());
     }
 
     #[test]

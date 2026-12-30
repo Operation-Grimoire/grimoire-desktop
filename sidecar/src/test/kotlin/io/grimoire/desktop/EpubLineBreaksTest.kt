@@ -82,6 +82,27 @@ class EpubLineBreaksTest {
         assertTrue(commitReadingCheckpoint(CheckpointCommand(session, 1, checkNotNull(projection.capture(page)))) {} is CheckpointCommit.Committed)
     }
 
+    @Test fun plainEpubGetsFormattingOnceWithoutMovingItsPlace() {
+        val path = epub("<p>First.</p><p>Keep <strong>this</strong> place.</p><p>Third.</p>")
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            val saved = earlier(library, path)
+            val chapter = ChapterKey(saved.key, saved.chapters.first().url)
+            library.extensionWrite {
+                it.execute("INSERT OR REPLACE INTO settings(name,value) VALUES('epub_text','reading-core-0.8')")
+            }
+            library.position(chapter, 1, 0)
+            library.flush()
+            library.checkpoint(chapter, 1)
+            val position = library.book(saved.key)!!.position
+            val before = checkNotNull(library.readReadingCheckpoint(chapter))
+            assertEquals(1, library.rewrapEpubBooks())
+            assertEquals("Keep <strong>this</strong> place.", (library.downloaded(chapter)!![1].content as PageContent.Text).html)
+            assertEquals(position, library.book(saved.key)!!.position)
+            assertEquals(before.position, library.readReadingCheckpoint(chapter)?.position)
+            assertEquals(0, library.rewrapEpubBooks())
+        }
+    }
+
     @Test fun aBookImportedEarlierIsPutRightOnceWithItsPlaceAndMarks() {
         val path = epub(*chapters)
         val dir = temp.newFolder().toPath()

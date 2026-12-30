@@ -166,8 +166,11 @@ impl ToggleRow {
             }));
         if self.compact && self.checked {
             face = face.child(
-                el().key("checked-marker").size(7., 7.).radius(3.5)
-                    .fill(c.text_primary).absolute(3., 4.)
+                el().key("checked-marker")
+                    .size(7., 7.)
+                    .radius(3.5)
+                    .fill(c.text_primary)
+                    .absolute(3., 4.),
             );
         }
         if !self.compact {
@@ -235,6 +238,16 @@ pub const NAVIGATION: [(Route, &str, &Icon); 7] = [
         &icons::SETTINGS,
     ),
 ];
+
+pub fn visible_navigation(
+    extra: bool,
+) -> impl DoubleEndedIterator<Item = (Route, &'static str, &'static Icon)> {
+    NAVIGATION[..6]
+        .iter()
+        .copied()
+        .chain(extra.then_some((Route::NovelUpdates, "nu.title", &icons::BOOK)))
+        .chain([NAVIGATION[6]])
+}
 
 pub struct AppShell<'a> {
     pub colors: &'a Colors,
@@ -332,20 +345,26 @@ impl AppShell<'_> {
             .gap(3.)
             .fill(c.bg_sidebar)
             .child(brand.child(collapse))
-            .children(NAVIGATION[..6].iter().copied().map(nav))
             .children(
-                self.show_novel_updates
-                    .then(|| nav((Route::NovelUpdates, "nu.title", &icons::BOOK))),
+                visible_navigation(self.show_novel_updates)
+                    .filter(|(route, _, _)| !matches!(route, Route::Settings(_)))
+                    .map(nav),
             )
             .children(self.update_available.then(|| {
                 let label = i.t("appUpdate.updateGrimoire");
-                control(c, compact)
-                    .key("app-update")
-                    .label(label.clone())
-                    .fill(c.accent_soft)
-                    .child(icon(&icons::UPDATES, 19.).color(c.accent))
-                    .children((!compact).then(|| text(label).font(BODY).color(c.accent).truncate()))
-                    .on_press(move |s: &mut S| dispatch(s, ShellAction::Update))
+                Button::new(
+                    control(c, compact)
+                        .key("app-update")
+                        .fill(c.accent_soft)
+                        .child(icon(&icons::UPDATES, 19.).color(c.accent))
+                        .children(
+                            (!compact)
+                                .then(|| text(label.clone()).font(BODY).color(c.accent).truncate()),
+                        ),
+                )
+                .label(label)
+                .on_press(move |s: &mut S| dispatch(s, ShellAction::Update))
+                .build()
             }))
             .child(el().grow(1.))
             .child(

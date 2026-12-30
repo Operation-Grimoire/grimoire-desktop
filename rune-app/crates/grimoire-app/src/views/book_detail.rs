@@ -56,6 +56,7 @@ macro_rules! solid {
         };
     };
 }
+outline!(ARROW_UP, "M12 20V4m-7 7 7-7 7 7");
 outline!(ARROW_LEFT, "M19 12H5m6-6-6 6 6 6");
 outline!(CHEVRON_DOWN, "m6 9 6 6 6-6");
 outline!(CHEVRON_RIGHT, "m9 6 6 6-6 6");
@@ -220,11 +221,19 @@ pub struct BookDetailUi {
     filter: Filter,
     query: TextEdit,
     jump: TextEdit,
+    jump_error: Option<String>,
+    filtered_jump: Option<String>,
+    highlight: Option<String>,
+    share: [bool; 3],
+    share_notice: Option<&'static str>,
     description_open: bool,
     genres_open: bool,
     lightbox: bool,
     selecting: bool,
     selected: HashSet<String>,
+    selection_anchor: Option<String>,
+    chapter_menu: Option<(String, rune::PointerPress)>,
+    scroll_y: f32,
     checking_copy: bool,
     asked: Option<String>,
     edit: EditForm,
@@ -244,11 +253,19 @@ impl Default for BookDetailUi {
             filter: Filter::All,
             query: TextEdit::new(""),
             jump: TextEdit::new(""),
+            jump_error: None,
+            filtered_jump: None,
+            highlight: None,
+            share: [false; 3],
+            share_notice: None,
             description_open: false,
             genres_open: false,
             lightbox: false,
             selecting: false,
             selected: HashSet::new(),
+            selection_anchor: None,
+            chapter_menu: None,
+            scroll_y: 0.,
             checking_copy: false,
             asked: None,
             edit: EditForm {
@@ -275,6 +292,27 @@ impl BookDetailUi {
             covers,
             ..Self::default()
         };
+    }
+    pub(crate) fn blocking(&self) -> bool {
+        self.dialog.is_some()
+            || self.lightbox
+            || self.rating_open
+            || self.jump_open
+            || self.chapter_menu.is_some()
+            || self.menu.is_some()
+    }
+    pub(crate) fn dismiss_popover(&mut self, tx: &mut Tx) -> bool {
+        if self.rating_open {
+            self.rating_open = false;
+            tx.focus("bd-rate", true);
+            true
+        } else if self.jump_open {
+            self.jump_open = false;
+            tx.focus("bd-bulk", true);
+            true
+        } else {
+            false
+        }
     }
     pub fn dialog(&self) -> Option<&BookDialog> {
         self.dialog.as_ref()
@@ -1462,7 +1500,16 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
         .w_full()
         .items_center()
         .scroll(ScrollSpec::default())
+        .on_scroll_offset_state(|s: &mut State, pos, _| s.book_detail.scroll_y = pos.offset[1])
         .child(page);
+    #[cfg(test)]
+    let scroll = if ui.scroll_y > 0. {
+        let y = ui.scroll_y;
+        scroll.on_mount(move |_: &mut State, tx| tx.scroll_to_instant("bd-scroll", 0., y))
+    } else {
+        scroll
+    };
+    chapter_menu(s, theme, &mut layer);
     let mut shell = col()
         .key("bd-root")
         .grow(1.)
@@ -1471,6 +1518,29 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
         .child(scroll);
     if ui.selecting {
         shell = shell.child(selection_bar(s, &f, theme));
+    }
+    if ui.scroll_y > 360. {
+        let bottom = if ui.selecting { 86. } else { 24. };
+        let (left, right) = if i.is_rtl() {
+            (Some(24.), None)
+        } else {
+            (None, Some(24.))
+        };
+        shell = shell.child(
+            icon_button(
+                c,
+                &ARROW_UP,
+                i.t("detail.scrollToTop"),
+                "bd-top",
+                true,
+                |_: &mut State, tx: &mut Tx| tx.scroll_to_y("bd-scroll", 0.),
+            )
+            .size(42., 42.)
+            .radius(21.)
+            .fill(c.accent_soft)
+            .border(1., c.border_hairline)
+            .pin(left, None, right, Some(bottom)),
+        );
     }
     dialogs(s, &f, theme, &mut layer);
     root(shell, layer)
@@ -1534,6 +1604,8 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
     menu = menu.item(
         menu_item(i.t("detail.shareCard"), "bd-menu-share").on_select(|s: &mut State| {
             close_menu(s);
+            s.book_detail.share = [false; 3];
+            s.book_detail.share_notice = None;
             s.book_detail.dialog = Some(BookDialog::Share)
         }),
     );
@@ -1594,11 +1666,7 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
                 }),
         );
     }
-    if let Some(url) = book
-        .web_url
-        .clone()
-        .filter(|u| !f.is_local && u.starts_with("http"))
-    {
+    if let Some(url) = share_url(book) {
         let (open, copy) = (url.clone(), url);
         menu = menu
             .separator()
@@ -1614,7 +1682,7 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
                 menu_item(i.t("detail.copySourceUrl"), "bd-menu-copy-url").on_select_tx(
                     move |s: &mut State, tx: &mut Tx| {
                         close_menu(s);
-                        tx.copy(copy.clone());
+                        tx.copy_then(copy.clone(), |s: &mut State, res, _| s.error = res.is_err());
                     },
                 ),
             );
@@ -1635,7 +1703,22 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
             true,
             |s: &mut State| s.send(Command::Back),
         ))
-        .child(el().grow(1.));
+        .child(
+            if s.book_detail.scroll_y
+                > 20. + rune::memo::layout_size("bd-title").map_or(48., |size| size[1])
+            {
+                text(book.novel.title.clone())
+                    .key("bd-sticky-title")
+                    .font(TITLE)
+                    .color(c.text_primary)
+                    .dir(Direction::Auto)
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate()
+            } else {
+                el().grow(1.)
+            },
+        );
     if !f.single_file {
         let label = if model.offline {
             i.t("detail.goOnlineToRefresh")
@@ -1711,15 +1794,21 @@ fn hero(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
         face.key("bd-cover")
     };
 
-    let mut info = col().key("bd-info").grow(1.).min_w(0.).gap(4.).child(
-        text(book.novel.title.clone())
-            .key("bd-title")
-            .font(DISPLAY)
-            .dir(Direction::Auto)
-            .color(c.text_primary)
-            .selectable(true)
-            .wrap(),
-    );
+    let mut info = col()
+        .items_start()
+        .key("bd-info")
+        .grow(1.)
+        .min_w(0.)
+        .gap(4.)
+        .child(
+            text(book.novel.title.clone())
+                .key("bd-title")
+                .font(DISPLAY)
+                .dir(Direction::Auto)
+                .color(c.text_primary)
+                .selectable(true)
+                .wrap(),
+        );
     if let Some(author) = book.novel.author.as_deref().filter(|a| !a.is_empty()) {
         info = info.child(
             text(author.to_owned())
@@ -2166,7 +2255,21 @@ fn actions(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
             .placement(Placement::BottomStart)
             .padding(12.)
             .on_close(|s: &mut State| s.book_detail.rating_open = false)
-            .child(col().gap(8.).child(head).child(grid))
+            .focus_return_key("bd-rate")
+            .child(
+                col()
+                    .gap(8.)
+                    .child(head)
+                    .child(grid)
+                    .on_mount(move |_: &mut State, tx: &mut Tx| {
+                        tx.focus(format!("bd-rate-{}", rating.unwrap_or(1)), true)
+                    })
+                    .on_focus_within_change(|s: &mut State, inside, _| {
+                        if !inside {
+                            s.book_detail.rating_open = false;
+                        }
+                    }),
+            )
             .build(&theme.kit, layer),
     )
 }
@@ -2756,7 +2859,7 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
         .radius(radius::CONTROL)
         .hover_fill(c.row_hover)
         .focus_ring(2., 1., c.accent);
-    if current {
+    if current || s.book_detail.highlight.as_ref() == Some(&url) {
         main = main.fill(c.accent_soft).hover_fill(c.accent_soft);
     }
     if selecting {
@@ -2805,12 +2908,10 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
     let open_url = url.clone();
     let main = Button::new(main)
         .label(name)
-        .disabled(!selecting && !readable)
-        .on_press(move |s: &mut State| {
-            if s.book_detail.selecting {
-                if !s.book_detail.selected.remove(&open_url) {
-                    s.book_detail.selected.insert(open_url.clone());
-                }
+        .disabled(ch.locked || (!selecting && !readable))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if s.book_detail.selecting || tx.mods().shift {
+                select_chapter(s, &open_url, tx.mods().shift);
             } else {
                 s.send(Command::Read {
                     chapter_url: open_url.clone(),
@@ -2821,6 +2922,12 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
         .grow(1.)
         .min_w(0.);
     let mut line = row().w_full().h(CHAPTER_ROW).gap(2.).center_y().child(main);
+    if !ch.locked {
+        let target = url.clone();
+        line = line.on_secondary_press(move |s: &mut State, point, _| {
+            s.book_detail.chapter_menu = Some((target.clone(), point));
+        });
+    }
     if !selecting && !ch.locked {
         let mark = url.clone();
         line = line.child(icon_button(
@@ -2870,7 +2977,94 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
             ));
         }
     }
+    if !selecting && !ch.locked {
+        line = line.child(icon_button(
+            c,
+            &MORE,
+            format!("{} · {}", i.t("detail.moreActions"), ch.name),
+            &format!("bd-ch-more-{}", ch.url),
+            true,
+            move |s: &mut State, tx: &mut Tx| {
+                let point = tx
+                    .press_point()
+                    .map(|p| p.window())
+                    .unwrap_or(rune::PointerPress { x: 320., y: 160. });
+                s.book_detail.chapter_menu = Some((url.clone(), point));
+            },
+        ));
+    }
     line
+}
+
+// Anchor by chapter URL so sorting and filtering cannot retarget a Shift click.
+fn select_chapter(s: &mut State, url: &str, shift: bool) {
+    let Some(model) = s.startup.state.as_deref() else {
+        return;
+    };
+    let ui = &mut s.book_detail;
+    let Some(display) = ui.display(model) else {
+        return;
+    };
+    let list = model
+        .book
+        .as_ref()
+        .and_then(|b| b.chapters.as_deref())
+        .unwrap_or_default();
+    let position = |target: &str| {
+        display
+            .order
+            .iter()
+            .position(|&idx| list[idx as usize].url == target)
+    };
+    let Some(end) = position(url) else { return };
+    if list[display.order[end] as usize].locked {
+        return;
+    }
+    ui.selecting = true;
+    if shift && let Some(start) = ui.selection_anchor.as_deref().and_then(position) {
+        ui.selected.extend(
+            display.order[start.min(end)..=start.max(end)]
+                .iter()
+                .map(|&idx| &list[idx as usize])
+                .filter(|ch| !ch.locked)
+                .map(|ch| ch.url.clone()),
+        );
+    } else if !ui.selected.remove(url) {
+        ui.selected.insert(url.to_owned());
+    }
+    ui.selection_anchor = Some(url.to_owned());
+}
+
+// The sidecar supplies reading order. Include the clicked chapter, as on Tauri.
+fn previous_urls(list: &[Chapter], url: &str) -> Vec<String> {
+    let Some(end) = list.iter().position(|ch| ch.url == url && !ch.locked) else {
+        return vec![];
+    };
+    readable_urls(&list[..=end])
+}
+
+fn chapter_menu(s: &State, theme: &Theme, layer: &mut Vec<El>) {
+    let active = s.book_detail.chapter_menu.as_ref();
+    let mut menu = rune_kit::context_menu("bd-chapter-menu", el(), active.map(|(_, p)| *p))
+        .on_close(|s: &mut State| s.book_detail.chapter_menu = None);
+    if let Some((url, _)) = active {
+        for (key, label, read) in [
+            ("bd-previous-read", "detail.markPreviousRead", true),
+            ("bd-previous-unread", "detail.markPreviousUnread", false),
+        ] {
+            let target = url.clone();
+            menu = menu.item(
+                menu_item(s.i18n.t(label), key).on_select(move |s: &mut State| {
+                    s.book_detail.chapter_menu = None;
+                    let chapter_urls = previous_urls(chapters(s), &target);
+                    if !chapter_urls.is_empty() {
+                        s.send(Command::MarkChaptersRead { chapter_urls, read });
+                    }
+                }),
+            );
+        }
+    }
+    menu.build_overlay(&theme.kit, layer);
 }
 
 fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
@@ -2914,7 +3108,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
                         .and_then(|m| m.book.as_ref())
                         .and_then(|b| b.resume_chapter_url.clone());
                     if let Some(url) = url {
-                        tx.scroll_center(format!("ch-{url}"));
+                        locate(s, tx, url, None);
                     }
                 },
             ),
@@ -2924,6 +3118,8 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
         menu = menu.item(
             menu_item(i.t("detail.jumpToNumber"), "bd-bulk-jump").on_select(|s: &mut State| {
                 close_menu(s);
+                s.book_detail.jump_error = None;
+                s.book_detail.filtered_jump = None;
                 s.book_detail.jump_open = true
             }),
         );
@@ -3033,7 +3229,34 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
             false,
             |s: &mut State, tx: &mut Tx| jump_to_number(s, tx),
         ));
+    let mut jump = col()
+        .w(260.)
+        .gap(8.)
+        .child(jump)
+        .on_mount(|_: &mut State, tx: &mut Tx| tx.focus_in("bd-jump-input", "input", true))
+        .on_focus_within_change(|s: &mut State, inside, _| {
+            if !inside {
+                s.book_detail.jump_open = false;
+            }
+        });
+    if let Some(error) = &ui.jump_error {
+        jump = jump.child(text(error.clone()).font(META).color(c.warn).wrap());
+    }
+    if let Some(url) = ui.filtered_jump.clone() {
+        jump = jump.child(small_button(
+            c,
+            "bd-jump-clear",
+            i.t("common.clearFilters"),
+            false,
+            move |s: &mut State, tx: &mut Tx| {
+                s.book_detail.filter = Filter::All;
+                s.book_detail.query = TextEdit::default();
+                locate(s, tx, url.clone(), None);
+            },
+        ));
+    }
     Popover::new("bd-jump-popover")
+        .focus_return_key("bd-bulk")
         .trigger(trigger)
         .open(ui.jump_open)
         .placement(Placement::BottomEnd)
@@ -3043,25 +3266,60 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
         .build(&theme.kit, layer)
 }
 
-fn jump_to_number(s: &mut State, tx: &mut Tx) {
-    let Ok(wanted) = s.book_detail.jump.text.trim().parse::<f64>() else {
-        return;
-    };
-    if wanted <= 0. {
+fn locate(s: &mut State, tx: &mut Tx, url: String, number: Option<String>) {
+    let visible = s
+        .startup
+        .state
+        .as_deref()
+        .and_then(|m| s.book_detail.display(m))
+        .is_some_and(|display| {
+            display
+                .order
+                .iter()
+                .any(|&n| chapters(s)[n as usize].url == url)
+        });
+    let ui = &mut s.book_detail;
+    ui.jump_open = !visible;
+    if !visible {
+        ui.filtered_jump = Some(url);
+        ui.jump_error = Some(match number {
+            Some(number) => s
+                .i18n
+                .t_args("detail.chapterHidden", &[("number", &number)]),
+            None => s.i18n.t("detail.clearFilterToLocate"),
+        });
         return;
     }
-    let chapters = chapters(s);
-    let by_number = chapters
-        .iter()
-        .position(|c| (c.chapter_number - wanted).abs() < 1e-6);
-    let by_position = (wanted.fract() == 0.)
-        .then(|| wanted as usize - 1)
-        .filter(|&p| p < chapters.len());
-    if let Some(ch) = by_number.or(by_position).and_then(|p| chapters.get(p)) {
-        let key = format!("ch-{}", ch.url);
-        s.book_detail.jump_open = false;
-        s.book_detail.jump = TextEdit::new("");
-        tx.scroll_center(key);
+    ui.jump_error = None;
+    ui.filtered_jump = None;
+    ui.jump = TextEdit::default();
+    // The virtual key is resolved against the next layout, including any cleared filters.
+    tx.scroll_center(format!("ch-{url}"));
+    ui.highlight = Some(url);
+}
+
+fn jump_to_number(s: &mut State, tx: &mut Tx) {
+    let text = s.book_detail.jump.text.trim();
+    let list = chapters(s);
+    if let Ok(wanted) = text.parse::<f64>()
+        && wanted > 0.
+        && wanted.is_finite()
+        && let Some(ch) = list
+            .iter()
+            .find(|ch| (ch.chapter_number - wanted).abs() < 1e-6)
+            .or_else(|| {
+                (wanted.fract() == 0.)
+                    .then(|| list.get(wanted as usize - 1))
+                    .flatten()
+            })
+    {
+        let url = ch.url.clone();
+        let number = text.to_owned();
+        locate(s, tx, url, Some(number));
+    } else {
+        s.book_detail.jump_error =
+            Some(s.i18n.t_args("detail.chapterNotFound", &[("number", text)]));
+        s.book_detail.filtered_jump = None;
     }
 }
 
@@ -3309,6 +3567,7 @@ fn selection_bar(s: &State, f: &Facts, theme: &Theme) -> El {
     let finish = |s: &mut State| {
         s.book_detail.selecting = false;
         s.book_detail.selected.clear();
+        s.book_detail.selection_anchor = None;
     };
     let mut bar = row()
         .key("bd-selection")
@@ -3463,6 +3722,79 @@ fn confirm(
         .build(&theme.kit, layer);
 }
 
+fn share_url(book: &SavedBook) -> Option<String> {
+    if book.source_id == "0" {
+        return None;
+    }
+    let url = url::Url::parse(book.web_url.as_deref()?).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let public = match url.host()? {
+        url::Host::Domain(d) => {
+            let name = d.trim_end_matches('.');
+            name.contains('.') && !name.ends_with(".localhost") && !name.ends_with(".local")
+        }
+        url::Host::Ipv4(ip) => {
+            !ip.is_loopback()
+                && !ip.is_private()
+                && !ip.is_link_local()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+        }
+        url::Host::Ipv6(ip) => {
+            ip.to_ipv4_mapped().is_none()
+                && !ip.is_loopback()
+                && !ip.is_unique_local()
+                && !ip.is_unicast_link_local()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+        }
+    };
+    public.then(|| url.to_string())
+}
+
+fn share_image(s: &mut State, tx: &mut Tx, save: bool) {
+    let account = s.account_revision;
+    let scope = s.book_detail.scope.clone();
+    tx.capture_subtree("bd-share-card", move |s: &mut State, result, tx| {
+        if s.account_revision != account
+            || s.book_detail.scope != scope
+            || !matches!(s.book_detail.dialog, Some(BookDialog::Share))
+        {
+            return;
+        }
+        let Some((w, h, rgba)) = result.ok().and_then(|p| p.to_rgba()) else {
+            s.book_detail.share_notice = Some("share.drawFailed");
+            return;
+        };
+        if save {
+            if let Some(path) = grimoire_platform::desktop::save_card() {
+                let saved = rune::encode_png_rgba8(w, h, &rgba)
+                    .is_ok_and(|png| std::fs::write(path, png).is_ok());
+                s.book_detail.share_notice = Some(if saved {
+                    "share.saved"
+                } else {
+                    "errors.actionFailed"
+                });
+            }
+        } else if let Some(cache) = &s.library.images {
+            tx.copy_image_then(&cache.rgba(w, h, rgba), |s: &mut State, res, _| {
+                s.book_detail.share_notice = Some(if res.is_ok() {
+                    "share.copied"
+                } else {
+                    "share.cantCopyImages"
+                });
+            });
+        } else {
+            s.book_detail.share_notice = Some("share.cantCopyImages");
+        }
+    });
+}
+
 fn dismiss_dialog(s: &mut State) {
     s.book_detail.dialog = None;
 }
@@ -3533,7 +3865,13 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
     let cancel = i.t("common.cancel");
     if ui.lightbox {
         let pixels = ui.covers.pixels(book.novel.thumbnail_url.as_deref());
-        let mut image = el().key("bd-lightbox-image").w_full().h(620.).center();
+        let mut image = el()
+            .key("bd-lightbox-image")
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .clip_rounded(0.)
+            .center();
         image = match pixels {
             Some(p) => image.pixels_fit(p, SurfaceFit::Fit),
             None => image.child(icon(&icons::BOOK, 96.).color(c.accent)),
@@ -3544,7 +3882,7 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
             .open(true)
             .close_label(i.t("common.close"))
             .on_close(|s: &mut State| s.book_detail.lightbox = false)
-            .child(image)
+            .child(col().w_full().grow(1.).min_h(0.).padding(12.).child(image))
             .build(&theme.kit, layer);
     }
     match &ui.dialog {
@@ -3785,38 +4123,84 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
         }
         Some(BookDialog::Share) => {
             let pixels = ui.covers.pixels(book.novel.thumbnail_url.as_deref());
+            let mut lines = vec![book.novel.title.clone()];
+            if let Some(author) = &book.novel.author {
+                lines.push(author.clone());
+            }
+            let details = [
+                (
+                    "share.synopsis",
+                    book.novel
+                        .description
+                        .clone()
+                        .filter(|s| !s.trim().is_empty()),
+                ),
+                (
+                    "share.yourRating",
+                    book.user_rating.map(|r| format!("{r}/10")),
+                ),
+                (
+                    "share.readingProgress",
+                    (book.total_chapters > 0).then(|| {
+                        i.t_args(
+                            "share.chapters",
+                            &[
+                                ("read", &book.read_count.to_string()),
+                                ("total", &book.total_chapters.to_string()),
+                            ],
+                        )
+                    }),
+                ),
+            ];
+            let mut choices = row().w_full().flex_wrap().gap(6.);
+            for (index, (label, detail)) in details.into_iter().enumerate() {
+                if let Some(detail) = detail {
+                    let selected = ui.share[index];
+                    if selected {
+                        lines.push(detail);
+                    }
+                    choices = choices.child(
+                        ActionButton::Secondary
+                            .build(
+                                c,
+                                super::selection_label(i.t(label), selected),
+                                move |s: &mut State| {
+                                    s.book_detail.share[index] = !selected;
+                                    s.book_detail.share_notice = None;
+                                },
+                            )
+                            .key(label)
+                            .a11y_selected(selected)
+                            .fill(if selected {
+                                c.accent_soft
+                            } else {
+                                c.bg_surface
+                            }),
+                    );
+                }
+            }
+            let summary = lines.join("\n");
             let card = row()
                 .key("bd-share-card")
                 .w_full()
                 .padding(16.)
                 .gap(16.)
-                .radius(radius::SURFACE)
-                .fill(c.bg_surface)
+                .fill(c.bg_canvas)
                 .child(cover_face(c, pixels, 90., 135.))
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(4.)
-                        .child(
-                            text(book.novel.title.clone())
-                                .font(TITLE)
-                                .dir(Direction::Auto)
-                                .color(c.text_primary)
-                                .wrap(),
-                        )
-                        .child(muted(c, book.novel.author.clone().unwrap_or_default()))
-                        .child(muted(c, f.source_name.clone())),
-                );
-            let summary = format!(
-                "{} — {}",
-                book.novel.title,
-                book.novel.author.clone().unwrap_or_default()
-            );
-            let footer = row()
+                .child(col().items_start().grow(1.).min_w(0.).gap(6.).children(
+                    lines.into_iter().enumerate().map(|(n, line)| {
+                        text(line)
+                            .font(if n == 0 { TITLE } else { BODY })
+                            .dir(Direction::Auto)
+                            .color(c.text_primary)
+                            .wrap()
+                    }),
+                ));
+            let mut footer = row()
                 .w_full()
-                .padding(16.)
-                .gap(8.)
+                .padding(12.)
+                .gap(6.)
+                .flex_wrap()
                 .justify_end()
                 .child(
                     ActionButton::Ghost
@@ -3824,20 +4208,71 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
                         .key("bd-share-close"),
                 )
                 .child(
-                    ActionButton::Primary
+                    ActionButton::Ghost
+                        .build(
+                            c,
+                            i.t("share.copyText"),
+                            move |_: &mut State, tx: &mut Tx| {
+                                tx.copy_then(summary.clone(), |s: &mut State, res, _| {
+                                    s.book_detail.share_notice = Some(if res.is_ok() {
+                                        "common.done"
+                                    } else {
+                                        "errors.actionFailed"
+                                    })
+                                });
+                            },
+                        )
+                        .key("bd-share-text"),
+                );
+            if let Some(url) = share_url(book) {
+                footer = footer.child(
+                    ActionButton::Ghost
                         .build(
                             c,
                             i.t("share.copyLink"),
-                            move |_: &mut State, tx: &mut Tx| tx.copy(summary.clone()),
+                            move |_: &mut State, tx: &mut Tx| {
+                                tx.copy_then(url.clone(), |s: &mut State, res, _| {
+                                    s.book_detail.share_notice = Some(if res.is_ok() {
+                                        "share.copiedUrl"
+                                    } else {
+                                        "share.copyUrlFailed"
+                                    })
+                                });
+                            },
                         )
                         .key("bd-share-copy"),
                 );
+            }
+            footer = footer
+                .child(
+                    ActionButton::Secondary
+                        .build(c, i.t("share.savePng"), |s: &mut State, tx: &mut Tx| {
+                            share_image(s, tx, true)
+                        })
+                        .key("bd-share-save"),
+                )
+                .child(
+                    ActionButton::Primary
+                        .build(c, i.t("share.copyImage"), |s: &mut State, tx: &mut Tx| {
+                            share_image(s, tx, false)
+                        })
+                        .key("bd-share-image"),
+                );
             ModalDialog::new("bd-share", i.t("detail.shareCard"))
-                .width(440.)
-                .fit()
+                .width(680.)
+                .height(520.)
+                .body_scrollable(true)
                 .open(true)
                 .on_close(dismiss_dialog)
-                .child(el().w_full().px(16.).child(card))
+                .child(
+                    col()
+                        .w_full()
+                        .padding(16.)
+                        .gap(12.)
+                        .child(choices)
+                        .children(ui.share_notice.map(|key| muted(c, i.t(key))))
+                        .child(card),
+                )
                 .footer(footer)
                 .build(&theme.kit, layer);
         }
@@ -3992,6 +4427,34 @@ pub mod fixture {
     }
 }
 
+#[cfg(test)]
+pub(super) fn audit_scene(s: &mut State, locale: &str, kind: &str) {
+    let mut model = fixture::model(fixture::Kind::Local, 70);
+    model.book.as_mut().unwrap().web_url = Some("https://books.example.org/treasure-island".into());
+    fixture::install(s, locale, model);
+    match kind {
+        "share" => {
+            s.book_detail.share = [true; 3];
+            s.book_detail.dialog = Some(BookDialog::Share);
+        }
+        "cover" => s.book_detail.lightbox = true,
+        "jump" => s.book_detail.jump_open = true,
+        "rating" => s.book_detail.rating_open = true,
+        "edit" => open_edit(s),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+pub(super) fn chapter_actions_scene(s: &mut State) {
+    fixture::install(s, "en", fixture::model(fixture::Kind::Local, 2000));
+    s.book_detail.scroll_y = 2400.;
+    s.book_detail.chapter_menu = Some((
+        "/treasure-island/52".into(),
+        rune::PointerPress { x: 920., y: 410. },
+    ));
+}
+
 pub fn scene_local_menu(s: &mut State) {
     fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34));
     s.book_detail.menu = Some(BookMenu::Overflow);
@@ -4043,6 +4506,161 @@ mod tests {
     }
     fn y(rt: &rune::Runtime<State>, key: &str) -> f32 {
         rt.find(key).unwrap_or_else(|| panic!("missing {key}")).1
+    }
+
+    #[test]
+    fn sign_out_and_same_key_switch_discard_private_edits_and_queries() {
+        let mut s = State::default();
+        fixture::install(&mut s, "en", fixture::model(fixture::Kind::Remote, 32));
+        let mut snap = s.startup.clone();
+        std::sync::Arc::make_mut(snap.state.as_mut().unwrap())
+            .cloud
+            .get_or_insert_default()
+            .email = Some("a@example.org".into());
+        s.receive(snap);
+        s.settings.prefs.pure_black = true;
+        for (email, epoch) in [
+            (None, 0),
+            (Some("b@example.org"), 0),
+            (Some("b@example.org"), 1),
+        ] {
+            open_edit(&mut s);
+            s.book_detail.edit.title = TextEdit::new("private edit");
+            s.search = TextEdit::new("private search");
+            s.settings.search = TextEdit::new("private settings");
+            let mut snap = s.startup.clone();
+            let model = std::sync::Arc::make_mut(snap.state.as_mut().unwrap());
+            model.cloud.get_or_insert_default().email = email.map(String::from);
+            model.account_epoch = epoch;
+            let revision = s.account_revision;
+            s.receive(snap);
+            assert!(s.account_revision > revision);
+            assert!(s.book_detail.dialog.is_none() && s.book_detail.edit.title.text.is_empty());
+            assert!(s.search.text.is_empty() && s.settings.search.text.is_empty());
+            assert!(
+                s.settings.prefs.pure_black && s.startup.state.as_ref().unwrap().book.is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn book_popovers_move_focus_and_return_it_on_escape() {
+        for (trigger, focus) in [("bd-rate", "bd-rate-8"), ("bd-bulk", "input")] {
+            let mut rt = runtime(
+                |s| fixture::install(s, "en", fixture::model(fixture::Kind::Local, 64)),
+                (960., 720.),
+            );
+            let settle = |rt: &mut rune::Runtime<State>| {
+                rt.frame(0.03);
+                rt.settle_all();
+                rt.frame(0.02);
+            };
+            settle(&mut rt);
+            rt.click(trigger);
+            settle(&mut rt);
+            if trigger == "bd-bulk" {
+                rt.click("bd-bulk-jump");
+                settle(&mut rt);
+            }
+            assert_eq!(rt.presented_focus_key(), Some(focus));
+            rt.key(rune::Key::Escape.into());
+            settle(&mut rt);
+            assert!(!rt.state.book_detail.blocking());
+            assert_eq!(rt.presented_focus_key(), Some(trigger));
+        }
+    }
+
+    #[test]
+    fn dirty_edit_owns_shortcuts_and_menu_until_dismissal() {
+        let mut rt = runtime(scene_remote, (960., 720.));
+        rt.update(|s, _| {
+            open_edit(s);
+            s.book_detail.edit.title = TextEdit::new("unsaved");
+        });
+        rt.frame(0.);
+        for key in [
+            rune::Key::Command('3'),
+            rune::Key::Command('f'),
+            rune::Key::Text("?".into()),
+        ] {
+            let cmd = matches!(key, rune::Key::Command(_));
+            rt.key(rune::KeyEvent {
+                key,
+                mods: rune::Mods {
+                    cmd,
+                    ..Default::default()
+                },
+            });
+            rt.frame(0.);
+            assert!(matches!(rt.state.route, Route::BookDetail(_)));
+            assert!(rt.state.modals.dialog.is_none());
+            assert!(!rt.state.menu_enabled("view.library"));
+            assert_eq!(rt.state.book_detail.edit.title.text, "unsaved");
+        }
+    }
+
+    #[test]
+    fn share_link_is_public_and_independent_of_metadata() {
+        let mut book = SavedBook {
+            source_id: "1".into(),
+            ..Default::default()
+        };
+        for url in [
+            "file:///novel",
+            "http://127.0.0.1/book",
+            "http://localhost/book",
+            "https://reader@example.org/book",
+            "/chapter",
+        ] {
+            book.web_url = Some(url.into());
+            assert!(share_url(&book).is_none());
+        }
+        book.web_url = Some("https://books.example.org/book?q=3".into());
+        assert_eq!(share_url(&book), book.web_url);
+        book.source_id = "0".into();
+        assert!(share_url(&book).is_none());
+        let rt = runtime(
+            |s| {
+                fixture::install(s, "en", fixture::model(fixture::Kind::Local, 30));
+                s.book_detail.dialog = Some(BookDialog::Share);
+            },
+            (960., 720.),
+        );
+        assert!(rt.find("bd-share-copy").is_none());
+        for key in [
+            "bd-share-text",
+            "bd-share-save",
+            "bd-share-image",
+            "bd-share-card",
+        ] {
+            assert!(rt.find(key).is_some(), "{key}");
+        }
+    }
+
+    #[test]
+    fn jump_reports_invalid_and_filtered_targets_before_reveal() {
+        let mut rt = runtime(
+            |s| fixture::install(s, "en", fixture::model(fixture::Kind::Local, 64)),
+            (960., 720.),
+        );
+        rt.update(|s, tx| {
+            s.book_detail.jump_open = true;
+            s.book_detail.jump = TextEdit::new("99999");
+            jump_to_number(s, tx);
+            assert!(s.book_detail.jump_error.is_some() && s.book_detail.jump_open);
+            s.book_detail.query = TextEdit::new("no match");
+            s.book_detail.jump = TextEdit::new("40");
+            jump_to_number(s, tx);
+            assert_eq!(
+                s.book_detail.jump_error,
+                Some(s.i18n.t_args("detail.chapterHidden", &[("number", "40")]))
+            );
+            let url = s.book_detail.filtered_jump.clone().unwrap();
+            s.book_detail.query = TextEdit::default();
+            locate(s, tx, url.clone(), None);
+            assert_eq!(s.book_detail.highlight, Some(url));
+            assert!(!s.book_detail.jump_open);
+        });
     }
 
     #[test]
@@ -4195,6 +4813,20 @@ mod tests {
     }
 
     #[test]
+    fn novel_updates_opt_in_changes_sidebar_and_book_together() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34)));
+        rt.frame(0.);
+        assert!(rt.find("nu.title").is_none() && rt.find("bd-nu").is_none());
+        for on in [true, false] {
+            rt.update(|s, _| super::super::settings::save(s, |p| p.show_novel_updates = on));
+            rt.frame(0.);
+            assert_eq!(rt.find("nu.title").is_some(), on);
+            assert_eq!(rt.find("bd-nu").is_some(), on);
+        }
+    }
+
+    #[test]
     fn delete_last_copy_copy_matches_each_case() {
         let i = grimoire_i18n::I18n::new("en");
         assert_eq!(
@@ -4224,6 +4856,64 @@ mod tests {
         let i = grimoire_i18n::I18n::new("en");
         assert_eq!(i.t("cloud.pausedTitle"), "Sync is paused");
         assert_eq!(i.t("cloud.deviceOffTitle"), "This device isn't syncing");
+    }
+
+    #[test]
+    fn shift_range_uses_display_order_and_previous_uses_reading_order() {
+        let mut s = State::default();
+        let mut m = fixture::model(fixture::Kind::Local, 2000);
+        let book = m.book.as_mut().unwrap();
+        book.chapter_sort_order = ChapterSort::NumberDesc;
+        book.chapters.as_mut().unwrap()[10].locked = true;
+        fixture::install(&mut s, "en", m);
+        select_chapter(&mut s, "/treasure-island/5", false);
+        select_chapter(&mut s, "/treasure-island/1500", true);
+        assert_eq!(s.book_detail.selected.len(), 1495);
+        assert!(!s.book_detail.selected.contains("/treasure-island/10"));
+        let urls = previous_urls(chapters(&s), "/treasure-island/11");
+        assert_eq!(urls.len(), 11);
+        assert_eq!(urls.last().unwrap(), "/treasure-island/11");
+        assert!(previous_urls(chapters(&s), "gone").is_empty());
+        s.book_detail.filter = Filter::Unread;
+        s.book_detail.selected.clear();
+        select_chapter(&mut s, "/treasure-island/16", false);
+        select_chapter(&mut s, "/treasure-island/14", true);
+        assert_eq!(s.book_detail.selected.len(), 3);
+    }
+
+    #[test]
+    fn scroll_reveals_sticky_title_and_back_to_top_and_row_actions() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| fixture::install(s, "en", fixture::model(fixture::Kind::Local, 2000)));
+        rt.frame(0.);
+        assert!(rt.find("bd-sticky-title").is_none() && rt.find("bd-top").is_none());
+        rt.update(|_, tx| tx.scroll_to_instant("bd-scroll", 0., 2400.));
+        for _ in 0..4 {
+            rt.frame(0.);
+        }
+        assert!(rt.find("bd-sticky-title").is_some() && rt.find("bd-top").is_some());
+        let key = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.rect[1] > 200.
+                    && e.rect[1] < 560.
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("bd-ch-more-"))
+            })
+            .unwrap()
+            .key
+            .unwrap();
+        rt.click(&key);
+        assert!(rt.find("bd-previous-read").is_some() && rt.find("bd-previous-unread").is_some());
+        rt.click("bd-previous-unread");
+        assert!(rt.state.book_detail.chapter_menu.is_none());
+        rt.click("bd-top");
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("bd-top").is_none() && rt.find("bd-sticky-title").is_none());
     }
 
     #[test]

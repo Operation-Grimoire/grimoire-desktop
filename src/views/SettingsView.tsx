@@ -42,7 +42,6 @@ import { AppUpdateButton } from "../components/AppUpdateButton";
 import { HeaderBar } from "../components/HeaderBar";
 import { PrivacySection, GitHubSection } from "../components/SystemSettings";
 import { BackupSection } from "../components/BackupSection";
-import { extensionOffersLocked } from "../utils/extensionFilters";
 import { CloudAccountSection } from "../components/CloudAccountSection";
 import { ReadAloudSection } from "../components/ReadAloudSection";
 import { SettingGroup, SettingRow, SettingsPage, SwitchRow } from "../components/SettingRow";
@@ -236,7 +235,7 @@ export function SettingsView({
             className="mx-auto max-w-[680px] px-8 pt-6 pb-10 animate-view-enter @max-[620px]/panes:px-6"
           >
             {current === "account" && state.cloud && (
-              <CloudAccountSection account={state.cloud} offline={state.offline} offersLocked={extensionOffersLocked(state)} />
+              <CloudAccountSection account={state.cloud} offline={state.offline} />
             )}
             {current === "appearance" && (
               <SettingsPage title={t("settings.appearance")}>

@@ -19,6 +19,8 @@ data class DesktopReaderSettings(
     val markAsReadThreshold: Int = 95,
     val markAsReadParagraphsFromEnd: Int = 3,
     val hideInlineImages: Boolean = false,
+    // Desktop-only layout and speech preferences. Excluded from Android backups.
+    val desktopOptions: String? = null,
 ) {
     /** Clamps to the ranges the settings sheet offers. */
     fun normalized() = copy(
@@ -39,6 +41,7 @@ internal fun DesktopReaderSettings.encode(): String = JSONObject()
     .put("markAsReadThreshold", markAsReadThreshold)
     .put("markAsReadParagraphsFromEnd", markAsReadParagraphsFromEnd)
     .put("hideInlineImages", hideInlineImages)
+    .put("desktopOptions", desktopOptions)
     .toString()
 
 /** Missing, unknown or malformed values fall back to their defaults one by one. */
@@ -60,6 +63,9 @@ internal fun decodeReaderSettings(raw: String?): DesktopReaderSettings {
         markAsReadStrategy = enum("markAsReadStrategy", MarkAsReadStrategy.entries, defaults.markAsReadStrategy)!!,
         markAsReadThreshold = json.optInt("markAsReadThreshold", defaults.markAsReadThreshold),
         markAsReadParagraphsFromEnd = json.optInt("markAsReadParagraphsFromEnd", defaults.markAsReadParagraphsFromEnd),
+        desktopOptions = json.optString("desktopOptions").takeIf { it.isNotBlank() }?.let {
+            runCatching { readerOptions(JSONObject(it)) }.getOrNull()
+        },
         hideInlineImages = json.optBoolean("hideInlineImages", defaults.hideInlineImages),
     ).normalized()
 }
@@ -125,4 +131,16 @@ internal fun adjacentChapter(chapters: List<Chapter>, current: Chapter, step: In
         .takeWhile { it in ordered.indices }
         .map { ordered[it] }
         .firstOrNull { !it.locked }
+}
+
+internal fun readerOptions(params: JSONObject): String {
+    val result = JSONObject()
+    for (key in listOf("readerWidth", "margins", "paginated", "readerRtl", "hideChrome", "customFont",
+        "voice", "cloudSpeech", "cloudVoice", "cloudModel", "rate", "pitch", "autoAdvance")) {
+        when (val value = params.opt(key)) {
+            is Boolean, is Number -> result.put(key, value)
+            is String -> result.put(key, value.take(512))
+        }
+    }
+    return result.toString()
 }

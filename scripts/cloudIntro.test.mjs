@@ -344,31 +344,14 @@ test("What syncs and History render the account scope and remote opens alongside
     assert.equal(html.includes("community.example"), offers.includes(custom));
     assert.equal(html.includes("lucide-badge-check"), offers.includes(official));
   }
-  const { extensionOffersLocked } = await server.ssrLoadModule("/src/utils/extensionFilters.ts");
-  const note = "Offers show after you unlock hidden categories.";
-  for (const [hasHiddenShelves, hiddenShelfPinConfigured, hiddenShelvesUnlocked, locked] of [
-    [false, false, false, false], [true, false, false, true], [false, true, false, true],
-    [true, true, false, true], [true, true, true, false],
-  ]) {
-    const offersLocked = extensionOffersLocked({ hasHiddenShelves, hiddenShelfPinConfigured, hiddenShelvesUnlocked });
-    for (const syncExtensionsEnabled of [true, false]) {
-      const html = render(CloudAccountSection, {
-        account: { email: "reader@example.org", syncStatus: "synced", extensionSyncAvailable: true, syncExtensionsEnabled },
-        offline: false, offersLocked,
-      });
-      assert.equal(html.includes(note), locked);
-    }
-  }
   const alone = render(ExtensionSyncOffersCard, { sync: { offers: [], hiddenCount: 0, unavailableOnDesktopCount: 1 } });
   assert.match(alone, /Some other extensions have no Desktop version/);
   assert.doesNotMatch(alone, /Dismissed offers|<button/);
-  assert.ok(!alone.includes(note));
   const icon = "https://catalog.example.org/icon.png";
   const offered = { ...official, extensions: [{ ...official.extensions[0], iconUrl: icon }] };
   const card = render(ExtensionSyncOffersCard, { sync: { offers: [offered], hiddenCount: 1 }, coverBaseUrl: "https://proxy.example.org" });
   assert.ok(card.includes("https://proxy.example.org/cover?url=" + encodeURIComponent(icon)));
   assert.ok(card.includes("Dismissed offers (1)"));
-  assert.ok(!card.includes(note));
   const history = [-1, 2].map((id) => ({
     id, novelTitle: "Story", sourceId: "1", novelUrl: "/n", chapterUrl: String(id),
     chapterTitle: id < 0 ? "On phone" : "On desktop", openedAtMillis: Date.now() - (id < 0 ? 0 : 86400000),

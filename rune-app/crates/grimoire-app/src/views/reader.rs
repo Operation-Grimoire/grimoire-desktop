@@ -22,6 +22,13 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub(crate) fn blocking(&self) -> bool {
+        self.picking
+            || self.lightbox.is_some()
+            || self.model.find.borrow().open
+            || self.model.settings_open
+            || self.speech.choosing_voice
+    }
     pub(crate) fn stop(&mut self) {
         self.speech.stop();
     }
@@ -188,6 +195,37 @@ fn configure(r: &mut ReaderModel, m: &ReaderState, p: &core::DesktopPreferences)
     .sanitized();
 }
 
+fn readable(ch: &core::Chapter, offline: bool) -> bool {
+    !ch.locked && (!offline || ch.downloaded == Some(true))
+}
+
+fn adjacent(m: &ReaderState, forward: bool) -> Option<&core::Chapter> {
+    let list = m.book.as_ref()?.chapters.as_deref()?;
+    let url = &m.chapter.as_ref()?.url;
+    let index = list.iter().position(|c| c.url == *url)?;
+    let target = if forward {
+        list[index + 1..].iter().find(|c| !c.locked)
+    } else {
+        list[..index].iter().rev().find(|c| !c.locked)
+    }?;
+    readable(target, m.offline).then_some(target)
+}
+
+fn toggle_read(m: &ReaderState) -> Option<Command> {
+    let url = &m.chapter.as_ref()?.url;
+    let c = m
+        .book
+        .as_ref()?
+        .chapters
+        .as_deref()?
+        .iter()
+        .find(|c| c.url == *url)?;
+    Some(Command::MarkChaptersRead {
+        chapter_urls: vec![url.clone()],
+        read: c.read != Some(true) || c.incognito_read == Some(true),
+    })
+}
+
 pub(crate) fn receive(s: &mut State, m: &ReaderState) {
     let (Route::Reader { .. }, Some(book), Some(ch)) = (s.route, &m.book, &m.chapter) else {
         if s.reader.identity.is_some() || s.reader.pending_advance.is_some() {
@@ -214,6 +252,11 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
     }
     configure(r, m, &s.settings.prefs);
     if s.reader.identity == Some(identity) {
+        r.info.has_previous = adjacent(m, false).is_some();
+        r.info.has_next = adjacent(m, true).is_some();
+        if let Some(Command::MarkChaptersRead { read, .. }) = toggle_read(m) {
+            r.info.read = !read;
+        }
         if r.info.incognito == m.history_recording {
             r.set_recording(m.history_recording);
         }
@@ -228,8 +271,8 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         title: ch.name.clone(),
         number: index + 1,
         total: chapters.len(),
-        has_previous: index > 0,
-        has_next: index + 1 < chapters.len(),
+        has_previous: adjacent(m, false).is_some(),
+        has_next: adjacent(m, true).is_some(),
         read: chapters.get(index).unwrap_or(ch).read == Some(true)
             && chapters.get(index).unwrap_or(ch).incognito_read != Some(true),
         incognito: !m.history_recording,
@@ -239,11 +282,13 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         || (s.reader.speech.advance
             && s.reader.identity.is_some_and(|(route, _)| route != s.route));
     s.reader.speech.stop();
+    if s.reader.identity.is_none() {
+        r.chrome_visible = !s.settings.prefs.hide_chrome;
+    }
     s.reader.identity = Some(identity);
     s.reader.lightbox = None;
     s.reader.picking = false;
     s.reader.requested.clear();
-    r.chrome_visible = !s.settings.prefs.hide_chrome;
     let doc = document(m);
     let cp = restore(m, &doc, info.read);
     r.open_chapter(doc, info, cp.as_ref());
@@ -405,9 +450,50 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
             }
             ReaderEvent::Back => s.send(Command::Back),
             ReaderEvent::OpenChapterPicker | ReaderEvent::OpenToc => s.reader.picking = true,
-            ReaderEvent::PreviousChapter => s.send(Command::ReadPrevious),
-            ReaderEvent::NextChapter => s.send(Command::ReadNext),
+            ReaderEvent::ToggleRead => {
+                if let Some(cmd) = s.startup.state.as_deref().and_then(toggle_read) {
+                    s.send(cmd);
+                }
+            }
+            ReaderEvent::PreviousChapter | ReaderEvent::NextChapter => {
+                let next = matches!(event, ReaderEvent::NextChapter);
+                if s.startup
+                    .state
+                    .as_deref()
+                    .and_then(|m| adjacent(m, next))
+                    .is_some()
+                {
+                    s.send(if next {
+                        Command::ReadNext
+                    } else {
+                        Command::ReadPrevious
+                    });
+                }
+            }
             ReaderEvent::SettingsChanged(st) => save_settings(s, st),
+            ReaderEvent::PaletteChanged(palette) => {
+                use core::ColorTheme as C;
+                use reader::Palette;
+                let color_theme = match palette {
+                    Palette::Default => C::Default,
+                    Palette::Ocean => C::Ocean,
+                    Palette::Sunset => C::Sunset,
+                    Palette::Rose => C::Rose,
+                    Palette::Forest => C::Forest,
+                    Palette::Midnight => C::Midnight,
+                    Palette::Grimoire => C::Grimoire,
+                };
+                s.send(Command::SetColorTheme { color_theme });
+            }
+            ReaderEvent::ChooseFont => {
+                if let Some(path) = grimoire_platform::desktop::pick_font() {
+                    settings::load_font(s, path, true);
+                }
+            }
+            ReaderEvent::StopReadAloud => {
+                s.reader.speech.stop();
+                s.reader.model.set_speech(None);
+            }
             ReaderEvent::ToggleReadAloud => s
                 .reader
                 .speech
@@ -427,6 +513,11 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
 }
 
 pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.reader.picking && matches!(&k.key,rune::Key::Text(ch) if ch=="c") && !k.mods.cmd {
+        s.reader.picking = false;
+        tx.focus("chapters", true);
+        return true;
+    }
     if s.reader.lightbox.is_some() || s.reader.picking {
         return false;
     }
@@ -436,17 +527,24 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.route, Route::Reader { .. }) || s.modals.dialog.is_some() {
         return false;
     }
-    if s.reader.speech.choosing_voice && k.key == rune::Key::Escape {
+    if s.reader.speech.choosing_voice && (k.key == rune::Key::Escape || k.is_command('f')) {
         s.reader.speech.choosing_voice = false;
-        return true;
+        if k.key == rune::Key::Escape {
+            return true;
+        }
     }
     let find_open = s.reader.model.find.borrow().open;
     if !find_open
         && !k.mods.cmd
+        && !k.mods.alt
+        && !tx.text_focused()
         && let rune::Key::Text(ch) = &k.key
     {
         match ch.as_str() {
-            "c" => s.reader.picking = true,
+            "c" => {
+                s.reader.model.settings_open = false;
+                s.reader.picking = true;
+            }
             "t" => s.reader.model.settings_open = !s.reader.model.settings_open,
             "r" if s.reader.model.speech.is_none() => s
                 .reader
@@ -607,18 +705,22 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .px(8.)
                         .center_y()
                         .hover_fill(theme.accent_soft)
+                        .dir(if s.i18n.is_rtl() {
+                            rune::Direction::Rtl
+                        } else {
+                            rune::Direction::Ltr
+                        })
+                        .gap(6.)
+                        .children((name == selected).then(|| rune::text("✓").color(theme.accent)))
                         .child(
-                            rune::text(if name == selected {
-                                format!("✓ {label}")
-                            } else {
-                                label
-                            })
-                            .truncate()
-                            .color(if name == selected {
-                                theme.accent
-                            } else {
-                                theme.fg
-                            }),
+                            rune::text(label)
+                                .dir(rune::Direction::Auto)
+                                .truncate()
+                                .color(if name == selected {
+                                    theme.accent
+                                } else {
+                                    theme.fg
+                                }),
                         )
                         .on_press(move |s: &mut State| {
                             settings::save(s, |prefs| prefs.voice = value.clone());
@@ -677,6 +779,21 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                     chapter.name.clone()
                 };
                 let selected = n + 1 == s.reader.model.info.number;
+                let enabled =
+                    readable(chapter, s.startup.state.as_ref().is_some_and(|m| m.offline));
+                let name = if enabled {
+                    name
+                } else {
+                    format!(
+                        "{} · {}",
+                        name,
+                        s.i18n.t(if chapter.locked {
+                            "updates.locked"
+                        } else {
+                            "nav.offline"
+                        })
+                    )
+                };
                 let url = chapter.url.clone();
                 rune::el()
                     .role("button")
@@ -686,23 +803,34 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .h(40.)
                     .px(16.)
                     .center_y()
-                    .focusable(true)
-                    .hover_fill(colors.bg_canvas)
+                    .focusable(enabled)
+                    .disabled(!enabled)
+                    .dir(if s.i18n.is_rtl() {
+                        rune::Direction::Rtl
+                    } else {
+                        rune::Direction::Ltr
+                    })
+                    .hover_fill(if enabled {
+                        colors.bg_canvas
+                    } else {
+                        colors.bg_surface
+                    })
+                    .children(selected.then(|| rune::text("✓").color(colors.accent)))
+                    .gap(6.)
                     .child(
-                        rune::text(if selected {
-                            format!("✓ {name}")
-                        } else {
-                            name
-                        })
-                        .truncate()
-                        .dir(rune::Direction::Auto)
-                        .color(if selected {
-                            colors.accent
-                        } else {
-                            colors.text_primary
-                        }),
+                        rune::text(name)
+                            .truncate()
+                            .dir(rune::Direction::Auto)
+                            .color(if selected {
+                                colors.accent
+                            } else {
+                                colors.text_primary
+                            }),
                     )
                     .on_press(move |s: &mut State| {
+                        if !enabled {
+                            return;
+                        }
                         s.reader.picking = false;
                         if !selected {
                             s.send(Command::Read {
@@ -721,6 +849,13 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(
                 rune::col()
                     .w_full()
+                    .key("chapter-scroll")
+                    .on_mount(|s: &mut State, tx: &mut Tx| {
+                        tx.scroll_to_y(
+                            "chapter-scroll",
+                            s.reader.model.info.number.saturating_sub(4) as f32 * 40.,
+                        );
+                    })
                     .h(height - 90.)
                     .scroll(rune::ScrollSpec::default())
                     .child(list),
@@ -887,6 +1022,110 @@ mod tests {
         m.appearance.color_theme = core::ColorTheme::Forest;
         m
     }
+    #[test]
+    fn chapter_availability_refresh_and_private_manual_mark() {
+        let mut m = projection();
+        m.history_recording = false;
+        m.offline = true;
+        assert!(adjacent(&m, false).is_none() && adjacent(&m, true).is_none());
+        assert!(matches!(
+            toggle_read(&m),
+            Some(Command::MarkChaptersRead { read: true, .. })
+        ));
+        let mut s = State::default();
+        s.scene("en", false);
+        s.route = Route::Reader {
+            novel_id: 1,
+            chapter_id: 1,
+        };
+        receive(&mut s, &m);
+        assert!(!s.reader.model.info.has_next);
+        let list = m.book.as_mut().unwrap().chapters.as_mut().unwrap();
+        list[0].read = Some(true);
+        list[1].downloaded = Some(true);
+        receive(&mut s, &m);
+        assert!(s.reader.model.info.has_next && s.reader.model.info.read);
+        assert!(matches!(
+            toggle_read(&m),
+            Some(Command::MarkChaptersRead { read: false, .. })
+        ));
+        m.book.as_mut().unwrap().chapters.as_mut().unwrap()[1].locked = true;
+        receive(&mut s, &m);
+        assert!(!s.reader.model.info.has_next);
+    }
+
+    #[test]
+    fn hidden_controls_reveal_without_moving_and_find_owns_punctuation() {
+        use rune::{Key, Mods};
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        rt.update(|s, _| {
+            scene(s, false);
+            s.reader.model.chrome_visible = false;
+            s.reader.model.settings.mode = ReadingMode::Paginated;
+        });
+        rt.frame(0.);
+        assert!(rt.find("show-controls").is_some());
+        rt.key(Key::Text("m".into()).into());
+        rt.frame(0.);
+        assert!(rt.find("top-bar").is_some() && rt.find("mark-read").is_some());
+        rt.update(|s, _| s.reader.model.settings_open = true);
+        rt.frame(0.);
+        rt.key(KeyEvent {
+            key: Key::Command('f'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.);
+        rt.frame(0.);
+        assert!(rt.find("settings-drawer").is_none());
+        assert_eq!(rt.presented_focus_key(), Some("find-query"));
+        rt.key(Key::Text("?".into()).into());
+        rt.key(Key::Right.into());
+        rt.frame(0.);
+        assert!(rt.state.modals.dialog.is_none());
+        assert_eq!(rt.state.reader.model.find_input.text, "?");
+        assert_eq!(rt.state.reader.model.page.get(), 0);
+        rt.key(Key::Escape.into());
+        rt.frame(0.);
+        assert!(rt.find("find-query").is_none());
+        assert_eq!(rt.presented_focus_key(), Some("find"));
+    }
+
+    #[test]
+    fn direction_shortcuts_picker_and_playback_reflow() {
+        use rune::Key;
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        rt.update(|s, tx| {
+            scene(s, false);
+            let r = &mut s.reader.model;
+            r.settings.align = reader::TextAlign::Left;
+            r.settings.rtl = Some(true);
+            assert!(r.is_rtl());
+            r.settings.mode = ReadingMode::Paginated;
+            let spoken = r.page_area_h();
+            r.set_speech(None);
+            assert!(r.page_area_h() >= spoken + 60.);
+            r.settings.mode = ReadingMode::Continuous;
+            r.info.has_next = true;
+            assert!(reader::handle_key(r, &Key::Left.into(), tx));
+            assert!(
+                r.take_events()
+                    .iter()
+                    .any(|e| matches!(e, ReaderEvent::NextChapter))
+            );
+            for ch in ["j", "k", "c", "c"] {
+                assert!(key(s, &Key::Text(ch.into()).into(), tx));
+            }
+            assert!(!s.reader.picking);
+            scene(s, true);
+            s.reader.model.settings.rtl = Some(false);
+            s.reader.model.settings.align = reader::TextAlign::Right;
+            assert!(!s.reader.model.is_rtl());
+        });
+    }
+
     #[test]
     fn fraction_legacy_and_logical_positions_are_distinct() {
         let mut m = projection();

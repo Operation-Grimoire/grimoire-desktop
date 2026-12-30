@@ -559,7 +559,6 @@
   "extSync.switch": "Các kho và tiện ích được hỗ trợ trên máy tính này cũng đồng bộ với tài khoản. Thay thế giữ chúng trên máy tính mà không tải lên.",
   "extSync.conflict": "Khóa ký hoặc địa chỉ khác nhau. Hãy kiểm tra kho trong mục Kho tiện ích mở rộng.",
   "extSync.dismissed": "Đề xuất đã bỏ qua",
-  "extSync.locked": "Các đề xuất sẽ xuất hiện sau khi bạn mở khóa danh mục ẩn.",
   "cloud.sync": "Đồng bộ",
   "cloud.chooseSync": "Chọn cách đồng bộ",
   "cloud.notSyncing": "Không đồng bộ",

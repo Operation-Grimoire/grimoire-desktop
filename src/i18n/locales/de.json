@@ -867,7 +867,6 @@
   "extSync.switch": "Geeignete Repositorys und Erweiterungen auf diesem Computer werden ebenfalls mit dem Konto synchronisiert. Ersetzen behält sie ohne Upload auf diesem Computer.",
   "extSync.conflict": "Signaturschlüssel oder Adresse weichen ab. Prüfe das Repository unter Erweiterungsrepositorys.",
   "extSync.dismissed": "Abgelehnte Vorschläge",
-  "extSync.locked": "Vorschläge werden angezeigt, sobald du die versteckten Kategorien entsperrst.",
   "cloud.title": "Konto & Synchronisierung",
   "cloud.hint": "Melde dich an, um deine Bibliothek geräteübergreifend zu synchronisieren",
   "cloud.sync": "Synchronisierung",

@@ -55,7 +55,31 @@ data class LibraryUpdateSettings(
     val preferredMinutes: Int? = null,
     /** When the user last changed the schedule; the next run counts from here, as Android re-anchors its work. */
     val scheduledAt: Long = 0L,
+    val skipUnread: Boolean = false,
+    val skipStarted: Boolean = false,
+    val updateCategories: Set<Long> = emptySet(),
 ) {
+    /** Hidden categories are dormant until revealed again. Deleted ones can never match. */
+    fun visibleScope(categories: List<DesktopCategory>): LibraryUpdateSettings {
+        val visible = categories.filterNot { it.isHidden }.mapTo(HashSet()) { it.id }
+        visible.add(UNCATEGORIZED_ID)
+        return copy(updateCategories = updateCategories.intersect(visible))
+    }
+
+    fun editScope(categories: List<DesktopCategory>, selected: Set<Long>): LibraryUpdateSettings {
+        val hidden = categories.filter { it.isHidden }.mapTo(HashSet()) { it.id }
+        val retained = updateCategories.intersect(hidden)
+        return copy(updateCategories = retained + copy(updateCategories = selected).visibleScope(categories).updateCategories)
+    }
+
+    fun includes(book: SavedBook, explicitCategory: Long?): Boolean {
+        val id = book.categoryId ?: UNCATEGORIZED_ID
+        if (explicitCategory != null && id != explicitCategory) return false
+        if (explicitCategory == null && updateCategories.isNotEmpty() && id !in updateCategories) return false
+        if (skipStarted && book.isStarted()) return false
+        return !skipUnread || book.chapters.none { !it.locked && it.url !in book.readChapters }
+    }
+
     fun normalized() = copy(
         intervalHours = intervalHours.coerceIn(1, MAX_INTERVAL_HOURS),
         concurrency = concurrency.coerceIn(1, MAX_CONCURRENCY),
@@ -70,6 +94,8 @@ data class LibraryUpdateSettings(
         .put("updateOnLaunch", updateOnLaunch).put("autoUpdate", autoUpdate)
         .put("intervalHours", intervalHours).put("concurrency", concurrency)
         .put("skipCompleted", skipCompleted).put("preferredMinutes", preferredMinutes ?: JSONObject.NULL)
+        .put("skipUnread", skipUnread).put("skipStarted", skipStarted)
+        .put("updateCategories", org.json.JSONArray(updateCategories))
         .put("scheduledAt", scheduledAt).toString()
 
     companion object {
@@ -88,11 +114,18 @@ data class LibraryUpdateSettings(
                 concurrency = root.optInt("concurrency", d.concurrency),
                 skipCompleted = root.optBoolean("skipCompleted", d.skipCompleted),
                 preferredMinutes = root.optionalInt("preferredMinutes"),
+                skipUnread = root.optBoolean("skipUnread"),
+                skipStarted = root.optBoolean("skipStarted"),
+                updateCategories = root.categoryFilter(),
                 scheduledAt = root.optLong("scheduledAt", d.scheduledAt),
             ).normalized()
         }
     }
 }
+
+internal fun JSONObject.categoryFilter(): Set<Long> = optJSONArray("updateCategories")?.let { ids ->
+    (0 until ids.length()).mapNotNull { ids.optLong(it, Long.MIN_VALUE).takeIf { id -> id >= 1 || id == UNCATEGORIZED_ID } }.toSet()
+}.orEmpty()
 
 /** Null when [name] is missing, null or not a number. */
 internal fun JSONObject.optionalInt(name: String): Int? = optNumber(name)?.toInt()

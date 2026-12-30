@@ -45,6 +45,18 @@ pub(crate) enum Dialog {
     Updates(settings::UpdateCheck),
 }
 
+impl Modals {
+    pub(crate) fn interrupt_update(&mut self) {
+        use settings::UpdateCheck::*;
+        if matches!(
+            self.dialog,
+            Some(Dialog::Updates(Checking(_) | Downloading(_)))
+        ) {
+            self.dialog = Some(Dialog::Updates(Failed));
+        }
+    }
+}
+
 pub(crate) fn cloud_scene(s: &mut State) {
     s.scene("en", false);
     Arc::make_mut(s.startup.state.as_mut().unwrap()).cloud = Some(Default::default());
@@ -160,6 +172,7 @@ pub(crate) fn receive(s: &mut State) {
         });
     } else if matches!(s.route, Route::Reader { .. }) && s.modals.reader_tour {
         s.modals.reader_tour = false;
+        s.reader.model.chrome_visible = true;
         s.modals.dialog = Some(Dialog::Tour(3, 0));
     } else if !s.modals.intro_decided && cloud.is_some_and(|a| !a.loading) {
         s.modals.intro_decided = true;
@@ -178,6 +191,7 @@ pub(crate) fn receive(s: &mut State) {
 }
 
 fn reset(s: &mut State) {
+    s.settings.cancel_download();
     s.modals.dialog = None;
     s.modals.pin = TextEdit::default();
     s.modals.confirmation = TextEdit::default();
@@ -234,6 +248,16 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     if s.startup.state.is_none() {
         return false;
     }
+    if s.modals.dialog.is_none()
+        && matches!(s.route, Route::BookDetail(_))
+        && k.key == Key::Escape
+        && s.book_detail.dismiss_popover(tx)
+    {
+        return true;
+    }
+    if s.blocking_layer() && !matches!(s.modals.dialog, Some(Dialog::Shortcuts)) {
+        return false;
+    }
     if !tx.text_focused() && matches!(&k.key,Key::Text(value) if value=="?") {
         match s.modals.dialog {
             Some(Dialog::Shortcuts) => close(s),
@@ -251,16 +275,37 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if (k.is_command('f')
         || (!tx.text_focused() && matches!(&k.key,Key::Text(value) if value=="/")))
-        && matches!(s.route, Route::Settings(_))
+        && let Some(target) = match s.route {
+            Route::Library => Some("library-search"),
+            Route::Browse => Some("browse-query"),
+            Route::Extensions => Some("extensions-search"),
+            Route::BookDetail(_) => Some("bd-chapter-search"),
+            Route::History => Some("history-search"),
+            Route::Settings(_) => Some("settings-search"),
+            _ => None,
+        }
     {
-        tx.focus_in("settings-search", "input", true);
+        tx.focus_in(target, "input", true);
+        return true;
+    }
+    if k.is_command(',') {
+        s.dispatch(ShellAction::Navigate(Route::Settings(
+            SettingsTab::Appearance,
+        )));
+        return true;
+    }
+    if matches!(s.route, Route::BookDetail(_) | Route::Reader { .. })
+        && (k.key == Key::Escape || (k.mods.alt && k.key == Key::Left) || k.is_command('['))
+    {
+        s.send(Command::Back);
         return true;
     }
     if let Key::Command(ch) = k.key
         && let Some(index) = ch.to_digit(10)
-        && let Some((route, _, _)) = NAVIGATION.get(index.wrapping_sub(1) as usize)
+        && let Some((route, _, _)) = visible_navigation(s.settings.prefs.show_novel_updates)
+            .nth(index.wrapping_sub(1) as usize)
     {
-        s.dispatch(ShellAction::Navigate(*route));
+        s.dispatch(ShellAction::Navigate(route));
         return true;
     }
     false
@@ -271,6 +316,19 @@ pub(super) fn pin(s: &mut State, kind: Pin) {
     s.modals.confirmation = TextEdit::new("").secure();
     s.modals.pin_error = None;
     s.modals.dialog = Some(Dialog::Pin(kind));
+}
+
+#[cfg(test)]
+pub(super) fn incorrect_pin_scene(s: &mut State) {
+    super::library::grid_scene(s);
+    s.modals.pending_pin = Some((Pin::Unlock, s.startup.busy_seq, s.startup.failure_seq));
+    let mut snapshot = s.startup.clone();
+    snapshot.failure_seq += 1;
+    snapshot.last_failure = Some("Incorrect hidden categories PIN".into());
+    let m = Arc::make_mut(snapshot.state.as_mut().unwrap());
+    m.hidden_shelf_pin_configured = true;
+    m.hidden_shelves_unlocked = false;
+    s.receive(snapshot);
 }
 
 fn submit_pin(s: &mut State) {
@@ -315,10 +373,12 @@ fn submit_pin(s: &mut State) {
     s.background(
         async move { rpc.query::<()>(method, params).await },
         move |s, result| {
-            if result.is_err() && s.modals.dialog.is_none() {
+            if let Err(error) = result
+                && s.modals.dialog.is_none()
+            {
                 s.modals.pending_pin = None;
                 pin(s, kind);
-                s.modals.pin_error = Some(s.i18n.t("errors.actionFailed"));
+                s.modals.pin_error = Some(s.action_failure(&error));
             }
         },
     );
@@ -364,6 +424,9 @@ pub(super) fn tour(s: &mut State, index: usize) {
             return;
         }
         _ => {}
+    }
+    if index == 3 {
+        s.reader.model.chrome_visible = true;
     }
     s.modals.dialog = Some(Dialog::Tour(index, 0));
 }
@@ -415,6 +478,7 @@ fn pin_dialog(s: &State, t: &Theme, kind: Pin) -> ModalDialog {
                     .label(label)
                     .single_line()
                     .secure()
+                    .border(1., c.text_secondary)
                     .fill(c.bg_surface)
                     .radius(6.)
                     .padding(10.)
@@ -774,7 +838,7 @@ fn shortcuts(s: &State, t: &Theme) -> ModalDialog {
         .grow(1.)
         .min_w(0.)
         .child(group("shortcuts.switchSections"));
-    for (idx, (_, key, _)) in NAVIGATION.iter().enumerate() {
+    for (idx, (_, key, _)) in visible_navigation(s.settings.prefs.show_novel_updates).enumerate() {
         navigation = navigation.child(entry(key, format!("{primary} + {}", idx + 1)))
     }
     navigation = navigation
@@ -990,22 +1054,44 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
             let Some(book) = &m.book_import_preview else {
                 return root;
             };
-            ModalDialog::new("import", i.t("onboarding.importTitle"))
-                .child(paragraph(book.title.clone()))
-                .child(paragraph(i.t_args(
-                    "common.chapterCount",
-                    &[("count", &book.chapter_count.to_string())],
-                )))
-                .footer(
-                    actions().child(cancel()).child(
-                        ActionButton::Primary
-                            .build(c, i.t("library.import"), |s: &mut State| {
+            let mut description = vec![book.title.clone()];
+            if let Some(author) = &book.author {
+                description.push(i.t_args("library.byAuthor", &[("author", author)]));
+            }
+            if book.in_library {
+                description.push(i.t("library.progressKept"));
+            }
+            ModalDialog::new(
+                "import",
+                i.t(if book.in_library {
+                    "library.alreadyAdded"
+                } else {
+                    "onboarding.importTitle"
+                }),
+            )
+            .child(paragraph(description.join("\n")))
+            .child(paragraph(i.t_args(
+                "common.chapterCount",
+                &[("count", &book.chapter_count.to_string())],
+            )))
+            .footer(
+                actions().child(cancel()).child(
+                    ActionButton::Primary
+                        .build(
+                            c,
+                            i.t(if book.in_library {
+                                "bookLocker.openFile"
+                            } else {
+                                "library.import"
+                            }),
+                            |s: &mut State| {
                                 reset(s);
                                 s.send(Command::ConfirmBookImport)
-                            })
-                            .key("confirm-import"),
-                    ),
-                )
+                            },
+                        )
+                        .key("confirm-import"),
+                ),
+            )
         }
         Dialog::Cache => ModalDialog::new("clear-cache", i.t("settings.clearCoversTitle"))
             .child(paragraph(i.t("settings.clearCoversMessage")))
@@ -1099,7 +1185,20 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
             match result {
                 UpdateCheck::Downloading(_) => d.child(paragraph(i.t("appUpdate.downloading"))),
                 UpdateCheck::Checking(_) => d.child(paragraph(i.t("settings.checkingUpdates"))),
-                UpdateCheck::Failed => d.child(paragraph(i.t("errors.actionFailed"))),
+                UpdateCheck::Failed => d.child(paragraph(i.t("errors.actionFailed"))).footer(
+                    actions()
+                        .child(settings::link(
+                            c,
+                            i.t("common.download"),
+                            "https://github.com/Operation-Grimoire/grimoire-desktop/releases",
+                            false,
+                        ))
+                        .child(
+                            ActionButton::Primary
+                                .build(c, i.t("common.retry"), settings::manual_check)
+                                .disabled(m.offline),
+                        ),
+                ),
                 UpdateCheck::Current(channel) => d.child(paragraph(i.t_args(
                     "settings.latestOnChannel",
                     &[(
@@ -1111,7 +1210,7 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
                         }),
                     )],
                 ))),
-                UpdateCheck::Available(version) => {
+                UpdateCheck::Available(version, can_install) => {
                     let version = version.clone();
                     d.child(paragraph(
                         i.t_args("settings.versionNamed", &[("version", &version)]),
@@ -1120,11 +1219,15 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
                         actions()
                             .child(settings::link(
                                 c,
-                                i.t("settings.whatsNew"),
+                                i.t(if *can_install {
+                                    "settings.whatsNew"
+                                } else {
+                                    "common.download"
+                                }),
                                 "https://github.com/Operation-Grimoire/grimoire-desktop/releases",
                                 true,
                             ))
-                            .children(settings::can_install().then(|| {
+                            .children(can_install.then(|| {
                                 ActionButton::Primary
                                     .build(c, i.t("appUpdate.confirmAction"), settings::download)
                                     .disabled(m.offline || s.browser_active)
@@ -1182,6 +1285,45 @@ mod tests {
         assert_eq!(rt.state.modals.answered.as_deref(), Some("upgrade"));
         receive(&mut rt.state);
         assert!(rt.state.modals.dialog.is_none());
+    }
+
+    #[test]
+    fn optional_navigation_and_search_follow_current_view() {
+        for extra in [true, false] {
+            let nav: Vec<_> = visible_navigation(extra).map(|(r, _, _)| r).collect();
+            assert_eq!(nav.len(), if extra { 8 } else { 7 });
+            assert!(matches!(nav.last(), Some(Route::Settings(_))));
+            assert_eq!(nav.get(6) == Some(&Route::NovelUpdates), extra);
+        }
+        let mut rt = crate::desktop().headless_runtime((960., 720.), Env::new(false, 1.));
+        rt.update(|s, _| super::super::browse::scene(s, "en"));
+        rt.frame(0.);
+        rt.key(KeyEvent {
+            key: Key::Command('f'),
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.);
+        assert!(rt.presented_focus_key() == Some("input"));
+    }
+
+    #[test]
+    fn restart_retires_both_update_progress_dialogs() {
+        use settings::UpdateCheck;
+        for check in [UpdateCheck::Checking("alpha"), UpdateCheck::Downloading(3)] {
+            let mut s = State::default();
+            s.scene("en", false);
+            s.modals.dialog = Some(Dialog::Updates(check));
+            let mut snap = s.startup.clone();
+            snap.generation += 1;
+            s.receive(snap);
+            assert!(matches!(
+                s.modals.dialog,
+                Some(Dialog::Updates(UpdateCheck::Failed))
+            ));
+        }
     }
 
     #[test]

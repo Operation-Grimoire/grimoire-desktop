@@ -32,6 +32,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &args,
         move |argv| {
             let link = deep_link::from_args(&argv);
+            ui.open();
             ui.update(move |s, tx| {
                 tx.focus_window("main");
                 if let Some(link) = link {
@@ -44,8 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     };
     let (tx, rx) = mpsc::channel();
+    let preview_dir = dir.clone();
     std::thread::spawn(move || {
-        let _ = tx.send(preview::read(&dir));
+        let _ = tx.send(preview::read(&preview_dir));
     });
     let install = Arc::new(Mutex::new(None));
     let request = install.clone();
@@ -70,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let executable = std::env::var_os("APPIMAGE")
             .map(std::path::PathBuf::from)
             .unwrap_or(std::env::current_exe()?);
-        let result = file.install();
+        let result = file.install(&dir);
         drop(primary);
         if !cfg!(windows) || result.is_err() {
             #[cfg(target_os = "macos")]

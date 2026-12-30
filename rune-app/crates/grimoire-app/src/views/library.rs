@@ -127,7 +127,10 @@ pub(crate) struct Library {
 }
 
 impl Library {
-    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn reset_account(&mut self) {
+        self.reset_session();
+        self.filters.clear();
+    }
     pub(crate) fn modal_open(&self) -> bool {
         self.panel != Panel::Closed
     }
@@ -1199,7 +1202,14 @@ fn tile(s: &State, m: &ReaderState, b: &SavedBook, c: &Colors, width: f32) -> El
         let key = id.clone();
         let name = s.i18n.t("library.resumeReading");
         face = face.child(
-            tool(c, name, &NEXT, true, false)
+            control(c, name, false)
+                .size(34., 34.)
+                .px(0.)
+                .fill(c.bg_surface)
+                .hover_fill(c.bg_surface_hover)
+                .border(1., c.text_secondary)
+                .focus_ring(3., 2., c.text_primary)
+                .child(icon(&NEXT, 18.).mirror_in_rtl().color(c.text_primary))
                 .absolute(
                     6.,
                     if l.list {
@@ -1738,7 +1748,9 @@ fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     let error = pin.error.clone().or_else(|| {
         if pin.submitted && !m.busy {
             m.error
-                .clone()
+                .as_deref()
+                .map(|message| s.action_failure(message))
+                .or_else(|| s.failure.clone())
                 .or_else(|| s.error.then(|| i.t("errors.actionFailed")))
         } else {
             None
@@ -2536,6 +2548,41 @@ mod tests {
         assert!(elements.len() < 800);
         assert!(rt.find("library-book-1:volume-0").is_none());
         assert!(rt.find("library-book-1:volume-750").is_some());
+    }
+
+    #[test]
+    fn library_pin_feedback_localizes_failures_without_exposing_diagnostics() {
+        let mut rt = desktop().headless_runtime((960., 720.), Env::new(true, 1.));
+        rt.update(|s, _| scene(s, true, 12));
+        rt.frame(0.);
+        rt.click("library-lock");
+        rt.update(|s, _| s.library.pin.first = TextEdit::new("1234").secure());
+        rt.click("library-confirm");
+        for (error, expected) in [
+            ("Incorrect hidden categories PIN", "hidden.incorrectPin"),
+            (
+                "The hidden categories PIN changed on another device. Enter the new PIN",
+                "hidden.pinChangedElsewhere",
+            ),
+            ("InternalException", "errors.actionFailed"),
+        ] {
+            rt.update(|s, _| {
+                let mut next = s.startup.clone();
+                Arc::make_mut(next.state.as_mut().unwrap()).error = Some(error.into());
+                s.receive(next);
+            });
+            rt.frame(0.);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_ref() == Some(&rt.state.i18n.t(expected)))
+            );
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some(error))
+            );
+        }
     }
 
     #[test]

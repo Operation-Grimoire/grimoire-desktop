@@ -7,7 +7,7 @@ output=${3:?}
 mkdir "$stage/DEBIAN"
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: grimoire
-Version: $version
+Version: ${version/-/\~}
 Architecture: amd64
 Maintainer: Operation Grimoire <noreply@github.com>
 Section: text

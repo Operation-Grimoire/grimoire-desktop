@@ -58,6 +58,11 @@ impl Theme {
         kit.c.text_faint = colors.text_muted;
         kit.c.text_weak = colors.text_secondary;
         kit.c.border_weak = colors.border_strong;
+        kit.elevation = kit.elevation.with_input(vec![rune::Shadow {
+            spread: 1.,
+            color: colors.text_secondary,
+            ..Default::default()
+        }]);
         Self { colors, kit }
     }
 }
@@ -65,6 +70,54 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn update_offer_is_a_keyboard_button_in_both_sidebar_sizes() {
+        use components::{AppShell, ShellAction};
+        use rune::{Env, Key, KeyEvent, Runtime};
+        for compact in [false, true] {
+            let mut rt = Runtime::new(
+                (compact, false),
+                |s: &(bool, bool), _| {
+                    AppShell {
+                        colors: &Colors::new(ColorTheme::Default, false),
+                        i18n: &I18n::default(),
+                        route: grimoire_core::Route::Library,
+                        collapsed: s.0,
+                        show_novel_updates: false,
+                        update_available: true,
+                        incognito: false,
+                        offline: false,
+                    }
+                    .build(
+                        Default::default(),
+                        rune::el(),
+                        |s: &mut (bool, bool), action| {
+                            s.1 = matches!(action, ShellAction::Update);
+                        },
+                    )
+                },
+                (1280., 800.),
+                Env::new(false, 1.),
+            );
+            rt.frame(0.);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("app-update")
+                        && e.focusable
+                        && e.role == "button")
+            );
+            rt.update(|_, tx| tx.focus("app-update", true));
+            rt.frame(0.);
+            rt.key(KeyEvent {
+                key: Key::Enter,
+                mods: Default::default(),
+            });
+            rt.frame(0.);
+            assert!(rt.state.1);
+        }
+    }
+
     #[test]
     fn text_and_buttons_meet_contrast_in_all_palettes() {
         use ColorTheme::*;

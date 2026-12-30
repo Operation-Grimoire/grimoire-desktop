@@ -408,7 +408,10 @@ class DesktopSyncTest {
                 assertEquals("acct_a", install.lastSynced)
             }
 
+            val beforeChoice = install.model.state.value.accountEpoch
             install.sync.choose(switch, AccountSwitchChoice.MERGE_INTO_NEW_ACCOUNT)
+            assertTrue(install.model.state.value.accountEpoch > beforeChoice)
+            assertFalse(install.model.state.value.hiddenShelvesUnlocked)
             install.status<SyncStatus.Synced>()
             assertEquals("acct_b", install.lastSynced)
             assertEquals(listOf("acct_a /n/1", "acct_b /n/1"), pushed)
@@ -457,7 +460,10 @@ class DesktopSyncTest {
             assertFalse(downloadStopped.isCompleted)
             assertEquals(View.READER, model.state.value.view)
 
+            val beforeChoice = install.model.state.value.accountEpoch
             install.sync.choose(switch, AccountSwitchChoice.REPLACE_LOCAL_LIBRARY)
+            assertTrue(install.model.state.value.accountEpoch > beforeChoice)
+            assertFalse(install.model.state.value.hiddenShelvesUnlocked)
             assertTrue(downloadStopped.isCompleted)
             install.status<SyncStatus.Synced>()
             withTimeout(5_000) { model.state.first { st -> st.library.map { it.key.url } == listOf("/theirs") } }

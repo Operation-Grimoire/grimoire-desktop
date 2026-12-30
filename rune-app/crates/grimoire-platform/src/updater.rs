@@ -198,17 +198,104 @@ fn verify(mut input: impl Read, signature: &str, key: &str, announced: &Version)
     Ok(())
 }
 
+/// Probe the actual staging directory, including mounts and parent ACLs.
+#[cfg(any(unix, test))]
+fn replaceable(path: &std::path::Path, bundle: bool) -> bool {
+    if !path.is_absolute()
+        || !path
+            .symlink_metadata()
+            .is_ok_and(|m| if bundle { m.is_dir() } else { m.is_file() })
+    {
+        return false;
+    }
+    path.parent()
+        .is_some_and(|parent| NamedTempFile::new_in(parent).is_ok())
+}
+
+#[cfg(target_os = "linux")]
+pub fn can_install() -> bool {
+    std::env::var_os("APPIMAGE").is_some_and(|p| replaceable(std::path::Path::new(&p), false))
+}
+
+#[cfg(target_os = "macos")]
+pub fn can_install() -> bool {
+    std::env::current_exe().is_ok_and(|exe| {
+        exe.ancestors().nth(3).is_some_and(|app| {
+            app.extension().is_some_and(|ext| ext == "app")
+                && exe.starts_with(app.join("Contents/MacOS"))
+                && replaceable(app, true)
+        })
+    })
+}
+
+#[cfg(windows)]
+pub fn can_install() -> bool {
+    true
+}
+
+const FAILURE: &str = "update-interrupted";
+
+pub fn take_failure(dir: &std::path::Path) -> bool {
+    std::fs::remove_file(dir.join(FAILURE)).is_ok()
+}
+
+#[cfg(any(windows, test))]
+pub fn clean_installers(dir: &std::path::Path) {
+    let cache = dir.join("installers");
+    if !cache.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(id) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("grimoire-"))
+            .and_then(|n| n.strip_suffix(".exe"))
+            && id.len() == 16
+            && id.bytes().all(|b| b.is_ascii_alphanumeric())
+            && entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 impl VerifiedUpdate {
     /// Stop the JVM and save application state first. On success exit promptly.
-    pub fn install(self) -> Result<()> {
-        install(self.0)
+    pub fn install(self, dir: &std::path::Path) -> Result<()> {
+        #[cfg(windows)]
+        let outcome = install(self.0, dir);
+        #[cfg(not(windows))]
+        let outcome = install(self.0);
+        if outcome.is_err() {
+            // No paths, diagnostics or installer output are persisted.
+            let _ = std::fs::File::create_new(dir.join(FAILURE));
+        }
+        outcome
     }
 }
 
 #[cfg(windows)]
-fn install(file: NamedTempFile) -> Result<()> {
+fn install(mut file: NamedTempFile, dir: &std::path::Path) -> Result<()> {
+    let cache = dir.join("installers");
+    std::fs::create_dir_all(&cache)?;
+    ensure!(
+        cache.symlink_metadata()?.is_dir(),
+        "invalid installer directory"
+    );
+    let mut staged = tempfile::Builder::new()
+        .prefix("grimoire-")
+        .rand_bytes(16)
+        .suffix(".exe")
+        .tempfile_in(cache)?;
+    file.rewind()?;
+    std::io::copy(&mut file, &mut staged)?;
+    staged.flush()?;
     // Close the writable handle before CreateProcess. NSIS must outlive us.
-    let path = file.into_temp_path();
+    let path = staged.into_temp_path();
     std::process::Command::new(&path)
         .args(["/P", "/UPDATE", "/R"])
         .spawn()?;
@@ -302,6 +389,34 @@ mod tests {
     // The public `test` payload vector from minisign-verify, signed without a version.
     const UNVERSIONED_PUBLIC_KEY: &str = "untrusted comment: minisign public key E7620F1842B4E81F\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
     const UNVERSIONED_SIGNATURE: &str = "untrusted comment: signature from minisign secret key\nRUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7bNJJylDOocrCo8KLzZwo=\ntrusted comment: timestamp:1633700835\tfile:test\tprehashed\nwLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
+
+    #[test]
+    fn staging_and_cleanup_are_confined_to_owned_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let file = dir.join("reader");
+        std::fs::write(&file, b"reader").unwrap();
+        assert!(replaceable(&file, false));
+        assert!(!replaceable(&file, true));
+        assert!(!replaceable(std::path::Path::new("relative"), false));
+        #[cfg(unix)]
+        {
+            let link = dir.join("alias");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert!(!replaceable(&link, false));
+        }
+        let cache = dir.join("installers");
+        std::fs::create_dir(&cache).unwrap();
+        let owned = cache.join("grimoire-0123456789abcdef.exe");
+        let other = cache.join("another.exe");
+        for p in [&owned, &other, &dir.join(FAILURE)] {
+            std::fs::write(p, b"").unwrap();
+        }
+        clean_installers(dir);
+        assert!(other.exists() && !owned.exists());
+        assert!(take_failure(dir));
+        assert!(!take_failure(dir));
+    }
 
     #[test]
     fn mac_bundle_accepts_both_desktop_generations() {

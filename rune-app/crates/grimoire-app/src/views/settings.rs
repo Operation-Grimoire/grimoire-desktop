@@ -27,11 +27,13 @@ pub struct Settings {
     checked: Option<(u64, &'static str)>,
     check_id: u64,
     download_id: u64,
+    transfer: Option<tokio::task::AbortHandle>,
     font: Option<Vec<u8>>,
     pub search: TextEdit,
     directory: Option<PathBuf>,
     loaded_generation: Option<u64>,
     user_agent: TextEdit,
+    network_generation: Option<u64>,
     github: GithubStatus,
     privacy: Option<Privacy>,
     cloud_key: TextEdit,
@@ -58,6 +60,7 @@ impl Settings {
     }
 
     pub(crate) fn reset_requests(&mut self) {
+        self.cancel_download();
         self.saving_privacy = false;
         self.provider_busy = false;
         self.importing_updates = false;
@@ -88,10 +91,18 @@ pub(crate) fn receive(s: &mut State) {
         return;
     };
     if s.settings.directory.as_ref() != Some(&dir) {
-        let prefs = fs::read(dir.join("desktop-preferences.json"))
+        let mut prefs = fs::read(dir.join("desktop-preferences.json"))
             .ok()
             .and_then(|data| DesktopPreferences::decode(&data).ok())
             .unwrap_or_default();
+        if let Some(options) = s
+            .startup
+            .state
+            .as_ref()
+            .and_then(|m| m.reader_settings.desktop_options.as_ref())
+        {
+            restore_reader_options(&mut prefs, options);
+        }
         if let Some(lang) = &prefs.language {
             s.i18n.set_locale(lang)
         }
@@ -102,6 +113,13 @@ pub(crate) fn receive(s: &mut State) {
             prefs,
             ..Default::default()
         };
+        if s.engine.is_some() {
+            #[cfg(windows)]
+            grimoire_platform::updater::clean_installers(&dir);
+            if grimoire_platform::updater::take_failure(&dir) {
+                s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Failed));
+            }
+        }
         if !dir.join("desktop-preferences.json").exists()
             && s.engine.is_some()
             && std::env::var_os("GRIMOIRE_DATA_DIR").is_none()
@@ -126,6 +144,13 @@ pub(crate) fn receive(s: &mut State) {
             load_font(s, dir.join("reader.font"), false);
         }
     }
+    if s.engine.is_some() && s.settings.network_generation != Some(s.startup.generation) {
+        s.settings.network_generation = Some(s.startup.generation);
+        s.send(Command::SetNetworkSettings(network_options(
+            &s.settings.prefs,
+        )));
+    }
+    s.sync_tray();
     let channel = channel(s);
     if s.engine.is_some()
         && !s.settings.importing_updates
@@ -172,9 +197,47 @@ pub(crate) fn receive(s: &mut State) {
     refresh_storage(s);
 }
 
+fn network_options(p: &DesktopPreferences) -> serde_json::Value {
+    serde_json::json!({"userAgent":p.user_agent, "doh":p.doh, "systemProxy":p.system_proxy.unwrap_or(true),
+        "timeoutSeconds":p.timeout_seconds.unwrap_or(30).clamp(5,120)})
+}
+
+fn reader_options(p: &DesktopPreferences) -> serde_json::Value {
+    serde_json::json!({"readerWidth":p.reader_width, "paginated":p.paginated, "readerRtl":p.reader_rtl,
+        "margins":p.margins, "hideChrome":p.hide_chrome, "customFont":p.custom_font,
+        "voice":p.voice, "cloudSpeech":p.cloud_speech, "cloudVoice":p.cloud_voice, "cloudModel":p.cloud_model,
+        "rate":p.rate, "pitch":p.pitch, "autoAdvance":p.auto_advance})
+}
+
+fn restore_reader_options(p: &mut DesktopPreferences, options: &serde_json::Value) {
+    let mut merged = serde_json::to_value(&*p).unwrap();
+    for key in reader_options(p).as_object().unwrap().keys() {
+        if let Some(value) = options.get(key) {
+            merged[key] = value.clone();
+        }
+    }
+    if let Ok(prefs) = serde_json::from_value(merged) {
+        *p = prefs;
+    }
+}
+
 pub(super) fn save(s: &mut State, change: impl FnOnce(&mut DesktopPreferences)) {
     let languages = s.settings.prefs.content_languages.clone();
+    let network = network_options(&s.settings.prefs);
+    let reader = reader_options(&s.settings.prefs);
     change(&mut s.settings.prefs);
+    s.sync_tray();
+    if network != network_options(&s.settings.prefs) {
+        s.send(Command::SetNetworkSettings(network_options(
+            &s.settings.prefs,
+        )));
+    }
+    let options = reader_options(&s.settings.prefs);
+    if reader != options {
+        s.send(Command::SetReaderSettings(
+            serde_json::json!({"desktopOptions":options}),
+        ));
+    }
     if languages != s.settings.prefs.content_languages {
         super::browse::apply_languages(s);
     }
@@ -609,13 +672,6 @@ fn auto_visible(locker: &BookLockerState) -> bool {
     locker.source_book_files == Some(true) || locker.auto_upload_source_books == Some(true)
 }
 
-fn offers_locked(m: &ReaderState) -> bool {
-    (m.has_hidden_shelves
-        || m.hidden_shelf_pin_configured
-        || m.categories.iter().any(|c| c.is_hidden))
-        && !m.hidden_shelves_unlocked
-}
-
 fn status(i: &I18n, a: &CloudAccountState, offline: bool) -> String {
     let mut result = i.t(if a.loading {
         "common.loading"
@@ -945,10 +1001,7 @@ fn account(rows: &mut Rows, m: &ReaderState, a: &CloudAccountState) {
         }
         if extensions {
             let on = a.sync_extensions_enabled.unwrap_or(false);
-            let mut hint = i.t("extSync.privacy");
-            if offers_locked(m) {
-                hint.push_str(&format!("\n{}", i.t("extSync.locked")))
-            }
+            let hint = i.t("extSync.privacy");
             rows.item(
                 "extSync.title",
                 i.t("extSync.title"),
@@ -1070,17 +1123,40 @@ pub(super) fn languages(s: &State, c: &Colors, content: bool) -> El {
             |s| save(s, |p| p.content_languages.clear()),
         ));
     }
+    if !content {
+        let lang = crate::system_language();
+        let label = LANGUAGES
+            .iter()
+            .find(|(code, _)| *code == lang.locale())
+            .map_or("English", |(_, name)| *name);
+        list = list.child(choice(
+            c,
+            "language-system",
+            i.t_args("language.systemDefaultNamed", &[("name", label)]),
+            s.settings.prefs.language.is_none(),
+            |s| {
+                s.i18n = crate::system_language();
+                s.settings.languages_open = false;
+                save(s, |p| p.language = None);
+            },
+        ));
+    }
     for (code, name) in LANGUAGES {
         let on = if content {
-            s.settings.prefs.content_languages.iter().any(|v| v == code)
+            s.settings
+                .prefs
+                .content_languages
+                .iter()
+                .any(|v| v.trim().eq_ignore_ascii_case(code))
         } else {
-            i.locale() == code
+            s.settings.prefs.language.as_deref() == Some(code)
         };
         list = list.child(choice(c, code, name.into(), on, move |s| {
             if content {
                 save(s, |p| {
                     if on {
-                        p.content_languages.retain(|v| v != code)
+                        p.content_languages
+                            .retain(|v| !v.trim().eq_ignore_ascii_case(code))
                     } else {
                         p.content_languages.push(code.into())
                     }
@@ -1170,7 +1246,8 @@ fn appearance(r: &mut Rows, s: &State, m: &ReaderState, onboarding: bool) {
         grid = grid.child(
             col()
                 .key(key)
-                .w(92.)
+                .min_w(96.)
+                .px(12.)
                 .py(12.)
                 .items_center()
                 .gap(9.)
@@ -1649,6 +1726,42 @@ fn library(r: &mut Rows, m: &ReaderState) {
     r.switch("settings.skipCompleted", "", l.skip_completed, |s| {
         update(s, |l| l.skip_completed = !l.skip_completed)
     });
+    r.switch("settings.skipUnread", "", l.skip_unread, |s| {
+        update(s, |l| l.skip_unread = !l.skip_unread)
+    });
+    r.switch("settings.skipStarted", "", l.skip_started, |s| {
+        update(s, |l| l.skip_started = !l.skip_started)
+    });
+    let mut categories = row().w_full().flex_wrap().gap(6.).child(choice(
+        r.c,
+        "updates-all",
+        super::selection_label(r.i.t("common.all"), l.update_categories.is_empty()),
+        l.update_categories.is_empty(),
+        |s| update(s, |l| l.update_categories.clear()),
+    ));
+    for (id, name) in std::iter::once((-1, r.i.t("tasks.scopeUncategorized"))).chain(
+        m.categories
+            .iter()
+            .filter(|c| !c.is_hidden)
+            .map(|c| (c.id, c.name.clone())),
+    ) {
+        categories = categories.child(choice(
+            r.c,
+            &format!("updates-category-{id}"),
+            super::selection_label(name, l.update_categories.contains(&id)),
+            l.update_categories.contains(&id),
+            move |s| {
+                update(s, |l| {
+                    if l.update_categories.contains(&id) {
+                        l.update_categories.retain(|x| *x != id);
+                    } else {
+                        l.update_categories.push(id);
+                    }
+                })
+            },
+        ));
+    }
+    r.group("settings.updateCategories", "", categories);
     r.choices(
         "settings.parallelChecks",
         &[(1, "1"), (2, "2"), (4, "4"), (6, "6"), (8, "8")],
@@ -1695,6 +1808,19 @@ pub(crate) fn choose_file(s: &mut State, _: &mut Tx, action: FileAction) {
     };
     s.send(cmd);
 }
+// The legacy notice mixes progress, paths, and exception text. Never interpolate it.
+fn backup_status(notice: &str) -> &'static str {
+    if notice.starts_with("Writing ") {
+        "backup.backingUp"
+    } else if notice.starts_with("Reading ") || notice == "Restoring backup…" {
+        "common.loading"
+    } else if notice.starts_with("Backed up ") || notice.starts_with("Restored ") {
+        "common.done"
+    } else {
+        "errors.actionFailed"
+    }
+}
+
 fn backup(r: &mut Rows, m: &ReaderState) {
     let i = r.i;
     let c = r.c;
@@ -1730,17 +1856,34 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             .gap(14.)
             .py(12.)
             .child(
-                text(i.t("backup.description"))
-                    .font(BODY)
-                    .color(c.text_secondary)
-                    .wrap(),
+                text(format!(
+                    "{} {}",
+                    i.t("backup.description"),
+                    i.t("backup.keepFiles")
+                ))
+                .font(BODY)
+                .color(c.text_secondary)
+                .wrap(),
             )
             .child(buttons),
     );
-    if let Some(n) = &m.backup_notice {
+    if let Some(notice) = &m.backup_notice {
+        let n = if notice.starts_with("Backed up ")
+            && let (Some(books), Some(imports)) = (m.backup_mergeable, m.backup_imports)
+        {
+            i.t_args(
+                "backup.createdCounts",
+                &[
+                    ("books", &books.to_string()),
+                    ("imports", &imports.to_string()),
+                ],
+            )
+        } else {
+            i.t(backup_status(notice))
+        };
         r.add(
             "notice",
-            n,
+            &n,
             text(n.clone()).font(BODY).color(c.text_secondary).wrap(),
         )
     }
@@ -1793,7 +1936,17 @@ fn backup(r: &mut Rows, m: &ReaderState) {
         .map(|ms| i.t_args("backup.next", &[("time", &timestamp(ms))]))
         .unwrap_or_default();
     if let Some(last) = &m.last_auto_backup {
-        detail.push_str(&format!("\n{} · {}", last.message, timestamp(last.at)));
+        detail.push_str(&format!(
+            "\n{} · {}",
+            i.t(if !last.success {
+                "errors.actionFailed"
+            } else if last.skipped {
+                "backup.skipped"
+            } else {
+                "common.done"
+            }),
+            timestamp(last.at)
+        ));
     }
     r.item(
         "backup.now",
@@ -2084,7 +2237,7 @@ fn github_view(r: &mut Rows, g: &GithubStatus, offline: bool) {
     if g.status == "connected"
         && let Some(quota) = &g.quota
     {
-        r.setting("github.hint", quota, el());
+        r.item("github.quota", i.t("github.quota"), quota.clone(), el());
     }
     if g.status == "waiting"
         && let Some(code) = g.user_code.clone()
@@ -2163,6 +2316,29 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
                 .disabled(true),
         );
     }
+    let prefs = &s.settings.prefs;
+    r.switch("settings.doh", "", prefs.doh, |s| {
+        save(s, |p| p.doh = !p.doh)
+    });
+    r.switch(
+        "settings.systemProxy",
+        "",
+        prefs.system_proxy.unwrap_or(true),
+        |s| {
+            save(s, |p| {
+                p.system_proxy = Some(!p.system_proxy.unwrap_or(true))
+            })
+        },
+    );
+    let timeout = prefs.timeout_seconds.unwrap_or(30).clamp(5, 120);
+    r.step(
+        "settings.timeout",
+        format!("{timeout} s"),
+        timeout,
+        5..=120,
+        5,
+        |s, v| save(s, |p| p.timeout_seconds = Some(v)),
+    );
     r.group(
         "User-Agent",
         "",
@@ -2183,7 +2359,11 @@ fn network(r: &mut Rows, s: &State, m: &ReaderState) {
             .child(
                 ActionButton::Secondary.build(c, i.t("common.save"), |s: &mut State| {
                     let agent = s.settings.user_agent.text.trim().to_owned();
-                    save(s, |p| p.user_agent = agent);
+                    if agent.len() <= 512 && agent.bytes().all(|b| (32..=126).contains(&b)) {
+                        save(s, |p| p.user_agent = agent);
+                    } else {
+                        s.failure = Some(s.i18n.t("errors.actionFailed"));
+                    }
                 }),
             ),
     );
@@ -2427,12 +2607,12 @@ fn about(r: &mut Rows, p: &DesktopPreferences, m: &ReaderState) {
 pub(crate) enum UpdateCheck {
     Checking(&'static str),
     Current(&'static str),
-    Available(String),
+    Available(String, bool),
     Downloading(u64),
     Failed,
 }
 
-fn load_font(s: &mut State, path: PathBuf, import: bool) {
+pub(super) fn load_font(s: &mut State, path: PathBuf, import: bool) {
     let Some(dir) = s.settings.directory.clone() else {
         return;
     };
@@ -2501,11 +2681,11 @@ pub(crate) fn show_offer(s: &mut State) {
     if let Some(offer) = &s.settings.offer {
         s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Available(
             offer.version().to_string(),
+            grimoire_platform::updater::can_install(),
         )));
     }
 }
 
-#[cfg(target_os = "macos")]
 pub(crate) fn manual_check(s: &mut State) {
     check_updates(s, channel(s), true);
 }
@@ -2541,18 +2721,15 @@ fn check_updates(s: &mut State, name: &'static str, manual: bool) {
     });
 }
 
-pub(super) fn can_install() -> bool {
-    cfg!(windows)
-        || (cfg!(target_os = "macos")
-            && std::env::current_exe().is_ok_and(|p| {
-                p.ancestors()
-                    .any(|a| a.extension().is_some_and(|x| x == "app"))
-            }))
-        || (cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some())
-}
-
 impl Settings {
+    pub(super) fn cancel_download(&mut self) {
+        if let Some(transfer) = self.transfer.take() {
+            transfer.abort();
+        }
+    }
+
     fn begin_download(&mut self) -> u64 {
+        self.cancel_download();
         self.download_id += 1;
         self.download_id
     }
@@ -2564,7 +2741,8 @@ fn download_active(s: &State, generation: u64, id: u64) -> bool {
 }
 
 pub(super) fn download(s: &mut State) {
-    if !can_install() || s.browser_active {
+    if !grimoire_platform::updater::can_install() || s.browser_active {
+        s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Failed));
         return;
     }
     // Keep the offer available on failure or cancellation. A retry gets its
@@ -2579,14 +2757,14 @@ pub(super) fn download(s: &mut State) {
     let generation = s.startup.generation;
     let id = s.settings.begin_download();
     s.modals.dialog = Some(Dialog::Updates(UpdateCheck::Downloading(id)));
-    engine.runtime.spawn(async move {
+    let transfer = engine.runtime.spawn(async move {
         let result = offer.download(|_, _| {}).await;
         ui.update(move |s, tx| {
             if !download_active(s, generation, id) {
                 return;
             }
             match result {
-                Ok(file) if !s.browser_active => {
+                Ok(file) if !s.browser_active && grimoire_platform::updater::can_install() => {
                     *s.install.lock().unwrap() = Some(file);
                     tx.quit();
                 }
@@ -2594,6 +2772,7 @@ pub(super) fn download(s: &mut State) {
             }
         });
     });
+    s.settings.transfer = Some(transfer.abort_handle());
 }
 fn populate(r: &mut Rows, tab: Tab, s: &State, m: &ReaderState) {
     let p = &s.settings.prefs;
@@ -2606,7 +2785,22 @@ fn populate(r: &mut Rows, tab: Tab, s: &State, m: &ReaderState) {
         Tab::Appearance => appearance(r, s, m, false),
         Tab::Reader => reader(r, m, p),
         Tab::ReadAloud => read_aloud(r, &s.settings),
-        Tab::Library => library(r, m),
+        Tab::Library => {
+            library(r, m);
+            let unavailable = p.close_to_tray
+                && (s.tray.is_none()
+                    || s.tray.as_ref().and_then(|t| t.host_shown()) == Some(false));
+            r.switch(
+                "settings.tray",
+                if unavailable {
+                    "settings.trayUnavailable"
+                } else {
+                    "settings.trayHint"
+                },
+                p.close_to_tray,
+                |s| save(s, |p| p.close_to_tray = !p.close_to_tray),
+            );
+        }
         Tab::Backup => backup(r, m),
         Tab::Privacy => privacy(r, m, s),
         Tab::Github => github_view(r, &s.settings.github, m.offline),
@@ -2693,6 +2887,101 @@ mod tests {
     }
 
     #[test]
+    fn backup_notices_never_display_paths_or_exception_text() {
+        for notice in [
+            "Backup failed: /private/sample",
+            "Preview: IOException",
+            "Restore: EngineError",
+        ] {
+            assert_eq!(backup_status(notice), "errors.actionFailed");
+        }
+        assert_eq!(backup_status("Writing private.gz…"), "backup.backingUp");
+        assert_eq!(
+            backup_status("Restored 2 novels. private.gz"),
+            "common.done"
+        );
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            scene(s, Tab::Backup, false, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.backup_notice = Some("Preview: EngineError".into());
+            m.last_auto_backup = Some(grimoire_core::AutoBackupStatus {
+                message: "IOException".into(),
+                ..Default::default()
+            });
+        });
+        rt.frame(0.);
+        let texts = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(!texts.contains("IOException") && !texts.contains("EngineError"));
+        assert_eq!(
+            texts
+                .matches(&rt.state.i18n.t("errors.actionFailed"))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn legacy_proxy_placeholder_is_ignored_and_unset_values_stay_downgrade_safe() {
+        let mut p =
+            DesktopPreferences::decode(br#"{"systemProxy":false,"language":"ar"}"#).unwrap();
+        assert_eq!(network_options(&p)["systemProxy"], true);
+        let encoded: serde_json::Value = serde_json::from_slice(&p.encode().unwrap()).unwrap();
+        assert_eq!(encoded["language"], "ar");
+        assert!(encoded.get("systemProxy").is_none());
+        assert!(encoded.get("sourceSystemProxy").is_none());
+        p.system_proxy = Some(false);
+        let restored = DesktopPreferences::decode(&p.encode().unwrap()).unwrap();
+        assert_eq!(network_options(&restored)["systemProxy"], false);
+    }
+
+    #[test]
+    fn reader_and_network_payloads_are_scoped_and_restore_their_controls() {
+        let p = DesktopPreferences {
+            margins: Some(28),
+            paginated: true,
+            cloud_speech: true,
+            rate: Some(12),
+            doh: true,
+            system_proxy: Some(false),
+            timeout_seconds: Some(20),
+            user_agent: "TestReader".into(),
+            ..Default::default()
+        };
+        let options = reader_options(&p);
+        assert!(options.get("userAgent").is_none());
+        let mut restored = DesktopPreferences::default();
+        restore_reader_options(&mut restored, &options);
+        assert!(restored.paginated && restored.cloud_speech);
+        assert_eq!(restored.margins, Some(28));
+        assert_eq!(restored.rate, Some(12));
+        assert_eq!(
+            serde_json::to_value(Command::SetNetworkSettings(network_options(&p))).unwrap(),
+            serde_json::json!({"method":"setNetworkSettings","params":{"userAgent":"TestReader","timeoutSeconds":20,"doh":true,"systemProxy":false}})
+        );
+    }
+
+    #[tokio::test]
+    async fn close_and_retry_abort_the_running_transfer() {
+        let mut s = State::default();
+        for retry in [false, true] {
+            let task = tokio::spawn(std::future::pending::<()>());
+            s.settings.transfer = Some(task.abort_handle());
+            if retry {
+                s.settings.begin_download();
+            } else {
+                modals::close(&mut s);
+            }
+            assert!(task.await.unwrap_err().is_cancelled());
+        }
+    }
+
+    #[test]
     fn dismissed_update_cannot_complete_a_retry() {
         let mut s = State::default();
         let generation = s.startup.generation;
@@ -2761,6 +3050,30 @@ mod tests {
         );
     }
     #[test]
+    fn github_quota_has_its_own_localized_label() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            scene(s, Tab::Github, false, "en");
+            s.settings.github = GithubStatus {
+                status: "connected".into(),
+                quota: Some("2 / 10".into()),
+                ..Default::default()
+            };
+        });
+        rt.frame(0.);
+        for key in ["github.hint", "github.quota"] {
+            let value = rt.state.i18n.t(key);
+            assert_eq!(
+                rt.elements()
+                    .iter()
+                    .filter(|e| e.text.as_ref() == Some(&value))
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn quota_is_optional_and_source_entitlement_does_not_require_a_limit() {
         for limit in [None, Some(0)] {
             assert!(auto_visible(&BookLockerState {
@@ -2822,23 +3135,6 @@ mod tests {
             a.account_mismatch = None;
             a.sync_status = SyncStatus::Synced;
             assert_eq!(pause(&a, false), None);
-        }
-    }
-
-    #[test]
-    fn locked_note_requires_hidden_shelves_or_pin_and_a_locked_device() {
-        for hidden in [true, false] {
-            for pin in [true, false] {
-                for unlocked in [true, false] {
-                    let model = ReaderState {
-                        has_hidden_shelves: hidden,
-                        hidden_shelf_pin_configured: pin,
-                        hidden_shelves_unlocked: unlocked,
-                        ..Default::default()
-                    };
-                    assert_eq!(offers_locked(&model), (hidden || pin) && !unlocked);
-                }
-            }
         }
     }
 
