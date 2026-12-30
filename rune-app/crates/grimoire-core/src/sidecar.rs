@@ -415,6 +415,7 @@ impl SidecarManager {
                     .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
             ),
         );
+        cmd.arg("--chapter-protocol").arg("1");
         cmd.arg("--app-version").arg(crate::APP_VERSION);
 
         #[cfg(target_os = "windows")]

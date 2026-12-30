@@ -62,3 +62,48 @@ internal fun Connection.seedChapterProtection(books: List<SavedBook>) {
         sql.saveLedger(book.key, checkLinks(book.chapters.rows(), emptyList(), past).onRefusal)
     }
 }
+
+private fun Fact.union(other: Fact): Fact {
+    val restriction = permanent ?: other.permanent
+    return Fact(everLocked || other.everLocked, restriction, doubted || other.doubted,
+        restriction == null && (verifying || other.verifying))
+}
+
+/** Before a spelling change, combine evidence on both spellings and isolate conflicting owners. */
+internal fun Connection.guardRekey(from: NovelKey, to: NovelKey, map: (String) -> String?) {
+    if (from.sourceId == 0L || query("SELECT 1 FROM sqlite_master WHERE name='chapter_addresses'") { true }.isEmpty()) return
+    val source = storedBook(from) ?: return
+    val sql = JdbcSyncSql(this)
+    if (SourceChapters(sql).hasNovel(from)) return
+    val target = storedBook(to)
+    val a = checkLinks(source.chapters.rows(), emptyList(), sql.ledger(from)).onRefusal
+    val b = checkLinks(target?.chapters.orEmpty().rows(), emptyList(), sql.ledger(to)).onRefusal
+    val facts = b.urls.toMutableMap()
+    for ((url, fact) in a.urls) {
+        val dest = map(url) ?: continue
+        facts[dest] = fact.union(facts[dest] ?: Fact())
+    }
+    val combined = Ledger(facts, a.protectedBook || b.protectedBook, a.firstFiltered || b.firstFiltered, a.retry || b.retry)
+    sql.saveLedger(to, combined, sql.ledger(to))
+    if (from == to) {
+        for (c in source.chapters) {
+            val next = map(c.url)
+            if (next != c.url) require(listOf(c.url, next).none { facts[it]?.let { f -> f.permanent != null || f.verifying } == true })
+        }
+        return
+    }
+    if (combined.protectedBook) {
+        val destinations = target?.chapters.orEmpty().associateBy { it.url }
+        val conflicts = source.chapters.filter { c ->
+            val dest = map(c.url)
+            val fact = facts[dest]
+            fact?.permanent != null || fact?.verifying == true || destinations[dest]?.let { it != c } == true
+        }.mapTo(hashSetOf()) { it.url }
+        if (conflicts.isNotEmpty()) detach(source, conflicts)
+        val unsafe = destinations.keys.filterTo(hashSetOf()) { facts[it]?.permanent != null || facts[it]?.verifying == true }
+        if (target != null && unsafe.isNotEmpty()) detach(target, unsafe)
+    }
+    // Keep the old ledger too. A later re-add under that spelling must still remember its history.
+    execute("""UPDATE chapter_holds SET source_id=?,novel_url=?,provenance=provenance||':'||id
+        WHERE source_id=? AND novel_url=?""", to.sourceId, to.url, from.sourceId, from.url)
+}

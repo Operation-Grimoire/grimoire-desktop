@@ -96,12 +96,64 @@ fn later_results(s: &mut State, locale: &str) {
         .collect();
 }
 
+fn review(s: &mut State, locale: &str) {
+    book_detail::audit_scene(s, locale, "book");
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+    let book = m.book.as_mut().unwrap();
+    book.novel.description = None;
+    book.recovery = vec![grimoire_core::RecoveryItem {
+        id: 1,
+        title: if locale == "ar" {
+            "الخريطة القديمة"
+        } else {
+            "The Old Map"
+        }
+        .into(),
+        url: "/map".into(),
+        has_copy: true,
+        reason: "SAVED".into(),
+    }];
+    book.chapters.as_mut().unwrap()[0].withheld = true;
+    if locale == "ar" {
+        book.novel.title = "جزيرة الكنز".into();
+        book.novel.author = Some("روبرت لويس ستيفنسون".into());
+        book.novel.genres.clear();
+        for (i, ch) in book.chapters.as_mut().unwrap().iter_mut().enumerate() {
+            ch.name = format!("الفصل {}", i + 1);
+        }
+    }
+}
+
+fn incomplete(s: &mut State) {
+    settings::hardening_scene(s, SettingsTab::Backup, "en");
+    let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+    m.upgrade_available = true;
+    m.omissions = 3;
+    m.auto_backup.enabled = true;
+    m.auto_backup.folder = "Documents/Backups".into();
+}
+
 #[test]
 fn integrated_gallery() {
     let root = std::env::temp_dir().join("rune-integrated-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
     let scenes: &[Scene] = &[
+        ("book-recovery-review-light", false, 1280, |s| {
+            review(s, "en")
+        }),
+        ("book-recovery-review-dark", true, 1280, |s| review(s, "en")),
+        ("recovery-ar-rtl-960", false, 960, |s| review(s, "ar")),
+        ("settings-incomplete-backup-light", false, 1280, incomplete),
+        ("settings-incomplete-backup-dark", true, 1280, incomplete),
+        ("reader-recovery-readonly-dark", true, 1280, |s| {
+            reader::scene(s, false);
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.recovery_open = true;
+            s.reader.model.set_speech(None);
+            s.reader.model.read_only = true;
+            s.reader.model.set_recording(false);
+        }),
         ("polish-card-de", false, 960, |s| {
             book_detail::audit_scene(s, "de", "share")
         }),

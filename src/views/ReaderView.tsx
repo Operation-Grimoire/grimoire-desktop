@@ -311,6 +311,23 @@ const READER_THEME_LABELS: Record<ReaderColorTheme, MessageKey> = {
   BLACK: "settings.readerBlack",
 };
 
+export function SavedCopyReader(props: { state: ReaderState }) {
+  const { t } = useI18n();
+  return <section className="h-full overflow-auto p-6">
+    <header className="flex items-center gap-4">
+      <button onClick={() => void rpc("back")}>{t("common.back")}</button>
+      <span>{t("review.readOnly")}</span>
+    </header>
+    <article className="mx-auto max-w-prose space-y-4 py-6 text-lg leading-relaxed">
+      <h1>{props.state.chapter?.name}</h1>
+      {props.state.pages.map((page) => page.kind === "text"
+        ? <p key={page.ordinal} className="whitespace-pre-wrap">{page.text}</p>
+        : page.kind === "image" && page.url.startsWith("data:image/")
+          ? <img key={page.ordinal} alt="" src={page.url} /> : <hr key={page.ordinal} />)}
+    </article>
+  </section>;
+}
+
 export function ReaderView({
   state,
   coverBaseUrl,
@@ -586,6 +603,7 @@ export function ReaderView({
   }, [showFind, showSettings, showToc, lightboxImage, ttsOpen, toggleReadAloud]);
 
   type FlushTarget = {
+    chapterSession?: string;
     book: NonNullable<ReaderState["book"]>;
     chapter: NonNullable<ReaderState["chapter"]>;
     historyRecording: boolean;
@@ -594,8 +612,8 @@ export function ReaderView({
   };
 
   const pendingPositionRef = useRef<((final: boolean) => Promise<void> | void) | null>(null);
-  const latestStateRef = useRef({ book, chapter, chapterKey, historyRecording: state.historyRecording, pages: state.pages, textPlaces });
-  latestStateRef.current = { book, chapter, chapterKey, historyRecording: state.historyRecording, pages: state.pages, textPlaces };
+  const latestStateRef = useRef({ book, chapter, chapterKey, chapterSession: state.chapterSession, historyRecording: state.historyRecording, pages: state.pages, textPlaces });
+  latestStateRef.current = { book, chapter, chapterKey, chapterSession: state.chapterSession, historyRecording: state.historyRecording, pages: state.pages, textPlaces };
 
   const sendPositionNow = (
     top: TopOfPage,
@@ -603,7 +621,7 @@ export function ReaderView({
     recording: boolean,
     userInitiated: boolean,
     final: boolean,
-    target?: Pick<FlushTarget, "book" | "chapter" | "pages">,
+    target?: Pick<FlushTarget, "book" | "chapter" | "pages" | "chapterSession">,
   ): Promise<void> | void => {
     if (!recording) return;
     const curBook = target?.book ?? latestStateRef.current.book;
@@ -620,6 +638,7 @@ export function ReaderView({
     const tag = JSON.stringify([curChapter.url, top]);
     if (final) lastFinalSentRef.current = tag;
     return rpc("position", {
+      chapterSession: (target ?? latestStateRef.current).chapterSession,
       sourceId: curBook.sourceId,
       novelUrl: curBook.novelUrl,
       chapterUrl: curChapter.url,
@@ -654,7 +673,7 @@ export function ReaderView({
     const targetPages = leaving?.pages ?? latestStateRef.current.pages;
     const historyRecording = leaving?.historyRecording ?? latestStateRef.current.historyRecording;
     if (!targetBook || !targetChapter || !targetKey) return;
-    const target = { book: targetBook, chapter: targetChapter, pages: targetPages };
+    const target = { book: targetBook, chapter: targetChapter, pages: targetPages, chapterSession: (leaving ?? latestStateRef.current).chapterSession };
     if (userMovedRef.current && measuredChapterKeyRef.current === targetKey && lastMeasuredTopRef.current) {
       const top = lastMeasuredTopRef.current;
       const tag = JSON.stringify([targetChapter.url, top]);
@@ -884,7 +903,7 @@ export function ReaderView({
     if (open?.read && !open.incognitoRead) return;
     if (!marksRead(readingView(el), settings)) return;
     autoMarkedFor.current = chapterKey;
-    rpc("markCurrentChapterRead", {
+    rpc("markCurrentChapterRead", { chapterSession: state.chapterSession,
       sourceId: book.sourceId,
       novelUrl: book.novelUrl,
       chapterUrl: chapter.url,
@@ -896,7 +915,7 @@ export function ReaderView({
     if (!book || !chapter) return;
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     const recording = state.historyRecording;
-    const target = { book, chapter, pages: state.pages };
+    const target = { book, chapter, chapterSession: state.chapterSession, pages: state.pages };
     const persistPosition = (final: boolean) => sendPositionNow(top, place, recording, true, final, target);
     pendingPositionRef.current = persistPosition;
     saveTimer.current = window.setTimeout(() => {
@@ -1030,7 +1049,7 @@ export function ReaderView({
   useEffect(() => {
     const leaving: FlushTarget | undefined =
       book && chapter && chapterKey
-        ? { book, chapter, chapterKey, historyRecording: state.historyRecording, pages: state.pages }
+        ? { book, chapter, chapterKey, chapterSession: state.chapterSession, historyRecording: state.historyRecording, pages: state.pages }
         : undefined;
     return () => {
       if (oneScreenTimerRef.current != null) {
@@ -1101,7 +1120,7 @@ export function ReaderView({
   const navigateChapter = (method: "readPrevious" | "readNext") => {
     flushPendingPosition();
     onChapterSwitchStart();
-    void rpc(method).catch(onChapterSwitchFail);
+    void rpc(method, { chapterSession: state.chapterSession }).catch(onChapterSwitchFail);
   };
 
   const openChapter = (url: string) => {
@@ -1109,7 +1128,7 @@ export function ReaderView({
     if (url === chapter.url) return;
     flushPendingPosition();
     onChapterSwitchStart();
-    void rpc("read", { chapterUrl: url }).catch(onChapterSwitchFail);
+    void rpc("read", { chapterSession: state.chapterSession, chapterUrl: url }).catch(onChapterSwitchFail);
   };
 
   return (
@@ -1279,7 +1298,7 @@ export function ReaderView({
                     oneScreenTimerRef.current = null;
                   }
                   autoMarkedFor.current = chapterKey;
-                  void rpc("markChaptersRead", { chapterUrls: [chapter.url], read: nextRead })
+                  void rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: [chapter.url], read: nextRead })
                     .then(() => showToast(nextRead ? t("reader.markedRead") : t("reader.markedUnread"), "success"))
                     .catch(() => {});
                 }}
@@ -1289,7 +1308,7 @@ export function ReaderView({
               <DropdownMenuItem
                 disabled={saved || state.busy || state.offline}
                 onSelect={() => {
-                  void rpc("download")
+                  void rpc("download", { chapterSession: state.chapterSession })
                     .then(() => showToast(t("reader.queuedOffline"), "success"))
                     .catch(() => {});
                 }}
@@ -1440,7 +1459,7 @@ export function ReaderView({
               {state.placeOffer.kind === "further" && (
                 <button
                   type="button"
-                  onClick={() => void rpc("acceptPlaceOffer").catch(() => {})}
+                  onClick={() => void rpc("acceptPlaceOffer", { chapterSession: state.chapterSession }).catch(() => {})}
                   className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
                   {t("reader.offerGoThere")}
@@ -1453,7 +1472,7 @@ export function ReaderView({
                   onClick={() => {
                     flushPendingPosition();
                     onChapterSwitchStart();
-                    void rpc("acceptPlaceOffer").catch(onChapterSwitchFail);
+                    void rpc("acceptPlaceOffer", { chapterSession: state.chapterSession }).catch(onChapterSwitchFail);
                   }}
                   className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
@@ -1467,7 +1486,7 @@ export function ReaderView({
                   onClick={() => {
                     flushPendingPosition();
                     onChapterSwitchStart();
-                    void rpc("acceptPlaceOffer").catch(onChapterSwitchFail);
+                    void rpc("acceptPlaceOffer", { chapterSession: state.chapterSession }).catch(onChapterSwitchFail);
                   }}
                   className="rounded-control bg-current/10 px-2.5 py-1 text-meta font-medium text-inherit transition-colors hover:bg-current/15 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                 >
@@ -1477,7 +1496,7 @@ export function ReaderView({
               <IconButton
                 size="sm"
                 label={t("updates.dismiss")}
-                onClick={() => void rpc("dismissPlaceOffer").catch(() => {})}
+                onClick={() => void rpc("dismissPlaceOffer", { chapterSession: state.chapterSession }).catch(() => {})}
                 className={barButton}
               >
                 <X />

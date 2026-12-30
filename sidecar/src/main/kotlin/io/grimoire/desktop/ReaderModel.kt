@@ -135,6 +135,11 @@ internal class ContinuedOpening(
 
 enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS, NOVEL_UPDATES }
 data class ReaderState(
+    val chapterSession: String = java.util.UUID.randomUUID().toString(),
+    val recoveryOpen: Boolean = false,
+    val upgradeAvailable: Boolean = false,
+    val omissions: Int = 0,
+    val partialExport: Boolean = false,
     val view: View = View.LIBRARY,
     val library: List<SavedBook> = emptyList(),
     val novels: List<Novel> = emptyList(),
@@ -434,6 +439,7 @@ class ReaderModel(
             lastLibraryUpdateRun = maxOf(library.lastFullLibraryUpdate() ?: 0L, library.lastScheduledLibraryUpdate() ?: 0L),
             autoBackup = library.autoBackupSettings(),
             lastAutoBackup = library.lastAutoBackup(),
+            upgradeAvailable = Files.isRegularFile(library.upgradeRecovery),
         ),
     )
     // Backups and restores never overlap, so a backup never captures a half-restored library.
@@ -1559,7 +1565,7 @@ class ReaderModel(
             return
         }
         // The chapter list is asked for with the source's own details, as Android asks.
-        val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url })).distinctBy { it.url }
+        val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url }))
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
         adoptListingKey(key, details.url)
         val book = rememberListed(key, details.copy(url = key.url), chapters)
@@ -1649,7 +1655,7 @@ class ReaderModel(
                 show { it.copy(chapters = stored?.chapters.orEmpty(), loading = false) }
                 return
             }
-            val chapters = sourceChapters(source, fetched.copy(url = details.url.ifBlank { fetched.url })).distinctBy { it.url }
+            val chapters = sourceChapters(source, fetched.copy(url = details.url.ifBlank { fetched.url }))
             check(chapters.isNotEmpty()) { "The source returned no chapters" }
             show { it.copy(chapters = chapters, loading = false) }
         } catch (cancelled: CancellationException) {
@@ -1791,6 +1797,47 @@ class ReaderModel(
         navigate { showSection(View.SETTINGS) }
     }
 
+    fun reviewCopy(id: Long, session: String, delete: Boolean) = operate {
+        val current = state.value
+        require(current.view == View.BOOK && current.chapterSession == session)
+        val book = checkNotNull(current.book)
+        requireVisible(book.key)
+        val item = book.recovery.single { it.id == id }
+        if (delete) {
+            val before = library.protectedIllustrationUrls()
+            library.deleteRecovery(book.key, id)
+            removeImages(before - library.protectedIllustrationUrls() - pendingImages.values.flatten().toSet())
+            mutable.update { it.copy(book = library.book(book.key), library = library.saved()) }
+            return@operate
+        }
+        // A recovery projection has no history, observation, checkpoint writer or network fallback.
+        val chapter = Chapter("recovery/$id", item.title)
+        val pages = library.savedCopy(book.key, id).mapNotNull { page ->
+            val image = page.content as? PageContent.Image ?: return@mapNotNull page
+            if (image.url.startsWith("data:image/")) return@mapNotNull page
+            val file = cachedImage(image.url) ?: return@mapNotNull null
+            page.copy(content = PageContent.Image("data:${file.mime};base64," + java.util.Base64.getEncoder().encodeToString(file.bytes)))
+        }
+        val projection = ReadingProjection.create(ChapterKey(book.key, chapter.url), pages,
+            pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
+        requireVisible(book.key)
+        publishView {
+            require(it.chapterSession == session)
+            it.leaveBook(View.READER).copy(book = book, chapter = chapter, pages = pages, projection = projection, recoveryOpen = true)
+        }
+    }
+
+    fun manageRecovery(path: Path?) = operate {
+        val source = library.upgradeRecovery
+        if (path == null) {
+            Files.delete(source)
+            mutable.update { it.copy(upgradeAvailable = false) }
+        } else {
+            require(path.toAbsolutePath().normalize() != source.toAbsolutePath().normalize())
+            Files.copy(source, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     fun back() = navigate {
         val current = state.value
         when (current.view) {
@@ -1834,6 +1881,7 @@ class ReaderModel(
         // Another page of the same listing may land while the sheet is open over it.
         if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
+            chapterSession = java.util.UUID.randomUUID().toString(), recoveryOpen = false,
             quickView = quickView.takeIf { view == View.BROWSE },
             view = view, book = null, chapter = null, pages = emptyList(), projection = null,
             observedAnchor = null, storageObservation = null, checkpointLoad = null,
@@ -1949,7 +1997,7 @@ class ReaderModel(
                             .copy(toDownload = chapterListNovel(merged, details))
                     }
                 }
-                val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
+                val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url }))
                 if (chapters.isEmpty()) null else migrationPreview(sourceBook, result.source, merged, chapters, wholeBook)
             }
         }
@@ -2361,6 +2409,7 @@ class ReaderModel(
         check(hasChapterList(source)) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(current.novel)
         val chapters = sourceChapters(source, chapterListNovel(current.novel, details))
+        (chapters as? ChapterListingResult)?.expected = current.chapters
         val outcome = storeRefresh(current.key, details, chapters, requireFavorite = false, claimed = true)
         publishUpdateResults(current.key)
         (outcome as? RefreshOutcome.Updated)?.warning?.let { error(it) }
@@ -2529,9 +2578,19 @@ class ReaderModel(
             library.book(target.novel)?.downloaded.orEmpty().map { ChapterKey(target.novel, it) }
                 .filter { it in target && it.url !in pending }
         }
+        targets.filter { it.chapterUrls == null }.forEach { clearRecoveryDownloads(it.novel) }
         deleteSavedChapters(keys.distinct())
         publishUpdateResults(null)
         publishDownloadQueue()
+    }
+
+    private fun clearRecoveryDownloads(key: NovelKey) {
+        if (library.book(key)?.recovery?.none { it.hasCopy } != false) return
+        val before = library.protectedIllustrationUrls()
+        library.deleteRecovery(key)
+        synchronized(pendingImages) {
+            removeImages(before - library.protectedIllustrationUrls() - pendingImages.values.flatten().toSet())
+        }
     }
 
     /** Deletes saved text and the illustrations only it used. */
@@ -3459,6 +3518,8 @@ class ReaderModel(
 
     fun deleteDownloads(chapterUrls: List<String>) = operate {
         val book = state.value.book ?: error("Open a novel first")
+        requireVisible(book.key)
+        if (chapterUrls.containsAll(book.downloaded)) clearRecoveryDownloads(book.key)
         deleteSavedChapters(chapterUrls.distinct().map { ChapterKey(book.key, it) })
         downloadWorker.interruptWhere { it.key.novel == book.key && it.key.url in chapterUrls }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }
@@ -3855,6 +3916,9 @@ class ReaderModel(
         stillValid: () -> Boolean = { true },
     ) {
         requireVisible(book.key)
+        require(chapter.url !in book.restricted && library.book(book.key)?.let {
+            chapter.url !in it.restricted && chapter in it.chapters
+        } == true) { "Chapter unavailable" }
         val key = ChapterKey(book.key, chapter.url)
         // The open chapter stays open when it is already known that this one cannot load.
         if (state.value.view == View.READER && library.readSavedContent(key) == null) {
@@ -4177,6 +4241,7 @@ class ReaderModel(
         resetToStart: Boolean = false,
     ): ReaderCheckpointLoad {
         val key = ChapterKey(book.key, chapter.url)
+        require(library.book(book.key)?.let { chapter.url !in it.restricted && chapter in it.chapters } == true)
         val pages = loaded.pages
         check(hasReadableContent(pages)) { "The chapter has no readable content" }
         val projection = ReadingProjection.create(key, pages, pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
@@ -4212,7 +4277,7 @@ class ReaderModel(
         privatePage = if (privateOpen || !state.value.historyRecording) PrivatePage(checkpoint, key, loaded.storageObservation) else null
         awaitingPublicMovement = privateOpen || !state.value.historyRecording
         val stored = if (recordResumeNow && !awaitingPublicMovement) library.selectResumeChapter(key) else (library.book(book.key) ?: book)
-        publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
+        publishView { it.copy(view = View.READER, chapterSession = java.util.UUID.randomUUID().toString(), book = stored, chapter = chapter, pages = projection.originalPages,
             projection = projection, observedAnchor = null, storageObservation = observation,
             checkpointLoad = checkpoint, restoreTarget = restoreTarget, placeOffer = initialOffer, positionNotice = notice) }
         return checkpoint

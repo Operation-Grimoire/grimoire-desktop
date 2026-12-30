@@ -1026,5 +1026,16 @@
   "bookLocker.again": "EPUB dosyasını tekrar indir",
   "bookLocker.chapter": "Bölüm {number}",
   "bookLocker.deleteDownload": "İndirilen dosya silinsin mi?",
-  "bookLocker.badgeDownloading": "İndiriliyor"
+  "bookLocker.badgeDownloading": "İndiriliyor",
+  "review.title": "İncelenecek kayıtlı bölümler",
+  "review.device": "Yalnızca bu cihazda",
+  "review.noCopy": "Kayıtlı metin yok",
+  "review.open": "Kayıtlı kopyayı aç",
+  "review.readOnly": "Kayıtlı kopya · Salt okunur",
+  "review.remove": "Bu kayıt kalıcı olarak silinsin mi?",
+  "review.incomplete": "Eksik otomatik yedek",
+  "review.omitted": "Atlanan değer sayısı: {count}. Son tam yedek korundu.",
+  "review.upgrade": "Yükseltmeden önce",
+  "review.privacy": "Dosya özel okuma geçmişini içerebilir. Uygulamayı kaldırmadan önce kaydedin.",
+  "review.partial": "Atlanan okuma verileri olmadan dışa aktarılsın mı?"
 }

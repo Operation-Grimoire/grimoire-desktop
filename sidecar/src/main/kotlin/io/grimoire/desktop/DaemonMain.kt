@@ -67,7 +67,8 @@ fun main(args: Array<String>) {
     try {
         require(args.size % 2 == 0) { "Use --extension MANIFEST --data DIRECTORY --app-version VERSION" }
         val options = args.toList().chunked(2).associate { it[0] to it[1] }
-        require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
+        require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" || it == "--chapter-protocol" }) { "Unknown desktop argument" }
+        require(options["--chapter-protocol"] == "1") { "Incompatible desktop client. Update the app and sidecar together." }
 
         val account = cloudSessionAccount(options["--data"]?.let(Paths::get))
         val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
@@ -579,7 +580,7 @@ internal suspend fun watchLeftChapters(states: Flow<ReaderState>, left: suspend 
 
 /** The chapter open in the reader, or null. */
 internal fun openChapter(state: ReaderState): ChapterKey? =
-    if (state.view != View.READER) null else state.book?.let { book -> state.chapter?.let { ChapterKey(book.key, it.url) } }
+    if (state.view != View.READER || state.recoveryOpen) null else state.book?.let { book -> state.chapter?.let { ChapterKey(book.key, it.url) } }
 
 /** [LocalSyncAccount] when the environment names a service on this computer, and [NoSyncAccount] otherwise. */
 internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Unit = System.err::println): SyncAccounts =
@@ -697,7 +698,16 @@ private fun dispatchMethod(
     coverProxy: CoverProxyServer,
     library: LocalLibrary,
 ) {
+    val state = model.state.value
+    if (method in setOf("read", "readNext", "readPrevious", "download", "markCurrentChapterRead", "position",
+            "markChaptersRead", "downloadChapters", "deleteDownloads", "dismissPlaceOffer", "acceptPlaceOffer",
+            "openSavedCopy", "deleteSavedCopy")) {
+        if (state.recoveryOpen || params.optString("chapterSession") != state.chapterSession) return
+    }
     when (method) {
+        "openSavedCopy", "deleteSavedCopy" -> model.reviewCopy(params.getLong("id"), state.chapterSession, method == "deleteSavedCopy")
+        "exportUpgrade" -> model.manageRecovery(Paths.get(params.getString("path")))
+        "deleteUpgrade" -> model.manageRecovery(null)
         "unlockHiddenShelves" -> model.unlockHiddenShelves(
             params.getString("pin"),
             params.optBoolean("create"),
@@ -1109,13 +1119,18 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("error", error ?: JSONObject.NULL)
 
 internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
+    .put("chapterSession", chapterSession)
+    .put("recoveryOpen", recoveryOpen)
+    .put("upgradeAvailable", upgradeAvailable)
+    .put("omissions", omissions)
+    .put("partialExport", partialExport)
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
     .put("offline", offline)
     .put("error", error ?: JSONObject.NULL)
     .put("sourceName", sourceName ?: JSONObject.NULL)
-    .put("historyRecording", historyRecording)
+    .put("historyRecording", historyRecording && !recoveryOpen)
     .put("hasHiddenShelves", hasHiddenShelves)
     .put("lockedNovels", JSONArray(lockedNovels.map { "${it.sourceId}:${it.url}" }))
     .put("migration", migration?.let { m ->
@@ -1208,7 +1223,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL)
         ?.put("sourceName", bookSourceName ?: knownSourceNames[book.key.sourceId] ?: JSONObject.NULL)
         ?.put("webUrl", bookWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
-    .put("chapter", chapter?.toJson()?.put("webUrl", chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
+    .put("chapter", chapter?.toJson()?.put("webUrl", if (recoveryOpen) JSONObject.NULL else chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
         val obj = JSONObject().put("ordinal", mapped.canonicalOrdinal)
         when (val c = mapped.page.content) {
@@ -1567,7 +1582,7 @@ private fun SavedBook.toJson(
     activeChapterKeys: Set<ChapterKey> = emptySet(),
 ): JSONObject {
     val chapterUrls = chapters.mapTo(HashSet(chapters.size)) { it.url }
-    val readableUrls = chapters.asSequence().filter { !it.locked }.mapTo(HashSet(chapters.size)) { it.url }
+    val readableUrls = chapters.asSequence().filter { !it.locked && it.url !in restricted }.mapTo(HashSet(chapters.size)) { it.url }
     val downloadedCount = downloaded.count { it in chapterUrls }
     val readCount = readChapters.count { it in readableUrls }
     val lockedCount = chapters.size - readableUrls.size
@@ -1612,16 +1627,22 @@ private fun SavedBook.toJson(
         } ?: JSONObject.NULL)
     if (includeChapters) {
         // What Continue opens. [resumeChapterUrl] is where the book was read last, for the list to show.
+        obj.put("recovery", JSONArray(recovery.map { item ->
+            JSONObject().put("id", item.id).put("title", item.title).put("url", item.url)
+                .put("hasCopy", item.hasCopy).put("reason", item.reason)
+        }))
         obj.put("continueChapterUrl", continueChapter()?.url ?: JSONObject.NULL)
         val ordered = readingOrder(chapters)
         obj.put("chapters", JSONArray(ordered.map { ch ->
             val queueStatus = when {
-                ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
+                ch.url.isNotBlank() && ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
                 else -> downloadStatuses[ch.url]?.name
             }
             val chRead = ch.url in readChapters
             val progress = normalizeProgressFraction(portableProgress[ch.url]?.fraction)?.let { effectivePlace(chRead, it) }
             ch.toJson()
+                .put("withheld", ch.url in withheld)
+                .put("locked", ch.locked || ch.url in restricted)
                 .put("downloaded", ch.url in downloaded)
                 .put("read", chRead)
                 .apply { if (ch.url in incognitoRead) put("incognitoRead", true) }

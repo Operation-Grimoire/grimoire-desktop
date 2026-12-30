@@ -1033,5 +1033,16 @@
   "bookLocker.again": "Scarica di nuovo EPUB",
   "bookLocker.chapter": "Capitolo {number}",
   "bookLocker.deleteDownload": "Eliminare il download?",
-  "bookLocker.badgeDownloading": "Download in corso"
+  "bookLocker.badgeDownloading": "Download in corso",
+  "review.title": "Capitoli salvati da rivedere",
+  "review.device": "Solo su questo dispositivo",
+  "review.noCopy": "Nessun testo salvato",
+  "review.open": "Apri copia salvata",
+  "review.readOnly": "Copia salvata · Sola lettura",
+  "review.remove": "Eliminare definitivamente questo elemento salvato?",
+  "review.incomplete": "Backup automatico incompleto",
+  "review.omitted": "Valori omessi: {count}. L’ultimo backup completo è stato conservato.",
+  "review.upgrade": "Prima dell’aggiornamento",
+  "review.privacy": "Il file può includere la cronologia di lettura privata. Salvalo prima di disinstallare.",
+  "review.partial": "Esportare senza i dati di lettura omessi?"
 }

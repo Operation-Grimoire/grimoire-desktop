@@ -1026,5 +1026,16 @@
   "bookLocker.again": "EPUB erneut herunterladen",
   "bookLocker.chapter": "Kapitel {number}",
   "bookLocker.deleteDownload": "Download löschen?",
-  "bookLocker.badgeDownloading": "Wird heruntergeladen"
+  "bookLocker.badgeDownloading": "Wird heruntergeladen",
+  "review.title": "Gespeicherte Kapitel prüfen",
+  "review.device": "Nur auf diesem Gerät",
+  "review.noCopy": "Kein gespeicherter Text",
+  "review.open": "Gespeicherte Kopie öffnen",
+  "review.readOnly": "Gespeicherte Kopie · Schreibgeschützt",
+  "review.remove": "Diesen gespeicherten Eintrag endgültig löschen?",
+  "review.incomplete": "Unvollständige automatische Sicherung",
+  "review.omitted": "Ausgelassene Werte: {count}. Die letzte vollständige Sicherung bleibt erhalten.",
+  "review.upgrade": "Vor dem Upgrade",
+  "review.privacy": "Die Datei kann private Lesedaten enthalten. Vor der Deinstallation speichern.",
+  "review.partial": "Ohne die ausgelassenen Lesedaten exportieren?"
 }

@@ -60,7 +60,7 @@ internal fun LocalLibrary.novelDownloads(
         val counts = DownloadCounts(
             downloading = downloading,
             queued = (queue?.queued ?: 0) - downloading,
-            downloaded = (listed.size - (queue?.saved ?: 0)).coerceAtLeast(0),
+            downloaded = (listed.size - (queue?.saved ?: 0)).coerceAtLeast(0) + book.recovery.count { it.hasCopy },
             failed = queue?.failed ?: 0,
         )
         if (counts == DownloadCounts()) return@mapNotNull null

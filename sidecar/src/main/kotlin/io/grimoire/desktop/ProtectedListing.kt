@@ -1,0 +1,145 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.reading.*
+import org.json.JSONArray
+import org.json.JSONObject
+import java.sql.Connection
+import java.util.UUID
+
+private const val BOOK = "WHERE source_id=? AND novel_url=?"
+private const val SLOT = "$BOOK AND chapter_url=?"
+private val savedTables = listOf("reading_checkpoints", "reading_states", "reading_state_receipts",
+    "incognito_read_marks", "chapter_progress", "opened_history", "kept_places")
+
+internal fun Connection.protectedListing(key: NovelKey, book: SavedBook?, chapters: List<Chapter>,
+    readerHas: () -> Set<String>): ChapterRefreshPlan? {
+    val old = book?.chapters.orEmpty()
+    val listed = chapters.distinctBy { it.url }
+    val priors = matchChapters(old, listed)
+    val baseline = checkedRefresh(old, listed, priors, readerHas)
+    val sql = JdbcSyncSql(this)
+    if (key.sourceId == 0L || SourceChapters(sql).hasNovel(key)) return baseline
+    val past = sql.ledger(key)
+    val raw = (chapters as? ChapterListingResult)?.raw ?: chapters.rows()
+    val links = checkLinks(old.rows(), raw, past)
+    fun urls(table: String) = query("SELECT chapter_url FROM $table $BOOK", key.sourceId, key.url) { it.getString(1) }.toSet()
+    val before = if (book == null || !links.proposed.protectedBook) old.rows() else {
+        val places = urls("reading_checkpoints") + urls("chapter_progress") + urls("kept_places") +
+            book.portableProgress.keys + listOfNotNull(book.position?.chapterUrl, book.resumeChapterUrl)
+        val marks = urls("reading_states") + urls("sync_read_requests") + urls("sync_changes")
+        old.mapIndexed { i, c -> c.row(i).copy(body = c.url in book.downloaded, place = c.url in places, mark = c.url in marks) }
+    }
+    val proposal = when (baseline) {
+        is ChapterRefreshPlan.Keep -> Merge(emptyList(), refusal = when (baseline.reason) {
+            ISSUE_NO_CHAPTERS -> Reason.EMPTY
+            ISSUE_CHAPTER_LIST_CHANGED -> Reason.TRUNCATED
+            else -> Reason.UNRECOGNISED
+        })
+        is ChapterRefreshPlan.Apply -> {
+            val indices = old.withIndex().associate { it.value.url to it.index }
+            val news = baseline.found.mapTo(HashSet()) { it.chapter.url }
+            Merge(priors.map { indices[it?.url] }, baseline.moved, listed.indices.filter { listed[it].url in news },
+                incomplete = book?.chaptersIncomplete == true)
+        }
+    }
+    val plan = planProtectedRefresh(before, listed.rows(), links, proposal)
+    sql.saveLedger(key, plan.ledger, past)
+    for ((url, fact) in plan.ledger.urls) {
+        if (fact.permanent == null || past.urls[url]?.permanent != null) continue
+        execute("DELETE FROM download_queue $SLOT", key.sourceId, key.url, url)
+        execute("UPDATE contents SET active_attempt=NULL,active_owner=NULL,base_revision=NULL,revision=? $SLOT",
+            UUID.randomUUID().toString(), key.sourceId, key.url, url)
+        execute("DELETE FROM library_updates $SLOT", key.sourceId, key.url, url)
+    }
+    when (plan.action) {
+        Action.KEEP -> return null
+        Action.REFUSE -> return baseline as? ChapterRefreshPlan.Keep ?: ChapterRefreshPlan.Keep(ISSUE_CHAPTERS_UNRECOGNISED)
+        Action.APPLY -> Unit
+    }
+    if (book != null && plan.ledger.protectedBook) {
+        val claimed = plan.result.priors.filterNotNull().toSet()
+        val displaced = old.indices.filter { it !in claimed }.mapTo(mutableSetOf()) { old[it].url }
+        // There can also be text from a chapter dropped by a previous, ordinary refresh.
+        val occupied = book.downloaded - old.mapTo(HashSet()) { it.url }
+        displaced += listed.map { it.url }.filter { it in occupied }
+        if (displaced.isNotEmpty()) detach(book, displaced, plan.archive.mapTo(mutableSetOf()) { old[it].url } + occupied)
+    }
+    val original = (baseline as ChapterRefreshPlan.Apply).found.associateBy { it.chapter.url }
+    val found = plan.result.news.map { i -> original[listed[i].url] ?: FoundChapter(listed[i], false) }
+    return ChapterRefreshPlan.Apply(found, plan.result.moves)
+}
+
+internal fun SavedBook.withoutSlots(urls: Set<String>): SavedBook {
+    val resume = resumeChapterUrl in urls
+    return copy(position = position?.takeUnless { it.chapterUrl in urls }, resumeChapterUrl = resumeChapterUrl?.takeUnless { resume },
+        resumeOpenedAt = resumeOpenedAt?.takeUnless { resume }, resumeServiceAt = resumeServiceAt?.takeUnless { resume },
+        resumeAdopted = resumeAdopted && !resume, portableProgress = portableProgress - urls)
+}
+
+internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<String> = urls) {
+    val key = book.key
+    val chapters = book.chapters.associateBy { it.url }
+    for (url in urls) {
+        val args = arrayOf<Any>(key.sourceId, key.url, url)
+        if (url in archive) {
+            val chapter = chapters[url] ?: Chapter(url, url)
+            val metadata = encodeBook(book.copy(chapters = listOf(chapter), downloaded = emptySet(),
+                portableProgress = book.portableProgress.filterKeys { it == url },
+                position = book.position?.takeIf { it.chapterUrl == url }, resumeChapterUrl = book.resumeChapterUrl?.takeIf { it == url }))
+            val snapshot = JSONObject().put("chapter", metadata.getJSONArray("chapters").getJSONObject(0))
+                .put("position", metadata.opt("position")).put("progress", metadata.opt("portableProgress"))
+                .put("resume", metadata.opt("resumeChapterUrl")).put("resumeAt", book.resumeOpenedAt).put("lastRead", book.lastReadAt)
+            for (table in savedTables) {
+                val rows = query("SELECT * FROM $table $SLOT", *args) { row ->
+                    JSONObject().apply {
+                        for (i in 1..row.metaData.columnCount) {
+                            val name = row.metaData.getColumnName(i)
+                            if (name !in listOf("id", "source_id", "novel_url", "chapter_url")) put(name, row.getObject(i) ?: JSONObject.NULL)
+                        }
+                    }
+                }
+                if (rows.isNotEmpty()) snapshot.put(table, JSONArray(rows))
+            }
+            val body = query("SELECT content,content_version FROM contents $SLOT AND has_content=1", *args) {
+                StoredChapterContent(it.getString(1), it.getInt(2))
+            }.singleOrNull()
+            val hash = body?.let { sha256Hex("${it.version}:${it.content}") }
+            val bodyId = body?.let {
+                execute("""INSERT OR IGNORE INTO chapter_holds(source_id,novel_url,chapter_url,kind,reason,provenance,content,content_version,digest)
+                    VALUES(?,?,'','body','SAVED',?,?,?,?)""", key.sourceId, key.url, hash, it.content, it.version, hash)
+                query("SELECT id FROM chapter_holds $BOOK AND kind='body' AND provenance=? AND content=? AND content_version=?",
+                    key.sourceId, key.url, hash, it.content, it.version) { r -> r.getLong(1) }.single()
+            }
+            val saved = body != null || snapshot.has("position") || snapshot.has("progress") || snapshot.has("reading_checkpoints") ||
+                snapshot.has("resume") || snapshot.has("chapter_progress") || snapshot.has("kept_places")
+            val private = snapshot.has("incognito_read_marks") || book.portableProgress[url]?.privatePlace == true
+            execute("""INSERT OR IGNORE INTO chapter_holds(source_id,novel_url,chapter_url,kind,reason,provenance,private,snapshot,body_id)
+                VALUES(?,?,?,'local',?,?,?,?,?)""", *args, if (saved) "SAVED" else "MARK",
+                sha256Hex("$snapshot:$hash"), private, snapshot.toString(), bodyId)
+        }
+        for (table in savedTables + listOf("contents", "library_updates", "download_queue", "sync_read_requests")) {
+            execute("DELETE FROM $table $SLOT", *args)
+        }
+        execute("DELETE FROM sync_changes $SLOT AND kind IN ('chapter','resume')", *args)
+        execute("""INSERT INTO chapter_addresses(source_id,novel_url,chapter_url,owner,previous_owner) VALUES(?,?,?,?,?)
+            ON CONFLICT DO UPDATE SET previous_owner=coalesce(owner,excluded.previous_owner),owner=excluded.owner""",
+            *args, UUID.randomUUID().toString(), chapters[url]?.name)
+    }
+    putBook(book.withoutSlots(urls))
+}
+
+data class RecoveryItem(val id: Long, val title: String, val url: String, val hasCopy: Boolean, val reason: String)
+
+internal fun Connection.recoveryItems(key: NovelKey) =
+    query("""SELECT id,coalesce(json_extract(snapshot,'$.chapter.name'),chapter_url),chapter_url,body_id,reason
+        FROM chapter_holds $BOOK AND kind!='body' ORDER BY id""", key.sourceId, key.url) {
+        RecoveryItem(it.getLong(1), it.getString(2), it.getString(3), it.getObject(4) != null, it.getString(5))
+    }
+
+internal fun Connection.removeRecovery(key: NovelKey, id: Long? = null) {
+    if (id != null) execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind!='body'", key.sourceId, key.url, id)
+    else execute("UPDATE chapter_holds SET body_id=NULL $BOOK", key.sourceId, key.url)
+    execute("""DELETE FROM chapter_holds $BOOK AND kind='body' AND id NOT IN
+        (SELECT body_id FROM chapter_holds WHERE body_id IS NOT NULL)""", key.sourceId, key.url)
+}

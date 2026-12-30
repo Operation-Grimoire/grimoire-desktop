@@ -341,7 +341,12 @@ impl State {
             self.rejected(confirmation, "errors.engineUnavailable");
             return;
         };
-        let reply = match rpc.queue(command) {
+        let session = self
+            .startup
+            .state
+            .as_ref()
+            .map(|m| m.chapter_session.as_str());
+        let reply = match rpc.queue_for(command, session) {
             Ok(reply) => reply,
             Err(_) => {
                 self.rejected(confirmation, "errors.engineUnavailable");

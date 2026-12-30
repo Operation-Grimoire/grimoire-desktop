@@ -74,7 +74,7 @@ import { ReaderSkeleton, useDelayedLoading } from "./components/Skeletons";
 import { LibraryView } from "./views/LibraryView";
 import { BrowseView } from "./views/BrowseView";
 import { BookDetailView } from "./views/BookDetailView";
-import { READER_THEMES, ReaderView, resolveReaderTheme } from "./views/ReaderView";
+import { READER_THEMES, ReaderView, SavedCopyReader, resolveReaderTheme } from "./views/ReaderView";
 import { HistoryView } from "./views/HistoryView";
 import { UpdatesView } from "./views/UpdatesView";
 import { DownloadsView } from "./views/DownloadsView";
@@ -224,7 +224,7 @@ function AppShell() {
   useChapterAlerts(state?.chapterAlerts);
   useBrowsingRecorder(state);
   useTaskLogRecorder(state);
-  useReadAloudSync(state, coverBaseUrl, beginChapterSwitch, endChapterSwitch);
+  useReadAloudSync(state?.recoveryOpen ? null : state, coverBaseUrl, beginChapterSwitch, endChapterSwitch);
 
   // Runs without engine state too, so an update can still rescue a build whose engine won't start.
   const appUpdate = useAppUpdate({
@@ -781,6 +781,7 @@ function AppShell() {
 
       if (
         e.key === "ArrowLeft" &&
+        !stateRef.current?.recoveryOpen &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
@@ -790,9 +791,10 @@ function AppShell() {
         e.preventDefault();
         flushReaderBeforeNavigate();
         beginChapterSwitch();
-        void rpc("readPrevious").catch(endChapterSwitch);
+        void rpc("readPrevious", { chapterSession: stateRef.current?.chapterSession }).catch(endChapterSwitch);
       } else if (
         e.key === "ArrowRight" &&
+        !stateRef.current?.recoveryOpen &&
         !e.ctrlKey &&
         !e.metaKey &&
         !e.altKey &&
@@ -802,7 +804,7 @@ function AppShell() {
         e.preventDefault();
         flushReaderBeforeNavigate();
         beginChapterSwitch();
-        void rpc("readNext").catch(endChapterSwitch);
+        void rpc("readNext", { chapterSession: stateRef.current?.chapterSession }).catch(endChapterSwitch);
       }
     };
 
@@ -1208,18 +1210,18 @@ function AppShell() {
         borderColor={readerPalette?.border}
       />
 
-      {!state.historyRecording && <IncognitoBanner onTurnOff={() => setIncognito(false)} />}
+      {!state.recoveryOpen && !state.historyRecording && <IncognitoBanner onTurnOff={() => setIncognito(false)} />}
 
       <div className="relative flex min-h-0 flex-1">
         {state.view === "READER" ? (
           <main className="h-full w-full">
-            <ReaderView
+            {state.recoveryOpen ? <SavedCopyReader state={state} /> : <ReaderView key={state.chapterSession}
               state={state}
               coverBaseUrl={coverBaseUrl}
               appDark={resolvedDark}
               onChapterSwitchStart={beginChapterSwitch}
               onChapterSwitchFail={endChapterSwitch}
-            />
+            />}
           </main>
         ) : showChapterSwitchShell ? (
           (() => {
@@ -1263,7 +1265,7 @@ function AppShell() {
                 <BrowseView state={state} coverBaseUrl={coverBaseUrl} />
               )}
               {state.view === "BOOK" && (
-                <BookDetailView state={state} coverBaseUrl={coverBaseUrl} onOpenExtensions={openExtensions} />
+                <BookDetailView key={state.chapterSession} state={state} coverBaseUrl={coverBaseUrl} onOpenExtensions={openExtensions} />
               )}
               {state.view === "HISTORY" && (
                 <HistoryView state={state} coverBaseUrl={coverBaseUrl} />

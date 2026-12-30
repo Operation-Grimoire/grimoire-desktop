@@ -19,6 +19,7 @@ const child = spawn(
     "-cp",
     join(root, "sidecar", "lib", "*"),
     "io.grimoire.desktop.DaemonMainKt",
+    "--chapter-protocol", "1",
     "--data",
     data,
   ],

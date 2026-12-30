@@ -1,0 +1,56 @@
+package io.grimoire.desktop
+
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.novel.Novel
+import io.grimoire.reading.*
+import io.grimoire.reading.storage.*
+import io.grimoire.api.model.novel.NovelPage
+import io.grimoire.api.model.novel.PageContent
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class ProtectedListingTest {
+    @get:Rule val folder = TemporaryFolder()
+    private val key = NovelKey(7, "/book")
+    private val novel = Novel(key.url, "One", Language.EN)
+    private val dawn = Chapter("/p", "Dawn", 1, 2f)
+    private val noon = Chapter("/p", "Noon", 2, 3f, locked = true)
+
+    @Test fun rawPageBeforeFiltering() {
+        LocalLibrary(folder.newFolder().toPath()).use { library ->
+            library.remember(key, novel, listOf(dawn))
+            library.markChapters(listOf(ChapterKey(key, dawn.url)), true, 42)
+            val book = library.remember(key, novel, ChapterListingResult(listOf(listOf(noon, dawn))))
+            assertEquals(listOf(noon), book.chapters)
+            assertEquals(setOf("/p"), book.restricted)
+            assertEquals("Dawn", book.recovery.single().title)
+            assertTrue(book.readChapters.isEmpty())
+            assertNull(book.continueChapter())
+        }
+    }
+
+    @Test fun displacedBodyRefusesOnceThenDetaches() {
+        LocalLibrary(folder.newFolder().toPath()).use { library ->
+            library.remember(key, novel, listOf(dawn))
+            val pages = listOf(NovelPage(0, PageContent.Text("Rain")))
+            val body = encodeChapterContent(pages)
+            val attempt = checkNotNull(library.claim(ChapterKey(key, dawn.url)) {})
+            library.commit(attempt, PreparedDownload(body, downloadDigest(body), 1)) {}
+            val changed = listOf(noon, dawn)
+            var reason: String? = null
+            val kept = library.remember(key, novel, changed) { reason = it }
+            assertEquals(ISSUE_CHAPTERS_UNRECOGNISED, reason)
+            assertEquals(listOf(dawn), kept.chapters)
+            val book = library.remember(key, novel, changed)
+            val held = book.recovery.single()
+            assertTrue(held.hasCopy)
+            assertEquals(pages, library.savedCopy(key, held.id))
+            assertEquals(body.content.toByteArray().size.toLong(), library.recoveryBytes(key))
+            library.deleteRecovery(key)
+            assertEquals(0L, library.recoveryBytes(key))
+        }
+    }
+}

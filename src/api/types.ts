@@ -179,6 +179,7 @@ export interface Novel {
 }
 
 export interface Chapter {
+  withheld?: boolean;
   url: string;
   name: string;
   chapterNumber: number;
@@ -202,6 +203,7 @@ export interface ReadPosition {
 }
 
 export interface SavedBook {
+  recovery?: { id: number; title: string; url: string; hasCopy: boolean; reason: string }[];
   sourceOriginal?: boolean;
   /** 64-bit id; a string because it exceeds JavaScript's exact integer range. */
   sourceId: string;
@@ -626,6 +628,11 @@ export interface MigrationState {
 }
 
 export interface ReaderState {
+  chapterSession?: string;
+  recoveryOpen?: boolean;
+  upgradeAvailable?: boolean;
+  omissions?: number;
+  partialExport?: boolean;
   cloud?: import("../utils/cloudAccount").CloudAccount;
   view: ViewName;
   bookOrigin: ViewName;

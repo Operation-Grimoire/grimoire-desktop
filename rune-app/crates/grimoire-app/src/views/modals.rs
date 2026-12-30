@@ -40,6 +40,8 @@ pub(crate) enum Dialog {
     Restore,
     Import,
     Cache,
+    DeleteUpgrade,
+    Partial,
     Cookies(String, String, String),
     Tour(usize, usize),
     Updates(settings::UpdateCheck),
@@ -86,6 +88,9 @@ pub(crate) fn receive(s: &mut State) {
     let Some(m) = s.startup.state.clone() else {
         return;
     };
+    if m.partial_export && s.modals.dialog.is_none() {
+        s.modals.dialog = Some(Dialog::Partial);
+    }
     if let Some((kind, busy, failed)) = s.modals.pending_pin
         && !m.busy
     {
@@ -237,6 +242,7 @@ pub(super) fn close(s: &mut State) {
         }
         Some(Dialog::Account(id, false)) => s.modals.dismissed = Some(id.clone()),
         Some(Dialog::Welcome(_)) => save(s, |p| p.onboarding_dismissed = true),
+        Some(Dialog::Partial) => s.send(Command::CancelPartial),
         Some(Dialog::Restore) => s.send(Command::CancelRestore),
         Some(Dialog::Import) => s.send(Command::CancelBookImport),
         _ => {}
@@ -1093,6 +1099,30 @@ pub(super) fn overlay(s: &State, m: &ReaderState, t: &Theme, root: El) -> El {
                 ),
             )
         }
+        Dialog::DeleteUpgrade => ModalDialog::new("delete-upgrade", i.t("review.upgrade"))
+            .child(paragraph(i.t("review.remove")))
+            .footer(
+                actions().child(cancel()).child(
+                    ActionButton::Danger
+                        .build(c, i.t("common.delete"), |s: &mut State| {
+                            close(s);
+                            s.send(Command::DeleteUpgrade);
+                        })
+                        .key("delete-upgrade-confirm"),
+                ),
+            ),
+        Dialog::Partial => ModalDialog::new("partial-export", i.t("review.incomplete"))
+            .child(paragraph(i.t("review.partial")))
+            .footer(
+                actions().child(cancel()).child(
+                    ActionButton::Primary
+                        .build(c, i.t("common.save"), |s: &mut State| {
+                            reset(s);
+                            s.send(Command::ConfirmPartial);
+                        })
+                        .key("partial-confirm"),
+                ),
+            ),
         Dialog::Cache => ModalDialog::new("clear-cache", i.t("settings.clearCoversTitle"))
             .child(paragraph(i.t("settings.clearCoversMessage")))
             .footer(

@@ -996,5 +996,16 @@
   "bookLocker.again": "Tải lại EPUB",
   "bookLocker.chapter": "Chương {number}",
   "bookLocker.deleteDownload": "Xóa bản đã tải xuống?",
-  "bookLocker.badgeDownloading": "Đang tải xuống"
+  "bookLocker.badgeDownloading": "Đang tải xuống",
+  "review.title": "Chương đã lưu cần xem lại",
+  "review.device": "Chỉ trên thiết bị này",
+  "review.noCopy": "Không có văn bản đã lưu",
+  "review.open": "Mở bản đã lưu",
+  "review.readOnly": "Bản đã lưu · Chỉ đọc",
+  "review.remove": "Xóa vĩnh viễn mục đã lưu này?",
+  "review.incomplete": "Bản sao lưu tự động chưa đầy đủ",
+  "review.omitted": "Số giá trị bị bỏ qua: {count}. Bản sao lưu đầy đủ gần nhất vẫn được giữ.",
+  "review.upgrade": "Trước khi nâng cấp",
+  "review.privacy": "Tệp này có thể chứa lịch sử đọc riêng tư. Hãy lưu trước khi gỡ cài đặt.",
+  "review.partial": "Xuất mà không kèm dữ liệu đọc bị bỏ qua?"
 }

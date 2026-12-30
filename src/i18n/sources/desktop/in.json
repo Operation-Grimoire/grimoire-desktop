@@ -996,5 +996,16 @@
   "bookLocker.again": "Unduh ulang EPUB",
   "bookLocker.chapter": "Bab {number}",
   "bookLocker.deleteDownload": "Hapus unduhan?",
-  "bookLocker.badgeDownloading": "Mengunduh"
+  "bookLocker.badgeDownloading": "Mengunduh",
+  "review.title": "Bab tersimpan untuk ditinjau",
+  "review.device": "Hanya di perangkat ini",
+  "review.noCopy": "Tidak ada teks tersimpan",
+  "review.open": "Buka salinan tersimpan",
+  "review.readOnly": "Salinan tersimpan · Hanya baca",
+  "review.remove": "Hapus permanen item tersimpan ini?",
+  "review.incomplete": "Cadangan otomatis tidak lengkap",
+  "review.omitted": "Nilai yang dilewati: {count}. Cadangan lengkap terakhir tetap disimpan.",
+  "review.upgrade": "Sebelum peningkatan",
+  "review.privacy": "File ini mungkin berisi riwayat baca pribadi. Simpan sebelum mencopot aplikasi.",
+  "review.partial": "Ekspor tanpa data baca yang dilewati?"
 }

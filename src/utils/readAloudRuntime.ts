@@ -114,6 +114,7 @@ const chapterIdentity = (chapter: ReadAloudChapter) => ({
   sourceId: chapter.sourceId,
   novelUrl: chapter.novelUrl,
   chapterUrl: chapter.url,
+  chapterSession: chapter.chapterSession,
 });
 
 // The controller outlives ReaderView. A private utterance can finish after recording resumes.
@@ -132,7 +133,7 @@ function createReadAloud(): ReadAloudController {
       void flushReaderBeforeNavigate();
       chapterSwitch?.start();
       try {
-        await (finished ? rpc("readNext") : rpc("read", { chapterUrl: target.url }));
+        await (finished ? rpc("readNext", { chapterSession: target.chapterSession }) : rpc("read", { chapterSession: target.chapterSession, chapterUrl: target.url }));
       } catch (err) {
         chapterSwitch?.fail();
         throw err;
@@ -257,17 +258,18 @@ const chapterKey = (sourceId: string, novelUrl: string, url: string) => JSON.str
 
 function readAloudChapter(state: ReaderState, coverBaseUrl: string | null): ReadAloudChapter | null {
   const { book, chapter } = state;
-  if (state.view !== "READER" || !book || !chapter) return null;
+  if (state.recoveryOpen || state.view !== "READER" || !book || !chapter) return null;
   const ordered = book.chapters ?? [];
   const index = ordered.findIndex((c) => c.url === chapter.url);
   // The engine steps over locked chapters; one that cannot load offline ends read-aloud instead.
   const target = (candidates: typeof ordered): ChapterTarget | null => {
     const found = candidates.find((c) => !c.locked);
     if (index < 0 || !found || (state.offline && !found.downloaded)) return null;
-    return { key: chapterKey(book.sourceId, book.novelUrl, found.url), url: found.url };
+    return { chapterSession: state.chapterSession, key: chapterKey(book.sourceId, book.novelUrl, found.url), url: found.url };
   };
   return {
     key: chapterKey(book.sourceId, book.novelUrl, chapter.url),
+    chapterSession: state.chapterSession,
     sourceId: book.sourceId,
     novelUrl: book.novelUrl,
     url: chapter.url,

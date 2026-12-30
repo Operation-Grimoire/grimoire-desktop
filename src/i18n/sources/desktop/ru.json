@@ -1086,5 +1086,16 @@
   "bookLocker.again": "Скачать EPUB заново",
   "bookLocker.chapter": "Глава {number}",
   "bookLocker.deleteDownload": "Удалить загруженный файл?",
-  "bookLocker.badgeDownloading": "Загрузка"
+  "bookLocker.badgeDownloading": "Загрузка",
+  "review.title": "Сохранённые главы для проверки",
+  "review.device": "Только на этом устройстве",
+  "review.noCopy": "Нет сохранённого текста",
+  "review.open": "Открыть копию",
+  "review.readOnly": "Сохранённая копия · Только чтение",
+  "review.remove": "Удалить этот сохранённый элемент навсегда?",
+  "review.incomplete": "Неполная автоматическая копия",
+  "review.omitted": "Пропущено значений: {count}. Последняя полная копия сохранена.",
+  "review.upgrade": "До обновления",
+  "review.privacy": "Файл может содержать личную историю чтения. Сохраните его перед удалением приложения.",
+  "review.partial": "Экспортировать без пропущенных данных чтения?"
 }

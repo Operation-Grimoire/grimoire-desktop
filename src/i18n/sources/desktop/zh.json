@@ -996,5 +996,16 @@
   "bookLocker.again": "重新下载 EPUB",
   "bookLocker.chapter": "第 {number} 章",
   "bookLocker.deleteDownload": "删除下载的文件？",
-  "bookLocker.badgeDownloading": "正在下载"
+  "bookLocker.badgeDownloading": "正在下载",
+  "review.title": "待检查的已保存章节",
+  "review.device": "仅在此设备上",
+  "review.noCopy": "没有已保存的正文",
+  "review.open": "打开已保存的副本",
+  "review.readOnly": "已保存的副本 · 只读",
+  "review.remove": "永久删除此已保存的项目？",
+  "review.incomplete": "自动备份不完整",
+  "review.omitted": "已忽略的值：{count}。已保留上次完整备份。",
+  "review.upgrade": "升级前的备份",
+  "review.privacy": "此文件可能包含私人阅读记录。请在卸载前保存。",
+  "review.partial": "导出时排除已忽略的阅读数据？"
 }

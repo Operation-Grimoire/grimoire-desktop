@@ -76,6 +76,7 @@ internal fun Connection.foldBook(from: NovelKey, into: NovelKey) {
         // Source chapter URLs include the spelling of the parent URL.
         rekeyBook(from, from) { url -> if (url.startsWith(from.url + "/")) into.url + url.removePrefix(from.url) else url }
     }
+    if (storedBook(into) != null) guardRekey(from, into) { it }
     val old = storedBook(from) ?: return
     val kept = storedBook(into) ?: return rekeyBook(from, into) { it }
     execute("PRAGMA defer_foreign_keys=ON")

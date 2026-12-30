@@ -59,7 +59,11 @@ internal fun Connection.targets(tap: ChapterMarkTap, live: SavedBook, keys: List
             }
         }
     }
-    val eligible = original.chapters.mapTo(HashSet()) { it.url }
+    val eligible = original.chapters.filter { !read || !it.locked }.mapTo(HashSet()) { it.url }
+    eligible.removeAll(original.restricted)
+    eligible.removeAll(live.restricted)
+    val liveByUrl = live.chapters.associateBy { it.url }
+    eligible.removeAll(original.chapters.filter { liveByUrl[it.url] != it }.map { it.url }.toSet())
     eligible.retainAll(live.chapters.mapTo(HashSet()) { it.url })
     return keys.filter { key ->
         val unchanged = key.url !in original.incognitoRead && (key.url in original.readChapters) == read

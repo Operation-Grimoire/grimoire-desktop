@@ -1033,5 +1033,16 @@
   "bookLocker.again": "Retélécharger l’EPUB",
   "bookLocker.chapter": "Chapitre {number}",
   "bookLocker.deleteDownload": "Supprimer le téléchargement ?",
-  "bookLocker.badgeDownloading": "Téléchargement"
+  "bookLocker.badgeDownloading": "Téléchargement",
+  "review.title": "Chapitres enregistrés à vérifier",
+  "review.device": "Sur cet appareil uniquement",
+  "review.noCopy": "Aucun texte enregistré",
+  "review.open": "Ouvrir la copie",
+  "review.readOnly": "Copie enregistrée · Lecture seule",
+  "review.remove": "Supprimer définitivement cet élément enregistré ?",
+  "review.incomplete": "Sauvegarde automatique incomplète",
+  "review.omitted": "Valeurs omises : {count}. La dernière sauvegarde complète est conservée.",
+  "review.upgrade": "Avant la mise à niveau",
+  "review.privacy": "Ce fichier peut contenir un historique de lecture privé. Enregistrez-le avant de désinstaller l’application.",
+  "review.partial": "Exporter sans les données de lecture omises ?"
 }

@@ -34,6 +34,7 @@ private val CHAPTER_TABLES = listOf("contents", "reading_checkpoints", "reading_
  * under the old key can be replayed. Callers hold a transaction.
  */
 internal fun Connection.rekeyBook(from: NovelKey, to: NovelKey, chapter: (String) -> String?) {
+    guardRekey(from, to, chapter)
     // Parent and child rows move one statement at a time; the keys only agree again at the end.
     execute("PRAGMA defer_foreign_keys=ON")
     val book = storedBook(from) ?: error("No book is stored under the old key")

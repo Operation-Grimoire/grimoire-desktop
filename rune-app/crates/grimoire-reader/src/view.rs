@@ -64,6 +64,7 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
         .focusable(true)
         .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| handle_key((lens.get_mut)(s), k, tx))
         .child(content);
+    if m.read_only { return root; }
     if m.chrome_visible {
         root = root.child(bottom_bar(m, lens, &theme));
         root = root.child(top_bar(m, lens, &theme, vw));

@@ -6,7 +6,9 @@ import io.grimoire.api.source.Source
 import io.grimoire.api.source.web.ChapterListSource
 import io.grimoire.api.source.web.CursorPaginatedSource
 import io.grimoire.api.source.web.PaginatedSource
-import io.grimoire.api.source.web.getAllChapters
+import io.grimoire.reading.Row
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -44,9 +46,9 @@ internal fun hasChapterList(source: Source?): Boolean =
  * [PaginatedSource] pages are fetched at once; a cursor walk is one page at a time by nature.
  */
 internal suspend fun sourceChapters(source: Source, novel: Novel, window: Int = OPEN_PAGE_WINDOW): List<Chapter> = when (source) {
-    is CursorPaginatedSource -> source.getAllChapters(novel, MAX_CHAPTER_PAGES)
+    is CursorPaginatedSource -> cursorListing(source, novel)
     is PaginatedSource -> paginatedChapters(source, novel, window)
-    is ChapterListSource -> source.getChapterList(novel)
+    is ChapterListSource -> ChapterListingResult(listOf(source.getChapterList(novel)))
     else -> error("This source's chapter list is unsupported")
 }
 
@@ -75,7 +77,7 @@ internal suspend fun paginatedChapters(
         null
     }?.takeIf { it > 0 }?.coerceAtMost(maxPages)
     val last = declared ?: maxPages
-    val all = mutableListOf<Chapter>()
+    val raw = mutableListOf<List<Chapter>>()
     val seen = HashSet<String>()
     fun fresh(page: List<Chapter>) = page.filter { it.url !in seen }.distinctBy { it.url }
     var start = 1
@@ -83,23 +85,52 @@ internal suspend fun paginatedChapters(
         val pages = (start..minOf(start + window - 1, last)).toList()
         val batches = coroutineScope { pages.map { page -> async { source.getChapterList(novel, page) } }.awaitAll() }
         for (i in batches.indices) {
-            var found = fresh(batches[i])
+            var page = batches[i]
+            var found = fresh(page)
             if (found.isEmpty()) {
                 if (retryDelayMs > 0) delay(retryDelayMs)
-                found = fresh(source.getChapterList(novel, pages[i]))
+                page = source.getChapterList(novel, pages[i])
+                found = fresh(page)
             }
+            raw += page
             if (found.isEmpty()) {
                 // The source said this page exists, so empty is a failure, never the end.
                 if (declared != null) throw TruncatedChapterListException(pages[i])
                 if ((i + 1 until batches.size).any { j -> batches[j].any { it.url !in seen } }) {
                     throw TruncatedChapterListException(pages[i])
                 }
-                return all
+                return ChapterListingResult(raw)
             }
             found.forEach { seen += it.url }
-            all += found
+
         }
         start += window
     }
-    return all
+    return ChapterListingResult(raw)
+}
+
+/** Keep the successful responses beside the normal one-slot listing through preview and commit. */
+internal class ChapterListingResult(pages: List<List<Chapter>>) : AbstractList<Chapter>() {
+    val raw: List<Row> = pages.flatMapIndexed { page, rows -> rows.mapIndexed { i, c -> c.row(i, page) } }
+    private val listed = pages.flatten().distinctBy { it.url }
+    override val size get() = listed.size
+    override fun get(index: Int) = listed[index]
+    var expected: List<Chapter>? = null
+}
+
+private suspend fun cursorListing(source: CursorPaginatedSource, novel: Novel): List<Chapter> {
+    val pages = mutableListOf<List<Chapter>>()
+    val cursors = hashSetOf<String>()
+    val seen = hashSetOf<String>()
+    var cursor: String? = null
+    repeat(MAX_CHAPTER_PAGES) {
+        currentCoroutineContext().ensureActive()
+        val page = source.getChapterList(novel, cursor)
+        pages += page.chapters
+        val next = page.nextCursor ?: return ChapterListingResult(pages)
+        check(next.isNotBlank() && cursors.add(next)) { "Invalid chapter cursor" }
+        check(seen.addAll(page.chapters.map { it.url })) { "Chapter page made no progress" }
+        cursor = next
+    }
+    error("Chapter page limit exceeded")
 }

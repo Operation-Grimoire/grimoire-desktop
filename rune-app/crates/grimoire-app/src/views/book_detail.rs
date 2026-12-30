@@ -116,6 +116,7 @@ pub enum BookDialog {
     DeleteLocal(LocalDeletion),
     DeleteCloud((String, String), String),
     DeleteChapters(Vec<String>),
+    DeleteCopy(i64, String),
     RemoveImported,
     Edit,
     Reset,
@@ -1491,6 +1492,61 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
     if ui.show_novel_updates {
         page = page.child(novel_updates(s, model, book, theme));
     }
+    if !book.recovery.is_empty() {
+        let mut review = col()
+            .key("saved-review")
+            .mt(16.)
+            .w_full()
+            .gap(8.)
+            .child(text(i.t("review.title")).font(TITLE).color(c.text_primary));
+        for item in &book.recovery {
+            let id = item.id;
+            let session = model.chapter_session.clone();
+            let mut line = row().w_full().center_y().gap(8.).flex_wrap().child(
+                col()
+                    .min_w(140.)
+                    .grow(1.)
+                    .gap(4.)
+                    .child(
+                        text(item.title.clone())
+                            .font(BODY)
+                            .color(c.text_primary)
+                            .wrap(),
+                    )
+                    .child(
+                        muted(
+                            c,
+                            if item.has_copy {
+                                i.t("review.device")
+                            } else {
+                                i.t("review.noCopy")
+                            },
+                        )
+                        .wrap(),
+                    ),
+            );
+            if item.has_copy {
+                line = line.child(
+                    ActionButton::Secondary
+                        .build(c, i.t("review.open"), move |s: &mut State| {
+                            s.send(Command::OpenSavedCopy { id });
+                        })
+                        .key(format!("open-copy-{id}")),
+                );
+            }
+            review = review.child(
+                line.child(
+                    ActionButton::Ghost
+                        .build(c, i.t("common.delete"), move |s: &mut State| {
+                            s.book_detail.dialog =
+                                Some(BookDialog::DeleteCopy(id, session.clone()));
+                        })
+                        .key(format!("delete-copy-{id}")),
+                ),
+            );
+        }
+        page = page.child(review);
+    }
     page = page.child(chapters_section(s, model, &f, theme, &mut layer));
 
     let scroll = col()
@@ -2835,7 +2891,10 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
     let selecting = s.book_detail.selecting;
     let selected = s.book_detail.selected.contains(&ch.url);
     let url = ch.url.clone();
-    let name = chapter_title(&ch.name, number);
+    let mut name = chapter_title(&ch.name, number);
+    if ch.withheld {
+        name.push_str(&format!(" · {}", i.t("review.device")));
+    }
     let fg = if read { c.text_muted } else { c.text_primary };
     let percent = (!read && !ch.locked)
         .then_some(ch.progress)
@@ -3916,6 +3975,27 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
                 cancel,
             )
         }
+        Some(BookDialog::DeleteCopy(_, _)) => confirm(
+            theme,
+            "delete-copy",
+            i.t("common.delete"),
+            i.t("review.remove"),
+            i.t("common.delete"),
+            true,
+            dismiss_dialog,
+            |s| {
+                if let Some(BookDialog::DeleteCopy(id, session)) = s.book_detail.dialog.take()
+                    && s.startup
+                        .state
+                        .as_ref()
+                        .is_some_and(|m| m.chapter_session == session)
+                {
+                    s.send(Command::DeleteSavedCopy { id });
+                }
+            },
+            layer,
+            cancel,
+        ),
         Some(BookDialog::DeleteChapters(urls)) => confirm(
             theme,
             "bd-delete-chapters",
