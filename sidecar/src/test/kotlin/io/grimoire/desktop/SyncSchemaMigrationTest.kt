@@ -63,7 +63,7 @@ class SyncSchemaMigrationTest {
                 assertEquals(before, library.book(first))
                 assertFalse(library.autoUploadSourceBooks())
                 library.extensionRead { db ->
-                    assertEquals(25L, db.scalar("PRAGMA user_version"))
+                    assertEquals(DESKTOP_SCHEMA_VERSION, db.scalar("PRAGMA user_version"))
                     assertEquals(0L, db.scalar("SELECT count(*) FROM novel_files"))
                     assertEquals(0L, db.scalar("SELECT count(*) FROM source_file_requests"))
                     assertTrue(db.query("PRAGMA foreign_key_check") { true }.isEmpty())

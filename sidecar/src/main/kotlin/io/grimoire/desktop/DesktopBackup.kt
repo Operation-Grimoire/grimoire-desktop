@@ -372,6 +372,7 @@ internal fun writeBackup(
     nuBookmarks: List<JSONObject> = emptyList(),
     /** Written as Android's manual links preference; [ANDROID_NU_LINKS_PREFERENCE]. */
     nuLinks: String? = null,
+    recovery: Boolean = false,
     readPages: (ChapterKey) -> List<NovelPage>? = { null },
 ) {
     val categoryNames = categories.associate { it.id to it.name }
@@ -392,8 +393,8 @@ internal fun writeBackup(
             JSONObject().put("key", it.key).put("type", it.type).put("value", it.value)
         }))
         .put("nuBookmarks", JSONArray(nuBookmarks))
-        .put("novels", JSONArray(books.filter(SavedBook::hasBackupData).map { book ->
-            encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages)
+        .put("novels", JSONArray(books.filter { recovery || it.hasBackupData() }.map { book ->
+            encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages, recovery)
         }))
     val parent = path.toAbsolutePath().parent
     Files.createDirectories(parent)
@@ -410,15 +411,17 @@ internal fun writeBackup(
 internal fun SavedBook.hasBackupData(): Boolean =
     favorite || readChapters.isNotEmpty() || portableProgress.isNotEmpty() || position != null || resumeChapterUrl != null
 
+internal fun SavedBook.backupChapters(recovery: Boolean) = chapters.filter {
+    it.url in readChapters || it.url in portableProgress || it.url == resumeChapterUrl || it.url == position?.chapterUrl ||
+        recovery && (it.url in firstReadAt || it.url in incognitoMarks)
+}
+
 private fun encodeBackupNovel(
-    book: SavedBook, categoryName: String?, readPages: (ChapterKey) -> List<NovelPage>?,
+    book: SavedBook, categoryName: String?, readPages: (ChapterKey) -> List<NovelPage>?, recovery: Boolean,
 ): JSONObject {
     val n = book.novel
     val o = book.overrides
-    val kept = book.chapters.filter {
-        it.url in book.readChapters || it.url in book.portableProgress ||
-            it.url == book.resumeChapterUrl || it.url == book.position?.chapterUrl
-    }
+    val kept = book.backupChapters(recovery)
     return JSONObject()
         .put("sourceId", book.key.sourceId)
         .put("url", book.key.url)
