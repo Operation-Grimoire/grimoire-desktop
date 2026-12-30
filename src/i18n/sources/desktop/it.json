@@ -586,7 +586,6 @@
   "extSync.switch": "I repository e le estensioni compatibili di questo computer vengono sincronizzati anche con l’account. Sostituisci li conserva sul computer senza caricarli.",
   "extSync.conflict": "La chiave di firma o l’indirizzo non corrisponde. Controlla il repository in Repository delle estensioni.",
   "extSync.dismissed": "Suggerimenti ignorati",
-  "extSync.locked": "I suggerimenti vengono mostrati dopo che sblocchi le categorie nascoste.",
   "cloud.sync": "Sincronizzazione",
   "cloud.chooseSync": "Scegli come sincronizzare",
   "cloud.notSyncing": "Non sincronizzato",

@@ -2764,7 +2764,7 @@ class ReaderModel(
             else library.saved().filter { book ->
                 book.key.sourceId != ANDROID_LOCAL_SOURCE_ID &&
                     (book.key !in hidden || unlockedCategory != null && book.categoryId == unlockedCategory) &&
-                    (categoryId == null || book.categoryId == categoryId.takeUnless { it == UNCATEGORIZED_ID }) &&
+                    settings.includes(book, categoryId) &&
                     !(settings.skipCompleted && book.effectiveNovel().status == NovelStatus.COMPLETED)
             }
             updater.run(

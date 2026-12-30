@@ -67,6 +67,28 @@ class SourceCookiesTest {
         client.newCall(Request.Builder().url(url(path)).apply { userAgent?.let { header("User-Agent", it) } }.build())
             .execute().use { it.body!!.string() }
 
+    @Test
+    fun sourceTransportChangesApplyToExistingClients() {
+        val store = openStore()
+        try {
+            val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+            val existing = client(platform)
+            val settings = JSONObject().put("userAgent", "TestReader/1").put("timeoutSeconds", 7).put("systemProxy", false)
+            val transport = platform.configure(settings)
+            server.enqueue(MockResponse().setBody("OK"))
+            assertEquals("OK", get(existing))
+            assertEquals("TestReader/1", server.takeRequest().getHeader("User-Agent"))
+            assertEquals(java.net.Proxy.NO_PROXY, transport.client.proxy)
+            assertEquals(7000, transport.client.readTimeoutMillis)
+            val secure = platform.configure(settings.put("doh", true))
+            assertTrue(secure.client.dns is okhttp3.dnsoverhttps.DnsOverHttps)
+            assertTrue(runCatching { platform.configure(settings.put("userAgent", "a\nb")) }.isFailure)
+            assertEquals("TestReader/1", platform.userAgent)
+        } finally {
+            store.close()
+        }
+    }
+
     private fun browserCookie(vararg pairs: Pair<String, Any?>) = DesktopCookieStore.browserCookie(JSONObject(mapOf(*pairs)))
 
     @Test

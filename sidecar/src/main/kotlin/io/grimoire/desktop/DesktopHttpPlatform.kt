@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.CookieJar
+import okhttp3.OkHttpClient
+import okhttp3.dnsoverhttps.DnsOverHttps
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
@@ -18,7 +20,9 @@ import okhttp3.Response
 import okhttp3.Route
 import java.io.IOException
 import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.Proxy
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -37,10 +41,22 @@ class DesktopHttpPlatform(
 
     override val cookieJar: CookieJar = session.cookieJar
     override val cookies: SourceCookieStore = store
-    override val userAgent: String get() = DEFAULT_USER_AGENT
+    @Volatile private var network: SourceTransport? = null
+    override val userAgent: String get() = network?.agent ?: DEFAULT_USER_AGENT
+    internal fun configure(settings: org.json.JSONObject): SourceTransport {
+        val agent = settings.optString("userAgent").trim()
+        require(agent.length <= 512 && agent.all { it.code in 32..126 })
+        val transport = SourceTransport(
+            agent.ifBlank { DEFAULT_USER_AGENT }, settings.optBoolean("doh"),
+            settings.optBoolean("systemProxy", true), settings.optInt("timeoutSeconds", 30).coerceIn(5, 120),
+            cookieJar, networkInterceptors,
+        )
+        network = transport
+        return transport
+    }
 
     /** The user agent for a request to [url]: the browser's where its session came from there, else Grimoire's own. */
-    fun userAgent(url: HttpUrl): String = store.browserAgent(url) ?: DEFAULT_USER_AGENT
+    fun userAgent(url: HttpUrl): String = store.browserAgent(url) ?: userAgent
 
     /**
      * Network interceptors see every hop of a redirect, so a mirror that forwards to another domain
@@ -52,7 +68,7 @@ class DesktopHttpPlatform(
         Interceptor { chain ->
             val request = chain.request()
             request.tag(Hop::class.java)?.address = remoteAddress(chain.connection()?.route())
-            val browser = store.browserAgent(request.url)
+            val browser = store.browserAgent(request.url) ?: userAgent.takeUnless { it == DEFAULT_USER_AGENT }
             chain.proceed(if (browser == null) request else request.newBuilder().header("User-Agent", browser).build())
         },
         session.networkInterceptor,
@@ -66,7 +82,18 @@ class DesktopHttpPlatform(
         Interceptor { chain ->
             val hop = Hop()
             val request = chain.request().newBuilder().tag(Hop::class.java, hop).build()
-            val response = chain.proceed(request)
+            // SourceNetwork retains its original client for the process lifetime.
+            // Use a new transport only for custom routing. Keep the same session
+            // interceptors and run the normal challenge handling on the result.
+            val transport = network
+            val response = if (transport == null) chain.proceed(request)
+            else if (transport.doh || !transport.systemProxy) {
+                transport.client.newCall(request).execute()
+            } else {
+                chain.withConnectTimeout(transport.timeout, TimeUnit.SECONDS)
+                    .withReadTimeout(transport.timeout, TimeUnit.SECONDS)
+                    .withWriteTimeout(transport.timeout, TimeUnit.SECONDS).proceed(request)
+            }
             // After redirects this is the address that actually answered, often another mirror.
             val answered = response.request.url.toString()
             val asked = request.url.toString()
@@ -115,6 +142,39 @@ class DesktopHttpPlatform(
             route.proxy.type() != Proxy.Type.DIRECT -> "proxy"
             route.socketAddress.address is Inet6Address -> "IPv6"
             else -> "IPv4"
+        }
+    }
+}
+
+internal class SourceTransport(
+    val agent: String,
+    val doh: Boolean,
+    val systemProxy: Boolean,
+    val timeout: Int,
+    cookies: CookieJar,
+    interceptors: List<Interceptor>,
+) {
+    val client: OkHttpClient by lazy {
+        configure(OkHttpClient.Builder()).cookieJar(cookies).apply {
+            interceptors.forEach(::addNetworkInterceptor)
+        }.build()
+    }
+
+    fun configure(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder.apply {
+        if (!systemProxy) proxy(Proxy.NO_PROXY)
+        connectTimeout(timeout.toLong(), TimeUnit.SECONDS)
+        readTimeout(timeout.toLong(), TimeUnit.SECONDS)
+        writeTimeout(timeout.toLong(), TimeUnit.SECONDS)
+        if (doh) {
+            // Bootstrap by IP. DNS requests never use source cookies or headers.
+            val resolver = OkHttpClient.Builder().apply {
+                if (!systemProxy) proxy(Proxy.NO_PROXY)
+                callTimeout(timeout.toLong(), TimeUnit.SECONDS)
+            }.build()
+            dns(DnsOverHttps.Builder().client(resolver)
+                .url(checkNotNull("https://cloudflare-dns.com/dns-query".toHttpUrlOrNull()))
+                .bootstrapDnsHosts(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
+                .build())
         }
     }
 }

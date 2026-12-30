@@ -135,8 +135,7 @@ async fn open(rx: &mut watch::Receiver<StartupState>, s: &mut State, rpc: &grimo
 }
 
 async fn smoke(dir: &Path) {
-    // Local EPUB import emits plain pages. Parse the same original chapter's
-    // XHTML too, and verify its rendered text against the real JVM projection.
+    // Compare the stored chapter's rich JVM projection to the original XHTML.
     let content=Process::new(if cfg!(windows) { "python" } else { "python3" }).args(["-c","import zipfile,sys;sys.stdout.buffer.write(zipfile.ZipFile(sys.argv[1]).read('one.xhtml'))"])
         .arg(dir.join("synthetic.epub")).output().unwrap();
     assert!(content.status.success());
@@ -190,6 +189,17 @@ async fn smoke(dir: &Path) {
         original.blocks[1].block.plain_text(),
         r.chapter_text().text_of(0).unwrap()
     );
+    let pages = &s.startup.state.as_ref().unwrap().pages;
+    assert!(
+        matches!(&pages[0], grimoire_core::ReaderPage::Text { html: Some(markup), .. }
+        if markup.contains("<em>harbor</em>"))
+    );
+    assert!(
+        matches!(pages.last(), Some(grimoire_core::ReaderPage::Image { url, .. })
+        if url.starts_with("data:image/png;base64,"))
+    );
+    assert_eq!(r.document().blocks[0].block, original.blocks[1].block);
+    assert!(r.document().blocks.last().unwrap().block.is_image());
     let top = TopOfPage::Text {
         ordinal: 22,
         letter: 5,
@@ -237,6 +247,28 @@ async fn smoke(dir: &Path) {
         rpc.call(Command::Offline { offline }).await.unwrap();
         wait(&mut rx, &mut s, "offline", |m| m.offline == offline).await;
     }
+    rpc.call(Command::SetNetworkSettings(
+        serde_json::json!({"userAgent":"TestReader/1",
+        "doh":false,"systemProxy":true,"timeoutSeconds":15}),
+    ))
+    .await
+    .unwrap();
+    rpc.call(Command::SetLibraryUpdateSettings(
+        serde_json::json!({"skipUnread":true,
+        "skipStarted":true,"updateCategories":[-1]}),
+    ))
+    .await
+    .unwrap();
+    rpc.call(Command::SetReaderSettings(
+        serde_json::json!({"desktopOptions":{
+        "margins":32,"paginated":true,"rate":14,"autoAdvance":true}}),
+    ))
+    .await
+    .unwrap();
+    wait(&mut rx, &mut s, "reader and update preferences", |m| {
+        m.reader_settings.desktop_options.is_some() && m.library_update_settings.skip_unread
+    })
+    .await;
     rpc.call(Command::ShowExtensions).await.unwrap();
     wait(&mut rx, &mut s, "extensions", |m| {
         m.view == ViewName::Extensions
@@ -252,6 +284,17 @@ async fn smoke(dir: &Path) {
         m.view == ViewName::Library && m.library.len() == 1
     })
     .await;
+    let persisted = s.startup.state.as_ref().unwrap();
+    assert!(
+        persisted.library_update_settings.skip_unread
+            && persisted.library_update_settings.skip_started
+    );
+    assert_eq!(persisted.library_update_settings.update_categories, [-1]);
+    let options = persisted.reader_settings.desktop_options.as_ref().unwrap();
+    assert_eq!(options["margins"], 32);
+    assert_eq!(options["paginated"], true);
+    assert_eq!(options["rate"], 14);
+    assert_eq!(options["autoAdvance"], true);
     let pid = manager.process_id().unwrap();
     let rpc = manager.rpc().unwrap();
     open(&mut rx, &mut s, &rpc).await;

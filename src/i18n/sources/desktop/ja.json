@@ -559,7 +559,6 @@
   "extSync.switch": "このパソコンの同期可能なリポジトリと拡張機能もアカウントと同期されます。置換すると、アップロードせずにこのパソコンに残します。",
   "extSync.conflict": "署名鍵またはアドレスが異なります。「拡張機能のリポジトリ」で確認してください。",
   "extSync.dismissed": "却下した候補",
-  "extSync.locked": "非表示カテゴリのロックを解除すると、候補が表示されます。",
   "cloud.sync": "同期",
   "cloud.chooseSync": "同期方法を選択",
   "cloud.notSyncing": "同期していません",

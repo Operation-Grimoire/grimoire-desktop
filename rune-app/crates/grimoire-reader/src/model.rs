@@ -28,6 +28,9 @@ pub enum ReaderEvent {
     /// The table of contents / bookmarks button was pressed.
     OpenToc,
     ToggleReadAloud,
+    StopReadAloud,
+    ChooseFont,
+    PaletteChanged(Palette),
     RequestImage(String),
     PreviousChapter,
     NextChapter,
@@ -124,6 +127,7 @@ pub struct ReaderModel {
     pub chrome_visible: bool,
     pub settings_open: bool,
     pub find: RefCell<FindState>,
+    pub find_input: rune::TextEdit,
     pub speech: Option<SpokenRange>,
     /// Current page in paginated mode (0-based).
     pub page: Cell<usize>,
@@ -171,6 +175,7 @@ impl ReaderModel {
             chrome_visible: true,
             settings_open: false,
             find: RefCell::new(FindState::default()),
+            find_input: rune::TextEdit::default(),
             speech: None,
             page: Cell::new(0),
             doc: ChapterDocument::default(),
@@ -567,11 +572,22 @@ impl ReaderModel {
 
     /// Goes to page `n` (clamped) and records the place.
     pub fn go_to_page(&mut self, n: usize) {
+        self.has_moved.set(true);
+        self.position_page(n);
+        let flow = self.flow();
+        let view = self.reading_view(&flow, self.scroll_y.get(), self.page_area_h());
+        let cp = ReadingCheckpoint::capture(flow.places(), &self.texts, self.top.get());
+        let events = self.tracker.borrow_mut().scrolled(self.now_ms.get(), &view, cp);
+        self.queue_progress(events);
+    }
+
+    // Speech follows the same page anchor as a manual turn, but has its own
+    // progress stream and must not trigger a second, manual read checkpoint.
+    fn position_page(&self, n: usize) {
         let pages = self.pages();
         let flow = self.flow();
         let n = n.min(pages.len().saturating_sub(1));
         self.page.set(n);
-        self.has_moved.set(true);
         let top_y = pages.get(n).map_or(0.0, |p| p.0);
         let page_h = self.page_area_h();
         let top = if n + 1 == pages.len() && n > 0 {
@@ -581,10 +597,6 @@ impl ReaderModel {
         };
         self.top.set(top);
         self.scroll_y.set(top_y);
-        let view = ReadingView { scroll_top: top_y, scroll_height: flow.total_h, client_height: page_h, paragraphs: flow.blocks.iter().map(|b| (b.top, b.bottom())).collect() };
-        let cp = ReadingCheckpoint::capture(flow.places(), &self.texts, top);
-        let events = self.tracker.borrow_mut().scrolled(self.now_ms.get(), &view, cp);
-        self.queue_progress(events);
     }
 
     pub fn next_page(&mut self) {
@@ -638,8 +650,8 @@ impl ReaderModel {
             }
             ReadingMode::Paginated => {
                 let pages = self.pages();
-                if let Some(idx) = pages.iter().rposition(|(t, _)| *t <= y + 0.5) {
-                    self.page.set(idx);
+                if let Some(idx) = pages.iter().rposition(|(t, _)| *t <= y + 0.5) && idx != self.page.get() {
+                    self.position_page(idx);
                 }
             }
         }
@@ -663,11 +675,13 @@ impl ReaderModel {
     // ----- find ----------------------------------------------------------------------------
 
     pub fn open_find(&mut self) {
+        self.settings_open = false;
         let mut f = self.find.borrow_mut();
         f.open = true;
     }
 
     pub fn close_find(&mut self) {
+        self.find_input = rune::TextEdit::default();
         let mut f = self.find.borrow_mut();
         f.open = false;
         f.matches.clear();
@@ -676,6 +690,9 @@ impl ReaderModel {
     }
 
     pub fn set_find_query(&mut self, q: &str) {
+        if self.find_input.text != q {
+            self.find_input = rune::TextEdit::new(q);
+        }
         let mut f = self.find.borrow_mut();
         f.open = true;
         f.query = q.to_owned();

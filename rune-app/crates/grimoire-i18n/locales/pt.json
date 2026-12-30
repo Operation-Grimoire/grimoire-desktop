@@ -887,7 +887,6 @@
   "extSync.switch": "Os repositórios e as extensões compatíveis deste computador também são sincronizados com a conta. Substituir os mantém neste computador sem enviá-los.",
   "extSync.conflict": "A chave de assinatura ou o endereço é diferente. Confira o repositório em Repositórios de extensões.",
   "extSync.dismissed": "Sugestões dispensadas",
-  "extSync.locked": "As sugestões aparecem quando você desbloqueia as categorias ocultas.",
   "cloud.title": "Conta e sincronização",
   "cloud.hint": "Entre para sincronizar sua biblioteca entre dispositivos",
   "cloud.sync": "Sincronização",
@@ -1553,5 +1552,16 @@
   "settings.openSource": "Código aberto",
   "settings.license": "Licença",
   "downloads.clearCompleted": "Ocultar concluídos",
-  "bookLocker.deleteText": "Ao remover o arquivo do Book Locker, as cópias baixadas permanecem nos respectivos dispositivos."
+  "bookLocker.deleteText": "Ao remover o arquivo do Book Locker, as cópias baixadas permanecem nos respectivos dispositivos.",
+  "hidden.incorrectPin": "PIN incorreto. Tente novamente.",
+  "github.quota": "Solicitações restantes da API do GitHub",
+  "backup.skipped": "Nada para salvar",
+  "detail.markPreviousUnread": "Marcar anteriores como não lidos",
+  "reader.findPosition": "{current} de {total}",
+  "settings.skipUnread": "Pular romances com capítulos não lidos",
+  "settings.skipStarted": "Pular romances já iniciados",
+  "settings.updateCategories": "Categorias para atualizar a biblioteca",
+  "settings.systemProxy": "Usar proxy do sistema",
+  "settings.timeout": "Tempo limite da rede",
+  "settings.doh": "DNS por HTTPS (Cloudflare)"
 }

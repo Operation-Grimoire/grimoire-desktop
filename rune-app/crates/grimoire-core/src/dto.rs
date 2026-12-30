@@ -745,6 +745,12 @@ pub struct LibraryUpdateSettings {
     pub interval_hours: i64,
     pub concurrency: i64,
     pub skip_completed: bool,
+    #[serde(default)]
+    pub skip_unread: bool,
+    #[serde(default)]
+    pub skip_started: bool,
+    #[serde(default)]
+    pub update_categories: Vec<i64>,
     pub preferred_minutes: Option<i64>,
     pub next_at: Option<i64>,
 }
@@ -805,6 +811,7 @@ pub struct DesktopAppearance {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopReaderSettings {
+    pub desktop_options: Option<serde_json::Value>,
     pub font_size: i64,
     pub line_height_times10: i64,
     pub paragraph_spacing: i64,
@@ -1350,7 +1357,7 @@ impl ReaderState {
     }
 }
 
-/// Local to this installation. Never sent to the JVM or included in Cloud data.
+/// Local to this installation. Only the reader and network subsets go to the local JVM.
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DesktopPreferences {
@@ -1374,12 +1381,9 @@ pub struct DesktopPreferences {
     pub rate: Option<i64>,
     pub pitch: Option<i64>,
     pub auto_advance: bool,
-    pub skip_unread: bool,
-    pub skip_started: bool,
-    pub update_categories: Vec<i64>,
     pub user_agent: String,
     pub doh: bool,
-    pub system_proxy: bool,
+    pub system_proxy: Option<bool>,
     pub timeout_seconds: Option<i64>,
     pub completed_tours: Vec<String>,
     pub update_channel: Option<String>,

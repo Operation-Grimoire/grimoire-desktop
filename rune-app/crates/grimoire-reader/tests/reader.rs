@@ -64,8 +64,30 @@ fn settings_buttons_change_typography_and_are_reported() {
     rt.click("size-dec");
     settle(&mut rt);
     assert_eq!(rt.state.reader.settings.font_size, 17.0);
+    rt.click("margin-inc");
+    rt.click("f-Serif");
+    rt.click("lh-inc");
+    settle(&mut rt);
+    assert_eq!(rt.state.reader.settings.margin_x, 28.);
+    assert_eq!(rt.state.reader.settings.font, grimoire_reader::ReaderFont::Serif);
     let events = rt.state.reader.take_events();
     assert!(events.iter().any(|e| matches!(e, grimoire_reader::ReaderEvent::SettingsChanged(s) if s.font_size == 17.0)));
+    assert!(events.iter().any(|e| matches!(e, grimoire_reader::ReaderEvent::SettingsChanged(s) if s.margin_x == 28.)));
+    rt.update(|_,tx| tx.scroll_to_instant("settings-drawer", 0., 1000.));
+    settle(&mut rt);
+    for palette in grimoire_reader::Palette::ALL {
+        rt.click(&format!("p-{}", palette.key()));
+        settle(&mut rt);
+        assert_eq!(rt.state.reader.palette, palette);
+        assert!(rt.state.reader.take_events().contains(&grimoire_reader::ReaderEvent::PaletteChanged(palette)));
+    }
+    rt.click("t-Some(Dark)");
+    assert_eq!(rt.state.reader.reader_theme, Some(grimoire_reader::ReaderColorTheme::Dark));
+    rt.click("t-Some(Light)");
+    assert_eq!(rt.state.reader.reader_theme, Some(grimoire_reader::ReaderColorTheme::Light));
+    rt.click("settings-backdrop");
+    settle(&mut rt);
+    assert!(!rt.state.reader.settings_open);
 }
 
 #[test]
@@ -129,14 +151,24 @@ fn rtl_book_turns_pages_with_mirrored_keys() {
 #[test]
 fn find_steps_through_matches_and_wraps() {
     let mut rt = runtime(english(ReaderSettings::default()));
-    key(&mut rt, Key::Command('f'));
-    // `Cmd+F` carries the modifier; open directly when the harness drops it.
-    rt.state.reader.open_find();
+    rt.key(KeyEvent { key: Key::Command('f'), mods: Mods { cmd: true, ..Mods::default() } });
+    settle(&mut rt);
+    assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some("find-query") && e.focused));
     for c in "road".chars() {
         key(&mut rt, Key::Text(c.to_string()));
     }
     let n = rt.state.reader.find_matches().len();
     assert_eq!(n, 4);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("1 of 4")));
+    key(&mut rt, Key::Left);
+    key(&mut rt, Key::Backspace);
+    assert_eq!(rt.state.reader.find_input.text, "rod");
+    key(&mut rt, Key::Text("a".into()));
+    assert_eq!(rt.state.reader.find_input.text, "road");
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { shift: true, ..Mods::default() } });
+    settle(&mut rt);
+    assert_eq!(rt.state.reader.find.borrow().active, 3);
+    key(&mut rt, Key::Enter);
     assert_eq!(rt.state.reader.find.borrow().active, 0);
     key(&mut rt, Key::Enter);
     assert_eq!(rt.state.reader.find.borrow().active, 1);
@@ -146,6 +178,37 @@ fn find_steps_through_matches_and_wraps() {
     assert_eq!(rt.state.reader.find.borrow().active, 0, "wraps after the last match");
     key(&mut rt, Key::Escape);
     assert!(!rt.state.reader.find.borrow().open);
+}
+
+#[test]
+fn paginated_speech_restarts_on_the_spoken_page_after_reflow() {
+    let mut m = model(&long_html(3000), "Long", 1, 1, ReaderSettings { mode: ReadingMode::Paginated, ..Default::default() });
+    let ordinal = m.flow().blocks[m.flow().blocks.len() / 2].ordinal;
+    m.set_speech(Some(SpokenRange { ordinal, chars: None }));
+    let mut rt = runtime(m);
+    rt.update(|s, tx| s.reader.poll(1., tx));
+    let m = &mut rt.state.reader;
+    assert!(m.page.get() > 0);
+    m.set_speech(None);
+    let checkpoint = m.speech_checkpoint();
+    assert!(checkpoint.paragraph_index > 0);
+    m.set_viewport(940., 690.);
+    m.flow();
+    assert!(m.page.get() > 0);
+    assert_eq!(m.speech_checkpoint().paragraph_index, checkpoint.paragraph_index);
+}
+
+#[test]
+fn unavailable_adjacent_chapters_have_no_focus_or_activation() {
+    let mut rt = runtime(model(EN_HTML, "Only chapter", 1, 1, ReaderSettings::default()));
+    for id in ["bar-prev", "bar-next"] {
+        assert!(rt.elements().iter().any(|e| e.key.as_deref() == Some(id) && !e.focusable && e.disabled));
+        let (x, y) = rt.find(id).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+    }
+    assert!(!rt.state.reader.take_events().iter().any(|e| matches!(e,
+        grimoire_reader::ReaderEvent::PreviousChapter | grimoire_reader::ReaderEvent::NextChapter)));
 }
 
 #[test]

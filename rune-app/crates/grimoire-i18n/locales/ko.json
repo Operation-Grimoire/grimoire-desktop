@@ -834,7 +834,6 @@
   "extSync.switch": "이 컴퓨터의 지원되는 저장소와 확장 기능도 계정과 동기화됩니다. 교체하면 업로드하지 않고 이 컴퓨터에 보관합니다.",
   "extSync.conflict": "서명 키 또는 주소가 다릅니다. 확장 기능 저장소에서 확인하세요.",
   "extSync.dismissed": "거절한 제안",
-  "extSync.locked": "숨긴 카테고리의 잠금을 해제하면 제안이 표시됩니다.",
   "cloud.title": "계정 및 동기화",
   "cloud.hint": "로그인하여 기기 간에 서재를 동기화하세요",
   "cloud.sync": "동기화",
@@ -1486,5 +1485,16 @@
   "settings.openSource": "오픈 소스",
   "settings.license": "라이선스",
   "downloads.clearCompleted": "완료 항목 숨기기",
-  "bookLocker.deleteText": "Book Locker에서 파일을 삭제해도 다운로드한 사본은 각 기기에 남습니다."
+  "bookLocker.deleteText": "Book Locker에서 파일을 삭제해도 다운로드한 사본은 각 기기에 남습니다.",
+  "hidden.incorrectPin": "PIN이 올바르지 않습니다. 다시 시도하세요.",
+  "github.quota": "남은 GitHub API 요청",
+  "backup.skipped": "백업할 항목 없음",
+  "detail.markPreviousUnread": "이전 장을 읽지 않음으로 표시",
+  "reader.findPosition": "총 {total}개 중 {current}번째",
+  "settings.skipUnread": "읽지 않은 장이 있는 소설 건너뛰기",
+  "settings.skipStarted": "읽기 시작한 소설 건너뛰기",
+  "settings.updateCategories": "라이브러리 업데이트 대상 카테고리",
+  "settings.systemProxy": "시스템 프록시 사용",
+  "settings.timeout": "네트워크 시간 제한",
+  "settings.doh": "HTTPS를 통한 DNS (Cloudflare)"
 }

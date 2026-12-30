@@ -520,7 +520,9 @@ internal fun runDaemon(
                 continue
             }
             respond {
-                if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
+                if (method == "setNetworkSettings") {
+                    activeCoverProxy.configure(platform.configure(params))
+                } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
                     dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
                 }
             }
@@ -750,6 +752,9 @@ private fun dispatchMethod(
                 intervalHours = params.optInt("intervalHours", current.intervalHours),
                 concurrency = params.optInt("concurrency", current.concurrency),
                 skipCompleted = params.optBoolean("skipCompleted", current.skipCompleted),
+                skipUnread = params.optBoolean("skipUnread", current.skipUnread),
+                skipStarted = params.optBoolean("skipStarted", current.skipStarted),
+                updateCategories = if (params.has("updateCategories")) params.categoryFilter() else current.updateCategories,
                 // An explicit null clears the time; a patch without it keeps it.
                 preferredMinutes = if (params.has("preferredMinutes")) params.optionalInt("preferredMinutes") else current.preferredMinutes,
             )
@@ -908,6 +913,7 @@ private fun dispatchMethod(
 
         "setReaderSettings" -> model.changeReaderSettings { current ->
             current.copy(
+                desktopOptions = params.optJSONObject("desktopOptions")?.let(::readerOptions) ?: current.desktopOptions,
                 fontSize = params.optInt("fontSize", current.fontSize),
                 lineHeightTimes10 = params.optInt("lineHeightTimes10", current.lineHeightTimes10),
                 paragraphSpacing = params.optInt("paragraphSpacing", current.paragraphSpacing),
@@ -1365,6 +1371,11 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
         .put("intervalHours", libraryUpdateSettings.intervalHours)
         .put("concurrency", libraryUpdateSettings.concurrency)
         .put("skipCompleted", libraryUpdateSettings.skipCompleted)
+        .put("skipUnread", libraryUpdateSettings.skipUnread)
+        .put("skipStarted", libraryUpdateSettings.skipStarted)
+        .put("updateCategories", JSONArray(libraryUpdateSettings.updateCategories.filter { id ->
+            id == UNCATEGORIZED_ID || categories.any { it.id == id && !it.isHidden }
+        }))
         .put("preferredMinutes", libraryUpdateSettings.preferredMinutes ?: JSONObject.NULL)
         .put("nextAt", nextLibraryUpdateAt(libraryUpdateSettings, lastLibraryUpdateRun) ?: JSONObject.NULL))
     .put("autoBackup", JSONObject()
@@ -1394,6 +1405,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
         .put("themeMode", appearance.themeMode.name)
         .put("colorTheme", appearance.colorTheme.name))
     .put("readerSettings", JSONObject()
+        .put("desktopOptions", readerSettings.desktopOptions?.let { JSONObject(it) })
         .put("fontSize", readerSettings.fontSize)
         .put("lineHeightTimes10", readerSettings.lineHeightTimes10)
         .put("paragraphSpacing", readerSettings.paragraphSpacing)
@@ -1677,6 +1689,11 @@ internal class CoverProxyServer(
         }
         .build()
     private val sessionClient = client.newBuilder().cookieJar(sessionCookies).build()
+    @Volatile private var transports = client to sessionClient
+    internal fun configure(settings: SourceTransport) {
+        val public = settings.configure(client.newBuilder()).callTimeout(settings.timeout.toLong(), TimeUnit.SECONDS).build()
+        transports = public to public.newBuilder().cookieJar(sessionClient.cookieJar).build()
+    }
     private var server: HttpServer? = null
     private class ImageLock(var users: Int = 0)
     private val locks = mutableMapOf<String, ImageLock>()
@@ -1797,7 +1814,7 @@ internal class CoverProxyServer(
             if (!fetch || !networkEnabled.get()) throw ImageUnavailable(503)
             if (!url.startsWith("http://") && !url.startsWith("https://")) throw ImageUnavailable(400)
             val request = Request.Builder().url(url).build()
-            val image = (if (withSession) sessionClient else client).newCall(request).execute().use { response ->
+            val image = (if (withSession) transports.second else transports.first).newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw ImageUnavailable(response.code)
                 val body = response.body ?: throw ImageUnavailable(502)
                 val mime = body.contentType()?.toString()?.substringBefore(';')?.trim()?.lowercase() ?: "image/jpeg"

@@ -867,7 +867,6 @@
   "extSync.switch": "इस कंप्यूटर की समर्थित रिपॉज़िटरी और एक्सटेंशन भी खाते के साथ सिंक होते हैं। बदलने पर ये बिना अपलोड हुए इसी कंप्यूटर पर रहते हैं।",
   "extSync.conflict": "हस्ताक्षर कुंजी या पता अलग है। एक्सटेंशन रिपॉज़िटरी में इस रिपॉज़िटरी की जाँच करें।",
   "extSync.dismissed": "खारिज किए गए सुझाव",
-  "extSync.locked": "छिपी श्रेणियों का लॉक खोलने के बाद सुझाव दिखाई देंगे।",
   "cloud.title": "खाता और सिंक",
   "cloud.hint": "अपनी लाइब्रेरी को सभी डिवाइस पर सिंक करने के लिए साइन इन करें",
   "cloud.sync": "सिंक",
@@ -1531,5 +1530,16 @@
   "settings.openSource": "ओपन सोर्स",
   "settings.license": "लाइसेंस",
   "downloads.clearCompleted": "पूर्ण डाउनलोड छिपाएँ",
-  "bookLocker.deleteText": "Book Locker से फ़ाइल हटाने पर डाउनलोड की गई प्रतियाँ अपने डिवाइस पर रहेंगी।"
+  "bookLocker.deleteText": "Book Locker से फ़ाइल हटाने पर डाउनलोड की गई प्रतियाँ अपने डिवाइस पर रहेंगी।",
+  "hidden.incorrectPin": "गलत पिन। फिर कोशिश करें।",
+  "github.quota": "बचे हुए GitHub API अनुरोध",
+  "backup.skipped": "बैकअप के लिए कुछ नहीं है",
+  "detail.markPreviousUnread": "पिछले अध्याय अपठित चिह्नित करें",
+  "reader.findPosition": "{total} में से {current}",
+  "settings.skipUnread": "अपठित अध्याय वाले उपन्यास छोड़ें",
+  "settings.skipStarted": "पहले से शुरू किए उपन्यास छोड़ें",
+  "settings.updateCategories": "लाइब्रेरी अपडेट की श्रेणियाँ",
+  "settings.systemProxy": "सिस्टम प्रॉक्सी का उपयोग करें",
+  "settings.timeout": "नेटवर्क टाइमआउट",
+  "settings.doh": "HTTPS पर DNS (Cloudflare)"
 }

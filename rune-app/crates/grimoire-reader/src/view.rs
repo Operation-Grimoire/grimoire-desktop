@@ -69,7 +69,14 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
         root = root.child(top_bar(m, lens, &theme, vw));
     }
     if m.settings_open {
-        root = root.child(settings_drawer(m, lens, &theme));
+        let backdrop = el()
+            .key("settings-backdrop")
+            .absolute(0., ReaderModel::TOP_BAR_H)
+            .w_full()
+            .h((vh - ReaderModel::TOP_BAR_H).max(0.))
+            .fill(Color::srgb(0x000000).alpha(0.2))
+            .on_press(move |s: &mut S, _: &mut Tx| (lens.get_mut)(s).settings_open = false);
+        root = root.child(backdrop).child(settings_drawer(m, lens, &theme));
     }
     if m.find.borrow().open {
         root = root.child(find_bar(m, lens, &theme));
@@ -98,8 +105,9 @@ pub fn handle_key(m: &mut ReaderModel, k: &KeyEvent, tx: &mut Tx) -> bool {
             }
             false
         }
-        Key::Command('f') if k.mods.cmd => {
+        Key::Command('f') if k.mods.cmd || k.mods.ctrl => {
             m.open_find();
+            tx.focus("find-query", true);
             true
         }
         Key::Enter if find_open => {
@@ -108,23 +116,7 @@ pub fn handle_key(m: &mut ReaderModel, k: &KeyEvent, tx: &mut Tx) -> bool {
             }
             true
         }
-        Key::Backspace if find_open => {
-            let mut q = m.find.borrow().query.clone();
-            q.pop();
-            m.set_find_query(&q);
-            if !m.find_matches().is_empty() {
-                m.reveal_active_match(tx);
-            }
-            true
-        }
-        Key::Text(t) if find_open && !k.mods.cmd && !t.chars().all(char::is_control) => {
-            let q = format!("{}{}", m.find.borrow().query, t);
-            m.set_find_query(&q);
-            if !m.find_matches().is_empty() {
-                m.reveal_active_match(tx);
-            }
-            true
-        }
+        _ if find_open => false,
         _ if m.settings.mode == ReadingMode::Paginated => {
             let rtl = m.is_rtl();
             match &k.key {
@@ -796,6 +788,7 @@ fn top_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors, vw
         move |s: &mut S, _| {
             let m = (lens.get_mut)(s);
             m.settings_open = !m.settings_open;
+            if m.settings_open { m.close_find(); }
         },
     );
     let listen = bar_button(
@@ -857,22 +850,24 @@ fn bottom_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors)
         );
     }
     let label = parts.join(" · ");
-    let prev = bar_button(
+    let prev = nav_button(
         "bar-prev",
         &m.strings.previous_chapter,
         t,
         false,
+        m.info.has_previous,
         move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::PreviousChapter),
     )
-    .opacity(if m.info.has_previous { 1.0 } else { 0.35 });
-    let next = bar_button(
+    .disabled(!m.info.has_previous);
+    let next = nav_button(
         "bar-next",
         &m.strings.next_chapter,
         t,
         false,
+        m.info.has_next,
         move |s: &mut S, _| (lens.get_mut)(s).push_event(ReaderEvent::NextChapter),
     )
-    .opacity(if m.info.has_next { 1.0 } else { 0.35 });
+    .disabled(!m.info.has_next);
     let fraction = if m.settings.mode == ReadingMode::Paginated {
         (m.page.get() as f32 + 1.0) / m.page_count() as f32
     } else {
@@ -927,12 +922,7 @@ fn find_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -
     } else if n == 0 {
         m.strings.no_matches.clone()
     } else {
-        format!("{} / {}", active + 1, n)
-    };
-    let shown = if query.is_empty() {
-        String::new()
-    } else {
-        query
+        m.strings.find_position.replace("{current}", &(active+1).to_string()).replace("{total}", &n.to_string())
     };
     let prev = bar_button(
         "find-prev",
@@ -979,18 +969,24 @@ fn find_bar<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeColors) -
                 .fill(t.surface)
                 .border(1.0, t.border)
                 .children([
-                    text(if shown.is_empty() {
-                        m.strings.find_placeholder.clone()
-                    } else {
-                        shown
-                    })
-                    .key("find-query")
-                    .dir(Direction::Auto)
-                    .min_w(0.)
-                    .font(UI.lh(18.0))
-                    .color(t.fg)
-                    .grow(1.0)
-                    .truncate(),
+                    rune::text_input(&m.find_input, UI.lh(18.0))
+                        .key("find-query")
+                        .single_line()
+                        .label(m.strings.find_placeholder.clone())
+                        .placeholder(m.strings.find_placeholder.clone(), t.muted)
+                        .dir(Direction::Auto)
+                        .min_w(0.).grow(1.).color(t.fg)
+                        .on_mount(|_: &mut S, tx: &mut Tx| tx.focus("find-query", true))
+                        .on_edit(move |s: &mut S| &mut (lens.get_mut)(s).find_input)
+                        .on_input_change(move |s: &mut S, tx| {
+                            let m = (lens.get_mut)(s);
+                            m.set_find_query(&m.find_input.text.clone());
+                            m.reveal_active_match(tx);
+                        })
+                        .on_key_preview(move |s: &mut S, key, tx| {
+                            matches!(key.key, Key::Enter | Key::Escape)
+                                && handle_key((lens.get_mut)(s), key, tx)
+                        }),
                     text(status)
                         .key("find-status")
                         .font(UI_SMALL.lh(16.0))
@@ -1013,6 +1009,7 @@ fn chip<S: 'static>(
         .role("button")
         .label(label.to_owned())
         .focusable(true)
+        .a11y_selected(on)
         .h(30.0)
         .px(10.0)
         .radius(8.0)
@@ -1055,12 +1052,15 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                 }).label(m.strings.increase_named.replace("{name}", name)),
             ])
         };
+    let margins = stepper("margin", &m.strings.margins, st.margin_x.to_string(),
+        |m| m.update_settings(|s| s.margin_x -= 4.),
+        |m| m.update_settings(|s| s.margin_x = (s.margin_x + 4.).min(96.)));
     let size = stepper(
         "size",
         &m.strings.font_size,
         (st.font_size as u32).to_string(),
         |m| m.update_settings(|s| s.font_size -= 1.0),
-        |m| m.update_settings(|s| s.font_size += 1.0),
+        |m| m.update_settings(|s| s.font_size = (s.font_size + 1.).min(32.)),
     );
     let lh = stepper(
         "lh",
@@ -1074,7 +1074,7 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
         &m.strings.paragraph_spacing,
         (st.paragraph_spacing as u32).to_string(),
         |m| m.update_settings(|s| s.paragraph_spacing -= 2.0),
-        |m| m.update_settings(|s| s.paragraph_spacing += 2.0),
+        |m| m.update_settings(|s| s.paragraph_spacing = (s.paragraph_spacing + 2.).min(32.)),
     );
     let width = mirror(row(), m.strings.rtl)
         .w_full()
@@ -1136,6 +1136,20 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                 })
             }),
         );
+    let custom = match &st.font {
+        ReaderFont::Custom(name) => name.as_str(),
+        _ => &m.strings.choose_file,
+    };
+    let fonts = fonts.child(chip("f-custom".into(), custom, t, matches!(st.font, ReaderFont::Custom(_)),
+        move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::ChooseFont)));
+    let speech = mirror(row(), m.strings.rtl).gap(6.).flex_wrap()
+        .child(chip("drawer-listen".into(), &m.strings.read_aloud, t, m.speech.is_some(), move |s: &mut S| {
+            let m = (lens.get_mut)(s);
+            m.settings_open = false;
+            m.push_event(ReaderEvent::ToggleReadAloud);
+        }))
+        .children(m.speech.is_some().then(|| chip("drawer-stop".into(), &m.strings.stop, t, false,
+            move |s: &mut S| (lens.get_mut)(s).push_event(ReaderEvent::StopReadAloud))));
     let mode = mirror(row(), m.strings.rtl)
         .w_full()
         .flex_wrap()
@@ -1217,7 +1231,12 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
                     if m.palette == p { 3.0 } else { 1.0 },
                     if m.palette == p { t.fg } else { t.border },
                 )
-                .on_press(move |s: &mut S, _tx: &mut Tx| (lens.get_mut)(s).palette = p)
+                .a11y_selected(m.palette == p)
+                .on_press(move |s: &mut S, _tx: &mut Tx| {
+                    let m = (lens.get_mut)(s);
+                    m.palette = p;
+                    m.push_event(ReaderEvent::PaletteChanged(p));
+                })
         }));
     let [vw, vh] = m.viewport();
     let drawer_width = vw.min(392.0);
@@ -1243,11 +1262,13 @@ fn settings_drawer<S: 'static>(m: &ReaderModel, lens: ReaderLens<S>, t: &ThemeCo
             drawer_row(&m.strings.line_height, t, lh),
             drawer_row(&m.strings.paragraph_spacing, t, spacing),
             drawer_row(&m.strings.typeface, t, fonts),
+            drawer_row(&m.strings.margins, t, margins),
             drawer_row(&m.strings.reading_width, t, width),
             drawer_row(&m.strings.alignment, t, align),
             drawer_row(&m.strings.direction, t, dir),
             drawer_row(&m.strings.reading_mode, t, mode),
             drawer_row(&m.strings.reader_theme, t, themes),
             drawer_row(&m.strings.color_palette, t, palettes),
+            speech,
         ]))
 }

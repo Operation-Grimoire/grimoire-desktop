@@ -147,6 +147,13 @@ impl State {
             }
         }
     }
+    fn action_failure(&self, message: &str) -> String {
+        self.i18n.t(match message {
+            "Incorrect hidden categories PIN" => "hidden.incorrectPin",
+            _ => "errors.actionFailed",
+        })
+    }
+
     fn receive(&mut self, snapshot: StartupState) {
         if snapshot.ready && !self.startup.ready {
             report_time("sidecar-ready");
@@ -181,12 +188,15 @@ impl State {
                 self.failure = snapshot
                     .last_failure
                     .as_ref()
-                    .map(|_| self.i18n.t("errors.actionFailed"));
+                    .map(|message| self.action_failure(message));
             } else if model.error.is_some()
                 && self.startup.state.as_ref().and_then(|m| m.error.as_ref())
                     != model.error.as_ref()
             {
-                self.failure = Some(self.i18n.t("errors.actionFailed"));
+                self.failure = model
+                    .error
+                    .as_deref()
+                    .map(|message| self.action_failure(message));
             }
             self.preview.clear();
             self.route = self.model_route(model);
@@ -537,6 +547,27 @@ impl State {
 mod tests {
     use super::*;
     use rune::Env;
+
+    #[test]
+    fn wrong_pin_is_localized_for_direct_and_coalesced_failures() {
+        for tag in ["en", "ar"] {
+            let mut s = State::default();
+            s.scene(tag, false);
+            let mut snap = s.startup.clone();
+            let reason = "Incorrect hidden categories PIN";
+            Arc::make_mut(snap.state.as_mut().unwrap()).error = Some(reason.into());
+            s.receive(snap.clone());
+            assert_eq!(s.failure, Some(s.i18n.t("hidden.incorrectPin")));
+            snap.failure_seq += 1;
+            snap.last_failure = Some(reason.into());
+            s.receive(snap);
+            assert_eq!(s.failure, Some(s.i18n.t("hidden.incorrectPin")));
+            assert_eq!(
+                s.action_failure("Incorrect hidden categories PIN: internal"),
+                s.i18n.t("errors.actionFailed")
+            );
+        }
+    }
 
     #[test]
     fn action_failure_survives_idle_and_unrelated_commands_until_dismissed() {

@@ -321,6 +321,7 @@ pub enum Command {
         targets: Vec<crate::DownloadTarget>,
     },
     SetLibraryUpdateSettings(Value),
+    SetNetworkSettings(Value),
     SetAutoBackupSettings(Value),
     CreateBackup {
         path: String,

@@ -834,7 +834,6 @@
   "extSync.switch": "這台電腦上支援的存放庫與擴充功能也會與帳號同步。取代會將它們保留在這台電腦上，不會上傳。",
   "extSync.conflict": "簽署金鑰或網址不同。請在「擴充功能存放庫」中檢查此存放庫。",
   "extSync.dismissed": "已略過的建議",
-  "extSync.locked": "解鎖隱藏分類後就會顯示建議。",
   "cloud.title": "帳號與同步",
   "cloud.hint": "登入以在裝置間同步書櫃",
   "cloud.sync": "同步",
@@ -1486,5 +1485,16 @@
   "settings.openSource": "開放原始碼",
   "settings.license": "授權條款",
   "downloads.clearCompleted": "隱藏已完成項目",
-  "bookLocker.deleteText": "從 Book Locker 移除檔案後，已下載的副本仍會保留在各自的裝置上。"
+  "bookLocker.deleteText": "從 Book Locker 移除檔案後，已下載的副本仍會保留在各自的裝置上。",
+  "hidden.incorrectPin": "PIN 碼錯誤，請再試一次。",
+  "github.quota": "GitHub API 剩餘請求次數",
+  "backup.skipped": "沒有可備份的內容",
+  "detail.markPreviousUnread": "將之前章節標為未讀",
+  "reader.findPosition": "第 {current} 個，共 {total} 個",
+  "settings.skipUnread": "略過有未讀章節的小說",
+  "settings.skipStarted": "略過已開始閱讀的小說",
+  "settings.updateCategories": "書庫更新分類",
+  "settings.systemProxy": "使用系統代理",
+  "settings.timeout": "網路逾時",
+  "settings.doh": "透過 HTTPS 查詢 DNS（Cloudflare）"
 }

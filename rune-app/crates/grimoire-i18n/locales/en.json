@@ -867,7 +867,6 @@
   "extSync.switch": "Eligible repositories and extensions on this computer also sync with the account. Replacing keeps them on this computer without uploading them.",
   "extSync.conflict": "The signing key or address differs. Check the repository in Extension repositories.",
   "extSync.dismissed": "Dismissed offers",
-  "extSync.locked": "Offers show after you unlock hidden categories.",
   "cloud.title": "Account & sync",
   "cloud.hint": "Sign in to sync your library across devices",
   "cloud.sync": "Sync",
@@ -1531,5 +1530,16 @@
   "settings.openSource": "Open source",
   "settings.license": "License",
   "downloads.clearCompleted": "Clear completed",
-  "bookLocker.deleteText": "Removing this file from Book Locker leaves any downloaded copies on their devices."
+  "bookLocker.deleteText": "Removing this file from Book Locker leaves any downloaded copies on their devices.",
+  "hidden.incorrectPin": "Incorrect PIN. Try again.",
+  "github.quota": "GitHub API requests remaining",
+  "backup.skipped": "Nothing to back up",
+  "detail.markPreviousUnread": "Mark previous as unread",
+  "reader.findPosition": "{current} of {total}",
+  "settings.skipUnread": "Skip novels with unread chapters",
+  "settings.skipStarted": "Skip novels already started",
+  "settings.updateCategories": "Categories for library updates",
+  "settings.systemProxy": "Use system proxy",
+  "settings.timeout": "Network timeout",
+  "settings.doh": "DNS over HTTPS (Cloudflare)"
 }

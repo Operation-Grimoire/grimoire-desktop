@@ -28,6 +28,21 @@ class LibraryUpdateTest {
     }
 
     @Test
+    fun globalFiltersRoundTripAndExplicitCategoryOverridesOnlyTheScope() {
+        val book = SavedBook(key, novel(), chapters(2, lockedFrom = 2), categoryId = 7)
+        val filter = LibraryUpdateSettings(skipUnread = true, updateCategories = setOf(7, UNCATEGORIZED_ID))
+        assertEquals(filter, LibraryUpdateSettings.decode(filter.encode()))
+        assertFalse(filter.includes(book, null))
+        val read = book.copy(readChapters = setOf("/c/1"))
+        assertTrue(filter.includes(read, null))
+        assertTrue(filter.includes(read.copy(categoryId = null), null))
+        assertFalse(filter.includes(read.copy(categoryId = 8), null))
+        assertTrue(filter.includes(read.copy(categoryId = 8), 8))
+        assertFalse(filter.copy(skipStarted = true).includes(read, 7))
+        assertTrue(filter.copy(skipStarted = true, skipUnread = false).includes(book, null))
+    }
+
+    @Test
     fun planDetectsNewAndUnlockedChapters() {
         val plan = planChapterRefresh(chapters(3, lockedFrom = 3), chapters(5))
         val found = (plan as ChapterRefreshPlan.Apply).found

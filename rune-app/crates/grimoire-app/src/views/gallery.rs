@@ -101,7 +101,50 @@ fn integrated_gallery() {
     let root = std::env::temp_dir().join("rune-integrated-shots");
     fs::create_dir_all(&root).unwrap();
     type Scene = (&'static str, bool, u32, fn(&mut State));
-    let scenes: [Scene; 47] = [
+    let scenes: &[Scene] = &[
+        ("polish-find-en-light", false, 1280, |s| {
+            reader::scene(s, false);
+            s.reader
+                .model
+                .set_app_theme(grimoire_reader::Palette::Ocean, false, false);
+            s.reader.model.set_speech(None);
+            s.reader.model.set_find_query("road");
+        }),
+        ("polish-find-ar-dark", true, 1280, |s| {
+            reader::scene(s, true);
+            let r = &mut s.reader.model;
+            r.set_find_query("طريق");
+        }),
+        ("polish-settings-en-light", false, 1280, |s| {
+            reader::scene(s, false);
+            s.reader
+                .model
+                .set_app_theme(grimoire_reader::Palette::Ocean, false, false);
+            s.reader.model.set_speech(None);
+            s.reader.model.settings_open = true;
+        }),
+        ("polish-settings-ar-dark", true, 1280, |s| {
+            reader::scene(s, true);
+            s.reader.model.settings_open = true;
+        }),
+        (
+            "polish-chapters",
+            false,
+            1280,
+            book_detail::chapter_actions_scene,
+        ),
+        ("polish-pin", false, 1280, modals::incorrect_pin_scene),
+        ("polish-browse", false, 1280, |s| {
+            browse::scene(s, "en");
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.browse_source = Some("10".into());
+            m.browse_mode = Some(grimoire_core::BrowseMode::Popular);
+            m.browse_modes = vec![
+                grimoire_core::BrowseMode::Popular,
+                grimoire_core::BrowseMode::Latest,
+            ];
+            m.error = Some("InternalException".into());
+        }),
         ("24-picker-en", false, 1280, |s| {
             reader::picker_scene(s, false)
         }),
@@ -235,10 +278,22 @@ fn integrated_gallery() {
             book_detail::scene_migrate_recovery,
         ),
     ];
-    for (name, dark, w, scene) in scenes {
+    for &(name, dark, w, scene) in scenes {
+        let root = if name.starts_with("polish-") {
+            std::env::temp_dir().join("rune-polish-batch1-shots")
+        } else {
+            root.clone()
+        };
+        fs::create_dir_all(&root).unwrap();
         let mut state = State::default();
         scene(&mut state);
-        let height = if w == 960 { 720 } else { 800 };
+        let height = if name.starts_with("polish-settings") {
+            1080
+        } else if w == 960 {
+            720
+        } else {
+            800
+        };
         let png = root.join(format!("{name}.png"));
         let tree = root.join(format!("{name}.json"));
         let size = format!("{w}x{height}");
@@ -270,6 +325,41 @@ fn integrated_gallery() {
         assert_eq!(tree["warnings"], serde_json::json!([]), "{name}");
         let nodes = tree["elements"].as_array().unwrap();
         assert!(nodes.len() > 10, "{name}");
+        match name {
+            "polish-find-en-light" | "polish-find-ar-dark" => {
+                let count = if dark { "1 من 4" } else { "1 of 4" };
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| n["key"] == "find-status" && n["text"] == count),
+                    "{name}"
+                );
+            }
+            "polish-pin" => assert!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == I18n::new("en").t("hidden.incorrectPin"))
+            ),
+            "polish-browse" => {
+                assert!(!tree.to_string().contains("InternalException"));
+                assert!(
+                    nodes
+                        .iter()
+                        .any(|n| n["text"] == I18n::new("en").t("errors.actionFailed"))
+                );
+            }
+            "polish-chapters" => {
+                for key in [
+                    "bd-sticky-title",
+                    "bd-top",
+                    "bd-previous-read",
+                    "bd-previous-unread",
+                ] {
+                    assert!(nodes.iter().any(|n| n["key"] == key), "{key}");
+                }
+            }
+            _ => {}
+        }
         if name == "04b-reader-ar-settings" {
             let i = I18n::new("ar");
             for (key, setting) in [
@@ -346,7 +436,13 @@ fn integrated_gallery() {
         if name.contains("reader-ar") {
             let visible = nodes
                 .iter()
-                .filter_map(|node| node["text"].as_str())
+                .filter_map(|node| {
+                    if node["key"] == "find-query" {
+                        node["label"].as_str()
+                    } else {
+                        node["text"].as_str()
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join(" ");
             assert!(

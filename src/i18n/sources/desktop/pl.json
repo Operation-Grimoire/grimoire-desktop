@@ -619,7 +619,6 @@
   "extSync.switch": "Obsługiwane repozytoria i rozszerzenia na tym komputerze również są synchronizowane z kontem. Zastąpienie pozostawia je na komputerze bez wysyłania.",
   "extSync.conflict": "Klucz podpisu lub adres się różni. Sprawdź repozytorium w sekcji Repozytoria rozszerzeń.",
   "extSync.dismissed": "Odrzucone propozycje",
-  "extSync.locked": "Propozycje pojawią się po odblokowaniu ukrytych kategorii.",
   "cloud.sync": "Synchronizacja",
   "cloud.chooseSync": "Wybierz sposób synchronizacji",
   "cloud.notSyncing": "Brak synchronizacji",

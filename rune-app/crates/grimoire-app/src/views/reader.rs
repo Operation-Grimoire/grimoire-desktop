@@ -228,8 +228,8 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         title: ch.name.clone(),
         number: index + 1,
         total: chapters.len(),
-        has_previous: index > 0,
-        has_next: index + 1 < chapters.len(),
+        has_previous: chapters[..index].iter().any(|c| !c.locked),
+        has_next: chapters.iter().skip(index + 1).any(|c| !c.locked),
         read: chapters.get(index).unwrap_or(ch).read == Some(true)
             && chapters.get(index).unwrap_or(ch).incognito_read != Some(true),
         incognito: !m.history_recording,
@@ -408,6 +408,29 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
             ReaderEvent::PreviousChapter => s.send(Command::ReadPrevious),
             ReaderEvent::NextChapter => s.send(Command::ReadNext),
             ReaderEvent::SettingsChanged(st) => save_settings(s, st),
+            ReaderEvent::PaletteChanged(palette) => {
+                use core::ColorTheme as C;
+                use reader::Palette;
+                let color_theme = match palette {
+                    Palette::Default => C::Default,
+                    Palette::Ocean => C::Ocean,
+                    Palette::Sunset => C::Sunset,
+                    Palette::Rose => C::Rose,
+                    Palette::Forest => C::Forest,
+                    Palette::Midnight => C::Midnight,
+                    Palette::Grimoire => C::Grimoire,
+                };
+                s.send(Command::SetColorTheme { color_theme });
+            }
+            ReaderEvent::ChooseFont => {
+                if let Some(path) = grimoire_platform::desktop::pick_font() {
+                    settings::load_font(s, path, true);
+                }
+            }
+            ReaderEvent::StopReadAloud => {
+                s.reader.speech.stop();
+                s.reader.model.set_speech(None);
+            }
             ReaderEvent::ToggleReadAloud => s
                 .reader
                 .speech

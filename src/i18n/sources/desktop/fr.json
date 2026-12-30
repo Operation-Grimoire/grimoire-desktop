@@ -586,7 +586,6 @@
   "extSync.switch": "Les dépôts et extensions compatibles de cet ordinateur sont aussi synchronisés avec le compte. Remplacer les conserve sur cet ordinateur sans les envoyer.",
   "extSync.conflict": "La clé de signature ou l’adresse diffère. Vérifiez le dépôt dans Dépôts d’extensions.",
   "extSync.dismissed": "Suggestions ignorées",
-  "extSync.locked": "Les suggestions s’affichent une fois les catégories masquées déverrouillées.",
   "cloud.sync": "Synchronisation",
   "cloud.chooseSync": "Choisir comment synchroniser",
   "cloud.notSyncing": "Pas de synchronisation",

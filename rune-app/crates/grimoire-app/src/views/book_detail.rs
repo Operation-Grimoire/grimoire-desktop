@@ -56,6 +56,7 @@ macro_rules! solid {
         };
     };
 }
+outline!(ARROW_UP, "M12 20V4m-7 7 7-7 7 7");
 outline!(ARROW_LEFT, "M19 12H5m6-6-6 6 6 6");
 outline!(CHEVRON_DOWN, "m6 9 6 6 6-6");
 outline!(CHEVRON_RIGHT, "m9 6 6 6-6 6");
@@ -225,6 +226,9 @@ pub struct BookDetailUi {
     lightbox: bool,
     selecting: bool,
     selected: HashSet<String>,
+    selection_anchor: Option<String>,
+    chapter_menu: Option<(String, rune::PointerPress)>,
+    scroll_y: f32,
     checking_copy: bool,
     asked: Option<String>,
     edit: EditForm,
@@ -249,6 +253,9 @@ impl Default for BookDetailUi {
             lightbox: false,
             selecting: false,
             selected: HashSet::new(),
+            selection_anchor: None,
+            chapter_menu: None,
+            scroll_y: 0.,
             checking_copy: false,
             asked: None,
             edit: EditForm {
@@ -1462,7 +1469,16 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
         .w_full()
         .items_center()
         .scroll(ScrollSpec::default())
+        .on_scroll_offset_state(|s: &mut State, pos, _| s.book_detail.scroll_y = pos.offset[1])
         .child(page);
+    #[cfg(test)]
+    let scroll = if ui.scroll_y > 0. {
+        let y = ui.scroll_y;
+        scroll.on_mount(move |_: &mut State, tx| tx.scroll_to_instant("bd-scroll", 0., y))
+    } else {
+        scroll
+    };
+    chapter_menu(s, theme, &mut layer);
     let mut shell = col()
         .key("bd-root")
         .grow(1.)
@@ -1471,6 +1487,29 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
         .child(scroll);
     if ui.selecting {
         shell = shell.child(selection_bar(s, &f, theme));
+    }
+    if ui.scroll_y > 360. {
+        let bottom = if ui.selecting { 86. } else { 24. };
+        let (left, right) = if i.is_rtl() {
+            (Some(24.), None)
+        } else {
+            (None, Some(24.))
+        };
+        shell = shell.child(
+            icon_button(
+                c,
+                &ARROW_UP,
+                i.t("detail.scrollToTop"),
+                "bd-top",
+                true,
+                |_: &mut State, tx: &mut Tx| tx.scroll_to_y("bd-scroll", 0.),
+            )
+            .size(42., 42.)
+            .radius(21.)
+            .fill(c.accent_soft)
+            .border(1., c.border_hairline)
+            .pin(left, None, right, Some(bottom)),
+        );
     }
     dialogs(s, &f, theme, &mut layer);
     root(shell, layer)
@@ -1635,7 +1674,22 @@ fn header(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
             true,
             |s: &mut State| s.send(Command::Back),
         ))
-        .child(el().grow(1.));
+        .child(
+            if s.book_detail.scroll_y
+                > 20. + rune::memo::layout_size("bd-title").map_or(48., |size| size[1])
+            {
+                text(book.novel.title.clone())
+                    .key("bd-sticky-title")
+                    .font(TITLE)
+                    .color(c.text_primary)
+                    .dir(Direction::Auto)
+                    .grow(1.)
+                    .min_w(0.)
+                    .truncate()
+            } else {
+                el().grow(1.)
+            },
+        );
     if !f.single_file {
         let label = if model.offline {
             i.t("detail.goOnlineToRefresh")
@@ -2805,12 +2859,10 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
     let open_url = url.clone();
     let main = Button::new(main)
         .label(name)
-        .disabled(!selecting && !readable)
-        .on_press(move |s: &mut State| {
-            if s.book_detail.selecting {
-                if !s.book_detail.selected.remove(&open_url) {
-                    s.book_detail.selected.insert(open_url.clone());
-                }
+        .disabled(ch.locked || (!selecting && !readable))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if s.book_detail.selecting || tx.mods().shift {
+                select_chapter(s, &open_url, tx.mods().shift);
             } else {
                 s.send(Command::Read {
                     chapter_url: open_url.clone(),
@@ -2821,6 +2873,12 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
         .grow(1.)
         .min_w(0.);
     let mut line = row().w_full().h(CHAPTER_ROW).gap(2.).center_y().child(main);
+    if !ch.locked {
+        let target = url.clone();
+        line = line.on_secondary_press(move |s: &mut State, point, _| {
+            s.book_detail.chapter_menu = Some((target.clone(), point));
+        });
+    }
     if !selecting && !ch.locked {
         let mark = url.clone();
         line = line.child(icon_button(
@@ -2870,7 +2928,94 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
             ));
         }
     }
+    if !selecting && !ch.locked {
+        line = line.child(icon_button(
+            c,
+            &MORE,
+            format!("{} · {}", i.t("detail.moreActions"), ch.name),
+            &format!("bd-ch-more-{}", ch.url),
+            true,
+            move |s: &mut State, tx: &mut Tx| {
+                let point = tx
+                    .press_point()
+                    .map(|p| p.window())
+                    .unwrap_or(rune::PointerPress { x: 320., y: 160. });
+                s.book_detail.chapter_menu = Some((url.clone(), point));
+            },
+        ));
+    }
     line
+}
+
+// Anchor by chapter URL so sorting and filtering cannot retarget a Shift click.
+fn select_chapter(s: &mut State, url: &str, shift: bool) {
+    let Some(model) = s.startup.state.as_deref() else {
+        return;
+    };
+    let ui = &mut s.book_detail;
+    let Some(display) = ui.display(model) else {
+        return;
+    };
+    let list = model
+        .book
+        .as_ref()
+        .and_then(|b| b.chapters.as_deref())
+        .unwrap_or_default();
+    let position = |target: &str| {
+        display
+            .order
+            .iter()
+            .position(|&idx| list[idx as usize].url == target)
+    };
+    let Some(end) = position(url) else { return };
+    if list[display.order[end] as usize].locked {
+        return;
+    }
+    ui.selecting = true;
+    if shift && let Some(start) = ui.selection_anchor.as_deref().and_then(position) {
+        ui.selected.extend(
+            display.order[start.min(end)..=start.max(end)]
+                .iter()
+                .map(|&idx| &list[idx as usize])
+                .filter(|ch| !ch.locked)
+                .map(|ch| ch.url.clone()),
+        );
+    } else if !ui.selected.remove(url) {
+        ui.selected.insert(url.to_owned());
+    }
+    ui.selection_anchor = Some(url.to_owned());
+}
+
+// The sidecar supplies reading order. Include the clicked chapter, as on Tauri.
+fn previous_urls(list: &[Chapter], url: &str) -> Vec<String> {
+    let Some(end) = list.iter().position(|ch| ch.url == url && !ch.locked) else {
+        return vec![];
+    };
+    readable_urls(&list[..=end])
+}
+
+fn chapter_menu(s: &State, theme: &Theme, layer: &mut Vec<El>) {
+    let active = s.book_detail.chapter_menu.as_ref();
+    let mut menu = rune_kit::context_menu("bd-chapter-menu", el(), active.map(|(_, p)| *p))
+        .on_close(|s: &mut State| s.book_detail.chapter_menu = None);
+    if let Some((url, _)) = active {
+        for (key, label, read) in [
+            ("bd-previous-read", "detail.markPreviousRead", true),
+            ("bd-previous-unread", "detail.markPreviousUnread", false),
+        ] {
+            let target = url.clone();
+            menu = menu.item(
+                menu_item(s.i18n.t(label), key).on_select(move |s: &mut State| {
+                    s.book_detail.chapter_menu = None;
+                    let chapter_urls = previous_urls(chapters(s), &target);
+                    if !chapter_urls.is_empty() {
+                        s.send(Command::MarkChaptersRead { chapter_urls, read });
+                    }
+                }),
+            );
+        }
+    }
+    menu.build_overlay(&theme.kit, layer);
 }
 
 fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &mut Vec<El>) -> El {
@@ -3309,6 +3454,7 @@ fn selection_bar(s: &State, f: &Facts, theme: &Theme) -> El {
     let finish = |s: &mut State| {
         s.book_detail.selecting = false;
         s.book_detail.selected.clear();
+        s.book_detail.selection_anchor = None;
     };
     let mut bar = row()
         .key("bd-selection")
@@ -3992,6 +4138,16 @@ pub mod fixture {
     }
 }
 
+#[cfg(test)]
+pub(super) fn chapter_actions_scene(s: &mut State) {
+    fixture::install(s, "en", fixture::model(fixture::Kind::Local, 2000));
+    s.book_detail.scroll_y = 2400.;
+    s.book_detail.chapter_menu = Some((
+        "/treasure-island/52".into(),
+        rune::PointerPress { x: 920., y: 410. },
+    ));
+}
+
 pub fn scene_local_menu(s: &mut State) {
     fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34));
     s.book_detail.menu = Some(BookMenu::Overflow);
@@ -4195,6 +4351,20 @@ mod tests {
     }
 
     #[test]
+    fn novel_updates_opt_in_changes_sidebar_and_book_together() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| fixture::install(s, "en", fixture::model(fixture::Kind::Local, 34)));
+        rt.frame(0.);
+        assert!(rt.find("nu.title").is_none() && rt.find("bd-nu").is_none());
+        for on in [true, false] {
+            rt.update(|s, _| super::super::settings::save(s, |p| p.show_novel_updates = on));
+            rt.frame(0.);
+            assert_eq!(rt.find("nu.title").is_some(), on);
+            assert_eq!(rt.find("bd-nu").is_some(), on);
+        }
+    }
+
+    #[test]
     fn delete_last_copy_copy_matches_each_case() {
         let i = grimoire_i18n::I18n::new("en");
         assert_eq!(
@@ -4224,6 +4394,64 @@ mod tests {
         let i = grimoire_i18n::I18n::new("en");
         assert_eq!(i.t("cloud.pausedTitle"), "Sync is paused");
         assert_eq!(i.t("cloud.deviceOffTitle"), "This device isn't syncing");
+    }
+
+    #[test]
+    fn shift_range_uses_display_order_and_previous_uses_reading_order() {
+        let mut s = State::default();
+        let mut m = fixture::model(fixture::Kind::Local, 2000);
+        let book = m.book.as_mut().unwrap();
+        book.chapter_sort_order = ChapterSort::NumberDesc;
+        book.chapters.as_mut().unwrap()[10].locked = true;
+        fixture::install(&mut s, "en", m);
+        select_chapter(&mut s, "/treasure-island/5", false);
+        select_chapter(&mut s, "/treasure-island/1500", true);
+        assert_eq!(s.book_detail.selected.len(), 1495);
+        assert!(!s.book_detail.selected.contains("/treasure-island/10"));
+        let urls = previous_urls(chapters(&s), "/treasure-island/11");
+        assert_eq!(urls.len(), 11);
+        assert_eq!(urls.last().unwrap(), "/treasure-island/11");
+        assert!(previous_urls(chapters(&s), "gone").is_empty());
+        s.book_detail.filter = Filter::Unread;
+        s.book_detail.selected.clear();
+        select_chapter(&mut s, "/treasure-island/16", false);
+        select_chapter(&mut s, "/treasure-island/14", true);
+        assert_eq!(s.book_detail.selected.len(), 3);
+    }
+
+    #[test]
+    fn scroll_reveals_sticky_title_and_back_to_top_and_row_actions() {
+        let mut rt = crate::desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| fixture::install(s, "en", fixture::model(fixture::Kind::Local, 2000)));
+        rt.frame(0.);
+        assert!(rt.find("bd-sticky-title").is_none() && rt.find("bd-top").is_none());
+        rt.update(|_, tx| tx.scroll_to_instant("bd-scroll", 0., 2400.));
+        for _ in 0..4 {
+            rt.frame(0.);
+        }
+        assert!(rt.find("bd-sticky-title").is_some() && rt.find("bd-top").is_some());
+        let key = rt
+            .elements()
+            .into_iter()
+            .find(|e| {
+                e.rect[1] > 200.
+                    && e.rect[1] < 560.
+                    && e.key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with("bd-ch-more-"))
+            })
+            .unwrap()
+            .key
+            .unwrap();
+        rt.click(&key);
+        assert!(rt.find("bd-previous-read").is_some() && rt.find("bd-previous-unread").is_some());
+        rt.click("bd-previous-unread");
+        assert!(rt.state.book_detail.chapter_menu.is_none());
+        rt.click("bd-top");
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.find("bd-top").is_none() && rt.find("bd-sticky-title").is_none());
     }
 
     #[test]

@@ -834,7 +834,6 @@
   "extSync.switch": "Repositori dan ekstensi yang didukung di komputer ini juga disinkronkan dengan akun. Ganti menyimpannya di komputer tanpa mengunggahnya.",
   "extSync.conflict": "Kunci penandatanganan atau alamat berbeda. Periksa repositori di bagian Repositori ekstensi.",
   "extSync.dismissed": "Saran yang ditolak",
-  "extSync.locked": "Saran muncul setelah Anda membuka kunci kategori tersembunyi.",
   "cloud.title": "Akun & sinkronisasi",
   "cloud.hint": "Masuk untuk menyinkronkan pustaka di semua perangkat",
   "cloud.sync": "Sinkronisasi",

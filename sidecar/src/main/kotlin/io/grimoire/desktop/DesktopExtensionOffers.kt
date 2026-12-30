@@ -31,12 +31,9 @@ internal class DesktopExtensionOffers(private val sync: DesktopExtensionSync) {
         val state = sql.syncState() ?: return null
         if (state.account != binding.session.accountId || state.scanDirty || state.fullResync ||
             state.cursor == null || !state.features.extensions) return null
-        val access = HiddenAccessState.from(
-            library.categories().any { it.isHidden },
-            library.hiddenShelfPin() != null || sql.query("SELECT 1 FROM sync_hidden_lock WHERE enabled=1") { true }.isNotEmpty(),
-            sync.model.state.value.hiddenShelvesUnlocked,
-        )
-        if (access.hideOffers) return null
+        // Desktop offers contain only repository and package metadata. Keep their
+        // consent scope independent of library visibility, including during review.
+        val access = HiddenAccessState.from(false, false, false)
         val local = manager.repositories().filter { it.trust.syncId() != null }
         val aliases = local.map { ReconcilerLocalRepo(it.trust.indexUrl, it.enabled, it.name, it.trust.publicKey.ifEmpty { null }) }
         val catalogs = local.filter { it.enabled && it.catalog != null }.groupBy { it.trust.syncId()!! }

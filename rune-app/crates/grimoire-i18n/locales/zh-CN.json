@@ -834,7 +834,6 @@
   "extSync.switch": "这台电脑上支持的仓库和扩展也会与账号同步。替换会将它们保留在这台电脑上，不会上传。",
   "extSync.conflict": "签名密钥或地址不一致。请在“扩展仓库”中检查此仓库。",
   "extSync.dismissed": "已忽略的建议",
-  "extSync.locked": "解锁隐藏分类后将显示建议。",
   "cloud.title": "账号与同步",
   "cloud.hint": "登录以在设备间同步书库",
   "cloud.sync": "同步",
@@ -1486,5 +1485,16 @@
   "settings.openSource": "开源",
   "settings.license": "许可证",
   "downloads.clearCompleted": "隐藏已完成项",
-  "bookLocker.deleteText": "从 Book Locker 移除文件后，已下载的副本仍保留在各自的设备上。"
+  "bookLocker.deleteText": "从 Book Locker 移除文件后，已下载的副本仍保留在各自的设备上。",
+  "hidden.incorrectPin": "PIN 码错误，请重试。",
+  "github.quota": "GitHub API 剩余请求次数",
+  "backup.skipped": "没有可备份的内容",
+  "detail.markPreviousUnread": "将之前章节标为未读",
+  "reader.findPosition": "第 {current} 个，共 {total} 个",
+  "settings.skipUnread": "跳过有未读章节的小说",
+  "settings.skipStarted": "跳过已开始阅读的小说",
+  "settings.updateCategories": "书库更新分类",
+  "settings.systemProxy": "使用系统代理",
+  "settings.timeout": "网络超时",
+  "settings.doh": "通过 HTTPS 查询 DNS（Cloudflare）"
 }

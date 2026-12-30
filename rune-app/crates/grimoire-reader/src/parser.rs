@@ -539,7 +539,8 @@ impl Builder<'_> {
 
     fn list(&mut self, el: ElementRef<'_>) -> Option<Block> {
         if self.depth >= MAX_DEPTH {
-            return None;
+            let text: String = el.text().collect();
+            return (!text.trim().is_empty()).then(|| Block::Paragraph(vec![Inline::Text(text)]));
         }
         self.depth += 1;
         let ordered = el.value().name() == "ol";
@@ -1176,7 +1177,11 @@ mod tests {
     fn nested_lists_and_raw_blocks_obey_the_parser_depth_policy() {
         let n = MAX_DEPTH + 4;
         let lists = format!("{}<li>text</li>{}<p>after</p>", "<ul>".repeat(n), "</ul>".repeat(n));
-        assert!(parse_chapter_html(&lists).plain_text().contains("after"));
+        let text = parse_chapter_html(&lists).plain_text();
+        assert!(text.contains("after") && text.contains("text"));
+        let nested = format!("{}inside{}<p>following</p>", "<ul><li>".repeat(n), "</li></ul>".repeat(n));
+        let text = parse_chapter_html(&nested).plain_text();
+        assert!(text.contains("inside") && text.contains("following"));
         let pre = format!("<pre>{}a<br>b<script>omitted</script>{}</pre>", "<span>".repeat(n), "</span>".repeat(n));
         let text = parse_chapter_html(&pre).plain_text();
         assert!(text.contains("a

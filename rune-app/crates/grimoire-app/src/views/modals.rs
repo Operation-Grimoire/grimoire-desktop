@@ -178,6 +178,7 @@ pub(crate) fn receive(s: &mut State) {
 }
 
 fn reset(s: &mut State) {
+    s.settings.cancel_download();
     s.modals.dialog = None;
     s.modals.pin = TextEdit::default();
     s.modals.confirmation = TextEdit::default();
@@ -273,6 +274,19 @@ pub(super) fn pin(s: &mut State, kind: Pin) {
     s.modals.dialog = Some(Dialog::Pin(kind));
 }
 
+#[cfg(test)]
+pub(super) fn incorrect_pin_scene(s: &mut State) {
+    super::library::grid_scene(s);
+    s.modals.pending_pin = Some((Pin::Unlock, s.startup.busy_seq, s.startup.failure_seq));
+    let mut snapshot = s.startup.clone();
+    snapshot.failure_seq += 1;
+    snapshot.last_failure = Some("Incorrect hidden categories PIN".into());
+    let m = Arc::make_mut(snapshot.state.as_mut().unwrap());
+    m.hidden_shelf_pin_configured = true;
+    m.hidden_shelves_unlocked = false;
+    s.receive(snapshot);
+}
+
 fn submit_pin(s: &mut State) {
     let Some(Dialog::Pin(kind)) = s.modals.dialog else {
         return;
@@ -315,10 +329,12 @@ fn submit_pin(s: &mut State) {
     s.background(
         async move { rpc.query::<()>(method, params).await },
         move |s, result| {
-            if result.is_err() && s.modals.dialog.is_none() {
+            if let Err(error) = result
+                && s.modals.dialog.is_none()
+            {
                 s.modals.pending_pin = None;
                 pin(s, kind);
-                s.modals.pin_error = Some(s.i18n.t("errors.actionFailed"));
+                s.modals.pin_error = Some(s.action_failure(&error));
             }
         },
     );

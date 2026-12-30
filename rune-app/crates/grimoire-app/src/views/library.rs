@@ -1738,7 +1738,9 @@ fn pin_dialog(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     let error = pin.error.clone().or_else(|| {
         if pin.submitted && !m.busy {
             m.error
-                .clone()
+                .as_deref()
+                .map(|message| s.action_failure(message))
+                .or_else(|| s.failure.clone())
                 .or_else(|| s.error.then(|| i.t("errors.actionFailed")))
         } else {
             None
@@ -2536,6 +2538,37 @@ mod tests {
         assert!(elements.len() < 800);
         assert!(rt.find("library-book-1:volume-0").is_none());
         assert!(rt.find("library-book-1:volume-750").is_some());
+    }
+
+    #[test]
+    fn library_pin_feedback_localizes_failures_without_exposing_diagnostics() {
+        let mut rt = desktop().headless_runtime((960., 720.), Env::new(true, 1.));
+        rt.update(|s, _| scene(s, true, 12));
+        rt.frame(0.);
+        rt.click("library-lock");
+        rt.update(|s, _| s.library.pin.first = TextEdit::new("1234").secure());
+        rt.click("library-confirm");
+        for (error, expected) in [
+            ("Incorrect hidden categories PIN", "hidden.incorrectPin"),
+            ("InternalException", "errors.actionFailed"),
+        ] {
+            rt.update(|s, _| {
+                let mut next = s.startup.clone();
+                Arc::make_mut(next.state.as_mut().unwrap()).error = Some(error.into());
+                s.receive(next);
+            });
+            rt.frame(0.);
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_ref() == Some(&rt.state.i18n.t(expected)))
+            );
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some(error))
+            );
+        }
     }
 
     #[test]
