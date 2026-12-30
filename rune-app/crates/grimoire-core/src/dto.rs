@@ -1388,6 +1388,9 @@ pub struct DesktopPreferences {
     pub auto_advance: bool,
     pub user_agent: String,
     pub doh: bool,
+    // Older builds always serialized a placeholder systemProxy=false. Only the
+    // new field represents user intent. Leave the old boolean absent on downgrade.
+    #[serde(rename = "sourceSystemProxy", skip_serializing_if = "Option::is_none")]
     pub system_proxy: Option<bool>,
     pub timeout_seconds: Option<i64>,
     pub completed_tours: Vec<String>,

@@ -7,6 +7,10 @@ import io.grimoire.api.network.SourceHttpNetworkInterceptors
 import io.grimoire.api.network.SourceHttpPlatform
 import io.grimoire.api.network.isSourceBrowserChallenge
 import io.grimoire.sessions.BrowserSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +21,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
+import okhttp3.internal.connection.RealCall
+import okio.ForwardingSource
+import okio.buffer
 import okhttp3.Route
 import java.io.IOException
 import java.net.Inet6Address
@@ -49,7 +57,6 @@ class DesktopHttpPlatform(
         val transport = SourceTransport(
             agent.ifBlank { DEFAULT_USER_AGENT }, settings.optBoolean("doh"),
             settings.optBoolean("systemProxy", true), settings.optInt("timeoutSeconds", 30).coerceIn(5, 120),
-            cookieJar, networkInterceptors,
         )
         network = transport
         return transport
@@ -82,13 +89,11 @@ class DesktopHttpPlatform(
         Interceptor { chain ->
             val hop = Hop()
             val request = chain.request().newBuilder().tag(Hop::class.java, hop).build()
-            // SourceNetwork retains its original client for the process lifetime.
-            // Use a new transport only for custom routing. Keep the same session
-            // interceptors and run the normal challenge handling on the result.
+            // OkHttp allows per-chain timeouts but DNS and proxy belong to the client.
             val transport = network
             val response = if (transport == null) chain.proceed(request)
             else if (transport.doh || !transport.systemProxy) {
-                transport.client.newCall(request).execute()
+                transport.routed(chain, request, routingInterceptor())
             } else {
                 chain.withConnectTimeout(transport.timeout, TimeUnit.SECONDS)
                     .withReadTimeout(transport.timeout, TimeUnit.SECONDS)
@@ -108,6 +113,8 @@ class DesktopHttpPlatform(
             throw BrowserCheckRequired(answered)
         },
     )
+
+    private fun routingInterceptor(): Interceptor = interceptors.last()
 
     /**
      * One line when a site still asks for a check although the browser handed over its session, to tell a session that
@@ -151,13 +158,17 @@ internal class SourceTransport(
     val doh: Boolean,
     val systemProxy: Boolean,
     val timeout: Int,
-    cookies: CookieJar,
-    interceptors: List<Interceptor>,
 ) {
-    val client: OkHttpClient by lazy {
-        configure(OkHttpClient.Builder()).cookieJar(cookies).apply {
-            interceptors.forEach(::addNetworkInterceptor)
+    private val resolver by lazy {
+        // Bootstrap by IP. DNS requests never use source cookies or headers.
+        val client = OkHttpClient.Builder().apply {
+            if (!systemProxy) proxy(Proxy.NO_PROXY)
+            callTimeout(timeout.toLong(), TimeUnit.SECONDS)
         }.build()
+        DnsOverHttps.Builder().client(client)
+            .url(checkNotNull("https://cloudflare-dns.com/dns-query".toHttpUrlOrNull()))
+            .bootstrapDnsHosts(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
+            .build()
     }
 
     fun configure(builder: OkHttpClient.Builder): OkHttpClient.Builder = builder.apply {
@@ -165,18 +176,72 @@ internal class SourceTransport(
         connectTimeout(timeout.toLong(), TimeUnit.SECONDS)
         readTimeout(timeout.toLong(), TimeUnit.SECONDS)
         writeTimeout(timeout.toLong(), TimeUnit.SECONDS)
-        if (doh) {
-            // Bootstrap by IP. DNS requests never use source cookies or headers.
-            val resolver = OkHttpClient.Builder().apply {
-                if (!systemProxy) proxy(Proxy.NO_PROXY)
-                callTimeout(timeout.toLong(), TimeUnit.SECONDS)
-            }.build()
-            dns(DnsOverHttps.Builder().client(resolver)
-                .url(checkNotNull("https://cloudflare-dns.com/dns-query".toHttpUrlOrNull()))
-                .bootstrapDnsHosts(InetAddress.getByName("1.1.1.1"), InetAddress.getByName("1.0.0.1"))
-                .build())
+        if (doh) dns(resolver)
+    }
+
+    /**
+     * extensions-core installs its client once and exposes only interceptor hooks. Derive from
+     * the calling source's client (OkHttp 4.12 RealCall), retaining its redirect policy, cookies,
+     * cache, TLS and downstream interceptors. Never replay the already-executed prefix.
+     */
+    fun routed(chain: Interceptor.Chain, request: okhttp3.Request, here: Interceptor): Response {
+        val outer = chain.call() as? RealCall ?: throw IOException("Unsupported source client")
+        if (outer.isCanceled()) throw IOException("Canceled")
+        val client = outer.client
+        val builder = configure(client.newBuilder())
+        val prefix = builder.interceptors().indexOfFirst { it === here }
+        if (prefix < 0) throw IOException("Missing source transport")
+        builder.interceptors().subList(0, prefix + 1).clear()
+        val limit = timeout * 1000L
+        val bound = client.callTimeoutMillis.takeIf { it > 0 }?.toLong()?.coerceAtMost(limit) ?: limit
+        val inner = builder.callTimeout(bound, TimeUnit.MILLISECONDS).build().newCall(request)
+        // Cancellation can arrive while waiting for headers or while a source reads the body.
+        // Keep the bridge only for the lifetime of the response, with a hard upper bound.
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(bound)
+        val monitor = CoroutineScope(Dispatchers.Default).launch {
+            while (!outer.isCanceled() && System.nanoTime() < deadline) delay(25)
+            inner.cancel()
+        }
+        var streaming = false
+        try {
+            val response = inner.execute()
+            val body = response.body ?: return response
+            val source = object : ForwardingSource(body.source()) {
+                override fun read(sink: okio.Buffer, byteCount: Long): Long {
+                    try {
+                        return super.read(sink, byteCount).also { if (it == -1L) monitor.cancel() }
+                    } catch (e: IOException) {
+                        monitor.cancel()
+                        throw e
+                    }
+                }
+
+                override fun close() {
+                    monitor.cancel()
+                    super.close()
+                }
+            }
+            val result = response.newBuilder()
+                .body(source.buffer().asResponseBody(body.contentType(), body.contentLength())).build()
+            streaming = true
+            return result
+        } finally {
+            if (!streaming) monitor.cancel()
         }
     }
+}
+
+/** Read the same versioned routing choices as Rune, before any source or scheduler starts. */
+internal fun initialNetwork(data: java.nio.file.Path): org.json.JSONObject? {
+    val path = data.resolve("desktop-preferences.json")
+    if (!java.nio.file.Files.isRegularFile(path)) return null
+    val prefs = runCatching { org.json.JSONObject(java.nio.file.Files.readString(path)) }.getOrNull() ?: return null
+    val agent = prefs.optString("userAgent").trim().takeIf { s -> s.length <= 512 && s.all { it.code in 32..126 } }
+    return org.json.JSONObject()
+        .put("userAgent", agent.orEmpty())
+        .put("doh", prefs.optBoolean("doh"))
+        .put("systemProxy", prefs.optBoolean("sourceSystemProxy", true))
+        .put("timeoutSeconds", prefs.optInt("timeoutSeconds", 30))
 }
 
 private const val MAX_LOGGED_NAMES = 20

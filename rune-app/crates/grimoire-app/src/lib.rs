@@ -171,6 +171,9 @@ impl State {
     fn action_failure(&self, message: &str) -> String {
         self.i18n.t(match message {
             "Incorrect hidden categories PIN" => "hidden.incorrectPin",
+            "The hidden categories PIN changed on another device. Enter the new PIN" => {
+                "hidden.pinChangedElsewhere"
+            }
             _ => "errors.actionFailed",
         })
     }
@@ -540,6 +543,7 @@ impl State {
             if let Some(engine) = &self.engine {
                 if let Ok(rpc) = engine.manager.rpc() {
                     let _ = rpc.notify("windowClosing");
+                    let _ = rpc.notify("windowHidden");
                 }
                 engine.handle.hide();
                 return rune::CloseResponse::Defer;

@@ -1547,5 +1547,6 @@
   "share.copyText": "Metni kopyala",
   "tray.quit": "Çıkış",
   "backup.keepFiles": "İçe aktarılan dosyalar yedeğe dahil değildir. Okuma ilerlemesini kurtarmak için özgün dosyaları saklayıp geri yüklemeden önce içe aktarın.",
-  "backup.createdCounts": "Geri yüklenebilir: {books}. Özgün dosya gerekli: {imports}."
+  "backup.createdCounts": "Geri yüklenebilir: {books}. Özgün dosya gerekli: {imports}.",
+  "hidden.pinChangedElsewhere": "PIN başka bir cihazda değiştirildi. Yeni PIN’i girin."
 }

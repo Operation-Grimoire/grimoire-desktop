@@ -132,6 +132,10 @@ class DesktopBookImportTest {
             <img src="https://example.org/image"/>""")
         assertEquals("<div><em>A &amp; B</em></div>", page.epubMarkup())
         assertEquals("<p>Different</p>", page.copy(text = "Different").epubMarkup())
+        for (tag in listOf("em", "h2", "strong")) {
+            val fragment = "<$tag><br/>Title</$tag>"
+            assertEquals("<div>$fragment</div>", PageContent.Text("Title", fragment).epubMarkup())
+        }
     }
 
     @Test

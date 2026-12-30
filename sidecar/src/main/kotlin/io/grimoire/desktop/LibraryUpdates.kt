@@ -59,6 +59,19 @@ data class LibraryUpdateSettings(
     val skipStarted: Boolean = false,
     val updateCategories: Set<Long> = emptySet(),
 ) {
+    /** Hidden categories are dormant until revealed again. Deleted ones can never match. */
+    fun visibleScope(categories: List<DesktopCategory>): LibraryUpdateSettings {
+        val visible = categories.filterNot { it.isHidden }.mapTo(HashSet()) { it.id }
+        visible.add(UNCATEGORIZED_ID)
+        return copy(updateCategories = updateCategories.intersect(visible))
+    }
+
+    fun editScope(categories: List<DesktopCategory>, selected: Set<Long>): LibraryUpdateSettings {
+        val hidden = categories.filter { it.isHidden }.mapTo(HashSet()) { it.id }
+        val retained = updateCategories.intersect(hidden)
+        return copy(updateCategories = retained + copy(updateCategories = selected).visibleScope(categories).updateCategories)
+    }
+
     fun includes(book: SavedBook, explicitCategory: Long?): Boolean {
         val id = book.categoryId ?: UNCATEGORIZED_ID
         if (explicitCategory != null && id != explicitCategory) return false

@@ -2560,6 +2560,10 @@ mod tests {
         rt.click("library-confirm");
         for (error, expected) in [
             ("Incorrect hidden categories PIN", "hidden.incorrectPin"),
+            (
+                "The hidden categories PIN changed on another device. Enter the new PIN",
+                "hidden.pinChangedElsewhere",
+            ),
             ("InternalException", "errors.actionFailed"),
         ] {
             rt.update(|s, _| {

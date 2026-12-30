@@ -1502,5 +1502,6 @@
   "share.copyText": "텍스트 복사",
   "tray.quit": "종료",
   "backup.keepFiles": "가져온 파일은 백업되지 않습니다. 읽기 진행 상황을 복구하려면 원본을 보관하고 복원 전에 가져오세요.",
-  "backup.createdCounts": "복원 가능: {books}권. 원본 파일 필요: {imports}권."
+  "backup.createdCounts": "복원 가능: {books}권. 원본 파일 필요: {imports}권.",
+  "hidden.pinChangedElsewhere": "다른 기기에서 PIN이 변경되었습니다. 새 PIN을 입력하세요."
 }

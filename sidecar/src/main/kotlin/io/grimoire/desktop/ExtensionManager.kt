@@ -54,12 +54,19 @@ class HttpArtifactFetcher(
     github: okhttp3.Interceptor? = null,
     builder: OkHttpClient.Builder = OkHttpClient.Builder(),
 ) : ArtifactFetcher {
-    private val client = builder
+    private val base = builder
         .apply { if (github != null) addNetworkInterceptor(github) }
         .followRedirects(false)
         .followSslRedirects(false)
         .callTimeout(2, TimeUnit.MINUTES)
         .build()
+
+    @Volatile private var client = base
+    internal fun configure(settings: SourceTransport) {
+        client = settings.configure(base.newBuilder()).addInterceptor { chain ->
+            chain.proceed(chain.request().newBuilder().header("User-Agent", settings.agent).build())
+        }.build()
+    }
 
     override fun fetch(url: String, limit: Long): ByteArray = fetch(url, limit) {}
 

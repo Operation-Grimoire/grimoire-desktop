@@ -1569,5 +1569,6 @@
   "share.copyText": "Copiar texto",
   "tray.quit": "Salir",
   "backup.keepFiles": "La copia no incluye los archivos importados. Conserva los originales e impórtalos antes de restaurar para recuperar el progreso.",
-  "backup.createdCounts": "Listos para restaurar: {books}. Requieren archivos originales: {imports}."
+  "backup.createdCounts": "Listos para restaurar: {books}. Requieren archivos originales: {imports}.",
+  "hidden.pinChangedElsewhere": "El PIN cambió en otro dispositivo. Introduce el nuevo PIN."
 }

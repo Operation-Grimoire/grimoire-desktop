@@ -1502,5 +1502,6 @@
   "share.copyText": "Salin teks",
   "tray.quit": "Keluar",
   "backup.keepFiles": "Cadangan tidak mencakup berkas impor. Simpan dan impor berkas asli sebelum pemulihan untuk memulihkan progres membaca.",
-  "backup.createdCounts": "Siap dipulihkan: {books}. Perlu berkas asli: {imports}."
+  "backup.createdCounts": "Siap dipulihkan: {books}. Perlu berkas asli: {imports}.",
+  "hidden.pinChangedElsewhere": "PIN diubah di perangkat lain. Masukkan PIN baru."
 }

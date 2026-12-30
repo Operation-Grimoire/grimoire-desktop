@@ -1547,5 +1547,6 @@
   "share.copyText": "Text kopieren",
   "tray.quit": "Beenden",
   "backup.keepFiles": "Importierte Dateien fehlen in der Sicherung. Bewahre die Originale auf und importiere sie vor der Wiederherstellung, um den Lesefortschritt zu erhalten.",
-  "backup.createdCounts": "Wiederherstellbar: {books}. Originaldateien erforderlich: {imports}."
+  "backup.createdCounts": "Wiederherstellbar: {books}. Originaldateien erforderlich: {imports}.",
+  "hidden.pinChangedElsewhere": "Die PIN wurde auf einem anderen Gerät geändert. Gib die neue PIN ein."
 }

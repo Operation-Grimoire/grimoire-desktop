@@ -1502,5 +1502,6 @@
   "share.copyText": "คัดลอกข้อความ",
   "tray.quit": "ออก",
   "backup.keepFiles": "ข้อมูลสำรองไม่รวมไฟล์ที่นำเข้า เก็บไฟล์ต้นฉบับและนำเข้าก่อนกู้คืนเพื่อเรียกคืนความคืบหน้าการอ่าน",
-  "backup.createdCounts": "พร้อมกู้คืน {books} เล่ม ต้องใช้ไฟล์ต้นฉบับ {imports} เล่ม"
+  "backup.createdCounts": "พร้อมกู้คืน {books} เล่ม ต้องใช้ไฟล์ต้นฉบับ {imports} เล่ม",
+  "hidden.pinChangedElsewhere": "มีการเปลี่ยน PIN บนอุปกรณ์อื่น โปรดป้อน PIN ใหม่"
 }

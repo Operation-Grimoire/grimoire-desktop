@@ -1727,5 +1727,6 @@
   "share.copyText": "نسخ النص",
   "tray.quit": "إنهاء",
   "backup.keepFiles": "لا تشمل النسخ الاحتياطية الملفات المستوردة. احتفظ بالأصول واستوردها قبل الاستعادة لاسترجاع تقدم القراءة.",
-  "backup.createdCounts": "جاهزة للاستعادة: {books}. تحتاج إلى الملفات الأصلية: {imports}."
+  "backup.createdCounts": "جاهزة للاستعادة: {books}. تحتاج إلى الملفات الأصلية: {imports}.",
+  "hidden.pinChangedElsewhere": "تم تغيير رمز PIN على جهاز آخر. أدخل الرمز الجديد."
 }

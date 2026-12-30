@@ -43,6 +43,20 @@ class LibraryUpdateTest {
     }
 
     @Test
+    fun hiddenAndDeletedSelectionsDoNotSilentlyExcludeEveryBook() {
+        val scope = LibraryUpdateSettings(updateCategories = setOf(7L, 9L))
+        val categories = listOf(DesktopCategory(7, "Shelf", isHidden = true), DesktopCategory(8, "Other"))
+        val visible = scope.visibleScope(categories)
+        assertTrue(visible.updateCategories.isEmpty())
+        assertTrue(visible.includes(SavedBook(key, novel(), chapters(2), categoryId = 8), null))
+        val edited = scope.editScope(categories, setOf(8, 9))
+        assertEquals(setOf(7L, 8L), edited.updateCategories)
+        assertEquals(setOf(8L), edited.visibleScope(categories).updateCategories)
+        assertEquals(setOf(7L), edited.editScope(categories, emptySet()).updateCategories)
+        assertTrue(scope.visibleScope(emptyList()).updateCategories.isEmpty())
+    }
+
+    @Test
     fun planDetectsNewAndUnlockedChapters() {
         val plan = planChapterRefresh(chapters(3, lockedFrom = 3), chapters(5))
         val found = (plan as ChapterRefreshPlan.Apply).found

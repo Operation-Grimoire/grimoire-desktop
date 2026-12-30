@@ -1502,5 +1502,6 @@
   "share.copyText": "Sao chép văn bản",
   "tray.quit": "Thoát",
   "backup.keepFiles": "Bản sao lưu không chứa tệp đã nhập. Hãy giữ và nhập tệp gốc trước khi khôi phục để lấy lại tiến độ đọc.",
-  "backup.createdCounts": "Có thể khôi phục: {books}. Cần tệp gốc: {imports}."
+  "backup.createdCounts": "Có thể khôi phục: {books}. Cần tệp gốc: {imports}.",
+  "hidden.pinChangedElsewhere": "Mã PIN đã được đổi trên thiết bị khác. Hãy nhập mã PIN mới."
 }

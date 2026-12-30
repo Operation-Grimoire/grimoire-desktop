@@ -282,6 +282,8 @@ internal class DesktopSync(
     /** How many times sync has found nobody signed in and settled down to wait. */
     internal val signedOutPasses: StateFlow<Long> get() = scheduler.signedOutPasses
 
+    fun relockAccount() = model.accountChanged()
+
     /**
      * Signs out on this computer. The library stays, and stays known as this account's, so that another
      * account's sign-in asks before it takes it. What was not sent yet is sent if the same account
@@ -289,8 +291,6 @@ internal class DesktopSync(
      *
      * With [unregisterBestEffort] the account forgets this computer, if the service can be reached.
      */
-    fun relockAccount() = model.accountChanged()
-
     suspend fun signOutCleanup(unregisterBestEffort: Boolean = true) = scheduler.paused {
         relockAccount()
         books.reset()

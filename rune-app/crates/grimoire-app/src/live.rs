@@ -389,6 +389,7 @@ async fn smoke(dir: &Path) {
     })
     .await;
     rpc.notify("windowClosing").unwrap();
+    rpc.notify("windowHidden").unwrap();
     manager.shutdown();
     assert_reaped(pid);
     assert!(

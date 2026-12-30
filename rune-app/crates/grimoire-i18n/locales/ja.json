@@ -1502,5 +1502,6 @@
   "share.copyText": "テキストをコピー",
   "tray.quit": "終了",
   "backup.keepFiles": "取り込んだファイルはバックアップされません。読書の進捗を復元するには、元のファイルを保管し、復元前に取り込んでください。",
-  "backup.createdCounts": "復元可能：{books}冊。元のファイルが必要：{imports}冊。"
+  "backup.createdCounts": "復元可能：{books}冊。元のファイルが必要：{imports}冊。",
+  "hidden.pinChangedElsewhere": "別のデバイスで PIN が変更されました。新しい PIN を入力してください。"
 }

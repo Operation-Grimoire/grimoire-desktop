@@ -886,6 +886,7 @@ private fun List<PageContent>.withEpubFormatting(body: Element): List<PageConten
             if (tag in setOf("script", "style", "noscript")) return FilterResult.SKIP_ENTIRELY
             if (node.isBlock || tag == "img" || tag == "image") flush()
             if (tag == "br") {
+                if (rich.isEmpty()) tags.forEach(::open)
                 plain.append('\n')
                 rich.append("<br/>")
                 styled = true

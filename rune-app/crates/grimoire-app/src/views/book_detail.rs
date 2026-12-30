@@ -3108,7 +3108,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
                         .and_then(|m| m.book.as_ref())
                         .and_then(|b| b.resume_chapter_url.clone());
                     if let Some(url) = url {
-                        locate(s, tx, url);
+                        locate(s, tx, url, None);
                     }
                 },
             ),
@@ -3251,7 +3251,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
             move |s: &mut State, tx: &mut Tx| {
                 s.book_detail.filter = Filter::All;
                 s.book_detail.query = TextEdit::default();
-                locate(s, tx, url.clone());
+                locate(s, tx, url.clone(), None);
             },
         ));
     }
@@ -3266,7 +3266,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
         .build(&theme.kit, layer)
 }
 
-fn locate(s: &mut State, tx: &mut Tx, url: String) {
+fn locate(s: &mut State, tx: &mut Tx, url: String, number: Option<String>) {
     let visible = s
         .startup
         .state
@@ -3282,7 +3282,12 @@ fn locate(s: &mut State, tx: &mut Tx, url: String) {
     ui.jump_open = !visible;
     if !visible {
         ui.filtered_jump = Some(url);
-        ui.jump_error = Some(s.i18n.t("detail.clearFilterToLocate"));
+        ui.jump_error = Some(match number {
+            Some(number) => s
+                .i18n
+                .t_args("detail.chapterHidden", &[("number", &number)]),
+            None => s.i18n.t("detail.clearFilterToLocate"),
+        });
         return;
     }
     ui.jump_error = None;
@@ -3308,7 +3313,9 @@ fn jump_to_number(s: &mut State, tx: &mut Tx) {
                     .flatten()
             })
     {
-        locate(s, tx, ch.url.clone());
+        let url = ch.url.clone();
+        let number = text.to_owned();
+        locate(s, tx, url, Some(number));
     } else {
         s.book_detail.jump_error =
             Some(s.i18n.t_args("detail.chapterNotFound", &[("number", text)]));
@@ -4154,10 +4161,14 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
                     }
                     choices = choices.child(
                         ActionButton::Secondary
-                            .build(c, i.t(label), move |s: &mut State| {
-                                s.book_detail.share[index] = !selected;
-                                s.book_detail.share_notice = None;
-                            })
+                            .build(
+                                c,
+                                super::selection_label(i.t(label), selected),
+                                move |s: &mut State| {
+                                    s.book_detail.share[index] = !selected;
+                                    s.book_detail.share_notice = None;
+                                },
+                            )
                             .key(label)
                             .a11y_selected(selected)
                             .fill(if selected {
@@ -4640,9 +4651,13 @@ mod tests {
             s.book_detail.query = TextEdit::new("no match");
             s.book_detail.jump = TextEdit::new("40");
             jump_to_number(s, tx);
+            assert_eq!(
+                s.book_detail.jump_error,
+                Some(s.i18n.t_args("detail.chapterHidden", &[("number", "40")]))
+            );
             let url = s.book_detail.filtered_jump.clone().unwrap();
             s.book_detail.query = TextEdit::default();
-            locate(s, tx, url.clone());
+            locate(s, tx, url.clone(), None);
             assert_eq!(s.book_detail.highlight, Some(url));
             assert!(!s.book_detail.jump_open);
         });

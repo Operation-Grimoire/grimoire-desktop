@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn complete_translations() {
         let en = catalog("en");
-        assert_eq!(en.len(), 1414);
+        assert_eq!(en.len(), 1415);
         assert!(en.contains_key("migrate.searchAgain"));
         assert_eq!(LOCALES.len(), 19);
         for &tag in LOCALES {

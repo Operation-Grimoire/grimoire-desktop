@@ -1502,5 +1502,6 @@
   "share.copyText": "复制文本",
   "tray.quit": "退出",
   "backup.keepFiles": "备份不包含导入的文件。请保留原文件并在还原前导入，以恢复阅读进度。",
-  "backup.createdCounts": "可直接还原：{books} 本。需要原文件：{imports} 本。"
+  "backup.createdCounts": "可直接还原：{books} 本。需要原文件：{imports} 本。",
+  "hidden.pinChangedElsewhere": "PIN 码已在其他设备上更改。请输入新的 PIN 码。"
 }

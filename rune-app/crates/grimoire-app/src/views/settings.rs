@@ -1735,7 +1735,7 @@ fn library(r: &mut Rows, m: &ReaderState) {
     let mut categories = row().w_full().flex_wrap().gap(6.).child(choice(
         r.c,
         "updates-all",
-        r.i.t("common.all"),
+        super::selection_label(r.i.t("common.all"), l.update_categories.is_empty()),
         l.update_categories.is_empty(),
         |s| update(s, |l| l.update_categories.clear()),
     ));
@@ -1748,7 +1748,7 @@ fn library(r: &mut Rows, m: &ReaderState) {
         categories = categories.child(choice(
             r.c,
             &format!("updates-category-{id}"),
-            name,
+            super::selection_label(name, l.update_categories.contains(&id)),
             l.update_categories.contains(&id),
             move |s| {
                 update(s, |l| {
@@ -2924,6 +2924,20 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn legacy_proxy_placeholder_is_ignored_and_unset_values_stay_downgrade_safe() {
+        let mut p =
+            DesktopPreferences::decode(br#"{"systemProxy":false,"language":"ar"}"#).unwrap();
+        assert_eq!(network_options(&p)["systemProxy"], true);
+        let encoded: serde_json::Value = serde_json::from_slice(&p.encode().unwrap()).unwrap();
+        assert_eq!(encoded["language"], "ar");
+        assert!(encoded.get("systemProxy").is_none());
+        assert!(encoded.get("sourceSystemProxy").is_none());
+        p.system_proxy = Some(false);
+        let restored = DesktopPreferences::decode(&p.encode().unwrap()).unwrap();
+        assert_eq!(network_options(&restored)["systemProxy"], false);
     }
 
     #[test]

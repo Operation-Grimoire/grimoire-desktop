@@ -2775,7 +2775,7 @@ class ReaderModel(
         // Novels that asked for new chapters to be downloaded, drained after the refresh like Android.
         val autoDownloads = java.util.concurrent.ConcurrentHashMap<NovelKey, List<String>>()
         try {
-            val settings = state.value.libraryUpdateSettings
+            val settings = state.value.libraryUpdateSettings.visibleScope(library.categories())
             // Chosen novels may be outside the library (restored reading history).
             val hidden = library.hiddenBookKeys()
             // Only an explicitly selected, unlocked hidden category participates in a refresh.
@@ -3515,6 +3515,9 @@ class ReaderModel(
     fun deleteCategory(id: Long) = operate {
         check(clientState().categories.any { it.id == id }) { "Category not found" }
         library.deleteCategory(id)
+        if (id in state.value.libraryUpdateSettings.updateCategories) {
+            changeLibraryUpdateSettings { it.copy(updateCategories = it.updateCategories - id) }
+        }
         val activeBook = state.value.book?.let { library.book(it.key) }
         publishCategories { it.copy(library = library.saved(), book = activeBook ?: it.book) }
     }

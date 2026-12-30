@@ -424,7 +424,20 @@ fn integrated_gallery() {
                     "{name}"
                 );
             }
+            "polish-tray-ar" => assert!(nodes.iter().any(|n| n["key"] == "updates-all"
+                && n["label"].as_str().is_some_and(|s| s.starts_with('✓')))),
             "polish-card-ar" | "polish-card-de" => {
+                for key in [
+                    "share.synopsis",
+                    "share.yourRating",
+                    "share.readingProgress",
+                ] {
+                    assert!(
+                        nodes.iter().any(|n| n["key"] == key
+                            && n["label"].as_str().is_some_and(|s| s.starts_with('✓'))),
+                        "{name} {key}"
+                    );
+                }
                 for key in [
                     "bd-share-card",
                     "share.readingProgress",

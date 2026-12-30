@@ -180,7 +180,14 @@ internal fun runDaemon(
         runCatching { activeLibrary.sweepOriginals() }.onFailure { stderr.println("Sweeping imported book files failed (${it.javaClass.simpleName})") }
         runCatching { activeLibrary.sweepSourceOriginals() }.onFailure { stderr.println("Sweeping kept source files failed (${it.javaClass.simpleName})") }
         val verification = ShelfVerification(data.resolve("biometric"), activeLibrary::hiddenShelfPin)
-        val extensions = ExtensionManager(activeLibrary, hostApi, HttpArtifactFetcher(networkEnabled, github), listOf(OFFICIAL_REPOSITORY))
+        val fetcher = HttpArtifactFetcher(networkEnabled, github)
+        fun configureNetwork(params: JSONObject) {
+            val transport = platform.configure(params)
+            activeCoverProxy.configure(transport)
+            fetcher.configure(transport)
+        }
+        initialNetwork(data)?.let(::configureNetwork)
+        val extensions = ExtensionManager(activeLibrary, hostApi, fetcher, listOf(OFFICIAL_REPOSITORY))
         val activeModel = desktopReaderModel(
             activeLibrary, hostApi, networkEnabled, extensions, startScheduler = true,
             cacheImages = activeCoverProxy::cacheChapterImages, cachedImage = activeCoverProxy::cachedEpubImage,
@@ -521,7 +528,7 @@ internal fun runDaemon(
             }
             respond {
                 if (method == "setNetworkSettings") {
-                    activeCoverProxy.configure(platform.configure(params))
+                    configureNetwork(params)
                 } else if (!dispatchSourceSession(method, params, activeModel, platform) && !dispatchNovelUpdates(method, params, activeModel)) {
                     dispatchMethod(method, params, activeModel, activePositionFlushes, activeCoverProxy, activeLibrary)
                 }
@@ -754,7 +761,9 @@ private fun dispatchMethod(
                 skipCompleted = params.optBoolean("skipCompleted", current.skipCompleted),
                 skipUnread = params.optBoolean("skipUnread", current.skipUnread),
                 skipStarted = params.optBoolean("skipStarted", current.skipStarted),
-                updateCategories = if (params.has("updateCategories")) params.categoryFilter() else current.updateCategories,
+                updateCategories = if (params.has("updateCategories")) {
+                    current.editScope(model.state.value.categories, params.categoryFilter()).updateCategories
+                } else current.updateCategories,
                 // An explicit null clears the time; a patch without it keeps it.
                 preferredMinutes = if (params.has("preferredMinutes")) params.optionalInt("preferredMinutes") else current.preferredMinutes,
             )
@@ -1376,9 +1385,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
         .put("skipCompleted", libraryUpdateSettings.skipCompleted)
         .put("skipUnread", libraryUpdateSettings.skipUnread)
         .put("skipStarted", libraryUpdateSettings.skipStarted)
-        .put("updateCategories", JSONArray(libraryUpdateSettings.updateCategories.filter { id ->
-            id == UNCATEGORIZED_ID || categories.any { it.id == id && !it.isHidden }
-        }))
+        .put("updateCategories", JSONArray(libraryUpdateSettings.visibleScope(categories).updateCategories))
         .put("preferredMinutes", libraryUpdateSettings.preferredMinutes ?: JSONObject.NULL)
         .put("nextAt", nextLibraryUpdateAt(libraryUpdateSettings, lastLibraryUpdateRun) ?: JSONObject.NULL))
     .put("autoBackup", JSONObject()

@@ -393,3 +393,11 @@ pub fn slot(s: &State, model: &ReaderState, theme: &Theme) -> El {
         Route::Reader { .. } => unreachable!("the immersive reader owns the whole window"),
     }
 }
+
+fn selection_label(label: String, selected: bool) -> String {
+    if selected {
+        format!("✓ {label}")
+    } else {
+        label
+    }
+}

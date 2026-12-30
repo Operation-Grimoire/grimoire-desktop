@@ -78,13 +78,60 @@ class SourceCookiesTest {
             server.enqueue(MockResponse().setBody("OK"))
             assertEquals("OK", get(existing))
             assertEquals("TestReader/1", server.takeRequest().getHeader("User-Agent"))
-            assertEquals(java.net.Proxy.NO_PROXY, transport.client.proxy)
-            assertEquals(7000, transport.client.readTimeoutMillis)
+            val configured = transport.configure(OkHttpClient.Builder()).build()
+            assertEquals(java.net.Proxy.NO_PROXY, configured.proxy)
+            assertEquals(7000, configured.readTimeoutMillis)
             val secure = platform.configure(settings.put("doh", true))
-            assertTrue(secure.client.dns is okhttp3.dnsoverhttps.DnsOverHttps)
+            assertTrue(secure.configure(OkHttpClient.Builder()).build().dns is okhttp3.dnsoverhttps.DnsOverHttps)
             assertTrue(runCatching { platform.configure(settings.put("userAgent", "a\nb")) }.isFailure)
             assertEquals("TestReader/1", platform.userAgent)
         } finally {
+            store.close()
+        }
+    }
+
+    @Test
+    fun savedNetworkIsAvailableBeforeTheFirstRequestAndIgnoresTheOldPlaceholder() {
+        val prefs = file.resolveSibling("desktop-preferences.json")
+        Files.writeString(prefs, """{"systemProxy":false}""")
+        assertTrue(initialNetwork(file.parent)!!.getBoolean("systemProxy"))
+        Files.writeString(prefs, """{"sourceSystemProxy":false,"userAgent":"Startup","timeoutSeconds":9,"doh":true}""")
+        val settings = initialNetwork(file.parent)!!
+        assertFalse(settings.getBoolean("systemProxy"))
+        assertTrue(settings.getBoolean("doh"))
+        assertEquals(9, settings.getInt("timeoutSeconds"))
+        assertEquals("Startup", settings.getString("userAgent"))
+    }
+
+    @Test
+    fun customRoutesKeepSourceInterceptorsRedirectPolicyAndCancellation() {
+        val store = openStore()
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val platform = DesktopHttpPlatform(AtomicBoolean(true), store)
+            val source = client(platform).newBuilder().followRedirects(false)
+                .addInterceptor { chain ->
+                    chain.proceed(chain.request().newBuilder().addHeader("Source", "yes").build())
+                }
+                .addNetworkInterceptor { chain ->
+                    chain.proceed(chain.request().newBuilder().addHeader("Hop", "yes").build())
+                }.build()
+            platform.configure(JSONObject().put("systemProxy", false).put("timeoutSeconds", 20))
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/next"))
+            source.newCall(Request.Builder().url(url("/")).build()).execute().use { assertEquals(302, it.code) }
+            val sent = server.takeRequest(5, TimeUnit.SECONDS)!!
+            assertEquals(listOf("yes"), sent.headers.values("Source"))
+            assertEquals(listOf("yes"), sent.headers.values("Hop"))
+            server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+            val call = source.newCall(Request.Builder().url(url("/wait")).build())
+            val result = executor.submit<Boolean> {
+                try { call.execute().close(); false } catch (_: IOException) { true }
+            }
+            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            call.cancel()
+            assertTrue(result.get(5, TimeUnit.SECONDS))
+        } finally {
+            executor.shutdownNow()
             store.close()
         }
     }

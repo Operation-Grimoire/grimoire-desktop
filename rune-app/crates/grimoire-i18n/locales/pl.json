@@ -1637,5 +1637,6 @@
   "share.copyText": "Kopiuj tekst",
   "tray.quit": "Zakończ",
   "backup.keepFiles": "Kopia nie zawiera importowanych plików. Zachowaj oryginały i zaimportuj je przed przywróceniem, aby odzyskać postęp czytania.",
-  "backup.createdCounts": "Gotowe do przywrócenia: {books}. Wymagają oryginałów: {imports}."
+  "backup.createdCounts": "Gotowe do przywrócenia: {books}. Wymagają oryginałów: {imports}.",
+  "hidden.pinChangedElsewhere": "PIN zmieniono na innym urządzeniu. Wprowadź nowy PIN."
 }
