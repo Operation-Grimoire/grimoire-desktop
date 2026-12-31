@@ -765,6 +765,8 @@
   "library.removed": "ライブラリから削除しました",
   "library.deleteCategoryTitle": "「{name}」を削除しますか？",
   "library.deleteCategoryMessage": "このカテゴリの本はライブラリの「未分類」に残ります。",
+  "library.deleteHiddenCategoryMessage": "このカテゴリは非表示です。削除すると、このパソコンと同期しているデバイスで、カテゴリ内の本がライブラリに表示されるようになります。",
+  "library.deleteHiddenCategoryMessageLocal": "このカテゴリは非表示です。削除すると、カテゴリ内の本がライブラリに表示されるようになります。",
   "library.bulkRemoveTitle": {
     "other": "小説{count}作品をライブラリから削除しますか？"
   },
@@ -989,7 +991,7 @@
   "reader.tabBehavior": "動作",
   "cloud.deviceLimit": "デバイス数の上限に達しました",
   "cloud.deviceLimitBody": "プランの同期デバイス数の上限に達しています。アカウントを管理で古いデバイスを削除するかプランをアップグレードしてから、今すぐ同期をタップしてください。",
-  "bookLocker.automatic": "本を自動で保存",
+  "bookLocker.automatic": "ソースの本を自動で保存",
   "bookLocker.choose": "本ごとに選択",
   "bookLocker.newOnly": "新規ダウンロードのみ",
   "bookLocker.epub": "EPUBをダウンロード",

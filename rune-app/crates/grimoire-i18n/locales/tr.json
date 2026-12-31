@@ -945,7 +945,7 @@
   "cloud.introBenefitLocker": "EPUB ve TXT kitaplarını Book Locker’ınızda saklayın",
   "cloud.introNotNow": "Şimdi değil",
   "cloud.introFindLater": "İstediğin zaman {settings} › {account} bölümünde bulabilirsin",
-  "bookLocker.automatic": "Kitapları otomatik kaydet",
+  "bookLocker.automatic": "Kaynaklardaki kitapları otomatik kaydet",
   "bookLocker.choose": "Her kitap için ayrı seç",
   "bookLocker.newOnly": "Yalnızca yeni indirmeler",
   "bookLocker.epub": "EPUB indir",
@@ -1217,6 +1217,8 @@
   "library.removed": "Kitaplıktan kaldırıldı",
   "library.deleteCategoryTitle": "“{name}” silinsin mi?",
   "library.deleteCategoryMessage": "Bu kategorideki kitaplar kitaplığınızda Kategorisiz altında kalır.",
+  "library.deleteHiddenCategoryMessage": "Bu kategori gizli. Silerseniz kitapları bu bilgisayarda ve eşitlenen cihazlarınızda kitaplığınızda görünür olur.",
+  "library.deleteHiddenCategoryMessageLocal": "Bu kategori gizli. Silerseniz kitapları kitaplığınızda görünür olur.",
   "library.bulkRemoveTitle": {
     "one": "{count} roman kitaplıktan kaldırılsın mı?",
     "other": "{count} roman kitaplıktan kaldırılsın mı?"

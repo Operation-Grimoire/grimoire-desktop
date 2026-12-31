@@ -156,7 +156,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     )
                     .child(
                         ActionButton::Ghost.build(c, i.t("common.cancel"), |s: &mut State| {
-                            s.send(Command::DismissBrowserChallenge)
+                            s.send(Command::DismissBrowserChallenge);
+                            // The error that came with the challenge goes with it.
+                            s.send(Command::ClearError);
                         }),
                     ),
             );
@@ -200,12 +202,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ),
                 );
             }
-            return modals::overlay(
-                s,
-                model,
-                &theme,
-                body.child(reader::view(s, cx).grow(1.).flex_basis(0.).min_h(0.)),
+            // The reader keeps the book's own direction (it sets right to left itself), whatever the window's is.
+            let reader = body.child(
+                reader::view(s, cx)
+                    .dir(rune::Direction::Ltr)
+                    .grow(1.)
+                    .flex_basis(0.)
+                    .min_h(0.),
             );
+            // Like every other view, below the titlebar, so that nothing pressable lies under the window's own
+            // buttons (or the traffic lights) and the window can be dragged. Full screen has neither.
+            let framed = if cx.is_full_screen() {
+                reader
+            } else {
+                window(c, i, insets, reader)
+            };
+            return modals::overlay(s, model, &theme, framed);
         }
         let shell = AppShell {
             show_novel_updates: s.settings.prefs.show_novel_updates,

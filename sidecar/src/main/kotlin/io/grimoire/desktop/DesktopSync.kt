@@ -53,6 +53,7 @@ internal class DesktopSync(
         session = { accounts.session.value },
         unlocked = { model.state.value.hiddenShelvesUnlocked },
         changed = { scheduler.nudged() },
+        uploadAsked = { scheduler.uploadAsked() },
         published = { withContext(Dispatchers.IO) { model.publishSyncedLibrary() } },
     )
 
@@ -114,10 +115,10 @@ internal class DesktopSync(
     suspend fun latest(): Boolean = canFetch && scheduler.latest()
 
     /**
-     * The chapter URL and timestamp another device opened last in [key], or null when none is known,
+     * The chapter another device opened last in [key], when, and the stamp of its record; null when none is known,
      * when this computer opened the last one, or while signed out.
      */
-    suspend fun openedElsewhere(key: io.grimoire.reading.NovelKey): Pair<String, Long>? {
+    suspend fun openedElsewhere(key: io.grimoire.reading.NovelKey): OpenedElsewhere? {
         if (accounts.session.value == null) return null
         val novelId = DesktopLibraryMirror.syncNovelId(key) ?: return null
         return database.transaction { sql ->
@@ -125,7 +126,16 @@ internal class DesktopSync(
             val resume = io.grimoire.reading.sync.SyncRecords(sql).resume(novelId) ?: return@transaction null
             if (resume.hlc.deviceId == here) return@transaction null
             val url = DesktopLibraryMirror.resolveResumeUrl(sql, key, resume) ?: return@transaction null
-            url to sql.deviceTime(resume.hlc.wallMillis)
+            OpenedElsewhere(url, sql.deviceTime(resume.hlc.wallMillis), io.grimoire.reading.sync.encodeHlc(resume.hlc))
+        }
+    }
+
+    /** The stamp of the account's place in [key], whichever device made it; null when there is none or while signed out. */
+    suspend fun accountPlace(key: io.grimoire.reading.NovelKey): String? {
+        if (accounts.session.value == null) return null
+        val novelId = DesktopLibraryMirror.syncNovelId(key) ?: return null
+        return database.transaction { sql ->
+            io.grimoire.reading.sync.SyncRecords(sql).resume(novelId)?.hlc?.let { io.grimoire.reading.sync.encodeHlc(it) }
         }
     }
 
@@ -144,8 +154,10 @@ internal class DesktopSync(
             override val canFetch: Boolean get() = this@DesktopSync.canFetch
             override val sinceFetch: Long? get() = this@DesktopSync.sinceFetch
             override suspend fun latest(): Boolean = this@DesktopSync.latest()
-            override suspend fun openedElsewhere(key: io.grimoire.reading.NovelKey): Pair<String, Long>? =
+            override suspend fun openedElsewhere(key: io.grimoire.reading.NovelKey): OpenedElsewhere? =
                 this@DesktopSync.openedElsewhere(key)
+            override suspend fun accountPlace(key: io.grimoire.reading.NovelKey): String? =
+                this@DesktopSync.accountPlace(key)
         }
     }
 

@@ -212,6 +212,7 @@ class DesktopLibraryMirror(
             "$NOTE SELECT '$NOVEL', '$ENTERED', $NOW, source_id, novel_url, NULL, NULL FROM books " +
                 "WHERE favorite = 1 AND ${synced()} ORDER BY rowid",
         )
+        SignIns.note(sql, "favorite = 1 AND ${synced()}")
     }
 
     /** An older version left imported books on this computer: those keyed by their file enter sync once. */
@@ -241,12 +242,21 @@ class DesktopLibraryMirror(
 
     /** Stops noting changes and forgets the notes and the category ids. For a computer that leaves sync. */
     fun uninstall(sql: SyncSql) {
+        // What had not gone yet has its say at the next sign-in, as what is read while signed out: noted before the notes
+        // go. A reopening that waits keeps waiting.
+        SignIns.clear(sql)
+        SignIns.rememberUnsent(sql)
+        Pending.clear(sql)
         triggers(sql).keys.forEach { sql.execute("DROP TRIGGER $it") }
         sql.execute("DELETE FROM sync_changes")
         sql.execute("DELETE FROM sync_category_rows")
         sql.execute("DELETE FROM sync_read_requests")
         sql.execute("DELETE FROM sync_held_places")
         sql.execute("DELETE FROM kept_places")
+        // What History holds now was weighed while signed in. At the next sign-in only later openings have a say.
+        sql.execute(
+            "INSERT OR REPLACE INTO settings (name, value) SELECT '$SIGNED_OUT_AT', CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history",
+        )
     }
 
     private fun triggers(sql: SyncSql): Map<String, String?> = sql.query(
@@ -356,6 +366,9 @@ class DesktopLibraryMirror(
     /** The source EPUBs of which this pull brought chapter records, by sync id. */
     private val pulledEditions = HashSet<String>()
 
+    /** The books of which a pull brought the account's place, or that came into the library, by sync id: until a complete pull ([pulled]). */
+    private val pulledResumes = HashSet<String>()
+
     private fun lastNote(sql: SyncSql): Long = sql.query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.long(0)!! }.single()
 
     override suspend fun stored(sql: SyncSql, sync: SyncTransaction, record: SyncRecord) =
@@ -377,6 +390,7 @@ class DesktopLibraryMirror(
                 pass.libraryKey(record.novelId)?.let { if (!exchange(sql, it).incoming(record)) return }
                 forgetRetraction(sql, record.novelId, "")
                 resumes[record.novelId] = sync to record
+                pulledResumes += record.novelId
             }
             is SyncRecord.Deleted, is SyncRecord.Other, is SyncRecord.Repo, is SyncRecord.Source -> Unit
         }
@@ -459,7 +473,12 @@ class DesktopLibraryMirror(
         pass.completeEdits()
         pass.sendOvertaken(pulledEditions.toSet())
         pulledEditions.clear()
-        if (settled(sync)) pass.projectPending(afterPull = true)
+        if (settled(sync)) {
+            pass.projectPending(afterPull = true)
+            // Last, after the rule above weighed what waits: Continue follows the account where nothing of this computer's does.
+            pass.followAccount(pulledResumes.toSet())
+            pulledResumes.clear()
+        }
     }
 
     /**
@@ -498,6 +517,9 @@ class DesktopLibraryMirror(
         /** Latest `sync_changes.id` for an [OPENED] note on this novel. */
         var openedId = 0L
 
+        /** Whether another chapter than [opened] was opened since the last collection. */
+        var openedElsewhere = false
+
         /** Only asks what sync lacks: it is weighed once sync holds what the account has. */
         val waits get() = fields == setOf(BACKFILL)
     }
@@ -528,6 +550,7 @@ class DesktopLibraryMirror(
             val field = row.text(1)!!
             note.fields += field
             if (kind == RESUME && field == OPENED) {
+                if (note.opened != null && row.text(5) != null && note.opened != row.text(5)) note.openedElsewhere = true
                 note.opened = row.text(5) ?: note.opened
                 note.openedId = maxOf(note.openedId, row.long(7)!!)
             }
@@ -746,7 +769,7 @@ class DesktopLibraryMirror(
 
         suspend fun take(note: Note) = when {
             note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at)
-            note.kind == RESUME && note.novel != null -> resumed(note.novel, note.opened, note.at, note.openedId)
+            note.kind == RESUME && note.novel != null -> resumed(note.novel, note.opened, note.at, note.openedId, note.openedElsewhere, signIn = SignIns.has(sql, note.novel.sourceId, note.novel.url))
             note.novel != null -> novelChanged(note.novel, note.fields, note.at)
             note.category != null -> categoryChanged(note.category, note.at)
             else -> Unit
@@ -847,10 +870,13 @@ class DesktopLibraryMirror(
         }
 
         /** The chapters of a book the reader opened, the last first. None were recorded in incognito. */
-        private fun opened(key: NovelKey): List<String> = sql.query(
-            "SELECT chapter_url FROM opened_history WHERE source_id = ? AND novel_url = ? ORDER BY opened_at DESC, id DESC",
+        private fun opened(key: NovelKey): List<String> = openings(key).map { it.first }
+
+        /** [opened], each with when it was opened last. */
+        private fun openings(key: NovelKey): List<Pair<String, Long>> = sql.query(
+            "SELECT chapter_url, opened_at FROM opened_history WHERE source_id = ? AND novel_url = ? ORDER BY opened_at DESC, id DESC",
             listOf(key.sourceId, key.url),
-        ) { it.text(0)!! }
+        ) { it.text(0)!! to it.long(1)!! }
 
         private fun latestOpenedAt(key: NovelKey): Long = sql.query(
             "SELECT COALESCE(MAX(opened_at), 0) FROM opened_history WHERE source_id = ? AND novel_url = ?",
@@ -1104,8 +1130,10 @@ class DesktopLibraryMirror(
                 }
                 queue(edit, at)
             }
+            // A book that comes in, or back with Undo, follows the account's place at the next complete pull, unless it said otherwise.
+            if (entering || returning) pulledResumes += id
             if (entering) {
-                if (settled()) resume(id, key, null, at) else if (opened(key).isNotEmpty()) later(RESUME, key, null)
+                if (settled()) resume(id, key, null, at, signIn = SignIns.has(sql, key.sourceId, key.url)) else if (opened(key).isNotEmpty()) later(RESUME, key, null)
             }
             val relisted = CHAPTERS in fields || LISTED in fields
             if (returning) {
@@ -1361,7 +1389,9 @@ class DesktopLibraryMirror(
         }
 
         /** The reader opened the chapter at [url] of the book at [key]. */
-        private suspend fun resumed(key: NovelKey, url: String?, at: Long, openedId: Long = 0L) {
+        private suspend fun resumed(
+            key: NovelKey, url: String?, at: Long, openedId: Long = 0L, openedElsewhere: Boolean = false, signIn: Boolean = false,
+        ) {
             if (url != null && !exchange(sql, key).allows(url)) {
                 if (exchange(sql, key).decide(url, io.grimoire.reading.Direction.OUT).reason == io.grimoire.reading.Reason.VERIFY &&
                     synced(key) && novelRow(key)?.inLibrary == true) {
@@ -1374,14 +1404,23 @@ class DesktopLibraryMirror(
             }
             if (url != null) clearAdoptedResumeFlag(sql, key)
             if (!synced(key) || novelRow(key)?.inLibrary != true) return
-            resume(syncNovelId(key)!!, key, url, at, openedId)
+            resume(syncNovelId(key)!!, key, url, at, openedId, openedElsewhere, signIn)
         }
 
         /**
-         * Queues the chapter at [url] as where to resume the novel. Without a [url] it is the last one in
-         * this computer's history that is in the book's list, and only if sync knows of none: it may be old.
+         * Queues the chapter at [url], opened at [at], as where to resume the novel, when that is a new claim on the
+         * account. Opening a chapter other than the account's place is one. Opening the account's own chapter is not:
+         * Continue follows the account ([followAccount]), also to a newer place stamped earlier than this opening.
+         * Except a reread, which only a claim can show: the chapter was finished after the account's place was made.
+         * While a claim of this computer's still waits, or was refused, another opening replaces it.
+         *
+         * Without a [url] the novel enters sync, at sign-in among others. What was opened last while nothing was
+         * noted is sent with its own time when the account knows of no place, or an older one of another chapter.
          */
-        private suspend fun resume(novelId: String, key: NovelKey, url: String?, at: Long, openedId: Long = 0L) {
+        private suspend fun resume(
+            novelId: String, key: NovelKey, url: String?, at: Long, openedId: Long = 0L, openedElsewhere: Boolean = false,
+            signIn: Boolean = false,
+        ) {
             val current = records.resume(novelId)
             val confirmed = current?.takeIf(exchange(sql, key)::accepts)
             if (current != null && confirmed == null && url == null) return
@@ -1395,43 +1434,226 @@ class DesktopLibraryMirror(
             val restart = unreadAt != null && confirmed != null && unreadAt > confirmed.hlc.wallMillis &&
                 sql.query("""SELECT 1 FROM sync_chapter_states WHERE novelId=? AND
                     (read=1 OR (progress>0 AND progress<1)) LIMIT 1""", listOf(novelId)) { true }.isEmpty()
-            var known = confirmed?.takeIf { !restart && (resetAt == null || sql.deviceTime(it.hlc.wallMillis) >= resetAt) }
-                ?.let { it.chapterId to Label(it.chapterTitle, it.chapterNumber) }
-            for (edit in waiting(RecordRef(RecordKind.RESUME, novelId), weighing = true)) {
-                if (edit is SyncEdit.PutResume) known = edit.chapterId to Label(edit.chapterTitle, edit.chapterNumber)
-            }
-            if (url == null && known != null) return
+            val account = confirmed?.takeIf { !restart && (resetAt == null || sql.deviceTime(it.hlc.wallMillis) >= resetAt) }
+            // Only a fresh opening replaces a refused claim: until then it stays, and is still this computer's say.
+            val (held, refused) = queued(RecordRef(RecordKind.RESUME, novelId), weighing = url != null)
+            val waiting = held.filterIsInstance<SyncEdit.PutResume>().lastOrNull()
+            // A claim of this computer's that waits or was refused is still its say: only a fresh opening replaces it.
+            if (url == null && (waiting != null || refused.any { it is SyncEdit.PutResume })) return
             val list = chapterList(key)
-            val chapter = (url ?: opened(key).firstOrNull { it in list })
-                ?.takeIf { SyncLimits.url(it) != null && ImportedBookIdentity.syncsChapter(key, it) } ?: return
+            var openedAt = at
+            // Only what was read while signed out has a say at sign-in, and an opening that had not gone when this computer
+            // signed out. A book put back has none over the account's place.
+            val signedOutAt = if (url == null && account != null) {
+                if (!signIn) return
+                val all = sql.query("SELECT value FROM settings WHERE name = '$SIGNED_OUT_AT'") { it.text(0)?.toLongOrNull() }.firstOrNull()
+                val unsent = SignIns.unsentAt(sql, key)
+                if (all == null) null else minOf(all, unsent?.minus(1) ?: all)
+            } else null
+            val chapter = (url ?: openings(key).firstOrNull { it.first in list }?.takeIf { signedOutAt == null || it.second > signedOutAt }
+                ?.let { (opened, time) ->
+                // A time ahead of the clock is never sent.
+                openedAt = minOf(time, clock.wallMillis())
+                opened
+            })?.takeIf { SyncLimits.url(it) != null && ImportedBookIdentity.syncsChapter(key, it) } ?: return
             if (!exchange(sql, key).allows(chapter)) return
             val label = list[chapter] ?: return
             val id = SyncIds.chapterId(novelId, chapter)
-            if (known != id to label) {
-                val recordedKnownRead = sql.query(
-                    "SELECT known_read FROM opened_history WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
-                    listOf(key.sourceId, key.url, chapter),
-                ) { it.long(0) }.firstOrNull()
-                val knownRead = if (recordedKnownRead != null) {
-                    recordedKnownRead != 0L
-                } else {
-                    val row = chapterRow(ChapterKey(key, chapter))
-                    val markedReadAfterOpen = row.read && records.chapterState(id)?.takeIf(exchange(sql, key)::accepts)?.read != true && openedId > 0L &&
-                        sql.query(
-                            "SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND source_id = ? AND novel_url = ? " +
-                                "AND chapter_url = ? AND field = '$READ' AND id > ? LIMIT 1",
-                            listOf(key.sourceId, key.url, chapter, openedId),
-                        ) { true }.isNotEmpty()
-                    row.read && !markedReadAfterOpen
+            val accountAt = account?.let { sql.deviceTime(it.hlc.wallMillis) }
+            val own = account != null && account.chapterId == id && Label(account.chapterTitle, account.chapterNumber) == label &&
+                !isOfAnother(key, chapter, account.chapterTitle, account.hlc)
+            if (url == null) {
+                if (accountAt != null && (own || openedAt <= accountAt)) return
+            } else if (waiting != null) {
+                if (waiting.chapterId == id && Label(waiting.chapterTitle, waiting.chapterNumber) == label && !openedElsewhere) return
+            }
+            var knownRead = knownRead(key, novelId, chapter, openedId)
+            if (url == null && account != null) {
+                // Read on another device, as this one learns only now: opening it was no reread, as when merely offline.
+                val record = records.chapterState(id)?.takeIf(exchange(sql, key)::accepts)
+                val readElsewhere = record?.read == true && record.hlc.deviceId != sync.state()?.deviceId
+                if (readElsewhere && !openedKnownRead(key, chapter)) knownRead = false
+                // The signed-out opening and the account's place were made without knowledge of each other.
+                val deviceId = sync.state()?.deviceId ?: return
+                val stamp = stampOf(openedAt) ?: return
+                val decision = ResumeRule.resolve(conflict(key, novelId, orderedChapters(key), deviceId, id, stamp, knownRead, account))
+                if (decision == ResumeDecision.TAKE_ARRIVING) return
+            }
+            if (url != null && waiting == null && own && !openedElsewhere) {
+                val row = chapterRow(ChapterKey(key, chapter))
+                if (!isNewReread(row.read, row.firstReadAt, openedAt, accountAt!!)) {
+                    // Nothing goes, but the reopening waits here against a place that was made before it ([followAccount]).
+                    Reopenings.note(sql, novelId, Reopenings.Reopening(chapter, openedAt, knownRead, sync.state()?.account))
+                    return
                 }
-                queue(
-                    SyncEdit.PutResume(
-                        novelId, id, chapterTitle = label.title, chapterNumber = label.number,
-                        knownRead = knownRead,
-                    ),
-                    at,
+            }
+            Reopenings.settle(sql, novelId)
+            val edit = SyncEdit.PutResume(
+                novelId, id, chapterTitle = label.title, chapterNumber = label.number, knownRead = knownRead,
+            )
+            if (url == null && accountAt != null) {
+                // Its own time, not one raised above what arrived since: it was opened then.
+                sync.queueAt(edit, stampOf(openedAt) ?: return, openedAt)
+                queued++
+            } else {
+                queue(edit, openedAt)
+            }
+        }
+
+        /** Whether History says [chapter] was read here already when it was opened last. */
+        private fun openedKnownRead(key: NovelKey, chapter: String): Boolean = sql.query(
+            "SELECT known_read FROM opened_history WHERE source_id = ? AND novel_url = ? AND chapter_url = ? ORDER BY opened_at DESC, id DESC LIMIT 1",
+            listOf(key.sourceId, key.url, chapter),
+        ) { it.long(0) }.firstOrNull() == 1L
+
+        /** Whether [chapter] was read here already when it was opened: a reread, as [ResumeRule] reads it. */
+        private suspend fun knownRead(key: NovelKey, novelId: String, chapter: String, openedId: Long): Boolean {
+            val id = SyncIds.chapterId(novelId, chapter)
+            val recordedKnownRead = sql.query(
+                "SELECT known_read FROM opened_history WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
+                listOf(key.sourceId, key.url, chapter),
+            ) { it.long(0) }.firstOrNull()
+            val knownRead = if (recordedKnownRead != null) {
+                recordedKnownRead != 0L
+            } else {
+                val row = chapterRow(ChapterKey(key, chapter))
+                val markedReadAfterOpen = row.read && records.chapterState(id)?.takeIf(exchange(sql, key)::accepts)?.read != true && openedId > 0L &&
+                    sql.query(
+                        "SELECT 1 FROM sync_changes WHERE kind = '$CHAPTER' AND source_id = ? AND novel_url = ? " +
+                            "AND chapter_url = ? AND field = '$READ' AND id > ? LIMIT 1",
+                        listOf(key.sourceId, key.url, chapter, openedId),
+                    ) { true }.isNotEmpty()
+                row.read && !markedReadAfterOpen
+            }
+            return knownRead
+        }
+
+        /** A stamp of this computer's at its wall time [at], as the service's clock reads it. */
+        private suspend fun stampOf(at: Long): Hlc? = sync.state()?.let {
+            val ago = (clock.wallMillis() - at).coerceAtLeast(0)
+            Hlc(it.time(at, clock.monotonicMillis()?.let { now -> now - ago }, clock.generation(), anchor()).coerceAtLeast(0), 0, it.deviceId)
+        }
+
+        /**
+         * What [ResumeRule] weighs when this computer's opening of [waitingChapterId], stamped [waitingStamp], and the
+         * account's place [arriving] were made without knowledge of each other. [chapters] are in reading order.
+         */
+        private suspend fun conflict(
+            key: NovelKey, novelId: String, chapters: List<Chapter>, deviceId: String,
+            waitingChapterId: String, waitingStamp: Hlc, waitingKnownRead: Boolean, arriving: SyncRecord.Resume?,
+        ): ResumeConflict {
+            fun order(chapterId: String) = chapters.indexOfFirst {
+                SyncLimits.url(it.url) != null && ImportedBookIdentity.syncsChapter(key, it.url) &&
+                    SyncIds.chapterId(novelId, it.url) == chapterId
+            }.takeIf { it >= 0 }
+            suspend fun waitingRead(chapterId: String) = queued(RecordRef(RecordKind.CHAPTER_STATE, chapterId), novelId = novelId).first
+                .filterIsInstance<SyncEdit.PutChapterState>().lastOrNull { it.read != null }?.read?.read
+            val synced = records.chapterState(waitingChapterId)?.takeIf(exchange(sql, key)::accepts)
+            val arrivedRead = synced != null && synced.read && synced.hlc.deviceId != deviceId && waitingRead(waitingChapterId) != false
+            val finishWaitingHere = arriving != null &&
+                records.chapterState(arriving.chapterId)?.takeIf(exchange(sql, key)::accepts)?.read != true &&
+                waitingRead(arriving.chapterId) == true
+            return ResumeConflict(
+                waitingChapterId = waitingChapterId,
+                waitingStamp = waitingStamp,
+                waitingOrder = order(waitingChapterId),
+                waitingKnownRead = waitingKnownRead,
+                waitingArrivedRead = arrivedRead,
+                arrivingChapterId = arriving?.chapterId,
+                arrivingStamp = arriving?.hlc,
+                arrivingOrder = arriving?.let { order(it.chapterId) },
+                arrivingFinishWaitingHere = finishWaitingHere,
+            )
+        }
+
+        /**
+         * After a complete pull: Continue follows the account's place in the books whose place this pull brought
+         * ([novelIds]), and, once for each account, in every book of the library, so that one stuck on an older
+         * chapter by an earlier version recovers. What was read here while signed out has its say first.
+         */
+        suspend fun followAccount(novelIds: Set<String>) {
+            val state = sync.state() ?: return
+            sql.query(
+                "SELECT source_id, novel_url, at FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL' AND chapter_url IS NULL",
+            ) { Triple(it.long(0)!!, it.text(1)!!, it.long(2)!!) }.forEach { (source, url, at) ->
+                val key = NovelKey(source, url)
+                if (synced(key) && novelRow(key)?.inLibrary == true) resume(syncNovelId(key)!!, key, null, at, signIn = SignIns.has(sql, source, url))
+                sql.execute(
+                    "DELETE FROM sync_changes WHERE kind = '$RESUME' AND field = '$BACKFILL' AND chapter_url IS NULL " +
+                        "AND source_id = ? AND novel_url = ?",
+                    listOf(source, url),
                 )
             }
+            val repaired = "$FOLLOWS_ACCOUNT${state.account}"
+            val repair = sql.query("SELECT 1 FROM settings WHERE name = ?", listOf(repaired)) { true }.isEmpty()
+            val keys = if (repair) {
+                sql.query("SELECT source_id, novel_url FROM books WHERE favorite = 1 AND ${synced()}") { NovelKey(it.long(0)!!, it.text(1)!!) }
+            } else {
+                val pending = Pending.all(sql)
+                // A book that left the library waits no more.
+                pending.filter { libraryRow(it) == null }.forEach { Pending.remove(sql, it) }
+                (novelIds + pending).mapNotNull(::libraryRow)
+            }
+            for (key in keys) {
+                // A place in a chapter not listed here yet is followed once a later pull finds it listed.
+                val novelId = syncNovelId(key) ?: continue
+                if (followAccount(key, state.deviceId, state.account, repairing = repair)) Pending.add(sql, novelId) else Pending.remove(sql, novelId)
+            }
+            if (repair) sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, '1')", listOf(repaired))
+            // Signed-out reading had its say once; from now on a book put back has none.
+            SignIns.clear(sql)
+        }
+
+        /**
+         * Continue in the book at [key] follows the account's place, whatever the clocks say, when this computer has no
+         * opening of it that the account has not taken ([hasUnsentOpening]) and the account's chapter is one chapter here
+         * without doubt. A reopening of the account's own chapter ([Reopenings]) that is later than a place that arrived in
+         * another chapter is weighed by [ResumeRule] first, as two openings made without knowledge of each other: when it
+         * wins, it is sent now with its own time; when it loses, it is settled for good. Neither History nor an open page
+         * changes. With [repairing], the one-time repair, only what an earlier version left behind is followed.
+         * True when the account's chapter is not listed here yet: the book waits for a later pull.
+         */
+        private suspend fun followAccount(key: NovelKey, deviceId: String, account: String, repairing: Boolean = false): Boolean {
+            if (!synced(key) || novelRow(key)?.inLibrary != true) return false
+            val novelId = syncNovelId(key) ?: return false
+            val guard = exchange(sql, key)
+            val place = records.resume(novelId) ?: return false
+            if (hasUnsentOpening(sql, key, novelId, guard)) return false
+            val list = chapterList(key)
+            if (list.keys.none { SyncIds.chapterId(novelId, it) == place.chapterId }) return true
+            val record = place.takeIf(guard::accepts) ?: return false
+            val at = sql.deviceTime(record.hlc.wallMillis)
+            val reopened = Reopenings.of(sql, novelId, account)
+            val reopenedId = reopened?.let { SyncIds.chapterId(novelId, it.url) }
+            // A reopening of the account's own chapter still waits, for a place in another chapter made before it.
+            if (reopened != null && !repairing && reopenedId != record.chapterId) {
+                Reopenings.settle(sql, novelId)
+                val label = list[reopened.url]
+                if (reopenedId != null && at < reopened.at && label != null &&
+                    SyncLimits.url(reopened.url) != null && ImportedBookIdentity.syncsChapter(key, reopened.url) && guard.allows(reopened.url)) {
+                    val stamp = stampOf(reopened.at) ?: return false
+                    val decision = ResumeRule.resolve(
+                        conflict(key, novelId, orderedChapters(key), deviceId, reopenedId, stamp, reopened.knownRead, record),
+                    )
+                    if (decision != ResumeDecision.TAKE_ARRIVING) {
+                        sync.queueAt(
+                            SyncEdit.PutResume(novelId, reopenedId, chapterTitle = label.title, chapterNumber = label.number,
+                                knownRead = reopened.knownRead),
+                            stamp, reopened.at,
+                        )
+                        queued++
+                        return false
+                    }
+                }
+            }
+            val url = resolveChapterUrl(sql, novelId, key, record.chapterId, list.keys, guard) ?: return false
+            if (isOfAnother(key, url, record.chapterTitle, record.hlc)) return false
+            val state = currentResumeState(sql, key) ?: return false
+            // Within the same chapter a place only moves on: an earlier one says nothing a later opening here did not.
+            if (state.resumeUrl == url && (state.resumeOpenedAt ?: state.lastReadAt) >= at) return false
+            SyncedHistory.project(sql, key, url, record, guard, adopted = true)
+            if (writeResumeChapter(sql, key, url, at, adopted = true, serviceAt = record.hlc.wallMillis)) written = true
+            return false
         }
 
         /** Chapters of [key] in reading order (matching [SavedBook.continueChapter]). */
@@ -1487,44 +1709,11 @@ class DesktopLibraryMirror(
                         ?.let { isOfAnother(key, it, remote.chapterTitle, remote.hlc) } == true
                 }
                 val chapters = orderedChapters(key)
-                val waitingIndex = chapters.indexOfFirst {
-                    SyncLimits.url(it.url) != null && ImportedBookIdentity.syncsChapter(key, it.url) &&
-                        SyncIds.chapterId(edit.novelId, it.url) == edit.chapterId
-                }.takeIf { it >= 0 }
-                val arrivingIndex = arriving?.let { remote ->
-                    chapters.indexOfFirst {
-                        SyncLimits.url(it.url) != null && ImportedBookIdentity.syncsChapter(key, it.url) &&
-                            SyncIds.chapterId(edit.novelId, it.url) == remote.chapterId
-                    }.takeIf { it >= 0 }
-                }
-
+                val conflict = conflict(key, edit.novelId, chapters, deviceId, edit.chapterId, entry.hlc, edit.knownRead, arriving)
+                val waitingIndex = conflict.waitingOrder
+                val arrivingIndex = conflict.arrivingOrder
                 val syncedWaitingChapter = records.chapterState(edit.chapterId)?.takeIf(exchange(sql, key)::accepts)
-                val latestWaitingRead = queued(RecordRef(RecordKind.CHAPTER_STATE, edit.chapterId), novelId = edit.novelId).first
-                    .filterIsInstance<SyncEdit.PutChapterState>()
-                    .lastOrNull { it.read != null }?.read?.read
-                val localUnreadWaiting = latestWaitingRead == false
-                val waitingArrivedRead = syncedWaitingChapter != null && syncedWaitingChapter.read &&
-                    syncedWaitingChapter.hlc.deviceId != deviceId && !localUnreadWaiting
-
-                val arrivingFinishWaitingHere = arriving != null &&
-                    records.chapterState(arriving.chapterId)?.takeIf(exchange(sql, key)::accepts)?.read != true &&
-                    queued(RecordRef(RecordKind.CHAPTER_STATE, arriving.chapterId), novelId = edit.novelId).first
-                        .filterIsInstance<SyncEdit.PutChapterState>()
-                        .lastOrNull { it.read != null }?.read?.read == true
-
-                val decision = ResumeRule.resolve(
-                    ResumeConflict(
-                        waitingChapterId = edit.chapterId,
-                        waitingStamp = entry.hlc,
-                        waitingOrder = waitingIndex,
-                        waitingKnownRead = edit.knownRead,
-                        waitingArrivedRead = waitingArrivedRead,
-                        arrivingChapterId = arriving?.chapterId,
-                        arrivingStamp = arriving?.hlc,
-                        arrivingOrder = arrivingIndex,
-                        arrivingFinishWaitingHere = arrivingFinishWaitingHere,
-                    ),
-                )
+                val decision = ResumeRule.resolve(conflict)
                 when (decision) {
                     ResumeDecision.NEWEST_WINS -> Unit
                     ResumeDecision.TAKE_ARRIVING -> {
@@ -1533,6 +1722,8 @@ class DesktopLibraryMirror(
                             val arrivingUrl = arrivingIndex?.let { chapters[it].url }
                                 ?: resolveChapterUrl(sql, edit.novelId, key, arriving.chapterId, chapters.map { it.url }, exchange(sql, key))
                             if (arrivingUrl != null) {
+                                // History shows the adopted opening at its own time, under the later ones made here.
+                                SyncedHistory.project(sql, key, arrivingUrl, arriving, exchange(sql, key), adopted = true)
                                 if (writeResumeChapter(sql, key, arrivingUrl, sql.deviceTime(arriving.hlc.wallMillis), serviceAt = arriving.hlc.wallMillis, adopted = true)) {
                                     written = true
                                 }
@@ -1923,6 +2114,41 @@ class DesktopLibraryMirror(
     }
 
     internal companion object {
+        /** Of `settings`: Continue followed the account's place in every book once after a complete pull, for the account that follows. */
+        private const val FOLLOWS_ACCOUNT = "continue_follows_account:"
+
+        /** Of `settings`: the newest opening in History when this computer last left sync. Only later ones were read signed out. */
+        internal const val SIGNED_OUT_AT = "sync_signed_out_at"
+
+        /**
+         * Whether this computer has an opening of the book at [key] that the account has not taken: Continue follows the
+         * account's place only without one. A claim that waits in the queue, was refused, is in a push not answered yet or
+         * is held back for its chapter's link while that chapter is still the newest opening; an opening, or the book's entry into sync at sign-in, not collected yet; or
+         * a newest opening of a chapter sync cannot carry. Incognito records no opening, so it counts neither way.
+         */
+        internal fun hasUnsentOpening(sql: SyncSql, key: NovelKey, novelId: String, guard: ChapterExchange): Boolean {
+            val book = listOf(key.sourceId, key.url)
+            if (sql.query("SELECT 1 FROM sync_outbox WHERE kind = ? AND record = ? LIMIT 1", listOf(RecordKind.RESUME.name, novelId)) { true }
+                    .isNotEmpty()) return true
+            if (sql.query(
+                    "SELECT 1 FROM sync_changes WHERE source_id = ? AND novel_url = ? " +
+                        "AND (kind = '$RESUME' OR (kind = '$NOVEL' AND field = '$ENTERED')) LIMIT 1", book,
+                ) { true }.isNotEmpty()) return true
+            val newest = sql.query(
+                "SELECT chapter_url FROM opened_history WHERE source_id = ? AND novel_url = ? ORDER BY opened_at DESC, id DESC LIMIT 1", book,
+            ) { it.text(0)!! }.firstOrNull() ?: return false
+            // A held claim is unsent only until a later opening of another chapter replaces it: a hold may never be released.
+            if (sql.query(
+                    "SELECT 1 FROM chapter_holds WHERE source_id = ? AND novel_url = ? AND kind = 'edit' AND field = 'resume' " +
+                        "AND chapter_url = ? LIMIT 1", book + newest,
+                ) { true }.isNotEmpty()) return true
+            val listed = sql.query(
+                "SELECT 1 FROM books b, json_each(b.metadata, '$.chapters') c WHERE b.source_id = ? AND b.novel_url = ? " +
+                    "AND json_extract(c.value, '$.url') = ? LIMIT 1", book + newest,
+            ) { true }.isNotEmpty()
+            return !listed || SyncLimits.url(newest) == null || !ImportedBookIdentity.syncsChapter(key, newest) || !guard.allows(newest)
+        }
+
         const val PREFIX = "sync_capture_"
 
         /** Has the chapter at [url] weighed again against what sync holds: its record may have been about another chapter. */

@@ -765,6 +765,8 @@
   "library.removed": "서재에서 삭제됨",
   "library.deleteCategoryTitle": "‘{name}’을(를) 삭제할까요?",
   "library.deleteCategoryMessage": "이 카테고리의 도서는 서재의 미분류에 남아요.",
+  "library.deleteHiddenCategoryMessage": "이 카테고리는 숨겨져 있어요. 삭제하면 이 컴퓨터와 동기화된 기기의 서재에 이 카테고리의 도서가 표시돼요.",
+  "library.deleteHiddenCategoryMessageLocal": "이 카테고리는 숨겨져 있어요. 삭제하면 이 카테고리의 도서가 서재에 표시돼요.",
   "library.bulkRemoveTitle": {
     "other": "소설 {count}개를 서재에서 삭제할까요?"
   },
@@ -989,7 +991,7 @@
   "reader.tabBehavior": "동작",
   "cloud.deviceLimit": "기기 한도에 도달했습니다",
   "cloud.deviceLimitBody": "요금제의 동기화 기기 한도가 가득 찼습니다. 계정 관리에서 이전 기기를 제거하거나 요금제를 업그레이드한 후 지금 동기화를 누르세요.",
-  "bookLocker.automatic": "책 자동 저장",
+  "bookLocker.automatic": "소스의 책 자동 저장",
   "bookLocker.choose": "책마다 선택",
   "bookLocker.newOnly": "새로 다운로드하는 책만",
   "bookLocker.epub": "EPUB 다운로드",

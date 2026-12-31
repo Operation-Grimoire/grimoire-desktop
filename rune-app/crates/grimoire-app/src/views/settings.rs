@@ -635,21 +635,15 @@ fn bytes(n: i64) -> String {
 }
 
 // Convert the sidecar's Unix milliseconds with the civil-date algorithm used for its log.
+/// When something happened or will, on this computer's clock: Settings shows times as the reader's own clock does.
 fn timestamp(ms: i64) -> String {
-    let minutes = ms.div_euclid(60_000);
-    let days = minutes.div_euclid(1440) + 719468;
-    let era = days.div_euclid(146097);
-    let d = days.rem_euclid(146097);
-    let y = (d - d / 1460 + d / 36524 - d / 146096) / 365;
-    let day = d - (365 * y + y / 4 - y / 100);
-    let m = (5 * day + 2) / 153;
-    let date = day - (153 * m + 2) / 5 + 1;
-    let month = if m < 10 { m + 3 } else { m - 9 };
-    let year = era * 400 + y + i64::from(month <= 2);
+    clock_time(rune::LocalTime::at(ms))
+}
+
+fn clock_time(t: rune::LocalTime) -> String {
     format!(
-        "{year:04}-{month:02}-{date:02} {:02}:{:02} UTC",
-        minutes.div_euclid(60).rem_euclid(24),
-        minutes.rem_euclid(60)
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        t.year, t.month, t.day, t.hour, t.minute
     )
 }
 
@@ -3208,7 +3202,7 @@ mod tests {
                 locker.auto_upload_source_books = Some(on);
                 locker.limit_bytes = Some(0);
                 s.route = Route::Settings(Tab::Privacy);
-                s.settings.search = TextEdit::new("SAVE books automatically");
+                s.settings.search = TextEdit::new("SAVE books from sources automatically");
             });
             rt.frame(0.);
             assert_eq!(rt.find("settings-tab-Account").is_some(), eligible || on);
@@ -3291,7 +3285,23 @@ mod tests {
             .unwrap(),
             serde_json::json!({"method":"answerExtensionSyncUpgrade","params":{"promptId":"opaque","enabled":false}})
         );
-        assert_eq!(timestamp(0), "1970-01-01 00:00 UTC");
-        assert_eq!(timestamp(1709164800000), "2024-02-29 00:00 UTC");
+        assert_eq!(
+            clock_time(rune::LocalTime::at_offset(0, 0)),
+            "1970-01-01 00:00"
+        );
+        assert_eq!(
+            clock_time(rune::LocalTime::at_offset(1709164800000, 0)),
+            "2024-02-29 00:00"
+        );
+        // On a clock ahead of UTC, and on one behind it, across a date line.
+        assert_eq!(
+            clock_time(rune::LocalTime::at_offset(1709164800000, 2 * 3600)),
+            "2024-02-29 02:00"
+        );
+        assert_eq!(
+            clock_time(rune::LocalTime::at_offset(1709164800000, -5 * 3600 - 1800)),
+            "2024-02-28 18:30"
+        );
+        assert!(!timestamp(1709164800000).contains("UTC"));
     }
 }

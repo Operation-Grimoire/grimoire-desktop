@@ -707,6 +707,8 @@ fn integrated_gallery() {
             }
         }
         if name.contains("reader-ar") {
+            // The app's name in the titlebar is a name, the same in every language.
+            let app_name = grimoire_i18n::I18n::new("ar").t("common.appName");
             let visible = nodes
                 .iter()
                 .filter_map(|node| {
@@ -716,6 +718,7 @@ fn integrated_gallery() {
                         node["text"].as_str()
                     }
                 })
+                .filter(|text| *text != app_name)
                 .collect::<Vec<_>>()
                 .join(" ");
             assert!(

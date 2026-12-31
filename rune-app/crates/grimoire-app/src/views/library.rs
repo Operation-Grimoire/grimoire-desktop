@@ -424,6 +424,31 @@ fn control(c: &Colors, label: String, active: bool) -> El {
         .focus_ring(2., 1., c.accent)
 }
 
+/// A checkbox with its label, as Manage categories shows "Default" and "Hidden": a box that shows a tick when on.
+fn choice(c: &Colors, label: String, on: bool) -> El {
+    let mut tick = el()
+        .size(16., 16.)
+        .radius(4.)
+        .center()
+        .fill(c.bg_surface)
+        .border(1., c.control_border_hover);
+    if on {
+        tick = tick
+            .fill(c.accent)
+            .border(1., c.accent)
+            .child(icon(&CHECK, 13.).color(c.accent_fg));
+    }
+    control(c, label.clone(), false)
+        .role("checkbox")
+        .checked(on)
+        .child(tick)
+        .child(
+            text(label)
+                .font(META)
+                .color(if on { c.text_primary } else { c.text_secondary }),
+        )
+}
+
 fn tool(c: &Colors, label: String, glyph: &'static Icon, active: bool, wide: bool) -> El {
     let color = if active { c.accent } else { c.text_secondary };
     let face =
@@ -1538,6 +1563,16 @@ fn move_category(s: &mut State, id: i64, up: bool) {
     ids.swap(index, neighbor);
     s.send(Command::ReorderCategories { ids });
 }
+/// Deleting a hidden category shows its books: on every synced device too, when signed in.
+fn delete_category_message(cat: &grimoire_core::Category, m: &ReaderState) -> &'static str {
+    if !cat.is_hidden {
+        "library.deleteCategoryMessage"
+    } else if m.cloud.as_ref().is_some_and(|c| c.email.is_some()) {
+        "library.deleteHiddenCategoryMessage"
+    } else {
+        "library.deleteHiddenCategoryMessageLocal"
+    }
+}
 fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
     let (i, c, l) = (&s.i18n, &t.colors, &s.library);
     if let Some(cat) = m.categories.iter().find(|cat| Some(cat.id) == l.deleting) {
@@ -1546,9 +1581,10 @@ fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
             s,
             t,
             i.t_args("library.deleteCategoryTitle", &[("name", &cat.name)]),
-            text(i.t("library.deleteCategoryMessage"))
+            text(i.t(delete_category_message(cat, m)))
                 .color(c.text_secondary)
-                .wrap(),
+                .wrap()
+                .key("delete-category-message"),
             ActionButton::Danger
                 .build(c, i.t("common.delete"), move |s: &mut State| {
                     s.library.deleting = None;
@@ -1610,15 +1646,9 @@ fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
             );
         line = line
             .child(
-                control(c, i.t("library.default"), default)
-                    .checked(default)
-                    .role("checkbox")
+                choice(c, i.t("library.default"), default)
+                    .key(format!("category-default-{id}"))
                     .disabled(hidden || m.busy)
-                    .child(text(i.t("library.default")).font(META).color(if default {
-                        c.accent
-                    } else {
-                        c.text_secondary
-                    }))
                     .on_press(move |s: &mut State| {
                         s.send(Command::SetDefaultCategory {
                             id: (!default).then_some(id),
@@ -1626,30 +1656,24 @@ fn categories(s: &State, m: &ReaderState, t: &Theme) -> ModalDialog {
                     }),
             )
             .child(
-                tool(
-                    c,
-                    i.t("library.hidden"),
-                    if hidden { &LOCK } else { &UNLOCK },
-                    hidden,
-                    true,
-                )
-                .key(format!("category-hide-{id}"))
-                .disabled(m.busy)
-                .on_press(move |s: &mut State| {
-                    if s.startup
-                        .state
-                        .as_ref()
-                        .is_some_and(|m| m.hidden_shelves_unlocked)
-                    {
-                        s.send(Command::SetCategoryHidden {
-                            id,
-                            hidden: !hidden,
-                        });
-                    } else {
-                        s.library.hide = Some(id);
-                        s.library.panel = Panel::Pin;
-                    }
-                }),
+                choice(c, i.t("library.hidden"), hidden)
+                    .key(format!("category-hide-{id}"))
+                    .disabled(m.busy)
+                    .on_press(move |s: &mut State| {
+                        if s.startup
+                            .state
+                            .as_ref()
+                            .is_some_and(|m| m.hidden_shelves_unlocked)
+                        {
+                            s.send(Command::SetCategoryHidden {
+                                id,
+                                hidden: !hidden,
+                            });
+                        } else {
+                            s.library.hide = Some(id);
+                            s.library.panel = Panel::Pin;
+                        }
+                    }),
             )
             .child(
                 ActionButton::Ghost.build(c, i.t("library.rename"), move |s: &mut State| {
@@ -2413,6 +2437,76 @@ mod tests {
             }
             assert_eq!(tree["warnings"], json!([]), "{name}");
         }
+    }
+
+    #[test]
+    fn deleting_a_hidden_category_says_its_books_become_visible() {
+        let message = |hidden: bool, signed_in: bool| {
+            let mut rt = desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+            rt.update(|s, _| {
+                editor_scene(s, false);
+                let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+                m.categories[0].is_hidden = hidden;
+                if !signed_in {
+                    m.cloud = None;
+                }
+                s.library.deleting = Some(m.categories[0].id);
+            });
+            rt.frame(0.);
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some("delete-category-message"))
+                .and_then(|e| e.text)
+                .expect("the dialog says what deleting does")
+        };
+        let i = I18n::new("en");
+        assert_eq!(message(false, true), i.t("library.deleteCategoryMessage"));
+        assert_eq!(
+            message(true, true),
+            i.t("library.deleteHiddenCategoryMessage")
+        );
+        assert_eq!(
+            message(true, false),
+            i.t("library.deleteHiddenCategoryMessageLocal")
+        );
+        assert!(message(true, true).contains("synced devices"));
+        assert!(!message(true, false).contains("synced"));
+    }
+
+    #[test]
+    fn manage_categories_shows_hidden_as_a_checkbox_like_default() {
+        let mut rt = desktop().headless_runtime((1280., 800.), Env::new(false, 1.));
+        rt.update(|s, _| {
+            editor_scene(s, false);
+            let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+            m.categories[0].is_hidden = true;
+            m.hidden_shelves_unlocked = true;
+        });
+        rt.frame(0.);
+        let id = rt.state.startup.state.as_ref().unwrap().categories[0].id;
+        let elements = rt.elements();
+        let find = |key: String| {
+            elements
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key.as_str()))
+                .unwrap_or_else(|| panic!("{key}"))
+        };
+        for key in [
+            format!("category-hide-{id}"),
+            format!("category-default-{id}"),
+        ] {
+            let control = find(key.clone());
+            assert_eq!(control.role, "checkbox", "{key}");
+        }
+        let hide = find(format!("category-hide-{id}"));
+        let default = find(format!("category-default-{id}"));
+        assert_eq!(hide.accessible_name.as_deref(), Some("Hidden"));
+        assert!(!hide.disabled);
+        // A hidden category cannot be the default one.
+        assert!(default.disabled);
+        // The two read as one row of the same kind of control.
+        assert_eq!(hide.rect[3], default.rect[3]);
+        assert_eq!(hide.rect[1], default.rect[1]);
     }
 
     #[test]

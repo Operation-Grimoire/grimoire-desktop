@@ -912,7 +912,7 @@
   "cloud.introBenefitLocker": "EPUB と TXT 形式の書籍を自分の Book Locker に保存",
   "cloud.introNotNow": "今はしない",
   "cloud.introFindLater": "いつでも「{settings} › {account}」から開けます",
-  "bookLocker.automatic": "本を自動で保存",
+  "bookLocker.automatic": "ソースの本を自動で保存",
   "bookLocker.choose": "本ごとに選択",
   "bookLocker.newOnly": "新規ダウンロードのみ",
   "bookLocker.epub": "EPUBをダウンロード",
@@ -1183,6 +1183,8 @@
   "library.removed": "ライブラリから削除しました",
   "library.deleteCategoryTitle": "「{name}」を削除しますか？",
   "library.deleteCategoryMessage": "このカテゴリの本はライブラリの「未分類」に残ります。",
+  "library.deleteHiddenCategoryMessage": "このカテゴリは非表示です。削除すると、このパソコンと同期しているデバイスで、カテゴリ内の本がライブラリに表示されるようになります。",
+  "library.deleteHiddenCategoryMessageLocal": "このカテゴリは非表示です。削除すると、カテゴリ内の本がライブラリに表示されるようになります。",
   "library.bulkRemoveTitle": {
     "other": "小説{count}作品をライブラリから削除しますか？"
   },

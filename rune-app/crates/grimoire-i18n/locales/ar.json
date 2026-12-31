@@ -1077,7 +1077,7 @@
   "cloud.introBenefitLocker": "احفظ كتب EPUB وTXT في Book Locker الخاص بك",
   "cloud.introNotNow": "ليس الآن",
   "cloud.introFindLater": "يمكنك إيجاد ذلك في أي وقت ضمن {settings} ‹ {account}",
-  "bookLocker.automatic": "حفظ الكتب تلقائيًا",
+  "bookLocker.automatic": "حفظ الكتب من المصادر تلقائيًا",
   "bookLocker.choose": "اختيار لكل كتاب",
   "bookLocker.newOnly": "التنزيلات الجديدة فقط",
   "bookLocker.epub": "تنزيل EPUB",
@@ -1353,6 +1353,8 @@
   "library.removed": "تمت الإزالة من المكتبة",
   "library.deleteCategoryTitle": "حذف «{name}»؟",
   "library.deleteCategoryMessage": "ستبقى كتب هذه الفئة في مكتبتك ضمن «غير مصنف».",
+  "library.deleteHiddenCategoryMessage": "هذه الفئة مخفية. إذا حذفتها، فستظهر كتبها في مكتبتك على هذا الكمبيوتر وعلى أجهزتك المتزامنة.",
+  "library.deleteHiddenCategoryMessageLocal": "هذه الفئة مخفية. إذا حذفتها، فستظهر كتبها في مكتبتك.",
   "library.bulkRemoveTitle": {
     "zero": "إزالة الروايات المحددة ({count}) من المكتبة؟",
     "one": "إزالة الرواية المحددة ({count}) من المكتبة؟",

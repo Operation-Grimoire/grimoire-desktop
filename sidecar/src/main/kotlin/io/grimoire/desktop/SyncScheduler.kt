@@ -194,6 +194,7 @@ internal class SyncScheduler(
     private val nudges = MutableStateFlow(0L)
     private val fetches = MutableStateFlow(0L)
     private val reconnected = MutableStateFlow(0L)
+    private val uploads = MutableStateFlow(0L)
     private val idle = MutableStateFlow(0L)
     private val passes = MutableStateFlow(0L)
 
@@ -280,6 +281,13 @@ internal class SyncScheduler(
      * service asked for, and does nothing while the last sync was refused in a way only time settles.
      */
     fun nudged() = nudges.update { it + 1 }
+
+    /**
+     * The person asked for a Book Locker file to go up. A sync that sends starts at once, after the one under way if
+     * there is one, as [nudged] does but never pull-only: the upload follows the library's push. It waits out what the
+     * service asked for, and does nothing while offline or while the last sync was refused in a way only time settles.
+     */
+    fun uploadAsked() = uploads.update { it + 1 }
 
     /** OS connectivity returned: wake backoff and push waiting edits when online and not refused. */
     fun networkReturned() = reconnected.update { it + 1 }
@@ -449,7 +457,9 @@ internal class SyncScheduler(
     /** What the reader did. */
     private data class Reader(val paused: Long, val left: Long)
 
-    private data class Pulls(val manual: Long, val nudge: Long, val fetch: Long, val unlinked: Boolean, val reconnected: Long)
+    private data class Pulls(
+        val manual: Long, val nudge: Long, val fetch: Long, val unlinked: Boolean, val reconnected: Long, val upload: Long,
+    )
 
     private data class Signals(val online: Boolean, val focus: Long, val reader: Reader, val writes: Long, val pulls: Pulls) {
         val manual get() = pulls.manual
@@ -457,6 +467,7 @@ internal class SyncScheduler(
         val fetch get() = pulls.fetch
         val unlinked get() = pulls.unlinked
         val reconnected get() = pulls.reconnected
+        val upload get() = pulls.upload
     }
 
     private suspend fun signals(scope: CoroutineScope): StateFlow<Signals> =
@@ -465,7 +476,9 @@ internal class SyncScheduler(
             focus,
             combine(reading, leaving, ::Reader),
             writes,
-            combine(manual, nudges, fetches, unlinked, reconnected, ::Pulls),
+            combine(manual, nudges, fetches, unlinked, combine(reconnected, uploads, ::Pair)) { manual, nudge, fetch, unlinked, (back, upload) ->
+                Pulls(manual, nudge, fetch, unlinked, back, upload)
+            },
         ) { online, focus, reader, writes, pulls ->
             Signals(online, focus, reader, writes, pulls)
         }.stateIn(scope)
@@ -558,6 +571,8 @@ internal class SyncScheduler(
                         if (change.online && !seen.online && !refused) { due = soonest(); wantsSend = true }
                         if (change.reconnected != seen.reconnected && change.online && !refused) { due = soonest(); wantsSend = true }
                         if (change.manual != seen.manual) { due = soonest(); wantsSend = true }
+                        // A file the person asked to upload goes in a sync that sends, which a pull alone is not.
+                        if (change.upload != seen.upload && !refused) { due = soonest(); wantsSend = true }
                         if (change.nudge != seen.nudge && !refused) {
                             due = soonest()
                             // A nudge/reconnect after a failure or while edits wait promotes to a full push+pull.

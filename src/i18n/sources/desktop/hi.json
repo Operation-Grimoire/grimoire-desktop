@@ -786,6 +786,8 @@
   "library.removed": "लाइब्रेरी से हटाया गया",
   "library.deleteCategoryTitle": "“{name}” मिटाएँ?",
   "library.deleteCategoryMessage": "इस श्रेणी की किताबें आपकी लाइब्रेरी में “अवर्गीकृत” के तहत रहेंगी।",
+  "library.deleteHiddenCategoryMessage": "यह श्रेणी छिपी हुई है। अगर आप इसे हटाते हैं, तो इसकी किताबें आपकी लाइब्रेरी में दिखने लगेंगी, इस कंप्यूटर पर और आपके सिंक किए गए डिवाइस पर।",
+  "library.deleteHiddenCategoryMessageLocal": "यह श्रेणी छिपी हुई है। अगर आप इसे हटाते हैं, तो इसकी किताबें आपकी लाइब्रेरी में दिखने लगेंगी।",
   "library.bulkRemoveTitle": {
     "one": "लाइब्रेरी से {count} उपन्यास हटाएँ?",
     "other": "लाइब्रेरी से {count} उपन्यास हटाएँ?"
@@ -1019,7 +1021,7 @@
   "reader.tabBehavior": "व्यवहार",
   "cloud.deviceLimit": "डिवाइस सीमा पूरी हो गई",
   "cloud.deviceLimitBody": "आपके प्लान की सिंक होने वाले डिवाइस की सीमा भर गई है। खाता प्रबंधित करें में पुराना डिवाइस हटाएँ या प्लान अपग्रेड करें, फिर अभी सिंक करें पर टैप करें।",
-  "bookLocker.automatic": "किताबें अपने आप सेव करें",
+  "bookLocker.automatic": "स्रोतों से किताबें अपने आप सेव करें",
   "bookLocker.choose": "हर किताब के लिए चुनें",
   "bookLocker.newOnly": "सिर्फ़ नए डाउनलोड",
   "bookLocker.epub": "EPUB डाउनलोड करें",

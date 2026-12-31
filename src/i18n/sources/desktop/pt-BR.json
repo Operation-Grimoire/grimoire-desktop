@@ -793,6 +793,8 @@
   "library.removed": "Removido da biblioteca",
   "library.deleteCategoryTitle": "Excluir “{name}”?",
   "library.deleteCategoryMessage": "Os livros desta categoria ficarão na biblioteca em “Sem categoria”.",
+  "library.deleteHiddenCategoryMessage": "Esta categoria está oculta. Se você a excluir, os livros dela ficarão visíveis na sua biblioteca, neste computador e nos seus dispositivos sincronizados.",
+  "library.deleteHiddenCategoryMessageLocal": "Esta categoria está oculta. Se você a excluir, os livros dela ficarão visíveis na sua biblioteca.",
   "library.bulkRemoveTitle": {
     "one": "Remover {count} novel da biblioteca?",
     "other": "Remover {count} novels da biblioteca?"
@@ -1026,7 +1028,7 @@
   "reader.tabBehavior": "Comportamento",
   "cloud.deviceLimit": "Limite de dispositivos atingido",
   "cloud.deviceLimitBody": "O limite de dispositivos sincronizados do seu plano foi atingido. Remova um dispositivo antigo ou faça upgrade em Gerenciar conta e toque em Sincronizar agora.",
-  "bookLocker.automatic": "Salvar livros automaticamente",
+  "bookLocker.automatic": "Salvar livros de fontes automaticamente",
   "bookLocker.choose": "Escolher por livro",
   "bookLocker.newOnly": "Apenas novos downloads",
   "bookLocker.epub": "Baixar EPUB",

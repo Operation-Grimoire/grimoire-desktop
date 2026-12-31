@@ -276,7 +276,7 @@ impl FlowStyle {
     pub fn family(&self) -> Family {
         match &self.font {
             ReaderFont::Default => Family::Sans,
-            ReaderFont::Serif => Family::Named("Newsreader, Iowan Old Style, Georgia, serif"),
+            ReaderFont::Serif => Family::Named(crate::fonts::SERIF),
             ReaderFont::Monospace => Family::Mono,
             ReaderFont::Custom(name) => Family::try_intern(name).unwrap_or(Family::Sans),
         }

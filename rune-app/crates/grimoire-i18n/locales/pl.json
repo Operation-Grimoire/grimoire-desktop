@@ -1011,7 +1011,7 @@
   "cloud.introBenefitLocker": "Przechowuj książki w formatach EPUB i TXT w swoim Book Locker",
   "cloud.introNotNow": "Nie teraz",
   "cloud.introFindLater": "Znajdziesz to zawsze w: {settings} › {account}",
-  "bookLocker.automatic": "Zapisuj książki automatycznie",
+  "bookLocker.automatic": "Zapisuj książki ze źródeł automatycznie",
   "bookLocker.choose": "Wybieraj dla każdej książki",
   "bookLocker.newOnly": "Tylko nowe pobrania",
   "bookLocker.epub": "Pobierz EPUB",
@@ -1285,6 +1285,8 @@
   "library.removed": "Usunięto z biblioteki",
   "library.deleteCategoryTitle": "Usunąć „{name}”?",
   "library.deleteCategoryMessage": "Książki z tej kategorii pozostaną w bibliotece w sekcji „Bez kategorii”.",
+  "library.deleteHiddenCategoryMessage": "Ta kategoria jest ukryta. Jeśli ją usuniesz, jej książki staną się widoczne w bibliotece, na tym komputerze i na zsynchronizowanych urządzeniach.",
+  "library.deleteHiddenCategoryMessageLocal": "Ta kategoria jest ukryta. Jeśli ją usuniesz, jej książki staną się widoczne w bibliotece.",
   "library.bulkRemoveTitle": {
     "one": "Usunąć {count} powieść z biblioteki?",
     "few": "Usunąć {count} powieści z biblioteki?",

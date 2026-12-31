@@ -241,7 +241,7 @@ export function LibraryView({
     book: SavedBook;
   } | null>(null);
   const removal = useLibraryRemoval(state.cloud);
-  const [confirmDeleteCat, setConfirmDeleteCat] = useState<{ id: number; name: string } | null>(null);
+  const [confirmDeleteCat, setConfirmDeleteCat] = useState<{ id: number; name: string; isHidden: boolean } | null>(null);
 
   // Drag-and-drop EPUB/TXT import directly onto the Library window.
   useEffect(() => {
@@ -1372,7 +1372,7 @@ export function LibraryView({
                               <DropdownMenuItem
                                 inset
                                 variant="destructive"
-                                onSelect={() => setConfirmDeleteCat({ id: cat.id, name: cat.name })}
+                                onSelect={() => setConfirmDeleteCat({ id: cat.id, name: cat.name, isHidden: cat.isHidden })}
                               >
                                 {t("common.delete")}
                               </DropdownMenuItem>
@@ -1396,7 +1396,13 @@ export function LibraryView({
       {confirmDeleteCat && (
         <ConfirmDialog
           title={t("library.deleteCategoryTitle", { name: confirmDeleteCat.name })}
-          message={t("library.deleteCategoryMessage")}
+          message={t(
+            !confirmDeleteCat.isHidden
+              ? "library.deleteCategoryMessage"
+              : state.cloud?.email
+                ? "library.deleteHiddenCategoryMessage"
+                : "library.deleteHiddenCategoryMessageLocal",
+          )}
           confirmLabel={t("common.delete")}
           onCancel={() => setConfirmDeleteCat(null)}
           onConfirm={() => {
