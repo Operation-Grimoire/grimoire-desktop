@@ -606,7 +606,7 @@ function AppShell() {
       setStartupSlow(true);
       setStartupTimedOut(true);
       setRestarting(false);
-      // Do not gate this async fallback on an effect-local flag: calling `setStartupTimedOut(true)`
+      // Do not gate this async fallback on a flag scoped to this effect: calling `setStartupTimedOut(true)`
       // triggers effect cleanup before the IPC reply resolves.
       void getInitialState()
         .then((snap) => {

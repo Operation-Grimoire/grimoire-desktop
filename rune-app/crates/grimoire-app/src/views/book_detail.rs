@@ -3957,7 +3957,7 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
     match &ui.dialog {
         Some(BookDialog::DeleteLocal(d)) if format!("{}:{}", d.book.0, d.book.1) == id => confirm(
             theme,
-            "bd-delete-local",
+            "bd-delete-import",
             i.t("bookLocker.deleteDownload"),
             i.t(delete_message_key(&d.kind)),
             i.t("detail.deleteDownload"),

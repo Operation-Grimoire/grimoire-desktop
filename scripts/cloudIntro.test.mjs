@@ -135,7 +135,7 @@ test("hasBlockingOverlay catches dialogs, menus, popovers, and tours while ignor
   }
 });
 
-test("cloudIntroSeen is strictly device-local and excluded from backups and cloud sync", () => {
+test("cloudIntroSeen is kept on this device and excluded from backups and cloud sync", () => {
   const prefsSrc = read("src/utils/desktopPrefs.ts");
   assert.match(prefsSrc, /\bcloudIntroSeen:\s*boolean;/);
   assert.match(prefsSrc, /\bcloudIntroSeen:\s*false,/);

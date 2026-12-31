@@ -188,7 +188,7 @@ export function loadRepositoryI18n(repoRoot = root) {
 
 /**
  * Audits all translated catalogs against `english` dynamically (no exact total/order snapshots).
- * Returns rich per-locale metrics plus gate failures.
+ * Returns metrics for each locale plus gate failures.
  */
 export function auditCoverage({
   english = en,

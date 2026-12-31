@@ -49,7 +49,7 @@ Inside the app import `crate::State`. Add a module below `grimoire-app/src/views
 | Reader | `Reader { novel_id, chapter_id }` uses `book`, `chapter`, `pages`, `restore_viewport` and `reader_settings`. The immersive reader fills the window. `views::reader` supplies its lens, forwards keys and polls timers. The app drains navigation, checkpoint and settings events. Press C to open a virtualized chapter list, T for typography, R for speech and Escape to go back. Local speech uses espeak-ng or espeak on Linux, say on macOS and System.Speech on Windows. The app passes text on stdin. Word timing is estimated between paragraph completions. |
 | Platform | `main` acquires a primary guard for the selected directory before preview or JVM startup. Initial and forwarded repository links require explicit review in Extensions. The helper exchanges browser data over pipes. The JVM decides whether to use a login origin. `State::stop` drains the position queue, cancels speech and browser work, and shuts down Java. |
 
-Route integers are session-local keys derived from source and URL identity. Always send the original decimal `source_id`, `novel_url` and `chapter_url` over IPC.
+Route integers are keys valid for one session derived from source and URL identity. Always send the original decimal `source_id`, `novel_url` and `chapter_url` over IPC.
 
 ## Data flow
 
@@ -67,7 +67,7 @@ About and the optional sidebar update action use the platform updater. A stored 
 
 ## Reader language and speech
 
-The app builds `ReaderStrings` from its active catalog and refreshes it on language changes. The UI locale controls the chrome direction. Book text and page turns follow the book direction independently. The catalog exporter combines the shared desktop translations with `scripts/reader-locales.json` for Rune-specific labels. Run `node scripts/export-i18n.mjs` after editing translations.
+The app builds `ReaderStrings` from its active catalog and refreshes it on language changes. The UI locale controls the chrome direction. Book text and page turns follow the book direction independently. The catalog exporter combines the shared desktop translations with `scripts/reader-translations.json` for Rune-specific labels. Run `node scripts/export-i18n.mjs` after editing translations.
 
 Opening the Reader or Settings discovers installed voices once per engine generation on a blocking worker. Linux uses `espeak-ng --voices` with `espeak` as a fallback, macOS uses `say -v ?`, and Windows uses PowerShell and enabled System.Speech voices. The Reader and Settings share the saved voice. The system default is used until the user chooses a voice. The local engines receive one nonempty text page at a time over standard input. They receive no JVM credentials. The sidecar supplies the text, receives progress and handles chapter navigation. Cloud speech is a separate opt-in in Read aloud settings. The JVM stores the provider key and handles requests. Playback decodes audio in memory.
 

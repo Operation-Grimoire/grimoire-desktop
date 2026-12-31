@@ -4,7 +4,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 
-/** Device-local consent is never included in a library backup. */
+/** Consent on this device is never included in a library backup. */
 internal class ShelfVerification(private val file: Path, private val pin: () -> String?) {
     private var pending: Pair<String, String>? = null
 

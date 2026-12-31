@@ -133,7 +133,7 @@ class DesktopLibraryMirror(
     private val anchor: () -> MonotonicAnchor? = { null },
     /** The chapter open in the reader, or null. */
     private val open: () -> ChapterKey? = { null },
-    /** Display name of a non-local source by 64-bit source id, for [NovelSnapshot.sourceName]. */
+    /** Display name of an extension source by 64-bit source id, for [NovelSnapshot.sourceName]. */
     private val sourceName: (Long) -> String? = { null },
 ) : SyncMirror {
     /** The newest note that was there when the transaction began. Later ones are this mirror's own writes. */
