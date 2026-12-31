@@ -101,6 +101,12 @@ pub fn reader_view<S: 'static>(s: &S, cx: &mut Cx<S>, lens: ReaderLens<S>) -> El
 /// `Cmd+F`, `Enter`, `Shift+Enter` and `Esc` work while no control has focus. [`reader_view`] also
 /// installs it on the reader root for when a reader control has focus.
 pub fn handle_key(m: &mut ReaderModel, k: &KeyEvent, tx: &mut Tx) -> bool {
+    // Find and the controls are not drawn over a read-only copy.
+    if m.read_only
+        && (matches!(&k.key, Key::Command(_)) || matches!(&k.key, Key::Text(t) if t.eq_ignore_ascii_case("m")))
+    {
+        return false;
+    }
     let find_open = m.find.borrow().open;
     match &k.key {
         Key::Escape => {

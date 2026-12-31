@@ -296,6 +296,21 @@ impl BookDetailUi {
             ..Self::default()
         };
     }
+    /// Drops what names chapters by link, as a link may now belong to another chapter. The rest of the page stays.
+    fn retire_chapter_choices(&mut self) {
+        if matches!(
+            self.dialog,
+            Some(BookDialog::DeleteChapters(..) | BookDialog::DeleteCopy(..))
+        ) {
+            self.dialog = None;
+        }
+        self.chapter_menu = None;
+        self.selecting = false;
+        self.selected.clear();
+        self.selection_anchor = None;
+        self.filtered_jump = None;
+        self.highlight = None;
+    }
     pub(crate) fn blocking(&self) -> bool {
         self.dialog.is_some()
             || self.lightbox
@@ -426,8 +441,11 @@ pub fn on_state(s: &mut State, model: &ReaderState) {
         return;
     };
     let id = book_id(book);
-    if s.book_detail.scope != id || model.chapter_session != s.book_detail.chapter_session {
+    if s.book_detail.scope != id {
         s.book_detail.reset(id.clone());
+    }
+    if model.chapter_session != s.book_detail.chapter_session {
+        s.book_detail.retire_chapter_choices();
         s.book_detail
             .chapter_session
             .clone_from(&model.chapter_session);
@@ -4635,6 +4653,27 @@ mod tests {
                 s.settings.prefs.pure_black && s.startup.state.as_ref().unwrap().book.is_some()
             );
         }
+    }
+
+    #[test]
+    fn another_opening_retires_the_selection_but_keeps_the_page() {
+        let mut s = State::default();
+        fixture::install(&mut s, "en", fixture::model(fixture::Kind::Remote, 32));
+        let mut model = s.startup.state.as_deref().unwrap().clone();
+        on_state(&mut s, &model);
+        s.book_detail.scroll_y = 900.;
+        s.book_detail.filter = Filter::Unread;
+        s.book_detail.query = TextEdit::new("storm");
+        s.book_detail.description_open = true;
+        s.book_detail.selecting = true;
+        s.book_detail.selected.insert("chapter".into());
+        s.book_detail.dialog = Some(BookDialog::DeleteChapters(vec!["chapter".into()], false));
+        model.chapter_session = "next:0".into();
+        on_state(&mut s, &model);
+        let ui = &s.book_detail;
+        assert!(ui.dialog.is_none() && !ui.selecting && ui.selected.is_empty());
+        assert_eq!((ui.scroll_y, ui.query.text.as_str()), (900., "storm"));
+        assert!(ui.filter == Filter::Unread && ui.description_open);
     }
 
     #[test]
