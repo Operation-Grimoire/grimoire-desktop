@@ -1,5 +1,8 @@
 package io.grimoire.desktop
 
+import io.grimoire.api.model.novel.Chapter
+import io.grimoire.api.model.lang.Language
+import io.grimoire.api.model.novel.Novel
 import io.grimoire.desktop.NumberedBook.Companion.PERSUASION
 import io.grimoire.desktop.NumberedBook.Companion.storeNumbered
 import io.grimoire.reading.ChapterKey
@@ -25,28 +28,15 @@ class BackupNumbersTest {
     private val key = NovelKey(LibraryRows.SOURCE, "/n/1")
     private fun numbered(pages: List<BookPage> = PERSUASION) = NumberedBook(pages, temp.newFile().toPath())
 
-    /** The file an earlier version of [app] wrote; without [names] one that does not say which app it is from. */
     private fun backup(
         book: NumberedBook, app: NumberingApp, read: Set<Int>, place: Int? = null, resume: Int? = place, names: Boolean = true,
-    ): BackupContents {
-        val list = book.listOf(app)
-        val root = JSONObject().put("version", 2).put("createdAt", 1L).put("novels", JSONArray().put(JSONObject()
-            .put("sourceId", key.sourceId).put("url", key.url).put("title", "Book").put("favorite", true).put("lastReadAt", 1_700_000_000_000L)
-            .put("resumeChapterUrl", resume?.let { "${key.url}/${list.indexOf(it)}" } ?: JSONObject.NULL)
-            .put("chapters", JSONArray(list.mapIndexedNotNull { n, page ->
-                if (page !in read && page != place) null else JSONObject().put("url", "${key.url}/$n").put("name", book.pages[page].title)
-                    .put("chapterNumber", n + 1).put("read", page in read).put("readProgress", if (page == place) .4 else 0.0)
-                    .apply { if (page in read) put("firstReadAt", 1_700_000_000_000L + n) }
-            }))))
-        if (names) root.put("appVersionName", if (app == NumberingApp.COMPUTER) "desktop-0.1.0-alpha.32" else "0.1.0-beta.425")
-        return readBackup(Files.writeString(temp.newFile().toPath(), root.toString()))
-    }
+    ) = book.backup(key, app, temp.newFile().toPath(), read, place, resume, names)
 
-    private fun check(library: LocalLibrary, book: NumberedBook, read: Set<Int>, place: Int?, what: String) {
+    private fun check(library: LocalLibrary, book: NumberedBook, read: Set<Int>, place: Int?, what: String, begun: Set<Int> = setOfNotNull(place)) {
         val now = library.book(key)!!
         assertEquals(what, book.addresses, now.chapters.map { it.url })
         assertEquals(what, read.map(book.addresses::get).toSet(), now.readChapters - now.incognitoRead)
-        assertEquals(what, listOfNotNull(place).map(book.addresses::get).toSet(), now.portableProgress.filterValues { it.fraction in .01..<1.0 }.keys)
+        assertEquals(what, begun.map(book.addresses::get).toSet(), now.portableProgress.filterValues { it.fraction in .01..<1.0 }.keys)
         if (place != null) assertEquals(what, book.addresses[place], now.continueChapter()?.url)
         assertEquals("$what: nothing beside the list", 0, library.extensionRead { db ->
             db.query("SELECT 1 FROM source_chapter_identities WHERE listed = 0") { 1 }.size
@@ -126,6 +116,92 @@ class BackupNumbersTest {
         assertEquals(0, snapshot.omissions)
         writeBackup(file, snapshot.books, emptyList(), emptyList(), "1", 5L)
         return readBackup(file).also { assertEquals(NumberingApp.COMPUTER, it.app) }.novels.single()
+    }
+
+    private val alike = List(6) { BookPage("Northanger Abbey", text = it != 1) }
+
+    /** The phone's number 3 is another page than the computer's, and every page has the same title. */
+    @Test fun thePhonesBackupWithEqualTitlesInABookAtItsOldNumbers() {
+        for (noted in listOf(true, false)) for (own in listOf(true, false)) for (again in listOf(true, false)) {
+            val what = "identities $noted, own mark $own, file downloaded again $again"
+            val book = numbered(alike)
+            val library = library()
+            library.storeNumbered(key, book, noted = noted)
+            if (own) library.markChapters(listOf(ChapterKey(key, "${key.url}/4")), true, 2L)
+            val list = library.book(key)!!.chapters
+            val saved = backup(book, NumberingApp.PHONE, setOf(3), place = 4)
+            library.restoreBackup(saved, 3L)
+            assertEquals("$what: the list stays as it was", list, library.book(key)!!.chapters)
+            assertEquals(what, if (own) setOf("${key.url}/4") else emptySet<String>(), library.book(key)!!.readChapters)
+            assertEquals(what, 0, library.restoreBackup(saved, 4L).marked)
+            if (again) library.keepSourceEpub(key, book.path, "Book", 5L) else assertTrue(what, library.moveSourceBook(key))
+            val now = library.book(key)!!
+            assertEquals(what, book.addresses, now.chapters.map { it.url })
+            assertEquals(what, listOfNotNull(3, 5.takeIf { own }).map(book.addresses::get).toSet(), now.readChapters - now.incognitoRead)
+            assertEquals(what, setOf(book.addresses[4]), now.portableProgress.filterValues { it.fraction in .01..<1.0 }.keys)
+            assertEquals("$what: nothing beside the list", 0L, library.extensionRead { db ->
+                db.query("SELECT COUNT(*) FROM source_chapter_identities WHERE listed = 0") { it.getLong(1) }.single()
+            })
+        }
+    }
+
+    /** Before the file is here the phone's list is all there is of the book, and it can be used. */
+    @Test fun thePhonesBackupWithoutTheFile() {
+        val book = numbered(alike)
+        val library = library()
+        library.restoreBackup(backup(book, NumberingApp.PHONE, setOf(2, 3), place = 4), 2L)
+        val before = library.book(key)!!
+        assertEquals(listOf(true, true, false), before.chapters.map { it.url in before.readChapters })
+        assertEquals(before.chapters[2], before.continueChapter())
+        assertTrue(isWholeBook(before, null))
+        library.markChapters(listOf(ChapterKey(key, before.chapters[0].url)), false, 3L)
+        library.markChapters(listOf(ChapterKey(key, before.chapters[2].url)), true, 4L)
+        // One of the computer comes after it, and has other pages at these numbers.
+        library.restoreBackup(backup(book, NumberingApp.COMPUTER, setOf(5)), 5L)
+        assertEquals(listOf("${key.url}/4"), library.book(key)!!.chapters.map { it.url })
+        library.keepSourceEpub(key, book.path, "Book", 6L)
+        val now = library.book(key)!!
+        assertEquals(book.addresses, now.chapters.map { it.url })
+        assertEquals(setOf(3, 4, 5).map(book.addresses::get).toSet(), now.readChapters - now.incognitoRead)
+    }
+
+    /** Chapters of a website can have such addresses too. They are what they are, whichever app read them. */
+    @Test fun aNovelOfAWebsiteWithNumbersForAddresses() {
+        for (there in listOf(true, false)) {
+            val library = library()
+            val chapters = (1..4).map { Chapter("${key.url}/$it", "Chapter $it", 0L, it.toFloat()) }
+            if (there) library.remember(key, Novel(key.url, "Serial", Language.EN, initialized = true), chapters)
+            val saved = JSONObject().put("version", 2).put("createdAt", 1L).put("appVersionName", "0.1.0-beta.425").put("novels", JSONArray().put(JSONObject()
+                .put("sourceId", key.sourceId).put("url", key.url).put("title", "Serial").put("favorite", true)
+                .put("chapters", JSONArray(chapters.map { JSONObject().put("url", it.url).put("name", it.name).put("chapterNumber", it.chapterNumber).put("read", it == chapters[1]) }))))
+            library.restoreBackup(readBackup(Files.writeString(temp.newFile().toPath(), saved.toString())), 2L)
+            assertEquals(chapters.map { it.url }, library.book(key)!!.chapters.map { it.url })
+            assertEquals(setOf(chapters[1].url), library.book(key)!!.readChapters)
+        }
+    }
+
+    /** Titles that only count say nothing, but a new backup has the address the chapter will have. */
+    @Test fun aNewBackupInABookAtItsOldNumbers() {
+        val book = numbered(List(4) { BookPage("Chapter ${it + 1}") })
+        val from = library()
+        from.storeNumbered(key, book)
+        from.moveSourceBook(key)
+        from.markChapters(listOf(ChapterKey(key, book.addresses[1])), true, 2L)
+        from.position(ChapterKey(key, book.addresses[2]), 0, 0, portable = PortableChapterProgress(.4, 1, 0))
+        from.flush()
+        val saved = BackupContents(2, 1L, listOf(written(from)), emptyList(), emptyList(), app = NumberingApp.COMPUTER)
+        for (noted in listOf(true, false)) for (again in listOf(true, false)) {
+            val what = "identities $noted, file downloaded again $again"
+            val library = library()
+            library.storeNumbered(key, book, noted = noted)
+            val list = library.book(key)!!.chapters
+            library.restoreBackup(saved, 3L)
+            assertEquals(what, list, library.book(key)!!.chapters)
+            assertEquals("$what: what the list does not have is not counted", emptySet<String>(), library.book(key)!!.readChapters)
+            assertEquals(what, 0, library.restoreBackup(saved, 4L).marked)
+            if (again) library.keepSourceEpub(key, book.path, "Book", 5L) else assertTrue(what, library.moveSourceBook(key))
+            check(library, book, setOf(1), null, what, begun = setOf(2))
+        }
     }
 
     /** A new backup names the chapters by their lasting addresses, and leaves out what is in doubt. */

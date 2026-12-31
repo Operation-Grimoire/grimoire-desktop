@@ -5,6 +5,8 @@ import io.grimoire.reading.epub.EpubNumbers
 import io.grimoire.reading.epub.NumberedEpubLists
 import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.LocalBooks
+import org.json.JSONArray
+import org.json.JSONObject
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -29,6 +31,23 @@ internal class NumberedBook(val pages: List<BookPage>, val path: Path) {
     /** The address book as the other app has it: to the code here, its own list is always the one of the computer. */
     val ofPhone: SourceAddresses = SourceAddresses(addresses, checkNotNull(EpubNumbers.decode(now.addresses!!.numbers.encode()
         .replace("\"phone\"", "\"other\"").replace("\"computer\"", "\"phone\"").replace("\"other\"", "\"computer\""))))
+
+    /** The file an earlier version of [app] wrote; without [names] one that does not say which app it is from. */
+    fun backup(
+        key: NovelKey, app: NumberingApp, file: Path, read: Set<Int>, place: Int? = null, resume: Int? = place, names: Boolean = true,
+    ): BackupContents {
+        val list = listOf(app)
+        val root = JSONObject().put("version", 2).put("createdAt", 1L).put("novels", JSONArray().put(JSONObject()
+            .put("sourceId", key.sourceId).put("url", key.url).put("title", "Book").put("favorite", true).put("lastReadAt", 1_700_000_000_000L)
+            .put("resumeChapterUrl", resume?.let { "${key.url}/${list.indexOf(it)}" } ?: JSONObject.NULL)
+            .put("chapters", JSONArray(list.mapIndexedNotNull { n, page ->
+                if (page !in read && page != place) null else JSONObject().put("url", "${key.url}/$n").put("name", pages[page].title)
+                    .put("chapterNumber", n + 1).put("read", page in read).put("readProgress", if (page == place) .4 else 0.0)
+                    .apply { if (page in read) put("firstReadAt", 1_700_000_000_000L + n) }
+            }))))
+        if (names) root.put("appVersionName", if (app == NumberingApp.COMPUTER) "desktop-0.1.0-alpha.32" else "0.1.0-beta.425")
+        return readBackup(Files.writeString(file, root.toString()))
+    }
 
     companion object {
         /** The way of Persuasion: Desktop left the headings of the volumes out. */

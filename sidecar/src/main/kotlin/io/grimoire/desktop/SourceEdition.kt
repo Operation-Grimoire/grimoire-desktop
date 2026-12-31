@@ -133,7 +133,7 @@ internal class SourceEdition private constructor(
             // Which chapter each row is: by its new address, by its old number, or by what it says.
             val chapterOf = HashMap<String, Int?>()
             for (row in rows) place[row.url]?.let { chapterOf[row.url] = it }
-            val numbered = file?.let { Numbered(key.url, rows.filter { row -> row.url !in place }, brought, chapters, it, same) }
+            val numbered = file?.let { Numbered(key.url, rows.filter { row -> row.url !in place }, brought, chapters, it, same, first = before == null) }
             numbered?.let { chapterOf += it.chapters() }
             fun byChapter() = rows.filter { chapterOf[it.url] != null }.groupBy { chapterOf.getValue(it.url)!! }
             matchEdition(key.url, rows.filter { it.url !in chapterOf }, chapters, byChapter().mapValues { it.value.first() })
@@ -206,7 +206,8 @@ internal class SourceEdition private constructor(
             }
 
             // What was read of a chapter the file does not have, or that is in doubt, stays beside the list.
-            val aside = holders.filter { it !in target && it in reading }.associateWith { absentChapterAddress() }
+            val waiting = rows.map { it.url }.filter { it !in holders && hasLastingAddress(it) }
+            val aside = (holders + waiting).filter { it !in target && it in reading }.associateWith { absentChapterAddress() }
             val mapping = HashMap<String, String?>()
             mapping.putAll(target)
             mapping.putAll(aside)
@@ -232,6 +233,8 @@ internal class SourceEdition private constructor(
             val merged = HashMap<String, SourceChapters.Decision>()
             for ((old, decision) in decisions) (target[old] ?: old).let { new -> merged[new] = merged[new]?.with(decision) ?: decision }
             if (novelId != null) {
+                // What a backup left beside the list was not sent from there.
+                for (row in rows) if (row.url in reading && (row.url !in holders || isAbsentChapter(row.url))) target[row.url]?.let { DesktopLibraryMirror.noteNew(sql, key, it) }
                 weighAgain(sql, key, novelId, shifted.values, records, ::ofAnother)
                 // What the reader did to a chapter that moved is said at its new address, as of when they did it.
                 for (url in shifted.values.toSet()) if (url in merged) DesktopLibraryMirror.noteNew(sql, key, url)
@@ -352,16 +355,17 @@ internal class SourceEdition private constructor(
     /** Those of [rows] that have an old number, and what it means in the [file]. */
     private class Numbered(
         novelUrl: String, rows: List<EditionRow>, private val brought: Map<String, String>, private val parsed: List<EditionChapter>,
-        private val file: SourceAddresses, same: Boolean,
+        private val file: SourceAddresses, same: Boolean, first: Boolean,
     ) {
         private val places = file.addresses.withIndex().associate { it.value to it.index }
         private val numbers = rows.mapNotNull { row -> sourceChapterPlace(novelUrl, row.url)?.let { row to it } }.toMap()
         private val computer = file.numbers.of(NumberingApp.COMPUTER)
-        private val phone = file.numbers.of(NumberingApp.PHONE)
-        private val byPhone = numbers.keys.filterTo(HashSet()) { brought[it.url] == FROM_PHONE && it.identity == null }
+
+        /** Those a backup of the phone brought. Its numbers are of the file the book has first, not of a later one. */
+        private val byPhone = if (!first) emptyMap() else rows.mapNotNull { row -> chapterPlaceOf(row.url)?.let { row to it } }.toMap()
 
         /** The rows are the list this app made of the file. */
-        private val own: Boolean = computer != null && numbers.isNotEmpty() && numbers.size == computer.size && byPhone.isEmpty() &&
+        private val own: Boolean = computer != null && numbers.isNotEmpty() && numbers.size == computer.size &&
             numbers.values.toSet() == computer.indices.toSet() && numbers.all { (row, n) ->
                 val named = isTitleOf(computer[n].titles + chapter(computer[n])?.titles.orEmpty(), row.name) ||
                     splitTitles(row.identity?.titles.orEmpty()).any { isTitleOf(computer[n].titles, it) }
@@ -382,7 +386,6 @@ internal class SourceEdition private constructor(
             for ((row, n) in numbers) {
                 val at = when {
                     own -> computer!![n].address
-                    row in byPhone -> file.numbers.chapterAt(n, row.name, NumberingApp.PHONE) ?: continue
                     row.identity?.text.isNullOrEmpty() && row.identity?.pictures.isNullOrEmpty() ->
                         (if (computer?.getOrNull(n)?.let { isTitleOf(it.titles, row.name) } == true) computer[n].address
                         else file.numbers.chapterAt(n, row.name)) ?: continue
@@ -390,6 +393,7 @@ internal class SourceEdition private constructor(
                 }
                 found[row.url] = at?.let(places::get)
             }
+            for ((row, number) in byPhone) found[row.url] = places[file.numbers.chapterAt(number.second, row.name, number.first) ?: continue]
             return found
         }
 
@@ -398,10 +402,8 @@ internal class SourceEdition private constructor(
             // Another edition says nothing more about it.
             if (brought[row.url] == DOUBTED) return true
             val n = numbers[row] ?: return false
-            if (row in byPhone) return false
             val said = Hlc.newest(decision?.mark, decision?.place)
             val writer = if (said != null) writers.of(said.deviceId) else when {
-                brought[row.url] == FROM_PHONE -> NumberingApp.PHONE
                 // A row that never had a text, and nothing says which app the backup was from.
                 brought[row.url] == null && row.identity == null -> null
                 else -> NumberingApp.COMPUTER
@@ -411,8 +413,11 @@ internal class SourceEdition private constructor(
 
         /** See [newPagesRead]. Only where the list that was read by is known. */
         fun passed(chapters: Map<Int, List<EditionRow>>, read: Set<String>): Set<String> {
-            val list = if (own) computer else if (byPhone.isNotEmpty()) phone
-                else computer.takeIf { numbers.isNotEmpty() && numbers.keys.all { it.identity == null } }
+            val list = when {
+                own -> computer
+                numbers.isEmpty() -> byPhone.values.firstOrNull()?.let { file.numbers.of(it.first) }
+                else -> computer.takeIf { numbers.keys.all { it.identity == null } }
+            }
             val before = list?.mapNotNullTo(HashSet()) { it.address } ?: return emptySet()
             return file.addresses.indices.toList().newPagesRead { at ->
                 if (file.addresses[at] !in before) null else chapters[at].orEmpty().any { it.url in read }

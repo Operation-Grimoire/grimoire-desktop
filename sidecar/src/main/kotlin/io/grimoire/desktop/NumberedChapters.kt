@@ -22,8 +22,8 @@ internal const val CREATE_EPUB_NUMBERS = """CREATE TABLE IF NOT EXISTS epub_numb
 internal const val CREATE_EPUB_MOVES = "CREATE TABLE IF NOT EXISTS epub_moves(storedAs TEXT PRIMARY KEY NOT NULL, attempts INTEGER NOT NULL)"
 
 /**
- * Chapters whose mark or place did not come from this computer's own numbers. Before the book moves: the app of the backup
- * that brought it ([FROM_PHONE], [FROM_COMPUTER]). After that: [DOUBTED], when another chapter may have been meant, or
+ * Chapters whose mark or place did not come from this computer's own numbers. Before the book moves: that a backup
+ * of this app brought it ([FROM_COMPUTER]). After that: [DOUBTED], when another chapter may have been meant, or
  * [PASSED], for a page the old list did not have and the reader was past. It goes when the reader does something there.
  */
 internal const val CREATE_NUMBERED_MARKS = """CREATE TABLE IF NOT EXISTS numbered_marks(
@@ -34,22 +34,25 @@ internal const val CREATE_NUMBERED_MARKS = """CREATE TABLE IF NOT EXISTS numbere
 /** Which app each device of the account has: the two numbered the chapters differently. */
 internal const val CREATE_SYNC_DEVICES = "CREATE TABLE IF NOT EXISTS sync_devices(device_id TEXT PRIMARY KEY NOT NULL, app TEXT)"
 
-internal const val FROM_PHONE = "phone"
 internal const val FROM_COMPUTER = "computer"
 internal const val DOUBTED = "doubted"
 internal const val PASSED = "passed"
 
-private const val END_MARK = "DELETE FROM numbered_marks WHERE source_id = NEW.source_id AND novel_url = NEW.novel_url AND chapter_url = NEW.chapter_url;"
+private const val END_MARK = "DELETE FROM numbered_marks WHERE source_id = NEW.source_id AND novel_url = NEW.novel_url AND chapter_url = NEW.chapter_url"
+
+/** A place says nothing of a mark: somebody can be at a page that counts as read here only because the reader was past it. */
+private const val KEEP_PASSED = " AND app != '$PASSED'"
 
 /** The reader's own word ends what [CREATE_NUMBERED_MARKS] says of a chapter. */
 internal val NUMBERED_MARK_TRIGGERS = listOf(
     // A damaged state cannot be read, and must not keep a new one from being written.
     "read AFTER UPDATE OF state ON reading_states WHEN CASE WHEN json_valid(OLD.state) AND json_valid(NEW.state) " +
         "THEN json_extract(OLD.state, '$.value.status') IS NOT json_extract(NEW.state, '$.value.status') ELSE 1 END",
+    "asked AFTER INSERT ON sync_read_requests",
+).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK; END" } + listOf(
     "place AFTER UPDATE OF fraction ON chapter_progress WHEN OLD.fraction != NEW.fraction",
     "begun AFTER INSERT ON chapter_progress",
-    "asked AFTER INSERT ON sync_read_requests",
-).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK END" }
+).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK$KEEP_PASSED; END" }
 
 private fun SyncSql.has(table: String) =
     query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", listOf(table)) { true }.isNotEmpty()

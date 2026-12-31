@@ -18,7 +18,7 @@ internal fun sourceEpubChapters(novelUrl: String, chapters: List<ImportedChapter
     }
 
 /** Whether [url] is the address of a chapter of a book that came as one file: by that file, or a number of an earlier version. */
-internal fun isSourceEpubChapter(novelUrl: String, url: String): Boolean = hasLastingAddress(url) || sourceChapterPlace(novelUrl, url) != null
+internal fun isSourceEpubChapter(novelUrl: String, url: String): Boolean = hasLastingAddress(url) || sourceChapterPlace(novelUrl, url) != null || chapterPlaceOf(url) != null
 
 /** [novel] with what its file says: the title, author and language it has, and its cover where the source shows none. */
 internal fun withEpubDetails(novel: Novel, epub: Novel): Novel = novel.copy(

@@ -81,7 +81,7 @@ internal fun optionalCandidates(candidates: List<BrowseSource>, wholeBook: Boole
 /** Whether [book] came as one file. Without its [source] installed, its chapter addresses tell. */
 internal fun isWholeBook(book: SavedBook, source: Source?): Boolean =
     if (source != null) source is EpubSource
-    else book.chapters.isNotEmpty() && (book.chapters.all { hasLastingAddress(it.url) } ||
+    else book.chapters.isNotEmpty() && (book.chapters.all { hasLastingAddress(it.url) || chapterPlaceOf(it.url) != null } ||
         book.chapters.withIndex().all { (i, chapter) -> chapter.url == sourceEpubChapterUrl(book.key.url, i) })
 
 /** Whether a search result is the book being moved itself, also when an older desktop stored its address in full. */

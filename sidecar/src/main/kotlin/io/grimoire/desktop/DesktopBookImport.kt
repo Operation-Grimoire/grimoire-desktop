@@ -146,9 +146,9 @@ internal object ImportedBookIdentity {
         }
     }
 
-    /** Whether the chapter at [chapterUrl] of [novel] syncs: any of a source, and an imported book's that has a sync id. */
-    fun syncsChapter(novel: NovelKey, chapterUrl: String): Boolean =
-        novel.sourceId != ANDROID_LOCAL_SOURCE_ID || syncChapterId(ChapterKey(novel, chapterUrl)) != null
+    /** Whether the chapter at [chapterUrl] of [novel] syncs: any of a source that others know too, and an imported book's that has a sync id. */
+    fun syncsChapter(novel: NovelKey, chapterUrl: String): Boolean = !isAbsentChapter(chapterUrl) && (
+        novel.sourceId != ANDROID_LOCAL_SOURCE_ID || syncChapterId(ChapterKey(novel, chapterUrl)) != null)
 
     /** The part of a chapter's URL that names it inside the book, or null when the chapter is not [novelUrl]'s. */
     private fun chapterId(novelUrl: String, chapterUrl: String): String? =

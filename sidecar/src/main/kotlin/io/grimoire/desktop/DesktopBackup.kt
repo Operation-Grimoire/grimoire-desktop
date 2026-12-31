@@ -327,15 +327,19 @@ internal fun BackupNovel.onImportedBook(book: SavedBook, numbering: List<String?
  */
 internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook, app: NumberingApp? = null): BackupNovel {
     val sources = SourceChapters(JdbcSyncSql(db))
-    if (!sources.hasNovel(key)) return this
+    if (!sources.hasNovel(key)) {
+        // What a book without identities lists stays its list, and these are not in it.
+        if (book.chapters.all { isAbsentChapter(it.url) } || chapters.none { waitsBeside(key.url, it.url) && book.chapters.none { c -> c.url == it.url } }) return this
+    } else if (book.chapters.all { isAbsentChapter(it.url) } && !sources.hasMoved(key)) return this
     val listed = book.chapters.associateBy { it.url }
+    val moved = sources.hasMoved(key)
     val targets = mutableMapOf<String, String>()
     for (chapter in chapters) {
         val url = chapter.url
         val here = listed[url]
         if (here == null) {
             sources.chapterAt(key, url, chapter.name, null, app)?.takeIf { it in listed }?.let { targets[url] = it }
-        } else if (sources.has(key, url) && !sources.isOfAnother(key, url, here.name, chapter.name, null)) targets[url] = url
+        } else if ((sources.has(key, url) || !moved) && !sources.isOfAnother(key, url, here.name, chapter.name, null)) targets[url] = url
     }
     if (targets.size < chapters.size) {
         // Reserve exact matches first. A unique, non-counting title can also identify a moved chapter
@@ -343,6 +347,8 @@ internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook, app: Numb
         val rows = SourceEdition.rows(db, key, book.chapters)
         val byTitle = matchBackupTitles(key.url, rows, chapters.map { it.name })
         val claimed = targets.values.toMutableSet()
+        val beside = rows.mapNotNullTo(HashSet()) { row -> row.url.takeIf { it !in listed } }
+        for (chapter in chapters) if (chapter.url in beside && claimed.add(chapter.url)) targets[chapter.url] = chapter.url
         for ((index, chapter) in chapters.withIndex()) {
             val url = chapter.url
             if (url in targets) continue
@@ -351,7 +357,8 @@ internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook, app: Numb
                 targets[url] = match
             } else if (url in readChapters || url in incognitoRead || url in progress) {
                 // Ambiguous titles still need a stable address across repeated restores.
-                val aside = absentBackupAddress(url, chapter.name)
+                // One that says which chapter it is once the book has moved keeps its address.
+                val aside = if (!moved && waitsBeside(key.url, url)) url else absentBackupAddress(url, chapter.name)
                 db.execute(
                     "INSERT OR IGNORE INTO source_chapter_identities (source_id, novel_url, chapter_url, titles, listed) VALUES (?, ?, ?, ?, 0)",
                     key.sourceId, key.url, aside, joinTitles(listOf(chapter.name)),
@@ -371,7 +378,21 @@ internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook, app: Numb
 }
 
 /**
- * What a restored backup with old chapter numbers leaves to be known: which [app] counted them, for the day the file of the
+ * A backup of the phone has the phone's numbers, and what those mean here only the file can say. Until the book has moved they
+ * wait at addresses of their own ([chapterAddressOf]): they are no numbers of this app, and nothing is sent of them.
+ */
+internal fun BackupNovel.withOwnNumbers(db: Connection, app: NumberingApp?): BackupNovel {
+    if (app != NumberingApp.PHONE || key.sourceId == ANDROID_LOCAL_SOURCE_ID) return this
+    val listed = chapters.filterNot { isAbsentChapter(it.url) }.ifEmpty { return this }
+    // The numbers of an EPUB count from 0, and its chapters from 1. A website can have numbers in its addresses too.
+    val places = listed.associate { it.url to (sourceChapterPlace(key.url, it.url)?.takeIf { n -> it.chapterNumber == n + 1f } ?: return this) }
+    if (savedNumbers(JdbcSyncSql(db), key) != null) return this
+    val names = listed.associate { it.url to it.name }
+    return mapChapters { url -> places[url]?.let { chapterAddressOf(app, it, names.getValue(url)) } ?: url }.copy(occurrences = emptyList())
+}
+
+/**
+ * What a restored backup with old chapter numbers leaves to be known: that this app counted them, for the day the file of the
  * novel comes, or with the file here already, the pages that app did not list and the reader was past. Those are returned,
  * to be noted as [PASSED]. [old] is the novel as it was before, and [stored] as it is now.
  */
@@ -384,8 +405,8 @@ internal fun BackupNovel.noteNumbers(db: Connection, old: SavedBook?, stored: Sa
     if (numbers == null) {
         val before = old?.let { it.readChapters + it.portableProgress.keys + listOfNotNull(it.position?.chapterUrl) }.orEmpty()
         val listed = stored.chapters.mapTo(HashSet()) { it.url }
-        for (url in numbered) if (url in listed && url !in before) {
-            putNumberedMark(sql, ChapterKey(key, url), if (app == NumberingApp.COMPUTER) FROM_COMPUTER else FROM_PHONE)
+        if (app == NumberingApp.COMPUTER) for (url in numbered) if (url in listed && url !in before) {
+            putNumberedMark(sql, ChapterKey(key, url), FROM_COMPUTER)
         }
         return emptyList()
     }

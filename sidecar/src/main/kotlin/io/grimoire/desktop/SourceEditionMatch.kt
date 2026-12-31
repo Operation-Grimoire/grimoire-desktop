@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.api.model.novel.PageContent
+import io.grimoire.reading.epub.NumberingApp
 import io.grimoire.reading.sync.SyncLimits
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -23,6 +24,28 @@ private const val ABSENT = "absent:"
 
 /** The address of a chapter that the file here does not have. No device shares it, and it is never sent. */
 internal fun absentChapterAddress(): String = ABSENT + UUID.randomUUID()
+
+/**
+ * The same for a chapter that a backup of the other app has at the old number [place], in a book whose own numbers are not
+ * known here yet. The file says which chapter that is ([chapterPlaceOf]). A backup restored again has the same address.
+ */
+internal fun chapterAddressOf(app: NumberingApp, place: Int, title: String): String =
+    "$ABSENT${app.name.lowercase(Locale.ROOT)}/$place/${sha256Hex(title).take(16)}"
+
+/** The app and its number for the chapter at [url], see [chapterAddressOf]. Null for any other address. */
+internal fun chapterPlaceOf(url: String): Pair<NumberingApp, Int>? {
+    if (!isAbsentChapter(url)) return null
+    val (name, place) = url.removePrefix(ABSENT).split('/', limit = 3).takeIf { it.size == 3 } ?: return null
+    val app = NumberingApp.entries.firstOrNull { it.name.lowercase(Locale.ROOT) == name } ?: return null
+    return place.toIntOrNull()?.takeIf { it >= 0 }?.let { app to it }
+}
+
+/**
+ * Whether a chapter at [url] can wait beside the list of the book at [novelUrl]: one its file does not have, or one of a
+ * backup by its lasting address while the book still has the numbers of an earlier version.
+ */
+internal fun waitsBeside(novelUrl: String, url: String): Boolean =
+    isAbsentChapter(url) || hasLastingAddress(url) && !hasLastingAddress(novelUrl)
 
 internal fun absentBackupAddress(url: String, title: String): String = ABSENT + "backup:" + sha256Hex("${url.length}:$url$title")
 

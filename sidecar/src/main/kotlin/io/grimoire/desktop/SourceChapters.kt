@@ -40,10 +40,14 @@ internal class SourceChapters(private val sql: SyncSql) {
         val url: String, val titles: List<String>, val others: Set<String>, val decision: Decision?,
         /** Stored by an earlier version, and nothing was noted of its text yet. */
         val earlier: Boolean, val listed: Boolean,
-    )
+    ) {
+        /** With what was just written of it. The other chapters of the book are not read again for that: there can be thousands. */
+        fun with(titles: List<String> = this.titles, others: Collection<String> = this.others) =
+            Known(url, titles, others.toSet(), decisionIn(others.toList()), earlier, listed)
+    }
 
     private val present by lazy { sql.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'source_chapter_identities'") { true }.isNotEmpty() }
-    private val novels = HashMap<NovelKey, Map<String, Known>>()
+    private val novels = HashMap<NovelKey, MutableMap<String, Known>>()
 
     private fun of(key: NovelKey): Map<String, Known> = if (!present) emptyMap() else novels.getOrPut(key) {
         sql.query(
@@ -52,7 +56,11 @@ internal class SourceChapters(private val sql: SyncSql) {
         ) {
             val others = splitTitles(it.text(2)!!)
             Known(it.text(0)!!, splitTitles(it.text(1)!!), others.toSet(), decisionIn(others), it.long(3) == 1L, it.long(4) == 1L)
-        }.associateBy { it.url }
+        }.associateByTo(HashMap()) { it.url }
+    }
+
+    private fun keep(key: NovelKey, known: Known) {
+        novels[key]?.put(known.url, known)
     }
 
     /** Whether [url] is a chapter of a source EPUB of this library. */
@@ -73,7 +81,7 @@ internal class SourceChapters(private val sql: SyncSql) {
             "UPDATE source_chapter_identities SET others = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
             listOf(lines.joinToString("\n"), key.sourceId, key.url, url),
         )
-        novels.remove(key)
+        keep(key, known.with(others = lines))
     }
 
     /** Whether a book is a source EPUB here. */
@@ -140,11 +148,12 @@ internal class SourceChapters(private val sql: SyncSql) {
     /** Forgets what is known of the last decision about the chapter: the account took it back. */
     fun undecided(key: NovelKey, url: String) {
         val known = of(key)[url]?.takeIf { it.decision != null } ?: return
+        val lines = known.others.filterNot { it.startsWith(DECIDED) }
         sql.execute(
             "UPDATE source_chapter_identities SET others = ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
-            listOf(known.others.filterNot { it.startsWith(DECIDED) }.joinToString("\n"), key.sourceId, key.url, url),
+            listOf(lines.joinToString("\n"), key.sourceId, key.url, url),
         )
-        novels.remove(key)
+        keep(key, known.with(others = lines))
     }
 
     /**
@@ -163,7 +172,7 @@ internal class SourceChapters(private val sql: SyncSql) {
             "UPDATE source_chapter_identities SET titles = titles || char(10) || ? WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
             listOf(title.replace('\n', ' '), key.sourceId, key.url, url),
         )
-        novels.remove(key)
+        keep(key, known.with(titles = known.titles + title.replace('\n', ' ')))
         return false
     }
 
@@ -178,7 +187,7 @@ internal class SourceChapters(private val sql: SyncSql) {
             "UPDATE source_chapter_identities SET others = others || char(10) || '$SENT_AGAIN' WHERE source_id = ? AND novel_url = ? AND chapter_url = ?",
             listOf(key.sourceId, key.url, url),
         )
-        novels.remove(key)
+        of(key)[url]?.let { keep(key, it.with(others = it.others + SENT_AGAIN)) }
         return true
     }
 
