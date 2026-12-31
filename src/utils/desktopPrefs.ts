@@ -53,7 +53,7 @@ export interface DesktopPrefs extends EnginePrefs {
   /** Read-aloud continues into the next chapter. */
   ttsAutoAdvance: boolean;
   onboardingDismissed: boolean;
-  /** One-time Grimoire Cloud sign-in intro dialog has appeared on this device (strictly device-local). */
+  /** One-time Grimoire Cloud sign-in intro dialog has appeared on this device. */
   cloudIntroSeen: boolean;
   autoCheckAppUpdates: boolean;
   /** The app-update channel the user picked; null follows the running build's channel. */

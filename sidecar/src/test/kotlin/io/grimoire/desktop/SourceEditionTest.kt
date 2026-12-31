@@ -362,6 +362,22 @@ class SourceEditionTest {
         assertEquals(Triple(0L, 0L, null), row())
     }
 
+    @Test fun aKeptDamagedLibraryProtectsOriginalsAndPartialsFromStartupCleanup() {
+        val library = library()
+        library.store(names("Alpha"))
+        val sources = checkNotNull(library.sourceOriginal(key)).parent
+        val orphan = Files.write(sources.resolve("${java.util.UUID.randomUUID()}.epub"), byteArrayOf(1))
+        val partial = Files.createFile(sources.parent.resolve(".import-abandoned.tmp"))
+        val damaged = Files.createFile(sources.parent.parent.resolve("library.sqlite.damaged"))
+        assertEquals(0, library.sweepOriginals())
+        assertEquals(0, library.sweepSourceOriginals())
+        assertTrue(Files.exists(orphan))
+        assertTrue(Files.exists(partial))
+        Files.delete(damaged)
+        assertEquals(1, library.sweepOriginals())
+        assertEquals(1, library.sweepSourceOriginals())
+    }
+
     @Test fun onlyAFileOfTheNameWeGiveWithNoBookIsSweptAtAStart() {
         val library = library()
         library.store(names("Alpha"))

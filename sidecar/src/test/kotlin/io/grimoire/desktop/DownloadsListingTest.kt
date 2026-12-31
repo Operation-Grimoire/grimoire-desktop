@@ -82,6 +82,39 @@ class DownloadsListingTest {
     }
 
     @Test
+    fun deletingAllDownloadsFromEitherScreenPreservesReviewTextAndImagesUntilExplicitDeletion() {
+        LocalLibrary(temp.newFolder().toPath()).use { library ->
+            library.add(first)
+            val image = "/illustration.png"
+            val pages = text + NovelPage(1, PageContent.Image(image))
+            val removed = mutableSetOf<String>()
+            withModel(library, { removed.addAll(it) }) { model ->
+                library.save(first, 1, 2, pages = pages)
+                val book = checkNotNull(library.book(first))
+                library.extensionWrite { it.detach(book, setOf(book.chapters.first().url)) }
+                val held = checkNotNull(library.book(first)).recovery.single()
+                fun assertOnlyReviewRemains() {
+                    assertTrue(library.novelsWithDownloads(true).isEmpty())
+                    assertTrue(checkNotNull(library.book(first)).downloaded.isEmpty())
+                    assertEquals(pages, library.savedCopy(first, held.id))
+                    assertTrue(library.recoveryBytes(first) > 0)
+                    assertTrue(removed.isEmpty())
+                }
+                assertNull(model.delete(DownloadTarget(first)).error)
+                assertOnlyReviewRemains()
+                library.save(first, 2, pages = pages)
+                assertNull(model.settle { openSaved(checkNotNull(library.book(first))) }.error)
+                assertNull(model.settle { deleteDownloads(book.chapters.map { it.url }) }.error)
+                assertOnlyReviewRemains()
+                assertNull(model.settle { reviewCopy(held.id, state.value.chapterSession, delete = true) }.error)
+                assertTrue(checkNotNull(library.book(first)).recovery.isEmpty())
+                assertEquals(0L, library.recoveryBytes(first))
+                assertEquals(setOf(image), removed)
+            }
+        }
+    }
+
+    @Test
     fun everyChapterWithADownloadIsListedOnceUnderItsNovel() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
             library.add(first)

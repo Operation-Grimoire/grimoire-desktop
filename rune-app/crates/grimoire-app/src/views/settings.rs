@@ -1776,6 +1776,7 @@ fn library(r: &mut Rows, m: &ReaderState) {
 #[derive(Clone, Copy)]
 pub(crate) enum FileAction {
     Backup,
+    Upgrade,
     Restore,
     Import,
     Folder,
@@ -1783,6 +1784,7 @@ pub(crate) enum FileAction {
 pub(crate) fn choose_file(s: &mut State, _: &mut Tx, action: FileAction) {
     use grimoire_platform::desktop;
     let path = match action {
+        FileAction::Upgrade => desktop::save_backup("before-upgrade.json.gz"),
         FileAction::Backup => desktop::save_backup("grimoire-backup.json.gz"),
         FileAction::Restore => desktop::restore_backup(),
         FileAction::Import => desktop::import_book(),
@@ -1795,6 +1797,7 @@ pub(crate) fn choose_file(s: &mut State, _: &mut Tx, action: FileAction) {
         modals::close(s);
     }
     let cmd = match action {
+        FileAction::Upgrade => Command::ExportUpgrade { path },
         FileAction::Backup => Command::CreateBackup { path },
         FileAction::Restore => Command::PrepareRestore { path },
         FileAction::Import => Command::PrepareBookImport { path },
@@ -1867,7 +1870,110 @@ fn backup(r: &mut Rows, m: &ReaderState) {
             )
             .child(buttons),
     );
-    if let Some(notice) = &m.backup_notice {
+    let review_hint = || i.t_args("review.hint", &[("title", &i.t("review.title"))]);
+    if m.omissions > 0 {
+        let detail = i.t_args(
+            if m.kept_complete {
+                "review.omitted"
+            } else {
+                "review.count"
+            },
+            &[("count", &m.omissions.to_string())],
+        );
+        r.add(
+            "omissions",
+            &i.t("review.incomplete"),
+            col()
+                .w_full()
+                .gap(6.)
+                .py(12.)
+                .child(
+                    text(i.t("review.incomplete"))
+                        .font(TITLE)
+                        .color(c.text_primary)
+                        .wrap(),
+                )
+                .child(text(detail).font(BODY).color(c.text_secondary).wrap())
+                .children(m.backup_review.then(|| {
+                    text(review_hint())
+                        .font(BODY)
+                        .color(c.text_secondary)
+                        .wrap()
+                }))
+                .children(m.omission_warning.then(|| {
+                    row().child(
+                        ActionButton::Secondary
+                            .build(c, i.t("common.done"), |s: &mut State| {
+                                s.send(Command::AcknowledgeOmissions)
+                            })
+                            .key("acknowledge-omissions"),
+                    )
+                })),
+        );
+    }
+    if m.reviewed > 0 {
+        let summary = i.t_args("review.restored", &[("count", &m.reviewed.to_string())]);
+        r.add(
+            "restore-review",
+            &summary,
+            text(summary.clone())
+                .font(BODY)
+                .color(c.text_primary)
+                .wrap(),
+        );
+    }
+    if m.backup_review && m.omissions == 0 {
+        let hint = review_hint();
+        r.add(
+            "backup-review",
+            &hint,
+            text(hint.clone()).font(BODY).color(c.text_secondary).wrap(),
+        );
+    }
+    if m.upgrade_available {
+        r.add(
+            "upgrade",
+            &i.t("review.upgrade"),
+            col()
+                .w_full()
+                .gap(8.)
+                .py(12.)
+                .child(
+                    text(i.t("review.upgrade"))
+                        .font(BODY)
+                        .color(c.text_primary)
+                        .wrap(),
+                )
+                .child(
+                    text(i.t("review.privacy"))
+                        .font(BODY)
+                        .color(c.text_secondary)
+                        .wrap(),
+                )
+                .child(
+                    row()
+                        .gap(8.)
+                        .flex_wrap()
+                        .child(
+                            ActionButton::Secondary
+                                .build(c, i.t("common.save"), |s: &mut State, tx: &mut Tx| {
+                                    choose_file(s, tx, FileAction::Upgrade)
+                                })
+                                .key("upgrade-save"),
+                        )
+                        .child(
+                            ActionButton::Ghost
+                                .build(c, i.t("common.delete"), |s: &mut State| {
+                                    s.modals.dialog = Some(Dialog::DeleteUpgrade);
+                                })
+                                .key("upgrade-delete"),
+                        ),
+                ),
+        );
+    }
+    if let Some(notice) = &m.backup_notice
+        && !(m.reviewed > 0 && notice.starts_with("Restored "))
+    {
         let n = if notice.starts_with("Backed up ")
             && let (Some(books), Some(imports)) = (m.backup_mergeable, m.backup_imports)
         {

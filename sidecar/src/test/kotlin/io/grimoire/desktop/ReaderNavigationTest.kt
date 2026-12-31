@@ -315,6 +315,51 @@ class ReaderNavigationTest {
             System.getProperties().remove(NAV_FAIL)
         }
     }
+
+    @Test
+    fun aListThatOnlyGrowsKeepsTheOpeningAndItsCommands() {
+        val chapters = (1..3).map { Chapter("/c/$it", "Chapter $it", it.toLong(), it.toFloat()) }
+        val book = SavedBook(key, Novel(key.url, "Story", Language.EN), chapters)
+        val open = ReaderState(view = View.BOOK, book = book)
+        fun token(state: ReaderState) = state.toJson { false }.getString("chapterSession")
+        fun next(change: (SavedBook) -> SavedBook) = open.copy(book = change(book)).revisedFrom(open)
+
+        val grown = next { it.copy(chapters = chapters.map { c -> c.copy(uploadDate = 99L) } + Chapter("/c/4", "Chapter 4", 0L, 4f)) }
+        assertEquals(token(open), token(grown))
+        assertTrue(grown.accepts("downloadChapters", token(open)))
+
+        val replaced = next { it.copy(chapters = listOf(chapters[0].copy(name = "Another")) + chapters.drop(1)) }
+        val withheld = next { it.copy(withheld = setOf("/c/2")) }
+        val removed = next { it.copy(chapters = chapters.drop(1)) }
+        for (changed in listOf(replaced, withheld, removed)) {
+            assertFalse(changed.accepts("downloadChapters", token(open)))
+            assertTrue(changed.accepts("downloadChapters", token(changed)))
+            // The chapter on screen is still the one that was opened.
+            assertTrue(changed.accepts("position", token(open)))
+            assertEquals(open.toJson { false }.getString("openingSession"), changed.toJson { false }.getString("openingSession"))
+        }
+        assertFalse(open.accepts("position", token(ReaderState())))
+        assertFalse(open.copy(recoveryOpen = true).accepts("read", token(open)))
+    }
+
+    @Test
+    fun aChapterWithANewDateStillOpensFromTheShownList() = reading(1, 1, 2) { model, library ->
+        val shown = model.state.value.book!!
+        library.remember(key, shown.novel, shown.chapters.map { it.copy(uploadDate = 99L, translator = "Someone") })
+        val after = model.settle { read(shown.chapters[1]) }
+        assertNull(after.error)
+        assertEquals("/c/2", after.chapter?.url)
+    }
+
+    @Test
+    fun aFinishedChapterIsMarkedEvenWhenTheReaderHasGoneOn() = reading(1, 1, 2) { model, library ->
+        val before = model.state.value
+        model.position(ChapterKey(key, "/c/1"), paragraph = 1, offset = 0, observed = before.projection!!, progress = 0.5)
+        model.markCurrentChapterRead(afterScroll = true)
+        model.back()
+        model.await { it.view == View.BOOK && it.chapterSession != before.chapterSession }
+        withTimeout(10_000) { while ("/c/1" !in library.book(key)!!.readChapters) kotlinx.coroutines.delay(10) }
+    }
 }
 
 private const val NAV_GATE = "navigation.test.gate"

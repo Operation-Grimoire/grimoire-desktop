@@ -290,9 +290,11 @@ internal data class FoundChapter(val chapter: Chapter, val unlocked: Boolean)
  */
 internal fun planChapterRefresh(
     existing: List<Chapter>, fetched: List<Chapter>, readerHas: () -> Set<String> = { emptySet() },
-): ChapterRefreshPlan {
+): ChapterRefreshPlan = checkedRefresh(existing, fetched, matchChapters(existing, fetched), readerHas)
+
+internal fun checkedRefresh(existing: List<Chapter>, fetched: List<Chapter>, priors: List<Chapter?>,
+    readerHas: () -> Set<String>): ChapterRefreshPlan {
     if (fetched.isEmpty() && existing.isNotEmpty()) return ChapterRefreshPlan.Keep(ISSUE_NO_CHAPTERS)
-    val priors = matchChapters(existing, fetched)
     val stayed = priors.mapNotNullTo(HashSet()) { it?.url }
     if (existing.size >= SUSPECT_TRUNCATION_MIN_LIST) {
         val deleteCount = existing.size - stayed.size
@@ -485,6 +487,7 @@ internal class LibraryUpdater(
             library.setUpdateIssue(book.key, title, UpdateIssueSeverity.ERROR, describe(failure))
             return RefreshOutcome.Failed
         }
+        (chapters as? ChapterListingResult)?.expected = book.chapters
         return store(book.key, fetched, chapters, requireFavorite)
     }
 }

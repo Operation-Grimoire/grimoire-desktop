@@ -996,5 +996,22 @@
   "bookLocker.again": "ดาวน์โหลด EPUB อีกครั้ง",
   "bookLocker.chapter": "บทที่ {number}",
   "bookLocker.deleteDownload": "ลบไฟล์ที่ดาวน์โหลดหรือไม่",
-  "bookLocker.badgeDownloading": "กำลังดาวน์โหลด"
+  "bookLocker.badgeDownloading": "กำลังดาวน์โหลด",
+  "review.read": "ทำเครื่องหมายว่าอ่านแล้ว",
+  "review.unread": "ยังไม่ได้อ่าน",
+  "review.place": "ตำแหน่งที่อ่าน",
+  "review.hint": "หากต้องการดูรายการที่ไม่รวมในข้อมูลสำรอง ให้เปิด “{title}” ที่หน้าหนังสือ",
+  "review.restored": "จำนวนรายการที่ส่งให้ตรวจสอบ · {count}",
+  "review.count": "จำนวนค่าที่ละไว้ · {count}",
+  "review.title": "บทที่บันทึกไว้เพื่อตรวจสอบ",
+  "review.device": "เฉพาะอุปกรณ์นี้",
+  "review.noCopy": "ไม่มีข้อความที่บันทึกไว้",
+  "review.open": "เปิดสำเนาที่บันทึกไว้",
+  "review.readOnly": "สำเนาที่บันทึกไว้ · อ่านอย่างเดียว",
+  "review.remove": "ลบรายการที่บันทึกไว้นี้อย่างถาวรหรือไม่",
+  "review.incomplete": "การสำรองข้อมูลอัตโนมัติไม่สมบูรณ์",
+  "review.omitted": "ค่าที่ข้าม: {count} เก็บสำเนาฉบับสมบูรณ์ล่าสุดไว้แล้ว",
+  "review.upgrade": "ก่อนอัปเกรด",
+  "review.privacy": "ไฟล์นี้อาจมีประวัติการอ่านส่วนตัว โปรดบันทึกก่อนถอนการติดตั้ง",
+  "review.partial": "ส่งออกโดยไม่รวมข้อมูลการอ่านที่ข้ามหรือไม่"
 }

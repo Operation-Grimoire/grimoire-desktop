@@ -160,6 +160,10 @@ internal class DesktopDatabase(
                         connection.execute("DROP TABLE imported_locker_files")
                     }
                 }
+                // The lease and this write transaction cover both publication and migration.
+                val books = connection.prepareUpgrade(directory)
+                createChapterProtection(connection)
+                connection.seedChapterProtection(books)
                 connection.execute("PRAGMA user_version=$DESKTOP_SCHEMA_VERSION")
             }
             // Also support databases created by earlier local SQL24 builds.
@@ -200,6 +204,22 @@ internal class DesktopDatabase(
             root.optString("database") != "library.sqlite" || root.optString("id") != id) {
             throw CorruptLibraryException("Desktop storage handoff changed; close older readers and restore a coherent store copy")
         }
+    }
+
+    /** A second library may still reference originals missing from the active index. Fail closed on inspection errors. */
+    fun canSweepBookFiles(): Boolean = try {
+        verifyMarker()
+        val active = setOf("library.json", "library.json.before-sqlite", "library.sqlite",
+            "library.sqlite-wal", "library.sqlite-shm", "library.sqlite-journal")
+        Files.list(directory).use { entries ->
+            entries.noneMatch { path ->
+                val name = path.fileName.toString().lowercase()
+                name !in active && (name.startsWith("library.") || ".sqlite" in name ||
+                    name.endsWith(".db") || listOf("damaged", "corrupt", "broken", "quarantine").any { it in name })
+            }
+        }
+    } catch (_: Exception) {
+        false
     }
 
     fun <T> transaction(beforeCommit: () -> Unit = {}, action: () -> T): T {
@@ -269,12 +289,14 @@ internal class DesktopDatabase(
                 createUpdateTables(db)
                 createDownloadQueue(db)
                 createSyncTables(db)
+                createChapterProtection(db)
                 db.execute(CREATE_SOURCE_PREFERENCES)
                 db.execute("INSERT INTO settings VALUES('id',?),('phase','imported')", UUID.randomUUID().toString())
                 if (manifest != null) {
                     db.execute("INSERT OR IGNORE INTO settings VALUES('record_opened_history','0')")
                 }
                 books.forEach { book -> db.putBook(book) }
+                db.seedChapterProtection(books)
                 // Keep only one chapter payload alive, even for libraries larger than the JVM heap.
                 books.forEach { book -> book.downloaded.forEach { url ->
                     val key = ChapterKey(book.key, url)
@@ -440,7 +462,7 @@ internal const val CREATE_KEPT_PLACES = """CREATE TABLE IF NOT EXISTS kept_place
     PRIMARY KEY(source_id,novel_url,chapter_url),
     FOREIGN KEY(source_id,novel_url) REFERENCES books(source_id,novel_url) ON DELETE CASCADE)"""
 
-internal const val DESKTOP_SCHEMA_VERSION = 25L
+internal const val DESKTOP_SCHEMA_VERSION = 26L
 
 /**
  * SQL11: settings a ConfigurableSource declares, as the strings Android keeps under `source.<pkg>.<key>`.

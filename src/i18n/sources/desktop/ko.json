@@ -996,5 +996,22 @@
   "bookLocker.again": "EPUB 다시 다운로드",
   "bookLocker.chapter": "{number}장",
   "bookLocker.deleteDownload": "다운로드를 삭제할까요?",
-  "bookLocker.badgeDownloading": "다운로드 중"
+  "bookLocker.badgeDownloading": "다운로드 중",
+  "review.read": "읽음 표시",
+  "review.unread": "읽지 않음",
+  "review.place": "읽던 위치",
+  "review.hint": "백업에서 제외된 항목은 책 페이지에서 ‘{title}’을 열어 확인하세요.",
+  "review.restored": "검토할 항목 수 · {count}",
+  "review.count": "제외된 값 수 · {count}",
+  "review.title": "검토할 저장된 챕터",
+  "review.device": "이 기기에만 저장됨",
+  "review.noCopy": "저장된 본문 없음",
+  "review.open": "저장된 사본 열기",
+  "review.readOnly": "저장된 사본 · 읽기 전용",
+  "review.remove": "이 저장 항목을 영구적으로 삭제할까요?",
+  "review.incomplete": "불완전한 자동 백업",
+  "review.omitted": "제외된 값: {count}개. 이전 전체 백업은 유지됩니다.",
+  "review.upgrade": "업그레이드 전",
+  "review.privacy": "이 파일에는 비공개 독서 기록이 포함될 수 있습니다. 앱을 제거하기 전에 저장하세요.",
+  "review.partial": "제외된 독서 데이터 없이 내보낼까요?"
 }

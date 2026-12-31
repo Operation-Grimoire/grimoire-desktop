@@ -169,7 +169,7 @@ export function ChapterRow({
                 !enabled ? "text-faint" : current ? "text-accent" : ch.read ? "text-faint" : "text-foreground",
               )}
             >
-              {chapterTitle(ch.name, number)}
+              {chapterTitle(ch.name, number)}{ch.withheld && ` · ${t(ch.locked ? "settings.unavailable" : "review.device")}`}
             </span>
             {percent && <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{percent}</span>}
             {dated && (

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { Button } from "@/components/ui/button";
 import type { AutoBackupSettings, ReaderState } from "../api/types";
@@ -31,6 +32,7 @@ function defaultName(): string {
 export function BackupSection({ state }: { state: ReaderState }) {
   const { t } = useI18n();
   const preview = state.backupPreview;
+  const [remove, setRemove] = useState(false);
 
   const createBackup = async () => {
     const path = await save({ defaultPath: defaultName(), filters: backupFilters() });
@@ -62,6 +64,29 @@ export function BackupSection({ state }: { state: ReaderState }) {
         </div>
       )}
 
+      {!!state.reviewed && <p role="status" className="mt-3">{t("review.restored", { count: state.reviewed })}</p>}
+      {state.backupReview && <p className="mt-3 text-muted-foreground">{t("review.hint", { title: t("review.title") })}</p>}
+      {!!state.omissions && <SettingGroup title={t("review.incomplete")}>
+        <p role="status">{t(state.keptComplete ? "review.omitted" : "review.count", { count: state.omissions })}</p>
+        {state.omissionWarning && <Button onClick={() => void rpc("acknowledgeOmissions")}>{t("common.done")}</Button>}
+      </SettingGroup>}
+      {state.upgradeAvailable && <SettingGroup title={t("review.upgrade")}>
+        <p>{t("review.privacy")}</p>
+        <div className="flex gap-2">
+          <Button onClick={async () => {
+            const path = await save({defaultPath: "before-upgrade.json.gz", filters: backupFilters()});
+            if (path) void rpc("exportUpgrade", {path});
+          }}>{t("common.save")}</Button>
+          <Button onClick={() => setRemove(true)}>{t("common.delete")}</Button>
+        </div>
+        {remove && <ConfirmDialog title={t("review.upgrade")} message={t("review.remove")}
+          confirmLabel={t("common.delete")} onCancel={() => setRemove(false)}
+          onConfirm={() => { setRemove(false); void rpc("deleteUpgrade"); }} />}
+      </SettingGroup>}
+      {state.partialExport && <ConfirmDialog title={t("backup.create")}
+        message={[t("review.count", { count: state.partialOmissions ?? 0 }), t("review.partial")].join(" ")}
+        confirmLabel={t("common.save")} tone="accent" onCancel={() => void rpc("cancelPartial")}
+        onConfirm={() => void rpc("confirmPartial")} />}
       <AutomaticBackups state={state} />
 
       {preview && (

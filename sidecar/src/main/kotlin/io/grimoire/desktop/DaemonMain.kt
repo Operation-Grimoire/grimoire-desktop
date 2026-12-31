@@ -67,7 +67,8 @@ fun main(args: Array<String>) {
     try {
         require(args.size % 2 == 0) { "Use --extension MANIFEST --data DIRECTORY --app-version VERSION" }
         val options = args.toList().chunked(2).associate { it[0] to it[1] }
-        require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" }) { "Unknown desktop argument" }
+        require(options.keys.all { it == "--extension" || it == "--data" || it == "--app-version" || it == "--chapter-protocol" }) { "Unknown desktop argument" }
+        require(options["--chapter-protocol"] == "1") { "Incompatible desktop client. Update the app and sidecar together." }
 
         val account = cloudSessionAccount(options["--data"]?.let(Paths::get))
         val reader = BufferedReader(InputStreamReader(System.`in`, StandardCharsets.UTF_8))
@@ -579,7 +580,7 @@ internal suspend fun watchLeftChapters(states: Flow<ReaderState>, left: suspend 
 
 /** The chapter open in the reader, or null. */
 internal fun openChapter(state: ReaderState): ChapterKey? =
-    if (state.view != View.READER) null else state.book?.let { book -> state.chapter?.let { ChapterKey(book.key, it.url) } }
+    if (state.view != View.READER || state.recoveryOpen) null else state.book?.let { book -> state.chapter?.let { ChapterKey(book.key, it.url) } }
 
 /** [LocalSyncAccount] when the environment names a service on this computer, and [NoSyncAccount] otherwise. */
 internal fun syncAccounts(environment: Map<String, String>, log: (String) -> Unit = System.err::println): SyncAccounts =
@@ -697,7 +698,16 @@ private fun dispatchMethod(
     coverProxy: CoverProxyServer,
     library: LocalLibrary,
 ) {
+    val state = model.state.value
+    if (!state.accepts(method, params.optString("chapterSession"))) {
+        // The page reports these two by itself as it closes. Anything else was asked for, so say that it was not done.
+        if (method == "position" || method == "markCurrentChapterRead") return
+        error("The chapter list changed. Try again.")
+    }
     when (method) {
+        "openSavedCopy", "deleteSavedCopy" -> model.reviewCopy(params.getLong("id"), state.chapterSession, method == "deleteSavedCopy")
+        "exportUpgrade" -> model.manageRecovery(Paths.get(params.getString("path")))
+        "deleteUpgrade" -> model.manageRecovery(null)
         "unlockHiddenShelves" -> model.unlockHiddenShelves(
             params.getString("pin"),
             params.optBoolean("create"),
@@ -715,6 +725,8 @@ private fun dispatchMethod(
         "cancelBookImport" -> model.cancelBookImport()
         "exportEpub" -> model.exportEpub(Paths.get(params.getString("path")))
         "showLibrary" -> model.showLibrary()
+        "acknowledgeOmissions" -> model.acknowledgeOmissions()
+        "confirmPartial", "cancelPartial" -> model.answerPartial(method == "confirmPartial")
         "createBackup" -> model.createBackup(Paths.get(params.getString("path")))
         "restoreBackup" -> model.restoreBackup(Paths.get(params.getString("path")))
         "showUpdates" -> model.showUpdates()
@@ -1109,13 +1121,24 @@ private fun QuickView.toJson(): JSONObject = JSONObject()
     .put("error", error ?: JSONObject.NULL)
 
 internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObject = JSONObject()
+    .put("chapterSession", chapterToken())
+    .put("openingSession", chapterSession)
+    .put("recoveryOpen", recoveryOpen)
+    .put("upgradeAvailable", upgradeAvailable)
+    .put("omissions", omissions)
+    .put("reviewed", reviewed)
+    .put("backupReview", backupReview)
+    .put("keptComplete", keptComplete)
+    .put("partialOmissions", partialOmissions)
+    .put("omissionWarning", omissionWarning)
+    .put("partialExport", partialExport)
     .put("view", view.name)
     .put("bookOrigin", bookOrigin.name)
     .put("busy", busy)
     .put("offline", offline)
     .put("error", error ?: JSONObject.NULL)
     .put("sourceName", sourceName ?: JSONObject.NULL)
-    .put("historyRecording", historyRecording)
+    .put("historyRecording", historyRecording && !recoveryOpen)
     .put("hasHiddenShelves", hasHiddenShelves)
     .put("lockedNovels", JSONArray(lockedNovels.map { "${it.sourceId}:${it.url}" }))
     .put("migration", migration?.let { m ->
@@ -1208,7 +1231,7 @@ internal fun ReaderState.toJson(hasSessionCookies: (String) -> Boolean): JSONObj
     )?.put("chapterListing", chapterListing[book.key]?.toJson() ?: JSONObject.NULL)
         ?.put("sourceName", bookSourceName ?: knownSourceNames[book.key.sourceId] ?: JSONObject.NULL)
         ?.put("webUrl", bookWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
-    .put("chapter", chapter?.toJson()?.put("webUrl", chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
+    .put("chapter", chapter?.toJson()?.put("webUrl", if (recoveryOpen) JSONObject.NULL else chapterWebUrl() ?: JSONObject.NULL) ?: JSONObject.NULL)
     .put("pages", JSONArray((projection?.body ?: emptyList()).map { mapped ->
         val obj = JSONObject().put("ordinal", mapped.canonicalOrdinal)
         when (val c = mapped.page.content) {
@@ -1567,7 +1590,7 @@ private fun SavedBook.toJson(
     activeChapterKeys: Set<ChapterKey> = emptySet(),
 ): JSONObject {
     val chapterUrls = chapters.mapTo(HashSet(chapters.size)) { it.url }
-    val readableUrls = chapters.asSequence().filter { !it.locked }.mapTo(HashSet(chapters.size)) { it.url }
+    val readableUrls = chapters.asSequence().filter { !it.locked && it.url !in restricted }.mapTo(HashSet(chapters.size)) { it.url }
     val downloadedCount = downloaded.count { it in chapterUrls }
     val readCount = readChapters.count { it in readableUrls }
     val lockedCount = chapters.size - readableUrls.size
@@ -1607,21 +1630,28 @@ private fun SavedBook.toJson(
         .put("lockedCount", lockedCount)
         .put("resumeChapterUrl", resumeChapter()?.url ?: JSONObject.NULL)
         .put("started", isStarted())
-        .put("position", position?.let {
+        .put("position", position?.takeUnless { it.chapterUrl in restricted }?.let {
             JSONObject().put("chapterUrl", it.chapterUrl).put("paragraph", it.paragraph).put("offset", it.offset)
         } ?: JSONObject.NULL)
     if (includeChapters) {
         // What Continue opens. [resumeChapterUrl] is where the book was read last, for the list to show.
+        obj.put("recovery", JSONArray(recovery.map { item ->
+            JSONObject().put("id", item.id).put("title", item.title).put("url", item.url)
+                .put("hasCopy", item.hasCopy).put("reason", item.reason)
+                .put("read", item.read ?: JSONObject.NULL).put("place", item.place)
+        }))
         obj.put("continueChapterUrl", continueChapter()?.url ?: JSONObject.NULL)
         val ordered = readingOrder(chapters)
         obj.put("chapters", JSONArray(ordered.map { ch ->
             val queueStatus = when {
-                ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
+                ch.url.isNotBlank() && ChapterKey(key, ch.url) in activeChapterKeys -> "DOWNLOADING"
                 else -> downloadStatuses[ch.url]?.name
             }
-            val chRead = ch.url in readChapters
-            val progress = normalizeProgressFraction(portableProgress[ch.url]?.fraction)?.let { effectivePlace(chRead, it) }
+            val chRead = ch.url !in restricted && ch.url in readChapters
+            val progress = normalizeProgressFraction(portableProgress[ch.url]?.fraction)?.takeUnless { ch.url in restricted }?.let { effectivePlace(chRead, it) }
             ch.toJson()
+                .put("withheld", ch.url in withheld)
+                .put("locked", ch.locked || ch.url in restricted)
                 .put("downloaded", ch.url in downloaded)
                 .put("read", chRead)
                 .apply { if (ch.url in incognitoRead) put("incognitoRead", true) }
@@ -1893,3 +1923,20 @@ internal class CoverProxyServer(
 }
 
 private const val MAX_CACHED_IMAGE_BYTES = 16 * 1024 * 1024
+
+
+// A refreshed listing can replace a slot without navigating away from Book Detail.
+private fun ReaderState.chapterToken() = "$chapterSession:$chapterRevision"
+
+/** Commands for the open chapter: they name no link, so only another opening retires them. */
+private val openChapterMethods = setOf("readNext", "readPrevious", "download", "markCurrentChapterRead", "position",
+    "dismissPlaceOffer", "acceptPlaceOffer")
+private val chapterLinkMethods = setOf("read", "markChaptersRead", "downloadChapters", "deleteDownloads",
+    "openSavedCopy", "deleteSavedCopy")
+
+/** Whether [method], sent from the view that [token] was published with, still means the same chapters. */
+internal fun ReaderState.accepts(method: String, token: String): Boolean = when (method) {
+    in openChapterMethods -> !recoveryOpen && token.substringBefore(':') == chapterSession
+    in chapterLinkMethods -> !recoveryOpen && token == chapterToken()
+    else -> true
+}

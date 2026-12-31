@@ -8,7 +8,13 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        mavenLocal()
+        mavenLocal {
+            content {
+                if (!providers.gradleProperty("readingCoreVersion").isPresent) {
+                    excludeModule("io.grimoire", "reading-core")
+                }
+            }
+        }
         maven {
             name = "GrimoirePackages"
             url = uri("https://maven.pkg.github.com/Operation-Grimoire/grimoire")

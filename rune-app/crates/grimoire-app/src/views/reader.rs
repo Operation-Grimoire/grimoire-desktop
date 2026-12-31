@@ -14,6 +14,7 @@ use rune::{Cx, El, KeyEvent, Tx};
 pub(crate) struct Session {
     pub model: ReaderModel,
     identity: Option<(Route, Option<i64>)>,
+    opening_session: String,
     pub(super) speech: super::speech::Speech,
     requested: std::collections::HashSet<String>,
     lightbox: Option<(String, String)>,
@@ -251,7 +252,8 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         r.strings = reader::ReaderStrings::from(&s.i18n);
     }
     configure(r, m, &s.settings.prefs);
-    if s.reader.identity == Some(identity) {
+    r.read_only = m.recovery_open;
+    if s.reader.identity == Some(identity) && s.reader.opening_session == m.opening_session {
         r.info.has_previous = adjacent(m, false).is_some();
         r.info.has_next = adjacent(m, true).is_some();
         if let Some(Command::MarkChaptersRead { read, .. }) = toggle_read(m) {
@@ -286,6 +288,7 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
         r.chrome_visible = !s.settings.prefs.hide_chrome;
     }
     s.reader.identity = Some(identity);
+    s.reader.opening_session.clone_from(&m.opening_session);
     s.reader.lightbox = None;
     s.reader.picking = false;
     s.reader.requested.clear();
@@ -300,7 +303,7 @@ pub(crate) fn receive(s: &mut State, m: &ReaderState) {
     }
     // A flush from the old document may never be attributed to its successor.
     r.take_events();
-    if auto {
+    if auto && !m.recovery_open {
         s.reader.speech.start(r, &s.settings.prefs);
     }
 }
@@ -366,6 +369,9 @@ fn save_settings(s: &mut State, st: reader::ReaderSettings) {
 }
 
 pub fn progress(m: &ReaderState, event: ProgressEvent) -> Option<Command> {
+    if m.recovery_open {
+        return None;
+    }
     let b = m.book.as_ref()?;
     let source_id = b.source_id.clone();
     let novel_url = b.novel_url.clone();
@@ -433,6 +439,14 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     if !matches!(s.route, Route::Reader { .. }) {
         return false;
     }
+    if s.startup
+        .state
+        .as_ref()
+        .is_none_or(|m| m.opening_session != s.reader.opening_session)
+    {
+        s.reader.model.take_events();
+        return false;
+    }
     super::speech::dispatch_cloud(s);
     let session = &mut s.reader;
     session.model.poll(t, tx);
@@ -442,6 +456,17 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
     let events = s.reader.model.take_events();
     let dirty = !events.is_empty();
     for event in events {
+        if s.startup.state.as_ref().is_some_and(|m| m.recovery_open)
+            && !matches!(
+                event,
+                ReaderEvent::Back
+                    | ReaderEvent::RequestImage(_)
+                    | ReaderEvent::OpenLightbox { .. }
+                    | ReaderEvent::OpenUrl(_)
+            )
+        {
+            continue;
+        }
         match event {
             ReaderEvent::Progress(p) => {
                 if let Some(cmd) = s.startup.state.as_ref().and_then(|m| progress(m, p)) {
@@ -527,6 +552,17 @@ pub(crate) fn key(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(s.route, Route::Reader { .. }) || s.modals.dialog.is_some() {
         return false;
     }
+    // A saved copy has none of the reader's controls, so their shortcuts would open something never drawn.
+    if s.startup.state.as_ref().is_some_and(|m| m.recovery_open) {
+        if reader::handle_key(&mut s.reader.model, k, tx) {
+            return true;
+        }
+        if k.key == rune::Key::Escape {
+            s.send(Command::Back);
+            return true;
+        }
+        return false;
+    }
     if s.reader.speech.choosing_voice && (k.key == rune::Key::Escape || k.is_command('f')) {
         s.reader.speech.choosing_voice = false;
         if k.key == rune::Key::Escape {
@@ -603,6 +639,32 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         get_mut: |s| &mut s.reader.model,
     };
     let mut root = reader::reader_view(s, cx, lens);
+    if s.startup.state.as_ref().is_some_and(|m| m.recovery_open) {
+        let theme = s.reader.model.theme();
+        return rune::col()
+            .w_full()
+            .h_full()
+            .fill(theme.bg)
+            .child(
+                rune::row()
+                    .w_full()
+                    .center_y()
+                    .gap(16.)
+                    .px(24.)
+                    .py(10.)
+                    .child(
+                        rune::el()
+                            .focusable(true)
+                            .role("button")
+                            .label(s.i18n.t("common.back"))
+                            .child(rune::text(s.i18n.t("common.back")).color(theme.accent))
+                            .on_press(|s: &mut State| s.send(Command::Back)),
+                    )
+                    .child(rune::text(s.i18n.t("review.readOnly")).color(theme.fg)),
+            )
+            .child(root.grow(1.).min_h(0.))
+            .children(lightbox(s, cx));
+    }
     if s.reader.model.speech.is_some()
         && !s.reader.model.find.borrow().open
         && !s.reader.model.settings_open
@@ -863,10 +925,15 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             .build(&theme.kit, &mut layer);
         root = root.children(layer);
     }
+    root.children(lightbox(s, cx))
+}
+
+/// The pressed illustration over the page, in the reader and in a saved copy.
+fn lightbox(s: &State, cx: &Cx<State>) -> Vec<El> {
+    let mut layer = Vec::new();
     if let Some((src, alt)) = &s.reader.lightbox
         && let Some(image) = s.reader.model.image(src)
     {
-        let mut layer = Vec::new();
         let (w, h) = cx.window_size();
         let t = grimoire_theme::Theme::new(
             s.startup.state.as_ref().unwrap().appearance.color_theme,
@@ -899,9 +966,8 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .pixels_fit(&image.pixels, rune::SurfaceFit::Fit),
             )
             .build(&t.kit, &mut layer);
-        root = root.children(layer);
     }
-    root
+    layer
 }
 
 fn chapters(s: &State) -> &[core::Chapter] {
@@ -1418,5 +1484,50 @@ mod tests {
         assert!(rt.state.book_detail.show_novel_updates);
         rt.click("nu.title");
         assert_eq!(rt.state.route, Route::NovelUpdates);
+    }
+
+    #[test]
+    fn a_saved_copy_shows_illustrations_and_ignores_reader_shortcuts() {
+        use rune::Key;
+        let mut rt = crate::desktop().headless_runtime((960., 720.), rune::Env::new(false, 1.));
+        rt.update(|s, _| {
+            scene(s, false);
+            Arc::make_mut(s.startup.state.as_mut().unwrap()).recovery_open = true;
+            s.reader.model.set_speech(None);
+            s.reader.model.read_only = true;
+            s.reader.model.set_image("map", 1, 1, vec![255; 4]);
+        });
+        rt.frame(0.);
+        let command = |key| KeyEvent {
+            key,
+            mods: rune::Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        };
+        for key in ["c", "r", "t", "m"].map(|k| Key::Text(k.into()).into()) {
+            rt.key(key);
+            rt.frame(0.);
+        }
+        rt.key(command(Key::Command('f')));
+        rt.frame(0.);
+        let r = &rt.state.reader;
+        assert!(!r.picking && r.model.speech.is_none() && !r.model.settings_open);
+        assert!(!r.model.find.borrow().open);
+
+        rt.update(|s, tx| {
+            s.reader
+                .model
+                .push_event(ReaderEvent::RequestImage("art".into()));
+            s.reader.model.push_event(ReaderEvent::OpenLightbox {
+                src: "map".into(),
+                alt: "Map".into(),
+            });
+            s.reader.model.push_event(ReaderEvent::ToggleRead);
+            poll(s, 0., tx);
+        });
+        rt.frame(0.);
+        assert!(rt.state.reader.requested.contains("art"));
+        assert!(rt.find("illustration-dialog").is_some());
     }
 }

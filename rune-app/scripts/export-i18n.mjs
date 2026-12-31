@@ -8,7 +8,7 @@ const destination = new URL("../crates/grimoire-i18n/locales/", import.meta.url)
 mkdirSync(destination, { recursive: true });
 // A Rune removal can target the only copy. Do not imply that copies exist.
 const keys = Object.keys(en).filter(key => key !== "bookLocker.deleteText");
-const reader = JSON.parse(readFileSync(new URL("./reader-locales.json", import.meta.url), "utf8"));
+const reader = JSON.parse(readFileSync(new URL("./reader-translations.json", import.meta.url), "utf8"));
 for (const { code, htmlLang } of LOCALES) {
   const name = htmlLang === "pt-BR" ? "pt" : htmlLang;
   const source = new URL(`../../src/i18n/locales/${code}.json`, import.meta.url);

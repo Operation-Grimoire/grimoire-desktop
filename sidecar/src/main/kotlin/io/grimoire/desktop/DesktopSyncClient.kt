@@ -50,7 +50,7 @@ internal class DesktopSyncClient(
     files: BookFileTransport = OnlineBookFileTransport(online),
     /** The chapter open in the reader. Its place here is not written by sync. */
     open: () -> ChapterKey? = { null },
-    /** Display name of a non-local source by 64-bit source id, for [NovelSnapshot.sourceName]. */
+    /** Display name of an extension source by 64-bit source id, for [NovelSnapshot.sourceName]. */
     sourceName: (Long) -> String? = { null },
     private val extensions: DesktopExtensionSync? = null,
 ) : SyncClient {

@@ -115,7 +115,8 @@ pub struct LocalDeletion {
 pub enum BookDialog {
     DeleteLocal(LocalDeletion),
     DeleteCloud((String, String), String),
-    DeleteChapters(Vec<String>),
+    DeleteChapters(Vec<String>, bool),
+    DeleteCopy(i64, String),
     RemoveImported,
     Edit,
     Reset,
@@ -210,6 +211,7 @@ struct DisplayCache {
 
 pub struct BookDetailUi {
     scope: String,
+    chapter_session: String,
     /// Opt-in desktop setting; hidden until the owner of Settings turns it on.
     pub show_novel_updates: bool,
     /// Remembered across books, as the section is collapsed by default.
@@ -244,6 +246,7 @@ impl Default for BookDetailUi {
     fn default() -> Self {
         Self {
             scope: String::new(),
+            chapter_session: String::new(),
             show_novel_updates: false,
             novel_updates_open: false,
             menu: None,
@@ -292,6 +295,21 @@ impl BookDetailUi {
             covers,
             ..Self::default()
         };
+    }
+    /// Drops what names chapters by link, as a link may now belong to another chapter. The rest of the page stays.
+    fn retire_chapter_choices(&mut self) {
+        if matches!(
+            self.dialog,
+            Some(BookDialog::DeleteChapters(..) | BookDialog::DeleteCopy(..))
+        ) {
+            self.dialog = None;
+        }
+        self.chapter_menu = None;
+        self.selecting = false;
+        self.selected.clear();
+        self.selection_anchor = None;
+        self.filtered_jump = None;
+        self.highlight = None;
     }
     pub(crate) fn blocking(&self) -> bool {
         self.dialog.is_some()
@@ -425,6 +443,12 @@ pub fn on_state(s: &mut State, model: &ReaderState) {
     let id = book_id(book);
     if s.book_detail.scope != id {
         s.book_detail.reset(id.clone());
+    }
+    if model.chapter_session != s.book_detail.chapter_session {
+        s.book_detail.retire_chapter_choices();
+        s.book_detail
+            .chapter_session
+            .clone_from(&model.chapter_session);
     }
     refresh_covers(s, model, book);
     if model.view == grimoire_core::ViewName::Book {
@@ -1490,6 +1514,63 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
     }
     if ui.show_novel_updates {
         page = page.child(novel_updates(s, model, book, theme));
+    }
+    if !book.recovery.is_empty() {
+        let mut review = col()
+            .key("saved-review")
+            .mt(16.)
+            .w_full()
+            .gap(8.)
+            .child(text(i.t("review.title")).font(TITLE).color(c.text_primary));
+        for item in &book.recovery {
+            let id = item.id;
+            let mut details = Vec::new();
+            if let Some(read) = item.read {
+                details.push(i.t(if read { "review.read" } else { "review.unread" }));
+            }
+            if item.place {
+                details.push(i.t("review.place"));
+            }
+            details.push(i.t(if item.has_copy {
+                "review.device"
+            } else {
+                "review.noCopy"
+            }));
+            let session = model.chapter_session.clone();
+            let mut line = row().w_full().center_y().gap(8.).flex_wrap().child(
+                col()
+                    .min_w(140.)
+                    .grow(1.)
+                    .gap(4.)
+                    .child(
+                        text(item.title.clone())
+                            .font(BODY)
+                            .color(c.text_primary)
+                            .wrap(),
+                    )
+                    .child(muted(c, details.join(" · ")).wrap()),
+            );
+            if item.has_copy {
+                line = line.child(
+                    ActionButton::Secondary
+                        .build(c, i.t("review.open"), move |s: &mut State| {
+                            s.send(Command::OpenSavedCopy { id });
+                        })
+                        .key(format!("open-copy-{id}")),
+                );
+            }
+            review = review.child(
+                line.child(
+                    ActionButton::Ghost
+                        .build(c, i.t("common.delete"), move |s: &mut State| {
+                            s.book_detail.dialog =
+                                Some(BookDialog::DeleteCopy(id, session.clone()));
+                        })
+                        .key(format!("delete-copy-{id}")),
+                ),
+            );
+        }
+        page = page.child(review);
     }
     page = page.child(chapters_section(s, model, &f, theme, &mut layer));
 
@@ -2835,7 +2916,15 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
     let selecting = s.book_detail.selecting;
     let selected = s.book_detail.selected.contains(&ch.url);
     let url = ch.url.clone();
-    let name = chapter_title(&ch.name, number);
+    let mut name = chapter_title(&ch.name, number);
+    if ch.withheld {
+        let label = if ch.locked {
+            "settings.unavailable"
+        } else {
+            "review.device"
+        };
+        name.push_str(&format!(" · {}", i.t(label)));
+    }
     let fg = if read { c.text_muted } else { c.text_primary };
     let percent = (!read && !ch.locked)
         .then_some(ch.progress)
@@ -2967,7 +3056,7 @@ fn chapter_row(s: &State, n: usize, c: &Colors) -> El {
                 move |s: &mut State| {
                     if downloaded {
                         s.book_detail.dialog =
-                            Some(BookDialog::DeleteChapters(vec![target.clone()]));
+                            Some(BookDialog::DeleteChapters(vec![target.clone()], false));
                     } else {
                         s.send(Command::DownloadChapters {
                             chapter_urls: vec![target.clone()],
@@ -3201,7 +3290,7 @@ fn bulk_menu(s: &State, model: &ReaderState, f: &Facts, theme: &Theme, layer: &m
                 .on_select(|s: &mut State| {
                     close_menu(s);
                     let u = urls(s, |c| c.downloaded.unwrap_or(false));
-                    s.book_detail.dialog = Some(BookDialog::DeleteChapters(u))
+                    s.book_detail.dialog = Some(BookDialog::DeleteChapters(u, true))
                 }),
         );
     }
@@ -3666,7 +3755,7 @@ fn selection_bar(s: &State, f: &Facts, theme: &Theme) -> El {
             label,
             model.busy,
             move |s: &mut State| {
-                s.book_detail.dialog = Some(BookDialog::DeleteChapters(downloaded.clone()));
+                s.book_detail.dialog = Some(BookDialog::DeleteChapters(downloaded.clone(), false));
                 finish(s);
             },
         ));
@@ -3811,7 +3900,7 @@ fn accept_delete_cloud(s: &mut State) {
     }
 }
 fn accept_delete_chapters(s: &mut State) {
-    if let Some(BookDialog::DeleteChapters(urls)) = s.book_detail.dialog.take() {
+    if let Some(BookDialog::DeleteChapters(urls, _)) = s.book_detail.dialog.take() {
         s.send(Command::DeleteDownloads { chapter_urls: urls });
     }
 }
@@ -3888,7 +3977,7 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
     match &ui.dialog {
         Some(BookDialog::DeleteLocal(d)) if format!("{}:{}", d.book.0, d.book.1) == id => confirm(
             theme,
-            "bd-delete-local",
+            "bd-delete-import",
             i.t("bookLocker.deleteDownload"),
             i.t(delete_message_key(&d.kind)),
             i.t("detail.deleteDownload"),
@@ -3916,10 +4005,33 @@ fn dialogs(s: &State, f: &Facts, theme: &Theme, layer: &mut Vec<El>) {
                 cancel,
             )
         }
-        Some(BookDialog::DeleteChapters(urls)) => confirm(
+        Some(BookDialog::DeleteCopy(_, _)) => confirm(
+            theme,
+            "delete-copy",
+            i.t("common.delete"),
+            i.t("review.remove"),
+            i.t("common.delete"),
+            true,
+            dismiss_dialog,
+            |s| {
+                if let Some(BookDialog::DeleteCopy(id, session)) = s.book_detail.dialog.take()
+                    && s.startup
+                        .state
+                        .as_ref()
+                        .is_some_and(|m| m.chapter_session == session)
+                {
+                    s.send(Command::DeleteSavedCopy { id });
+                }
+            },
+            layer,
+            cancel,
+        ),
+        Some(BookDialog::DeleteChapters(urls, whole_book)) => confirm(
             theme,
             "bd-delete-chapters",
-            if urls.len() == 1 {
+            if *whole_book {
+                i.t("detail.deleteAllDownloads")
+            } else if urls.len() == 1 {
                 i.t("detail.deleteDownloadTitle")
             } else {
                 i.t_args(
@@ -4541,6 +4653,27 @@ mod tests {
                 s.settings.prefs.pure_black && s.startup.state.as_ref().unwrap().book.is_some()
             );
         }
+    }
+
+    #[test]
+    fn another_opening_retires_the_selection_but_keeps_the_page() {
+        let mut s = State::default();
+        fixture::install(&mut s, "en", fixture::model(fixture::Kind::Remote, 32));
+        let mut model = s.startup.state.as_deref().unwrap().clone();
+        on_state(&mut s, &model);
+        s.book_detail.scroll_y = 900.;
+        s.book_detail.filter = Filter::Unread;
+        s.book_detail.query = TextEdit::new("storm");
+        s.book_detail.description_open = true;
+        s.book_detail.selecting = true;
+        s.book_detail.selected.insert("chapter".into());
+        s.book_detail.dialog = Some(BookDialog::DeleteChapters(vec!["chapter".into()], false));
+        model.chapter_session = "next:0".into();
+        on_state(&mut s, &model);
+        let ui = &s.book_detail;
+        assert!(ui.dialog.is_none() && !ui.selecting && ui.selected.is_empty());
+        assert_eq!((ui.scroll_y, ui.query.text.as_str()), (900., "storm"));
+        assert!(ui.filter == Filter::Unread && ui.description_open);
     }
 
     #[test]

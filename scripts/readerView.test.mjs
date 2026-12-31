@@ -62,6 +62,7 @@ function readerState(patch = {}) {
   ];
   return {
     view: "READER",
+    chapterSession: "session-a",
     busy: false,
     offline: false,
     error: null,
@@ -176,7 +177,7 @@ test("Next onto a chapter that is not downloaded keeps the open chapter, unread,
 test("the → key asks the engine for the next chapter as the button does, and the loading page waits for it to leave this one", () => {
   const app = read("src/App.tsx");
   const arrow = app.slice(app.indexOf('e.key === "ArrowRight"'));
-  assert.match(arrow.slice(0, arrow.indexOf("};")), /rpc\("readNext"\)/);
+  assert.match(arrow.slice(0, arrow.indexOf("};")), /rpc\("readNext", \{ chapterSession: stateRef\.current\?\.chapterSession \}\)/);
   assert.doesNotMatch(app, /markCurrentChapterRead|markChaptersRead/);
   assert.match(app, /switchingChapter && state\?\.view === "BOOK" && state\?\.busy/);
 });
@@ -188,7 +189,7 @@ for (const markAsReadStrategy of ["PERCENT", "PARAGRAPHS_FROM_END", "AT_END"]) {
     await reader.settle();
     // Opening writes nothing and starts at 0%, while bottom-of-screen auto-mark-as-read still runs.
     assert.equal(reader.percent(), "0%");
-    const chapter = { sourceId: "1", novelUrl: "/story", chapterUrl: "/c/1" };
+    const chapter = { chapterSession: "session-a", sourceId: "1", novelUrl: "/story", chapterUrl: "/c/1" };
     assert.deepEqual(reader.sent("markCurrentChapterRead"), [chapter]);
     assert.deepEqual(reader.sent("position"), []);
 
@@ -444,6 +445,7 @@ test("switching chapters without unmounting never flushes chapter A's place unde
   const stateB = readerState({
     book: { ...readerState().book, chapters: [chA, chB] },
     chapter: chB,
+    chapterSession: "session-b",
     pages: pagesB,
   });
   reader.show(stateB);
@@ -451,6 +453,7 @@ test("switching chapters without unmounting never flushes chapter A's place unde
   const sentForB = reader.sent("position").filter((p) => p.chapterUrl === chB.url);
   assert.equal(sentForB.length, 0, "chapter A's position must never be sent under chapter B's URL");
   const sentForA = reader.sent("position").filter((p) => p.chapterUrl === chA.url && p.final);
+  assert.equal(sentForA[0]?.chapterSession, "session-a");
   assert.equal(sentForA.length, 1, "chapter A flushes its final place under chapter A's URL");
   reader.unmount();
   t.mock.timers.reset();

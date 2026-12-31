@@ -44,6 +44,20 @@ class AutoBackupTest {
     }
 
     @Test
+    fun onlyACompleteOwnedFileInTheChosenFolderCanBeReportedAsKept() {
+        val folder = temp.newFolder().toPath()
+        val owned = autoName(1)
+        val partial = owned.replace(".json.gz", ".incomplete.json.gz")
+        Files.writeString(folder.resolve(partial), "partial")
+        Files.writeString(folder.resolve(autoName(2)), "foreign")
+        val registered = setOf(owned, partial)
+        assertFalse(hasCompleteBackup(folder, registered))
+        Files.writeString(folder.resolve(owned), "complete")
+        assertTrue(hasCompleteBackup(folder, registered))
+        assertFalse(hasCompleteBackup(temp.newFolder().toPath(), registered))
+    }
+
+    @Test
     fun schedule() {
         val settings = AutoBackupSettings(enabled = true, folder = "/b", intervalHours = 24)
         assertNull(nextAutoBackupAt(settings.copy(enabled = false), null))
@@ -70,5 +84,17 @@ class AutoBackupTest {
             assertEquals(setOf("a", "b"), lib.ownedAutoBackups())
         }
         assertEquals(AutoBackupSettings(), AutoBackupSettings.decode("{broken"))
+    }
+
+    @Test
+    fun incompleteFilesRotateWithoutTouchingCompleteOnes() {
+        val folder = temp.newFolder().toPath()
+        val complete = (0 until 8).map(::autoName)
+        val partial = (0 until 10).map { autoName(it).replace(".json.gz", ".incomplete.json.gz") }
+        (complete + partial).forEach { Files.writeString(folder.resolve(it), "x") }
+        val owned = (complete + partial).toSet()
+        fun deleted(current: String) = autoBackupsToDelete(folder, owned, folder.resolve(current)).map { it.fileName.toString() }.toSet()
+        assertEquals(partial.take(3).toSet(), deleted(partial.last()))
+        assertEquals(complete.take(1).toSet(), deleted(complete.last()))
     }
 }

@@ -1086,5 +1086,22 @@
   "bookLocker.again": "Pobierz EPUB ponownie",
   "bookLocker.chapter": "Rozdział {number}",
   "bookLocker.deleteDownload": "Usunąć pobrany plik?",
-  "bookLocker.badgeDownloading": "Pobieranie"
+  "bookLocker.badgeDownloading": "Pobieranie",
+  "review.read": "Oznaczenie przeczytania",
+  "review.unread": "Nieprzeczytane",
+  "review.place": "Miejsce w tekście",
+  "review.hint": "Elementy pominięte w kopii znajdziesz na stronie książki w sekcji „{title}”.",
+  "review.restored": "Wpisy do sprawdzenia · {count}",
+  "review.count": "Pominięte wartości · {count}",
+  "review.title": "Zapisane rozdziały do sprawdzenia",
+  "review.device": "Tylko na tym urządzeniu",
+  "review.noCopy": "Brak zapisanego tekstu",
+  "review.open": "Otwórz zapisaną kopię",
+  "review.readOnly": "Zapisana kopia · Tylko do odczytu",
+  "review.remove": "Trwale usunąć ten zapisany element?",
+  "review.incomplete": "Niepełna automatyczna kopia zapasowa",
+  "review.omitted": "Pominięte wartości: {count}. Zachowano ostatnią pełną kopię.",
+  "review.upgrade": "Przed aktualizacją",
+  "review.privacy": "Plik może zawierać prywatną historię czytania. Zapisz go przed odinstalowaniem aplikacji.",
+  "review.partial": "Eksportować bez pominiętych danych czytania?"
 }

@@ -341,7 +341,12 @@ impl State {
             self.rejected(confirmation, "errors.engineUnavailable");
             return;
         };
-        let reply = match rpc.queue(command) {
+        let session = self
+            .startup
+            .state
+            .as_ref()
+            .map(|m| m.chapter_session.as_str());
+        let reply = match rpc.queue_for(command, session) {
             Ok(reply) => reply,
             Err(_) => {
                 self.rejected(confirmation, "errors.engineUnavailable");
@@ -635,7 +640,7 @@ pub fn desktop() -> App<State> {
             ("library-1500-scroll", views::library::scroll_scene),
             ("library-ar", views::library::arabic_scene),
             ("recovery", |s| s.scene("en", true)),
-            ("book-local-menu", views::book_detail::scene_local_menu),
+            ("book-import-menu", views::book_detail::scene_local_menu),
             ("book-remote", views::book_detail::scene_remote),
             (
                 "book-delete-warning",

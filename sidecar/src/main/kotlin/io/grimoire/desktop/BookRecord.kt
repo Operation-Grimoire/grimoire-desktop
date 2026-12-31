@@ -20,7 +20,7 @@ internal fun encodeBook(book: SavedBook): JSONObject = JSONObject()
     .put("downloaded", JSONArray(book.downloaded.toList()))
     .put("chapters", JSONArray(book.chapters.map { chapter -> JSONObject()
         .put("url", chapter.url).put("name", chapter.name).put("locked", chapter.locked)
-        .put("number", chapter.chapterNumber).put("uploadDate", chapter.uploadDate) }))
+        .put("translator", chapter.translator).put("number", chapter.chapterNumber).put("uploadDate", chapter.uploadDate) }))
     .apply { book.position?.let { put("position", JSONObject().put("chapterUrl", it.chapterUrl)
         .put("paragraph", it.paragraph).put("offset", it.offset)
         .apply { if (it.portableFallback) put("portableFallback", true) }) } }
@@ -69,7 +69,7 @@ internal fun decodeBook(root: JSONObject): SavedBook {
         initialized = true)
     val chapters = root.getJSONArray("chapters").let { array -> (0 until array.length()).map { index ->
         val c = array.getJSONObject(index)
-        Chapter(c.getString("url"), c.getString("name"), c.getLong("uploadDate"), c.getFloat("number"), locked = c.getBoolean("locked"))
+        Chapter(c.getString("url"), c.getString("name"), c.getLong("uploadDate"), c.getFloat("number"), c.optString("translator", null), locked = c.getBoolean("locked"))
     } }
     val downloaded = root.getJSONArray("downloaded").let { array -> (0 until array.length()).map(array::getString).toSet() }
     val position = root.optJSONObject("position")?.let {

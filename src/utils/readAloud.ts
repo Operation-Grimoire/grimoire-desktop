@@ -2,12 +2,14 @@ import type { SpeechOptions, Utterance } from "./readAloudVoices";
 import { t } from "../i18n/runtime.ts";
 
 export interface ChapterTarget {
+  chapterSession?: string;
   key: string;
   url: string;
 }
 
 /** The chapter on screen, as read-aloud needs it. */
 export interface ReadAloudChapter {
+  chapterSession?: string;
   /** Identifies the chapter across sources and novels. */
   key: string;
   sourceId: string;

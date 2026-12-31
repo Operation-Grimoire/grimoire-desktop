@@ -40,7 +40,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -135,6 +134,15 @@ internal class ContinuedOpening(
 
 enum class View { LIBRARY, UPDATES, DOWNLOADS, BROWSE, BOOK, READER, HISTORY, EXTENSIONS, SETTINGS, NOVEL_UPDATES }
 data class ReaderState(
+    val chapterSession: String = java.util.UUID.randomUUID().toString(),
+    /** Counts changes of owner among the links shown in this session. */
+    val chapterRevision: Int = 0,
+    val recoveryOpen: Boolean = false,
+    val upgradeAvailable: Boolean = false,
+    val manualBackupReview: Boolean? = null,
+    val reviewed: Int = 0,
+    val partialOmissions: Int = 0,
+    val partialExport: Boolean = false,
     val view: View = View.LIBRARY,
     val library: List<SavedBook> = emptyList(),
     val novels: List<Novel> = emptyList(),
@@ -238,7 +246,32 @@ data class ReaderState(
     val knownSourceNames: Map<Long, String> = emptyMap(),
     /** Resolved source name for the currently open [book] when its extension is not installed, or null. */
     val bookSourceName: String? = null,
-)
+) {
+    val omissions: Int get() = lastAutoBackup?.omissions ?: 0
+    val keptComplete: Boolean get() = lastAutoBackup?.keptComplete == true
+    val omissionWarning: Boolean get() = lastAutoBackup?.let { it.omissions > 0 && !it.warned } == true
+    val backupReview: Boolean get() = manualBackupReview ?: (lastAutoBackup?.review == true)
+}
+
+/** The same chapter at the same address. Dates, locks and translators change without a change of owner. */
+internal fun Chapter.sameOwner(other: Chapter): Boolean =
+    url == other.url && name == other.name && chapterNumber == other.chapterNumber
+
+internal fun SavedBook.offers(chapter: Chapter): Boolean =
+    chapter.url !in restricted && chapters.any { it.sameOwner(chapter) }
+
+/** Added chapters keep pending commands valid. A link that was removed, withheld or given to another chapter does not. */
+internal fun ReaderState.revisedFrom(prior: ReaderState): ReaderState {
+    val old = prior.book ?: return this
+    val new = book ?: return this
+    if (old === new || chapterSession != prior.chapterSession) return this
+    if (old.key == new.key && old.withheld == new.withheld && old.chapters == new.chapters) return this
+    val current = new.chapters.associateBy { it.url }
+    val changed = old.key != new.key || old.chapters.any { chapter ->
+        current[chapter.url]?.sameOwner(chapter) != true || (chapter.url in old.withheld) != (chapter.url in new.withheld)
+    }
+    return if (changed) copy(chapterRevision = prior.chapterRevision + 1) else this
+}
 
 /**
  * A novel opened with no chapters. Its first list is fetched once a session by itself, when the
@@ -434,10 +467,12 @@ class ReaderModel(
             lastLibraryUpdateRun = maxOf(library.lastFullLibraryUpdate() ?: 0L, library.lastScheduledLibraryUpdate() ?: 0L),
             autoBackup = library.autoBackupSettings(),
             lastAutoBackup = library.lastAutoBackup(),
+            upgradeAvailable = Files.isRegularFile(library.upgradeRecovery),
         ),
     )
     // Backups and restores never overlap, so a backup never captures a half-restored library.
     private val backupLock = Mutex()
+    private var pendingExport: Path? = null
     private var pendingRestore: BackupContents? = null
     private var pendingBook: ImportedBook? = null
     // Library refreshes run beside navigation instead of claiming the busy flag.
@@ -1559,7 +1594,7 @@ class ReaderModel(
             return
         }
         // The chapter list is asked for with the source's own details, as Android asks.
-        val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url })).distinctBy { it.url }
+        val chapters = sourceChapters(source, details.copy(url = details.url.ifBlank { key.url }))
         check(chapters.isNotEmpty()) { "The source returned no chapters" }
         adoptListingKey(key, details.url)
         val book = rememberListed(key, details.copy(url = key.url), chapters)
@@ -1649,7 +1684,7 @@ class ReaderModel(
                 show { it.copy(chapters = stored?.chapters.orEmpty(), loading = false) }
                 return
             }
-            val chapters = sourceChapters(source, fetched.copy(url = details.url.ifBlank { fetched.url })).distinctBy { it.url }
+            val chapters = sourceChapters(source, fetched.copy(url = details.url.ifBlank { fetched.url }))
             check(chapters.isNotEmpty()) { "The source returned no chapters" }
             show { it.copy(chapters = chapters, loading = false) }
         } catch (cancelled: CancellationException) {
@@ -1791,6 +1826,49 @@ class ReaderModel(
         navigate { showSection(View.SETTINGS) }
     }
 
+    fun reviewCopy(id: Long, session: String, delete: Boolean) = operate {
+        val current = state.value
+        require(current.view == View.BOOK && current.chapterSession == session)
+        val book = checkNotNull(current.book)
+        requireVisible(book.key)
+        val item = book.recovery.single { it.id == id }
+        if (delete) {
+            val before = library.protectedIllustrationUrls()
+            library.deleteRecovery(book.key, id)
+            synchronized(pendingImages) {
+                removeImages(before - library.protectedIllustrationUrls() - pendingImages.values.flatten().toSet())
+            }
+            mutable.update { it.copy(book = library.book(book.key), library = library.saved()) }
+            return@operate
+        }
+        // A recovery projection has no history, observation, checkpoint writer or network fallback.
+        val chapter = Chapter("recovery/$id", item.title)
+        val pages = library.savedCopy(book.key, id).mapNotNull { page ->
+            val image = page.content as? PageContent.Image ?: return@mapNotNull page
+            if (image.url.startsWith("data:image/")) return@mapNotNull page
+            val file = cachedImage(image.url) ?: return@mapNotNull null
+            page.copy(content = PageContent.Image("data:${file.mime};base64," + java.util.Base64.getEncoder().encodeToString(file.bytes)))
+        }
+        val projection = ReadingProjection.create(ChapterKey(book.key, chapter.url), pages,
+            pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
+        requireVisible(book.key)
+        publishView {
+            require(it.chapterSession == session)
+            it.leaveBook(View.READER).copy(book = book, chapter = chapter, pages = pages, projection = projection, recoveryOpen = true)
+        }
+    }
+
+    fun manageRecovery(path: Path?) = operate {
+        val source = library.upgradeRecovery
+        if (path == null) {
+            Files.delete(source)
+            mutable.update { it.copy(upgradeAvailable = false) }
+        } else {
+            require(path.toAbsolutePath().normalize() != source.toAbsolutePath().normalize())
+            Files.copy(source, path, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
     fun back() = navigate {
         val current = state.value
         when (current.view) {
@@ -1834,6 +1912,7 @@ class ReaderModel(
         // Another page of the same listing may land while the sheet is open over it.
         if (view != View.BROWSE) quickViewJob?.cancel()
         return copy(
+            chapterSession = java.util.UUID.randomUUID().toString(), recoveryOpen = false,
             quickView = quickView.takeIf { view == View.BROWSE },
             view = view, book = null, chapter = null, pages = emptyList(), projection = null,
             observedAnchor = null, storageObservation = null, checkpointLoad = null,
@@ -1949,7 +2028,7 @@ class ReaderModel(
                             .copy(toDownload = chapterListNovel(merged, details))
                     }
                 }
-                val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url })).distinctBy { it.url }
+                val chapters = sourceChapters(source, merged.copy(url = details.url.ifBlank { merged.url }))
                 if (chapters.isEmpty()) null else migrationPreview(sourceBook, result.source, merged, chapters, wholeBook)
             }
         }
@@ -2258,7 +2337,7 @@ class ReaderModel(
         val current = state.value
         val book = current.book ?: return
         val chapter = current.chapter ?: return
-        if (current.view != View.READER) return
+        if (current.view != View.READER || current.recoveryOpen || chapter.url in book.restricted) return
         // The UI can reach the threshold on the first public scroll, before its debounced position.
         if (!current.historyRecording || (awaitingPublicMovement && !afterScroll)) return
         val page = privatePage?.takeIf { it.load === current.checkpointLoad }
@@ -2271,6 +2350,8 @@ class ReaderModel(
             if (closing.get()) return
             settingsScope.launch {
                 runCatching {
+                    // The reader may have gone on already. Only a changed owner retires the mark.
+                    if (library.book(book.key)?.offers(chapter) != true) return@runCatching
                     val input = ReadingCompletionInput.MarkRead(key, System.currentTimeMillis())
                     if (binding == null) readingStates.prepareExplicit(input)?.let { readingStates.submit(it) }
                     else if (!library.completeIfCurrent(input, binding)) {
@@ -2361,6 +2442,7 @@ class ReaderModel(
         check(hasChapterList(source)) { "This source's chapter list is unsupported" }
         val details = source.getNovelDetails(current.novel)
         val chapters = sourceChapters(source, chapterListNovel(current.novel, details))
+        (chapters as? ChapterListingResult)?.expected = current.chapters
         val outcome = storeRefresh(current.key, details, chapters, requireFavorite = false, claimed = true)
         publishUpdateResults(current.key)
         (outcome as? RefreshOutcome.Updated)?.warning?.let { error(it) }
@@ -2375,7 +2457,11 @@ class ReaderModel(
         claimed: Boolean = false): RefreshOutcome {
         fun apply() = library.applyRefresh(key, fetched, chapters, requireFavorite, System.currentTimeMillis())
         fun readingUnlisted() = state.value.let { st ->
-            st.view == View.READER && st.book?.key == key && st.chapter?.let { open -> chapters.none { it.url == open.url } } == true
+            st.view == View.READER && !st.recoveryOpen && st.book?.key == key && st.chapter?.let { open ->
+                val raw = (chapters as? ChapterListingResult)?.raw ?: chapters.rows()
+                chapters.singleOrNull { it.url == open.url }
+                    ?.let { it.sameOwner(open) && it.locked == open.locked } != true || raw.count { it.url == open.url } != 1
+            } == true
         }
         val outcome = if (!readingUnlisted()) apply() else {
             if (!claimed) claimDownloadCommit()
@@ -2391,6 +2477,12 @@ class ReaderModel(
                 apply().also { result ->
                     val url = (result as? RefreshOutcome.Updated)?.moved?.get(current.chapter?.url)
                     if (previous != null && url != null) followOpenChapter(key, url, current.pages, previous)
+                    else if (previous != null && result is RefreshOutcome.Updated) {
+                        val latest = library.book(key)
+                        if (latest != null && current.chapter?.let(latest::offers) != true) {
+                            publishView { if (it.checkpointLoad === previous) it.leaveBook(View.BOOK).copy(book = latest) else it }
+                        }
+                    }
                 }
             } finally {
                 resumeClaimedReader(previous)
@@ -3194,10 +3286,34 @@ class ReaderModel(
     }
 
     /** Writes an Android-compatible backup of the library and reading state to [path]. */
-    fun createBackup(path: Path) = operate {
-        mutable.update { it.copy(backupNotice = "Writing ${path.fileName}…") }
+    fun answerPartial(confirmed: Boolean) {
+        val path = pendingExport ?: return
+        pendingExport = null
+        mutable.update { it.copy(partialExport = false, partialOmissions = 0) }
+        if (confirmed) createBackup(path, true)
+    }
+
+    fun acknowledgeOmissions() {
+        val status = state.value.lastAutoBackup ?: return
+        if (status.omissions == 0 || status.warned) return
+        val seen = status.copy(warned = true)
+        library.setLastAutoBackup(seen)
+        mutable.update { it.copy(lastAutoBackup = seen) }
+    }
+
+    fun createBackup(path: Path, partial: Boolean = false) = operate {
+        mutable.update { it.copy(reviewed = 0, backupNotice = "Writing ${path.fileName}…") }
         reportBackupFailure("Backup failed") {
-            val count = backupLock.withLock { writeLibraryBackup(path) }
+            val count = backupLock.withLock {
+                val snapshot = library.backupSnapshot()
+                mutable.update { it.copy(manualBackupReview = snapshot.review) }
+                if (snapshot.omissions > 0 && !partial) {
+                    pendingExport = path
+                    mutable.update { it.copy(partialExport = true, partialOmissions = snapshot.omissions, backupNotice = null) }
+                    return@reportBackupFailure
+                }
+                writeLibraryBackup(path, snapshot)
+            }
             mutable.update { it.copy(backupNotice = "$count to ${path.fileName}",
                 backupMergeable = count.mergeable, backupImports = count.imports) }
         }
@@ -3208,8 +3324,21 @@ class ReaderModel(
             if (imports == 0) "" else " (${plural(imports, "imported book")} requires original files before restore)"
     }
 
-    private fun writeLibraryBackup(path: Path): BackupCounts {
-        val snapshot = library.backupSnapshot()
+    /** Writes an automatic backup and prunes older ones of its kind. */
+    private fun writeOwnedBackup(path: Path, snapshot: LocalLibrary.BackupSnapshot): BackupCounts {
+        // Owned before the file exists, so even an interrupted write is pruned later.
+        val owned = library.ownedAutoBackups().plus(path.fileName.toString()).toList().takeLast(OWNED_AUTO_BACKUP_LIMIT).toSet()
+        library.setOwnedAutoBackups(owned)
+        val count = writeLibraryBackup(path, snapshot)
+        val removed = autoBackupsToDelete(path.parent, owned, path)
+            .filter { runCatching { Files.deleteIfExists(it) }.getOrDefault(false) }
+            .mapTo(HashSet()) { it.fileName.toString() }
+        if (removed.isNotEmpty()) library.setOwnedAutoBackups(owned - removed)
+        return count
+    }
+
+    private fun writeLibraryBackup(path: Path, snapshot: LocalLibrary.BackupSnapshot): BackupCounts {
+        require(path.toAbsolutePath().normalize() != library.upgradeRecovery.toAbsolutePath().normalize())
         writeBackup(path, snapshot.books, snapshot.categories, extensions?.repositoryViews().orEmpty(),
             System.getProperty("grimoire.version") ?: "dev", System.currentTimeMillis(), snapshot.readerSettings, snapshot.nuBookmarks,
             encodeAndroidNuLinks(snapshot.nuLinks) { extensionFor(it)?.packageName }, readPages = library::downloaded)
@@ -3256,7 +3385,7 @@ class ReaderModel(
             mutable.update { it.copy(autoBackupRunning = true) }
             val status = withContext(Dispatchers.IO) { writeAutoBackup(state.value.autoBackup) }
             if (!closing.get()) runCatching { library.setLastAutoBackup(status) }
-            mutable.update { it.copy(lastAutoBackup = status) }
+            mutable.update { it.copy(lastAutoBackup = status, manualBackupReview = null) }
         } finally {
             mutable.update { it.copy(autoBackupRunning = false) }
             backupLock.unlock()
@@ -3270,22 +3399,22 @@ class ReaderModel(
             val folder = Paths.get(settings.folder)
             // A missing folder is usually an unplugged drive; never recreate it somewhere unexpected.
             check(Files.isDirectory(folder)) { "Backup folder not found: ${settings.folder}" }
-            val books = library.allBooks()
+            val snapshot = library.backupSnapshot()
+            val books = snapshot.books
+            if (snapshot.omissions > 0) {
+                val name = autoBackupFileName().replace(".json.gz", ".incomplete.json.gz")
+                val count = writeOwnedBackup(folder.resolve(name), snapshot)
+                return AutoBackupStatus(now, true, count.toString(), name, omissions = snapshot.omissions,
+                    review = snapshot.review, keptComplete = hasCompleteBackup(folder, library.ownedAutoBackups()))
+            }
             // An empty backup would only push older, useful ones out of the rotation.
             if (books.none { it.favorite || it.readChapters.isNotEmpty() } && library.nuBookmarks().isEmpty()) {
-                return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true)
+                return AutoBackupStatus(now, true, "Nothing to back up yet", skipped = true, review = snapshot.review)
             }
             val name = autoBackupFileName()
             val path = folder.resolve(name)
-            // Owned before the file exists, so even an interrupted write is pruned later.
-            val owned = library.ownedAutoBackups().plus(name).toList().takeLast(OWNED_AUTO_BACKUP_LIMIT).toSet()
-            library.setOwnedAutoBackups(owned)
-            val count = writeLibraryBackup(path)
-            val removed = autoBackupsToDelete(folder, owned, path)
-                .filter { runCatching { Files.deleteIfExists(it) }.getOrDefault(false) }
-                .mapTo(HashSet()) { it.fileName.toString() }
-            if (removed.isNotEmpty()) library.setOwnedAutoBackups(owned - removed)
-            AutoBackupStatus(now, true, count.toString(), name)
+            val count = writeOwnedBackup(path, snapshot)
+            AutoBackupStatus(now, true, count.toString(), name, review = snapshot.review)
         } catch (failure: java.nio.file.AccessDeniedException) {
             AutoBackupStatus(now, false, "Grimoire can't write to ${settings.folder}")
         } catch (failure: Exception) {
@@ -3296,7 +3425,7 @@ class ReaderModel(
     /** Parses a Desktop or Android backup and shows what will be restored for confirmation. */
     fun prepareRestore(path: Path) = operate {
         pendingRestore = null
-        mutable.update { it.copy(backupPreview = null, backupNotice = "Reading ${path.fileName}…") }
+        mutable.update { it.copy(reviewed = 0, backupPreview = null, backupNotice = "Reading ${path.fileName}…") }
         reportBackupFailure("Could not preview backup") {
             val contents = readBackup(path)
             val localKeys = library.allBooks().filter { it.key.sourceId == ANDROID_LOCAL_SOURCE_ID }.mapTo(HashSet()) { it.key }
@@ -3368,7 +3497,7 @@ class ReaderModel(
     }
 
     fun restoreBackup(path: Path) = navigate {
-        mutable.update { it.copy(backupNotice = "Reading ${path.fileName}…") }
+        mutable.update { it.copy(reviewed = 0, backupNotice = "Reading ${path.fileName}…") }
         reportBackupFailure("Restore failed") { backupLock.withLock { restoreLibraryBackup(readBackup(path)) } }
     }
 
@@ -3440,7 +3569,7 @@ class ReaderModel(
             fetching -> "Fetching full chapter lists for ${plural(incomplete.size, "novel")}…"
             else -> "Go online and update the library to fetch full chapter lists"
         }
-        mutable.update { it.copy(backupNotice = (notes + listOfNotNull(lists)).joinToString(".\n") + ".") }
+        mutable.update { it.copy(reviewed = restored.reviewed, backupNotice = (notes + listOfNotNull(lists)).joinToString(".\n") + ".") }
     }
 
     /** Short store writes that must not wait behind, or block, a running operation. */
@@ -3459,6 +3588,7 @@ class ReaderModel(
 
     fun deleteDownloads(chapterUrls: List<String>) = operate {
         val book = state.value.book ?: error("Open a novel first")
+        requireVisible(book.key)
         deleteSavedChapters(chapterUrls.distinct().map { ChapterKey(book.key, it) })
         downloadWorker.interruptWhere { it.key.novel == book.key && it.key.url in chapterUrls }
         mutable.update { it.copy(book = library.book(book.key) ?: it.book, library = library.saved()) }
@@ -3855,6 +3985,7 @@ class ReaderModel(
         stillValid: () -> Boolean = { true },
     ) {
         requireVisible(book.key)
+        require(chapter.url !in book.restricted && library.book(book.key)?.offers(chapter) == true) { "Chapter unavailable" }
         val key = ChapterKey(book.key, chapter.url)
         // The open chapter stays open when it is already known that this one cannot load.
         if (state.value.view == View.READER && library.readSavedContent(key) == null) {
@@ -4177,6 +4308,7 @@ class ReaderModel(
         resetToStart: Boolean = false,
     ): ReaderCheckpointLoad {
         val key = ChapterKey(book.key, chapter.url)
+        require(library.book(book.key)?.offers(chapter) == true)
         val pages = loaded.pages
         check(hasReadableContent(pages)) { "The chapter has no readable content" }
         val projection = ReadingProjection.create(key, pages, pages.mapIndexed { ordinal, page -> ProjectedPage(ordinal, page) })
@@ -4212,7 +4344,7 @@ class ReaderModel(
         privatePage = if (privateOpen || !state.value.historyRecording) PrivatePage(checkpoint, key, loaded.storageObservation) else null
         awaitingPublicMovement = privateOpen || !state.value.historyRecording
         val stored = if (recordResumeNow && !awaitingPublicMovement) library.selectResumeChapter(key) else (library.book(book.key) ?: book)
-        publishView { it.copy(view = View.READER, book = stored, chapter = chapter, pages = projection.originalPages,
+        publishView { it.copy(view = View.READER, chapterSession = java.util.UUID.randomUUID().toString(), book = stored, chapter = chapter, pages = projection.originalPages,
             projection = projection, observedAnchor = null, storageObservation = observation,
             checkpointLoad = checkpoint, restoreTarget = restoreTarget, placeOffer = initialOffer, positionNotice = notice) }
         return checkpoint
@@ -4241,6 +4373,14 @@ class ReaderModel(
     private suspend fun setMembership(key: NovelKey, inLibrary: Boolean): SavedBook {
         val entry = membership.setMembership(key, inLibrary) ?: error("Novel is no longer stored")
         return library.book(entry.key) ?: error("Novel is no longer stored")
+    }
+
+    /** Every state change passes here, so that none can replace a listing without retiring its commands. */
+    private inline fun MutableStateFlow<ReaderState>.update(change: (ReaderState) -> ReaderState) {
+        while (true) {
+            val prior = value
+            if (compareAndSet(prior, change(prior).revisedFrom(prior))) return
+        }
     }
 
     private fun publishView(change: (ReaderState) -> ReaderState) = synchronized(operationLock) {

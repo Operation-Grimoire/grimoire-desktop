@@ -67,6 +67,19 @@ pub type NovelRef = crate::BookRef;
 )]
 pub enum Command {
     ClearError,
+    OpenSavedCopy {
+        id: i64,
+    },
+    DeleteSavedCopy {
+        id: i64,
+    },
+    ExportUpgrade {
+        path: String,
+    },
+    DeleteUpgrade,
+    ConfirmPartial,
+    CancelPartial,
+    AcknowledgeOmissions,
     SaveImage {
         path: String,
         url: String,
@@ -681,11 +694,24 @@ impl Rpc {
         &self,
         command: Command,
     ) -> Result<impl Future<Output = Reply> + Send + use<>, String> {
+        self.queue_for(command, None)
+    }
+
+    pub fn queue_for(
+        &self,
+        command: Command,
+        session: Option<&str>,
+    ) -> Result<impl Future<Output = Reply> + Send + use<>, String> {
         let mut packet = serde_json::to_value(command).map_err(|e| e.to_string())?;
-        let params = packet
+        let mut params = packet
             .get_mut("params")
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
+        if let Some(session) = session
+            && params.is_object()
+        {
+            params["chapterSession"] = json!(session);
+        }
         self.enqueue(packet["method"].as_str().unwrap(), params)
     }
 }

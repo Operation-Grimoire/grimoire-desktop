@@ -179,6 +179,7 @@ export interface Novel {
 }
 
 export interface Chapter {
+  withheld?: boolean;
   url: string;
   name: string;
   chapterNumber: number;
@@ -202,6 +203,7 @@ export interface ReadPosition {
 }
 
 export interface SavedBook {
+  recovery?: { id: number; title: string; url: string; hasCopy: boolean; reason: string; read?: boolean | null; place?: boolean }[];
   sourceOriginal?: boolean;
   /** 64-bit id; a string because it exceeds JavaScript's exact integer range. */
   sourceId: string;
@@ -626,6 +628,19 @@ export interface MigrationState {
 }
 
 export interface ReaderState {
+  /** Sent back with chapter commands. It also changes when a listed link gets another owner. */
+  chapterSession?: string;
+  /** One opening of a view, whatever happens to the list meanwhile. */
+  openingSession?: string;
+  recoveryOpen?: boolean;
+  upgradeAvailable?: boolean;
+  omissions?: number;
+  reviewed?: number;
+  backupReview?: boolean;
+  keptComplete?: boolean;
+  partialOmissions?: number;
+  omissionWarning?: boolean;
+  partialExport?: boolean;
   cloud?: import("../utils/cloudAccount").CloudAccount;
   view: ViewName;
   bookOrigin: ViewName;

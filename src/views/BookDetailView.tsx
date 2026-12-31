@@ -85,6 +85,7 @@ export function BookDetailView({
   onOpenExtensions?: (query?: string) => void;
 }) {
   const book = state.book;
+  const [deleteCopy, setDeleteCopy] = useState<{id: number; chapterSession?: string} | null>(null);
   const { t, lang } = useI18n();
   const { showToast } = useToast();
   const removal = useLibraryRemoval(state.cloud);
@@ -120,7 +121,10 @@ export function BookDetailView({
     chapter: Chapter;
     indexInReadingOrder: number;
   } | null>(null);
-  const [confirmDeleteUrls, setConfirmDeleteUrls] = useState<string[] | null>(null);
+  const [deletion, setDeletion] = useState<{ urls: string[]; wholeBook: boolean } | null>(null);
+  const confirmDeleteUrls = deletion?.urls;
+  const setConfirmDeleteUrls = (urls: string[] | null, wholeBook = false) =>
+    setDeletion(urls ? { urls, wholeBook } : null);
   const [confirmResetOverrides, setConfirmResetOverrides] = useState(false);
   // Set while the chapter menu hands focus to the jump-to-number field instead of back to its trigger.
   const jumpFromMenu = useRef(false);
@@ -745,6 +749,36 @@ export function BookDetailView({
                 </IconButton>
               </div>
             )}
+            {!!book.recovery?.length && (
+              <section className="mb-5 space-y-2">
+                <h2 className="text-lg font-semibold">{t("review.title")}</h2>
+                {book.recovery.map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center gap-3">
+                    <div className="min-w-36 flex-1 break-words">
+                      <span>{item.title}</span>
+                      <p className="text-muted-foreground">
+                        {[
+                          item.read == null ? null : t(item.read ? "review.read" : "review.unread"),
+                          item.place && t("review.place"),
+                          t(item.hasCopy ? "review.device" : "review.noCopy"),
+                        ].filter(Boolean).join(" · ")}
+                      </p>
+                    </div>
+                    {item.hasCopy && (
+                      <Button onClick={() => rpc("openSavedCopy", { id: item.id, chapterSession: state.chapterSession })}>
+                        {t("review.open")}
+                      </Button>
+                    )}
+                    <Button onClick={() => setDeleteCopy({ id: item.id, chapterSession: state.chapterSession })}>
+                      {t("common.delete")}
+                    </Button>
+                  </div>
+                ))}
+                {deleteCopy && <ConfirmDialog title={t("common.delete")} message={t("review.remove")}
+                  confirmLabel={t("common.delete")} onCancel={() => setDeleteCopy(null)}
+                  onConfirm={() => { void rpc("deleteSavedCopy", deleteCopy); setDeleteCopy(null); }} />}
+              </section>
+            )}
             {/* Hero: cover, title, metadata, actions */}
             <div className="flex flex-col gap-6 sm:flex-row">
               {cover ? (
@@ -822,7 +856,7 @@ export function BookDetailView({
                       onClick={() => {
                         if (remote) bookFileRequest("bookLockerDownload");
                         else if (needsEpub) void rpc("refreshBook");
-                        else if (startChapter) void rpc("read", { chapterUrl: startChapter.url, fromContinue: true });
+                        else if (startChapter) void rpc("read", { chapterSession: state.chapterSession, chapterUrl: startChapter.url, fromContinue: true });
                       }}
                     >
                       <span className="truncate">
@@ -1068,13 +1102,13 @@ export function BookDetailView({
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
                                   disabled={!canDownload || undownloadedUnreadUrls.length === 0}
-                                  onSelect={() => rpc("downloadChapters", { chapterUrls: undownloadedUnreadUrls.slice(0, 5) })}
+                                  onSelect={() => rpc("downloadChapters", { chapterSession: state.chapterSession, chapterUrls: undownloadedUnreadUrls.slice(0, 5) })}
                                 >
                                   {t("detail.downloadNext", { count: 5 })}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   disabled={!canDownload || undownloadedUnreadUrls.length === 0}
-                                  onSelect={() => rpc("downloadChapters", { chapterUrls: undownloadedUnreadUrls })}
+                                  onSelect={() => rpc("downloadChapters", { chapterSession: state.chapterSession, chapterUrls: undownloadedUnreadUrls })}
                                 >
                                   {t("detail.downloadAllUnread", { count: undownloadedUnreadUrls.length })}
                                 </DropdownMenuItem>
@@ -1083,20 +1117,20 @@ export function BookDetailView({
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               disabled={unreadReadableUrls.length === 0}
-                              onSelect={() => rpc("markChaptersRead", { chapterUrls: unreadReadableUrls, askedUrls: allReadableUrls, read: true })}
+                              onSelect={() => rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: unreadReadableUrls, askedUrls: allReadableUrls, read: true })}
                             >
                               {t("detail.markAllRead")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               disabled={!book.started}
-                              onSelect={() => rpc("markChaptersRead", { chapterUrls: orderedChapters.map((c) => c.url), read: false })}
+                              onSelect={() => rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: orderedChapters.map((c) => c.url), read: false })}
                             >
                               {t("detail.markAllUnread")}
                             </DropdownMenuItem>
                             {!singleFile && allDownloadedUrls.length > 0 && (
                               <>
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls)}>
+                                <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDeleteUrls(allDownloadedUrls, true)}>
                                   {t("detail.deleteAllDownloads")}
                                 </DropdownMenuItem>
                               </>
@@ -1237,10 +1271,10 @@ export function BookDetailView({
                         height: item.size,
                         transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)`,
                       }}
-                      onOpen={() => void rpc("read", { chapterUrl: ch.url }).catch(() => {})}
+                      onOpen={() => void rpc("read", { chapterSession: state.chapterSession, chapterUrl: ch.url }).catch(() => {})}
                       onSelect={toggleSelectRow}
-                      onToggleRead={() => rpc("markChaptersRead", { chapterUrls: [ch.url], read: !ch.read })}
-                      onDownload={() => rpc("downloadChapters", { chapterUrls: [ch.url] })}
+                      onToggleRead={() => rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: [ch.url], read: !ch.read })}
+                      onDownload={() => rpc("downloadChapters", { chapterSession: state.chapterSession, chapterUrls: [ch.url] })}
                       onDeleteDownload={() => setConfirmDeleteUrls([ch.url])}
                       onContextMenu={(e) => {
                         if (ch.locked) return;
@@ -1296,7 +1330,7 @@ export function BookDetailView({
                   disabled={!canDownload || selectedDownloadable.length === 0}
                   onClick={() => {
                     const urls = selectedDownloadable;
-                    void rpc("downloadChapters", { chapterUrls: urls })
+                    void rpc("downloadChapters", { chapterSession: state.chapterSession, chapterUrls: urls })
                       .then(() => {
                         showToast(t("detail.queuedChapters", { count: urls.length }), "success");
                         finishSelection();
@@ -1311,7 +1345,7 @@ export function BookDetailView({
                 variant="ghost"
                 disabled={state.busy || selectedReadable.length === 0}
                 onClick={() => {
-                  void rpc("markChaptersRead", { chapterUrls: selectedReadable, read: true });
+                  void rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: selectedReadable, read: true });
                   finishSelection();
                 }}
               >
@@ -1321,7 +1355,7 @@ export function BookDetailView({
                 variant="ghost"
                 disabled={state.busy || selectedReadable.length === 0}
                 onClick={() => {
-                  void rpc("markChaptersRead", { chapterUrls: selectedReadable, read: false });
+                  void rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: selectedReadable, read: false });
                   finishSelection();
                 }}
               >
@@ -1350,7 +1384,7 @@ export function BookDetailView({
           <>
             <DropdownMenuItem
               onSelect={() =>
-                rpc("markChaptersRead", { chapterUrls: [chapterMenu.chapter.url], read: !chapterMenu.chapter.read })
+                rpc("markChaptersRead", { chapterSession: state.chapterSession, chapterUrls: [chapterMenu.chapter.url], read: !chapterMenu.chapter.read })
               }
             >
               {chapterMenu.chapter.read ? t("detail.markUnread") : t("detail.markRead")}
@@ -1358,7 +1392,7 @@ export function BookDetailView({
             {chapterMenu.indexInReadingOrder > 0 && (
               <DropdownMenuItem
                 onSelect={() =>
-                  rpc("markChaptersRead", {
+                  rpc("markChaptersRead", { chapterSession: state.chapterSession,
                     chapterUrls: orderedChapters
                       .slice(0, chapterMenu.indexInReadingOrder + 1)
                       .filter((c) => !c.locked)
@@ -1381,7 +1415,7 @@ export function BookDetailView({
               ) : (
                 <DropdownMenuItem
                   disabled={!canDownload}
-                  onSelect={() => rpc("downloadChapters", { chapterUrls: [chapterMenu.chapter.url] })}
+                  onSelect={() => rpc("downloadChapters", { chapterSession: state.chapterSession, chapterUrls: [chapterMenu.chapter.url] })}
                 >
                   {t("detail.downloadChapter")}
                 </DropdownMenuItem>
@@ -1506,7 +1540,7 @@ export function BookDetailView({
       {confirmDeleteUrls && (
         <ConfirmDialog
           title={
-            confirmDeleteUrls.length === 1
+            deletion?.wholeBook ? t("detail.deleteAllDownloads") : confirmDeleteUrls.length === 1
               ? t("detail.deleteDownloadTitle")
               : t("detail.deleteDownloadsTitle", { count: confirmDeleteUrls.length })
           }
@@ -1516,7 +1550,7 @@ export function BookDetailView({
           onConfirm={() => {
             const urls = confirmDeleteUrls;
             setConfirmDeleteUrls(null);
-            void rpc("deleteDownloads", { chapterUrls: urls }).catch(() => {});
+            void rpc("deleteDownloads", { chapterSession: state.chapterSession, chapterUrls: urls }).catch(() => {});
           }}
         />
       )}

@@ -70,6 +70,7 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
 
     /** Every edit the service took, in order: what each device sent. */
     val pushed = ArrayList<SyncEdit>()
+    var onPush: (String, List<StampedEdit>) -> Unit = { _, _ -> }
 
     fun record(ref: RecordRef): SyncRecord? = records[ref]
 
@@ -105,6 +106,7 @@ internal class FakeSyncService(private val clock: () -> Long = System::currentTi
             hiddenLock: StampedHiddenLock?,
         ): PushResponse {
             if (deviceId !in devices) throw SyncRemoteException(RemoteFailure.DEVICE_NOT_REGISTERED)
+            onPush(clientToken, edits)
             val receipt = receipts[clientToken]
             if (receipt != null && receipt.first != edits to hiddenLock) throw SyncRemoteException(RemoteFailure.TOKEN_MISMATCH)
             if (receipt != null) return receipt.second

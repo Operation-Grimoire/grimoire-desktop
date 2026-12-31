@@ -28,7 +28,7 @@ internal fun LocalLibrary.markTap(keys: Collection<NovelKey>, at: Long? = null) 
         sql.query("SELECT COALESCE(MAX(position),0) FROM sync_outbox") { it.long(0)!! }.single())
 }
 
-private fun Connection.markStore() = SqlSyncStore(object : SyncSqlDatabase {
+internal fun Connection.markStore() = SqlSyncStore(object : SyncSqlDatabase {
     override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(JdbcSyncSql(this@markStore))
 })
 
@@ -59,7 +59,11 @@ internal fun Connection.targets(tap: ChapterMarkTap, live: SavedBook, keys: List
             }
         }
     }
-    val eligible = original.chapters.mapTo(HashSet()) { it.url }
+    val eligible = original.chapters.filter { !read || !it.locked }.mapTo(HashSet()) { it.url }
+    eligible.removeAll(original.restricted)
+    eligible.removeAll(live.restricted)
+    val liveByUrl = live.chapters.associateBy { it.url }
+    eligible.removeAll(original.chapters.filter { liveByUrl[it.url] != it }.map { it.url }.toSet())
     eligible.retainAll(live.chapters.mapTo(HashSet()) { it.url })
     return keys.filter { key ->
         val unchanged = key.url !in original.incognitoRead && (key.url in original.readChapters) == read
@@ -95,7 +99,9 @@ internal fun Connection.queueMarks(book: SavedBook, asked: List<ChapterKey>, rea
             check(origin != null && origin.account == current.account && origin.deviceId == current.deviceId) { "Account changed" }
             // Older services rely on the mirror's individual read requests.
             if (!current.features.chapterMarks) return@transaction false
-            val urls = asked.mapTo(HashSet()) { it.url }
+            val counts = asked.groupingBy { it.url }.eachCount()
+            val urls = asked.filter { counts[it.url] == 1 }.mapTo(HashSet()) { it.url }
+            if (urls.isEmpty()) return@transaction true
             val marks = book.chapters.filter { it.url in urls && ImportedBookIdentity.syncsChapter(book.key, it.url) }
                 .map { ChapterMark(it.url, it.name, it.chapterNumber.toString().toDoubleOrNull()) }
             val unchanged = marks.mapNotNullTo(HashSet()) {
@@ -104,6 +110,7 @@ internal fun Connection.queueMarks(book: SavedBook, asked: List<ChapterKey>, rea
             queueChapterMarks(novel, read, if (marks.size == 1) ReadCause.EXPLICIT else ReadCause.BULK,
                 marks, firstReadAt = origin.time(at).takeIf { read }, wallNow = at,
                 unchangedChapterUrls = unchanged, requestEpoch = origin.currentEpoch(), requestStamp = tap.stamp)
+            guardWaitingChapters(sql, this)
             for (mark in marks) {
                 sql.execute("DELETE FROM sync_read_requests WHERE source_id=? AND novel_url=? AND chapter_url=?",
                     listOf(book.key.sourceId, book.key.url, mark.chapterUrl))

@@ -54,6 +54,7 @@ internal data class BackupNovel(
     val resumeChapterUrl: String? = null,
     /** The backup opened a chapter that this edition cannot resume. */
     val resumeAbsent: Boolean = false,
+    val occurrences: List<FileChapter> = emptyList(),
 )
 
 /** Android's item index includes its chapter heading. Keep it separate from Desktop's block ordinal. */
@@ -97,7 +98,7 @@ internal data class BackupRepository(val name: String, val indexUrl: String, val
 
 internal const val ANDROID_LOCAL_SOURCE_ID = 0L
 
-internal data class RestoredLibrary(val keys: Set<NovelKey>, val added: Int, val marked: Int, val localBooks: Int)
+internal data class RestoredLibrary(val keys: Set<NovelKey>, val added: Int, val marked: Int, val localBooks: Int, val reviewed: Int = 0)
 
 data class BackupPreview(
     val fileName: String,
@@ -154,10 +155,20 @@ internal fun readBackup(path: Path): BackupContents {
         val value = it.opt("value") as? String ?: return@mapNotNull null
         BackupPreference(it.optString("key"), it.optString("type"), value)
     }
+    val rawBooks = root.objects("novels")
+    val counts = rawBooks.groupBy { it.getLong("sourceId") to it.getString("url") }.mapValues { (_, copies) ->
+        copies.flatMap { it.objects("chapters") }.groupingBy { it.getString("url") }.eachCount()
+    }
     return BackupContents(
         version = version,
         createdAt = root.optLong("createdAt", 0L),
-        novels = root.objects("novels").map(::decodeBackupNovel),
+        novels = rawBooks.map { raw ->
+            val byUrl = counts.getValue(raw.getLong("sourceId") to raw.getString("url"))
+            val occurrences = raw.objects("chapters").map { item ->
+                FileChapter(item.toString(), byUrl.getValue(item.getString("url")) > 1)
+            }
+            decodeBackupNovel(raw).copy(occurrences = occurrences)
+        },
         categories = root.objects("categories").map {
             BackupCategory(it.getString("name"), it.optInt("order"), it.optBoolean("isDefault"), it.optBoolean("isHidden"))
         },
@@ -171,7 +182,7 @@ internal fun readBackup(path: Path): BackupContents {
     )
 }
 
-private fun decodeBackupNovel(original: JSONObject): BackupNovel {
+internal fun decodeBackupNovel(original: JSONObject): BackupNovel {
     val n = canonicalImportedNovel(original)
     val key = NovelKey(n.getLong("sourceId"), n.getString("url"))
     val rawChapters = n.objects("chapters")
@@ -188,6 +199,7 @@ private fun decodeBackupNovel(original: JSONObject): BackupNovel {
         val pm = c.optInt("privateMark", 0)
         val legacyIncog = c.optBoolean("incognitoRead")
         val isRead = c.optBoolean("read")
+        if (pm > 0) privateMarks[url] = pm
         if (legacyIncog || (pm > 0 && isRead)) {
             incognito += url
             privateMarks[url] = if (pm > 0) pm else 2
@@ -344,7 +356,7 @@ internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook): BackupNo
         resumeAbsent = resumeChapterUrl != null && resume == null)
 }
 
-private fun BackupNovel.mapChapters(chapter: (String) -> String?): BackupNovel {
+internal fun BackupNovel.mapChapters(chapter: (String) -> String?): BackupNovel {
     return copy(
         chapters = chapters.mapNotNull { c -> chapter(c.url)?.let { c.copy(url = it) } }.distinctBy { it.url },
         readChapters = readChapters.mapNotNullTo(LinkedHashSet(), chapter),
@@ -372,6 +384,7 @@ internal fun writeBackup(
     nuBookmarks: List<JSONObject> = emptyList(),
     /** Written as Android's manual links preference; [ANDROID_NU_LINKS_PREFERENCE]. */
     nuLinks: String? = null,
+    recovery: Boolean = false,
     readPages: (ChapterKey) -> List<NovelPage>? = { null },
 ) {
     val categoryNames = categories.associate { it.id to it.name }
@@ -392,8 +405,8 @@ internal fun writeBackup(
             JSONObject().put("key", it.key).put("type", it.type).put("value", it.value)
         }))
         .put("nuBookmarks", JSONArray(nuBookmarks))
-        .put("novels", JSONArray(books.filter(SavedBook::hasBackupData).map { book ->
-            encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages)
+        .put("novels", JSONArray(books.filter { recovery || it.hasBackupData() }.map { book ->
+            encodeBackupNovel(book, book.categoryId?.let(categoryNames::get), readPages, recovery)
         }))
     val parent = path.toAbsolutePath().parent
     Files.createDirectories(parent)
@@ -410,15 +423,17 @@ internal fun writeBackup(
 internal fun SavedBook.hasBackupData(): Boolean =
     favorite || readChapters.isNotEmpty() || portableProgress.isNotEmpty() || position != null || resumeChapterUrl != null
 
+internal fun SavedBook.backupChapters(recovery: Boolean) = chapters.filter {
+    it.url in readChapters || it.url in portableProgress || it.url == resumeChapterUrl || it.url == position?.chapterUrl ||
+        recovery && (it.url in firstReadAt || it.url in incognitoMarks)
+}
+
 private fun encodeBackupNovel(
-    book: SavedBook, categoryName: String?, readPages: (ChapterKey) -> List<NovelPage>?,
+    book: SavedBook, categoryName: String?, readPages: (ChapterKey) -> List<NovelPage>?, recovery: Boolean,
 ): JSONObject {
     val n = book.novel
     val o = book.overrides
-    val kept = book.chapters.filter {
-        it.url in book.readChapters || it.url in book.portableProgress ||
-            it.url == book.resumeChapterUrl || it.url == book.position?.chapterUrl
-    }
+    val kept = book.backupChapters(recovery)
     return JSONObject()
         .put("sourceId", book.key.sourceId)
         .put("url", book.key.url)
@@ -447,7 +462,7 @@ private fun encodeBackupNovel(
         .put("overrideStatus", o.status?.ordinal ?: JSONObject.NULL)
         .put("overrideGenres", o.genres?.joinToString(",") ?: JSONObject.NULL)
         .put("chapters", JSONArray(kept.map { c ->
-            val incognito = c.url in book.incognitoRead
+            val incognito = c.url in book.incognitoMarks || c.url in book.incognitoRead
             val priorFirstReadAt = if (incognito) book.incognitoMarks[c.url] else null
             // Matches Android's BackupChapter v2 wire format: read = true paired with privateMark (1: mark private,
             // 2: mark and firstReadAt private) and privatePlace. Older builds ignore privateMark/privatePlace.
@@ -473,7 +488,7 @@ private fun encodeBackupNovel(
                 .put("chapterNumber", c.chapterNumber.toDouble())
                 .put("read", read)
                 .apply {
-                    if (incognito) put("incognitoRead", true)
+                    if (incognito && read) put("incognitoRead", true)
                     if (privateMark > 0) put("privateMark", privateMark)
                     if (privatePlace) put("privatePlace", true)
                     book.firstReadAt[c.url]?.let { put("firstReadAt", it) }

@@ -19,6 +19,7 @@ private val autoBackupName = Regex(
     "grimoire_auto_backup_\\d{4}-\\d{2}-\\d{2}_\\d{6}_\\d{3}_" +
         "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.json\\.gz",
 )
+private const val INCOMPLETE = ".incomplete.json.gz"
 
 data class AutoBackupSettings(
     val enabled: Boolean = false,
@@ -54,10 +55,16 @@ data class AutoBackupStatus(
     val fileName: String? = null,
     /** Nothing was written (an empty library); checked again soon rather than after a full interval. */
     val skipped: Boolean = false,
+    val omissions: Int = 0,
+    val warned: Boolean = false,
+    val review: Boolean = false,
+    val keptComplete: Boolean = false,
 ) {
     fun encode(): String = JSONObject()
         .put("at", at).put("success", success).put("message", message)
-        .put("fileName", fileName ?: JSONObject.NULL).put("skipped", skipped).toString()
+        .put("fileName", fileName ?: JSONObject.NULL).put("skipped", skipped)
+        .put("omissions", omissions).put("warned", warned)
+        .put("review", review).put("keptComplete", keptComplete).toString()
 
     companion object {
         fun decode(text: String?): AutoBackupStatus? {
@@ -65,7 +72,8 @@ data class AutoBackupStatus(
             return AutoBackupStatus(
                 root.optLong("at", 0L), root.optBoolean("success", false), root.optString("message", ""),
                 if (root.isNull("fileName")) null else root.optString("fileName"),
-                root.optBoolean("skipped", false),
+                root.optBoolean("skipped", false), root.optInt("omissions", 0), root.optBoolean("warned"),
+                root.optBoolean("review"), root.optBoolean("keptComplete"),
             )
         }
     }
@@ -82,16 +90,24 @@ internal fun nextAutoBackupAt(settings: AutoBackupSettings, last: AutoBackupStat
 internal fun autoBackupFileName(now: LocalDateTime = LocalDateTime.now(), id: UUID = UUID.randomUUID()): String =
     "grimoire_auto_backup_${now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmmss_SSS"))}_$id.json.gz"
 
+internal fun hasCompleteBackup(folder: Path, owned: Set<String>): Boolean =
+    owned.any { autoBackupName.matches(it) && Files.isRegularFile(folder.resolve(it)) }
+
 /**
  * Automatic backups in [folder] to delete after [current] was written: only files this app
  * wrote ([owned]) with the automatic name, keeping the newest [AUTO_BACKUP_RETENTION] in all.
+ * Complete and incomplete files rotate separately, so neither kind pushes out the other.
  * Manual backups and other apps' files are never touched.
  */
 internal fun autoBackupsToDelete(folder: Path, owned: Set<String>, current: Path): List<Path> {
     if (!Files.isRegularFile(current)) return emptyList()
+    val incomplete = current.fileName.toString().endsWith(INCOMPLETE)
     val ours = Files.list(folder).use { files ->
         files.filter { Files.isRegularFile(it) }.toList()
-    }.filter { it.fileName.toString() in owned && autoBackupName.matches(it.fileName.toString()) }
+    }.filter {
+        val name = it.fileName.toString()
+        name in owned && name.endsWith(INCOMPLETE) == incomplete && autoBackupName.matches(name.replace(INCOMPLETE, ".json.gz"))
+    }
     return ours.filter { it.fileName != current.fileName }
         .sortedByDescending { it.fileName.toString() }
         .drop(AUTO_BACKUP_RETENTION - 1)

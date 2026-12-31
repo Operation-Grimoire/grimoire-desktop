@@ -498,6 +498,8 @@ pub enum ChapterQueueStatus {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chapter {
+    #[serde(default)]
+    pub withheld: bool,
     pub url: String,
     pub name: String,
     pub chapter_number: f64,
@@ -521,7 +523,23 @@ pub struct ReadPosition {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RecoveryItem {
+    pub id: i64,
+    pub title: String,
+    pub url: String,
+    pub has_copy: bool,
+    #[serde(default)]
+    pub read: Option<bool>,
+    #[serde(default)]
+    pub place: bool,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SavedBook {
+    #[serde(default)]
+    pub recovery: Vec<RecoveryItem>,
     pub source_original: Option<bool>,
     pub source_id: String,
     pub novel_url: String,
@@ -1011,6 +1029,29 @@ pub struct ChapterDownload {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReaderState {
+    #[serde(default)]
+    pub chapter_session: String,
+    /// One opening of a view. Unlike `chapter_session`, a changed chapter list keeps it.
+    #[serde(default)]
+    pub opening_session: String,
+    #[serde(default)]
+    pub recovery_open: bool,
+    #[serde(default)]
+    pub upgrade_available: bool,
+    #[serde(default)]
+    pub omissions: i64,
+    #[serde(default)]
+    pub reviewed: i64,
+    #[serde(default)]
+    pub backup_review: bool,
+    #[serde(default)]
+    pub kept_complete: bool,
+    #[serde(default)]
+    pub partial_omissions: i64,
+    #[serde(default)]
+    pub omission_warning: bool,
+    #[serde(default)]
+    pub partial_export: bool,
     pub cloud: Option<CloudAccountState>,
     pub view: ViewName,
     pub book_origin: ViewName,

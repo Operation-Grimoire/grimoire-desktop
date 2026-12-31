@@ -1146,5 +1146,22 @@
   "bookLocker.again": "إعادة تنزيل EPUB",
   "bookLocker.chapter": "الفصل {number}",
   "bookLocker.deleteDownload": "حذف التنزيل؟",
-  "bookLocker.badgeDownloading": "جارٍ التنزيل"
+  "bookLocker.badgeDownloading": "جارٍ التنزيل",
+  "review.read": "علامة قراءة",
+  "review.unread": "غير مقروء",
+  "review.place": "موضع القراءة",
+  "review.hint": "لعرض العناصر المستبعدة من النسخة الاحتياطية، افتح «{title}» في صفحة الكتاب.",
+  "review.restored": "عدد العناصر المحالة للمراجعة · {count}",
+  "review.count": "عدد القيم المستبعدة · {count}",
+  "review.title": "فصول محفوظة للمراجعة",
+  "review.device": "على هذا الجهاز فقط",
+  "review.noCopy": "لا يوجد نص محفوظ",
+  "review.open": "فتح النسخة المحفوظة",
+  "review.readOnly": "نسخة محفوظة · للقراءة فقط",
+  "review.remove": "هل تريد حذف هذا العنصر المحفوظ نهائيًا؟",
+  "review.incomplete": "نسخة احتياطية تلقائية غير مكتملة",
+  "review.omitted": "القيم المستبعدة: {count}. تم الاحتفاظ بآخر نسخة كاملة.",
+  "review.upgrade": "قبل الترقية",
+  "review.privacy": "قد يحتوي الملف على سجل قراءة خاص. احفظه قبل إلغاء التثبيت.",
+  "review.partial": "هل تريد التصدير من دون بيانات القراءة المستبعدة؟"
 }

@@ -99,6 +99,7 @@ internal class LibraryAccount(private val sql: SyncSql) {
         sql.execute("DELETE FROM extension_sibling_probes")
         sql.execute("DELETE FROM settings WHERE name IN ('extension_sync','extension_replace','sync_endpoint')")
         sql.execute("DELETE FROM sync_history")
+        sql.execute("DELETE FROM chapter_holds WHERE account IS NOT NULL")
         sql.execute("DELETE FROM sync_reentry")
         sql.execute("DELETE FROM sync_absent_marks")
         sql.execute("DELETE FROM sync_retractions")
@@ -129,6 +130,7 @@ internal class LibraryAccount(private val sql: SyncSql) {
         // First, or every row that goes would be noted as a removal.
         leave()
         // Everything kept for a book goes with its row.
+        sql.execute("DELETE FROM chapter_holds")
         sql.execute("DELETE FROM books")
         sql.execute("DELETE FROM categories")
         sql.execute("DELETE FROM opened_history")

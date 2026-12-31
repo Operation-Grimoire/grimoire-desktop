@@ -509,6 +509,7 @@ impl SidecarManager {
                 std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
             ),
         );
+        cmd.arg("--chapter-protocol").arg("1");
         cmd.arg("--app-version")
             .arg(self.app.package_info().version.to_string())
             .stdin(Stdio::piped())

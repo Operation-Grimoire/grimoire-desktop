@@ -1033,5 +1033,22 @@
   "bookLocker.again": "Baixar EPUB novamente",
   "bookLocker.chapter": "Capítulo {number}",
   "bookLocker.deleteDownload": "Excluir download?",
-  "bookLocker.badgeDownloading": "Baixando"
+  "bookLocker.badgeDownloading": "Baixando",
+  "review.read": "Marca de leitura",
+  "review.unread": "Não lido",
+  "review.place": "Posição de leitura",
+  "review.hint": "Para ver os itens excluídos do backup, abra “{title}” na página do livro.",
+  "review.restored": "Entradas para revisão · {count}",
+  "review.count": "Valores omitidos · {count}",
+  "review.title": "Capítulos salvos para revisar",
+  "review.device": "Somente neste dispositivo",
+  "review.noCopy": "Sem texto salvo",
+  "review.open": "Abrir cópia salva",
+  "review.readOnly": "Cópia salva · Somente leitura",
+  "review.remove": "Excluir este item salvo permanentemente?",
+  "review.incomplete": "Backup automático incompleto",
+  "review.omitted": "Valores omitidos: {count}. O último backup completo foi mantido.",
+  "review.upgrade": "Antes da atualização",
+  "review.privacy": "O arquivo pode incluir o histórico de leitura privado. Salve-o antes de desinstalar.",
+  "review.partial": "Exportar sem os dados de leitura omitidos?"
 }
