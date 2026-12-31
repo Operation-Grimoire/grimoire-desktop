@@ -5,6 +5,7 @@ import io.grimoire.api.model.novel.Chapter
 import io.grimoire.api.model.novel.Novel
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
+import io.grimoire.reading.sync.SyncIds
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -61,6 +62,34 @@ class UnsentOpeningTest {
             SignIns.rememberUnsent(it)
         }
         assertEquals(1_000L, db.transaction { SignIns.unsentAt(it, key) })
+    }
+
+    /**
+     * An imported book is under the local source here, but syncs under the source of imported books. Its waiting claim is
+     * found by that sync id, at sign-out and by Continue; one under the local source's id is no claim of the book's.
+     */
+    @Test fun aWaitingClaimOfAnImportedBookIsFoundByItsSyncId() = runBlocking {
+        val url = "txt:sha256:" + "ab".repeat(32)
+        val imported = NovelKey(ANDROID_LOCAL_SOURCE_ID, url)
+        val db = DesktopSyncDatabase(library)
+        db.transaction { DesktopLibraryMirror().install(it) }
+        val chapters = (1..3).map { Chapter("$url/$it", "Chapter $it", 0L, it.toFloat()) }
+        library.remember(imported, Novel(url, "Imported", Language.EN, initialized = true), chapters)
+        library.favorite(imported, true)
+        library.setHistoryRecording(true)
+        library.recordOpenedChapter(DesktopOpenedChapter(ChapterKey(imported, "$url/2"), "Imported", "Chapter 2", knownRead = false), 1_000)
+        val novelId = checkNotNull(DesktopLibraryMirror.syncNovelId(imported))
+        assertEquals(SyncIds.novelId(ImportedBookIdentity.SYNC_SOURCE_ID, url), novelId)
+        suspend fun claim(record: String) = db.transaction {
+            it.execute("DELETE FROM sync_changes")
+            it.execute("DELETE FROM sync_outbox")
+            it.execute("DELETE FROM settings WHERE name LIKE 'continue_unsent:%'")
+            it.execute("INSERT INTO sync_outbox(kind, record, edit, hlc) VALUES('RESUME', ?, '{}', '0-0-d')", listOf(record))
+            SignIns.rememberUnsent(it)
+            SignIns.unsentAt(it, imported) to DesktopLibraryMirror.hasUnsentOpening(it, imported, novelId, ChapterExchange(it, imported))
+        }
+        assertEquals(1_000L to true, claim(novelId))
+        assertEquals(null to false, claim(SyncIds.novelId(ANDROID_LOCAL_SOURCE_ID, url)))
     }
 
     @Test fun aHeldClaimOfTheNewestOpeningIsUnsent() {

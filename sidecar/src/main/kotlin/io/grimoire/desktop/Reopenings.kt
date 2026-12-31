@@ -1,5 +1,6 @@
 package io.grimoire.desktop
 
+import io.grimoire.reading.NovelKey
 import io.grimoire.reading.sync.SyncSql
 import org.json.JSONObject
 
@@ -46,7 +47,8 @@ internal object Reopenings {
 
 /**
  * The books in the library when this computer signed in. Only for these does what was read while signed out have its
- * say against the account's place, once, at the first complete pull. A book added later, or put back with Undo, has none.
+ * say against the account's place, once, at the first complete pull. A book added later, or put back with Undo, has none:
+ * only what was opened while it was out of the library ([OutsideLibrary]).
  * With them, the openings that had not gone when this computer signed out: they have their say as if read signed out.
  */
 internal object SignIns {
@@ -106,6 +108,54 @@ internal object SignIns {
             sql.execute("DELETE FROM settings WHERE substr(name, 1, ${prefix.length}) = '$prefix'")
         }
     }
+}
+
+/**
+ * Openings made while a book was out of the library. Sync carries none of them, so when the book comes in, put back
+ * with Undo or added for the first time, they have their say as if made signed out ([SignIns]): the newest of them is
+ * weighed against the account's place by [ResumeRule][io.grimoire.reading.place.ResumeRule]. Each book that left the
+ * library keeps the time of its newest opening then; only later ones were made outside it. A book that was never in
+ * the library keeps 0: all of its openings were. Kept in `settings`, by the book's key here, until the first complete
+ * pull after the book comes in weighs them, or a later opening in the library replaces them.
+ */
+internal object OutsideLibrary {
+    private const val PREFIX = "continue_outside:"
+
+    private fun name(key: NovelKey) = "$PREFIX${key.sourceId}:${key.url}"
+
+    /** The book at [key] leaves the library. Openings made outside it before, and not weighed yet, keep their earlier time. */
+    fun left(sql: SyncSql, key: NovelKey) = sql.execute(
+        "INSERT OR IGNORE INTO settings (name, value) SELECT ?, CAST(COALESCE(MAX(opened_at), 0) AS TEXT) FROM opened_history " +
+            "WHERE source_id = ? AND novel_url = ?",
+        listOf(name(key), key.sourceId, key.url),
+    )
+
+    /** The book at [key] comes into the library; [firstTime] when it was never in it. */
+    fun entered(sql: SyncSql, key: NovelKey, firstTime: Boolean) {
+        if (firstTime) sql.execute("INSERT OR IGNORE INTO settings (name, value) VALUES (?, '0')", listOf(name(key)))
+    }
+
+    /** Each book with openings made outside the library, with the time after which they were. */
+    fun all(sql: SyncSql): List<Pair<NovelKey, Long>> = sql.query(
+        "SELECT substr(name, ${PREFIX.length + 1}), value FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'",
+    ) { row ->
+        val rest = row.text(0)!!
+        val source = rest.substringBefore(':').toLongOrNull() ?: return@query null
+        val since = row.text(1)?.toLongOrNull() ?: return@query null
+        NovelKey(source, rest.substringAfter(':')) to since
+    }.filterNotNull()
+
+    /**
+     * An opening in the library of the chapter at [url] replaces the openings made outside it, if History dates it after
+     * the book left. A note is dated when History is written, a little after the opening: its own time cannot tell.
+     */
+    fun replacedBy(sql: SyncSql, key: NovelKey, url: String) = sql.execute(
+        "DELETE FROM settings WHERE name = ? AND CAST(value AS INTEGER) < (SELECT MAX(opened_at) FROM opened_history " +
+            "WHERE source_id = ? AND novel_url = ? AND chapter_url = ?)",
+        listOf(name(key), key.sourceId, key.url, url),
+    )
+
+    fun settle(sql: SyncSql, key: NovelKey) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(name(key)))
 }
 
 /** Books whose account place is in a chapter not listed here yet, by sync id: followed at a later complete pull. */

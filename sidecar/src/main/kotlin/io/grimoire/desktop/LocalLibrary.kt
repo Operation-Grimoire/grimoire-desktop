@@ -1941,7 +1941,11 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
     private fun storeMembership(book: SavedBook, favorite: Boolean, undo: Boolean = false) {
         val sql = JdbcSyncSql(db)
         val key = book.key
-        if (book.favorite && !favorite) DesktopLibraryMirror.rememberRemoval(sql, key)
+        if (book.favorite && !favorite) {
+            DesktopLibraryMirror.rememberRemoval(sql, key)
+            OutsideLibrary.left(sql, key)
+        }
+        if (favorite && !book.favorite) OutsideLibrary.entered(sql, key, firstTime = book.addedAt == 0L)
         val returning = favorite && !book.favorite && DesktopLibraryMirror.returning(sql, key)
         val addedAt = if (favorite && !undo && book.addedAt == 0L) System.currentTimeMillis() else book.addedAt
         val categoryId = if (favorite && !undo && !returning && book.categoryId == null) defaultCategoryId() else book.categoryId

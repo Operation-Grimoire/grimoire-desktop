@@ -475,6 +475,7 @@ class DesktopLibraryMirror(
         pulledEditions.clear()
         if (settled(sync)) {
             pass.projectPending(afterPull = true)
+            pass.weighOutsideOpenings()
             // Last, after the rule above weighed what waits: Continue follows the account where nothing of this computer's does.
             pass.followAccount(pulledResumes.toSet())
             pulledResumes.clear()
@@ -1416,11 +1417,15 @@ class DesktopLibraryMirror(
          *
          * Without a [url] the novel enters sync, at sign-in among others. What was opened last while nothing was
          * noted is sent with its own time when the account knows of no place, or an older one of another chapter.
+         * [outside]: openings later than it were made while the book was out of the library ([OutsideLibrary]).
          */
         private suspend fun resume(
             novelId: String, key: NovelKey, url: String?, at: Long, openedId: Long = 0L, openedElsewhere: Boolean = false,
-            signIn: Boolean = false,
+            signIn: Boolean = false, outside: Long? = null,
         ) {
+            // A later opening in the library replaces those made while the book was out of it. One made before the book
+            // left, and collected only now, does not: History's time of the opening says which, not the note's.
+            if (url != null) OutsideLibrary.replacedBy(sql, key, url)
             val current = records.resume(novelId)
             val confirmed = current?.takeIf(exchange(sql, key)::accepts)
             if (current != null && confirmed == null && url == null) return
@@ -1443,12 +1448,15 @@ class DesktopLibraryMirror(
             val list = chapterList(key)
             var openedAt = at
             // Only what was read while signed out has a say at sign-in, and an opening that had not gone when this computer
-            // signed out. A book put back has none over the account's place.
+            // signed out. So has, when the book comes in, what was opened while it was out of the library. A book put back
+            // with nothing opened meanwhile has no say over the account's place.
             val signedOutAt = if (url == null && account != null) {
-                if (!signIn) return
-                val all = sql.query("SELECT value FROM settings WHERE name = '$SIGNED_OUT_AT'") { it.text(0)?.toLongOrNull() }.firstOrNull()
-                val unsent = SignIns.unsentAt(sql, key)
-                if (all == null) null else minOf(all, unsent?.minus(1) ?: all)
+                if (!signIn) outside ?: return
+                else {
+                    val all = sql.query("SELECT value FROM settings WHERE name = '$SIGNED_OUT_AT'") { it.text(0)?.toLongOrNull() }.firstOrNull()
+                    val unsent = SignIns.unsentAt(sql, key)
+                    if (all == null) null else minOf(all, unsent?.minus(1) ?: all, outside ?: all)
+                }
             } else null
             val chapter = (url ?: openings(key).firstOrNull { it.first in list }?.takeIf { signedOutAt == null || it.second > signedOutAt }
                 ?.let { (opened, time) ->
@@ -1567,6 +1575,22 @@ class DesktopLibraryMirror(
         }
 
         /**
+         * After a complete pull, before [followAccount]: in each book that came into the library, put back with Undo or
+         * added, what was opened while it was out of it has its say against the account's place, once, as what was read
+         * signed out does at sign-in ([OutsideLibrary]). Weighed only now, against the place the pull brought.
+         */
+        suspend fun weighOutsideOpenings() {
+            for ((key, since) in OutsideLibrary.all(sql)) {
+                if (!synced(key) || novelRow(key)?.inLibrary != true) continue
+                val novelId = syncNovelId(key)!!
+                // A claim of an opening made before the book left still waits: weighed against what it leaves, at a later pull.
+                if (queued(RecordRef(RecordKind.RESUME, novelId)).first.any { it is SyncEdit.PutResume }) continue
+                OutsideLibrary.settle(sql, key)
+                resume(novelId, key, null, clock.wallMillis(), signIn = SignIns.has(sql, key.sourceId, key.url), outside = since)
+            }
+        }
+
+        /**
          * After a complete pull: Continue follows the account's place in the books whose place this pull brought
          * ([novelIds]), and, once for each account, in every book of the library, so that one stuck on an older
          * chapter by an earlier version recovers. What was read here while signed out has its say first.
@@ -1600,7 +1624,7 @@ class DesktopLibraryMirror(
                 if (followAccount(key, state.deviceId, state.account, repairing = repair)) Pending.add(sql, novelId) else Pending.remove(sql, novelId)
             }
             if (repair) sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, '1')", listOf(repaired))
-            // Signed-out reading had its say once; from now on a book put back has none.
+            // Signed-out reading had its say once; from now on a book put back has none but what was opened while it was out.
             SignIns.clear(sql)
         }
 
@@ -1927,6 +1951,10 @@ class DesktopLibraryMirror(
             }
             if (MEMBERSHIP !in waiting && row.inLibrary != record.inLibrary) {
                 if (record.inLibrary) {
+                    val addedAt = sql.query("SELECT json_extract(metadata, '$.addedAt') FROM books WHERE source_id = ? AND novel_url = ?", where) {
+                        it.long(0)
+                    }.firstOrNull()
+                    OutsideLibrary.entered(sql, key, firstTime = (addedAt ?: 0L) <= 0L)
                     sql.execute(
                         "UPDATE books SET favorite = 1, metadata = CASE WHEN json_extract(metadata, '$.addedAt') > 0 THEN metadata " +
                             "ELSE json_set(metadata, '$.addedAt', ?) END WHERE source_id = ? AND novel_url = ?",
@@ -1942,6 +1970,7 @@ class DesktopLibraryMirror(
                 } else {
                     // The store may already have deleted the confirmed row during a full pull.
                     markReturning(sql, key)
+                    OutsideLibrary.left(sql, key)
                     sql.execute("UPDATE books SET favorite = 0 WHERE source_id = ? AND novel_url = ?", where)
                 }
                 libraryRows = null
