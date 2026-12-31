@@ -157,6 +157,7 @@ internal fun Connection.joinChapterRows(key: NovelKey, urls: List<String>): Stri
             "opened_history" -> "opened_at"
             "kept_places" -> "kept_at"
             "chapter_progress" -> "fraction"
+            "contents" -> "has_content"
             else -> "0"
         }
         val rows = query("SELECT chapter_url, $worth FROM $table WHERE source_id=? AND novel_url=?", key.sourceId, key.url) {

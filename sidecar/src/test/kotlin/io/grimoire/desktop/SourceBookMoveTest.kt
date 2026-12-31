@@ -256,6 +256,55 @@ class SourceBookMoveTest {
         assertEquals(listOf("Kellynch"), again.now().read())
     }
 
+    /** The move happens by itself: it brings no download back that the reader deleted. A page that is new comes with its text. */
+    @Test fun aChapterWhoseDownloadWasDeletedStaysDeleted() {
+        val library = library()
+        val book = book()
+        library.storeNumbered(key, book)
+        library.markChapters(listOf(at(1)), true, 5L)
+        library.deleteDownloads(listOf(at(1), at(3)))
+        assertTrue(library.moveSourceBook(key))
+        val gone = setOf(book.addresses[2], book.addresses[4])
+        assertEquals(book.addresses.toSet() - gone, library.now().downloaded)
+        for (url in gone) assertNull(library.downloaded(ChapterKey(key, url)))
+        assertEquals(listOf("Kellynch"), library.now().read())
+        // Downloading the book is the reader's wish for all of it.
+        library.keepSourceEpub(key, book.path, "Book", 6L)
+        assertEquals(book.addresses.toSet(), library.now().downloaded)
+        assertEquals(listOf("Kellynch"), library.now().read())
+    }
+
+    /** Two books of the same file become one, as when a source is listed by another address. */
+    @Test fun twoMovedBooksOfOneFileBecomeOne() {
+        for (bothMoved in listOf(true, false)) {
+            val library = library()
+            val book = book()
+            val other = NovelKey(key.sourceId, "https://books.test${key.url}")
+            fun chapter(key: NovelKey, page: Int) = ChapterKey(key, book.addresses[page])
+            library.storeNumbered(other, book)
+            assertTrue(library.moveSourceBook(other))
+            if (bothMoved) {
+                library.storeNumbered(key, book)
+                assertTrue(library.moveSourceBook(key))
+                library.markChapters(listOf(chapter(key, 2)), true, 5L)
+            } else library.rememberSourceBook(key, book.now.novel.copy(url = key.url))
+            library.markChapters(listOf(chapter(other, 6), chapter(other, 7)), true, 6L)
+            library.extensionWrite { db ->
+                if (bothMoved) putNumberedMark(JdbcSyncSql(db), chapter(key, 2), DOUBTED)
+                for (page in listOf(2, 7)) putNumberedMark(JdbcSyncSql(db), chapter(other, page), DOUBTED)
+            }
+            library.foldBooks(mapOf(other to key))
+            assertNull(library.book(other))
+            assertTrue("What the old numbers mean stays", library.hasLastingChapters(key))
+            assertEquals(book.addresses[2], library.chapterNow(key, "${key.url}/1"))
+            assertEquals(book.addresses, library.now().chapters.map { it.url })
+            assertEquals(book.addresses.toSet(), library.now().downloaded)
+            assertEquals(listOfNotNull("Kellynch".takeIf { bothMoved }, "Bath", "The Letter"), library.now().read())
+            assertEquals(mapOf(book.addresses[2] to DOUBTED, book.addresses[7] to DOUBTED), library.extensionRead { numberedMarks(JdbcSyncSql(it), key) })
+            assertEquals(book.addresses.size, library.rows("SELECT chapter_url FROM source_chapter_identities").size)
+        }
+    }
+
     /** A document the computer had listed twice becomes one chapter with all that was read of it. */
     @Test fun aDocumentThatWasListedTwiceIsOneChapter() {
         val path = temp.newFile().toPath()
@@ -279,6 +328,53 @@ class SourceBookMoveTest {
         assertEquals(listOf("One", "Two"), library.now().chapters.map { it.name })
         assertEquals(listOf("One"), library.now().read())
         assertNotNull(library.downloaded(ChapterKey(key, library.now().chapters[0].url)))
+    }
+
+    /** A chapter can have two rows, as one by its number and one that a backup left at its lasting address. */
+    @Test fun twoRowsOfOneChapterBecomeOneWithAllThatWasKept() {
+        val file = book()
+        /** [act] gets the two rows; answers what is known of the one that is left. */
+        fun joined(act: LocalLibrary.(ChapterKey, ChapterKey) -> Unit): String {
+            val library = library()
+            library.storeNumbered(key, file)
+            library.setHistoryRecording(true)
+            library.act(at(1), at(4))
+            library.flush()
+            val left = library.extensionWrite { it.joinChapterRows(key, listOf(at(1).url, at(4).url)) }
+            val gone = (setOf(at(1).url, at(4).url) - left).single()
+            fun rows(what: String, table: String) = library.rows("SELECT $what FROM $table WHERE chapter_url = '$left'")
+            for (table in listOf("contents", "reading_states", "chapter_progress", "opened_history", "incognito_read_marks")) {
+                assertEquals("$table keeps no second row", emptyList<String>(), library.rows("SELECT 1 FROM $table WHERE chapter_url = '$gone'"))
+            }
+            val now = library.now()
+            return "read ${left in now.readChapters} at ${rows("json_extract(state, '$.value.firstReadAt')", "reading_states").joinToString()}, " +
+                "only here ${left in now.incognitoMarks}, place ${library.chapterProgress(ChapterKey(key, left))}, " +
+                "opened ${rows("opened_at", "opened_history").joinToString()}, text ${library.downloaded(ChapterKey(key, left)) != null}"
+        }
+        fun LocalLibrary.opened(chapter: ChapterKey, at: Long) = recordOpenedChapter(DesktopOpenedChapter(chapter, "Persuasion", "Page"), at)
+        fun LocalLibrary.place(chapter: ChapterKey, place: Double) = position(chapter, 0, 0, portable = PortableChapterProgress(place, null, null))
+        fun LocalLibrary.onlyHere(chapter: ChapterKey) = extensionWrite { it.putIncognitoReadMark(chapter, IncognitoReadMark(null)) }
+        for (turned in listOf(false, true)) {
+            fun check(what: String, expected: String, act: LocalLibrary.(ChapterKey, ChapterKey) -> Unit) =
+                assertEquals("$what, turned $turned", expected, joined { one, other -> if (turned) act(other, one) else act(one, other) })
+            check("one is read", "read true at 5, only here false, place null, opened , text true") { a, _ -> markChapters(listOf(a), true, 5L) }
+            check("the first reading, the furthest place, the last opening", "read true at 5, only here false, place 0.6, opened 8, text true") { a, b ->
+                markChapters(listOf(a), true, 5L); markChapters(listOf(b), true, 7L)
+                opened(a, 4L); opened(b, 8L); place(a, .6); flush(); place(b, .3)
+            }
+            check("one is read only here", "read true at 5, only here false, place null, opened , text true") { a, b ->
+                markChapters(listOf(a), true, 5L); markChapters(listOf(b), true, 3L); onlyHere(b)
+            }
+            check("read only here", "read true at 5, only here true, place 0.4, opened , text true") { a, b ->
+                markChapters(listOf(a), true, 5L); onlyHere(a); place(b, .4)
+            }
+            check("one download deleted", "read true at 5, only here false, place null, opened , text true") { a, _ ->
+                markChapters(listOf(a), true, 5L); deleteDownloads(listOf(a))
+            }
+            check("both deleted", "read true at 5, only here false, place null, opened , text false") { a, b ->
+                markChapters(listOf(a), true, 5L); deleteDownloads(listOf(a, b))
+            }
+        }
     }
 
     @Test fun whatIsHeldForAChapterFollowsIt() {

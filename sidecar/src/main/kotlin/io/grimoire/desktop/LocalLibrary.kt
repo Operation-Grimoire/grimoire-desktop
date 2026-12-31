@@ -1633,7 +1633,12 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val stored = checkNotNull(book(key))
         // A novel from another device that had no chapters yet takes what was read there.
         storeBook(key, stored, if (epub == null) stored.novel else withEpubDetails(stored.novel, epub), listed, now)
+        // A move of its own accord brings no download back that the reader deleted.
+        val deleted = if (epub != null) emptySet() else db.query(
+            "SELECT chapter_url FROM contents WHERE source_id = ? AND novel_url = ? AND has_content = 0", key.sourceId, key.url,
+        ) { it.getString(1) }.toHashSet()
         listed.zip(chapters).forEach { (chapter, parsed) ->
+            if (chapter.url in deleted) return@forEach
             if (addresses == null) putImportedContent(key, chapter, parsed) else putContentByLetters(key, chapter, parsed)
         }
         // Not the reader's marks: sync and backups never hear of them.
