@@ -532,6 +532,7 @@ impl ReaderModel {
     pub fn poll(&mut self, seconds: f64, tx: &mut Tx) {
         let now = (seconds * 1000.0).max(0.0) as u64;
         self.now_ms.set(now);
+        crate::fonts::register(tx);
         for bytes in std::mem::take(&mut self.fonts) {
             tx.add_font(bytes);
         }

@@ -163,6 +163,8 @@ internal class DesktopBookLocker(
     private val session: () -> SyncSession?,
     /** Asks for a sync, after something changed the service's records. */
     private val changed: () -> Unit = {},
+    /** Asks for a sync that sends, at once: the person asked for a file to go up ([uploadAgain]). */
+    private val uploadAsked: () -> Unit = changed,
     /** Shows the window what the library holds now, after a book became readable. */
     private val published: suspend () -> Unit = {},
     private val unlocked: () -> Boolean = { false },
@@ -903,7 +905,7 @@ internal class DesktopBookLocker(
         return done
     }
 
-    /** Lets the file of the book at [novelUrl] go up in the next sync: after a failure, or after it left the cloud. */
+    /** Lets the file of the book at [novelUrl] go up, in a sync that starts at once: after a failure, or after it left the cloud. */
     suspend fun uploadAgain(novelUrl: String, sourceId: Long = 0L) {
         val key = NovelKey(sourceId, novelUrl)
         val id = if (sourceId == 0L) LocalBooks.parse(novelUrl)?.novelId ?: return else SyncIds.novelId(sourceId, novelUrl)
@@ -925,7 +927,8 @@ internal class DesktopBookLocker(
         }
         if (!request.active()) return
         set(key.slot, null)
-        changed()
+        // It goes now, not with the next sync on the clock: a pull alone would leave it waiting to upload.
+        uploadAsked()
     }
 
     /**

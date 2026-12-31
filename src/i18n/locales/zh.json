@@ -912,7 +912,7 @@
   "cloud.introBenefitLocker": "将 EPUB 和 TXT 图书保存在你的 Book Locker 中",
   "cloud.introNotNow": "暂不",
   "cloud.introFindLater": "随时可在「{settings} › {account}」中找到",
-  "bookLocker.automatic": "自动保存图书",
+  "bookLocker.automatic": "自动保存来源中的图书",
   "bookLocker.choose": "逐本选择",
   "bookLocker.newOnly": "仅限新下载的图书",
   "bookLocker.epub": "下载 EPUB",
@@ -1184,6 +1184,8 @@
   "library.removed": "已从书库移除",
   "library.deleteCategoryTitle": "删除“{name}”？",
   "library.deleteCategoryMessage": "该分类中的图书将保留在书库的“未分类”中。",
+  "library.deleteHiddenCategoryMessage": "该分类已隐藏。删除后，其中的图书会显示在书库中，包括这台电脑和你已同步的设备。",
+  "library.deleteHiddenCategoryMessageLocal": "该分类已隐藏。删除后，其中的图书会显示在书库中。",
   "library.bulkRemoveTitle": {
     "other": "从书库移除 {count} 部小说？"
   },

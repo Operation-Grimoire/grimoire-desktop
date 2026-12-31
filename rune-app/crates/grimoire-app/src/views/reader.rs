@@ -435,6 +435,8 @@ pub(crate) fn flush(s: &mut State) {
 }
 
 pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
+    // The bundled serif, for the reader and for the font choices in Settings.
+    grimoire_reader::fonts::register(tx);
     settings::register_font(s, tx);
     if !matches!(s.route, Route::Reader { .. }) {
         return false;
@@ -1118,6 +1120,84 @@ mod tests {
         m.book.as_mut().unwrap().chapters.as_mut().unwrap()[1].locked = true;
         receive(&mut s, &m);
         assert!(!s.reader.model.info.has_next);
+    }
+
+    /// Serif is the bundled Newsreader on any computer, whatever serifs it has installed, and is not the sans.
+    #[test]
+    fn serif_and_sans_are_different_fonts_without_installed_serifs() {
+        let mut rt = crate::desktop().headless_runtime((640., 480.), rune::Env::new(false, 1.));
+        rt.frame(0.);
+        let serif = rt
+            .text
+            .resolved_family(rune::Family::Named(grimoire_reader::fonts::SERIF))
+            .expect("Serif resolves");
+        let sans = rt
+            .text
+            .resolved_family(rune::Family::Sans)
+            .expect("Sans resolves");
+        assert!(serif.starts_with("Newsreader"), "{serif}");
+        assert_ne!(serif, sans);
+    }
+
+    /// The window's own buttons (Windows and Linux on the right, Linux on the left too, the macOS traffic
+    /// lights, all mirrored in Arabic) lie over the titlebar. Nothing pressable of the reader may lie under them.
+    #[test]
+    fn reader_clears_the_window_buttons() {
+        let (w, h) = (960., 720.);
+        let (leading, trailing) = (84., 138.);
+        let bar = grimoire_theme::TITLEBAR;
+        let zones = [[0., 0., leading, bar], [w - trailing, 0., trailing, bar]];
+        let meets = |a: [f32; 4], b: [f32; 4]| {
+            a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+        };
+        for (incognito, hidden, ar) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (true, false, true),
+            (true, true, true),
+        ] {
+            let mut rt = crate::desktop().headless_runtime((w, h), rune::Env::new(true, 1.));
+            rt.set_chrome_insets(rune::ChromeInsets::new(leading, trailing, bar));
+            rt.update(|s, _| {
+                scene(s, ar);
+                s.reader.model.chrome_visible = !hidden;
+                s.reader.model.set_speech(None);
+                let m = Arc::make_mut(s.startup.state.as_mut().unwrap());
+                m.history_recording = !incognito;
+                m.place_offer = Some(core::PlaceOffer::Opened);
+            });
+            rt.frame(0.);
+            rt.frame(0.);
+            let case = format!("incognito={incognito} hidden={hidden} ar={ar}");
+            assert!(
+                rt.find("titlebar").is_some(),
+                "{case}: no titlebar to drag the window by"
+            );
+            assert!(
+                rt.find(if hidden { "show-controls" } else { "settings" })
+                    .is_some(),
+                "{case}"
+            );
+            assert_eq!(rt.find("incognito-banner").is_some(), incognito, "{case}");
+            let pressable = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.focusable && !e.exiting)
+                .collect::<Vec<_>>();
+            assert!(pressable.len() > 3, "{case}");
+            for e in pressable {
+                for zone in zones {
+                    assert!(
+                        !meets(e.rect, zone),
+                        "{case}: {:?} at {:?} is under the window's buttons",
+                        e.key,
+                        e.rect
+                    );
+                }
+            }
+        }
     }
 
     #[test]

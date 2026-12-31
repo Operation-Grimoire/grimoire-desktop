@@ -1007,39 +1007,6 @@ fn read_label(
     }
 }
 
-fn strip_html(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let mut tag = false;
-    let mut name = String::new();
-    for ch in raw.chars() {
-        match ch {
-            '<' => {
-                tag = true;
-                name.clear();
-            }
-            '>' if tag => {
-                tag = false;
-                if matches!(
-                    name.trim_start_matches('/').to_lowercase().as_str(),
-                    "br" | "p" | "br/"
-                ) {
-                    out.push('\n');
-                }
-            }
-            _ if tag => name.push(ch),
-            _ => out.push(ch),
-        }
-    }
-    out.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-        .trim()
-        .to_owned()
-}
-
 // ---------------------------------------------------------------- commands from handlers
 
 /// The book on screen right now: handlers read it at press time, never a captured copy.
@@ -1507,7 +1474,7 @@ pub fn view(s: &State, model: &ReaderState, theme: &Theme) -> El {
         .novel
         .description
         .as_deref()
-        .map(strip_html)
+        .map(crate::rich_text::plain_text)
         .unwrap_or_default();
     if !description.is_empty() {
         page = page.child(description_block(s, &description, c));

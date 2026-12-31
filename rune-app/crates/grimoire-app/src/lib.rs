@@ -5,6 +5,7 @@ mod lifecycle;
 mod live;
 #[cfg(target_os = "macos")]
 mod menu;
+pub mod rich_text;
 mod verification;
 
 static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
@@ -65,6 +66,8 @@ pub struct State {
     engine: Option<Engine>,
     error: bool,
     failure: Option<String>,
+    /// The engine's own words behind [`State::failure`], when the engine reported it.
+    failure_source: Option<String>,
     alerts: lifecycle::Alerts,
     focused: bool,
     deletion_seq: u64,
@@ -118,6 +121,7 @@ impl Default for State {
             engine: None,
             error: false,
             failure: None,
+            failure_source: None,
             alerts: Default::default(),
             focused: true,
             deletion_seq: 0,
@@ -210,6 +214,7 @@ impl State {
             self.settings.reset_requests();
             self.settings.search = Default::default();
             self.failure = None;
+            self.failure_source = None;
             self.error = false;
             self.alerts = Default::default();
             self.ids.clear();
@@ -223,6 +228,7 @@ impl State {
         {
             self.alerts = Default::default();
             self.failure = None;
+            self.failure_source = None;
             self.deletion_seq += 1;
             self.migrate = Default::default();
             self.reader = Default::default();
@@ -239,15 +245,25 @@ impl State {
                 .map(Arc::new);
         }
         if let Some(model) = &snapshot.state {
+            // A source that asks for verification says so in its own banner, with Verify and Cancel. Its error is not
+            // a failure of the app as well.
+            let challenge = model
+                .browser_challenge
+                .as_ref()
+                .and_then(|c| c.error.as_ref());
+            let challenged = |message: &String| challenge == Some(message);
             if snapshot.failure_seq != self.startup.failure_seq
                 || self.startup.generation != snapshot.generation
             {
-                // The engine can supply exception text or a class name.
-                self.failure = snapshot
-                    .last_failure
-                    .as_ref()
-                    .map(|message| self.action_failure(message));
-            } else if model.error.is_some()
+                if !snapshot.last_failure.as_ref().is_some_and(challenged) {
+                    // The engine can supply exception text or a class name.
+                    self.failure = snapshot
+                        .last_failure
+                        .as_ref()
+                        .map(|message| self.action_failure(message));
+                    self.failure_source = snapshot.last_failure.clone();
+                }
+            } else if model.error.as_ref().is_some_and(|e| !challenged(e))
                 && self.startup.state.as_ref().and_then(|m| m.error.as_ref())
                     != model.error.as_ref()
             {
@@ -255,6 +271,22 @@ impl State {
                     .error
                     .as_deref()
                     .map(|message| self.action_failure(message));
+                self.failure_source = model.error.clone();
+            }
+            // A failure the engine reported for the challenge goes with it: when the banner shows it, or when the
+            // challenge is over. Any other failure stays until it is dismissed.
+            let before = self
+                .startup
+                .state
+                .as_ref()
+                .and_then(|m| m.browser_challenge.as_ref())
+                .and_then(|c| c.error.as_ref());
+            if self.failure_source.is_some()
+                && (self.failure_source.as_ref() == challenge
+                    || (before != challenge && self.failure_source.as_ref() == before))
+            {
+                self.failure = None;
+                self.failure_source = None;
             }
             self.preview.clear();
             self.route = self.model_route(model);
@@ -373,10 +405,12 @@ impl State {
         // Raw RPC errors can include request data. Keep diagnostics categorical.
         eprintln!("RPC failed ({key})");
         self.failure = Some(self.i18n.t(key));
+        self.failure_source = None;
     }
 
     fn dismiss_error(&mut self) {
         self.failure = None;
+        self.failure_source = None;
         self.error = false;
         if self
             .startup
@@ -757,6 +791,56 @@ mod tests {
         assert!(s.error);
         s.dismiss_error();
         assert!(!s.error);
+    }
+
+    #[test]
+    fn a_verification_error_shows_only_its_banner_and_goes_with_the_challenge() {
+        let mut s = State::default();
+        s.scene("en", false);
+        let mut snap = s.startup.clone();
+        let words = "Verify in the browser: example.org";
+        let challenge = |error: Option<&str>| grimoire_core::BrowserChallenge {
+            url: "https://example.org/".into(),
+            site: "example.org".into(),
+            retryable: true,
+            error: error.map(String::from),
+        };
+        // The challenge and its error arrive together, and as the last failure: only the banner speaks.
+        let m = Arc::make_mut(snap.state.as_mut().unwrap());
+        m.browser_challenge = Some(challenge(Some(words)));
+        m.error = Some(words.into());
+        snap.failure_seq += 1;
+        snap.last_failure = Some(words.into());
+        s.receive(snap.clone());
+        assert!(s.failure.is_none());
+        // The error came first, the challenge after it: the banner takes it over.
+        let mut s2 = State::default();
+        s2.scene("en", false);
+        let mut early = s2.startup.clone();
+        Arc::make_mut(early.state.as_mut().unwrap()).error = Some(words.into());
+        s2.receive(early.clone());
+        assert_eq!(s2.failure, Some(s2.i18n.t("errors.actionFailed")));
+        Arc::make_mut(early.state.as_mut().unwrap()).browser_challenge =
+            Some(challenge(Some(words)));
+        s2.receive(early);
+        assert!(s2.failure.is_none());
+        // A retry that goes through clears the challenge, and nothing is left behind.
+        let m = Arc::make_mut(snap.state.as_mut().unwrap());
+        m.browser_challenge = None;
+        m.error = None;
+        s.receive(snap.clone());
+        assert!(s.failure.is_none());
+        // A later failure of something else still shows, and the end of another challenge leaves it.
+        let m = Arc::make_mut(snap.state.as_mut().unwrap());
+        m.browser_challenge = Some(challenge(Some(words)));
+        s.receive(snap.clone());
+        snap.failure_seq += 1;
+        snap.last_failure = Some("import failed".into());
+        s.receive(snap.clone());
+        assert_eq!(s.failure, Some(s.i18n.t("errors.actionFailed")));
+        Arc::make_mut(snap.state.as_mut().unwrap()).browser_challenge = None;
+        s.receive(snap);
+        assert_eq!(s.failure, Some(s.i18n.t("errors.actionFailed")));
     }
 
     #[test]

@@ -765,6 +765,8 @@
   "library.removed": "Đã xóa khỏi thư viện",
   "library.deleteCategoryTitle": "Xóa “{name}”?",
   "library.deleteCategoryMessage": "Sách trong danh mục này sẽ ở lại thư viện trong mục Chưa phân loại.",
+  "library.deleteHiddenCategoryMessage": "Danh mục này đang ẩn. Nếu bạn xóa nó, sách trong danh mục sẽ hiện trong thư viện của bạn, trên máy tính này và các thiết bị đã đồng bộ.",
+  "library.deleteHiddenCategoryMessageLocal": "Danh mục này đang ẩn. Nếu bạn xóa nó, sách trong danh mục sẽ hiện trong thư viện của bạn.",
   "library.bulkRemoveTitle": {
     "other": "Xóa {count} tiểu thuyết khỏi thư viện?"
   },
@@ -989,7 +991,7 @@
   "reader.tabBehavior": "Hành vi",
   "cloud.deviceLimit": "Đã đạt giới hạn thiết bị",
   "cloud.deviceLimitBody": "Đã đầy giới hạn thiết bị đồng bộ của gói dịch vụ. Hãy xóa thiết bị cũ hoặc nâng cấp trong Quản lý tài khoản, rồi nhấn Đồng bộ ngay.",
-  "bookLocker.automatic": "Tự động lưu sách",
+  "bookLocker.automatic": "Tự động lưu sách từ nguồn",
   "bookLocker.choose": "Chọn cho từng cuốn",
   "bookLocker.newOnly": "Chỉ sách mới tải xuống",
   "bookLocker.epub": "Tải EPUB",

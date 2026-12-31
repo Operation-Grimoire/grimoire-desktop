@@ -945,7 +945,7 @@
   "cloud.introBenefitLocker": "Keep EPUB and TXT books in your Book Locker",
   "cloud.introNotNow": "Not now",
   "cloud.introFindLater": "Find this anytime in {settings} › {account}",
-  "bookLocker.automatic": "Save books automatically",
+  "bookLocker.automatic": "Save books from sources automatically",
   "bookLocker.choose": "Choose per book",
   "bookLocker.newOnly": "New downloads only",
   "bookLocker.epub": "Download EPUB",
@@ -1217,6 +1217,8 @@
   "library.removed": "Removed from library",
   "library.deleteCategoryTitle": "Delete “{name}”?",
   "library.deleteCategoryMessage": "Books in this category will remain in your library under no category.",
+  "library.deleteHiddenCategoryMessage": "This category is hidden. If you delete it, its books become visible in your library, on this computer and your synced devices.",
+  "library.deleteHiddenCategoryMessageLocal": "This category is hidden. If you delete it, its books become visible in your library.",
   "library.bulkRemoveTitle": {
     "one": "Remove {count} novel from library?",
     "other": "Remove {count} novels from library?"

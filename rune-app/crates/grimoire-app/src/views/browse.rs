@@ -1536,8 +1536,14 @@ pub fn view(s: &State, m: &ReaderState, t: &Theme) -> El {
             .gap(10.)
             .child(heading(t, q.novel.title.clone()))
             .child(note(t, q.source_name.clone()));
-        if let Some(description) = &q.novel.description {
-            body = body.child(note(t, description.clone()));
+        if let Some(description) = q
+            .novel
+            .description
+            .as_deref()
+            .map(crate::rich_text::plain_text)
+            && !description.is_empty()
+        {
+            body = body.child(note(t, description));
         }
         if q.loading {
             body = body.child(note(t, i.t("quickView.loadingDetails")));

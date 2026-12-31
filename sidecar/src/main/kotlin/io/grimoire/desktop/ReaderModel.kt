@@ -72,13 +72,22 @@ sealed interface PlaceOfferView {
     data class OtherChapter(val chapterUrl: String, val name: String) : PlaceOfferView
 }
 
+/**
+ * The account's place in a book when another device made it: its chapter, when it was opened by this computer's
+ * clock, and the record's own [stamp]. The stamp tells whether the place changed, whatever the clocks say.
+ */
+internal data class OpenedElsewhere(val chapterUrl: String, val openedAt: Long, val stamp: String)
+
 /** Sync hooks used when opening a chapter online ([PlaceRule.openWait]). */
 internal interface ReaderSyncHook {
     suspend fun account(): String? = null
     val canFetch: Boolean get() = false
     val sinceFetch: Long? get() = null
     suspend fun latest(): Boolean = false
-    suspend fun openedElsewhere(key: NovelKey): Pair<String, Long>? = null
+    suspend fun openedElsewhere(key: NovelKey): OpenedElsewhere? = null
+
+    /** The stamp of the account's place in [key], whichever device made it, or null when it has none or nobody is signed in. */
+    suspend fun accountPlace(key: NovelKey): String? = null
 
     companion object {
         val NONE = object : ReaderSyncHook {}
@@ -417,6 +426,9 @@ class ReaderModel(
     @Volatile private var activeContinued: ContinuedOpening? = null
     /** Preserves the remote/pre-open resume chapter that labelled an active [PlaceOfferView.Finished] offer. */
     @Volatile private var finishedOfferResume: Pair<ChapterKey, String>? = null
+
+    /** The open chapter and the stamp of the account's place when it was opened: a place that came since is another's. */
+    @Volatile private var placeAtOpen: Pair<ChapterKey, String?>? = null
     private var openFetchJob: Job? = null
     private val closing = AtomicBoolean(false)
     private val storageClosed = AtomicBoolean(false)
@@ -3999,7 +4011,8 @@ class ReaderModel(
         val beforeRead = chapter.url in beforeBook.readChapters
         val beforeRawPlace = beforeBook.portableProgress[chapter.url]?.fraction
         val beforePlace = beforeRawPlace?.let { effectivePlace(beforeRead, it) }
-        val beforeLastReadAt = beforeBook.resumeOpenedAt ?: beforeBook.lastReadAt
+        // The account's place before the fetch. One that the fetch brings is newer, whatever the clocks say.
+        val placeBefore = if (privateAtStart) null else syncHook.accountPlace(book.key)
         val wait = if (privateAtStart) 0L else PlaceRule.openWait(syncHook.canFetch, syncHook.sinceFetch)
         val fetchStartedNanos = System.nanoTime()
         val fetchJob = if (wait > 0L) scope.launch { runCatching { syncHook.latest() } } else null
@@ -4023,6 +4036,7 @@ class ReaderModel(
         }
         if (!stillValid()) { fetchJob?.cancel(); return }
         val incognitoAtOpen = privateAtStart || !state.value.historyRecording || generation != historyRecordingGeneration.get()
+        placeAtOpen = key to placeBefore
         val fetchSettled = fetchJob == null || !fetchJob.isActive
         val afterBook = library.book(book.key) ?: beforeBook
         val now = clock()
@@ -4034,7 +4048,7 @@ class ReaderModel(
             PlaceRule.opensAt(beforePlace, afterPlace, hasMoved = false, finishedMeanwhile = finishedMeanwhile)
         } else null
         val otherChapter = if (fromContinue && asked && !incognitoAtOpen) {
-            findOtherChapterOffer(afterBook, chapter, beforeLastReadAt)
+            findOtherChapterOffer(afterBook, chapter, placeBefore)
         } else null
         if (finishedMeanwhile) {
             library.putKeptPlace(key, PlaceOffer.Finished(now))
@@ -4094,14 +4108,20 @@ class ReaderModel(
         if (fetchJob != null && !fetchSettled) {
             openFetchJob = scope.launch {
                 fetchJob.join()
-                onLateOpenFetch(checkpoint, key, beforeRead, beforePlace, beforeLastReadAt, fromContinue, incognitoAtOpen)
+                onLateOpenFetch(checkpoint, key, beforeRead, beforePlace, placeBefore, fromContinue, incognitoAtOpen)
             }
         }
     }
 
-    private suspend fun findOtherChapterOffer(book: SavedBook, chapter: Chapter, beforeLastReadAt: Long): PlaceOfferView.OtherChapter? {
-        val (otherUrl, openedAt) = syncHook.openedElsewhere(book.key) ?: return null
-        if (otherUrl == chapter.url || openedAt <= beforeLastReadAt) return null
+    /**
+     * Another device's place in another chapter, when the fetch brought it: its record is not the one the account had
+     * before ([placeBefore]). By the record and not by its time, so that one stamped earlier than an opening here
+     * is offered too, and Continue cannot overwrite it.
+     */
+    private suspend fun findOtherChapterOffer(book: SavedBook, chapter: Chapter, placeBefore: String?): PlaceOfferView.OtherChapter? {
+        val other = syncHook.openedElsewhere(book.key) ?: return null
+        val otherUrl = other.chapterUrl
+        if (otherUrl == chapter.url || other.stamp == placeBefore) return null
         val target = book.chapters.firstOrNull { it.url == otherUrl && !it.locked } ?: return null
         return PlaceOfferView.OtherChapter(target.url, target.name)
     }
@@ -4111,7 +4131,7 @@ class ReaderModel(
         key: ChapterKey,
         beforeRead: Boolean,
         beforePlace: Double?,
-        beforeLastReadAt: Long,
+        placeBefore: String?,
         fromContinue: Boolean,
         incognitoAtOpen: Boolean,
     ) {
@@ -4127,7 +4147,7 @@ class ReaderModel(
         val finishedElsewhere = kept is PlaceOffer.Finished && !beforeRead
         val afterRead = chapter.url in afterBook.readChapters
         val afterPlace = afterBook.portableProgress[chapter.url]?.fraction?.let { effectivePlace(afterRead, it) }
-        val otherChapter = if (fromContinue) findOtherChapterOffer(afterBook, chapter, beforeLastReadAt) else null
+        val otherChapter = if (fromContinue) findOtherChapterOffer(afterBook, chapter, placeBefore) else null
         activeContinued?.looked(otherChapter != null)
         val preservedResume = finishedOfferResume?.takeIf { it.first == key }?.second
         val finishedResumeUrl = if (finishedElsewhere || kept is PlaceOffer.Finished) {
@@ -4169,18 +4189,20 @@ class ReaderModel(
 
     /**
      * Resolves the resume URL used by both the [PlaceOfferView.Finished] label and accept action:
-     * prefers a newer remote resume (`openedAt >= localAt`), else the book's resume when it is not
-     * the open chapter, else the pre-open resume captured before opening overwrote `resumeChapterUrl`.
+     * prefers another device's place that came since the chapter was opened (a record other than the account's
+     * place then, whatever the clocks say), else the book's resume when it is not the open chapter, else the
+     * pre-open resume captured before opening overwrote `resumeChapterUrl`.
      */
     private suspend fun finishedElsewhereResumeUrl(
         book: SavedBook,
         chapter: Chapter,
         preOpenResumeUrl: String? = null,
     ): String? {
+        val opened = placeAtOpen?.takeIf { it.first == ChapterKey(book.key, chapter.url) }
         val localAt = book.resumeOpenedAt ?: book.lastReadAt
         val remote = syncHook.openedElsewhere(book.key)
-            ?.takeIf { (url, openedAt) -> url != chapter.url && openedAt >= localAt }
-            ?.first
+            ?.takeIf { it.chapterUrl != chapter.url && if (opened != null) it.stamp != opened.second else it.openedAt >= localAt }
+            ?.chapterUrl
         if (remote != null) return remote
         if (book.resumeChapterUrl != null && book.resumeChapterUrl != chapter.url) return book.resumeChapterUrl
         return preOpenResumeUrl?.takeIf { it != chapter.url }

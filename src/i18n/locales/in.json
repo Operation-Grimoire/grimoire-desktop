@@ -912,7 +912,7 @@
   "cloud.introBenefitLocker": "Simpan buku EPUB dan TXT di Book Locker Anda",
   "cloud.introNotNow": "Nanti saja",
   "cloud.introFindLater": "Temukan kapan saja di {settings} › {account}",
-  "bookLocker.automatic": "Simpan buku secara otomatis",
+  "bookLocker.automatic": "Simpan buku dari sumber secara otomatis",
   "bookLocker.choose": "Pilih untuk setiap buku",
   "bookLocker.newOnly": "Hanya unduhan baru",
   "bookLocker.epub": "Unduh EPUB",
@@ -1184,6 +1184,8 @@
   "library.removed": "Dihapus dari pustaka",
   "library.deleteCategoryTitle": "Hapus “{name}”?",
   "library.deleteCategoryMessage": "Buku di kategori ini tetap ada di pustaka dalam “Tanpa kategori”.",
+  "library.deleteHiddenCategoryMessage": "Kategori ini tersembunyi. Jika Anda menghapusnya, bukunya akan terlihat di pustaka Anda, di komputer ini dan di perangkat Anda yang tersinkron.",
+  "library.deleteHiddenCategoryMessageLocal": "Kategori ini tersembunyi. Jika Anda menghapusnya, bukunya akan terlihat di pustaka Anda.",
   "library.bulkRemoveTitle": {
     "other": "Hapus {count} novel dari pustaka?"
   },

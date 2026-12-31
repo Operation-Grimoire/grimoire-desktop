@@ -208,6 +208,17 @@ internal fun SavedBook.continueChapter(): Chapter? {
     return ContinueRule.select(states, lastOpened, openedAt, markedUnreadAt = markedUnreadAt ?: unreadResetAt)?.let(sorted::get)?.takeUnless { it.url in restricted }
 }
 
+/**
+ * Whether opening a finished chapter at [openedAt] reads it again, while the account's place in it, made at [placeAt],
+ * does not say so yet: the chapter was first finished at [firstReadAt], after that place. [ContinueRule]'s own test and
+ * limit decide, the same as for [continueChapter], so that a claim sent for it and the Continue button agree. The progress
+ * is set mid-chapter so that only the times count.
+ */
+internal fun isNewReread(read: Boolean, firstReadAt: Long?, openedAt: Long, placeAt: Long): Boolean {
+    val finished = ContinueChapter(read = read, progress = 0.5, firstReadAt = firstReadAt)
+    return ContinueRule.isBeingReread(finished, openedAt) && !ContinueRule.isBeingReread(finished, placeAt)
+}
+
 /** Whether any chapter was ever opened or read, here or on a synced device: [resumeChapter] also names one before that. */
 internal fun SavedBook.isStarted(): Boolean =
     readChapters.any { it !in restricted } || ((position?.chapterUrl?.let { it !in restricted } == true ||

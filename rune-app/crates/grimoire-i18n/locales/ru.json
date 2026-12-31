@@ -1011,7 +1011,7 @@
   "cloud.introBenefitLocker": "Храните книги в форматах EPUB и TXT в своём Book Locker",
   "cloud.introNotNow": "Не сейчас",
   "cloud.introFindLater": "Всегда доступно в разделе «{settings} › {account}»",
-  "bookLocker.automatic": "Сохранять книги автоматически",
+  "bookLocker.automatic": "Сохранять книги из источников автоматически",
   "bookLocker.choose": "Выбирать для каждой книги",
   "bookLocker.newOnly": "Только новые загрузки",
   "bookLocker.epub": "Скачать EPUB",
@@ -1285,6 +1285,8 @@
   "library.removed": "Удалено из библиотеки",
   "library.deleteCategoryTitle": "Удалить «{name}»?",
   "library.deleteCategoryMessage": "Книги из этой категории останутся в библиотеке в разделе «Без категории».",
+  "library.deleteHiddenCategoryMessage": "Эта категория скрыта. Если удалить её, её книги станут видны в библиотеке на этом компьютере и на синхронизированных устройствах.",
+  "library.deleteHiddenCategoryMessageLocal": "Эта категория скрыта. Если удалить её, её книги станут видны в библиотеке.",
   "library.bulkRemoveTitle": {
     "one": "Удалить {count} новеллу из библиотеки?",
     "few": "Удалить {count} новеллы из библиотеки?",

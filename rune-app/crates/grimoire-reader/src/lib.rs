@@ -2,6 +2,7 @@
 //! engine and the GPU reader view.
 
 pub mod flow;
+pub mod fonts;
 pub mod model;
 pub mod parser;
 pub mod progress;

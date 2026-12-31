@@ -912,7 +912,7 @@
   "cloud.introBenefitLocker": "เก็บหนังสือ EPUB และ TXT ไว้ใน Book Locker ของคุณ",
   "cloud.introNotNow": "ไว้ทีหลัง",
   "cloud.introFindLater": "เปิดได้ตลอดเวลาที่ {settings} › {account}",
-  "bookLocker.automatic": "บันทึกหนังสืออัตโนมัติ",
+  "bookLocker.automatic": "บันทึกหนังสือจากแหล่งที่มาอัตโนมัติ",
   "bookLocker.choose": "เลือกเป็นรายเล่ม",
   "bookLocker.newOnly": "เฉพาะการดาวน์โหลดใหม่",
   "bookLocker.epub": "ดาวน์โหลด EPUB",
@@ -1183,6 +1183,8 @@
   "library.removed": "นำออกจากคลังแล้ว",
   "library.deleteCategoryTitle": "ลบ “{name}” หรือไม่",
   "library.deleteCategoryMessage": "หนังสือในหมวดหมู่นี้จะยังอยู่ในคลังของคุณที่ “ไม่มีหมวดหมู่”",
+  "library.deleteHiddenCategoryMessage": "หมวดหมู่นี้ถูกซ่อนอยู่ หากคุณลบ หนังสือในหมวดหมู่นี้จะปรากฏในคลังของคุณ ทั้งบนคอมพิวเตอร์เครื่องนี้และอุปกรณ์ที่ซิงค์ไว้",
+  "library.deleteHiddenCategoryMessageLocal": "หมวดหมู่นี้ถูกซ่อนอยู่ หากคุณลบ หนังสือในหมวดหมู่นี้จะปรากฏในคลังของคุณ",
   "library.bulkRemoveTitle": {
     "other": "นำนิยาย {count} เรื่องออกจากคลังไหม"
   },

@@ -1011,7 +1011,7 @@
   "cloud.introBenefitLocker": "Зберігайте книжки у форматах EPUB і TXT у своєму Book Locker",
   "cloud.introNotNow": "Не зараз",
   "cloud.introFindLater": "Завжди доступно у «{settings} › {account}»",
-  "bookLocker.automatic": "Автоматично зберігати книжки",
+  "bookLocker.automatic": "Автоматично зберігати книжки з джерел",
   "bookLocker.choose": "Вибирати для кожної книжки",
   "bookLocker.newOnly": "Лише нові завантаження",
   "bookLocker.epub": "Завантажити EPUB",
@@ -1285,6 +1285,8 @@
   "library.removed": "Вилучено з бібліотеки",
   "library.deleteCategoryTitle": "Видалити «{name}»?",
   "library.deleteCategoryMessage": "Книги цієї категорії залишаться в бібліотеці в розділі «Без категорії».",
+  "library.deleteHiddenCategoryMessage": "Ця категорія прихована. Якщо видалити її, її книги стануть видимими в бібліотеці на цьому комп’ютері та на синхронізованих пристроях.",
+  "library.deleteHiddenCategoryMessageLocal": "Ця категорія прихована. Якщо видалити її, її книги стануть видимими в бібліотеці.",
   "library.bulkRemoveTitle": {
     "one": "Вилучити {count} новелу з бібліотеки?",
     "few": "Вилучити {count} новели з бібліотеки?",

@@ -204,6 +204,25 @@ class SyncSchedulerTest {
         assertEquals(listOf(0L, 5L, 305L), run.syncs)
     }
 
+    /** Upload to Book Locker, asked by hand, goes at once: a sync that sends, though nothing waits in the queue yet. */
+    @Test fun anUploadAskedByHandSendsAtOnce() = runTest {
+        val run = Run(this)
+        run.until(5)
+        run.scheduler.uploadAsked()
+        runCurrent()
+        assertEquals(listOf(0L, 5L), run.fullSyncs)
+        assertEquals(emptyList<Long>(), run.fetchCalls)
+        // Offline it waits for the network, and goes when it returns.
+        run.online.value = false
+        run.until(10)
+        run.scheduler.uploadAsked()
+        run.until(20)
+        assertEquals(listOf(0L, 5L), run.fullSyncs)
+        run.online.value = true
+        runCurrent()
+        assertEquals(listOf(0L, 5L, 20L), run.fullSyncs)
+    }
+
     @Test fun aNudgeDuringASyncSyncsOnceMoreAfterIt() = runTest {
         val run = Run(this)
         val answer = CompletableDeferred<SyncReport>()

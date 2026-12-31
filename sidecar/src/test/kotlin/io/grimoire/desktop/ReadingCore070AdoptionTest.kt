@@ -325,8 +325,8 @@ class ReadingCore070AdoptionTest {
                 lib.flush()
                 return true
             }
-            override suspend fun openedElsewhere(key: NovelKey): Pair<String, Long>? =
-                "/c/2" to (System.currentTimeMillis() + 5_000L)
+            override suspend fun openedElsewhere(key: NovelKey): OpenedElsewhere? =
+                OpenedElsewhere("/c/2", System.currentTimeMillis() + 5_000L, "fetched")
         }
         model.openSaved(lib.book(key)!!)
         withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }

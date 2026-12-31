@@ -1,0 +1,81 @@
+package io.grimoire.desktop
+
+import io.grimoire.reading.sync.SyncSql
+import org.json.JSONObject
+
+/**
+ * Openings of the account's own chapter that sent nothing (Grimoire's shared Continue rule). One still waits here
+ * against a place in another chapter that was made before it and arrives later: [ResumeRule][io.grimoire.reading.place.ResumeRule]
+ * weighs the two as openings made without knowledge of each other ([DesktopLibraryMirror]). Once weighed, or replaced
+ * by a claim, it is settled for good: neither a sign-in, a book put back nor a restart brings it back. One that still
+ * waits keeps waiting through all three. Kept in `settings`, one row for each book with one waiting, so that the library's
+ * tables stay as they are.
+ */
+internal object Reopenings {
+    private const val PREFIX = "continue_reopened:"
+
+    /** The chapter at [url], reopened at [at], this computer's wall time; [knownRead] when it was read here already then. */
+    data class Reopening(val url: String, val at: Long, val knownRead: Boolean)
+
+    fun of(sql: SyncSql, novelId: String): Reopening? =
+        sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0) }.firstOrNull()?.let {
+            runCatching {
+                val value = JSONObject(it)
+                Reopening(value.getString("url"), value.getLong("at"), value.optBoolean("knownRead"))
+            }.getOrNull()
+        }
+
+    fun note(sql: SyncSql, novelId: String, reopening: Reopening) = sql.execute(
+        "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)",
+        listOf(PREFIX + novelId, JSONObject().put("url", reopening.url).put("at", reopening.at)
+            .put("knownRead", reopening.knownRead).toString()),
+    )
+
+    fun settle(sql: SyncSql, novelId: String) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(PREFIX + novelId))
+}
+
+/**
+ * The books in the library when this computer signed in. Only for these does what was read while signed out have its
+ * say against the account's place, once, at the first complete pull. A book added later, or put back with Undo, has none.
+ * With them, the openings that had not gone when this computer signed out: they have their say as if read signed out.
+ */
+internal object SignIns {
+    private const val PREFIX = "continue_signin:"
+    private const val UNSENT = "continue_unsent:"
+
+    /** At sign-in, for the books of the library that [where] selects from `books`. */
+    fun note(sql: SyncSql, where: String) = sql.execute(
+        "INSERT OR REPLACE INTO settings (name, value) SELECT '$PREFIX' || source_id || ':' || novel_url, '1' FROM books WHERE $where",
+    )
+
+    fun has(sql: SyncSql, sourceId: Long, url: String): Boolean =
+        sql.query("SELECT 1 FROM settings WHERE name = ?", listOf("$PREFIX$sourceId:$url")) { true }.isNotEmpty()
+
+    /**
+     * At sign-out, before the queue goes: each book whose last opening waits to be sent, in the outbox (not refused) or
+     * still in a note, keeps the time of that opening.
+     */
+    fun rememberUnsent(sql: SyncSql) = sql.execute(
+        """INSERT OR REPLACE INTO settings (name, value)
+           SELECT '$UNSENT' || b.source_id || ':' || b.novel_url, CAST(MAX(h.opened_at) AS TEXT)
+           FROM books b JOIN opened_history h ON h.source_id = b.source_id AND h.novel_url = b.novel_url
+           WHERE b.favorite = 1 AND (
+             EXISTS (SELECT 1 FROM sync_changes c WHERE c.kind = 'resume' AND c.source_id = b.source_id AND c.novel_url = b.novel_url)
+             OR EXISTS (SELECT 1 FROM sync_outbox o JOIN sync_novels n ON n.id = o.record
+               WHERE o.kind = 'RESUME' AND o.rejection IS NULL AND n.url = b.novel_url
+               AND n.sourceId = CASE WHEN b.source_id = 0 THEN -1 ELSE b.source_id END))
+           GROUP BY b.source_id, b.novel_url""",
+    )
+
+    /** The time of the opening of the book at [key] that had not gone when this computer signed out. */
+    fun unsentAt(sql: SyncSql, key: io.grimoire.reading.NovelKey): Long? = sql.query(
+        "SELECT value FROM settings WHERE name = ?", listOf("$UNSENT${key.sourceId}:${key.url}"),
+    ) { it.text(0)?.toLongOrNull() }.firstOrNull()
+
+    /** After the first complete pull, or when leaving sync. */
+    fun clear(sql: SyncSql) {
+        for (prefix in listOf(PREFIX, UNSENT)) {
+            sql.execute("DELETE FROM settings WHERE substr(name, 1, ${prefix.length}) = '$prefix'")
+        }
+    }
+}

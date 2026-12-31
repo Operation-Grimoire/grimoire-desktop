@@ -77,12 +77,15 @@ class BookLockerTest {
         val engine = SyncEngine(ACCOUNT, syncDevice("1.0"), SqlSyncStore(database, mirror), service.remote, random = Random(++seed))
         private var prepared = false
         var activeSession: SyncSession = Session
+        /** How often the person asked for an upload that the scheduler sends at once. */
+        var uploadsAsked = 0
         val books = DesktopBookLocker(
             database, library,
             lockers = object : BookLockers {
                 override suspend fun <T> use(session: SyncSession, block: suspend (BookLockerRemote) -> T): T = block(locker)
             },
             session = { activeSession },
+            uploadAsked = { uploadsAsked++ },
             now = clock,
         )
 
@@ -319,6 +322,8 @@ class BookLockerTest {
         locker.limit = 1_000_000_000
         locker.blocked += LocalBooks.parse(tale.key.url)!!.novelId
         runBlocking { desktop.books.uploadAgain(tale.key.url) }
+        // Asked by hand, it does not wait for the next sync: the scheduler sends at once.
+        assertEquals(1, desktop.uploadsAsked)
         desktop.sync()
         assertEquals(BookTransfer.Failed(BookFileProblem.BLOCKED, upload = true), desktop.view(tale.key.url)?.transfer)
         assertTrue(desktop.view(notes.key.url)!!.inCloud)

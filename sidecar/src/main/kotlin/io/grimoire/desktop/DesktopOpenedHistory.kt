@@ -43,34 +43,40 @@ internal fun SyncSql.deviceTime(serviceTime: Long): Long =
     serviceTime + (query("SELECT wallAtServerTime - serverTime FROM sync_state WHERE id=1") { it.long(0) }.firstOrNull() ?: 0L)
 
 internal object SyncedHistory {
-    fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume, guard: ChapterExchange) {
+    /**
+     * Shows the account's opening [resume] in History at its own time. A later opening here hides it and stays Continue,
+     * unless Continue follows the account ([adopted], or adopted before and replayed now): then History shows the account's
+     * opening under the later ones made here. sync_history is apart, and opened_history is never rewritten.
+     */
+    fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume, guard: ChapterExchange, adopted: Boolean = false) {
         if (!guard.accepts(resume)) return
         if (sql.query("SELECT 1 FROM settings WHERE name='record_opened_history' AND value='0'") { true }.isNotEmpty()) return
         val device = sql.query("SELECT deviceId FROM sync_state WHERE id=1") { it.text(0) }.firstOrNull() ?: return
         val args = listOf(key.sourceId, key.url)
         val openedAt = sql.deviceTime(resume.hlc.wallMillis)
-        // ResumeRule can adopt Continue over a real local open. Replaying that decision
-        // after a restart or leaving Incognito must still leave the local History alone.
-        if (sql.query(
-            """SELECT 1 FROM books WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeAdopted')=1
-               AND json_extract(metadata,'$.resumeChapterUrl')=? AND json_extract(metadata,'$.resumeOpenedAt')=?""",
-            args + listOf(url, openedAt),
-        ) { true }.isNotEmpty()) return
+        // This computer's own opening is in its History already.
+        if (device == resume.hlc.deviceId) {
+            remove(sql, key)
+            return
+        }
         val latest = sql.query(
             "SELECT opened_at,chapter_url FROM opened_history WHERE source_id=? AND novel_url=? ORDER BY opened_at DESC,id DESC LIMIT 1",
             args,
         ) { it.long(0)!! to it.text(1) }.firstOrNull()
-        if (device == resume.hlc.deviceId || (latest != null && latest.first > openedAt)) {
+        val follows = adopted || sql.query(
+            """SELECT 1 FROM books WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeAdopted')=1
+               AND json_extract(metadata,'$.resumeChapterUrl')=? AND json_extract(metadata,'$.resumeOpenedAt')=?""",
+            args + listOf(url, openedAt),
+        ) { true }.isNotEmpty()
+        if (!follows && latest != null && latest.first > openedAt) {
             remove(sql, key)
-            if (latest != null && latest.first > openedAt) {
-                sql.execute(
-                    """UPDATE books SET metadata=json_remove(json_set(metadata,
-                       '$.resumeChapterUrl',?, '$.resumeOpenedAt',?, '$.lastReadAt',?), '$.resumeServiceAt')
-                       WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeServiceAt') IS NOT NULL
-                       AND COALESCE(json_extract(metadata,'$.resumeAdopted'),0)=0""",
-                    listOf(latest.second, latest.first, latest.first) + args,
-                )
-            }
+            sql.execute(
+                """UPDATE books SET metadata=json_remove(json_set(metadata,
+                   '$.resumeChapterUrl',?, '$.resumeOpenedAt',?, '$.lastReadAt',?), '$.resumeServiceAt')
+                   WHERE source_id=? AND novel_url=? AND json_extract(metadata,'$.resumeServiceAt') IS NOT NULL
+                   AND COALESCE(json_extract(metadata,'$.resumeAdopted'),0)=0""",
+                listOf(latest.second, latest.first, latest.first) + args,
+            )
             return
         }
         // A restore may replace this version with an older one. Withdraw only our previous

@@ -945,7 +945,7 @@
   "cloud.introBenefitLocker": "EPUB- und TXT-Bücher in deinem Book Locker speichern",
   "cloud.introNotNow": "Nicht jetzt",
   "cloud.introFindLater": "Jederzeit unter {settings} › {account}",
-  "bookLocker.automatic": "Bücher automatisch speichern",
+  "bookLocker.automatic": "Bücher aus Quellen automatisch speichern",
   "bookLocker.choose": "Für jedes Buch entscheiden",
   "bookLocker.newOnly": "Nur neue Downloads",
   "bookLocker.epub": "EPUB herunterladen",
@@ -1217,6 +1217,8 @@
   "library.removed": "Aus Bibliothek entfernt",
   "library.deleteCategoryTitle": "„{name}“ löschen?",
   "library.deleteCategoryMessage": "Die Bücher bleiben in deiner Bibliothek unter „Ohne Kategorie“.",
+  "library.deleteHiddenCategoryMessage": "Diese Kategorie ist versteckt. Wenn du sie löschst, werden ihre Bücher in deiner Bibliothek sichtbar, auf diesem Computer und auf deinen synchronisierten Geräten.",
+  "library.deleteHiddenCategoryMessageLocal": "Diese Kategorie ist versteckt. Wenn du sie löschst, werden ihre Bücher in deiner Bibliothek sichtbar.",
   "library.bulkRemoveTitle": {
     "one": "{count} Roman aus der Bibliothek entfernen?",
     "other": "{count} Romane aus der Bibliothek entfernen?"

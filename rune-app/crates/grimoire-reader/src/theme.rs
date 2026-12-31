@@ -183,7 +183,7 @@ pub enum ReaderFont {
     /// The UI sans (Inter).
     #[default]
     Default,
-    /// A serif stack (Newsreader, Iowan Old Style, Georgia, serif).
+    /// A serif stack ([`crate::fonts::SERIF`]), led by the bundled Newsreader.
     Serif,
     Monospace,
     /// A family by name, installed or registered with [`crate::ReaderModel::add_font_bytes`].
