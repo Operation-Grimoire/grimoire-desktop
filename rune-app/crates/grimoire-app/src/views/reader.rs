@@ -459,7 +459,10 @@ pub(crate) fn poll(s: &mut State, t: f64, tx: &mut Tx) -> bool {
         if s.startup.state.as_ref().is_some_and(|m| m.recovery_open)
             && !matches!(
                 event,
-                ReaderEvent::Back | ReaderEvent::RequestImage(_) | ReaderEvent::OpenLightbox { .. }
+                ReaderEvent::Back
+                    | ReaderEvent::RequestImage(_)
+                    | ReaderEvent::OpenLightbox { .. }
+                    | ReaderEvent::OpenUrl(_)
             )
         {
             continue;
