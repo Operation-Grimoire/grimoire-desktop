@@ -113,9 +113,13 @@ async fn open(rx: &mut watch::Receiver<StartupState>, s: &mut State, rpc: &grimo
     let chapters = m.book.as_ref().unwrap().chapters.as_ref().unwrap();
     assert_eq!(chapters.len(), 2);
     if m.view == ViewName::Book {
-        rpc.call(Command::Read {
-            chapter_url: chapters[0].url.clone(),
-        })
+        rpc.queue_for(
+            Command::Read {
+                chapter_url: chapters[0].url.clone(),
+            },
+            Some(&m.chapter_session),
+        )
+        .unwrap()
         .await
         .unwrap();
     }
@@ -204,19 +208,26 @@ async fn smoke(dir: &Path) {
         ordinal: 22,
         letter: 5,
     };
-    let checkpoint = ReadingCheckpoint::capture(r.flow().places(), r.chapter_text(), top);
-    let cmd = views::reader::progress(
-        s.startup.state.as_ref().unwrap(),
-        ProgressEvent::Save {
-            checkpoint,
-            user_initiated: true,
-            recording: true,
-            final_save: true,
-        },
-    )
-    .unwrap();
-    rpc.call(cmd).await.unwrap();
-    rpc.call(Command::FlushPosition).await.unwrap();
+    let model = s.startup.state.as_ref().unwrap();
+    // A delayed save from a different session must not rewind the same chapter on restart.
+    for (session, place) in [
+        (model.chapter_session.as_str(), top),
+        ("expired", TopOfPage::Start),
+    ] {
+        let checkpoint = ReadingCheckpoint::capture(r.flow().places(), r.chapter_text(), place);
+        let cmd = views::reader::progress(
+            model,
+            ProgressEvent::Save {
+                checkpoint,
+                user_initiated: true,
+                recording: true,
+                final_save: true,
+            },
+        )
+        .unwrap();
+        rpc.queue_for(cmd, Some(session)).unwrap().await.unwrap();
+        rpc.call(Command::FlushPosition).await.unwrap();
+    }
     rpc.call(Command::Back).await.unwrap();
     wait(&mut rx, &mut s, "back", |m| m.view == ViewName::Book).await;
     assert!(matches!(s.route, Route::BookDetail(_)));
