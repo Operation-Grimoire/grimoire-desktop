@@ -51,7 +51,7 @@ class EpubSourceTest {
         System.getProperties()[BYTES] = bytes
     }
 
-    private fun opened(test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
+    private fun opened(source: (Path) -> Path = ::fixture, test: suspend (ReaderModel, LocalLibrary) -> Unit) = runBlocking {
         System.getProperties()[DETAILS] = AtomicInteger()
         System.getProperties()[CALLS] = AtomicInteger()
         serve(book())
@@ -59,7 +59,7 @@ class EpubSourceTest {
             LocalLibrary(temp.newFolder().toPath()).use { library ->
                 val model = desktopReaderModel(library, "1.6.0", AtomicBoolean(true))
                 try {
-                    model.load(fixture(temp.newFolder().toPath()))
+                    model.load(source(temp.newFolder().toPath()))
                     model.await { !it.busy && it.sources.isNotEmpty() }
                     test(model, library)
                 } finally {
@@ -442,6 +442,26 @@ class EpubSourceTest {
         assertEquals("EPUB document exceeds 16 MB", rejected(bomb))
     }
 
+    /** The numbers of an EPUB are of the app that wrote the backup, and those of a website are its own. The installed source knows. */
+    @Test
+    fun aRestoredBackupAsksTheInstalledSourceWhetherItsBooksAreEpubs() {
+        for (epub in listOf(true, false)) opened({ if (epub) fixture(it) else siteFixture(it) }) { model, library ->
+            assertEquals(epub, model.state.value.sources.single { it.sourceId == sourceId }.epub)
+            val key = NovelKey(sourceId, "/serial")
+            // As the apps numbered an EPUB for the website, and with a date they never gave for the EPUB.
+            val chapters = List(3) { org.json.JSONObject().put("url", "/serial/$it").put("name", "Part $it").put("chapterNumber", it + 1).put("uploadDate", if (epub) 9L else 0L).put("read", it == 1) }
+            val file = temp.newFile().toPath()
+            Files.writeString(file, org.json.JSONObject().put("version", 2).put("createdAt", 1L).put("appVersionName", "0.1.0-beta.425")
+                .put("novels", org.json.JSONArray().put(org.json.JSONObject().put("sourceId", key.sourceId).put("url", key.url).put("title", "Serial")
+                    .put("favorite", true).put("chapters", org.json.JSONArray(chapters)))).toString())
+            model.restoreBackup(file)
+            model.await { it.backupNotice?.startsWith("Restored") == true }
+            val restored = library.book(key)!!
+            assertEquals("$epub", if (epub) listOf(0, 1, 2) else listOf(null, null, null), restored.chapters.map { chapterPlaceOf(it.url)?.second })
+            assertEquals(setOf("Part 1"), restored.read())
+        }
+    }
+
     @Test
     fun aLibraryUpdateLeavesTheBookAloneAndNeverDownloadsIt() = runBlocking {
         LocalLibrary(temp.newFolder().toPath()).use { library ->
@@ -554,6 +574,25 @@ class EpubSourceTest {
                 entries(::entry)
             }
         }.toByteArray()
+
+        /** A source of the same package that has chapters on a website. */
+        fun siteFixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "SiteSource", """
+            package $PKG;
+            import java.util.List;
+            import io.grimoire.api.model.lang.Language;
+            import io.grimoire.api.model.novel.*;
+            import io.grimoire.api.source.SourceInfo;
+            import io.grimoire.api.source.feature.PopularSource;
+            import kotlin.coroutines.Continuation;
+
+            @SourceInfo(name = "Site Fixture", lang = Language.EN, baseUrl = "https://example.test")
+            public final class SiteSource implements PopularSource {
+                public String getName() { return "Site Fixture"; }
+                public Language getLang() { return Language.EN; }
+                public Object getPopularNovels(int page, Continuation<? super List<Novel>> completion) { return List.of(); }
+                public Object getNovelDetails(Novel novel, Continuation<? super Novel> completion) { return novel; }
+            }
+        """.trimIndent())
 
         /** Hands out the bytes the test put in [BYTES], counting each download in [CALLS]. */
         fun fixture(directory: Path): Path = sourceFixtureManifest(directory, PKG, "BookSource", """

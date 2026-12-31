@@ -282,9 +282,13 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         // A chapter kept beside the list ([waitsBeside]) is nothing the book counts.
         val waiting = states.mapNotNull { (url, _) -> url.takeIf { waitsBeside(key.url, it) } }
         val beside = if (waiting.isEmpty()) emptySet() else waiting - stored.chapters.mapTo(HashSet()) { it.url }
-        val readChapters = states.filter { it.second?.status == ReadStatus.READ && it.first !in beside }.mapTo(LinkedHashSet()) { it.first }
-        val firstReadAt = states.filter { it.first !in beside }.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
         val marks = db.incognitoReadMarks(key)
+        val read = states.filter { it.second?.status == ReadStatus.READ && it.first !in beside }.mapTo(LinkedHashSet()) { it.first }
+        // Pages the reader was only past ([PASSED]) are no more, when the book was begun again on another device.
+        val onlyPassed = read.isNotEmpty() && marks.keys.containsAll(read) &&
+            numberedMarks(JdbcSyncSql(db), key).let { said -> read.all { said[it] == PASSED } }
+        val readChapters: Set<String> = if (onlyPassed) emptySet() else read
+        val firstReadAt = states.filter { it.first !in beside }.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
         return stored.let {
             val sql = JdbcSyncSql(db)
             val facts = sql.ledger(key).urls
@@ -1699,7 +1703,8 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         return db.query("SELECT last_insert_rowid()") { it.getLong(1) }.single()
     }
 
-    @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long): RestoredLibrary {
+    /** [hasEpubs] says whether the books of a source are whole EPUB files, or null when it is not installed. */
+    @Synchronized internal fun restoreBackup(contents: BackupContents, now: Long, hasEpubs: (Long) -> Boolean? = { null }): RestoredLibrary {
         if (pendingPositions.isNotEmpty()) flush()
         // Read before the transaction: an EPUB's old numbering comes from parsing its kept file. A TXT's never changed.
         val numberings = contents.novels.filter {
@@ -1725,16 +1730,18 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             val binding = BackupBinding()
             for (backup in restored) {
                 val old = book(backup.key)
-                val own = backup.withOwnNumbers(db, contents.app)
+                // Only the chapters of an EPUB were numbered by an app.
+                val app = contents.app.takeIf { backup.isNumberedEpub(db, old, hasEpubs(backup.key.sourceId)) }
+                val own = backup.withOwnNumbers(db, app)
                 val entry = when {
                     backup.key.sourceId == ANDROID_LOCAL_SOURCE_ID -> backup.onImportedBook(checkNotNull(old), numberings[backup.key])
-                    old != null -> db.bindBackup(own, old, now, binding).onSourceBook(db, old, contents.app)
+                    old != null -> db.bindBackup(own, old, now, binding).onSourceBook(db, old, app)
                     else -> db.bindBackup(own, null, now, binding)
                 }
                 if (old == null) added++
                 val stored = mergeBackupNovel(entry, categoryFor(entry.categoryName), now, old)
                 marked += restoreChapterValues(entry, stored, now)
-                for (page in backup.noteNumbers(db, old, checkNotNull(book(backup.key)), contents.app)) {
+                for (page in backup.noteNumbers(db, old, checkNotNull(book(backup.key)), app)) {
                     storeCompletion(ReadingCompletionInput.MarkRead(page, now), incognito = true)
                     putNumberedMark(JdbcSyncSql(db), page, PASSED)
                 }

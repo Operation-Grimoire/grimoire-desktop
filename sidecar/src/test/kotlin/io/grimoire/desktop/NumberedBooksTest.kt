@@ -124,6 +124,10 @@ class NumberedBooksTest {
             library.position(chapter(page), 0, 0, portable = PortableChapterProgress(at, 1, 0))
             library.flush()
         }
+        /** Opens the page as the reader does: Continue is there from then on. */
+        fun begin(page: Int) { advance(); library.selectResumeChapter(chapter(page)); open(page) }
+        /** Marks the whole book unread, as its page does. */
+        fun startAgain() = library.markChapters(library.book(key)!!.chapters.map { ChapterKey(key, it.url) }, false, advance())
         fun placeOf(page: Int) = library.chapterProgress(chapter(page)) ?: 0.0
         fun open(page: Int) = library.recordOpenedChapter(DesktopOpenedChapter(chapter(page), "Book", book.pages[page].title, url(page) in library.book(key)!!.readChapters), advance())
 
@@ -141,6 +145,8 @@ class NumberedBooksTest {
             val record = SyncRecords(sql).resume(novelId)?.let { SourceChapters(sql).here(key, it) } ?: return@sql null
             library.book(key)!!.chapters.firstOrNull { SyncIds.chapterId(novelId, it.url) == record.chapterId }?.let { pageOf(it.url) }
         }
+        /** The page that the Continue button opens. */
+        fun continues(): Int? = library.book(key)!!.continueChapter()?.let { pageOf(it.url) }
         /** The page that Continue opens here. */
         fun goesOn(): Int? = library.book(key)!!.resumeChapterUrl?.let(::pageOf)
     }
@@ -522,6 +528,109 @@ class NumberedBooksTest {
         assertEquals(setOf(1), computer.passed())
         assertEquals(setOf(0, 2), computer.read())
         assertEquals(setOf(0, 2), phone.read())
+    }
+
+    /** The same under an old number, from a device that has not moved: the place is taken over, and the account hears nothing of the mark. */
+    @Test fun aPlaceUnderAnOldNumberInAPageThatWasOnlyPassed() {
+        for (late in listOf(false, true)) {
+            restart()
+            val phone = Device(PERSUASION, computer = false)
+            val computer = Device(PERSUASION, computer = true)
+            settle(phone, computer); computer.knows(phone); phone.knows(computer)
+            if (!late) { phone.place(1, .3); settle(phone, computer) }
+            computer.mark(0); computer.mark(2); computer.move()
+            if (late) { settle(computer, phone); phone.place(1, .3); phone.sync() }
+            assertEquals("$late", setOf(1), computer.passed())
+            settle(computer, phone)
+            fun check(what: String) {
+                assertEquals(what, .3, computer.placeOf(1), 1e-6)
+                assertEquals(what, setOf(1), computer.passed())
+                assertEquals(what, setOf(0, 2), computer.read())
+                if (phone.moved) assertEquals(what, setOf(0, 2), phone.read())
+                assertEquals("$what: nobody said it", emptyList<SyncRecord.ChapterState>(),
+                    records().filter { it.chapterUrl == computer.url(1) && (it.read || it.firstReadAt != null) })
+                assertEquals(what, emptyList<Boolean>(), service.pushed.filterIsInstance<SyncEdit.PutChapterState>().filter { it.chapterUrl == computer.url(1) }.mapNotNull { it.read?.read })
+            }
+            check("late $late")
+            phone.move(); settle(phone, computer)
+            check("late $late, both moved")
+            phone.mark(1); settle(phone, computer)
+            assertEquals("Now somebody said it", emptySet<Int>(), computer.passed())
+            assertEquals(setOf(0, 1, 2), computer.read())
+        }
+    }
+
+    /** Another device began the book again, and this one heard of that under the old numbers. */
+    @Test fun aBookBegunAgainElsewhereBeginsAgainAfterTheMove() {
+        for (otherIsComputer in listOf(true, false)) {
+            restart()
+            val computer = Device(PERSUASION, computer = true)
+            val other = Device(PERSUASION, computer = otherIsComputer)
+            computer.mark(6); computer.begin(7); settle(computer, other); computer.knows(other); other.knows(computer)
+            if (!otherIsComputer) other.mark(6)
+            other.mark(6, read = false); settle(other, computer)
+            if (otherIsComputer) assertEquals(0, computer.continues())
+            computer.move()
+            if (otherIsComputer) assertEquals("Before the next sync", 0, computer.continues())
+            settle(computer, other)
+            assertEquals("computer $otherIsComputer", 0, computer.continues())
+        }
+    }
+
+    /** Of two marks under two numbers of one chapter the later one counts, also when this device has yet to send its own again. */
+    @Test fun aLaterUnreadUnderAnOldNumberIsNotTakenBackByTheMove() {
+        for (syncedBefore in listOf(true, false)) {
+            restart()
+            val computer = Device(PERSUASION, computer = true)
+            val phone = Device(PERSUASION, computer = false)
+            settle(computer, phone); computer.knows(phone); phone.knows(computer)
+            computer.mark(6); computer.mark(3)
+            if (syncedBefore) settle(computer, phone)
+            phone.mark(6); phone.mark(6, read = false); phone.sync()
+            computer.move(); settle(computer, phone)
+            assertEquals("$syncedBefore", setOf(3), computer.read())
+            phone.move(); settle(phone, computer)
+            assertEquals("$syncedBefore", setOf(3), phone.read())
+            assertEquals("$syncedBefore", setOf(3), computer.read())
+        }
+    }
+
+    /** The move alone, before the next sync, changes nothing of what Continue opens, and nor does that sync. */
+    @Test fun continueIsRightAtOnceAfterTheMove() {
+        val failures = ArrayList<String>()
+        repeat(ROUNDS) { round ->
+            restart()
+            val random = Random(round * 11L + 3)
+            val computer = Device(PERSUASION, computer = true)
+            // What the numbers of a phone mean is known only after the move, and Continue goes there with the next sync.
+            val other = Device(PERSUASION, computer = true)
+            settle(computer, other); computer.knows(other); other.knows(computer)
+            val done = ArrayList<String>()
+            repeat(12) {
+                val device = if (random.nextInt(3) > 0) other else computer
+                val who = if (device === computer) "computer" else "other"
+                val page = random.nextInt(PERSUASION.size).takeIf(device::has) ?: return@repeat
+                when (random.nextInt(8)) {
+                    0, 1 -> { device.mark(page); done += "$who marks $page" }
+                    2, 3, 4 -> { device.begin(page); done += "$who opens $page" }
+                    5 -> { device.place(page, .5); done += "$who place $page" }
+                    6 -> { device.startAgain(); done += "$who starts again" }
+                    else -> { settle(other, computer); done += "sync" }
+                }
+            }
+            if (random.nextBoolean()) { settle(other, computer); done += "sync" }
+            val before = computer.continues()
+            computer.move()
+            val now = computer.continues()
+            val read = computer.read()
+            computer.sync(); computer.sync()
+            val then = computer.continues()
+            // A page that was not listed before can be the first unread one now. And the sync can bring a mark.
+            val same = before == now || before != null && now != null && now < before && (now until before).none { PERSUASION[it].text }
+            if (!same || now != then && computer.read() == read) failures += "$round: before $before, now $now, after sync $then; $done"
+            listOf(computer, other).forEach { it.library.close(); open -= it.library }
+        }
+        assertEquals("${failures.size}\n" + failures.take(6).joinToString("\n"), 0, failures.size)
     }
 
     @Test fun aPushThatIsRepeatedStillNamesTheOldNumber() {

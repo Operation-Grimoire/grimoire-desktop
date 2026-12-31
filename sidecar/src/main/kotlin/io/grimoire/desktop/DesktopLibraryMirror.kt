@@ -757,7 +757,7 @@ class DesktopLibraryMirror(
                         read = if (mark != null && newerMark) mark.read else row.read,
                         firstReadAt = if (newerMark) all.fold(row.firstReadAt) { first, record -> earliest(first, record.firstReadAt) } else row.firstReadAt,
                         progress = if (placed != null && newerPlace) placed.first.progress else row.progress?.let(::ChapterProgress),
-                    ), previous = own,
+                    ), previous = own, weighed = true,
                 )
                 sources.endDoubt(key, url)
                 val said = SourceChapters.Decision(mark?.hlc.takeIf { newerMark } ?: marked, placed?.first?.hlc.takeIf { newerPlace }, url)
@@ -2194,9 +2194,10 @@ class DesktopLibraryMirror(
             ) { it.text(0)!! }.toHashSet()
         }
 
+        /** [weighed] says that the [record] is later than what waits here of the same, and has the rest as it is here. */
         suspend fun show(
             record: SyncRecord.ChapterState, previous: SyncRecord.ChapterState? = null,
-            removing: Boolean = false, replay: Boolean = false,
+            removing: Boolean = false, replay: Boolean = false, weighed: Boolean = false,
         ) {
             // Outside the library a novel's chapters are not sync's to write. They are weighed when it enters.
             val key = libraryRow(record.novelId)?.takeIf { it !in entering } ?: return
@@ -2206,7 +2207,8 @@ class DesktopLibraryMirror(
             val chapter = ChapterKey(key, record.chapterUrl)
             if (!removing) sources.endDoubt(key, record.chapterUrl)
             val row = chapterRow(chapter)
-            val waiting = queued(record.ref, novelId = record.novelId).first.filterIsInstance<SyncEdit.PutChapterState>()
+            val waiting = if (weighed) emptyList()
+                else queued(record.ref, novelId = record.novelId).first.filterIsInstance<SyncEdit.PutChapterState>()
             val pendingRead = replay && sql.query(
                 "SELECT 1 FROM sync_changes WHERE source_id=? AND novel_url=? AND chapter_url=? AND field IN ('$NEW','$READ','$ASKED')",
                 listOf(key.sourceId, key.url, chapter.url),

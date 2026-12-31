@@ -180,6 +180,46 @@ class BackupNumbersTest {
         }
     }
 
+    /**
+     * Whose numbers they are is asked only of an EPUB. The installed source says whether it is one. Without the source, its
+     * chapters have to be as the apps made them: the numbers from 0, the chapters from 1, and no date.
+     */
+    @Test fun onlyTheChaptersOfAnEpubWereNumberedByAnApp() {
+        class Case(val what: String, val epub: Boolean, val source: Boolean?, val from: Int = 0, val date: Long = 0L, val number: (Int) -> Float = { it + 1f })
+        val dated = 1_600_000_000_000L
+        val cases = listOf(
+            Case("a website whose source is installed", false, source = false),
+            Case("the same with dates", false, source = false, date = dated),
+            Case("an EPUB source", true, source = true),
+            Case("an EPUB source, whatever dates and numbers say", true, source = true, date = dated, number = { it + 5f }),
+            Case("not installed, with dates", false, source = null, date = dated),
+            Case("not installed, numbers from 1", false, source = null, from = 1),
+            Case("not installed, chapters from 0", false, source = null, number = { it.toFloat() }),
+            Case("not installed, as the apps did it", true, source = null),
+        )
+        for (case in cases) for (app in NumberingApp.entries) for (there in listOf(true, false)) {
+            val what = "${case.what}, $app, already here $there"
+            val library = library()
+            val chapters = List(4) { Chapter("${key.url}/${it + case.from}", "Chapter ${it + 1}", case.date, case.number(it)) }
+            if (there) library.remember(key, Novel(key.url, "Serial", Language.EN, initialized = true), chapters)
+            val saved = JSONObject().put("version", 2).put("createdAt", 1L).put("appVersionName", if (app == NumberingApp.COMPUTER) "desktop-0.1.0-alpha.32" else "0.1.0-beta.425")
+                .put("novels", JSONArray().put(JSONObject().put("sourceId", key.sourceId).put("url", key.url).put("title", "Serial").put("favorite", true)
+                    .put("chapters", JSONArray(chapters.map { JSONObject().put("url", it.url).put("name", it.name).put("uploadDate", it.uploadDate)
+                        .put("chapterNumber", it.chapterNumber).put("read", it == chapters[2]) }))))
+            val contents = readBackup(Files.writeString(temp.newFile().toPath(), saved.toString()))
+            repeat(2) { library.restoreBackup(contents, 2L) { case.source } }
+            val now = library.book(key)!!
+            val waits = case.epub && app == NumberingApp.PHONE
+            fun waiting(chapter: Chapter) = chapterAddressOf(app, sourceChapterPlace(key.url, chapter.url)!!, chapter.name)
+            assertEquals(what, chapters.map { if (waits && !there) waiting(it) else it.url }, now.chapters.map { it.url })
+            assertEquals(what, if (!waits) setOf(chapters[2].url) else if (there) emptySet() else setOf(waiting(chapters[2])), now.readChapters)
+            val noted = library.extensionRead { numberedMarks(JdbcSyncSql(it), key) }
+            assertEquals(what, case.epub && app == NumberingApp.COMPUTER, noted.isNotEmpty())
+            assertEquals(what, waits && there, library.extensionRead { db -> db.query("SELECT 1 FROM source_chapter_identities") { 1 }.isNotEmpty() })
+            library.close(); open -= library
+        }
+    }
+
     /** Titles that only count say nothing, but a new backup has the address the chapter will have. */
     @Test fun aNewBackupInABookAtItsOldNumbers() {
         val book = numbered(List(4) { BookPage("Chapter ${it + 1}") })

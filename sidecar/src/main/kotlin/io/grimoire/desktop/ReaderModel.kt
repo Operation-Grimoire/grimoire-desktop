@@ -3631,7 +3631,7 @@ class ReaderModel(
         if (state.value.libraryUpdate?.categoryId in library.hiddenCategoryIds()) cancelLibraryUpdate()
         mutable.update { it.copy(hiddenShelvesUnlocked = false) }
         interruptHiddenDownload()
-        val restored = library.restoreBackup(contents, System.currentTimeMillis())
+        val restored = library.restoreBackup(contents, System.currentTimeMillis()) { extensionFor(it)?.source?.let { source -> source is EpubSource } }
         // A download of a book the restore folded into another spelling ([foldRespelledBooks]) starts again under the new key.
         downloadWorker.interruptWhere { library.book(it.key.novel) == null }
         downloadWorker.wake()

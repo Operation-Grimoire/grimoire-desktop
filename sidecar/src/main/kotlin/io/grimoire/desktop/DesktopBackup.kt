@@ -378,16 +378,30 @@ internal fun BackupNovel.onSourceBook(db: Connection, book: SavedBook, app: Numb
 }
 
 /**
+ * Whether the numbers at the end of the chapter addresses can be those an app gave the chapters of an EPUB. Websites have
+ * such addresses too. Where neither the book [here] nor its source ([hasEpubs]) says it, all chapters have to be as the apps
+ * made them: the numbers from 0, the chapters from 1, and no date.
+ */
+internal fun BackupNovel.isNumberedEpub(db: Connection, here: SavedBook?, hasEpubs: Boolean?): Boolean {
+    if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) return false
+    val sql = JdbcSyncSql(db)
+    if (savedNumbers(sql, key) != null) return true
+    hasEpubs?.let { return it }
+    if (SourceChapters(sql).hasNovel(key)) return true
+    return (here?.chapters.orEmpty() + chapters).all { chapter ->
+        isAbsentChapter(chapter.url) || hasLastingAddress(chapter.url) ||
+            chapter.uploadDate == 0L && sourceChapterPlace(key.url, chapter.url)?.let { it + 1f } == chapter.chapterNumber
+    }
+}
+
+/**
  * A backup of the phone has the phone's numbers, and what those mean here only the file can say. Until the book has moved they
  * wait at addresses of their own ([chapterAddressOf]): they are no numbers of this app, and nothing is sent of them.
  */
 internal fun BackupNovel.withOwnNumbers(db: Connection, app: NumberingApp?): BackupNovel {
-    if (app != NumberingApp.PHONE || key.sourceId == ANDROID_LOCAL_SOURCE_ID) return this
-    val listed = chapters.filterNot { isAbsentChapter(it.url) }.ifEmpty { return this }
-    // The numbers of an EPUB count from 0, and its chapters from 1. A website can have numbers in its addresses too.
-    val places = listed.associate { it.url to (sourceChapterPlace(key.url, it.url)?.takeIf { n -> it.chapterNumber == n + 1f } ?: return this) }
-    if (savedNumbers(JdbcSyncSql(db), key) != null) return this
-    val names = listed.associate { it.url to it.name }
+    if (app != NumberingApp.PHONE || savedNumbers(JdbcSyncSql(db), key) != null) return this
+    val places = chapters.mapNotNull { chapter -> sourceChapterPlace(key.url, chapter.url)?.let { chapter.url to it } }.toMap().ifEmpty { return this }
+    val names = chapters.associate { it.url to it.name }
     return mapChapters { url -> places[url]?.let { chapterAddressOf(app, it, names.getValue(url)) } ?: url }.copy(occurrences = emptyList())
 }
 
@@ -399,7 +413,7 @@ internal fun BackupNovel.withOwnNumbers(db: Connection, app: NumberingApp?): Bac
 internal fun BackupNovel.noteNumbers(db: Connection, old: SavedBook?, stored: SavedBook, app: NumberingApp?): List<ChapterKey> {
     val named = chapters.map { it.url } + readChapters + incognitoRead + progress.keys
     val numbered = named.filterTo(LinkedHashSet()) { sourceChapterPlace(key.url, it) != null }
-    if (app == null || key.sourceId == ANDROID_LOCAL_SOURCE_ID || numbered.isEmpty()) return emptyList()
+    if (app == null || numbered.isEmpty()) return emptyList()
     val sql = JdbcSyncSql(db)
     val numbers = savedNumbers(sql, key)
     if (numbers == null) {
