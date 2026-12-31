@@ -79,6 +79,8 @@ class ContinueSyncVectorsTest {
                 if (step.has("at")) now.set(BASE + step.getLong("at") * 1000)
                 try {
                     step(step)
+                    // The triggers date notes by the real clock: none may be later than the timeline's.
+                    for (device in devices.values) device.pinNotes()
                 } catch (failure: Throwable) {
                     throw AssertionError("step ${i + 1} ${step}: ${failure.message}", failure)
                 }
@@ -94,6 +96,7 @@ class ContinueSyncVectorsTest {
                 "open" -> device.open(step.getInt("chapter"), step.optBoolean("incognito"), step.optBoolean("unnoted"))
                 "read" -> device.read(step.getJSONArray("chapters").ints())
                 "scroll" -> device.scroll(step.getInt("chapter"), step.getDouble("fraction"))
+                "list" -> device.list(step.getInt("chapters"))
                 "sync", "signIn" -> {
                     val before = sentResumes()
                     device.sync()
@@ -166,15 +169,21 @@ class ContinueSyncVectorsTest {
 
             fun setUp() {
                 library.setHistoryRecording(true)
-                val list = (1..chapters(name)).map { Chapter("/c/$it", label(name, it), 0L, it.toFloat()) }
-                library.remember(key, Novel(key.url, "Vectors", Language.EN, initialized = true), list)
+                list(chapters(name))
                 library.favorite(key, true)
+                sync()
+            }
+
+            /** Lists chapters 1 to [count] here, as a refresh of the book that finds new ones. */
+            fun list(count: Int) {
+                val list = (1..count).map { Chapter("/c/$it", label(name, it), 0L, it.toFloat()) }
+                library.remember(key, Novel(key.url, "Vectors", Language.EN, initialized = true), list)
                 for (chapter in list) {
                     val pages = (0 until 8).map { NovelPage(it, PageContent.Text("Paragraph $it of ${chapter.url} with enough words to fill lines.")) }
                     val payload = encodeChapterContent(pages)
-                    library.commit(checkNotNull(library.claim(ChapterKey(key, chapter.url)) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
+                    val claim = library.claim(ChapterKey(key, chapter.url)) {} ?: continue
+                    library.commit(claim, PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
                 }
-                sync()
             }
 
             private fun at() = now.get() + skew()
@@ -190,6 +199,8 @@ class ContinueSyncVectorsTest {
                 if (unnoted) exec("DELETE FROM sync_changes WHERE kind = 'resume'")
                 else exec("UPDATE sync_changes SET at = ? WHERE kind = 'resume' AND chapter_url = ?", at, chapter.url)
             }
+
+            fun pinNotes() = exec("UPDATE sync_changes SET at = ? WHERE at > ?", at(), at())
 
             fun read(chapters: List<Int>) = library.markChapters(chapters.map { ChapterKey(key, "/c/$it") }, read = true, now = at())
 

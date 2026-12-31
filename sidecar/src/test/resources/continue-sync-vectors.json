@@ -345,6 +345,61 @@
         { "at": 31, "device": "desktop", "do": "sync", "sendsResume": false },
         { "do": "expect", "account": 8, "continue": { "phone": 8, "desktop": 8 } }
       ]
+    },
+    {
+      "name": "refused-claim-survives-remove-and-undo",
+      "about": "The service refused the desktop's claim of chapter 9. The book is removed and put back with Undo, and the desktop syncs without opening anything. The claim is still its say: Continue stays in chapter 9 there. Signed out and in again, that opening is newer than the account's chapter 10, so it is sent.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 40, "device": "phone", "do": "open", "chapter": 10 },
+        { "at": 41, "device": "phone", "do": "sync" },
+        { "at": 50, "device": "desktop", "do": "open", "chapter": 9 },
+        { "at": 51, "device": "desktop", "do": "collect" },
+        { "at": 52, "device": "desktop", "do": "reject" },
+        { "at": 60, "device": "desktop", "do": "remove" },
+        { "at": 61, "device": "desktop", "do": "undo" },
+        { "at": 70, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "account": 10, "continue": { "phone": 10, "desktop": 9 } },
+        { "at": 80, "device": "desktop", "do": "signOut" },
+        { "at": 90, "device": "desktop", "do": "signIn", "sendsResume": true },
+        { "at": 91, "device": "phone", "do": "sync" },
+        { "do": "expect", "account": 9, "continue": { "phone": 9, "desktop": 9 } }
+      ]
+    },
+    {
+      "name": "refused-opening-before-sign-out-counts-at-sign-in",
+      "about": "The account is on chapter 3. The service refused the desktop's claim of chapter 8, and the desktop signs out. At sign-in that opening has its say as one made while signed out: it is newer and in another chapter, so it is sent.",
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 3 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 50, "device": "desktop", "do": "open", "chapter": 8 },
+        { "at": 51, "device": "desktop", "do": "collect" },
+        { "at": 52, "device": "desktop", "do": "reject" },
+        { "at": 60, "device": "desktop", "do": "signOut" },
+        { "at": 70, "device": "desktop", "do": "signIn", "sendsResume": true },
+        { "at": 71, "device": "phone", "do": "sync" },
+        { "do": "expect", "account": 8, "continue": { "phone": 8, "desktop": 8 } }
+      ]
+    },
+    {
+      "name": "account-chapter-followed-once-listed",
+      "about": "The phone opens chapter 13, which the desktop does not list yet. The desktop keeps its place until a refresh lists chapter 13; its next sync follows the account there.",
+      "chapters": { "phone": 13 },
+      "steps": [
+        { "at": 0, "device": "phone", "do": "open", "chapter": 8 },
+        { "at": 1, "device": "phone", "do": "sync" },
+        { "at": 2, "device": "desktop", "do": "sync" },
+        { "at": 10, "device": "phone", "do": "open", "chapter": 13 },
+        { "at": 11, "device": "phone", "do": "sync" },
+        { "at": 20, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "account": 13, "continue": { "phone": 13, "desktop": 8 } },
+        { "at": 30, "device": "desktop", "do": "list", "chapters": 13 },
+        { "at": 31, "device": "desktop", "do": "sync", "sendsResume": false },
+        { "do": "expect", "account": 13, "continue": { "phone": 13, "desktop": 13 } }
+      ]
     }
   ]
 }

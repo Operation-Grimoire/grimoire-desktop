@@ -246,6 +246,7 @@ class DesktopLibraryMirror(
         // go. A reopening that waits keeps waiting.
         SignIns.clear(sql)
         SignIns.rememberUnsent(sql)
+        Pending.clear(sql)
         triggers(sql).keys.forEach { sql.execute("DROP TRIGGER $it") }
         sql.execute("DELETE FROM sync_changes")
         sql.execute("DELETE FROM sync_category_rows")
@@ -1434,7 +1435,8 @@ class DesktopLibraryMirror(
                 sql.query("""SELECT 1 FROM sync_chapter_states WHERE novelId=? AND
                     (read=1 OR (progress>0 AND progress<1)) LIMIT 1""", listOf(novelId)) { true }.isEmpty()
             val account = confirmed?.takeIf { !restart && (resetAt == null || sql.deviceTime(it.hlc.wallMillis) >= resetAt) }
-            val (held, refused) = queued(RecordRef(RecordKind.RESUME, novelId), weighing = true)
+            // Only a fresh opening replaces a refused claim: until then it stays, and is still this computer's say.
+            val (held, refused) = queued(RecordRef(RecordKind.RESUME, novelId), weighing = url != null)
             val waiting = held.filterIsInstance<SyncEdit.PutResume>().lastOrNull()
             // A claim of this computer's that waits or was refused is still its say: only a fresh opening replaces it.
             if (url == null && (waiting != null || refused.any { it is SyncEdit.PutResume })) return
@@ -1481,7 +1483,7 @@ class DesktopLibraryMirror(
                 val row = chapterRow(ChapterKey(key, chapter))
                 if (!isNewReread(row.read, row.firstReadAt, openedAt, accountAt!!)) {
                     // Nothing goes, but the reopening waits here against a place that was made before it ([followAccount]).
-                    Reopenings.note(sql, novelId, Reopenings.Reopening(chapter, openedAt, knownRead))
+                    Reopenings.note(sql, novelId, Reopenings.Reopening(chapter, openedAt, knownRead, sync.state()?.account))
                     return
                 }
             }
@@ -1586,8 +1588,17 @@ class DesktopLibraryMirror(
             val repair = sql.query("SELECT 1 FROM settings WHERE name = ?", listOf(repaired)) { true }.isEmpty()
             val keys = if (repair) {
                 sql.query("SELECT source_id, novel_url FROM books WHERE favorite = 1 AND ${synced()}") { NovelKey(it.long(0)!!, it.text(1)!!) }
-            } else novelIds.mapNotNull(::libraryRow)
-            for (key in keys) followAccount(key, state.deviceId, repairing = repair)
+            } else {
+                val pending = Pending.all(sql)
+                // A book that left the library waits no more.
+                pending.filter { libraryRow(it) == null }.forEach { Pending.remove(sql, it) }
+                (novelIds + pending).mapNotNull(::libraryRow)
+            }
+            for (key in keys) {
+                // A place in a chapter not listed here yet is followed once a later pull finds it listed.
+                val novelId = syncNovelId(key) ?: continue
+                if (followAccount(key, state.deviceId, state.account, repairing = repair)) Pending.add(sql, novelId) else Pending.remove(sql, novelId)
+            }
             if (repair) sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, '1')", listOf(repaired))
             // Signed-out reading had its say once; from now on a book put back has none.
             SignIns.clear(sql)
@@ -1600,16 +1611,19 @@ class DesktopLibraryMirror(
          * another chapter is weighed by [ResumeRule] first, as two openings made without knowledge of each other: when it
          * wins, it is sent now with its own time; when it loses, it is settled for good. Neither History nor an open page
          * changes. With [repairing], the one-time repair, only what an earlier version left behind is followed.
+         * True when the account's chapter is not listed here yet: the book waits for a later pull.
          */
-        private suspend fun followAccount(key: NovelKey, deviceId: String, repairing: Boolean = false) {
-            if (!synced(key) || novelRow(key)?.inLibrary != true) return
-            val novelId = syncNovelId(key) ?: return
+        private suspend fun followAccount(key: NovelKey, deviceId: String, account: String, repairing: Boolean = false): Boolean {
+            if (!synced(key) || novelRow(key)?.inLibrary != true) return false
+            val novelId = syncNovelId(key) ?: return false
             val guard = exchange(sql, key)
-            val record = records.resume(novelId)?.takeIf(guard::accepts) ?: return
-            if (hasUnsentOpening(sql, key, novelId, guard)) return
+            val place = records.resume(novelId) ?: return false
+            if (hasUnsentOpening(sql, key, novelId, guard)) return false
             val list = chapterList(key)
+            if (list.keys.none { SyncIds.chapterId(novelId, it) == place.chapterId }) return true
+            val record = place.takeIf(guard::accepts) ?: return false
             val at = sql.deviceTime(record.hlc.wallMillis)
-            val reopened = Reopenings.of(sql, novelId)
+            val reopened = Reopenings.of(sql, novelId, account)
             val reopenedId = reopened?.let { SyncIds.chapterId(novelId, it.url) }
             // A reopening of the account's own chapter still waits, for a place in another chapter made before it.
             if (reopened != null && !repairing && reopenedId != record.chapterId) {
@@ -1617,7 +1631,7 @@ class DesktopLibraryMirror(
                 val label = list[reopened.url]
                 if (reopenedId != null && at < reopened.at && label != null &&
                     SyncLimits.url(reopened.url) != null && ImportedBookIdentity.syncsChapter(key, reopened.url) && guard.allows(reopened.url)) {
-                    val stamp = stampOf(reopened.at) ?: return
+                    val stamp = stampOf(reopened.at) ?: return false
                     val decision = ResumeRule.resolve(
                         conflict(key, novelId, orderedChapters(key), deviceId, reopenedId, stamp, reopened.knownRead, record),
                     )
@@ -1628,17 +1642,18 @@ class DesktopLibraryMirror(
                             stamp, reopened.at,
                         )
                         queued++
-                        return
+                        return false
                     }
                 }
             }
-            val url = resolveChapterUrl(sql, novelId, key, record.chapterId, list.keys, guard)
-                ?.takeUnless { isOfAnother(key, it, record.chapterTitle, record.hlc) } ?: return
-            val state = currentResumeState(sql, key) ?: return
+            val url = resolveChapterUrl(sql, novelId, key, record.chapterId, list.keys, guard) ?: return false
+            if (isOfAnother(key, url, record.chapterTitle, record.hlc)) return false
+            val state = currentResumeState(sql, key) ?: return false
             // Within the same chapter a place only moves on: an earlier one says nothing a later opening here did not.
-            if (state.resumeUrl == url && (state.resumeOpenedAt ?: state.lastReadAt) >= at) return
+            if (state.resumeUrl == url && (state.resumeOpenedAt ?: state.lastReadAt) >= at) return false
             SyncedHistory.project(sql, key, url, record, guard, adopted = true)
             if (writeResumeChapter(sql, key, url, at, adopted = true, serviceAt = record.hlc.wallMillis)) written = true
+            return false
         }
 
         /** Chapters of [key] in reading order (matching [SavedBook.continueChapter]). */

@@ -811,6 +811,49 @@ class ReadingCore080AdoptionTest {
         )
     }
 
+    /** The offer of another device's chapter goes by the record the fetch brought, not by its time. */
+    @Test fun otherChapterOfferComparesTheAccountRecordNotItsTime() = runBlocking {
+        val lib = newLibrary()
+        val key = NovelKey(LibraryRows.SOURCE, "/n/offer-identity")
+        val chapters = (1..3).map { Chapter("/c/$it", "Chapter $it", 0L, it.toFloat()) }
+        lib.remember(key, Novel(key.url, "Identity", Language.EN, initialized = true), chapters)
+        for (ch in chapters) {
+            val pages = (0..5).map { NovelPage(it, PageContent.Text("Body $it of ${ch.name}")) }
+            val payload = encodeChapterContent(pages)
+            lib.commit(checkNotNull(lib.claim(ChapterKey(key, ch.url)) {}), PreparedDownload(payload, downloadDigest(payload), chapterWordCount(pages))) {}
+        }
+        lib.favorite(key, true)
+        lib.setHistoryRecording(true)
+        val model = desktopReaderModel(lib, "1.0", AtomicBoolean(false)).also {
+            opened += AutoCloseable { runBlocking { it.close() } }
+        }
+        fun hook(before: String, after: OpenedElsewhere) = object : ReaderSyncHook {
+            override val canFetch = true
+            override val sinceFetch: Long? = null
+            override suspend fun latest(): Boolean = true
+            override suspend fun openedElsewhere(key: NovelKey): OpenedElsewhere? = after
+            override suspend fun accountPlace(key: NovelKey): String? = before
+        }
+        suspend fun openFromContinue(): ReaderState {
+            model.openSaved(lib.book(key)!!)
+            withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+            model.read(chapters[0], fromContinue = true)
+            return withTimeout(5_000) { model.state.first { it.view == View.READER && !it.busy && it.chapter?.url == "/c/1" } }
+        }
+        val now = System.currentTimeMillis()
+        // A new record, though stamped a minute before this opening: offered.
+        model.syncHook = hook("before", OpenedElsewhere("/c/3", now - 60_000, "after"))
+        openFromContinue()
+        assertEquals(PlaceOfferView.OtherChapter("/c/3", "Chapter 3"), withTimeout(5_000) { model.state.first { it.placeOffer != null } }.placeOffer)
+        model.back()
+        withTimeout(5_000) { model.state.first { it.view == View.BOOK && !it.busy } }
+        // The same record as before the fetch, though stamped a minute after: not offered.
+        model.syncHook = hook("same", OpenedElsewhere("/c/3", System.currentTimeMillis() + 60_000, "same"))
+        openFromContinue()
+        delay(300)
+        assertNotEquals(PlaceOfferView.OtherChapter("/c/3", "Chapter 3"), model.state.value.placeOffer)
+    }
+
     @Test fun unreadChapterWithStaleEndCheckpointAndSyncedPartialProgressRestoresPartialProgress() = runBlocking {
         val lib = newLibrary()
         val key = NovelKey(LibraryRows.SOURCE, "/n/stale-end-42")

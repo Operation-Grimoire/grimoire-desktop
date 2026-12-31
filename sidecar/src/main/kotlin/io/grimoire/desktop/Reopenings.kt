@@ -14,21 +14,31 @@ import org.json.JSONObject
 internal object Reopenings {
     private const val PREFIX = "continue_reopened:"
 
-    /** The chapter at [url], reopened at [at], this computer's wall time; [knownRead] when it was read here already then. */
-    data class Reopening(val url: String, val at: Long, val knownRead: Boolean)
+    /**
+     * The chapter at [url], reopened at [at], this computer's wall time; [knownRead] when it was read here already then.
+     * [account] is the account whose place it reopened.
+     */
+    data class Reopening(val url: String, val at: Long, val knownRead: Boolean, val account: String?)
 
-    fun of(sql: SyncSql, novelId: String): Reopening? =
-        sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0) }.firstOrNull()?.let {
-            runCatching {
-                val value = JSONObject(it)
-                Reopening(value.getString("url"), value.getLong("at"), value.optBoolean("knownRead"))
-            }.getOrNull()
+    /** The reopening that waits in the book [novelId] against [account]'s places. One made against another account goes. */
+    fun of(sql: SyncSql, novelId: String, account: String): Reopening? {
+        val stored = sql.query("SELECT value FROM settings WHERE name = ?", listOf(PREFIX + novelId)) { it.text(0) }.firstOrNull()
+            ?: return null
+        val reopening = runCatching {
+            val value = JSONObject(stored)
+            Reopening(value.getString("url"), value.getLong("at"), value.optBoolean("knownRead"), value.optString("account").ifEmpty { null })
+        }.getOrNull()
+        if (reopening?.account != account) {
+            settle(sql, novelId)
+            return null
         }
+        return reopening
+    }
 
     fun note(sql: SyncSql, novelId: String, reopening: Reopening) = sql.execute(
         "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)",
         listOf(PREFIX + novelId, JSONObject().put("url", reopening.url).put("at", reopening.at)
-            .put("knownRead", reopening.knownRead).toString()),
+            .put("knownRead", reopening.knownRead).put("account", reopening.account ?: "").toString()),
     )
 
     fun settle(sql: SyncSql, novelId: String) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(PREFIX + novelId))
@@ -52,8 +62,8 @@ internal object SignIns {
         sql.query("SELECT 1 FROM settings WHERE name = ?", listOf("$PREFIX$sourceId:$url")) { true }.isNotEmpty()
 
     /**
-     * At sign-out, before the queue goes: each book whose last opening waits to be sent, in the outbox (not refused) or
-     * still in a note, keeps the time of that opening.
+     * At sign-out, before the queue goes: each book whose last opening had not gone, waiting or refused in the outbox, held
+     * for a chapter link, or still in a note, keeps the time of that opening.
      */
     fun rememberUnsent(sql: SyncSql) = sql.execute(
         """INSERT OR REPLACE INTO settings (name, value)
@@ -61,8 +71,10 @@ internal object SignIns {
            FROM books b JOIN opened_history h ON h.source_id = b.source_id AND h.novel_url = b.novel_url
            WHERE b.favorite = 1 AND (
              EXISTS (SELECT 1 FROM sync_changes c WHERE c.kind = 'resume' AND c.source_id = b.source_id AND c.novel_url = b.novel_url)
+             OR EXISTS (SELECT 1 FROM chapter_holds k WHERE k.kind = 'edit' AND k.field = 'resume'
+               AND k.source_id = b.source_id AND k.novel_url = b.novel_url)
              OR EXISTS (SELECT 1 FROM sync_outbox o JOIN sync_novels n ON n.id = o.record
-               WHERE o.kind = 'RESUME' AND o.rejection IS NULL AND n.url = b.novel_url
+               WHERE o.kind = 'RESUME' AND n.url = b.novel_url
                AND n.sourceId = CASE WHEN b.source_id = 0 THEN -1 ELSE b.source_id END))
            GROUP BY b.source_id, b.novel_url""",
     )
@@ -78,4 +90,20 @@ internal object SignIns {
             sql.execute("DELETE FROM settings WHERE substr(name, 1, ${prefix.length}) = '$prefix'")
         }
     }
+}
+
+/** Books whose account place is in a chapter not listed here yet, by sync id: followed at a later complete pull. */
+internal object Pending {
+    private const val PREFIX = "continue_pending:"
+
+    fun add(sql: SyncSql, novelId: String) =
+        sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, '1')", listOf(PREFIX + novelId))
+
+    fun remove(sql: SyncSql, novelId: String) = sql.execute("DELETE FROM settings WHERE name = ?", listOf(PREFIX + novelId))
+
+    fun all(sql: SyncSql): Set<String> = sql.query(
+        "SELECT substr(name, ${PREFIX.length + 1}) FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'",
+    ) { it.text(0)!! }.toSet()
+
+    fun clear(sql: SyncSql) = sql.execute("DELETE FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'")
 }

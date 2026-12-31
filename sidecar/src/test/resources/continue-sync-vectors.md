@@ -57,6 +57,7 @@ Both devices add the book to their library and sync once before the first step.
 | `open` | Opens `chapter`. `incognito`: in Incognito. `unnoted`: as an earlier version did, with no note for sync. |
 | `read` | Marks `chapters` read. |
 | `scroll` | Reads `chapter` to `fraction`. |
+| `list` | Lists chapters 1 to `chapters` on the device, as a refresh of the book that finds new ones. |
 | `sync` | A full sync: sends, then pulls. `sendsResume` checks whether a Resume claim went to the service. |
 | `fetch` | Pulls without sending. |
 | `collect` | Moves noted changes into the outbox without sending them. |
