@@ -43,8 +43,8 @@ internal fun SyncSql.deviceTime(serviceTime: Long): Long =
     serviceTime + (query("SELECT wallAtServerTime - serverTime FROM sync_state WHERE id=1") { it.long(0) }.firstOrNull() ?: 0L)
 
 internal object SyncedHistory {
-    fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume) {
-        if (!ChapterExchange(sql, key).accepts(resume)) return
+    fun project(sql: SyncSql, key: NovelKey, url: String, resume: SyncRecord.Resume, guard: ChapterExchange) {
+        if (!guard.accepts(resume)) return
         if (sql.query("SELECT 1 FROM settings WHERE name='record_opened_history' AND value='0'") { true }.isNotEmpty()) return
         val device = sql.query("SELECT deviceId FROM sync_state WHERE id=1") { it.text(0) }.firstOrNull() ?: return
         val args = listOf(key.sourceId, key.url)
@@ -115,8 +115,9 @@ internal object SyncedHistory {
                WHERE c.source_id=b.source_id AND c.novel_url=b.novel_url AND c.kind='resume')""",
         ) { NovelKey(it.long(0)!!, it.text(1)!!) to it.text(2)!! }.forEach { (key, id) ->
             val resume = records.resume(id) ?: return@forEach
-            val url = DesktopLibraryMirror.resolveResumeUrl(sql, key, resume) ?: return@forEach
-            project(sql, key, url, resume)
+            val guard = ChapterExchange(sql, key)
+            val url = DesktopLibraryMirror.resolveResumeUrl(sql, key, resume, guard) ?: return@forEach
+            project(sql, key, url, resume, guard)
         }
     }
 

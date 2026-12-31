@@ -245,7 +245,8 @@ private data class HeldChapterEdit(
 }
 
 /** Only reconsider temporary holds with the same owner. Retired and repeated claims never re-enter. */
-internal suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction) {
+internal suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction,
+    guards: MutableMap<NovelKey, ChapterExchange> = hashMapOf()) {
     val state = sync.state() ?: return
     val held = sql.query("""SELECT h.id,h.source_id,h.novel_url,h.chapter_url,h.field,h.payload,h.stamp,h.not_before,
         h.queued_at,h.rejection,h.fallback,h.request_epoch FROM chapter_holds h
@@ -261,7 +262,6 @@ internal suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction) {
     }
     if (held.isEmpty()) return
     val records = SyncRecords(sql)
-    val guards = hashMapOf<NovelKey, ChapterExchange>()
     val lists = hashMapOf<String, List<QueuedEdit>>()
     val bySlot = held.groupBy { row -> row.key to row.url.takeUnless { row.field == "resume" } }
     for (item in held) {

@@ -274,8 +274,8 @@ class DesktopLibraryMirror(
         before = lastNote(sql)
         // Without a sync state nothing can be stamped: the notes wait.
         if (sync.state() == null) return
-        releaseChapterEdits(sql, sync)
-        if (releaseHeldPlaces(sql, sync, open(), notes = false)) written = true
+        releaseChapterEdits(sql, sync, exchanges)
+        if (releaseHeldPlaces(sql, sync, open(), notes = false, guards = exchanges)) written = true
         val settled = settled(sync)
         val taken = if (before == 0L) emptyList() else notes(sql).filter { settled || !it.waits }
         // A chapter whose note waits is weighed with its novel now, and again once its note's turn comes.
@@ -1140,7 +1140,7 @@ class DesktopLibraryMirror(
             if (!exchange(sql, key).accepts(record) || waiting(record.ref).any { it is SyncEdit.PutResume }) return
             val url = resolveChapterUrl(sql, record.novelId, key, record.chapterId, list.keys, exchange(sql, key)) ?: return
             val state = currentResumeState(sql, key) ?: return
-            SyncedHistory.project(sql, key, url, record)
+            SyncedHistory.project(sql, key, url, record, exchange(sql, key))
             if (onlyIfUnset && state.resumeUrl != null) return
             val isOwn = record.hlc.deviceId == sync.state()?.deviceId
             val localAt = maxOf(state.resumeOpenedAt ?: state.lastReadAt, latestOpenedAt(key))
@@ -1886,7 +1886,7 @@ class DesktopLibraryMirror(
             val url = resumeUrl(record, key) ?: return
             val state = currentResumeState(sql, key) ?: return
             val isOwn = record.hlc.deviceId == sync.state()?.deviceId
-            SyncedHistory.project(sql, key, url, record)
+            SyncedHistory.project(sql, key, url, record, exchange(sql, key))
             val latestLocal = latestOpenedAt(key)
             val localAt = maxOf(state.resumeOpenedAt ?: state.lastReadAt, latestLocal)
             if (isOwn) {
@@ -2395,8 +2395,8 @@ class DesktopLibraryMirror(
             )
         }
 
-        internal fun resolveResumeUrl(sql: SyncSql, key: NovelKey, record: SyncRecord.Resume): String? {
-            val guard = ChapterExchange(sql, key)
+        internal fun resolveResumeUrl(sql: SyncSql, key: NovelKey, record: SyncRecord.Resume,
+            guard: ChapterExchange = ChapterExchange(sql, key)): String? {
             if (!guard.accepts(record)) return null
             val urls = sql.query(
                 "SELECT json_extract(c.value, '$.url') FROM books b, json_each(b.metadata, '$.chapters') c " +
@@ -2411,7 +2411,8 @@ class DesktopLibraryMirror(
          * went on here after one came is newer, waits to be sent and stays. Returns whether any was written.
          * With [notes], what that wrote is not left noted as a change made here.
          */
-        suspend fun releaseHeldPlaces(sql: SyncSql, sync: SyncTransaction, open: ChapterKey?, notes: Boolean = true): Boolean {
+        internal suspend fun releaseHeldPlaces(sql: SyncSql, sync: SyncTransaction, open: ChapterKey?, notes: Boolean = true,
+            guards: MutableMap<NovelKey, ChapterExchange> = hashMapOf()): Boolean {
             val held = sql.query("SELECT source_id, novel_url, chapter_url FROM sync_held_places") {
                 ChapterKey(NovelKey(it.long(0)!!, it.text(1)!!), it.text(2)!!)
             }.filter { it != open }
@@ -2419,7 +2420,6 @@ class DesktopLibraryMirror(
             val before = sql.query("SELECT COALESCE(MAX(id), 0) FROM sync_changes") { it.long(0)!! }.single()
             var written = false
             val now = System.currentTimeMillis()
-            val guards = hashMapOf<NovelKey, ChapterExchange>()
             for (key in held) {
                 val guard = guards.getOrPut(key.novel) { ChapterExchange(sql, key.novel) }
                 if (!guard.allows(key.url)) continue
@@ -2515,7 +2515,7 @@ class DesktopLibraryMirror(
                             root.optJSONObject("position") != null
                         )
                     resolveChapterUrl(sql, novelId, key, resumeRecord.chapterId, urls, guard)?.let { resumeUrl ->
-                        SyncedHistory.project(sql, key, resumeUrl, resumeRecord)
+                        SyncedHistory.project(sql, key, resumeUrl, resumeRecord, guard)
                         if (!hasLocalResume) {
                             writeResumeChapter(sql, key, resumeUrl, sql.deviceTime(resumeRecord.hlc.wallMillis), serviceAt = resumeRecord.hlc.wallMillis)
                         }

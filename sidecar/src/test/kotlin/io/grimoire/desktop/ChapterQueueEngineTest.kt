@@ -154,7 +154,7 @@ class ChapterQueueEngineTest {
     }
 
     @Test fun interleavedPullClassifiesEachBookOnceAndKeepsRecordOrder() = scenario {
-        val keys = (1..12).map { LibraryRows(library).save(Book(it, chapters = listOf(1, 2))) }
+        val keys = (1..12).map { LibraryRows(library).save(Book(it, chapters = listOf(1, 2, 3))) }
         engine().sync()
         store.transactionWithSql { sql, sync ->
             var loads = 0
@@ -174,6 +174,12 @@ class ChapterQueueEngineTest {
                 mirror.stored(counted, sync, SyncRecord.ChapterState(SyncIds.chapterId(id, url), id, url, true,
                     seq = i.toLong(), hlc = Hlc(System.currentTimeMillis(), i, "peer")))
             }
+            for ((i, book) in keys.withIndex()) {
+                val id = checkNotNull(DesktopLibraryMirror.syncNovelId(book))
+                mirror.stored(counted, sync, SyncRecord.Resume(id, SyncIds.chapterId(id, "/c/3"),
+                    seq = (order.size + i).toLong(), hlc = Hlc(System.currentTimeMillis(), i, "peer")))
+            }
+            mirror.pulled(counted, sync)
             assertEquals(keys.size, loads)
             assertEquals(order.map { it.url }, sql.query("SELECT novel_url FROM chapter_holds WHERE kind='incoming' ORDER BY id") { it.text(0) })
         }
