@@ -7,7 +7,7 @@ val extensionsApiVersion = providers.gradleProperty("extensionsApiVersion").orEl
 // A tagged release of reading-core (Operation-Grimoire/grimoire#523), never the moving 1.0.0-SNAPSHOT.
 // Move it on purpose, together with the code that uses the new API. -PreadingCoreVersion=... still overrides it for local work.
 // Integration pin. Replace with the published tag before packaging, or use -PreadingCoreVersion.
-val pinnedReadingCore = "0.11.0-local.1"
+val pinnedReadingCore = "0.11.0-local.2"
 val readingCoreVersion = providers.gradleProperty("readingCoreVersion").orElse(pinnedReadingCore)
 val jsonVersion = "20240303"
 // Reserved for Grimoire Cloud sign-in: -Pgrimoire.cloudAuth=true. It only sets HostRuntime.cloudAuth, which nothing

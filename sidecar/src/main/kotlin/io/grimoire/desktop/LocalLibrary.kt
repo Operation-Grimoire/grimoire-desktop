@@ -441,6 +441,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
             portableProgress = old?.portableProgress.orEmpty().filterKeys { it in urls || isAbsentChapter(it) },
         )
         db.putBook(metadata)
+        if (old != null && old.chapters != chapters) db.returningChapters(key, chapters)
         if (old?.recovery?.isNotEmpty() == true) {
             retryChapterImports(metadata)
             db.retryChapterOffers(key)

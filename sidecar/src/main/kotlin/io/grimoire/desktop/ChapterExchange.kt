@@ -10,9 +10,10 @@ import kotlinx.coroutines.runBlocking
 /** Transaction-scoped. Count owners before filtering, with the complete local label. */
 internal class ChapterExchange(private val sql: SyncSql, val key: NovelKey) {
     private val bypass = key.sourceId == 0L || SourceChapters(sql).hasNovel(key)
-    private val rows = if (bypass) emptyList() else sql.query(
+    private val stored: List<Row>? = if (bypass) emptyList() else sql.query(
         "SELECT metadata FROM books WHERE source_id=? AND novel_url=?", listOf(key.sourceId, key.url),
-    ) { decodeBook(JSONObject(it.text(0)!!).put("downloaded", JSONArray())).chapters.rows() }.singleOrNull().orEmpty()
+    ) { decodeBook(JSONObject(it.text(0)!!).put("downloaded", JSONArray())).chapters.rows() }.singleOrNull()
+    private val rows = stored.orEmpty()
     private val owners = rows.groupBy { it.url }
     private val ledger = if (bypass) Ledger() else checkLinks(rows, emptyList(), sql.ledger(key)).onRefusal
     private val previous by lazy {
@@ -21,7 +22,11 @@ internal class ChapterExchange(private val sql: SyncSql, val key: NovelKey) {
     }
     private val ids by lazy {
         val novel = DesktopLibraryMirror.syncNovelId(key)
-        if (novel == null) emptyMap() else (owners.keys + ledger.urls.keys).filter { SyncLimits.url(it) != null }
+        val departed = if (ledger.protectedBook) sql.query(
+            "SELECT chapter_url FROM chapter_holds WHERE source_id=? AND novel_url=? AND kind='departed'",
+            listOf(key.sourceId, key.url),
+        ) { it.text(0)!! } else emptyList()
+        if (novel == null) emptyMap() else (owners.keys + ledger.urls.keys + departed).filter { SyncLimits.url(it) != null }
             .associateBy { SyncIds.chapterId(novel, it) }
     }
 
@@ -34,6 +39,14 @@ internal class ChapterExchange(private val sql: SyncSql, val key: NovelKey) {
         val original = stamp == null || (url to encodeHlc(stamp)) !in previous
         return decideSync(direction, Evidence(valid && original && SyncLimits.url(url) != null, true, url,
             ledger.urls[url] ?: Fact(), matches.size, repeated, matches.singleOrNull(), label, privateValue))
+    }
+
+    // The queue already established ownership. A routine list removal alone does not revoke it.
+    fun queued(url: String, stamp: Hlc, resume: Boolean, valid: Boolean = true): Decision {
+        val result = decide(url, Direction.OUT, stamp = stamp, valid = valid)
+        if (!resume && result.reason == Reason.NO_OWNER && stored != null && ledger.urls[url]?.doubted != true)
+            return Decision(Outcome.ALLOW, Reason.OK)
+        return result
     }
 
     fun accepts(record: SyncRecord.ChapterState): Boolean =
@@ -102,25 +115,8 @@ internal fun Connection.rememberDisplaced(key: NovelKey, urls: Set<String>) {
     }
 }
 
-private fun String?.unchanged(i: Int): Boolean = this == "*" || this?.split(',')?.any {
-    val first = it.substringBefore('-').toIntOrNull() ?: return@any false
-    i in first..(it.substringAfter('-').toIntOrNull() ?: first)
-} == true
-
-internal fun QueuedEdit.survivors(indices: List<Int>): QueuedEdit {
-    val marks = edit as SyncEdit.PutChapterMarks
-    val unchanged = indices.indices.filter { unchangedIndices.unchanged(indices[it]) }
-    val mask = when (unchanged.size) {
-        0 -> null
-        indices.size -> "*"
-        else -> unchanged.joinToString(",")
-    }
-    return copy(edit = marks.copy(chapters = indices.map(marks.chapters::get)),
-        unchangedIndices = mask, requestEpoch = requestEpoch.takeIf { mask != null })
-}
-
 private fun QueuedEdit.payload(): JSONObject {
-    val value = JSONObject().put("detail", rejectionDetail).put("quota", rejectionQuotaCode)
+    val value = JSONObject().put("encoded", encodeHeldChapter()).put("detail", rejectionDetail).put("quota", rejectionQuotaCode)
         .put("chapterId", (edit as? SyncEdit.PutResume)?.chapterId)
     fun label(title: String?, number: Double?) = value.put("title", title).put("number", number)
     when (val e = edit) {
@@ -183,19 +179,23 @@ internal suspend fun guardChapterQueue(sql: SyncSql, sync: SyncTransaction, entr
             is SyncEdit.PutResume -> listOf(guard.url(e.chapterId) ?: if (SourceChapters(sql).hasNovel(key)) continue else "")
             else -> continue
         }
-        val keep = urls.indices.filter { index ->
+        val blocked = mutableMapOf<Int, Reason>()
+        for (index in urls.indices) {
             val url = urls[index]
-            val decision = guard.decide(url, Direction.OUT, stamp = entry.hlc,
+            val decision = guard.queued(url, entry.hlc, entry.edit is SyncEdit.PutResume,
                 valid = (entry.edit as? SyncEdit.PutChapterState)?.let {
                     SyncLimits.url(url) != null && it.chapterId == SyncIds.chapterId(novel, url)
                 } != false)
-            if (decision.outcome != Outcome.ALLOW) {
-                sql.hold(key, url, if (list == null) entry else entry.survivors(listOf(index)), decision.reason, account)
-                false
-            } else true
+            if (decision.outcome != Outcome.ALLOW) blocked[index] = decision.reason
         }
-        if (keep.size == urls.size) continue
-        if (keep.isEmpty()) sync.dequeue(listOf(entry.position)) else sync.replace(entry.survivors(keep))
+        if (blocked.isEmpty()) continue
+        val remaining = if (list != null) entry.splitChapterMarks(blocked.keys) { index, member ->
+            sql.hold(key, urls[index], member, blocked.getValue(index), account)
+        } else {
+            sql.hold(key, urls.single(), entry, blocked.getValue(0), account)
+            null
+        }
+        if (remaining == null) sync.dequeue(listOf(entry.position)) else sync.replace(remaining)
         changed = true
     }
     return changed
@@ -222,6 +222,13 @@ private data class HeldChapterEdit(
     val floor: Hlc?, val queued: Long?, val rejection: Rejection?, val fallback: Boolean, val epoch: String?,
 ) {
     fun edit(novel: String, chapter: String): SyncEdit = with(payload) {
+        if (has("encoded")) return when (val edit = decodeHeldChapter(getString("encoded")).edit) {
+            is SyncEdit.PutChapterMarks -> edit.copy(novelId = novel, chapters = listOf(edit.chapters.single().copy(chapterUrl = url)))
+            is SyncEdit.PutChapterState -> edit.copy(novelId = novel, chapterId = chapter, chapterUrl = url)
+            is SyncEdit.PutResume -> edit.copy(novelId = novel, chapterId = chapter)
+            else -> error("Expected a chapter edit")
+        }
+        // Older holds have the individual fields only.
         val title = optString("title", null)
         val number = optDouble("number").takeIf(Double::isFinite)
         val anchor = optString("anchor", null)
@@ -238,7 +245,7 @@ private data class HeldChapterEdit(
 }
 
 /** Only reconsider temporary holds with the same owner. Retired and repeated claims never re-enter. */
-private suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction) {
+internal suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction) {
     val state = sync.state() ?: return
     val held = sql.query("""SELECT h.id,h.source_id,h.novel_url,h.chapter_url,h.field,h.payload,h.stamp,h.not_before,
         h.queued_at,h.rejection,h.fallback,h.request_epoch FROM chapter_holds h
@@ -261,7 +268,7 @@ private suspend fun releaseChapterEdits(sql: SyncSql, sync: SyncTransaction) {
         val novel = DesktopLibraryMirror.syncNovelId(item.key) ?: continue
         val guard = guards.getOrPut(item.key) { ChapterExchange(sql, item.key) }
         val url = item.url
-        if (guard.decide(url, Direction.OUT, stamp = item.hlc).outcome != Outcome.ALLOW) continue
+        if (guard.queued(url, item.hlc, item.field == "resume").outcome != Outcome.ALLOW) continue
         val chapter = SyncIds.chapterId(novel, url)
         val edit = item.edit(novel, chapter)
         val resume = edit is SyncEdit.PutResume

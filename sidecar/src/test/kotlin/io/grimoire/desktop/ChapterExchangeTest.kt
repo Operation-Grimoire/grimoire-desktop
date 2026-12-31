@@ -48,7 +48,7 @@ class ChapterExchangeTest {
                     assertEquals(listOf("/a", "/c"), (second.edit as SyncEdit.PutChapterMarks).chapters.map { it.chapterUrl })
                     assertEquals("1", second.unchangedIndices)
                     assertEquals("epoch", second.requestEpoch)
-                    assertNull(queued.survivors(listOf(0)).requestEpoch)
+                    assertNull(queued.splitChapterMarks(setOf(1, 2)) { _, _ -> }?.requestEpoch)
                     assertEquals("VERIFY", db.recoveryItems(key).single().reason)
                     sync.dequeue(listOf(frozen.position))
                     sql.verify(false)

@@ -2,6 +2,7 @@ package io.grimoire.desktop
 
 import io.grimoire.api.model.novel.Chapter
 import io.grimoire.reading.*
+import io.grimoire.reading.sync.syncState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.sql.Connection
@@ -67,7 +68,11 @@ internal fun Connection.protectedListing(key: NovelKey, book: SavedBook?, chapte
             book.portableProgress.keys + listOfNotNull(book.position?.chapterUrl, book.resumeChapterUrl)) -
             old.mapTo(HashSet()) { it.url }
         displaced += listed.map { it.url }.filter { it in occupied }
-        if (displaced.isNotEmpty()) detach(book, displaced, plan.archive.mapTo(mutableSetOf()) { old[it].url } + occupied)
+        if (displaced.isNotEmpty()) {
+            val fresh = listed.mapTo(hashSetOf()) { it.url }
+            val departed = displaced.filterTo(hashSetOf()) { it !in fresh && plan.ledger.uncontested(it) }
+            detach(book, displaced, plan.archive.mapTo(mutableSetOf()) { old[it].url } + occupied, departed)
+        }
     }
     val original = (baseline as ChapterRefreshPlan.Apply).found.associateBy { it.chapter.url }
     val found = plan.result.news.map { i -> original[listed[i].url] ?: FoundChapter(listed[i], false) }
@@ -81,13 +86,47 @@ internal fun SavedBook.withoutSlots(urls: Set<String>): SavedBook {
         resumeAdopted = resumeAdopted && !resume, portableProgress = portableProgress - urls)
 }
 
-internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<String> = urls) {
-    val key = book.key
+private fun Ledger.uncontested(url: String): Boolean =
+    urls[url]?.let { it.permanent == null && !it.doubted && !it.verifying } != false
+
+private fun Connection.retireClaims(key: NovelKey, urls: Set<String>) {
+    if (urls.isEmpty()) return
     rememberDisplaced(key, urls)
     for (url in urls) {
         execute("""UPDATE chapter_holds SET reason='DISPLACED' $SLOT AND kind IN ('edit','file','incoming')""", key.sourceId, key.url, url)
     }
+}
+
+private fun Chapter.claimLabel() = JSONArray().put(name).put(chapterNumber.toString()).toString()
+
+/** An absence is not a change of owner. Match the original account's entire source label on return. */
+internal fun Connection.returningChapters(key: NovelKey, chapters: List<Chapter>) {
+    val notes = query("""SELECT chapter_url,payload FROM chapter_holds $BOOK AND kind='departed'""",
+        key.sourceId, key.url) { it.getString(1) to it.getString(2) }.toMap()
+    if (notes.isEmpty()) return
+    val sql = JdbcSyncSql(this)
+    val ledger = sql.ledger(key)
+    val returning = chapters.filter { it.url in notes }
+    val (same, changed) = returning.partition { ledger.uncontested(it.url) && it.claimLabel() == notes[it.url] }
+    retireClaims(key, changed.mapTo(hashSetOf()) { it.url })
+    for (chapter in returning) execute("DELETE FROM chapter_holds $SLOT AND kind='departed'", key.sourceId, key.url, chapter.url)
+    if (same.isEmpty()) return
+    val before = query("SELECT coalesce(max(id),0) FROM sync_changes") { it.getLong(1) }.single()
+    DesktopLibraryMirror.takeSyncedReadState(sql, key, same.map { it.url })
+    execute("DELETE FROM sync_changes WHERE id>? AND kind IN ('chapter','resume')", before)
+}
+
+internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<String> = urls, departed: Set<String> = emptySet()) {
+    val key = book.key
+    retireClaims(key, urls - departed)
     val chapters = book.chapters.associateBy { it.url }
+    if (departed.isNotEmpty()) JdbcSyncSql(this).syncState()?.account?.let { account ->
+        for (url in departed) {
+            val chapter = chapters[url] ?: continue
+            execute("""INSERT OR REPLACE INTO chapter_holds(source_id,novel_url,chapter_url,kind,reason,provenance,account,payload)
+                VALUES(?,?,?,'departed','NO_OWNER',?,?,?)""", key.sourceId, key.url, url, url, account, chapter.claimLabel())
+        }
+    }
     for (url in urls) {
         val args = arrayOf<Any>(key.sourceId, key.url, url)
         if (url in archive) {
@@ -98,6 +137,7 @@ internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<
             val snapshot = JSONObject().put("chapter", metadata.getJSONArray("chapters").getJSONObject(0))
                 .put("position", metadata.opt("position")).put("progress", metadata.opt("portableProgress"))
                 .put("resume", metadata.opt("resumeChapterUrl")).put("resumeAt", book.resumeOpenedAt).put("lastRead", book.lastReadAt)
+            if (url in departed) snapshot.put("departed", true)
             for (table in savedTables) {
                 val rows = query("SELECT * FROM $table $SLOT", *args) { row ->
                     JSONObject().apply {
@@ -136,6 +176,7 @@ internal fun Connection.detach(book: SavedBook, urls: Set<String>, archive: Set<
             execute("DELETE FROM sync_absent_marks WHERE novel_id=? AND chapter_url=?", novel, url)
             execute("DELETE FROM sync_retractions WHERE novel_id=? AND chapter_url=?", novel, url)
         }
+        if (url in departed) continue
         execute("""INSERT INTO chapter_addresses(source_id,novel_url,chapter_url,owner,previous_owner) VALUES(?,?,?,?,?)
             ON CONFLICT DO UPDATE SET previous_owner=coalesce(owner,excluded.previous_owner),owner=excluded.owner""",
             *args, UUID.randomUUID().toString(), chapters[url]?.name)
@@ -148,7 +189,7 @@ data class RecoveryItem(val id: Long, val title: String, val url: String, val ha
 
 internal fun Connection.recoveryItems(key: NovelKey) =
     query("""SELECT id,coalesce(json_extract(snapshot,'$.chapter.name'),json_extract(payload,'$.title'),chapter_url),chapter_url,body_id,reason
-        FROM chapter_holds $BOOK AND kind NOT IN ('body','displaced') ORDER BY id""", key.sourceId, key.url) {
+        FROM chapter_holds $BOOK AND kind NOT IN ('body','displaced','departed') ORDER BY id""", key.sourceId, key.url) {
         RecoveryItem(it.getLong(1), it.getString(2), it.getString(3), it.getObject(4) != null, it.getString(5))
     }
 
@@ -157,7 +198,7 @@ internal fun Connection.removeRecovery(key: NovelKey, id: Long? = null) {
         // Deleting a held remote offer is local. Its next replay must not restore it.
         execute("""UPDATE chapter_holds SET kind='displaced',payload=NULL,provenance='dismissed:'||id
             $BOOK AND id=? AND kind='incoming'""", key.sourceId, key.url, id)
-        execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind NOT IN ('body','displaced')", key.sourceId, key.url, id)
+        execute("DELETE FROM chapter_holds $BOOK AND id=? AND kind NOT IN ('body','displaced','departed')", key.sourceId, key.url, id)
     } else execute("UPDATE chapter_holds SET body_id=NULL $BOOK", key.sourceId, key.url)
     execute("""DELETE FROM chapter_holds $BOOK AND kind='body' AND id NOT IN
         (SELECT body_id FROM chapter_holds WHERE body_id IS NOT NULL)""", key.sourceId, key.url)
