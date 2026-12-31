@@ -30,8 +30,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.nio.file.Path
 import java.util.Random
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -39,12 +43,12 @@ import java.util.concurrent.atomic.AtomicLong
  * fake sync service, each with its own clock. The same file is meant for every client of the shared Continue rule.
  */
 class ContinueSyncVectorsTest {
-    @get:Rule val temp = TemporaryFolder()
+    /** In memory where there is such a place: thousands of short-lived databases would mostly wait for the disk. */
+    @get:Rule val temp = TemporaryFolder(File("/dev/shm").takeIf { it.isDirectory && it.canWrite() })
 
-    private val opened = ArrayList<AutoCloseable>()
-    private var seed = 0L
+    private val opened = ConcurrentLinkedDeque<AutoCloseable>()
 
-    @After fun closeAll() = opened.asReversed().forEach { runCatching { it.close() } }
+    @After fun closeAll() = opened.descendingIterator().forEach { runCatching { it.close() } }
 
     private val vectors: JSONObject = JSONObject(
         checkNotNull(javaClass.getResourceAsStream("/continue-sync-vectors.json")) { "continue-sync-vectors.json is missing" }
@@ -60,6 +64,50 @@ class ContinueSyncVectorsTest {
     /** The same timelines with an imported TXT book: it syncs under the source of imported books, not the local one. */
     @Test fun everyVectorHoldsForAnImportedBook() = everyVectorHolds(imported = true)
 
+    /**
+     * The same timelines with an EPUB from a source, at its old chapter numbers until it moves to the lasting addresses. The
+     * move changes nothing of what Continue opens, whenever it comes: on one device beside an old one, and on both.
+     */
+    @Test fun everyVectorHoldsForASourceEpubWheneverItMoves() {
+        class Play(val vector: JSONObject, val phone: Int?, val desktop: Int?)
+        val all = vectors.getJSONArray("vectors")
+        val plays = (0 until all.length()).map(all::getJSONObject).filterNot { vector ->
+            // The links of a source EPUB are never shared or held, and every device that has the file has the same list.
+            vector.has("chapters") || vector.getJSONArray("steps").let { steps ->
+                (0 until steps.length()).any { steps.getJSONObject(it).getString("do") in setOf("share", "hold", "list") }
+            }
+        }.flatMap { vector ->
+            val steps = 0 until vector.getJSONArray("steps").length()
+            (listOf(BEFORE to BEFORE, null to null) + steps.flatMap { listOf(it to null, null to it, it to BEFORE, BEFORE to it, it to it) })
+                .map { (phone, desktop) -> Play(vector, phone, desktop) }
+        }
+        source
+        val tooEarly = AtomicLong()
+        val pool = Executors.newFixedThreadPool(4)
+        val failures = try {
+            pool.invokeAll(plays.map { play ->
+                Callable {
+                    val timeline = Timeline(play.vector, epub = source, moves = mapOf("phone" to play.phone, "desktop" to play.desktop))
+                    try {
+                        runCatching { timeline.run() }.exceptionOrNull()
+                            ?.let { "${play.vector.getString("name")}, phone moves at ${play.phone}, desktop at ${play.desktop}: ${it.message}" }
+                    } finally {
+                        timeline.close()
+                        if (timeline.tooEarly) tooEarly.incrementAndGet()
+                    }
+                }
+            }).mapNotNull { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertEquals("${failures.size} of ${plays.size} do not hold:\n" + failures.joinToString("\n"), 0, failures.size)
+        assertEquals("plays that end early", 5, tooEarly.get())
+    }
+
+    private val source by lazy {
+        NumberedBook(List(vectors.getJSONObject("book").getInt("chapters")) { BookPage("Chapter ${it + 1}") }, temp.newFile().toPath())
+    }
+
     private fun everyVectorHolds(imported: Boolean) {
         val failures = ArrayList<String>()
         val all = vectors.getJSONArray("vectors")
@@ -73,7 +121,10 @@ class ContinueSyncVectorsTest {
         assertEquals("Vectors that do not hold:\n" + failures.joinToString("\n"), emptyList<String>(), failures)
     }
 
-    private inner class Timeline(private val vector: JSONObject, imported: Boolean) {
+    /** [moves]: before which step each device gives the chapters of the [epub] their lasting addresses, or never. */
+    private inner class Timeline(
+        private val vector: JSONObject, imported: Boolean = false, private val epub: NumberedBook? = null, private val moves: Map<String, Int?> = emptyMap(),
+    ) {
         private val book = vectors.getJSONObject("book")
         private val key = if (imported) NovelKey(ANDROID_LOCAL_SOURCE_ID, IMPORTED) else NovelKey(LibraryRows.SOURCE, book.getString("url"))
         private val novelId = checkNotNull(DesktopLibraryMirror.syncNovelId(key))
@@ -85,10 +136,28 @@ class ContinueSyncVectorsTest {
         }
 
         /** The URL of chapter [n]: an imported TXT book's chapters are its numbers under its own URL. */
-        private fun url(n: Int) = if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) "${key.url}/$n" else "/c/$n"
+        private fun url(n: Int, moved: Boolean) = if (epub != null) if (moved) epub.addresses[n - 1] else "${key.url}/${n - 1}"
+            else if (key.sourceId == ANDROID_LOCAL_SOURCE_ID) "${key.url}/$n" else "/c/$n"
+        private fun chapterAt(url: String?): Int? = (1..book.getInt("chapters") + 8).firstOrNull { n ->
+            (epub == null || n <= epub.addresses.size) && (url == url(n, true) || url == url(n, false))
+        }
+        private val lasting = epub?.addresses.orEmpty().toSet()
+        private val lastingIds = lasting.mapTo(HashSet()) { SyncIds.chapterId(novelId, it) }
         private val now = AtomicLong(BASE)
         private val service = FakeSyncService { now.get() }
         private val devices = LinkedHashMap<String, Device>()
+
+        private var seed = vector.getString("name").hashCode().toLong()
+
+        /** A device claimed the account's place before it could know what the other one, at the lasting addresses, had said. */
+        var tooEarly = false
+            private set
+
+        fun close() = devices.values.forEach {
+            it.library.close()
+            opened -= it.library
+            it.dir.toFile().deleteRecursively()
+        }
 
         fun run() {
             for (name in listOf("desktop", "phone")) devices[name] = Device(name, temp.newFolder().toPath()).also { it.setUp() }
@@ -97,8 +166,10 @@ class ContinueSyncVectorsTest {
                 val step = steps.getJSONObject(i)
                 if (step.has("at")) now.set(BASE + step.getLong("at") * 1000)
                 try {
+                    for ((name, device) in devices) if (moves[name] == i) device.move()
                     step(step)
-                    // The triggers date notes by the real clock: none may be later than the timeline's.
+                    if (tooEarly) return
+                    // The triggers date notes by the real clock: none may lie outside the timeline.
                     for (device in devices.values) device.pinNotes()
                 } catch (failure: Throwable) {
                     throw AssertionError("step ${i + 1} ${step}: ${failure.message}", failure)
@@ -119,11 +190,20 @@ class ContinueSyncVectorsTest {
                 "sync", "signIn" -> {
                     val before = sentResumes()
                     device.sync()
+                    val sent = sentResumes() > before
+                    if (device.catchUp()) {
+                        // Its claim went in the very sync that first told it of a lasting address: it could not know better.
+                        if (sent && step.has("sendsResume") && !step.getBoolean("sendsResume")) return run { tooEarly = true }
+                        device.sync()
+                    }
                     if (step.has("sendsResume")) {
                         assertEquals("$name sends a Resume claim", step.getBoolean("sendsResume"), sentResumes() > before)
                     }
                 }
-                "fetch" -> device.fetch()
+                "fetch" -> {
+                    device.fetch()
+                    device.catchUp()
+                }
                 "collect" -> device.collect()
                 "reject" -> device.exec("UPDATE sync_outbox SET rejection = 'vector' WHERE kind = 'RESUME'")
                 "hold" -> if (step.optBoolean("releasable")) {
@@ -132,18 +212,18 @@ class ContinueSyncVectorsTest {
                     device.exec(
                         "INSERT INTO chapter_holds (source_id, novel_url, chapter_url, kind, reason, provenance, field, account, stamp, payload) " +
                             "VALUES (?, ?, ?, 'edit', 'link', 'vector', 'resume', (SELECT account FROM sync_state WHERE id = 1), ?, ?)",
-                        key.sourceId, key.url, url(n), encodeHlc(Hlc(BASE + step.getLong("since") * 1000, 0, "desktop-device")),
+                        key.sourceId, key.url, url(n, false), encodeHlc(Hlc(BASE + step.getLong("since") * 1000, 0, "desktop-device")),
                         JSONObject().put("title", "Chapter $n").put("number", n.toDouble()).put("known", false).toString(),
                     )
                 } else device.exec(
                     "INSERT INTO chapter_holds (source_id, novel_url, chapter_url, kind, reason, provenance, field) " +
                         "VALUES (?, ?, ?, 'edit', 'link', 'vector', 'resume')",
-                    key.sourceId, key.url, url(step.getInt("chapter")),
+                    key.sourceId, key.url, url(step.getInt("chapter"), false),
                 )
                 "verified" -> device.exec("UPDATE chapter_holds SET reason = 'VERIFY' WHERE kind = 'edit' AND field = 'resume'")
                 "share" -> device.exec(
                     "INSERT OR REPLACE INTO chapter_addresses (source_id, novel_url, chapter_url, permanent) VALUES (?, ?, ?, 'SHARED')",
-                    key.sourceId, key.url, url(step.getInt("chapter")),
+                    key.sourceId, key.url, url(step.getInt("chapter"), false),
                 )
                 "signOut" -> device.signOut()
                 "remove" -> device.library.favorite(key, false)
@@ -157,19 +237,21 @@ class ContinueSyncVectorsTest {
         private fun expect(step: JSONObject) {
             if (step.has("account")) {
                 val place = service.record(RecordRef(RecordKind.RESUME, novelId)) as? SyncRecord.Resume
-                assertEquals("the account's place", chapterId(step.getInt("account")), place?.chapterId)
+                assertEquals("the account's place", step.getInt("account"), (1..chapters("phone") + 8).firstOrNull { n ->
+                    (epub == null || n <= epub.addresses.size) && listOf(true, false).any { SyncIds.chapterId(novelId, url(n, it)) == place?.chapterId }
+                })
             }
             step.optJSONObject("continue")?.let { all ->
                 for (name in all.keys()) {
-                    assertEquals("Continue on $name", url(all.getInt(name)), devices.getValue(name).library.book(key)!!.continueChapter()?.url)
+                    val device = devices.getValue(name)
+                    assertEquals("Continue on $name", all.getInt(name), chapterAt(device.library.book(key)!!.continueChapter()?.url))
                 }
             }
             step.optJSONObject("history")?.let { all ->
                 for (name in all.keys()) {
+                    val device = devices.getValue(name)
                     assertEquals(
-                        "History on $name",
-                        all.getJSONArray(name).ints().map(::url),
-                        devices.getValue(name).library.openedHistory().map { it.chapter.key.url },
+                        "History on $name", all.getJSONArray(name).ints(), device.library.openedHistory().map { chapterAt(it.chapter.key.url) },
                     )
                 }
             }
@@ -179,8 +261,6 @@ class ContinueSyncVectorsTest {
         }
 
         private fun sentResumes() = service.pushed.count { it is SyncEdit.PutResume }
-
-        private fun chapterId(n: Int) = SyncIds.chapterId(novelId, url(n))
 
         private fun chapters(name: String): Int = vector.optJSONObject("chapters")?.optInt(name, 0)?.takeIf { it > 0 } ?: book.getInt("chapters")
 
@@ -194,6 +274,23 @@ class ContinueSyncVectorsTest {
             private val store = SqlSyncStore(db, mirror)
             private var engine = engine()
             private var installed = restarted
+            val moved get() = epub != null && library.hasLastingChapters(key)
+
+            fun url(n: Int) = url(n, moved)
+
+            /**
+             * What the other device says at a lasting address means nothing at the old numbers. A device that has heard of
+             * it moves then, however late, and has to end where one ends that understood it at once.
+             */
+            fun catchUp(): Boolean {
+                val behind = epub != null && !moved && service.live().values.any {
+                    it is SyncRecord.ChapterState && it.chapterUrl in lasting || it is SyncRecord.Resume && it.chapterId in lastingIds
+                }
+                if (behind) move()
+                return behind
+            }
+
+            fun move() = check(moved || library.moveSourceBook(key)) { "$name could not move" }
 
             private fun engine() = SyncEngine("owner", syncDevice("1.0"), store, service.remote, clock = clock, random = Random(++seed))
 
@@ -201,7 +298,13 @@ class ContinueSyncVectorsTest {
 
             fun setUp() {
                 library.setHistoryRecording(true)
-                list(chapters(name))
+                if (epub == null) list(chapters(name)) else {
+                    val (novel, chapters) = parseSourceEpub(epub.path, key.url, "Vectors")
+                    library.rememberSourceBook(key, novel.copy(url = key.url))
+                    library.storeSourceEpub(key, novel, chapters, 1L, epub.path, epub.hash)
+                    exec("DELETE FROM epub_moves")
+                    if (moves[name] == BEFORE) move()
+                }
                 // A device in `outside` has the book stored, but not in its library.
                 if (name !in outside) library.favorite(key, true)
                 sync()
@@ -235,7 +338,7 @@ class ContinueSyncVectorsTest {
                 else exec("UPDATE sync_changes SET at = ? WHERE kind = 'resume' AND chapter_url = ?", at, chapter.url)
             }
 
-            fun pinNotes() = exec("UPDATE sync_changes SET at = ? WHERE at > ?", at(), at())
+            fun pinNotes() = exec("UPDATE sync_changes SET at = ? WHERE at > ? OR at < ?", at(), at(), BASE)
 
             fun read(chapters: List<Int>) = library.markChapters(chapters.map { ChapterKey(key, url(it)) }, read = true, now = at())
 
@@ -287,6 +390,9 @@ class ContinueSyncVectorsTest {
     private companion object {
         /** 2026-12-31 20:53:00 UTC: the times in the file are seconds after it. */
         const val BASE = 1_798_750_380_000L
+
+        /** Moved before the first step. */
+        const val BEFORE = -1
 
         /** The imported TXT book the timelines run with a second time. */
         const val IMPORTED = "txt:sha256:7d3b1d5c8e2f40a6b9c1e4f7a0d3b6c9e2f5a8b1c4d7e0f3a6b9c2d5e8f1a4b7"

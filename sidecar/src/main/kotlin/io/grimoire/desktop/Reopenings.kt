@@ -143,6 +143,10 @@ internal object OutsideLibrary {
         if (firstTime) sql.execute("INSERT OR IGNORE INTO settings (name, value) VALUES (?, '0')", listOf(name(key)))
     }
 
+    /** Whether openings of the book at [key] made outside the library still wait to be weighed. */
+    fun has(sql: SyncSql, key: NovelKey): Boolean =
+        sql.query("SELECT 1 FROM settings WHERE name = ?", listOf(name(key))) { true }.isNotEmpty()
+
     /** Each book with openings made outside the library, with the time after which they were. */
     fun all(sql: SyncSql): List<Pair<NovelKey, Long>> = sql.query(
         "SELECT substr(name, ${PREFIX.length + 1}), value FROM settings WHERE substr(name, 1, ${PREFIX.length}) = '$PREFIX'",

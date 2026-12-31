@@ -30,8 +30,10 @@ internal class SourceChapters(private val sql: SyncSql) {
         fun with(later: Decision) = Decision(Hlc.newest(mark, later.mark), Hlc.newest(place, later.place), url)
 
         companion object {
+            /** The start of a chapter is a place only where the record also says "unread": then the reader went back there. */
             fun of(record: SyncRecord.ChapterState) = Decision(
-                record.hlc.takeIf { record.isMarked }, record.hlc.takeIf { (record.progress?.fraction ?: 0.0) > 0.0 }, record.chapterUrl,
+                record.hlc.takeIf { record.isMarked },
+                record.hlc.takeIf { record.progress?.let { it.fraction > 0.0 || record.isMarked && !record.read } == true }, record.chapterUrl,
             )
         }
     }

@@ -649,7 +649,7 @@ class SyncSchemaMigrationTest {
         }
         // The database the released 0.1.0-alpha.32 wrote.
         val added = listOf("epub_numbers", "epub_moves", "numbered_marks", "sync_devices")
-        val triggers = listOf("numbered_mark_read", "numbered_mark_place", "numbered_mark_begun", "numbered_mark_asked")
+        val triggers = listOf("numbered_mark_read", "numbered_mark_place", "numbered_mark_begun", "numbered_mark_asked", "numbered_mark_passed")
         DriverManager.getConnection("jdbc:sqlite:${dir.resolve("library.sqlite")}").use { db ->
             triggers.forEach { db.execute("DROP TRIGGER $it") }
             added.forEach { db.execute("DROP TABLE $it") }

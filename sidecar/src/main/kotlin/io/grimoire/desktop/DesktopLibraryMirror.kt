@@ -491,7 +491,6 @@ class DesktopLibraryMirror(
             // Last, after the rule above weighed what waits: Continue follows the account where nothing of this computer's does.
             pass.followAccount(pulledResumes + numbered)
             pulledResumes.clear()
-            for (novelId in numbered) pass.passOn(novelId)
         }
     }
 
@@ -524,6 +523,10 @@ class DesktopLibraryMirror(
     private class Note(val kind: String, val novel: NovelKey?, val chapter: ChapterKey?, val category: Long?) {
         val fields = HashSet<String>()
         var at = 0L
+
+        /** When the reader last marked the chapter, and was last at a place in it, as far as these notes say. */
+        var markedAt: Long? = null
+        var placedAt: Long? = null
 
         /** The address of the chapter opened last, of a [RESUME] note that names one. */
         var opened: String? = null
@@ -569,6 +572,8 @@ class DesktopLibraryMirror(
                 note.openedId = maxOf(note.openedId, row.long(7)!!)
             }
             note.at = maxOf(note.at, row.long(2)!!)
+            if (field == READ || field == ASKED) note.markedAt = maxOf(note.markedAt ?: 0L, row.long(2)!!)
+            if (field == PROGRESS) note.placedAt = maxOf(note.placedAt ?: 0L, row.long(2)!!)
             notes[key] = note
         }
         return notes.values
@@ -734,7 +739,16 @@ class DesktopLibraryMirror(
         private suspend fun readNumbers(key: NovelKey, novelId: String) {
             val device = sync.state()?.deviceId ?: return
             val list = chapterList(key)
-            val latest = numberedRecords(sql, key, novelId, sources).filterKeys { it in list }
+            // Where only the app that made it could say which chapter it is, the account is asked.
+            records.resume(novelId)?.let { sources.certain(key, it) }
+            val numbered = numberedRecords(sql, key, novelId, sources).filterKeys { it in list }
+            // A device that moved earlier can have said something later at the lasting address.
+            val here = records.chapterStatesByIds(numbered.keys.map { SyncIds.chapterId(novelId, it) })
+            takeLater(key, novelId, device, numbered.mapValues { (url, all) -> all + listOfNotNull(here[SyncIds.chapterId(novelId, url)]) })
+        }
+
+        /** Of the [latest] records of each chapter, the last mark and the last place, where they are later than what is known here. */
+        private suspend fun takeLater(key: NovelKey, novelId: String, device: String, latest: Map<String, List<SyncRecord.ChapterState>>) {
             if (latest.isEmpty()) return
             val known = SourceEdition.decisions(sql, key, novelId, latest.keys.toList(), sources) { _, _, _ -> false }
             for ((url, all) in latest) {
@@ -765,26 +779,6 @@ class DesktopLibraryMirror(
                 val decision = before?.with(said) ?: said
                 sayAll(novelId, chapterRow(chapter), (decision.mark ?: decision.place)!!.after(device), decision, replaces = false)
             }
-        }
-
-        /**
-         * The account's place in the book, when it names a chapter by an old number without any doubt, goes to the chapter's
-         * lasting address, as of its own time: a device that has the new list only can follow it then. Nothing goes while an
-         * opening of this computer has its say.
-         */
-        suspend fun passOn(novelId: String) {
-            val key = libraryRow(novelId) ?: return
-            val place = records.resume(novelId) ?: return
-            val url = sources.certain(key, place) ?: return
-            val label = chapterList(key)[url] ?: return
-            if (hasUnsentOpening(sql, key, novelId, exchange(sql, key))) return
-            val stamp = place.hlc.after(sync.state()?.deviceId ?: return)
-            sql.execute("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", listOf(PASSED_ON + novelId, encodeHlc(stamp)))
-            sync.queueAt(
-                SyncEdit.PutResume(novelId, SyncIds.chapterId(novelId, url), chapterTitle = label.title, chapterNumber = label.number),
-                stamp, sql.deviceTime(place.hlc.wallMillis),
-            )
-            queued++
         }
 
         /** Whether a record or an unsent edit with this [title] and stamp, at the address [url], is about another chapter. */
@@ -821,9 +815,15 @@ class DesktopLibraryMirror(
                 if (page.size < 200) break
                 after = page.last().position
             }
+            val moved = HashMap<Pair<String, NovelKey>, MutableMap<String, List<SyncRecord.ChapterState>>>()
             for ((novelId, url) in seen) {
                 val key = libraryRow(novelId) ?: continue
                 if (!sources.has(key, url) || url !in chapterList(key)) continue
+                // What waits is as old as before the move. A device that moved earlier can have said something later there.
+                if (hasLastingAddress(url)) {
+                    records.chapterState(SyncIds.chapterId(novelId, url))?.let { moved.getOrPut(novelId to key, ::HashMap)[url] = listOf(it) }
+                    continue
+                }
                 val id = SyncIds.chapterId(novelId, url)
                 val other = records.chapterState(id)?.takeIf { isOfAnother(key, url, it.chapterTitle, it.hlc) } ?: continue
                 val mine = records.queuedChapters(novelId, setOf(url)).filter { (edit, hlc) -> !isOfAnother(key, url, edit.chapterTitle, hlc) }
@@ -834,6 +834,7 @@ class DesktopLibraryMirror(
                 sayAll(novelId, chapterRow(ChapterKey(key, url)), checkNotNull(Hlc.newest(mine.maxOf { it.second }, other.hlc)).after(device),
                     decision = null, replaces = true)
             }
+            for ((book, latest) in moved) takeLater(book.second, book.first, sync.state()?.deviceId ?: return, latest)
         }
 
         /**
@@ -884,7 +885,7 @@ class DesktopLibraryMirror(
                 sync.queueAt(edit, stamp, clock.wallMillis())
                 val device = sync.state()?.deviceId
                 // Where the reader was later than they marked it, that place goes as of then.
-                if (place != null && device != null && place > stamp && fraction > 0.0) {
+                if (place != null && device != null && place > stamp) {
                     sync.queueAt(edit.copy(read = null, firstReadAt = null), place.after(device), clock.wallMillis())
                 }
             } else queue(edit, clock.wallMillis())
@@ -898,7 +899,7 @@ class DesktopLibraryMirror(
         ) { true }.isNotEmpty()
 
         suspend fun take(note: Note) = when {
-            note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at)
+            note.chapter != null -> chapterChanged(note.chapter, note.fields, note.at, note.markedAt, note.placedAt)
             note.kind == RESUME && note.novel != null -> resumed(note.novel, note.opened, note.at, note.openedId, note.openedElsewhere, signIn = SignIns.has(sql, note.novel.sourceId, note.novel.url))
             note.novel != null -> novelChanged(note.novel, note.fields, note.at)
             note.category != null -> categoryChanged(note.category, note.at)
@@ -1204,6 +1205,8 @@ class DesktopLibraryMirror(
             // snapshots of the old library, unlike independent values at first sign-in.
             val returning = returning(sql, key)
             val entering = !returning && (MEMBERSHIP in fields || ENTERED in fields)
+            // What the account has of it under old numbers was no reading of a book in the library until now.
+            if ((MEMBERSHIP in fields || ENTERED in fields) && sources.hasMoved(key)) numbersToRead(sql, key)
             // The user set it here: it changed, or the novel comes in with a value of its own.
             fun mine(field: String, unset: Boolean) = field in asked || (entering && !unset)
             var edit = nothing
@@ -1381,9 +1384,13 @@ class DesktopLibraryMirror(
             return id
         }
 
-        suspend fun chapterChanged(key: ChapterKey, fields: Set<String>, at: Long) {
+        suspend fun chapterChanged(key: ChapterKey, fields: Set<String>, at: Long, markedAt: Long? = null, placedAt: Long? = null) {
             if (!synced(key.novel)) return
             if (novelRow(key.novel)?.inLibrary != true || key.url !in chapterList(key.novel)) return
+            // What the reader did since the chapter came to its address is later than what it came with.
+            if (NEW in fields && (markedAt != null || placedAt != null) && sources.decision(key.novel, key.url) != null) {
+                sources.decided(key.novel, key.url, SourceChapters.Decision(markedAt?.let { stampOf(it) }, placedAt?.let { stampOf(it) }, key.url))
+            }
             chapterChanged(syncNovelId(key.novel)!!, chapterRow(key), fields, at)
         }
 
@@ -1775,7 +1782,7 @@ class DesktopLibraryMirror(
          * changes. With [repairing], the one-time repair, only what an earlier version left behind is followed.
          * True when the account's chapter is not listed here yet: the book waits for a later pull.
          */
-        private suspend fun followAccount(key: NovelKey, deviceId: String, account: String, repairing: Boolean = false): Boolean {
+        suspend fun followAccount(key: NovelKey, deviceId: String, account: String, repairing: Boolean = false): Boolean {
             if (!synced(key) || novelRow(key)?.inLibrary != true) return false
             val novelId = syncNovelId(key) ?: return false
             val guard = exchange(sql, key)
@@ -1875,11 +1882,7 @@ class DesktopLibraryMirror(
                 val waitingIndex = conflict.waitingOrder
                 val arrivingIndex = conflict.arrivingOrder
                 val syncedWaitingChapter = records.chapterState(edit.chapterId)?.takeIf(exchange(sql, key)::accepts)
-                val passedOn = sql.query("SELECT value FROM settings WHERE name = ?", listOf(PASSED_ON + edit.novelId)) { it.text(0) }.firstOrNull()
-                // No reader here opened what is only passed on: whatever came to the account since stands.
-                val decision = if (passedOn == encodeHlc(entry.hlc) && arriving != null && arriving.hlc > entry.hlc) ResumeDecision.TAKE_ARRIVING
-                    else ResumeRule.resolve(conflict)
-                when (decision) {
+                when (ResumeRule.resolve(conflict)) {
                     ResumeDecision.NEWEST_WINS -> Unit
                     ResumeDecision.TAKE_ARRIVING -> {
                         sync.dequeue(group.map { it.position })
@@ -2393,6 +2396,23 @@ class DesktopLibraryMirror(
             sql.execute("DELETE FROM sync_changes WHERE id > ? AND kind = '$CHAPTER'", listOf(before))
             for (url in taken) noteNew(sql, key, url)
             takeSyncedResume(sql, key, listed, ChapterExchange(sql, key))
+            followAtOnce(sql, key)
+        }
+
+        /** The book has moved, and what the account's place in it means is known now: Continue does not wait for the next sync. */
+        private fun followAtOnce(sql: SyncSql, key: NovelKey) {
+            val mirror = DesktopLibraryMirror()
+            val database = object : SyncSqlDatabase {
+                override suspend fun <T> transaction(block: suspend (SyncSql) -> T): T = block(sql)
+            }
+            runBlocking {
+                SqlSyncStore(database).transaction {
+                    // An opening made outside the library, or while signed out, has its say first, at the next pull.
+                    if (!mirror.settled(this) || OutsideLibrary.has(sql, key) || SignIns.has(sql, key.sourceId, key.url)) return@transaction
+                    val state = state() ?: return@transaction
+                    mirror.Pass(sql, this, emptySet()).followAccount(key, state.deviceId, state.account)
+                }
+            }
         }
 
         internal fun rememberRemoval(sql: SyncSql, key: NovelKey) {
@@ -2494,9 +2514,6 @@ class DesktopLibraryMirror(
 
         /** Of a novel: the account may hold something under the numbers that earlier versions gave its chapters. */
         private const val NUMBERS = "numbers"
-
-        /** Of `settings`: the stamp of an account's place that this computer only passes on from an old number ([Pass.passOn]). */
-        private const val PASSED_ON = "continue_passed_on:"
 
         /** The book `b` has a chapter in this computer's history. */
         private const val HAS_HISTORY =
@@ -3058,7 +3075,7 @@ class DesktopLibraryMirror(
             val openedSince = sql.query(
                 "SELECT 1 FROM sync_changes WHERE kind = '$RESUME' AND field = '$OPENED' AND source_id = ? AND novel_url = ? LIMIT 1", book,
             ) { true }.isNotEmpty()
-            // Where the account resumes a book with lasting addresses is read by the lists of its old numbers ([Pass.passOn]).
+            // Where the account resumes a book with lasting addresses is read by the lists of its old numbers ([SourceChapters.here]).
             if (openedSince || savedNumbers(sql, key) != null) return
             val held = SyncRecords(sql).resume(novelId)?.takeIf(origin::accepts)
             // What waits in the queue comes after what the service has. Its text names the chapter by id.

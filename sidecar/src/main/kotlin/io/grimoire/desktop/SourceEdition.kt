@@ -1,6 +1,7 @@
 package io.grimoire.desktop
 
 import io.grimoire.api.model.novel.Chapter
+import io.grimoire.desktop.SourceChapters.Companion.isMarked
 import io.grimoire.reading.ChapterKey
 import io.grimoire.reading.NovelKey
 import io.grimoire.reading.StoredChapterContent
@@ -20,6 +21,7 @@ import io.grimoire.reading.sync.syncState
 import org.json.JSONObject
 import java.io.File
 import java.sql.Connection
+import kotlin.math.abs
 
 /** Where the chapters of a source EPUB are in its file: their [addresses] in their order, and what the old [numbers] mean. */
 internal class SourceAddresses(val addresses: List<String>, val numbers: EpubNumbers) {
@@ -301,6 +303,8 @@ internal class SourceEdition private constructor(
         /**
          * When the reader last did something to the chapters at [urls], before they get other addresses: as sync holds
          * it, as it waits to be sent, and as it is noted here. One nobody touched is left out. By old address.
+         * What sync holds counts only where the book here says it too: it can be later than what waits here, or of a book
+         * that was not in the library, and is weighed after the move then.
          */
         internal fun decisions(
             sql: SyncSql, key: NovelKey, novelId: String, urls: List<String>,
@@ -321,17 +325,36 @@ internal class SourceEdition private constructor(
                     val noted = SourceChapters.Decision(at.takeUnless { place }, at.takeIf { place }, "")
                     here[url] = here[url]?.with(noted) ?: noted
                 }
+            // A chapter read in incognito is unread to sync.
+            val read = sql.query(
+                "SELECT r.chapter_url FROM reading_states r WHERE r.source_id = ? AND r.novel_url = ? AND json_extract(r.state, '$.value.status') = 'READ' AND NOT EXISTS " +
+                    "(SELECT 1 FROM incognito_read_marks m WHERE m.source_id = r.source_id AND m.novel_url = r.novel_url AND m.chapter_url = r.chapter_url)",
+                listOf(key.sourceId, key.url),
+            ) { it.text(0)!! }.toHashSet()
+            val places = sql.query("SELECT chapter_url, fraction FROM chapter_progress WHERE source_id = ? AND novel_url = ?", listOf(key.sourceId, key.url)) {
+                it.text(0)!! to (it.double(1) ?: 0.0)
+            }.toMap()
             return urls.mapNotNull { url ->
                 val before = sources.decision(key, url)
                 val own = records.chapterState(SyncIds.chapterId(novelId, url))?.takeUnless { ofAnother(url, it.chapterTitle, it.hlc) }
                 // Not sent from there yet: other devices still know it by the address before that.
                 var known = SourceChapters.Decision(before?.mark, before?.place, if (own != null || before == null) url else before.url)
-                own?.let { known = known.with(SourceChapters.Decision.of(it)) }
                 here[url]?.let { known = known.with(it) }
                 for ((edit, hlc) in waiting[url].orEmpty()) if (!ofAnother(url, edit.chapterTitle, hlc)) {
                     // One that says all there is to say has "unread" in it also for a chapter nobody read.
-                    val marked = edit.read != null && (edit.read!!.read || edit.firstReadAt != null || edit.progress == null)
+                    val marked = edit.read != null && (edit.read!!.read || edit.firstReadAt != null || edit.progress == null || own?.isMarked == true)
                     known = known.with(SourceChapters.Decision(hlc.takeIf { marked }, hlc.takeIf { edit.progress != null }, url))
+                }
+                own?.let { record ->
+                    val held = SourceChapters.Decision.of(record)
+                    val sameMark = record.read == (url in read)
+                    val samePlace = abs((record.progress?.fraction ?: 0.0) - (places[url] ?: 0.0)) < 1e-6
+                    if ((held.mark == null || sameMark) && (held.place == null || samePlace)) known = known.with(held)
+                    // It says something else. What is here is later in one of the two, or this computer has yet to follow it.
+                    else known = known.with(SourceChapters.Decision(
+                        held.mark.takeIf { sameMark && known.place?.let { record.hlc < it } == true },
+                        held.place.takeIf { samePlace && known.mark?.let { record.hlc < it } == true }, url,
+                    ))
                 }
                 if (known.mark == null && known.place == null) null else url to known
             }.toMap()

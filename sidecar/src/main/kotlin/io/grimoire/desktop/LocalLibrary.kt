@@ -283,11 +283,7 @@ class LocalLibrary internal constructor(directory: Path, leaseWait: Long = 0, ch
         val waiting = states.mapNotNull { (url, _) -> url.takeIf { waitsBeside(key.url, it) } }
         val beside = if (waiting.isEmpty()) emptySet() else waiting - stored.chapters.mapTo(HashSet()) { it.url }
         val marks = db.incognitoReadMarks(key)
-        val read = states.filter { it.second?.status == ReadStatus.READ && it.first !in beside }.mapTo(LinkedHashSet()) { it.first }
-        // Pages the reader was only past ([PASSED]) are no more, when the book was begun again on another device.
-        val onlyPassed = read.isNotEmpty() && marks.keys.containsAll(read) &&
-            numberedMarks(JdbcSyncSql(db), key).let { said -> read.all { said[it] == PASSED } }
-        val readChapters: Set<String> = if (onlyPassed) emptySet() else read
+        val readChapters = states.filter { it.second?.status == ReadStatus.READ && it.first !in beside }.mapTo(LinkedHashSet()) { it.first }
         val firstReadAt = states.filter { it.first !in beside }.mapNotNull { (url, state) -> state?.firstReadAt?.let { url to it } }.toMap()
         return stored.let {
             val sql = JdbcSyncSql(db)

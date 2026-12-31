@@ -52,7 +52,18 @@ internal val NUMBERED_MARK_TRIGGERS = listOf(
 ).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK; END" } + listOf(
     "place AFTER UPDATE OF fraction ON chapter_progress WHEN OLD.fraction != NEW.fraction",
     "begun AFTER INSERT ON chapter_progress",
-).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK$KEEP_PASSED; END" }
+).map { "CREATE TRIGGER IF NOT EXISTS numbered_mark_$it BEGIN $END_MARK$KEEP_PASSED; END" } +
+    // Pages that count as read only because the reader was past them: not once nothing else of the book is read. Nobody hears of it.
+    ("CREATE TRIGGER IF NOT EXISTS numbered_mark_passed AFTER UPDATE OF state ON reading_states WHEN ${isRead("OLD")} AND NOT ${isRead("NEW")} " +
+        "AND EXISTS (SELECT 1 FROM numbered_marks WHERE $OF_NOVEL AND app = '$PASSED') AND NOT EXISTS (SELECT 1 FROM reading_states r WHERE $OF_NOVEL " +
+        "AND ${isRead("r")} AND chapter_url NOT LIKE 'absent:%' AND chapter_url NOT IN (SELECT chapter_url FROM numbered_marks WHERE $OF_NOVEL AND app = '$PASSED')) " +
+        "BEGIN DELETE FROM reading_states WHERE $OF_NOVEL AND chapter_url IN (SELECT m.chapter_url FROM numbered_marks n JOIN incognito_read_marks m " +
+        "USING (source_id, novel_url, chapter_url) WHERE n.source_id = NEW.source_id AND n.novel_url = NEW.novel_url AND n.app = '$PASSED'); " +
+        "DELETE FROM numbered_marks WHERE $OF_NOVEL AND app = '$PASSED'; END")
+
+private const val OF_NOVEL = "source_id = NEW.source_id AND novel_url = NEW.novel_url"
+
+private fun isRead(row: String) = "(CASE WHEN json_valid($row.state) THEN json_extract($row.state, '$.value.status') END IS 'READ')"
 
 private fun SyncSql.has(table: String) =
     query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", listOf(table)) { true }.isNotEmpty()

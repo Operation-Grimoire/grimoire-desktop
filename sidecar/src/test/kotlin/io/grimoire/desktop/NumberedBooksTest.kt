@@ -100,6 +100,8 @@ class NumberedBooksTest {
             else library.storeSourceEpub(key, book.now.novel, book.now.chapters, now, book.path, book.hash, null, if (computer) book.now.addresses else book.ofPhone)
             assertTrue(moved)
         }
+        /** Pulls, and sends nothing. */
+        fun fetch() { advance(); runBlocking { checkNotNull(engine.fetch()) } }
         fun sync() { advance(); assertEquals(0, runBlocking { engine.sync() }.rejected) }
         fun signOut() = runBlocking { database.transaction { LibraryAccount(it).leave() } }
         fun signIn() {
@@ -574,6 +576,117 @@ class NumberedBooksTest {
             if (otherIsComputer) assertEquals("Before the next sync", 0, computer.continues())
             settle(computer, other)
             assertEquals("computer $otherIsComputer", 0, computer.continues())
+        }
+    }
+
+    /**
+     * This device read something under an old number and has not sent it when the book moves. Another one took it back since.
+     * It ends as it does for a book that does not move, and the older mark is not sent from the new address.
+     */
+    @Test fun aLaterUnreadOfAnotherDeviceStandsOverWhatWaitsThroughTheMove() {
+        val failures = ArrayList<String>()
+        for (otherIsComputer in listOf(true, false)) for (what in listOf("mark", "place", "both")) for (heard in listOf(false, true)) for (known in listOf(false, true)) for (otherMoved in listOf(false, true)) {
+            fun run(moves: Boolean): String {
+                restart()
+                val computer = Device(PERSUASION, computer = true)
+                val other = Device(PERSUASION, computer = otherIsComputer || !moves)
+                settle(computer, other); computer.knows(other); other.knows(computer)
+                if (known) { other.mark(6); other.place(6, .3); settle(other, computer); computer.mark(6, read = false) }
+                if (otherMoved && moves) other.move()
+                if (what != "mark") computer.place(6, .5)
+                if (what != "place") computer.mark(6)
+                if (!known) other.mark(6)
+                other.mark(6, read = false)
+                if (known) other.place(6, 0.0)
+                other.sync(); other.sync()
+                if (heard) computer.fetch()
+                if (moves) computer.move()
+                val sent = service.pushed.size
+                settle(computer, other)
+                if (moves) { if (!other.moved) other.move(); settle(other, computer) }
+                val again = moves && service.pushed.drop(sent).any { edit -> edit is SyncEdit.PutChapterState && edit.read?.read == true }
+                return "read ${computer.read()} ${other.read()} places ${computer.placeOf(6)} ${other.placeOf(6)} again $again"
+                    .also { listOf(computer, other).forEach { it.library.close(); open -= it.library } }
+            }
+            val expected = run(moves = false)
+            val case = "computer $otherIsComputer, $what, heard $heard, known $known, other moved $otherMoved"
+            assertTrue("$case: $expected", expected.startsWith("read [] []") && (!known && what != "mark" || "places 0.0 0.0" in expected))
+            run(moves = true).let { if (it != expected) failures += "$case: $it, not moved: $expected" }
+        }
+        assertEquals("${failures.size}\n" + failures.joinToString("\n"), 0, failures.size)
+    }
+
+    /** "Unread, at the start of the chapter" says where the reader is too: an older place does not come back. */
+    @Test fun theStartOfAChapterThatIsUnreadIsAPlace() {
+        for (otherIsComputer in listOf(true, false)) for (otherMoved in listOf(false, true)) for (heard in listOf(false, true)) for (sent in listOf(false, true)) {
+            restart()
+            val what = "computer $otherIsComputer, other moved $otherMoved, heard $heard, sent $sent"
+            val computer = Device(PERSUASION, computer = true)
+            val other = Device(PERSUASION, computer = otherIsComputer)
+            settle(computer, other); computer.knows(other); other.knows(computer)
+            if (otherMoved) other.move()
+            other.mark(6); other.place(6, .3)
+            if (sent) other.sync()
+            computer.place(6, .5)
+            if (sent) computer.sync()
+            other.mark(6, read = false); other.place(6, 0.0); other.sync(); other.sync()
+            if (heard) computer.fetch()
+            computer.move(); settle(computer, other)
+            if (!other.moved) { other.move(); settle(other, computer) }
+            assertEquals(what, listOf(0.0, 0.0), listOf(computer.placeOf(6), other.placeOf(6)))
+            assertEquals(what, listOf(emptySet<Int>(), emptySet()), listOf(computer.read(), other.read()))
+        }
+    }
+
+    /** A record without a place says nothing of where the reader is, and takes no place away. */
+    @Test fun aRecordWithoutAPlaceTakesNoneAway() {
+        for (otherIsComputer in listOf(true, false)) for (otherMoved in listOf(false, true)) for (heard in listOf(false, true)) for (unread in listOf(false, true)) for (sent in listOf(false, true)) {
+            restart()
+            val what = "computer $otherIsComputer, other moved $otherMoved, heard $heard, unread $unread, sent $sent"
+            val computer = Device(PERSUASION, computer = true)
+            val other = Device(PERSUASION, computer = otherIsComputer)
+            settle(computer, other); computer.knows(other); other.knows(computer)
+            if (otherMoved) other.move()
+            computer.place(6, .5)
+            if (sent) computer.sync()
+            other.mark(6)
+            if (unread) other.mark(6, read = false)
+            service.pushed.clear(); other.sync()
+            // One that has moved passes on the place it knows of.
+            if (!sent || !otherMoved) assertEquals("$what: it says nothing of a place", emptyList<Any>(), service.pushed.filterIsInstance<SyncEdit.PutChapterState>().mapNotNull { it.progress })
+            if (heard) computer.fetch()
+            computer.move(); settle(computer, other)
+            if (!other.moved) { other.move(); settle(other, computer) }
+            assertEquals(what, if (unread) emptySet<Int>() else setOf(6), computer.read())
+            assertEquals(what, listOf(.5, .5), listOf(computer.placeOf(6), other.placeOf(6)))
+        }
+    }
+
+    /** Pages that count as read only because the reader was past them say nothing once nothing else is read. */
+    @Test fun pagesThatWereOnlyPassedMakeNoBookBegun() {
+        for (byHand in listOf(false, true)) for (otherIsComputer in listOf(false, true)) {
+            restart()
+            val what = "by hand $byHand, computer $otherIsComputer"
+            val computer = Device(PERSUASION, computer = true)
+            val other = Device(PERSUASION, computer = otherIsComputer)
+            settle(computer, other); computer.knows(other); other.knows(computer)
+            computer.mark(0); computer.mark(2); computer.begin(3); settle(computer, other)
+            computer.move(); other.move(); settle(computer, other)
+            assertEquals(what, setOf(1), computer.passed())
+            val reader = if (byHand) computer else other
+            reader.mark(0, read = false)
+            settle(other, computer)
+            assertEquals("$what: something else is read still", setOf(1), computer.passed())
+            reader.mark(2, read = false)
+            settle(other, computer)
+            assertEquals(what, emptySet<Int>(), computer.passed())
+            assertEquals(what, emptySet<String>(), computer.library.book(computer.key)!!.run { readChapters + incognitoMarks.keys })
+            assertEquals(what, 0, computer.continues())
+            assertEquals("$what: nobody else hears of it", emptyList<SyncEdit>(), service.pushed.filter { it is SyncEdit.PutChapterState && it.chapterUrl == computer.url(1) })
+            // It is not read again by what is read later.
+            computer.mark(2); settle(computer, other)
+            assertEquals(what, setOf(2), computer.read())
+            assertEquals(what, emptySet<Int>(), computer.passed())
         }
     }
 
